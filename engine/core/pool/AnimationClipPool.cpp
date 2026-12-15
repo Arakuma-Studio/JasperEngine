@@ -231,8 +231,15 @@ namespace{
     // forgets the build of one key: one not asked for again must not keep its clip alive
     void forgetAsyncLoad(const std::string& key){
         AsyncLoads& loads = asyncLoads();
+        std::shared_ptr<const AnimationClip> taken;
         std::lock_guard<std::mutex> lock(loads.mutex);
-        loads.pending.erase(key);
+        auto it = loads.pending.find(key);
+        if (it == loads.pending.end()) return;
+        // a finished job's copy of the clip is taken out, not left in the task: the worker lets go
+        // of the task a moment after it reads finished, and the copy would hold the cached clip
+        // from clearUnused and releaseUnused until then (a running job's result is not touched)
+        if (it->second.status() == jobs::TaskStatus::Completed) taken = std::move(it->second.get().clip);
+        loads.pending.erase(it);
     }
 
     // forgets the builds in flight of a model ("<model key>#" prefix), every one when empty
@@ -263,6 +270,13 @@ void jasperengine::setAnimationClipPoolTestHooks(const AnimationClipPoolTestHook
     PoolState& pool = state();
     std::lock_guard<std::mutex> lock(pool.mutex);
     pool.hooks = hooks;
+}
+
+jobs::TaskRef jasperengine::animationClipPoolPendingLoad(const std::string& path){
+    AsyncLoads& loads = asyncLoads();
+    std::lock_guard<std::mutex> lock(loads.mutex);
+    auto it = loads.pending.find(AnimationClipPool::getKey(path));
+    return it == loads.pending.end() ? jobs::TaskRef() : jobs::TaskRef(it->second);
 }
 #endif
 
