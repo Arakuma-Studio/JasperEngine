@@ -1210,12 +1210,12 @@ bool editor::Project::moveSceneFileHints(const std::filesystem::path& oldPath, c
 
         fs::path updatedPath;
         if (remapRelativePath(oldRelative, newRelative, sceneProject.filepath, updatedPath)) {
-            std::string oldStr = sceneProject.filepath.string();
+            const std::string oldStr = FileUtils::portablePath(sceneProject.filepath.string());
             sceneProject.filepath = updatedPath;
             // Update corresponding tab entry
             for (auto& tab : tabs) {
                 if (tab.type == TabType::SCENE && tab.filepath == oldStr) {
-                    tab.filepath = updatedPath.string();
+                    tab.filepath = FileUtils::portablePath(updatedPath.string());
                 }
             }
             changed = true;
@@ -10476,24 +10476,31 @@ const std::vector<editor::TabEntry>& editor::Project::getTabs() const{
     return tabs;
 }
 
+// a scene tab holds its project path with '/' on every system (the workspace file keeps it so)
+static std::string projectTabPath(editor::TabType type, const std::string& filepath){
+    return type == editor::TabType::SCENE ? editor::FileUtils::portablePath(filepath) : filepath;
+}
+
 void editor::Project::addTab(TabType type, const std::string& filepath){
     if (!hasTab(type, filepath)){
-        tabs.push_back({type, filepath});
+        tabs.push_back({type, projectTabPath(type, filepath)});
     }
 }
 
 void editor::Project::removeTab(TabType type, const std::string& filepath){
+    const std::string key = projectTabPath(type, filepath);
     tabs.erase(
         std::remove_if(tabs.begin(), tabs.end(), [&](const TabEntry& t){
-            return t.type == type && t.filepath == filepath;
+            return t.type == type && t.filepath == key;
         }),
         tabs.end()
     );
 }
 
 bool editor::Project::hasTab(TabType type, const std::string& filepath) const{
+    const std::string key = projectTabPath(type, filepath);
     return std::any_of(tabs.begin(), tabs.end(), [&](const TabEntry& t){
-        return t.type == type && t.filepath == filepath;
+        return t.type == type && t.filepath == key;
     });
 }
 

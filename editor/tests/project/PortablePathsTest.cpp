@@ -11,11 +11,13 @@
 #include "command/CommandHandle.h"
 #include "texture/Material.h"
 
+#include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
 
 #include <gtest/gtest.h>
 
 #include <fstream>
+#include <memory>
 #include <sstream>
 
 namespace PortablePathsTest_cpp {
@@ -135,6 +137,69 @@ TEST(PortablePaths, MaterialFileStoresPicksWithSlashes) {
 
     for (SceneProject& scene : project.getScenes()) CommandHandle::remove(scene.id);
     project.releaseScenes();
+}
+
+// The scene list and the scene tabs: a save writes '/' whatever separator the path was made with;
+// a list and a tab an older Windows editor wrote ('\', and no GUID to find the file by) open the
+// scene on every system; the save after a load writes the same bytes
+TEST(PortablePaths, SceneListAndTabsUseForwardSlashes) {
+    editor::test::ensureEngine();
+    TestTempDir dir("portable-scenes");
+    const fs::path root = dir.path() / "Game";
+    fs::create_directories(root / "assets");
+    std::ofstream(root / "project.yaml") << "name: Game\nassetsDir: assets\n";
+
+    static std::unique_ptr<Project> authoring, older, reopened;
+    authoring = std::make_unique<Project>();
+    authoring->setSkipProjectLock(true);
+    editor::test::useProjectPaths(authoring.get());
+    ASSERT_TRUE(authoring->loadProject(root, false));
+    ASSERT_FALSE(authoring->getScenes().empty());
+    std::string error;
+    // made with the system's separator, as a Windows picker gives it
+    ASSERT_TRUE(authoring->saveSceneNow(authoring->getScenes().front().id, root / "scenes" / "Level.scene", &error)) << error;
+    ASSERT_TRUE(authoring->saveProjectFile());
+    editor::test::closeProject(*authoring);
+    const std::string saved = portablePathsReadText(root / "project.yaml");
+    EXPECT_NE(saved.find("filepath: scenes/Level.scene"), std::string::npos) << saved;
+    EXPECT_EQ(saved.find('\\'), std::string::npos) << saved;
+
+    // what an older Windows editor wrote
+    std::string old = saved;
+    const size_t at = old.find("scenes/Level.scene");
+    ASSERT_NE(at, std::string::npos) << old;
+    old[at + 6] = '\\';
+    const size_t guid = old.find("filepathGuid:");
+    if (guid != std::string::npos) {
+        old.erase(old.rfind('\n', guid) + 1, old.find('\n', guid) - old.rfind('\n', guid));
+    }
+    {
+        std::ofstream(root / "project.yaml", std::ios::binary | std::ios::trunc) << old;
+        fs::create_directories(Workspace::getUserDirectory(root));
+        std::ofstream(Workspace::getUserDirectory(root) / "workspace.yaml", std::ios::binary | std::ios::trunc)
+            << "tabs:\n  - type: scene\n    filepath: scenes\\Level.scene\n";
+    }
+    older = std::make_unique<Project>();
+    older->setSkipProjectLock(true);
+    editor::test::useProjectPaths(older.get());
+    ASSERT_TRUE(older->loadProject(root, false));
+    const SceneProject* level = nullptr;
+    for (const SceneProject& scene : older->getScenes()) {
+        if (scene.filepath.generic_string() == "scenes/Level.scene") level = &scene;
+    }
+    ASSERT_TRUE(level && level->scene) << "the tab opened the listed scene";
+    EXPECT_TRUE(older->hasTab(TabType::SCENE, "scenes/Level.scene"));
+    ASSERT_TRUE(older->saveProjectFile());
+    editor::test::closeProject(*older);
+    EXPECT_EQ(portablePathsReadText(root / "project.yaml"), saved) << "the first save rewrites it with '/'";
+
+    reopened = std::make_unique<Project>();
+    reopened->setSkipProjectLock(true);
+    editor::test::useProjectPaths(reopened.get());
+    ASSERT_TRUE(reopened->loadProject(root, false));
+    ASSERT_TRUE(reopened->saveProjectFile());
+    editor::test::closeProject(*reopened);
+    EXPECT_EQ(portablePathsReadText(root / "project.yaml"), saved) << "save, load, save: the same bytes";
 }
 
 // A sub-asset's key names a node of the model: a backslash in it is part of the name, only the
