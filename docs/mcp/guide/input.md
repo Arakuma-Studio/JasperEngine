@@ -93,7 +93,7 @@ stays the screen's right in landscape; false gives the device's own frame.
 
 ```lua
 local Tilt = { properties = {} }
--- RegisterEngineEvent(self, "onUpdate") in Tilt:init()
+-- (onUpdate registered in Tilt:init())
 function Tilt:onUpdate()
     local a = Input.acceleration
     if not self.baseline then
