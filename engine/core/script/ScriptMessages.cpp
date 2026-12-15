@@ -25,8 +25,12 @@
 using namespace jasperengine;
 
 namespace {
-    // receivers() per scene and GameObject, dropped by notifyReceiversChanged
-    std::unordered_map<Scene*, std::unordered_map<Entity, ScriptMessageMask>> receiverCache;
+    // receivers() per scene and GameObject, dropped by notifyReceiversChanged. Never destroyed: a
+    // game's global Scene, made before this file's statics, forgets itself here in the exit handlers
+    std::unordered_map<Scene*, std::unordered_map<Entity, ScriptMessageMask>>& receiverCache() {
+        static auto* value = new std::unordered_map<Scene*, std::unordered_map<Entity, ScriptMessageMask>>();
+        return *value;
+    }
     std::vector<ScriptMessages::ReceiversChanged> receiverListeners;
     // D4's collision rule: Lua instance tables, the methods they subscribed to UIComponent
     // events and a probe of each subscription (true while it lives)
@@ -207,7 +211,7 @@ ScriptMessageMask ScriptMessages::receivers(Scene* scene, Entity entity) {
     if (!scene || !scene->isEntityCreated(entity)) {
         return 0;
     }
-    auto& sceneCache = receiverCache[scene];
+    auto& sceneCache = receiverCache()[scene];
     auto cached = sceneCache.find(entity);
     if (cached != sceneCache.end()) {
         return cached->second;
@@ -457,8 +461,8 @@ void ScriptMessages::removeReceiversChangedListener(ReceiversChanged listener) {
 }
 
 void ScriptMessages::notifyReceiversChanged(Scene* scene, Entity entity) {
-    auto sceneCache = receiverCache.find(scene);
-    if (sceneCache != receiverCache.end()) {
+    auto sceneCache = receiverCache().find(scene);
+    if (sceneCache != receiverCache().end()) {
         sceneCache->second.erase(entity);
     }
     for (ReceiversChanged listener : receiverListeners) {
@@ -467,5 +471,5 @@ void ScriptMessages::notifyReceiversChanged(Scene* scene, Entity entity) {
 }
 
 void ScriptMessages::forgetScene(Scene* scene) {
-    receiverCache.erase(scene);
+    receiverCache().erase(scene);
 }

@@ -21,6 +21,7 @@
 #include "Jolt/Physics/Collision/PhysicsMaterial.h"
 
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <atomic>
 #include <string>
@@ -31,9 +32,13 @@ namespace jasperengine{
 
     class JoltSurfaceMaterial : public JPH::PhysicsMaterial{
     public:
-        // its debug name, by address: what tells it from Jolt's own materials (one virtual call,
-        // no JPH RTTI to register)
-        static inline const char* const typeName = "JoltSurfaceMaterial";
+        // its debug name, by its text: what tells it from Jolt's own materials (one virtual call,
+        // no JPH RTTI to register). Not by the name's address: the optimiser reads a literal's
+        // address straight into each unit, and a build that does not merge equal literals across
+        // units (AddressSanitizer, MSVC without /GF) or a second module (a DLL) has its own copy,
+        // so rays read in one unit missed every part. Another material's name differs at once
+        // ("Default", "Unknown"), ours is 20 bytes: nothing beside a narrow-phase hit
+        static inline constexpr char typeName[] = "JoltSurfaceMaterial";
 
         float friction = 0.0f;
         float restitution = 0.0f;
@@ -71,7 +76,9 @@ namespace jasperengine{
 
         // the surface of a sub-shape of a body, null when the leaf has none of ours
         static const JoltSurfaceMaterial* of(const JPH::PhysicsMaterial* material){
-            return (material && material->GetDebugName() == typeName) ? static_cast<const JoltSurfaceMaterial*>(material) : nullptr;
+            const char* name = material ? material->GetDebugName() : nullptr;
+            // our own name object (always, inside one module) needs no compare of the text
+            return (name && (name == typeName || std::strcmp(name, typeName) == 0)) ? static_cast<const JoltSurfaceMaterial*>(material) : nullptr;
         }
 
         // the part of a hit or contact's sub-shape, -1 for a collider's own surface
