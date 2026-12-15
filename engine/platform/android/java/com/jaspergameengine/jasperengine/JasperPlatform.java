@@ -175,7 +175,7 @@ public final class JasperPlatform {
 	public static void onCreate(final Activity activity) {
 		final Listeners own = new Listeners();
 		listeners.put(activity, own);
-		updateDisplayRotation(activity);
+		updateDisplayRotation(activity, "create");
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
 			try {
 				Thermal.register(activity, own);
@@ -198,7 +198,7 @@ public final class JasperPlatform {
 				@Override
 				public void onGlobalLayout() {
 					// a rotation re-lays the window out once the activity has the new turn
-					updateDisplayRotation(activity);
+					updateDisplayRotation(activity, "layout");
 					updateSafeAreaInfo(activity);
 				}
 			};
@@ -216,7 +216,7 @@ public final class JasperPlatform {
 			own.handler = new Handler(Looper.getMainLooper());
 			own.reread = new Runnable() {
 				@Override public void run() {
-					updateDisplayRotation(activity);
+					updateDisplayRotation(activity, "reread");
 					if (--own.rereadsLeft > 0) own.handler.postDelayed(this, ROTATION_REREAD_MS);
 				}
 			};
@@ -224,12 +224,13 @@ public final class JasperPlatform {
 				@Override public void onDisplayAdded(int displayId) {}
 				@Override public void onDisplayRemoved(int displayId) {}
 				@Override public void onDisplayChanged(int displayId) {
-					updateDisplayRotation(activity);
+					updateDisplayRotation(activity, "display change");
 					// The activity's Display reports the rotation "corresponding to the activity"
-					// (Display.getRotation), which reaches the activity after this callback: here it is
-					// still the previous turn, and a half turn changes no configuration that would call
-					// it again. So it is read again on the UI thread for a while after the change
-					// (and in onConfigurationChanged and every layout pass)
+					// (Display.getRotation), which can reach the activity after this callback: here it
+					// may still be the previous turn. It is read again in onConfigurationChanged (a
+					// quarter turn) and on every layout pass, and, as the fallback for a half turn on a
+					// window that gets neither a configuration change nor a layout pass (a display with
+					// no cutout), every ROTATION_REREAD_MS for 2 s after the change
 					own.rereadsLeft = ROTATION_REREADS;
 					own.handler.removeCallbacks(own.reread);
 					own.handler.postDelayed(own.reread, ROTATION_REREAD_MS);
@@ -251,11 +252,11 @@ public final class JasperPlatform {
 	// a quarter turn is a configuration change (configChanges keeps the activity): its view of the
 	// display has the new rotation here
 	public static void onConfigurationChanged(Activity activity) {
-		updateDisplayRotation(activity);
+		updateDisplayRotation(activity, "configuration change");
 	}
 
 	public static void onResume(Activity activity) {
-		updateDisplayRotation(activity);
+		updateDisplayRotation(activity, "resume");
 		Listeners own = listeners.get(activity);
 		if (own != null && own.orientation != null && own.orientation.canDetectOrientation()) {
 			own.orientation.enable();
@@ -339,13 +340,19 @@ public final class JasperPlatform {
 		return activity.getWindowManager().getDefaultDisplay();
 	}
 
-	private static void updateDisplayRotation(Activity activity) {
+	// `source` names which read delivered a change (a debug line: which of the rereads a device needs)
+	private static void updateDisplayRotation(Activity activity, String source) {
 		try {
+			int rotation;
 			switch (display(activity).getRotation()) {
-				case Surface.ROTATION_90: displayRotation = 90; break;
-				case Surface.ROTATION_180: displayRotation = 180; break;
-				case Surface.ROTATION_270: displayRotation = 270; break;
-				default: displayRotation = 0; break;
+				case Surface.ROTATION_90: rotation = 90; break;
+				case Surface.ROTATION_180: rotation = 180; break;
+				case Surface.ROTATION_270: rotation = 270; break;
+				default: rotation = 0; break;
+			}
+			if (rotation != displayRotation) {
+				Log.d(TAG, "display rotation " + rotation + " read in " + source);
+				displayRotation = rotation;
 			}
 		} catch (RuntimeException e) {
 			Log.e(TAG, "Failed to read the display rotation", e);

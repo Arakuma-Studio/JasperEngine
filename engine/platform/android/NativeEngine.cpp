@@ -606,9 +606,6 @@ bool NativeEngine::refreshDisplayRotation(){
     JNIEnv* env = getJniEnv();
     const int rotation = env->GetStaticIntField(mJniData.platformClsRef, mJniData.platformDisplayRotation);
     if (rotation == mDisplayRotation) return false;
-    // (a line a change, past the game's log level as the engine run lines are: tools/android-emulator-test.sh
-    // --task-relaunch checks a rotation reaches the activity that runs the engine)
-    if (mDisplayRotation >= 0) __android_log_print(ANDROID_LOG_INFO, "JasperEngine", "[android] display rotation %d", rotation);
     mDisplayRotation = rotation;
     if (mJniData.platformIsNaturalPortrait) {
         mNaturalPortrait = env->CallStaticBooleanMethod(mJniData.platformClsRef, mJniData.platformIsNaturalPortrait,
@@ -1300,7 +1297,8 @@ void NativeEngine::doFrame() {
     const bool rotated = refreshDisplayRotation();
 
     // (the view's size with the rotation and Screen.orientation they make, a line a change past the game's
-    // log level: tools/android-emulator-test.sh --rotation-check compares them with the system's)
+    // log level: tools/android-emulator-test.sh's --rotation-check compares them with the system's, and
+    // --task-relaunch counts the rotations that reach the activity running the engine)
     if (rotated || width != mSurfWidth || height != mSurfHeight) {
         __android_log_print(ANDROID_LOG_INFO, "JasperEngine", "[android] view %dx%d rotation %d orientation %d", width, height,
                             mDisplayRotation, (int)jasperengine::PlatformRules::orientationFromRotation(mDisplayRotation, mNaturalPortrait));

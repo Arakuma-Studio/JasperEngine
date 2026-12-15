@@ -39,7 +39,7 @@
 #                       'engine run ended', 'engine run started' in that order, AndroidMain.cpp), a new
 #                       ready line, one MainActivity left (dumpsys), the process still running, the
 #                       turns that reported a rotation on the cold start reporting as many lines on it
-#                       ('[android] display rotation'; their values are not checked) and a screenshot that is
+#                       (rotation changes in '[android] view' lines; values not checked) and a screenshot that is
 #                       not blank (task-relaunch.png, tools/android-screen-check.py); --two-finger-tap
 #                       and --ime act after it, on the surviving instance
 #   --task-relaunch-after SECONDS  when --task-relaunch starts the activity again
@@ -454,7 +454,12 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             # report as many lines: true whether the reported value is current or one turn late
             turns_seen=""
             cold_lines=0
-            rotation_lines() { adb logcat -d -v tag | grep -c "I/JasperEngine: \[android\] display rotation" || true; }
+            # rotations the engine reported: changes of R in its view lines (a quarter turn may log its
+            # rotation and its new size on two lines)
+            rotation_lines() {
+                adb logcat -d -v tag | grep "I/JasperEngine: \[android\] view " | sed -E "s/.* rotation (-?[0-9]+) .*/\1/" |
+                    awk "NR == 1 { last = \$1; next } \$1 != last { changes++; last = \$1 } END { print changes + 0 }"
+            }
             replay_turns() {
                 local before after
                 before="$(rotation_lines)"
@@ -485,7 +490,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 adb shell settings put system user_rotation 0
                 sleep 4
                 cold_lines=$(( $(rotation_lines) - before ))
-                (( cold_lines > 0 )) || taskrelaunched="MISSING      a rotation reported on the cold start ([android] display rotation; user_rotation 2, 1, 3): the survivor check would prove nothing"
+                (( cold_lines > 0 )) || taskrelaunched="MISSING      a rotation reported on the cold start (rotation changes in [android] view lines; user_rotation 2, 1, 3): the survivor check would prove nothing"
             fi
             for mode in $TASK_RELAUNCH; do
                 [[ -n "$taskrelaunched" && "$taskrelaunched" != found* ]] && break
@@ -537,7 +542,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 elif [[ "$instances" != 1 ]]; then
                     taskrelaunched="MISSING      one MainActivity after the $mode relaunch ($instances in activities-$mode.txt)"
                 elif (( survivor_lines != cold_lines )); then
-                    taskrelaunched="MISSING      the rotations of the cold start reaching the survivor after the $mode relaunch ([android] display rotation: $survivor_lines lines for turns ${turns_seen}0, the cold start had $cold_lines)"
+                    taskrelaunched="MISSING      the rotations of the cold start reaching the survivor after the $mode relaunch (rotation changes in [android] view lines: $survivor_lines for turns ${turns_seen}0, the cold start had $cold_lines)"
                 else
                     taskrelaunched="found        $TASK_RELAUNCH relaunch: one engine run at a time ($runs), one MainActivity, a rotation reached it"
                 fi
