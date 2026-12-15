@@ -316,7 +316,7 @@ void _vp_psy_init(vorbis_look_psy *p,vorbis_info_psy *vi,
     for(;hi<=n && (hi<i+vi->noisewindowhimin ||
           toBARK(rate/(2*n)*hi)<(bark+vi->noisewindowhi));hi++);
 
-    /* JasperEngine patch 1 (upstream 2d79800b67): lo starts at -99, a left shift of a negative value is undefined in C */
+    /* JasperEngine patch 1 (upstream c2aa86b05e): lo starts at -99, a left shift of a negative value is undefined in C */
     p->bark[i]=((lo-1)*(1<<16))+(hi-1);
 
   }
@@ -340,6 +340,9 @@ void _vp_psy_init(vorbis_look_psy *p,vorbis_info_psy *vi,
     if(halfoc<0)halfoc=0;
     if(halfoc>=P_BANDS-1)halfoc=P_BANDS-1;
     inthalfoc=(int)halfoc;
+    /* JasperEngine patch 2 (upstream 315da9cc9d): at the P_BANDS-1 clamp, inthalfoc+1 read past noiseoff[j]
+       (with a weight of 0); the interval moves down one band instead */
+    if(inthalfoc>=P_BANDS-2)inthalfoc=P_BANDS-2;
     del=halfoc-inthalfoc;
 
     for(j=0;j<P_NOISECURVES;j++)
