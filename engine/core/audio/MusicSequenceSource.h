@@ -5,6 +5,7 @@
 #define MUSICSEQUENCESOURCE_H
 
 #include "Export.h"
+#include "audio/AudioClock.h"
 
 #include "soloud.h"
 
@@ -83,6 +84,12 @@ namespace jasperengine{
         void collectRetired();
         // the voice played its last section to the end, or reached its stop frame
         bool hasEnded() const;
+        // main thread: from the next mix on, the voice stamps each mix it reads (Audio.getMusicSmoothPosition);
+        // until something asks, the mix reads no clock
+        void wantBlocks();
+        // the last mix the voice read since wantBlocks (valid false before one). Written in the mix, under
+        // SoLoud's audio mutex: read it holding that mutex.
+        AudioMixedBlock lastBlock() const;
 
     private:
         std::unique_ptr<MusicSection> first;
@@ -91,6 +98,8 @@ namespace jasperengine{
         std::atomic<bool> advanceRequested{false};
         std::atomic<bool> ended{false};
         std::atomic<uint64_t> stopFrame{NO_STOP};
+        std::atomic<bool> blocksWanted{false};
+        AudioMixedBlock block;
         // written by the audio thread (tail), read by the main thread (head)
         Report reports[REPORT_CAPACITY];
         std::atomic<unsigned int> reportHead{0};
@@ -120,6 +129,9 @@ namespace jasperengine{
         // passes of the current section so far, the track's frames so far
         unsigned int passes = 0;
         uint64_t trackFrames = 0;
+        // the voice's stream position and time at the last mix it read: a new stream time is a new mix
+        double seenPosition = 0.0;
+        double seenTime = 0.0;
     };
 
 }
