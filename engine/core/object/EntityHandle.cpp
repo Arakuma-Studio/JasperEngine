@@ -32,8 +32,13 @@ namespace {
         std::unordered_map<Entity, EntityMoveTarget> targets;
     };
 
-    // Usually one or two entries (the levels something left): a handle's read scans them
-    std::vector<EntityMovedFrom> entityMovesFrom;
+    // Usually one or two entries (the levels something left): a handle's read scans them. Never
+    // destroyed: a game's global Scene, made before this file's statics, forgets the moves into it
+    // in the exit handlers (forgetMovesInto)
+    std::vector<EntityMovedFrom>& entityMovesFrom(){
+        static auto* value = new std::vector<EntityMovedFrom>();
+        return *value;
+    }
 
     bool sameEntityMoveLifetime(const std::weak_ptr<char>& a, const std::weak_ptr<char>& b){
         return !a.owner_before(b) && !b.owner_before(a);
@@ -46,7 +51,7 @@ namespace {
 
     size_t countEntityMoves(){
         size_t count = 0;
-        for (const EntityMovedFrom& from : entityMovesFrom)
+        for (const EntityMovedFrom& from : entityMovesFrom())
             count += from.targets.size();
         return count;
     }
@@ -253,7 +258,7 @@ void EntityHandle::recordMove(Scene* from, Scene* to, const std::unordered_map<E
         return target;
     };
     // a chain collapses: what led into a GameObject that moves on now leads to its new place
-    for (EntityMovedFrom& earlier : entityMovesFrom){
+    for (EntityMovedFrom& earlier : entityMovesFrom()){
         for (auto& record : earlier.targets){
             EntityMoveTarget& target = record.second;
             if (target.scene != from || target.unloads != fromUnloads || !sameEntityMoveLifetime(target.life, fromLife))
@@ -263,16 +268,16 @@ void EntityHandle::recordMove(Scene* from, Scene* to, const std::unordered_map<E
                 target = targetIn(next->second);
         }
     }
-    auto it = std::find_if(entityMovesFrom.begin(), entityMovesFrom.end(), [&](const EntityMovedFrom& entry){
+    auto it = std::find_if(entityMovesFrom().begin(), entityMovesFrom().end(), [&](const EntityMovedFrom& entry){
         return entry.scene == from && entry.unloads == fromUnloads && sameEntityMoveLifetime(entry.life, fromLife);
     });
-    if (it == entityMovesFrom.end()){
+    if (it == entityMovesFrom().end()){
         EntityMovedFrom entry;
         entry.scene = from;
         entry.life = fromLife;
         entry.unloads = fromUnloads;
-        entityMovesFrom.push_back(std::move(entry));
-        it = entityMovesFrom.end() - 1;
+        entityMovesFrom().push_back(std::move(entry));
+        it = entityMovesFrom().end() - 1;
     }
     for (const auto& [oldEntity, newEntity] : moved)
         it->targets[oldEntity] = targetIn(newEntity);
@@ -280,20 +285,21 @@ void EntityHandle::recordMove(Scene* from, Scene* to, const std::unordered_map<E
 }
 
 void EntityHandle::sweepMoves(){
-    for (EntityMovedFrom& from : entityMovesFrom){
+    std::vector<EntityMovedFrom>& moves = entityMovesFrom();
+    for (EntityMovedFrom& from : moves){
         for (auto it = from.targets.begin(); it != from.targets.end();){
             it = entityMoveTargetAlive(it->second) ? std::next(it) : from.targets.erase(it);
         }
     }
-    entityMovesFrom.erase(std::remove_if(entityMovesFrom.begin(), entityMovesFrom.end(),
-        [](const EntityMovedFrom& from){ return from.targets.empty(); }), entityMovesFrom.end());
+    moves.erase(std::remove_if(moves.begin(), moves.end(),
+        [](const EntityMovedFrom& from){ return from.targets.empty(); }), moves.end());
     moveRecordCount = countEntityMoves();
 }
 
 void EntityHandle::forgetMovesInto(Scene* scene){
-    if (!scene || entityMovesFrom.empty())
+    if (!scene || entityMovesFrom().empty())
         return;
-    for (EntityMovedFrom& from : entityMovesFrom){
+    for (EntityMovedFrom& from : entityMovesFrom()){
         for (auto it = from.targets.begin(); it != from.targets.end();){
             it = it->second.scene == scene ? from.targets.erase(it) : std::next(it);
         }
@@ -302,7 +308,7 @@ void EntityHandle::forgetMovesInto(Scene* scene){
 }
 
 void EntityHandle::clearMoves(){
-    entityMovesFrom.clear();
+    entityMovesFrom().clear();
     moveRecordCount = 0;
 }
 
@@ -311,7 +317,8 @@ size_t EntityHandle::getMoveRecordCount(){
 }
 
 bool EntityHandle::followMove(){
-    for (auto from = entityMovesFrom.begin(); from != entityMovesFrom.end(); ++from){
+    std::vector<EntityMovedFrom>& moves = entityMovesFrom();
+    for (auto from = moves.begin(); from != moves.end(); ++from){
         if (from->scene != scene || from->unloads != sceneUnloads || !sameEntityMoveLifetime(from->life, sceneLifetime))
             continue;
         auto record = from->targets.find(entity);
@@ -321,7 +328,7 @@ bool EntityHandle::followMove(){
             // destroyed since (or its scene went): the handle stays, and says so
             from->targets.erase(record);
             if (from->targets.empty())
-                entityMovesFrom.erase(from);
+                moves.erase(from);
             moveRecordCount = countEntityMoves();
             return false;
         }

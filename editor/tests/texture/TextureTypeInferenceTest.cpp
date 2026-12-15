@@ -130,6 +130,21 @@ TEST(TextureTypeInference, RuntimeEditedTerrainBlendMapsStayReadable){
     EXPECT_TRUE(inferenceHas(inferenceSlots("entity:4/TerrainComponent.heightMap", context), TextureSlot::CpuReadable));
 }
 
+// a .titleart's output edge says it makes the PNG (S80 Outputs): no use of it. With only HTML or
+// Lua UI images reading it, the PNG ships as it is and nothing cooks it; a GPU use keeps the cook
+TEST(TextureTypeInference, ATitlesOutputEdgeIsNoUse){
+    EXPECT_TRUE(inferenceSlots("outputs[0]", {}, DepEdgeKind::TitleArtOutput).empty());
+    using U = TextureReferenceUse;
+    const TextureInference ui = TextureTypeInference::fromUses({U{TextureSlot::UI, "text:9 of Titles.lua"}, U{TextureSlot::SourceFile, "text:9 of Titles.lua"}},
+                                                               "h.titleart.png");
+    EXPECT_TRUE(ui.sourceOnly);
+    const TextureInference shown = TextureTypeInference::fromUses({U{TextureSlot::UI, "text:9 of Titles.lua"}, U{TextureSlot::SourceFile, "text:9 of Titles.lua"},
+                                                                   U{TextureSlot::Color, "TitleArtRendererComponent.title of Main.scene"}},
+                                                                  "h.titleart.png");
+    EXPECT_FALSE(shown.sourceOnly);
+    EXPECT_TRUE(shown.readsSource);
+}
+
 // S50: a .tileset's image imports as a sprite sheet does (no mips; point filtering in Pixel Art
 // Mode); another file's "Other" edge stays a colour texture
 TEST(TextureTypeInference, TilesetSourcesAreSprites){
