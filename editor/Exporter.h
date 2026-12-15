@@ -485,6 +485,9 @@ namespace jasperengine::editor {
         bool selectPlayerVariant();
         // the modules a Compile build compiles: those Project Settings allow, of the needed ones
         std::vector<std::string> compiledModules() const;
+        // the modules the game itself needs (Strip Engine Code: what Project Settings allow and the content
+        // reaches), whatever a prebuilt engine library's variant holds
+        std::vector<std::string> neededModules() const;
         // those Project Settings allow (`settings`: the build's settings, a Build Profile's snapshot or the project)
         static std::vector<std::string> settingsModules(const Project& settings, const Project& project);
         void reportModules(const std::vector<std::string>& shipped);

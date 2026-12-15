@@ -13,6 +13,7 @@
 #include <set>
 #include <string>
 #include <system_error>
+#include <vector>
 
 namespace jasperengine::editor {
 
@@ -51,6 +52,30 @@ namespace jasperengine::editor {
             const bool ok = exporter.finalizeMacOS();
             error = exporter.getProgress().errorMessage;
             return ok;
+        }
+
+        // the modules `project`'s settings allow (the most a game of it can need)
+        static std::vector<std::string> settingsModules(const Project& project) { return Exporter::settingsModules(project, project); }
+
+        // the notes of a finished release (or Development) Compile build whose report is written into outputDir, the
+        // engine library as `engineLibrary` ("prebuilt" or "local") of the archive `id` holding `archiveModules`, for a
+        // game whose content needs `gameModules`
+        static std::vector<std::string> buildReportNotes(Exporter& exporter, Project* project, const std::filesystem::path& outputDir,
+                                                         const std::string& engineLibrary, const std::string& id,
+                                                         const std::vector<std::string>& archiveModules, const std::vector<std::string>& gameModules,
+                                                         bool development) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.developmentBuild = development;
+            exporter.config.buildType = "Release";
+            exporter.result.engineLibrary = engineLibrary;
+            exporter.result.engineLibraryId = id;
+            exporter.prebuiltModules = archiveModules;
+            exporter.moduleUsage.modules = std::set<std::string>(gameModules.begin(), gameModules.end());
+            exporter.moduleUsageKnown = true;
+            std::filesystem::create_directories(outputDir);
+            exporter.writeBuildReport(outputDir, "compile");
+            return exporter.getResult().notes;
         }
 
         // a source export's Xcode workspace written into targetDir (its workspaces/xcode copied there

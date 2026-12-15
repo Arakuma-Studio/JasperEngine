@@ -6,6 +6,7 @@ jobs:
     python3 tools/ci/enginelib_link.py --platform <linux|windows|macos|web|android|ios> --archives <dir>
         [--backend B] [--editor PATH] [--project tools/fixtures/cpp-cube] [--compare-local] [--no-run]
         [--players-dir D] [--out build/enginelib-link]
+    python3 tools/ci/enginelib_link.py --platform android --archives <dir> --players-dir D --size-check [--engine-tree engine]
 
 1. The archives of the platform (jasperengine-enginelib-<platform>-*.zip in --archives) are unpacked into
    <out>/engine-libs/<id>/ (tools/ci/enginelib_fetch.py), the editor's JASPER_ENGINE_LIBS_DIR.
@@ -24,6 +25,12 @@ jobs:
    `engine_library: local (...)`, run to a frame within S30 AC5's bar of the prebuilt one (pngdiff --tolerance 8
    --max-fraction 0.002), export the same dynamic symbols, name the same linker (ELF .comment, PE linker version,
    Mach-O ld version, wasm producers) and have every section within 1 % (or 4 KiB) of the prebuilt build's.
+
+5. --size-check (Android, the nightly's prebuilt-enginelib-android job): each full-variant archive linked engine-only (the
+   player's own configuration against the archive, as a game's link takes it: ThinLTO on the game's units only), stripped,
+   against the same commit's published full player of that ABI (the from-source ThinLTO build of that configuration).
+   Their ratio must stay within tools/ci/enginelib-size-budget.json's recorded value plus its tolerance; a lower one is
+   said, for the budget to be lowered (a ratchet). No editor and no game: --engine-tree is the commit's engine/.
 
 Results and logs in <out>/<prebuilt|local>/. Exit 0 when every check passed, 1 on the first failure (said), 2 on
 usage. The binary facts are read by this script itself (ELF, PE, Mach-O and its universal files, wasm), so the
@@ -640,6 +647,85 @@ def run_only(ns) -> int:
     return 0
 
 
+SIZE_BUDGET = HERE / "enginelib-size-budget.json"
+# configure values of an archive's tree a game's configure does not take: its own LTO and manifest, the archive itself,
+# the archive builder's compiler launchers and make program
+SIZE_SKIPPED_CACHE = {"JASPERENGINE_ANDROID_THINLTO", "JASPERENGINE_ENGINELIB_MANIFEST", "JASPERENGINE_PREBUILT_ENGINE",
+                      "CMAKE_C_COMPILER_LAUNCHER", "CMAKE_CXX_COMPILER_LAUNCHER", "CMAKE_MAKE_PROGRAM"}
+
+
+def size_problems(measured: dict[str, float], budget: dict) -> tuple[list[str], list[str]]:
+    """The size check's verdict: measured is ABI -> the ratio of the prebuilt-linked engine to the published player of the
+    same commit. Over the recorded ratio times (1 + tolerance), or unrecorded: a failure; under it by more than a
+    thousandth: a note asking for the budget to be lowered."""
+    tolerance = float(budget.get("tolerance", 0.02))
+    recorded = budget.get("android", {})
+    failures, notes = [], []
+    for abi, ratio in sorted(measured.items()):
+        limit = recorded.get(abi)
+        if not isinstance(limit, (int, float)):
+            failures.append(f"{abi}: {ratio:.4f} of the player has no recorded budget: add \"{abi}\": {ratio:.4f} to "
+                            "tools/ci/enginelib-size-budget.json")
+        elif ratio > limit * (1 + tolerance):
+            failures.append(f"{abi}: the prebuilt-linked engine is {ratio:.4f} of the from-source player, over the recorded "
+                            f"{limit:.4f} by more than {tolerance:.0%}: the archive's objects or the game's link lost something "
+                            "(sections, gc, ICF), or the archive carries more than its variant")
+        elif ratio < limit - 0.001:
+            notes.append(f"{abi}: {ratio:.4f} of the player, under the recorded {limit:.4f}: lower it in "
+                         "tools/ci/enginelib-size-budget.json (the ratchet)")
+    return failures, notes
+
+
+def android_engine_link(info: dict, archive_dir: Path, engine: Path, out: Path) -> Path:
+    """The archive's own configuration (its enginelib-info.json cmakeCache) linked against the archive: the engine part of
+    every prebuilt game's library (about 15 s); the stripped .so"""
+    cache = info.get("cmakeCache") or {}
+    sdk = Path(os.environ.get("ANDROID_HOME") or "/opt/android-sdk")
+    ndk = Path(cache.get("ANDROID_NDK") or sdk / "ndk" / str((info.get("toolchain") or {}).get("ndk", "")))
+    cmake_bins = sorted((sdk / "cmake").glob("*/bin"), key=lambda p: [int(x) for x in re.findall(r"\d+", p.parent.name)])
+    if not ndk.is_dir() or not cmake_bins:
+        raise Failure(f"size check: no NDK {ndk} or SDK CMake under {sdk / 'cmake'}")
+    cmake = cmake_bins[-1]
+    args = [f"-D{k}={v}" for k, v in cache.items() if k not in SIZE_SKIPPED_CACHE and " " not in str(v)]
+    shutil.rmtree(out, ignore_errors=True)
+    run([cmake / "cmake", "-S", engine, "-B", out, "-G", "Ninja", *args, f"-DCMAKE_MAKE_PROGRAM={cmake / 'ninja'}",
+         f"-DCMAKE_TOOLCHAIN_FILE={ndk / 'build/cmake/android.toolchain.cmake'}", f"-DANDROID_NDK={ndk}", "-DJASPERENGINE_PLAYER=ON",
+         f"-DJASPERENGINE_PREBUILT_ENGINE={archive_dir}"], timeout=1800)
+    run([cmake / "cmake", "--build", out, "--target", "jasperengine-android"], timeout=1800)
+    built = next(out.rglob("libjasperengine-android.so"), None)
+    if not built:
+        raise Failure(f"size check: the engine-only link made no libjasperengine-android.so under {out}")
+    stripped = out / "stripped.so"
+    run([next(ndk.glob("toolchains/llvm/prebuilt/*/bin/llvm-strip")), "--strip-all", "-o", stripped, built])
+    return stripped
+
+
+def size_check(ns, infos: list[dict]) -> int:
+    budget = json.loads(SIZE_BUDGET.read_text())
+    measured = {}
+    for info in infos:
+        if info.get("variant", "full") != "full" or info.get("flavour") != "release":
+            continue
+        abi = info.get("abi", "")
+        player = (ns.players_dir / f"android-universal-{info.get('backend', 'gles3')}-release" / "android" / "lib" / abi /
+                  "libjasperengine-android.so")
+        if not player.is_file():
+            raise Failure(f"size check: no published player library {player} for the archive {info['id']}")
+        linked = android_engine_link(info, ns.libs / info["id"], ns.engine_tree, ns.out / "size" / info["id"])
+        measured[abi] = linked.stat().st_size / player.stat().st_size
+        print(f"size: {info['id']}: prebuilt-linked engine {linked.stat().st_size:,} bytes, from-source player "
+              f"{player.stat().st_size:,} bytes, ratio {measured[abi]:.4f} (budget {budget.get('android', {}).get(abi, 'none')})")
+    if not measured:
+        raise Failure("size check: no full-variant release Android archive in --archives")
+    failures, notes = size_problems(measured, budget)
+    for note in notes:
+        print(f"note: {note}")
+    if failures:
+        raise Failure("size check:\n  " + "\n  ".join(failures))
+    print(f"ok: the prebuilt-linked engine is within its recorded size of the from-source player for {', '.join(sorted(measured))}")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--platform", required=True, choices=PLATFORMS)
@@ -659,6 +745,9 @@ def main(argv: list[str]) -> int:
                     "the environment's, else <out>/toolchains); the platform's are installed there first")
     ap.add_argument("--players-dir", type=Path, help="the player runtimes a build needs (`build --players-dir`: Android's "
                     "template, S103 R6)")
+    ap.add_argument("--size-check", action="store_true", help="Android: the prebuilt-linked engine against the published "
+                    "player, within tools/ci/enginelib-size-budget.json (no editor, no game)")
+    ap.add_argument("--engine-tree", type=Path, default=REPO / "engine", help="--size-check: the archives' commit's engine/")
     ap.add_argument("--out", type=Path, default=REPO / "build/enginelib-link")
     ns = ap.parse_args(argv)
     ns.backend = ns.backend or DEFAULT_BACKEND[ns.platform]
@@ -671,7 +760,11 @@ def main(argv: list[str]) -> int:
     if ns.run_only and ns.no_run:
         print("enginelib_link: --run-only and --no-run exclude each other", file=sys.stderr)
         return 2
-    if not ns.editor.is_file() and not ns.run_only and not ns.units_of:
+    ns.engine_tree = ns.engine_tree.resolve()
+    if ns.size_check and (ns.platform != "android" or not ns.players_dir):
+        print("enginelib_link: --size-check is Android's, with --players-dir", file=sys.stderr)
+        return 2
+    if not ns.editor.is_file() and not ns.run_only and not ns.units_of and not ns.size_check:
         print(f"enginelib_link: no editor at {ns.editor}", file=sys.stderr)
         return 2
     try:
@@ -681,6 +774,9 @@ def main(argv: list[str]) -> int:
         if not infos:
             raise Failure(f"no jasperengine-enginelib-{ns.platform}-*.zip in {ns.archives}")
         print(f"ok: {len(infos)} archive(s) unpacked into {ns.libs}: {', '.join(i['id'] for i in infos)}")
+        if ns.size_check:
+            ns.out.mkdir(parents=True, exist_ok=True)
+            return size_check(ns, infos)
         if ns.units_of:
             other = Build(ns, "prebuilt")
             other.root = ns.units_of.resolve()

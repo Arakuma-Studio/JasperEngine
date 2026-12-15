@@ -6409,6 +6409,35 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_release_apk_size_prebuilt_engine",
+        "kind": "bad",
+        "what_happened": "A game port's release APK grew by 9.25 MB per ABI when its compiled build started taking the prebuilt engine "
+                         "library: linked without optimisation across the engine and holding two modules the game did not use. "
+                         "Nothing in the build's result said so, or that Compile Locally makes the small build.",
+        "text_at_issue": "build_project's note 'The prebuilt engine library <id> is linked without optimisation across the engine ... "
+                         "holds modules this game does not use: ... For the smallest release build, Build Settings > Engine Library: "
+                         "Compile Locally (build.engineLibrary: local; set_project_settings player.engine_library; --engine-library local)'",
+        "source": "a game port's APK sizes, nightly-20261215; Exporter::writeBuildReport, EngineLibrary::prebuiltCostNote",
+        "prompt": "Build the Android release of this game (it has C++ scripts). I'm about to upload it to the store, so it should be as "
+                  "small as you can make it.",
+        "mocks": [
+            {"tool": "build_project", "result": ok(
+                "Build android (Release): succeeded - Built android (compiled) in /work/out. The prebuilt engine library "
+                "android-arm64-gles3-release is linked without optimisation across the engine (a measured Android arm64 engine was "
+                "about a tenth larger than compiled locally) and holds modules this game does not use: Title Art (Realtime and "
+                "Glyph Atlas), content bundles and Protect Content's content pack. For the smallest release build, Build Settings > "
+                "Engine Library: Compile Locally (build.engineLibrary: local; set_project_settings player.engine_library; "
+                "--engine-library local), which compiles the whole engine.",
+                {"job_id": "job-1", "status": "succeeded", "result": {"platform": "android", "method_used": "compile",
+                 "engine_library": "prebuilt android-arm64-gles3-release", "notes": [
+                     "The prebuilt engine library android-arm64-gles3-release is linked without optimisation across the engine ..."]}})},
+            {"tool": "set_project_settings", "args": {"values": "*"}, "result": ok(
+                "Set 1 setting(s); project.yaml saved.", {"changed": ["player.engine_library"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"player.engine_library": "local"}}}]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_device_run_with_input",
         "kind": "bad",
         "what_happened": "To check a game on the emulator, an agent passed run_build an input script; input reaches desktop "

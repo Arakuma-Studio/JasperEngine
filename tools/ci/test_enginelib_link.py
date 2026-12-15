@@ -363,6 +363,55 @@ class Routes(unittest.TestCase):
             self.assertEqual(again.game_out, export)
 
 
+class SizeCheck(unittest.TestCase):
+    """--size-check: the prebuilt-linked engine against the published player, within the recorded ratio (a ratchet)."""
+
+    budget = {"tolerance": 0.02, "android": {"arm64-v8a": 1.1118, "x86_64": 1.12}}
+
+    def test_within_over_unrecorded_and_lower(self):
+        failures, notes = el.size_problems({"arm64-v8a": 1.12}, self.budget)
+        self.assertEqual((failures, notes), ([], []))
+        failures, _ = el.size_problems({"arm64-v8a": 1.1118 * 1.021}, self.budget)
+        self.assertEqual(len(failures), 1)
+        self.assertIn("over the recorded 1.1118 by more than 2%", failures[0])
+        failures, _ = el.size_problems({"armeabi-v7a": 1.1}, self.budget)
+        self.assertIn('add "armeabi-v7a": 1.1000 to tools/ci/enginelib-size-budget.json', failures[0])
+        failures, notes = el.size_problems({"x86_64": 1.05}, self.budget)
+        self.assertEqual(failures, [])
+        self.assertIn("under the recorded 1.1200: lower it", notes[0])
+
+    def test_the_recorded_budget_has_every_published_abi(self):
+        recorded = json.loads(el.SIZE_BUDGET.read_text())
+        self.assertEqual(recorded["tolerance"], 0.02)
+        self.assertEqual(sorted(recorded["android"]), ["arm64-v8a", "armeabi-v7a", "x86_64"])
+
+    def test_the_full_variant_against_its_player(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            ns = el.argparse.Namespace(players_dir=d / "players", libs=d / "libs", engine_tree=d / "engine", out=d / "out")
+            player = d / "players" / "android-universal-gles3-release" / "android" / "lib" / "arm64-v8a" / "libjasperengine-android.so"
+            player.parent.mkdir(parents=True)
+            player.write_bytes(b"x" * 1000)
+            linked = d / "linked.so"
+            linked.write_bytes(b"x" * 1111)
+            infos = [{"id": "android-arm64-gles3-release", "abi": "arm64-v8a", "variant": "full", "flavour": "release", "backend": "gles3"},
+                     {"id": "android-arm64-gles3-release-lite2d", "abi": "arm64-v8a", "variant": "lite2d", "flavour": "release"}]
+            seen = []
+            saved = el.android_engine_link
+            el.android_engine_link = lambda info, archive, engine, out: (seen.append(info["id"]), linked)[1]
+            try:
+                self.assertEqual(el.size_check(ns, infos), 0)
+                self.assertEqual(seen, ["android-arm64-gles3-release"], "the full variant only")
+                linked.write_bytes(b"x" * 1200)
+                with self.assertRaises(el.Failure):
+                    el.size_check(ns, infos)
+                player.unlink()
+                with self.assertRaisesRegex(el.Failure, "no published player library"):
+                    el.size_check(ns, infos)
+            finally:
+                el.android_engine_link = saved
+
+
 def enginelib_zip(directory: Path, archive_id: str, files: dict[str, bytes], tamper: bool = False, extra: dict | None = None) -> Path:
     listed = {rel: {"sha256": hashlib.sha256(b).hexdigest(), "size": len(b)} for rel, b in files.items()}
     if tamper:
