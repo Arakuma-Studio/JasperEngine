@@ -394,7 +394,8 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   over a running one, which yields, so the running game goes on with one engine run and gets the
   stacked start's intent. `--task-relaunch-at TEXT` waits for a game state first (a focused field the
   keyboard then types into). The run needs one MainActivity left, the same process, the cold start's
-  rotation turns reported as often on the survivor and a screen that is not blank; the nightly's
+  rotation turns reporting a rotation on the survivor too and its screen (after clear-task, the cold
+  start's first scene); the nightly's
   Android emulator check (tools/ci/enginelib_link.py) runs all three.
 - `--expect` matches a `logcat -v tag` line: `W/JasperEngine: [render] text` checks the priority,
   the tag and the text. `--ordered` requires the order given, `--forbid` fails on a line,
