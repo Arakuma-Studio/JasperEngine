@@ -330,18 +330,21 @@ TEST_F(SceneLoad, AStalledLoadOfAnAppPausedOnAndOffGivesUpATimeoutAfterTheResume
     LogCapture log;
     ASSERT_TRUE(SceneManager::loadScene("SceneLoadLeft"));
     loadFrame();
+    // the last resume, on the clock the Loading Timeout counts on (Engine::getSystemTime), read
+    // just before the resume restarts it: the load may give up no earlier than a timeout after it
+    double lastResume = 0.0;
     for (int i = 0; i < 10; i++){
         app.pause();
         framesFor(0.1);
+        lastResume = Engine::getSystemTime();
         app.resume();
         framesFor(0.1);
     }
     EXPECT_TRUE(SceneManager::isLoading()) << "a resume shorter than the timeout ended the load";
     EXPECT_TRUE(stillLoadingLines(log).empty()) << stillLoadingLines(log).front();
 
-    const Clock::time_point lastResume = Clock::now() - std::chrono::milliseconds(100);
     ASSERT_TRUE(framesUntilLoaded(10.0)) << "a stalled load held by its pauses for good";
-    const double after = std::chrono::duration<double>(Clock::now() - lastResume).count();
+    const double after = Engine::getSystemTime() - lastResume;
     EXPECT_GE(after, 0.3) << "gave up before a timeout had passed since the resume";
     EXPECT_EQ(stillLoadingLines(log).size(), 1u);
 }
