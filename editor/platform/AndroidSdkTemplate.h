@@ -216,7 +216,24 @@ namespace jasperengine::editor::platform::androidtemplate {
     // (systemMiB, 0 when unknown), which bounds it
     std::string gradleMemoryAdvice(const std::string& cause, const std::string& jvmArgs, int systemMiB);
 
-    // Runs Gradle headless (--no-daemon, GRADLE_USER_HOME, the build's cancel through runner), each line to onLine.
+    // The memory the editor's own Gradle runs (a template, its full build) get from this machine (physicalMiB and
+    // cores: 0 when unknown): a heap of a quarter of the memory within 2 and 8 GiB (the Android documentation's
+    // metaspace and encoding with it), the Kotlin daemon's own heap at most 2 GiB, and about one parallel worker per GiB
+    // of heap within 2 and the cores. Unknown memory: the exported project's constant 4 GiB line and no workers cap
+    struct GradleMemory {
+        std::string jvmArgs;          // org.gradle.jvmargs
+        std::string kotlinJvmArgs;    // kotlin.daemon.jvmargs
+        unsigned workersMax = 0;      // org.gradle.workers.max; 0: Gradle's own default (the cores)
+    };
+    GradleMemory gradleMemoryFor(int physicalMiB, unsigned cores);
+
+    // Its gradle.properties lines, but for the keys the project's own lines set (android.gradle_properties), key by
+    // key; with the project's org.gradle.jvmargs none at all: the workers and the Kotlin heap derive from our heap
+    std::vector<std::string> gradleMemoryLines(const GradleMemory& memory, const std::vector<std::string>& projectLines);
+
+    // Runs Gradle headless (--no-daemon, GRADLE_USER_HOME, the build's cancel through runner), each line to onLine,
+    // with this machine's gradleMemoryLines written into the project's gradle.properties first (after the
+    // fingerprint: a template does not depend on the machine that built it).
     // False with an error holding Gradle's diagnostics (file and line) and its "What went wrong", led by the
     // memory advice when a JVM of the build ran out of memory (gradleMemoryAdvice).
     bool runGradle(const GradleBuild& build, CommandRunner& runner, const std::function<void(const std::string&)>& onLine,

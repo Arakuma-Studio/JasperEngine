@@ -31,6 +31,7 @@
 #include <regex>
 #include <set>
 #include <sstream>
+#include <thread>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -910,6 +911,43 @@ std::string gradleMemoryAdvice(const std::string& cause, const std::string& jvmA
     return advice;
 }
 
+GradleMemory gradleMemoryFor(int physicalMiB, unsigned cores) {
+    GradleMemory memory;
+    if (physicalMiB <= 0) {
+        memory.jvmArgs = "-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8";
+        memory.kotlinJvmArgs = "-Xmx2048m";
+        return memory;
+    }
+    const int heap = std::clamp(physicalMiB / 4 / 256 * 256, 2048, 8192);
+    memory.jvmArgs = "-Xmx" + std::to_string(heap) + "m -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8";
+    memory.kotlinJvmArgs = "-Xmx" + std::to_string(std::min(2048, heap / 2)) + "m";
+    // about 1 GiB of heap per worker: ONE measurement (a game port's ads and purchases SDKs, Release with R8: 6 workers
+    // peaked at 5,349 MiB of heap), not a rule
+    unsigned workers = std::max(2u, static_cast<unsigned>(heap / 1024));
+    if (cores > 0) workers = std::min(workers, std::max(2u, cores));
+    memory.workersMax = workers;
+    return memory;
+}
+
+std::vector<std::string> gradleMemoryLines(const GradleMemory& memory, const std::vector<std::string>& projectLines) {
+    std::set<std::string> projectKeys;
+    for (const std::string& line : projectLines) {
+        const size_t separator = line.find('=');
+        if (separator == std::string::npos) continue;
+        std::string key = line.substr(0, separator);
+        key.erase(0, key.find_first_not_of(" \t"));
+        key.erase(key.find_last_not_of(" \t") + 1);
+        projectKeys.insert(key);
+    }
+    std::vector<std::string> lines;
+    if (projectKeys.count("org.gradle.jvmargs")) return lines;
+    lines.push_back("org.gradle.jvmargs=" + memory.jvmArgs);
+    if (!projectKeys.count("kotlin.daemon.jvmargs")) lines.push_back("kotlin.daemon.jvmargs=" + memory.kotlinJvmArgs);
+    if (memory.workersMax > 0 && !projectKeys.count("org.gradle.workers.max"))
+        lines.push_back("org.gradle.workers.max=" + std::to_string(memory.workersMax));
+    return lines;
+}
+
 namespace {
 
     // org.gradle.jvmargs of a gradle.properties text ("" when it has none)
@@ -943,6 +981,15 @@ bool runGradle(const GradleBuild& build, CommandRunner& runner, const std::funct
     if (!fs::is_regular_file(java, ec)) {
         error = "the JDK for the Android template build is missing (" + java.string() + "): jasperengine-editor toolchains install android-template";
         return false;
+    }
+    // this machine's memory for the build, where the project's own lines leave it (after the fingerprint)
+    {
+        const fs::path properties = workspace / "gradle.properties";
+        std::string text;
+        templateReadText(properties, text);
+        const std::vector<std::string> lines =
+            gradleMemoryLines(gradleMemoryFor(HostServices::systemMemoryMiB(), std::thread::hardware_concurrency()), build.inputs.settings.gradleProperties);
+        if (!lines.empty() && !templateWrite(properties, NativeExportAndroid::withGradleProperties(text, lines), error)) return false;
     }
     const std::string variant = build.inputs.development ? "Debug" : "Release";
     // Gradle 9.6.0 from GRADLE_USER_HOME/wrapper/dists, where the editor installs it (S103 R1): its own launcher once

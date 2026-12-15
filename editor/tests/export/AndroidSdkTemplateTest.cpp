@@ -355,29 +355,114 @@ TEST(AndroidTemplateGradle, MemoryAdviceNamesTheSettingAndTheMachine) {
 }
 
 #ifndef _WIN32
-// A Gradle build that ran out of heap leads its error with the advice, naming the heap the project's gradle.properties
-// gave it (red before: the error was Gradle's last lines, the heap and its setting unnamed)
+// A Gradle build that ran out of heap leads its error with the advice, naming the heap really in effect: the one this
+// machine's memory gave the build (gradleMemoryFor, written into gradle.properties before Gradle starts), or the
+// project's own line, which wins (red before: the error was Gradle's last lines, the heap and its setting unnamed;
+// and the template's 1536 MiB, whatever the machine)
 TEST(AndroidTemplateGradle, AHeapFailureSaysWhatToChange) {
-    TestTempDir dir("android-gradle-heap");
-    GradleBuild build;
-    build.workDir = dir / "work";
-    build.tools.jdk = dir / "jdk";
-    build.tools.gradleUserHome = dir / "gradle-home";
-    TestTempDir::write(build.workDir / "gradle" / "workspaces" / "androidstudio" / "gradle.properties",
-                       "android.useAndroidX=true\norg.gradle.jvmargs=-Xmx1536m\n");
-    // a stand-in for the wrapper's JVM: the port's lines, then a failure
-    TestTempDir::write(build.tools.jdk / "bin" / "java",
-                       "#!/bin/sh\necho '> Task :app:lintVitalAnalyzeRelease'\necho 'Error verifying bytecode'\n"
-                       "echo 'java.lang.OutOfMemoryError: Java heap space'\necho 'BUILD FAILED in 6m 31s'\nexit 1\n");
-    fs::permissions(build.tools.jdk / "bin" / "java", fs::perms::owner_all);
-    CommandRunner runner;
-    std::string error;
-    ASSERT_FALSE(runGradle(build, runner, {}, error));
-    EXPECT_NE(error.find("ran out of heap memory with org.gradle.jvmargs=-Xmx1536m"), std::string::npos) << error;
-    EXPECT_NE(error.find("(android.gradle_properties), e.g. org.gradle.jvmargs=-Xmx"), std::string::npos) << error;
-    EXPECT_LT(error.find("android.gradle_properties"), error.find('\n')) << "the first line: " << error;
+    for (const bool projectLine : {false, true}) {
+        TestTempDir dir("android-gradle-heap");
+        GradleBuild build;
+        build.workDir = dir / "work";
+        build.tools.jdk = dir / "jdk";
+        build.tools.gradleUserHome = dir / "gradle-home";
+        if (projectLine) build.inputs.settings.gradleProperties = {"org.gradle.jvmargs=-Xmx1536m"};
+        const fs::path properties = build.workDir / "gradle" / "workspaces" / "androidstudio" / "gradle.properties";
+        TestTempDir::write(properties, "android.useAndroidX=true\norg.gradle.jvmargs=-Xmx1536m\n");
+        // a stand-in for the wrapper's JVM: the port's lines, then a failure (JASPER_GRADLE_PROPERTIES_COPY: where it
+        // copies the gradle.properties it was given, for a real Gradle run to use)
+        TestTempDir::write(build.tools.jdk / "bin" / "java",
+                           "#!/bin/sh\n[ -n \"$JASPER_GRADLE_PROPERTIES_COPY\" ] && cp gradle.properties \"$JASPER_GRADLE_PROPERTIES_COPY\"\n"
+                           "echo '> Task :app:lintVitalAnalyzeRelease'\necho 'Error verifying bytecode'\n"
+                           "echo 'java.lang.OutOfMemoryError: Java heap space'\necho 'BUILD FAILED in 6m 31s'\nexit 1\n");
+        fs::permissions(build.tools.jdk / "bin" / "java", fs::perms::owner_all);
+        CommandRunner runner;
+        std::string error;
+        ASSERT_FALSE(runGradle(build, runner, {}, error));
+        const std::string written = TestTempDir::read(properties);
+        const size_t at = written.find("org.gradle.jvmargs=");
+        ASSERT_NE(at, std::string::npos) << written;
+        const std::string inEffect = written.substr(at, written.find('\n', at) - at);
+        if (projectLine) {
+            EXPECT_EQ(inEffect, "org.gradle.jvmargs=-Xmx1536m") << "the project's line wins: " << written;
+            EXPECT_EQ(written.find("kotlin.daemon.jvmargs"), std::string::npos) << "nothing derived from a heap not ours: " << written;
+            EXPECT_EQ(written.find("org.gradle.workers.max"), std::string::npos) << written;
+        } else {
+            EXPECT_NE(inEffect.find(" -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"), std::string::npos) << written;
+            EXPECT_EQ(written.find("-Xmx1536m"), std::string::npos) << "this machine's heap, not the template's: " << written;
+            EXPECT_NE(written.find("kotlin.daemon.jvmargs=-Xmx"), std::string::npos) << written;
+            EXPECT_NE(written.find("org.gradle.workers.max="), std::string::npos) << written;
+            EXPECT_NE(written.find("android.useAndroidX=true"), std::string::npos) << "the other lines stay: " << written;
+        }
+        EXPECT_NE(error.find("ran out of heap memory with " + inEffect + ":"), std::string::npos) << error;
+        EXPECT_NE(error.find("(android.gradle_properties), e.g. org.gradle.jvmargs=-Xmx"), std::string::npos) << error;
+        EXPECT_LT(error.find("android.gradle_properties"), error.find('\n')) << "the first line: " << error;
+    }
 }
 #endif
+
+// The editor's own Gradle runs size the heap and workers to the machine: a quarter of the memory within 2 and 8 GiB,
+// the Kotlin daemon at most 2 GiB, about a worker per GiB of heap (one measurement: a port's 6 workers peaked at
+// 5,349 MiB) within 2 and the cores; unreadable memory gets the exported project's constant line and no cap
+TEST(AndroidTemplateGradle, MemoryFollowsTheMachine) {
+    struct Row { int gib; int heap; int kotlin; unsigned workers[4]; };
+    const Row rows[] = {{4, 2048, 1024, {2, 2, 2, 2}}, {8, 2048, 1024, {2, 2, 2, 2}}, {16, 4096, 2048, {2, 4, 4, 4}},
+                        {32, 8192, 2048, {2, 4, 8, 8}}, {64, 8192, 2048, {2, 4, 8, 8}}};
+    const unsigned cores[] = {2, 4, 8, 16};
+    for (const Row& row : rows) {
+        for (size_t i = 0; i < 4; i++) {
+            const GradleMemory memory = gradleMemoryFor(row.gib * 1024, cores[i]);
+            const std::string where = std::to_string(row.gib) + " GiB, " + std::to_string(cores[i]) + " cores";
+            EXPECT_EQ(memory.jvmArgs, "-Xmx" + std::to_string(row.heap) + "m -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8") << where;
+            EXPECT_EQ(memory.kotlinJvmArgs, "-Xmx" + std::to_string(row.kotlin) + "m") << where;
+            EXPECT_EQ(memory.workersMax, row.workers[i]) << where;
+        }
+    }
+    const GradleMemory unknown = gradleMemoryFor(0, 8);
+    EXPECT_EQ(unknown.jvmArgs, "-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8");
+    EXPECT_EQ(unknown.workersMax, 0u) << "no workers cap";
+    EXPECT_EQ(gradleMemoryLines(unknown, {}), (std::vector<std::string>{"org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8",
+                                                                         "kotlin.daemon.jvmargs=-Xmx2048m"}));
+}
+
+// A project's own line wins, key by key; with its own heap, nothing is derived from ours
+TEST(AndroidTemplateGradle, MemoryLinesLeaveTheProjectsKeys) {
+    const GradleMemory memory = gradleMemoryFor(16 * 1024, 8);
+    const std::string heap = "org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8";
+    EXPECT_EQ(gradleMemoryLines(memory, {}), (std::vector<std::string>{heap, "kotlin.daemon.jvmargs=-Xmx2048m", "org.gradle.workers.max=4"}));
+    EXPECT_EQ(gradleMemoryLines(memory, {"org.gradle.jvmargs=-Xmx6144m"}), std::vector<std::string>{});
+    EXPECT_EQ(gradleMemoryLines(memory, {" org.gradle.workers.max = 6"}), (std::vector<std::string>{heap, "kotlin.daemon.jvmargs=-Xmx2048m"}));
+    EXPECT_EQ(gradleMemoryLines(memory, {"kotlin.daemon.jvmargs=-Xmx3g", "android.enableJetifier=true"}),
+              (std::vector<std::string>{heap, "org.gradle.workers.max=4"}));
+}
+
+// The memory is written after the fingerprint: two machines' lines in the written project leave a template's
+// fingerprint as it was (a template does not depend on the machine that built it)
+TEST(AndroidTemplateGradle, MemoryIsNoFingerprintInput) {
+    TestTempDir dir("android-gradle-memory-fingerprint");
+    GradleBuild build;
+    build.inputs = sdkInputs(dir / "project");
+    build.engineDir = fs::path(JASPER_TEST_REPO_DIR) / "engine";
+    build.workDir = dir / "work";
+    build.tools.sdk = dir / "sdk";
+    std::string error;
+    ASSERT_TRUE(writeGradleProject(build, error)) << error;
+    const std::string before = fingerprint(build.inputs);
+    const fs::path properties = build.workDir / "gradle" / "workspaces" / "androidstudio" / "gradle.properties";
+    const std::string written = TestTempDir::read(properties);
+    EXPECT_NE(written.find("org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"), std::string::npos) << "the exported project's constant: " << written;
+    std::vector<std::string> machines;
+    for (const int gib : {8, 64}) {
+        const std::vector<std::string> lines = gradleMemoryLines(gradleMemoryFor(gib * 1024, 8), build.inputs.settings.gradleProperties);
+        std::string text = written;
+        for (const std::string& line : lines) text += line + "\n";
+        TestTempDir::write(properties, text);
+        machines.push_back(text);
+        EXPECT_EQ(fingerprint(build.inputs), before) << gib << " GiB";
+    }
+    EXPECT_NE(machines[0], machines[1]) << "the two machines' builds do get different memory";
+}
+
 
 TEST(AndroidTemplateGradle, WritesTheExportTemplateWithTheFourDifferences) {
     TestTempDir dir("android-gradle");
