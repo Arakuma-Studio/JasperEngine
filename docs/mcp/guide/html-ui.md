@@ -1992,7 +1992,8 @@ and the HUD's fingers are cancelled (on-screen sticks let go), nothing is replay
    `back` event at its focused element, else its root. `event:preventDefault()` takes it;
    otherwise it closes an open select, else the topmost open modal `<dialog>`.
 3. Not taken: `Engine.onBack(source)` (`"back_button"`, `"escape"`, `"gamepad"`, `"agent"`);
-   one subscriber takes it.
+   one subscriber takes it. The engine never calls a script's `onBack` by name: the game's one
+   handler subscribes through `Engine.onBack`.
 4. Not taken: Escape and B go on as keys; Android's Back presses Escape, as before.
 
 A taken Escape or B reaches no `keydown` and not the game.
