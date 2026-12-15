@@ -556,6 +556,8 @@ TEST(HangWatchdog, SuspendedMainThreadResumesOnTheDeadlineUnderLoad) {
         suspended = std::max(suspended, now - last);
         last = now;
     }
+    // a window that ended just before `done` was seen is only counted here
+    suspended = std::max(suspended, std::chrono::steady_clock::now() - last);
     SetThreadPriority(GetCurrentThread(), mainPriority);
     capture.join();
     stopLoad.store(true);
