@@ -29,6 +29,7 @@
 
 #include "JasperEngineAndroid.h"
 #include "Engine.h"
+#include "audio/AudioMixer.h"
 #include "System.h"
 #include "Input.h"
 #include "input/InputScheme.h"
@@ -1684,4 +1685,20 @@ void NativeEngine::handleCommand(int32_t cmd) {
             break;
     }
 
+    // the lifecycle as the engine took it (the emulator check reads the state after each command)
+    const char* lifecycle = nullptr;
+    switch (cmd) {
+        case APP_CMD_START: lifecycle = "START"; break;
+        case APP_CMD_RESUME: lifecycle = "RESUME"; break;
+        case APP_CMD_GAINED_FOCUS: lifecycle = "GAINED_FOCUS"; break;
+        case APP_CMD_LOST_FOCUS: lifecycle = "LOST_FOCUS"; break;
+        case APP_CMD_PAUSE: lifecycle = "PAUSE"; break;
+        case APP_CMD_STOP: lifecycle = "STOP"; break;
+        default: break;
+    }
+    if (lifecycle) {
+        __android_log_print(ANDROID_LOG_INFO, "JasperEngine", "[android] lifecycle %s: paused %d focused %d audio paused %d",
+                            lifecycle, jasperengine::Engine::isPaused() ? 1 : 0, jasperengine::Engine::isFocused() ? 1 : 0,
+                            jasperengine::AudioMixer::isPlatformPaused() ? 1 : 0);
+    }
 }

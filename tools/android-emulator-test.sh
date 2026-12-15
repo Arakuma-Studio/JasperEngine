@@ -66,6 +66,13 @@
 #                       (HOME), kill its process (am kill, as Android does to a backgrounded app)
 #                       and launch it again; the expected lines are then checked on the new
 #                       process only (SaveGame's slot survives: tools/test-projects/savegame)
+#   --notify-leave      once the engine is ready (after --task-relaunch, on the survivor), leave the
+#                       game as a tap on another app's notification does: post one (`cmd notification
+#                       post`) that opens Settings (else another package's launcher activity), pull the
+#                       shade, tap it at its bounds (`uiautomator dump`). Once the game is stopped it
+#                       must be paused with its audio (the engine's '[android] lifecycle' lines) and its
+#                       scripts must not hear a resume; back through the launcher it must resume once.
+#                       The lifecycle lines of the round trip go in notify-leave.txt
 #   --locale-change TAG once the expected lines are in, set the system language to TAG
 #                       (`adb shell cmd locale set-system-locales`, falling back to the app's own
 #                       locales, `cmd locale set-app-locales`) while the game runs, and require its
@@ -149,7 +156,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
-    sed -n '2,130p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,138p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -195,6 +202,7 @@ TASK_RELAUNCH=""
 TASK_RELAUNCH_AFTER=14
 TASK_RELAUNCH_AT=""
 PLAIN_START=0
+NOTIFY_LEAVE=0
 VIEW_LOSS=0
 ONCES=()
 KILL_AFTER=""
@@ -227,6 +235,7 @@ while [[ $# -gt 0 ]]; do
             TASK_RELAUNCH="${TASK_RELAUNCH:+$TASK_RELAUNCH }$2"; shift 2 ;;
         --task-relaunch-at) TASK_RELAUNCH_AT="$2"; shift 2 ;;
         --plain-start) PLAIN_START=1; shift ;;
+        --notify-leave) NOTIFY_LEAVE=1; shift ;;
         --task-relaunch-after)
             [[ "$2" =~ ^[0-9]+$ ]] || { echo "android-emulator-test: --task-relaunch-after takes seconds (got $2)" >&2; exit 2; }
             TASK_RELAUNCH_AFTER="$2"; shift 2 ;;
@@ -326,7 +335,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
     -v "$ROOT:/src" -w /src \
     -e HOME=/src/build/.cache/home \
     -e APK="$APK_IN" -e BUNDLETOOL="$BUNDLETOOL_IN" -e OUT="/src/$OUT" -e ORDERED="$ORDERED" -e TIMEOUT="$TIMEOUT" -e SECONDS_TO_RUN="$SECONDS_TO_RUN" \
-    -e TWO_FINGER_TAP="$TWO_FINGER_TAP" -e TAP_AFTER="$TAP_AFTER" -e RELAUNCH="$RELAUNCH" -e TASK_RELAUNCH="$TASK_RELAUNCH" -e TASK_RELAUNCH_AFTER="$TASK_RELAUNCH_AFTER" -e TASK_RELAUNCH_AT="$TASK_RELAUNCH_AT" -e PLAIN_START="$PLAIN_START" -e VIEW_LOSS="$VIEW_LOSS" -e READY="$READY" -e LOCALE_CHANGE="$LOCALE_CHANGE" \
+    -e TWO_FINGER_TAP="$TWO_FINGER_TAP" -e TAP_AFTER="$TAP_AFTER" -e RELAUNCH="$RELAUNCH" -e TASK_RELAUNCH="$TASK_RELAUNCH" -e TASK_RELAUNCH_AFTER="$TASK_RELAUNCH_AFTER" -e TASK_RELAUNCH_AT="$TASK_RELAUNCH_AT" -e PLAIN_START="$PLAIN_START" -e NOTIFY_LEAVE="$NOTIFY_LEAVE" -e VIEW_LOSS="$VIEW_LOSS" -e READY="$READY" -e LOCALE_CHANGE="$LOCALE_CHANGE" \
     -e IME_AFTER="$IME_AFTER" -e IME_EDITOR_INFO="$IME_EDITOR_INFO" \
     -e EXPECT_NATIVE_CRASH="$EXPECT_NATIVE_CRASH" -e KILL_AFTER="$KILL_AFTER" \
     -e SCENES="${SCENES[*]+"${SCENES[*]}"}" -e SETPROPS="$SETPROP_LINES" -e PUSHES="$PUSH_LINES" -e SCREENSHOT_ON_PRESENT="$([[ -n "$GOLDEN" ]] && echo 1 || echo 0)" \
@@ -635,6 +644,95 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             touch "$DIR/.probed" "$DIR/.relaunched"
             touch "$DIR/.probed" "$DIR/.relaunched"
 
+            # leaving through a notification of another app (--notify-leave): the shade pulled over the
+            # game, the notification tapped, its activity in front; the game is paused with its audio
+            # until it is in front again, then resumed once
+            notifyleft=""
+            if [[ "$NOTIFY_LEAVE" == 1 && -z "${crashes:-}" ]]; then
+                start=$SECONDS
+                until adb logcat -d -v tag | grep -q "I/JasperEngine: Engine ready:"; do
+                    (( SECONDS - start > TIMEOUT )) && break
+                    sleep 1
+                done
+                sleep 3
+                lifecycle_lines() { adb logcat -d -v tag | grep "I/JasperEngine: \[android\] lifecycle " || true; }
+                # the other app: Settings where the image has it, else another package with a launcher activity
+                target="$(adb shell cmd package resolve-activity --brief -a android.settings.SETTINGS 2>/dev/null | tail -1 | tr -d "\r ")"
+                if [[ "$target" != */* ]]; then
+                    target="$(adb shell cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER 2>/dev/null |
+                        tr -d "\r " | grep / | grep -v "^$PACKAGE/" | head -1 || true)"
+                fi
+                before="$(lifecycle_lines | wc -l | tr -d " ")"
+                resumes="$(adb logcat -d -v tag | grep -c "I/JasperEngine: \[gate\] app resumed" || true)"
+                bounds=""
+                if [[ "$target" == */* ]]; then
+                    log "leaving by a notification that opens $target"
+                    adb shell cmd notification post -t JasperLeave -c activity -n "$target" -f 0x10000000 jasperleave Leave \
+                        > "$DIR/notify-post.txt" 2>&1 || true
+                    sleep 2
+                    adb shell cmd statusbar expand-notifications
+                    for attempt in 1 2 3 4 5; do
+                        sleep 2
+                        adb shell uiautomator dump /sdcard/jasper-ui.xml > "$DIR/notify-dump.txt" 2>&1 || true
+                        adb shell cat /sdcard/jasper-ui.xml > "$DIR/notify-ui.xml" 2>/dev/null || true
+                        bounds="$(tr ">" "\n" < "$DIR/notify-ui.xml" | grep -F "text=\"JasperLeave\"" | head -1 |
+                            grep -oE "bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" | grep -oE "[0-9]+" | tr "\n" " " || true)"
+                        [[ -n "$bounds" ]] && break
+                    done
+                fi
+                if [[ "$target" != */* ]]; then
+                    notifyleft="MISSING      another app for the notification to open (no Settings, no launcher activity of another package)"
+                elif [[ -z "$bounds" ]]; then
+                    notifyleft="MISSING      the notification in the shade (title JasperLeave: notify-post.txt, notify-dump.txt, notify-ui.xml)"
+                else
+                    read -r x1 y1 x2 y2 <<< "$bounds"
+                    log "tapping the notification at $(( (x1 + x2) / 2 )),$(( (y1 + y2) / 2 ))"
+                    adb shell input tap $(( (x1 + x2) / 2 )) $(( (y1 + y2) / 2 ))
+                    # the game stopped (not visible); then what it holds while the other app is in front
+                    start=$SECONDS
+                    until lifecycle_lines | tail -n +$((before + 1)) | grep -q "lifecycle STOP"; do
+                        (( SECONDS - start > TIMEOUT )) && break
+                        sleep 1
+                    done
+                    sleep 5
+                    adb shell dumpsys activity activities > "$DIR/notify-activities.txt" 2>&1 || true
+                    away="$(lifecycle_lines | tail -n +$((before + 1)))"
+                    away_count="$(echo "$away" | grep -c . || true)"
+                    away_resumes="$(adb logcat -d -v tag | grep -c "I/JasperEngine: \[gate\] app resumed" || true)"
+                    front="$(grep -m1 -E "topResumedActivity|mResumedActivity" "$DIR/notify-activities.txt" | tr -d "\r" || true)"
+                    log "back to the game (the launcher)"
+                    adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n "$activity" \
+                        > "$DIR/notify-return.txt" 2>&1 || true
+                    start=$SECONDS
+                    until lifecycle_lines | tail -n +$((before + away_count + 1)) | grep -q "lifecycle GAINED_FOCUS"; do
+                        (( SECONDS - start > TIMEOUT )) && break
+                        sleep 1
+                    done
+                    sleep 3
+                    back="$(lifecycle_lines | tail -n +$((before + away_count + 1)))"
+                    back_resumes="$(adb logcat -d -v tag | grep -c "I/JasperEngine: \[gate\] app resumed" || true)"
+                    # the system side of the round trip: the activity callbacks and the window focus
+                    adb logcat -d -b events -v threadtime 2>/dev/null | grep -E "wm_on_|wm_set_resumed|input_focus|wm_pause|wm_stop|wm_resume" \
+                        > "$DIR/notify-events.txt" || true
+                    { echo "away (front: ${front:-unknown}):"; echo "$away"; echo "back:"; echo "$back"; } | sed -E "s/.*\] lifecycle /  /" > "$DIR/notify-leave.txt"
+                    if ! echo "$away" | grep -q "lifecycle STOP"; then
+                        notifyleft="MISSING      the game stopped after the notification tap (notify-leave.txt)"
+                    elif [[ "$front" == *"$PACKAGE/"* ]]; then
+                        notifyleft="MISSING      the other app in front after the notification tap (notify-activities.txt)"
+                    elif ! echo "$away" | tail -1 | grep -q "paused 1 focused 0 audio paused 1"; then
+                        notifyleft="MISSING      the game paused with its audio while the other app is in front (last: $(echo "$away" | tail -1 | sed -E "s/.*\] lifecycle //"); notify-leave.txt)"
+                    elif (( away_resumes != resumes )); then
+                        notifyleft="MISSING      no resume heard by the scripts while the other app is in front ($((away_resumes - resumes)) [gate] app resumed)"
+                    elif ! echo "$back" | tail -1 | grep -q "paused 0 focused 1 audio paused 0"; then
+                        notifyleft="MISSING      the game resumed with its audio back in front (last: $(echo "$back" | tail -1 | sed -E "s/.*\] lifecycle //"); notify-leave.txt)"
+                    elif (( back_resumes != away_resumes + 1 )); then
+                        notifyleft="MISSING      one resume heard by the scripts back in front ($((back_resumes - away_resumes)) [gate] app resumed)"
+                    else
+                        notifyleft="found        notification leave: paused with its audio while away ($(echo "$away" | sed -E "s/.*\] lifecycle ([A-Z_]+).*/\1/" | tr "\n" " ")), resumed once back"
+                    fi
+                fi
+            fi
+
             if [[ -n "$KILL_AFTER" ]]; then
                 start=$SECONDS
                 until adb logcat -d -v tag | grep -qF -- "$KILL_AFTER"; do
@@ -827,6 +925,10 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 n="$(grep -c -F -- "$once" "$DIR/logcat.txt" || true)"
                 if (( n > 1 )); then echo "MORE THAN ONCE $n lines contain: $once" >> "$DIR/result.txt"; result=1; fi
             done < "$OUT/once.txt"
+            if [[ -n "$notifyleft" ]]; then
+                echo "$notifyleft" >> "$DIR/result.txt"
+                [[ "$notifyleft" == found* ]] || result=1
+            fi
             if [[ -n "$localechanged" ]]; then
                 echo "$localechanged" >> "$DIR/result.txt"
                 [[ "$localechanged" == found* ]] || result=1
