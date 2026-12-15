@@ -8,6 +8,8 @@
 
 #include "audio/AudioImportSettings.h"
 #include "buildprofile/BuildProfile.h"
+#include "bundle/BundleDefinition.h"
+#include "bundle/BundleKeys.h"
 #include "model/ModelImportSettings.h"
 #include "pixelart/PaletteSwapChecks.h"
 #include "pixelart/aseprite/AsepriteImport.h"
@@ -81,6 +83,14 @@ TEST(YamlValue, ModelSettingsCopyOwnsItsUnknownKeys) {
 
 TEST(YamlValue, BuildProfileCopyOwnsItsUnknownKeys) {
     expectOwnNode(&BuildProfile::unknown, BuildProfile());
+}
+
+// the content bundles' files: a bundle's definition, and the project's signing keys
+TEST(YamlValue, BundleFilesCopyOwnTheirUnknownKeys) {
+    expectOwnNode(&BundleDefinition::unknown, BundleDefinition());
+    expectOwnNode(&BundlePublicKey::unknown, BundlePublicKey());
+    expectOwnNode(&BundleContentKeyId::unknown, BundleContentKeyId());
+    expectOwnNode(&BundleSigningFile::unknown, BundleSigningFile());
 }
 
 TEST(YamlValue, PresetCopyOwnsItsValuesAndUnknownKeys) {

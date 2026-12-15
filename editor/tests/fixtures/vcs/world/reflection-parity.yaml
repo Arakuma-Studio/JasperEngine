@@ -9,6 +9,11 @@ AllComponents:
     rotation: {x: 0, y: 0, z: 0, w: 1}
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 13, 0, 0, 1]
+  AmbienceZoneComponent:
+    position: [122, 0, 0]
+    rotation: {x: 0, y: 0, z: 0, w: 1}
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 122, 0, 0, 1]
   AnimationComponent:
     position: [14, 0, 0]
     rotation: {x: 0, y: 0, z: 0, w: 1}
@@ -24,6 +29,16 @@ AllComponents:
     rotation: {x: 0, y: 0, z: 0, w: 1}
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 77, 0, 0, 1]
+  AreaEffector2DComponent:
+    position: [128, 0, 0]
+    rotation: {x: 0, y: 0, z: 0, w: 1}
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 128, 0, 0, 1]
+  AreaEffectorComponent:
+    position: [127, 0, 0]
+    rotation: {x: 0, y: 0, z: 0, w: 1}
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 127, 0, 0, 1]
   AudioListenerComponent:
     position: [113, 0, 0]
     rotation: {x: 0, y: 0, z: 0, w: 1}
@@ -189,6 +204,16 @@ AllComponents:
     rotation: {x: 0, y: 0, z: 0, w: 1}
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 57, 0, 0, 1]
+  LaunchPad2DComponent:
+    position: [126, 0, 0]
+    rotation: {x: 0, y: 0, z: 0, w: 1}
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 126, 0, 0, 1]
+  LaunchPadComponent:
+    position: [125, 0, 0]
+    rotation: {x: 0, y: 0, z: 0, w: 1}
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 125, 0, 0, 1]
   LayoutGroupComponent:
     position: [47, 0, 0]
     rotation: {x: 0, y: 0, z: 0, w: 1}
@@ -344,6 +369,11 @@ AllComponents:
     rotation: {x: 0, y: 0, z: 0, w: 1}
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 34, 0, 0, 1]
+  PostProcessingVolumeComponent:
+    position: [124, 0, 0]
+    rotation: {x: 0, y: 0, z: 0, w: 1}
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 124, 0, 0, 1]
   PrefabComponent:
     position: [19, 0, 0]
     rotation: {x: 0, y: 0, z: 0, w: 1}
@@ -430,10 +460,10 @@ AllComponents:
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 7, 0, 0, 1]
   SliderComponent:
-    position: [122, 0, 0]
+    position: [131, 0, 0]
     rotation: {x: 0, y: 0, z: 0, w: 1}
     scale: [1, 1, 1]
-    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 122, 0, 0, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 131, 0, 0, 1]
   SortingGroupComponent:
     position: [95, 0, 0]
     rotation: {x: 0, y: 0, z: 0, w: 1}
@@ -484,6 +514,16 @@ AllComponents:
     rotation: {x: 0, y: 0, z: 0, w: 1}
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 109, 0, 0, 1]
+  SurfaceEffector2DComponent:
+    position: [130, 0, 0]
+    rotation: {x: 0, y: 0, z: 0, w: 1}
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 130, 0, 0, 1]
+  SurfaceEffectorComponent:
+    position: [129, 0, 0]
+    rotation: {x: 0, y: 0, z: 0, w: 1}
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 129, 0, 0, 1]
   TerrainComponent:
     position: [5, 0, 0]
     rotation: {x: 0, y: 0, z: 0, w: 1}
@@ -614,3 +654,8 @@ AllComponents:
     rotation: {x: 0, y: 0, z: 0, w: 1}
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 104, 0, 0, 1]
+  WorldMarkerComponent:
+    position: [123, 0, 0]
+    rotation: {x: 0, y: 0, z: 0, w: 1}
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 123, 0, 0, 1]

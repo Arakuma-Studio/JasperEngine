@@ -7,6 +7,7 @@
 #include "component/ScrollbarComponent.h"
 #include "component/SliderComponent.h"
 #include "component/Transform.h"
+#include "object/TerrainEdit.h"
 #include "component/DecalProjectorComponent.h"
 #include "component/GridComponent.h"
 #include "component/TilemapLayerComponent.h"
@@ -131,6 +132,9 @@ namespace {
         target = source;
         target.shape = nullptr;
         target.surface = nullptr;
+#ifdef JASPERENGINE_PHYSICS_3D
+        target.partSurfaces.clear();
+#endif
         target.dirty = true;
         target.materialInstance.reset();
         target.ownsMaterialInstance = false;
@@ -188,6 +192,7 @@ namespace {
         {"material.emissiveTexture", SubmeshOverride_EmissiveTexture},
         {"material.metallicRoughnessTexture", SubmeshOverride_MetallicRoughnessTexture},
         {"material.occlusionTexture", SubmeshOverride_OcclusionTexture},
+        {"material.occlusionTexCoord", SubmeshOverride_OcclusionTexture},
         {"material.normalTexture", SubmeshOverride_NormalTexture},
         {"material.shader", SubmeshOverride_Shader},
         {"material.shaderParams", SubmeshOverride_ShaderParams},
@@ -1342,8 +1347,10 @@ void editor::Catalog::updateEntity(EntityRegistry* registry, Entity entity, uint
             tilemap->needUpdateTilemap = true;
         }
     }
-    if (updateFlags & (UpdateFlags_Terrain | UpdateFlags_Terrain_Texture | UpdateFlags_Terrain_Foliage)){
+    if (updateFlags & (UpdateFlags_Terrain | UpdateFlags_Terrain_Texture | UpdateFlags_Terrain_Foliage | UpdateFlags_Terrain_Physics)){
         if (TerrainComponent* terrain = registry->findComponent<TerrainComponent>(entity)){
+            if (updateFlags & UpdateFlags_Terrain_Physics)
+                markTerrainLayerMaterials(*terrain);
             if (updateFlags & UpdateFlags_Terrain)
                 terrain->needUpdateTerrain = true;
             if (updateFlags & UpdateFlags_Terrain_Texture)

@@ -20,6 +20,7 @@
 
 #include "json.hpp"
 
+#include <cstdint>
 #include <string>
 
 namespace jasperengine::console::remote {
@@ -65,6 +66,12 @@ namespace jasperengine::console::remote {
     JASPERENGINE_API bool pending();
     // Engine::runFrame: runs up to REQUESTS_PER_FRAME waiting requests and hands their answers back
     JASPERENGINE_API void serviceRequests();
+    // test support: lines dropped because their client closed before the main thread took them
+    JASPERENGINE_API int goneClientLinesForTests();
+    // test support: called on the listener thread, lock held, once a request is queued and before
+    // the main thread can take it, with its client's socket (a SOCKET on Windows, else a descriptor);
+    // nullptr: none
+    JASPERENGINE_API void setQueuedHookForTests(void (*hook)(uintptr_t client));
 
 #endif
 

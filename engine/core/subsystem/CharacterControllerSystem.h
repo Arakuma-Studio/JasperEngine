@@ -101,6 +101,8 @@ namespace jasperengine{
         void pushOutOfKinematics(Runtime& runtime, CharacterControllerComponent& controller, float dt);
         void writeTransform(Runtime& runtime, const Vector3& worldPosition, float yawDelta);
         void deliverHits(Entity entity, const Vector3& motion);
+        // R17: the move by externalVelocity after the world step
+        void moveExternal(Runtime& runtime, CharacterControllerComponent& controller, float dt);
         float moveDelta() const;
 
     public:
@@ -135,6 +137,10 @@ namespace jasperengine{
         void clear();
 
         bool isInnerBody(const JPH::BodyID& body) const;
+        // The colliders the controller's capsule touches or comes within `grow` of, triggers
+        // included, as (body GameObject, combined collider index) (docs/specs/physics-gameplay-volumes.md
+        // R7, R16); false without a character
+        bool overlaps(Entity entity, float grow, std::vector<std::pair<Entity, int>>& out);
         // the controller entity of a character (the CharacterVsCharacter contacts)
         static Entity entityOf(const JPH::CharacterVirtual* character);
     };

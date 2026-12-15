@@ -203,12 +203,13 @@ namespace {
             }
             result = batch->setFx(slot, values);
         } else {
+            // (the stride before the vector: luaL_checkinteger raises, and luaL_error longjmps over its destructor)
+            const int stride = lua_isnoneornil(L, 3) ? (stream == BatchStream::POSITIONS ? 2 : 1) : (int)luaL_checkinteger(L, 3);
             std::vector<float> values;
             if (!readNumbers(L, 2, values)) {
                 sortingCopyError(error, std::string(name) + ": a table of numbers");
                 return false;
             }
-            const int stride = lua_isnoneornil(L, 3) ? (stream == BatchStream::POSITIONS ? 2 : 1) : (int)luaL_checkinteger(L, 3);
             if (stream == BatchStream::POSITIONS) result = batch->setPositions(values, stride);
             else if (stream == BatchStream::ROTATIONS) result = batch->setRotations(values);
             else if (stream == BatchStream::SCALES) result = batch->setScales(values, stride);

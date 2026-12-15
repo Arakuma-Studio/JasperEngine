@@ -5,7 +5,8 @@ normal slot infers `normal`; reimport_textures cooks three families; the report'
 edited on disk goes stale and cooks again (S05).
 
 The project is tools/fixtures/textures (tools/fixtures/textures/generate.py), opened from a copy:
-it has no metas, so the editor infers every texture's settings when it opens it (R2, R30).
+it has no metas, so the editor infers every texture's settings when it opens it and writes down those of
+the textures something uses (R2, R30, Deviations 30): an unused one keeps a meta without them.
 """
 
 from __future__ import annotations
@@ -89,6 +90,10 @@ async def test_inference_on_first_open(ed: Editor):
     ed.check_eq(info["inferred"]["type"], "normal")
     ed.check_eq(info["stored"]["type"], "normal")
     ed.check_eq(info["resolved"]["desktop"]["srgb"], False)
+    # nothing uses gradient.png: its inference stays in memory, its meta as S04 wrote it
+    gradient = await ed.call("get_texture_import_settings", path="assets/textures/gradient.png")
+    ed.check_eq(gradient["stored"], None, f"an unused texture's settings are not written: {gradient}")
+    ed.check_eq(gradient["inferred"]["reason"], "no references")
     # the spot mask is CPU-readable (R3), the occlusion map single channel
     mask = await ed.call("get_texture_import_settings", path="assets/textures/ao.png")
     ed.check(mask["inferred"]["cpu_readable"], f"spot mask is CPU-readable: {mask['inferred']}")

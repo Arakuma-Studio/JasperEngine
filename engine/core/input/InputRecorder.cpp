@@ -48,6 +48,9 @@ namespace {
         RecordOptions options;
         std::shared_ptr<RecordedInput> buffer;
         uint64_t startFrames = 0;
+        // frames run while the game's events were paused (the editor's Pause): not recording frames,
+        // as a replay holds through them (replay-transport-and-benchmark.md R8)
+        uint64_t pausedFrames = 0;
         uint32_t truncatedFrame = 0;     // the frame the cap stopped it on: where its replay ends
         bool pointerKnown = false;       // where the last recorded mouse event left the pointer
         float pointerX = 0.0f, pointerY = 0.0f;
@@ -55,6 +58,7 @@ namespace {
         bool truncated = false;
         std::vector<std::string> probePaths;
         std::vector<Checkpoint> checkpoints;
+        std::vector<Marker> markers;
         ScriptJson values = ScriptJson::object();
         std::vector<Gate> gates;
         uint64_t nextGate = 1;
@@ -63,6 +67,11 @@ namespace {
     RecorderState& recorder(){
         static RecorderState s;
         return s;
+    }
+
+    // the recording's frames so far: the update frames counted since it began, the paused ones out
+    uint32_t recorderFrame(const RecorderState& s){
+        return static_cast<uint32_t>(Engine::getTotalGameFrames() - s.startFrames - s.pausedFrames);
     }
 
     void updateActive(RecorderState& s, std::atomic<int>& active){
@@ -290,10 +299,12 @@ bool InputRecorder::begin(const RecordOptions& options, std::string& error){
     s.buffer->header.kind = ScriptKind::Recording;
     s.buffer->textPool.reserve(64 * 1024);
     s.startFrames = Engine::getTotalGameFrames();
+    s.pausedFrames = 0;
     s.bytes = 0;
     s.truncated = false;
     s.pointerKnown = false;
     s.checkpoints.clear();
+    s.markers.clear();
     // the probes, chosen now (R17)
     const std::vector<Scene*> scenes = Engine::getSceneLayers();
     const std::vector<StateProbe> probes = options.probes.empty() ? chooseProbes(scenes) : findProbes(scenes, options.probes);
@@ -358,7 +369,7 @@ bool InputRecorder::record(const RecordedEvent& event, std::string_view text){
         }
         if (s.recording && !unmoved && !(event.kind == RecordKind::KeyDown && (event.flags & 1))) {
             RecordedInput& buffer = *s.buffer;
-            const uint32_t frame = static_cast<uint32_t>(Engine::getTotalGameFrames() - s.startFrames);
+            const uint32_t frame = recorderFrame(s);
             // consecutive mouse moves of a frame: the last one (all of them while the pointer is captured)
             RecordedEvent* last = buffer.count ? &buffer.chunks.back()[(buffer.count - 1) % CHUNK_RECORDS] : nullptr;
             RecordedEvent* slot = nullptr;
@@ -415,9 +426,16 @@ void InputRecorder::afterUpdate(){
     uint32_t frame = 0;
     {
         std::lock_guard<std::mutex> lock(s.mutex);
-        if (!s.recording || s.options.checkpointFrames <= 0)
+        if (!s.recording)
             return;
-        frame = static_cast<uint32_t>(Engine::getTotalGameFrames() - s.startFrames);
+        // a frame of the editor's Pause runs no game: it is not one of the recording's
+        if (Engine::areGameEventsPaused()) {
+            s.pausedFrames++;
+            return;
+        }
+        if (s.options.checkpointFrames <= 0)
+            return;
+        frame = recorderFrame(s);
         if (frame == 0 || frame % static_cast<uint32_t>(s.options.checkpointFrames) != 0)
             return;
         probes = s.probePaths;
@@ -435,9 +453,11 @@ std::shared_ptr<RecordedInput> InputRecorder::end(){
         return nullptr;
     std::shared_ptr<RecordedInput> buffer = std::move(s.buffer);
     buffer->header.checkpoints = std::move(s.checkpoints);
+    buffer->header.markers = std::move(s.markers);
     buffer->header.truncated = s.truncated;
-    buffer->header.frames = s.truncated ? s.truncatedFrame : static_cast<uint32_t>(Engine::getTotalGameFrames() - s.startFrames);
+    buffer->header.frames = s.truncated ? s.truncatedFrame : recorderFrame(s);
     s.checkpoints.clear();
+    s.markers.clear();
     s.recording = false;
     s.buffer.reset();
     updateActive(s, active);
@@ -447,7 +467,7 @@ std::shared_ptr<RecordedInput> InputRecorder::end(){
 uint32_t InputRecorder::frame(){
     RecorderState& s = recorder();
     std::lock_guard<std::mutex> lock(s.mutex);
-    return s.buffer ? static_cast<uint32_t>(Engine::getTotalGameFrames() - s.startFrames) : 0;
+    return s.buffer ? recorderFrame(s) : 0;
 }
 
 size_t InputRecorder::events(){
@@ -460,6 +480,30 @@ bool InputRecorder::truncated(){
     RecorderState& s = recorder();
     std::lock_guard<std::mutex> lock(s.mutex);
     return s.truncated;
+}
+
+// ================================================================== markers
+
+bool InputRecorder::marker(const std::string& name, std::string& error){
+    RecorderState& s = recorder();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (!s.recording) {
+        error = "no recording runs (InputRecording.start or Record Input first)";
+        return false;
+    }
+    if (const std::string problem = markerNameProblem(name); !problem.empty()) {
+        error = "a marker's " + problem;
+        return false;
+    }
+    if (s.markers.size() >= SCRIPT_MAX_MARKERS) {
+        error = "at most " + std::to_string(SCRIPT_MAX_MARKERS) + " markers";
+        return false;
+    }
+    // the frames run once this frame ends, wherever in the frame the call is: before the frame counts
+    // itself (an input action's or button's callback, a scene load at the frame's start) it is one
+    // more than the count. A replay paused at the marker shows the state the frame that set it left
+    s.markers.push_back({recorderFrame(s) + (Engine::isGameFrameCounted() ? 0u : 1u), name});
+    return true;
 }
 
 // ================================================================== checkpoint values

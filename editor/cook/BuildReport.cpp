@@ -293,6 +293,7 @@ namespace {
         void boolean(bool value){
             other();
             if (!frames.empty() && frames.back() == Frame::RuntimeItem && pending == "broad") runtime.broad = value;
+            if (!frames.empty() && frames.back() == Frame::AudioItem && pending == "cached") audio.cached = value;
         }
         void string(std::string& value){
             const Frame top = frames.empty() ? Frame::Skip : frames.back();
@@ -328,6 +329,13 @@ namespace {
                 if (pending == "bake") unbaked.bake = std::move(value);
                 else if (pending == "name") unbaked.name = std::move(value);
                 else if (pending == "scene") unbaked.scene = std::move(value);
+            } else if (top == Frame::AudioItem){
+                if (pending == "path") audio.path = std::move(value);
+                else if (pending == "platform") audio.platform = std::move(value);
+                else if (pending == "kept") audio.kept = std::move(value);
+                else if (pending == "note") audio.note = std::move(value);
+                else if (pending == "load_before") audio.loadBefore = std::move(value);
+                else if (pending == "load_after") audio.loadAfter = std::move(value);
             }
         }
         // false: the scanner skips the object
@@ -348,6 +356,7 @@ namespace {
             else if (top == Frame::StrippedList){ next = Frame::StrippedItem; strippedItem = BuildReportStripped(); }
             else if (top == Frame::RuntimeList){ next = Frame::RuntimeItem; runtime = BuildReportRuntimeKept(); }
             else if (top == Frame::UnbakedList){ next = Frame::UnbakedItem; unbaked = BuildReportUnbakedLight(); }
+            else if (top == Frame::AudioList){ next = Frame::AudioItem; audio = BuildReportAudioCook(); }
             if (next == Frame::Skip) return false;
             frames.push_back(next);
             return true;
@@ -370,6 +379,8 @@ namespace {
                 report.runtimeKept.push_back(std::move(runtime));
             } else if (top == Frame::UnbakedItem){
                 report.lightsWithoutBakedData.push_back(std::move(unbaked));
+            } else if (top == Frame::AudioItem){
+                report.audioCook.push_back(std::move(audio));
             }
         }
         bool startArray(){
@@ -382,6 +393,7 @@ namespace {
             else if (top == Frame::Top && pending == "stripped" && !comparisonOnly) next = Frame::StrippedList;
             else if (top == Frame::Top && pending == "runtime_paths_kept" && !comparisonOnly) next = Frame::RuntimeList;
             else if (top == Frame::Top && pending == "lights_without_baked_data" && !comparisonOnly) next = Frame::UnbakedList;
+            else if (top == Frame::Top && pending == "audio_cook" && !comparisonOnly) next = Frame::AudioList;
             else if (top == Frame::ReachAssets){ next = Frame::ReachItem; reachAsset = std::move(pending); reachParts = 0; }
             if (next == Frame::Skip) return false;
             frames.push_back(next);
@@ -423,13 +435,20 @@ namespace {
                 else if (pending == "line") runtime.line = (uint32_t)value;
             } else if (top == Frame::UnbakedItem){
                 if (pending == "entity") unbaked.entity = value;
+            } else if (top == Frame::AudioItem){
+                if (pending == "after_bytes") audio.afterBytes = value;
+                else if (pending == "before_bytes") audio.beforeBytes = value;
+                else if (pending == "rate") audio.rate = value;
+                else if (pending == "source_rate") audio.sourceRate = value;
+                else if (pending == "channels") audio.channels = value;
+                else if (pending == "source_channels") audio.sourceChannels = value;
             } else if (top == Frame::ReachItem){
                 reachParts = 100;   // not a string: the entry is dropped
             }
         }
 
     private:
-        enum class Frame { Top, Categories, FileList, FileItem, LeftList, LeftItem, Reach, ReachAssets, ReachItem, BudgetList, BudgetItem, StrippedList, StrippedItem, RuntimeList, RuntimeItem, UnbakedList, UnbakedItem, Skip };
+        enum class Frame { Top, Categories, FileList, FileItem, LeftList, LeftItem, Reach, ReachAssets, ReachItem, BudgetList, BudgetItem, StrippedList, StrippedItem, RuntimeList, RuntimeItem, UnbakedList, UnbakedItem, AudioList, AudioItem, Skip };
 
         BuildReport& report;
         bool comparisonOnly = false;
@@ -445,6 +464,7 @@ namespace {
         BuildReportStripped strippedItem;
         BuildReportRuntimeKept runtime;
         BuildReportUnbakedLight unbaked;
+        BuildReportAudioCook audio;
         std::string reachAsset;
         std::string reachPart[4];
         size_t reachParts = 0;
@@ -656,6 +676,27 @@ std::string BuildReport::toText() const{
     w.out.reserve(256 + (files.size() + largest.size()) * 120 + (reachability ? reachability->size() * 110 : 0) + leftOut.size() * 80);
     bool first = true;
     w.out += '{';
+    if (!audioCook.empty()){
+        w.key("audio_cook", 1, first);
+        w.lines(audioCook, [&w](const BuildReportAudioCook& row){
+            bool member = true;
+            w.out += '{';
+            w.member("after_bytes", member); w.number(row.afterBytes);
+            w.member("before_bytes", member); w.number(row.beforeBytes);
+            w.member("cached", member); w.out += row.cached ? "true" : "false";
+            w.member("channels", member); w.number(row.channels);
+            if (!row.kept.empty()){ w.member("kept", member); w.string(row.kept); }
+            w.member("load_after", member); w.string(row.loadAfter);
+            w.member("load_before", member); w.string(row.loadBefore);
+            if (!row.note.empty()){ w.member("note", member); w.string(row.note); }
+            w.member("path", member); w.string(row.path);
+            w.member("platform", member); w.string(row.platform);
+            w.member("rate", member); w.number(row.rate);
+            w.member("source_channels", member); w.number(row.sourceChannels);
+            w.member("source_rate", member); w.number(row.sourceRate);
+            w.out += '}';
+        });
+    }
     if (hasFiles){
         w.key("budgets", 1, first);
         w.lines(budgets, [&w](const BuildReportBudget& budget){

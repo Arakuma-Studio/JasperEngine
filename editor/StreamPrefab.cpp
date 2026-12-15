@@ -710,7 +710,7 @@ void editor::Stream::encodeMissingPrefab(YAML::Node& entityNode, Entity entity, 
 YAML::Node editor::Stream::encodePrefabComponent(const PrefabComponent& prefab) {
     YAML::Node node;
     node["name"] = prefab.name;
-    node["path"] = prefab.path;
+    node["path"] = portablePath(prefab.path);
     if (!prefab.guid.empty()) {
         node["guid"] = prefab.guid;
     }
@@ -725,7 +725,7 @@ PrefabComponent editor::Stream::decodePrefabComponent(const YAML::Node& node, co
     }
 
     if (node["name"]) prefab.name = node["name"].as<std::string>();
-    if (node["path"]) prefab.path = node["path"].as<std::string>();
+    if (node["path"]) prefab.path = portablePath(node["path"].as<std::string>());
     // A component written before GUIDs gets the one its path resolves to on import
     if (node["guid"]) {
         prefab.guid = node["guid"].as<std::string>();

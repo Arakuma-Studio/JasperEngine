@@ -88,6 +88,7 @@ DebugStatsSnapshot DebugStats::sample(){
     }
 
     AudioSystem::getVoiceCounts(s.audioVoices, s.audioVoicesMax);
+    s.audioVoiceTails = AudioSystem::getVoiceTailCount();
 
     const std::vector<Scene*> scenes = Engine::getSceneLayers();
     s.scenes = toCount(scenes.size());

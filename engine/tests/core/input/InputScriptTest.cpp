@@ -221,6 +221,57 @@ TEST(InputScriptFormat, RejectsBadFilesNamingTheFix){
     expectRejected(many, "more than 2000000 events");
 }
 
+// replay-transport-and-benchmark.md AC1: a recording's markers parse, write and parse equal; bad ones
+// are refused naming the index or the rule; findMarker picks the next one of a name, else the first
+TEST(InputScriptFormat, MarkersRoundTripAndValidate){
+    const std::string events = R"([{"frame": 0, "type": "key", "key": "a", "action": "down"}])";
+    const std::shared_ptr<ParsedScript> script = parsed(recordingFile(events, R"(, "frames": 300,
+        "markers": [{"frame": 40, "name": "lap"}, {"frame": 120, "name": "boss_start"}, {"frame": 200, "name": "lap"}])"));
+    const std::vector<Marker> expected = {{40, "lap"}, {120, "boss_start"}, {200, "lap"}};
+    EXPECT_EQ(script->header.markers, expected);
+    EXPECT_TRUE(script->header.extra.empty()) << "markers is a known key, not an unknown one kept aside";
+    std::string written, error;
+    ASSERT_TRUE(writeScript(*script, written, error)) << error;
+    EXPECT_NE(written.find("\"markers\": [\n    {\"frame\":40,\"name\":\"lap\"}"), std::string::npos) << written;
+    const std::shared_ptr<ParsedScript> again = parsed(written);
+    EXPECT_EQ(again->header.markers, expected);
+    EXPECT_TRUE(parsed(recordingFile(events))->header.markers.empty()) << "a file without markers has none";
+
+    // the next one of a name after a frame, else the first (a run to it restarts); none of a name: null
+    ASSERT_NE(findMarker(script->header, "lap", 0), nullptr);
+    EXPECT_EQ(findMarker(script->header, "lap", 0)->frame, 40u);
+    EXPECT_EQ(findMarker(script->header, "lap", 40)->frame, 200u);
+    EXPECT_EQ(findMarker(script->header, "lap", 250)->frame, 40u);
+    EXPECT_EQ(findMarker(script->header, "boss_start", 10)->frame, 120u);
+    EXPECT_EQ(findMarker(script->header, "nope", 0), nullptr);
+
+    expectRejected(recordingFile(events, R"(, "markers": [{"frame": 9, "name": "a"}, {"frame": 3, "name": "b"}])"),
+                   "markers[1]: frame 3 goes back in time");
+    expectRejected(recordingFile(events, R"(, "markers": [{"frame": 9, "name": ""}])"), "markers[0]: name must be 1 to 64 characters");
+    expectRejected(recordingFile(events, R"(, "markers": [{"frame": 9, "name": ")" + std::string(65, 'x') + R"("}])"),
+                   "markers[0]: name must be 1 to 64 characters");
+    expectRejected(recordingFile(events, R"(, "markers": [{"name": "a"}])"), "markers[0]: frame must be a whole number");
+    expectRejected(recordingFile(events, R"(, "markers": {"frame": 1})"), "markers must be an array");
+    std::string many = R"(, "markers": [)";
+    for (size_t i = 0; i <= SCRIPT_MAX_MARKERS; i++)
+        many += std::string(i ? "," : "") + R"({"frame": 1, "name": "m"})";
+    expectRejected(recordingFile(events, many + "]"), "at most 1000 markers");
+    expectRejected(recordingFile(events, R"(, "markers": [{"frame": 9, "name": "2024"}])"), "markers[0]: name \"2024\" is digits alone");
+    // characters, not bytes: 30 three-byte characters are a good name
+    std::string wide;
+    for (int i = 0; i < 30; i++) wide += "\xe3\x81\x82";
+    EXPECT_EQ(parsed(recordingFile(events, R"(, "markers": [{"frame": 9, "name": ")" + wide + R"("}])"))->header.markers.size(), 1u);
+    EXPECT_EQ(markerNameProblem(wide), "");
+    // a marker at frame 0 is the next one before any frame (a replay about to start)
+    const std::shared_ptr<ParsedScript> zero = parsed(recordingFile(events, R"(, "markers": [{"frame": 0, "name": "x"}, {"frame": 50, "name": "x"}])"));
+    EXPECT_EQ(findMarker(zero->header, "x", -1)->frame, 0u);
+    EXPECT_EQ(findMarker(zero->header, "x", 0)->frame, 50u);
+    // a script's own `markers` key (no fixed frames) stays an unknown key, kept on rewrite: old files load
+    const std::shared_ptr<ParsedScript> script2 = parsed(scriptFile(R"([{"type": "wait", "frames": 1}])", R"(, "markers": "mine")"));
+    EXPECT_TRUE(script2->header.markers.empty());
+    EXPECT_EQ(script2->header.extra["markers"], "mine");
+}
+
 TEST(InputScriptFormat, RandomBytesNeverCrash){
     const std::string sample = recordingFile(R"([
         {"frame": 0, "type": "key", "key": "right", "action": "down", "mods": ["shift"]},
@@ -349,6 +400,34 @@ TEST_F(InputScriptPlayerTest, SpacesLandOnTheCanvas){
     runFrame(player, 2);
     EXPECT_NEAR(Input::getMousePosition().x, 64.0f, 1e-2f);
     EXPECT_NEAR(Input::getMousePosition().y, 36.0f, 1e-2f);
+}
+
+// #1198: an agent's touch and mouse at canvas (1104, 407) on a 1280 x 720 screen and canvas arrive
+// at (1104, 407), not a hair above the row (main: 406.99997, the HTML UI's row 406)
+TEST_F(InputScriptPlayerTest, CanvasPointsArriveExactlyOnAnIdentityView){
+    test::TestSystem::get().setScreenSize(1280, 720);
+    Engine::setCanvasSize(1280, 720);
+    Engine::systemViewChanged();
+    auto script = parsed(scriptFile(R"([
+        {"type": "touch", "action": "start", "pointer": 2, "x": 1086, "y": 418, "space": "canvas"},
+        {"type": "touch", "action": "move", "pointer": 2, "x": 1104, "y": 407, "space": "canvas"},
+        {"type": "touch", "action": "end", "pointer": 2, "x": 1104, "y": 407, "space": "canvas"},
+        {"type": "mouse", "action": "move", "x": 1104, "y": 407, "space": "canvas"}
+    ])", R"(, "gap_frames": 1)"));
+    ScriptPlayer player(script, PlayerHost(), PlayOptions());
+    runFrame(player, 0);
+    EXPECT_EQ(Input::getTouchPosition(2).x, 1086.0f);
+    EXPECT_EQ(Input::getTouchPosition(2).y, 418.0f);
+    runFrame(player, 1);
+    EXPECT_EQ(Input::getTouchPosition(2).x, 1104.0f);
+    EXPECT_EQ(Input::getTouchPosition(2).y, 407.0f);
+    runFrame(player, 2);
+    runFrame(player, 3);
+    EXPECT_EQ(Input::getMousePosition().x, 1104.0f);
+    EXPECT_EQ(Input::getMousePosition().y, 407.0f);
+    test::TestSystem::get().setScreenSize(640, 360);
+    Engine::setCanvasSize(640, 360);
+    Engine::systemViewChanged();
 }
 
 TEST_F(InputScriptPlayerTest, WaitUntilChecksOncePerFrameAndTimesOut){

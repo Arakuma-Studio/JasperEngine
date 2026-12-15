@@ -357,6 +357,31 @@ void Mesh::setTexture(Framebuffer* framebuffer){
     writeMainTexture(scene, getTargetMeshes(), [framebuffer](Texture& texture) { texture.setFramebuffer(framebuffer); });
 }
 
+void Mesh::setTexture(const Texture& texture){
+    writeMainTexture(scene, getTargetMeshes(), [&texture](Texture& shown) {
+        shown = texture;
+        // a Sprite fixes the alpha border of a file it shows (AUTO), which is another pool entry
+        // of the file. A texture whose pixels a script writes (loaded Read/Write) is pinned, so it
+        // shows those pixels; any other file goes to the fixed entry as before (old content draws
+        // the same, and nothing is loaded here)
+        if (shown.getAlphaBorder() == TextureAlphaBorder::AUTO && texture.hasWritablePixels())
+            shown.setAlphaBorder(texture.isAlphaBorderFixed() ? TextureAlphaBorder::FIX : TextureAlphaBorder::KEEP);
+    });
+}
+
+Texture Mesh::getTexture() const{
+    const MeshTarget target = getFirstMesh();
+    const Submesh& submesh = target.mesh->submeshes[0];
+    const std::string main = mainTextureOf(scene, *target.mesh, submesh);
+    if (main.empty())
+        return submesh.material.baseColorTexture;
+    for (const auto& entry : submesh.material.shaderTextures){
+        if (entry.first == main)
+            return entry.second;
+    }
+    return Texture();
+}
+
 namespace {
     // as the editor's change of material.normalTexture (needUpdateTexture), and a reload when the
     // submesh gains or loses its normal map: the shader variant samples one or not (HAS_NORMAL_MAP)

@@ -212,6 +212,17 @@ namespace SoLoud
 		// Catches the source up with mPendingFrames before the mix reads it again. Base: reads and
 		// drops them (wrapping a loop at its loop point), the generic "tape" way.
 		virtual void applyHeld(float *aScratch, unsigned int aScratchSize);
+
+		// JasperEngine local patch: an effect tail (Soloud::setVoiceTail). After a natural end its
+		// filters go on for this long on silence, under a new handle; 0: none, the voice ends as upstream
+		float mTailSeconds;
+		// the handle it had before its tail; 0 until the tail starts
+		handle mTailOf;
+		// frames of the tail, at its rate when the tail started, and those played
+		unsigned int mTailFrames;
+		unsigned int mTailPlayed;
+		// the gain of the tail's last tenth (at most 1 s), a fade to 0; 1 otherwise
+		float mTailGain;
 	};
 
 	class Soloud;

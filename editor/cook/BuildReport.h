@@ -102,6 +102,21 @@ namespace jasperengine::editor {
         std::string name;           // its GameObject
     };
 
+    // The audio cook's decision for one clip whose Compression Format is Vorbis (absent when no clip
+    // asked for it): what would have shipped, what shipped, and why the original did when it did
+    struct BuildReportAudioCook {
+        std::string path;           // in the build ("assets/sfx/hit.wav")
+        std::string platform;       // "desktop", "mobile", "web" (a source export: the one they all share)
+        uint64_t beforeBytes = 0;   // what ships without the cook (a Force To Mono WAV: the mono one)
+        uint64_t afterBytes = 0;    // what shipped
+        std::string kept;           // why the bytes before shipped ("not smaller..."); empty: cooked
+        std::string note;           // a rate the cook could not take
+        uint64_t sourceRate = 0, rate = 0, sourceChannels = 0, channels = 0;
+        bool cached = false;        // from the cook cache, nothing encoded
+        // how Load Type Auto holds it in a game before and after (it goes by the file's size)
+        std::string loadBefore, loadAfter;
+    };
+
     // Windows Code Signing: what signed the build and which of its files (absent when it was off)
     struct BuildReportSigning {
         std::string method;                 // "pfx", "artifact_signing"
@@ -137,6 +152,7 @@ namespace jasperengine::editor {
         std::vector<BuildReportRuntimeKept> runtimeKept;
         // S105 R86 (absent when empty: a build without baked lighting writes the report it did)
         std::vector<BuildReportUnbakedLight> lightsWithoutBakedData;
+        std::vector<BuildReportAudioCook> audioCook;   // in path order
         BuildReportSigning signing;
         // a web build's download estimate (S99 R10: webDownloadGzipBytes); 0 for other builds
         uint64_t downloadBytesGzip = 0;

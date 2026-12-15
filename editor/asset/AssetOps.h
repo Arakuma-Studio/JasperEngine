@@ -51,6 +51,11 @@ namespace jasperengine::editor {
             std::vector<std::string> filesWritten;   // project-relative
             // copy: each .scene copied, by project-relative path of the copy
             std::vector<std::pair<std::string, SceneCopy>> copiedScenes;
+            // a copy from outside the project (an import): the .meta files of a copied folder whose
+            // asset is not in it (Unity's folder metas, orphans), left out (project-relative), and
+            // the Unity .meta files that came with their files: the copies keep their GUIDs
+            std::vector<std::string> metasSkipped;
+            size_t unityMetas = 0;
         };
 
         // The text references into a file or directory that moving or deleting it breaks

@@ -576,7 +576,7 @@ private:
         std::vector<uint8_t> rgba;
         std::string waiting;
         auto readyAfterDraw = [&system](std::string& pending) {
-            if (!system->isAllLoaded() || !SystemRender::isGpuCreationIdle() || TextureDataPool::getLoadingCount() != 0) {
+            if (!system->isAllLoaded() || !Engine::isSettledForCapture()) {
                 pending = "UI documents, textures or rendering resources";
                 return false;
             }

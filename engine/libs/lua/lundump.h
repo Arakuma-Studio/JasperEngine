@@ -31,5 +31,8 @@ LUAI_FUNC LClosure* luaU_undump (lua_State* L, ZIO* Z, const char* name);
 /* dump one chunk; from ldump.c */
 LUAI_FUNC int luaU_dump (lua_State* L, const Proto* f, lua_Writer w,
                          void* data, int strip);
+/* JasperEngine (PATCHES.md 4): lines and source kept, names stripped */
+LUAI_FUNC int luaU_dumpkeeplines (lua_State* L, const Proto* f, lua_Writer w,
+                                  void* data);
 
 #endif

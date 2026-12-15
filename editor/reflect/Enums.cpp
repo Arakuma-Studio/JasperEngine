@@ -26,6 +26,8 @@
 #include "component/LightComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/AmbienceZoneComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/ReflectionProbeComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/TerrainComponent.h"
@@ -33,6 +35,8 @@
 #include "Project.h"
 #include "component/FluidSimulationComponent.h"
 #include "component/BuoyancyComponent.h"
+#include "component/EffectorComponents.h"
+#include "physics/LaunchSolver.h"
 #include "animation/ClipTypes.h"
 #include "animation/AnimatorTypes.h"
 #include "component/ForceFieldComponent.h"
@@ -139,6 +143,13 @@ namespace {
         {v(CameraType::CAMERA_PERSPECTIVE), "camera_perspective", "Perspective", "CameraType::CAMERA_PERSPECTIVE", "perspective"},
     };
     constexpr int kCameraTypeOrder[] = {v(CameraType::CAMERA_ORTHO), v(CameraType::CAMERA_PERSPECTIVE), v(CameraType::CAMERA_UI)};
+
+    constexpr EnumItem kCameraUpdateModeItems[] = {
+        {v(CameraUpdateMode::EVERY_FRAME), "every_frame", "Every Frame", "CameraUpdateMode::EVERY_FRAME"},
+        {v(CameraUpdateMode::WHEN_VISIBLE), "when_visible", "When Visible", "CameraUpdateMode::WHEN_VISIBLE"},
+        {v(CameraUpdateMode::INTERVAL), "interval", "Interval", "CameraUpdateMode::INTERVAL"},
+        {v(CameraUpdateMode::VIA_SCRIPTING), "via_scripting", "Via Scripting", "CameraUpdateMode::VIA_SCRIPTING"},
+    };
 
     constexpr EnumItem kCascadeSplitModeItems[] = {
         {v(CascadeSplitMode::AUTO), "auto", "Auto", "CascadeSplitMode::AUTO"},
@@ -264,6 +275,16 @@ namespace {
     constexpr EnumItem kFogZoneShapeItems[] = {
         {v(FogZoneShape::BOX), "box", "Box", "FogZoneShape::BOX"},
         {v(FogZoneShape::SPHERE), "sphere", "Sphere", "FogZoneShape::SPHERE"},
+    };
+    constexpr EnumItem kPostProcessingVolumeShapeItems[] = {
+        {v(PostProcessingVolumeShape::GLOBAL), "global", "Global", "PostProcessingVolumeShape::GLOBAL"},
+        {v(PostProcessingVolumeShape::BOX), "box", "Box", "PostProcessingVolumeShape::BOX"},
+        {v(PostProcessingVolumeShape::SPHERE), "sphere", "Sphere", "PostProcessingVolumeShape::SPHERE"},
+    };
+
+    constexpr EnumItem kAmbienceZoneShapeItems[] = {
+        {v(AmbienceZoneShape::SPHERE), "sphere", "Sphere", "AmbienceZoneShape::SPHERE"},
+        {v(AmbienceZoneShape::BOX), "box", "Box", "AmbienceZoneShape::BOX"},
     };
 
     constexpr EnumItem kJoint2DTypeItems[] = {
@@ -481,6 +502,17 @@ namespace {
         {v(BuoyancyColumns::AUTO_2x2), "auto_2x2", "Auto 2x2", "BuoyancyColumns::AUTO_2x2"},
         {v(BuoyancyColumns::AUTO_3x3), "auto_3x3", "Auto 3x3", "BuoyancyColumns::AUTO_3x3"},
         {v(BuoyancyColumns::CUSTOM), "custom", "Custom", "BuoyancyColumns::CUSTOM"},
+    };
+
+    constexpr EnumItem kLaunchModeItems[] = {
+        {v(LaunchMode::FIXED_FLIGHT_TIME), "fixed_flight_time", "Fixed Flight Time", "LaunchMode::FIXED_FLIGHT_TIME"},
+        {v(LaunchMode::FIXED_SPEED_LOW_ARC), "fixed_speed_low_arc", "Fixed Speed (Low Arc)", "LaunchMode::FIXED_SPEED_LOW_ARC"},
+        {v(LaunchMode::FIXED_SPEED_HIGH_ARC), "fixed_speed_high_arc", "Fixed Speed (High Arc)", "LaunchMode::FIXED_SPEED_HIGH_ARC"},
+    };
+
+    constexpr EnumItem kEffectorForceTargetItems[] = {
+        {v(EffectorForceTarget::RIGIDBODY), "rigidbody", "Rigidbody", "EffectorForceTarget::RIGIDBODY"},
+        {v(EffectorForceTarget::COLLIDER), "collider", "Collider", "EffectorForceTarget::COLLIDER"},
     };
 
     constexpr EnumItem kLatticeInterpolationItems[] = {
@@ -967,6 +999,7 @@ namespace jasperengine::editor::reflect::enums {
     const EnumDesc kAudioSourceState{"AudioSourceState", kAudioSourceStateItems, v(AudioSourceState::Stopped)};
     const EnumDesc kBodyType{"BodyType", kBodyTypeItems, v(BodyType::STATIC)};
     const EnumDesc kCameraType{"CameraType", kCameraTypeItems, v(CameraType::CAMERA_PERSPECTIVE), nullptr, kCameraTypeOrder};
+    const EnumDesc kCameraUpdateMode{"CameraUpdateMode", kCameraUpdateModeItems, v(CameraUpdateMode::EVERY_FRAME)};
     const EnumDesc kCascadeSplitMode{"CascadeSplitMode", kCascadeSplitModeItems, v(CascadeSplitMode::AUTO)};
     const EnumDesc kCloudsPreset{"CloudsPreset", kCloudsPresetItems, v(CloudsPreset::CLOUDY)};
     const EnumDesc kCloudsRendering{"CloudsRendering", kCloudsRenderingItems, v(CloudsRendering::AUTO)};
@@ -980,6 +1013,8 @@ namespace jasperengine::editor::reflect::enums {
     const EnumDesc kFogVolumeFalloff{"FogVolumeFalloff", kFogVolumeFalloffItems, v(FogVolumeFalloff::LINEAR)};
     const EnumDesc kFogVolumeShape{"FogVolumeShape", kFogVolumeShapeItems, v(FogVolumeShape::BOX)};
     const EnumDesc kFogZoneShape{"FogZoneShape", kFogZoneShapeItems, v(FogZoneShape::BOX)};
+    const EnumDesc kAmbienceZoneShape{"AmbienceZoneShape", kAmbienceZoneShapeItems, v(AmbienceZoneShape::SPHERE)};
+    const EnumDesc kPostProcessingVolumeShape{"PostProcessingVolumeShape", kPostProcessingVolumeShapeItems, v(PostProcessingVolumeShape::GLOBAL)};
     const EnumDesc kJoint2DType{"Joint2DType", kJoint2DTypeItems, v(Joint2DType::DISTANCE)};
     const EnumDesc kJoint3DType{"Joint3DType", kJoint3DTypeItems, v(Joint3DType::FIXED)};
     const EnumDesc kLayoutGroupType{"LayoutGroupType", kLayoutGroupTypeItems, v(LayoutGroupType::VERTICAL)};
@@ -987,6 +1022,8 @@ namespace jasperengine::editor::reflect::enums {
     const EnumDesc kForceFieldKind{"ForceFieldKind", kForceFieldKindItems, v(ForceFieldKind::Directional)};
     const EnumDesc kWaterVolumeWaves{"WaterVolumeWaves", kWaterVolumeWavesItems, v(WaterVolumeWaves::FROM_MATERIAL)};
     const EnumDesc kBuoyancyColumns{"BuoyancyColumns", kBuoyancyColumnsItems, v(BuoyancyColumns::AUTO_2x2)};
+    const EnumDesc kLaunchMode{"LaunchMode", kLaunchModeItems, v(LaunchMode::FIXED_FLIGHT_TIME)};
+    const EnumDesc kEffectorForceTarget{"EffectorForceTarget", kEffectorForceTargetItems, v(EffectorForceTarget::RIGIDBODY)};
     const EnumDesc kVehicleTransmissionMode{"VehicleTransmissionMode", kVehicleTransmissionModeItems, v(VehicleTransmissionMode::AUTO)};
     const EnumDesc kWaterExcluderShape{"WaterExcluderShape", kWaterExcluderShapeItems, v(WaterExcluderShape::CONVEX_HULL)};
     const EnumDesc kSimulationState{"SimulationState", kSimulationStateItems, v(SimulationState::Full)};

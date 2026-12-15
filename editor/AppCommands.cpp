@@ -7,6 +7,7 @@
 // menu items as commands (S23 R42).
 
 #include "App.h"
+#include "lighting/LightingWindow.h"
 #include "titleart/localisation/TitleLanguageEditing.h"
 #include "window/TitleArtInterchangeWindows.h"
 #include "window/AudioCapturesWindow.h"
@@ -310,6 +311,7 @@ void editor::App::registerCommands(){
 
     // ---- Window
     enable("window.scene", [this]() { return project.getSelectedScene() != nullptr; });
+    bind("lighting.bakedAO", [this](const CommandArgs&) { lightingWindow->openBakedAO(); });
 
     // ---- Tools: not while flying the 3D camera (Right Mouse + WASDQE) or dragging a field,
     // nor while the Pose Animation window (or a Scene view posing its character) or the

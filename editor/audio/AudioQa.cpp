@@ -527,7 +527,7 @@ namespace {
     Json checkSilence(Context& c) {
         Json check = entry("silence");
         const AudioQaSettings& qa = c.request.qa;
-        check["method"] = "gaps below -60 dBFS in master.wav after the first music voice";
+        check["method"] = "gaps below -60 dBFS in master.wav after the first music voice, else the first ambience or scattered voice";
         check["threshold"] = qa.maxSilenceSeconds;
         check["threshold_source"] = "audio.qa.max_silence_seconds";
         int64_t from = -1;
@@ -536,6 +536,11 @@ namespace {
                 from = rangeFrame(c, start);
                 break;
             }
+        }
+        // without music, an ambience's gaps (docs/specs/ambience-zones.md R24): a WARN, scattered sounds may rest
+        const bool music = from >= 0;
+        for (size_t i = 0; from < 0 && i < c.starts.size(); i++) {
+            if (c.starts[i].value("owner", "") == "ambience" || c.starts[i].value("scatter", false)) from = rangeFrame(c, c.starts[i]);
         }
         if (from < 0) return check;
         const double floor = linear(QA_FLOOR_DB);
@@ -554,10 +559,12 @@ namespace {
         }
         if (run > qa.maxSilenceSeconds) addAt(check, runStart);
         check["measured"] = qaRound2(longest);
-        check["status"] = longest > qa.maxSilenceSeconds ? "FAIL" : "PASS";
+        check["status"] = longest > qa.maxSilenceSeconds ? (music ? "FAIL" : "WARN") : "PASS";
         if (longest > qa.maxSilenceSeconds) {
-            check["limited_by"] = "The music stops for " + std::to_string(qaRound2(longest)).substr(0, 4) + " s.";
-            check["fix_hint"] = "Loop the music, or queue the next track before this one ends.";
+            const std::string seconds = std::to_string(qaRound2(longest)).substr(0, 4);
+            check["limited_by"] = music ? "The music stops for " + seconds + " s." : "The ambience is silent for " + seconds + " s.";
+            check["fix_hint"] = music ? "Loop the music, or queue the next track before this one ends."
+                                      : "Add a looping bed to the Ambience Zone, or narrow the scattered event's interval_s (edit_sound_event).";
         }
         return check;
     }
@@ -598,10 +605,12 @@ namespace {
         struct Run {
             std::string clip;
             std::vector<double> times;
+            bool scatter = false;
         };
         std::map<std::string, Run> runs;
         int worst = 0;
         std::string limited;
+        bool scattered = false;
         for (const Json& start : c.starts) {
             const std::string event = start.value("event", "");
             const std::string source = !event.empty() ? "event " + event : !entityOf(start).empty() ? entityOf(start) : start.value("owner", "") + " " + start.value("clip", "");
@@ -613,12 +622,15 @@ namespace {
                 run.times.clear();
             }
             run.times.push_back(t);
+            // a scattered play's fires (docs/specs/ambience-zones.md R24)
+            run.scatter = start.value("scatter", false);
             while (!run.times.empty() && t - run.times.front() > qa.repeatWindowS) run.times.erase(run.times.begin());
             const int plays = (int)run.times.size();
             if (plays >= qa.repeatMinPlays) {
                 if (plays > worst) {
                     worst = plays;
-                    limited = source + " plays " + clip + " " + std::to_string(plays) + " times in a row.";
+                    scattered = run.scatter;
+                    limited = (run.scatter ? "scattered " : "") + source + " plays " + clip + " " + std::to_string(plays) + " times in a row.";
                 }
                 addAt(check, t);
             }
@@ -627,7 +639,8 @@ namespace {
         check["status"] = worst ? "WARN" : "PASS";
         if (worst) {
             check["limited_by"] = limited;
-            check["fix_hint"] = "Use a Sound Event with several clips, or vary its pitch and volume (edit_sound_event).";
+            check["fix_hint"] = scattered ? "Give the scattered event more clips (shuffle never repeats one back to back) or a wider interval_s (edit_sound_event)."
+                                          : "Use a Sound Event with several clips, or vary its pitch and volume (edit_sound_event).";
         }
         return check;
     }

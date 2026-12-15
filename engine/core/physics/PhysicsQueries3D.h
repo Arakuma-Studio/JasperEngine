@@ -18,6 +18,7 @@
 #include "math/Ray.h"
 #include "math/Vector3.h"
 #include "object/physics/Collision.h"
+#include "physics/LaunchSolver.h"
 #include "physics/PhysicsQueryOptions.h"
 
 #include <cstddef>
@@ -66,6 +67,15 @@ namespace jasperengine{
         // the body is, never hitting the body itself (options.ignore adds others)
         static RayReturn sweepTest(Scene* scene, Entity body, Vector3 direction, float maxDistance, const QueryOptions& options = {});
         static size_t sweepTestAll(Scene* scene, Entity body, Vector3 direction, float maxDistance, std::vector<RayReturn>& hits, const QueryOptions& options = {});
+
+        // The arc of a point launched at `velocity` under `gravity` (LaunchSolver::predict, one point
+        // per options.timeStep) and the first collider a sphere of `radius` (0: a ray) swept along
+        // it hits, or Ray::NO_HIT; `points` ends at the sphere's centre at the hit and hitTime is
+        // the hit's time along the arc (options.maxTime without one). The query options apply to
+        // each sweep (docs/specs/physics-gameplay-volumes.md R3).
+        static RayReturn predictTrajectory(Scene* scene, Vector3 position, Vector3 velocity, Vector3 gravity, float radius,
+                                           const TrajectoryOptions& trajectory, std::vector<Vector3>& points, float& hitTime,
+                                           const QueryOptions& options = {});
 
         // Why the arguments of a query cannot be used ("radius must be a positive finite number"),
         // or null: what the Lua bindings raise and the C++ queries log

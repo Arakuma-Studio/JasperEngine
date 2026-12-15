@@ -36,6 +36,8 @@
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
 #include "component/LightProbeGroupComponent.h"
+#include "component/AmbienceZoneComponent.h"
+#include "asset/AssetMap.h"
 #include "component/ButtonComponent.h"
 #include "component/InputFieldComponent.h"
 #include "component/OnScreenControlComponents.h"
@@ -58,6 +60,7 @@
 #include "component/FluidSimulationComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/VolumetricCloudsComponent.h"
 #include "component/VideoPlayerComponent.h"
 #include "component/TilemapComponent.h"
@@ -134,6 +137,8 @@ namespace {
     int luaMixerTransitionToSnapshots(lua_State* L){
         luaL_checktype(L, 1, LUA_TTABLE);
         luaL_checktype(L, 2, LUA_TTABLE);
+        // (before the vectors: luaL_optnumber raises, and luaL_error longjmps over their destructors)
+        const float seconds = (float)luaL_optnumber(L, 3, 0.0);
         std::vector<std::string> names;
         std::vector<float> weights;
         const int count = (int)lua_rawlen(L, 1);
@@ -145,7 +150,6 @@ namespace {
             weights.push_back(lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : 0.0f);
             lua_pop(L, 1);
         }
-        const float seconds = (float)luaL_optnumber(L, 3, 0.0);
         lua_pushboolean(L, AudioMixer::transitionToSnapshots(names, weights, seconds, luaOptUnscaled(L, 4)));
         return 1;
     }
@@ -477,6 +481,13 @@ void LuaBinding::registerECSClasses(lua_State *L){
         .beginNamespace("FogZoneShape")
         .addVariable("BOX", FogZoneShape::BOX)
         .addVariable("SPHERE", FogZoneShape::SPHERE)
+        .endNamespace();
+
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("PostProcessingVolumeShape")
+        .addVariable("GLOBAL", PostProcessingVolumeShape::GLOBAL)
+        .addVariable("BOX", PostProcessingVolumeShape::BOX)
+        .addVariable("SPHERE", PostProcessingVolumeShape::SPHERE)
         .endNamespace();
 
     luabridge::getGlobalNamespace(L)
@@ -907,6 +918,46 @@ void LuaBinding::registerECSClasses(lua_State *L){
         .addProperty("size", &LightProbeGroupComponent::size, &LightProbeGroupComponent::size)
         .addProperty("spacing", &LightProbeGroupComponent::spacing, &LightProbeGroupComponent::spacing)
         .endClass();
+
+#if JASPERENGINE_SOUND_LAYER
+    // the Ambience Zone (docs/specs/ambience-zones.md R25): events as paths; assigning takes paths or GUIDs
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("AmbienceZoneShape")
+        .addVariable("SPHERE", AmbienceZoneShape::SPHERE)
+        .addVariable("BOX", AmbienceZoneShape::BOX)
+        .endNamespace();
+    luabridge::getGlobalNamespace(L)
+        .beginClass<AmbienceZoneComponent>("AmbienceZoneComponent")
+        .addProperty("enabled", &AmbienceZoneComponent::enabled, &AmbienceZoneComponent::enabled)
+        .addProperty("shape", &AmbienceZoneComponent::shape, &AmbienceZoneComponent::shape)
+        .addProperty("radius", &AmbienceZoneComponent::radius, &AmbienceZoneComponent::radius)
+        .addProperty("size", [] (const AmbienceZoneComponent* self) { return self->size; },
+                     [] (AmbienceZoneComponent* self, Vector3 size) { self->size = size; })
+        .addProperty("priority", &AmbienceZoneComponent::priority, &AmbienceZoneComponent::priority)
+        .addProperty("requireLineOfSight", &AmbienceZoneComponent::requireLineOfSight, &AmbienceZoneComponent::requireLineOfSight)
+        .addProperty("events", [] (const AmbienceZoneComponent* self) {
+                std::vector<std::string> names;
+                for (const AssetRef& ref : self->events) names.push_back(ref.path.empty() ? ref.guid.str() : ref.path);
+                return names;
+            },
+            [] (AmbienceZoneComponent* self, std::vector<std::string> names) {
+                self->events.clear();
+                for (const std::string& name : names) {
+                    AssetRef ref;
+                    if (Guid::isValidText(name)) {
+                        ref.guid = Guid::parse(name);
+                        AssetMap::findPath(ref.guid, ref.path);
+                    } else {
+                        ref.path = name;
+                        ref.guid = AssetMap::findGuid(name);
+                    }
+                    self->events.push_back(ref);
+                }
+            })
+        .addProperty("snapshot", &AmbienceZoneComponent::snapshot, &AmbienceZoneComponent::snapshot)
+        .addProperty("fadeTime", &AmbienceZoneComponent::fadeTime, &AmbienceZoneComponent::fadeTime)
+        .endClass();
+#endif
 
     luabridge::getGlobalNamespace(L)
         .beginClass<RectTransformComponent>("RectTransformComponent")

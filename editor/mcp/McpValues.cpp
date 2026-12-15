@@ -26,6 +26,7 @@
 #include "Out.h"
 #include "Project.h"
 #include "Stream.h"
+#include "StreamSchema.h"
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
 #include "command/type/ComponentValuesCmd.h"
@@ -48,6 +49,9 @@
 #include "component/TerrainComponent.h"
 #include "component/ScriptComponent.h"
 #include "dataasset/DataAssets.h"
+#include "asset/AssetRefSchema.h"
+#include "particles/ParticleEffect.h"
+#include "particles/ParticleModules.h"
 #include "component/RectTransformComponent.h"
 #include "component/LightComponent.h"
 #include "lighting/LightModeRules.h"
@@ -300,6 +304,14 @@ bool isPlayerMaskGuidProperty(ComponentType component, const std::string& proper
            endsWith(propertyName, "].maskGuid");
 }
 
+// A Rigidbody's constraints: read and written in its reflected field's form, the frozen axes by
+// name over the allowed-DOF bits it stores (the field refuses an unknown name and all six)
+const reflect::FieldDesc* rigidbodyConstraintsField(ComponentType component, const std::string& propertyName) {
+    if (component != ComponentType::RigidbodyComponent || propertyName != "constraints") return nullptr;
+    const reflect::ComponentDesc* desc = reflect::find(component);
+    return desc ? reflect::findField(*desc, propertyName) : nullptr;
+}
+
 // A Vertex Animator's animation: a .vat (its GUID follows it, read-only over MCP)
 bool isVertexAnimationProperty(ComponentType component, const std::string& propertyName) {
     return component == ComponentType::VertexAnimatorComponent && propertyName == "animation";
@@ -317,6 +329,14 @@ bool isShakePresetPathProperty(ComponentType component, const std::string& prope
 bool isPhysicsMaterialProperty(ComponentType component, const std::string& propertyName) {
     return (component == ComponentType::Rigidbody2DComponent || component == ComponentType::RigidbodyComponent) &&
            (propertyName == "material" || (propertyName.compare(0, 10, "colliders[") == 0 && endsWith(propertyName, "].material")));
+}
+
+// #998: an asset reference (AssetRef) the asset-reference schema keeps relative to the assets
+// directory: read project-relative, written in either form and normalised, a missing file refused.
+// The fields isAssetPathProperty lists keep their own rules (a model loads, a clip has its GUID).
+bool isAssetsRelativeRef(ComponentType component, const std::string& propertyName) {
+    const AssetRefField* row = AssetRefSchema::findRow(AssetRefScope::Component, component, propertyName);
+    return row && !row->legacy && row->shape == AssetRefShape::Asset && row->base == AssetPathBase::Assets;
 }
 
 bool isAssetPathProperty(ComponentType component, const std::string& propertyName) {
@@ -411,6 +431,10 @@ long long integralValue(const Json& value) {
 
 using EnumOptions = McpValues::EnumOptions;
 
+bool namedRotation(const YAML::Node& value) {
+    return value.IsMap() && value.size() == 4 && value["x"] && value["y"] && value["z"] && value["w"];
+}
+
 // The paths below `prefix` where a component's encoding holds a rotation in another form than its
 // components by name (four numbers, a read {quat, euler})
 void customUnnamedRotations(const reflect::StructDesc& desc, const YAML::Node& node, const std::string& prefix,
@@ -421,8 +445,13 @@ void customUnnamedRotations(const reflect::StructDesc& desc, const YAML::Node& n
         if (!value) continue;
         const std::string path = prefix + field.name;
         if (field.kind == reflect::Kind::Quat) {
-            const bool named = value.IsMap() && value.size() == 4 && value["x"] && value["y"] && value["z"] && value["w"];
-            if (!named) out.push_back(path);
+            if (!namedRotation(value)) out.push_back(path);
+        } else if (field.kind == reflect::Kind::Array && !field.structDesc && field.elementOps &&
+                   field.elementOps->kind == reflect::Kind::Quat && value.IsSequence()) {
+            // a list of rotations (a Rotate Tracks' values): its four numbers would read as identities
+            for (size_t i = 0; i < value.size(); i++) {
+                if (!namedRotation(value[i])) out.push_back(path + "[" + std::to_string(i) + "]");
+            }
         } else if (field.kind == reflect::Kind::Struct && field.structDesc) {
             customUnnamedRotations(*field.structDesc, value, path + ".", out);
         } else if (field.kind == reflect::Kind::Array && field.structDesc && value.IsSequence()) {
@@ -431,6 +460,46 @@ void customUnnamedRotations(const reflect::StructDesc& desc, const YAML::Node& n
             }
         }
     }
+}
+
+// The elements of a component's lists of rotations given in the tools' form, by name: in a list
+// whose elements are properties ("values[2]") each as that property takes it ([x, y, z, w] of unit
+// length or {euler}), in another (a Rotate Tracks' tangents: derivatives, no rotations) four numbers
+// [x, y, z, w] exactly. The rest stays for customUnnamedRotations to refuse
+bool nameListedRotations(const reflect::StructDesc& desc, YAML::Node node, const std::string& prefix, std::string& error) {
+    if (!node.IsMap()) return true;
+    for (const reflect::FieldDesc& field : desc.fields) {
+        YAML::Node list = node[field.yamlKey];
+        if (!list || !list.IsSequence()) continue;
+        const std::string path = prefix + field.name;
+        if (field.kind == reflect::Kind::Array && field.structDesc) {
+            for (size_t i = 0; i < list.size(); i++) {
+                if (!nameListedRotations(*field.structDesc, list[i], path + "[" + std::to_string(i) + "].", error)) return false;
+            }
+            continue;
+        }
+        if (field.kind != reflect::Kind::Array || !field.elementOps || field.elementOps->kind != reflect::Kind::Quat) continue;
+        for (size_t i = 0; i < list.size(); i++) {
+            YAML::Node element = list[i];
+            if (namedRotation(element)) continue;
+            Quaternion rotation;
+            if (field.flags & reflect::ListElements) {
+                std::string why;
+                if (!McpValues::parseQuaternion(McpValues::yamlToJson(element), rotation, &why)) {
+                    error = path + "[" + std::to_string(i) + "]: " + why;
+                    return false;
+                }
+            } else {
+                float xyzw[4];
+                bool numbers = element.IsSequence() && element.size() == 4;
+                for (size_t k = 0; numbers && k < 4; k++) numbers = element[k].IsScalar() && YAML::convert<float>::decode(element[k], xyzw[k]);
+                if (!numbers) continue;
+                rotation = Quaternion(xyzw[3], xyzw[0], xyzw[1], xyzw[2]);
+            }
+            element = Stream::encodeQuaternion(rotation);
+        }
+    }
+    return true;
 }
 
 // The options of a component enum: its table's MCP tokens and labels, in the Inspector's order,
@@ -671,6 +740,17 @@ const EnumOptions& ambientModeOptions() {
     return options;
 }
 
+// AO's scene-file names are already the MCP tokens. The schema tables own them for
+// the lifetime of the editor, and the Inspector labels differ only in case.
+template<typename T>
+EnumOptions ssaoEnumOptions(const EnumTable<T>& table) {
+    EnumOptions options;
+    for (const std::string& name : table.names()) {
+        options.push_back({(int)table.fromString(name), name.c_str(), name.c_str()});
+    }
+    return options;
+}
+
 const EnumOptions& planarReflectionResolutionOptions() {
     static const EnumOptions options = {
         {(int)PlanarReflectionResolution::OFF, "off", "Off"},
@@ -886,6 +966,9 @@ const McpValues::EnumOptions& McpValues::easeOptions() {
 }
 
 const McpValues::EnumOptions* McpValues::enumTable(const std::string& name) {
+    static const EnumOptions ssaoMethod = ssaoEnumOptions(StreamSchema::ssaoMethod());
+    static const EnumOptions ssaoQuality = ssaoEnumOptions(StreamSchema::ssaoQuality());
+    static const EnumOptions ssaoCombine = ssaoEnumOptions(StreamSchema::ssaoCombine());
     static const std::map<std::string, const EnumOptions*> tables = {
         {"light_state", &lightStateOptions()},
         {"shadow_quality", &shadowQualityOptions()},
@@ -897,6 +980,9 @@ const McpValues::EnumOptions* McpValues::enumTable(const std::string& name) {
         {"water_wake_resolution", &waterWakeResolutionOptions()},
         {"lit_quality", &litQualityOptions()},
         {"ambient_mode", &ambientModeOptions()},
+        {"ssao_method", &ssaoMethod},
+        {"ssao_quality", &ssaoQuality},
+        {"ssao_combine", &ssaoCombine},
         {"light_unit", &tableOptions(reflect::enums::kLightUnit)},
         {"texture_filter", &tableOptions(reflect::enums::kTextureFilter)},
         // framebuffers have no mipmaps
@@ -1313,6 +1399,65 @@ bool McpValues::assetPathFromJson(Project* project, const std::string& requested
     }
     stored = project->normalizeToAssetsRelative(full).generic_string();
     return true;
+}
+
+McpValues::AssetPathRule McpValues::assetPathRule(ComponentType component, const std::string& propertyName) {
+    if (isAssetPathProperty(component, propertyName)) return AssetPathRule::OwnRule;
+    return isAssetsRelativeRef(component, propertyName) ? AssetPathRule::AssetsRelative : AssetPathRule::Verbatim;
+}
+
+// #998: an assets-relative reference given project-relative ("assets/sprites/hero.aseprite", as the
+// Project window and get_entity show it), in its stored form ("sprites/hero.aseprite") or by GUID
+bool McpValues::assetsRelativePathFromJson(Project* project, const std::string& what, std::string& text, std::string& error) {
+    const std::string given = text;
+    std::string stored;
+    std::string why;
+    std::error_code ec;
+    if (storedAssetPathFromJson(project, given, stored, why)) {
+        // "<file>#<key>": a part of a file names the file
+        const std::string file = stored.substr(0, stored.find('#'));
+        if (!stored.empty() && fs::exists(project->resolveAssetPath(file), ec)) {
+            text = stored;
+            return true;
+        }
+        why = "no file or folder is at \"" + given + "\".";
+    }
+    error = what + ": " + why + " Give the asset project-relative, as get_entity and the Project window show it (" +
+            FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(project->resolveAssetPath("sprites/hero.png"))) +
+            "), or relative to the assets folder (sprites/hero.png).";
+    return false;
+}
+
+bool McpValues::effectAssetPathsFromJson(Project* project, particles::ParticleEffectDocument& document,
+                                         const particles::ParticleEffectDocument* before, std::string& error) {
+    std::map<std::string, std::string> previous;
+    if (before) {
+        particles::ParticleEffectDocument copy = *before;
+        particles::ParticleModules::visitAssets(copy, [&](std::string& path, std::string&, particles::ParticleModules::AssetKind, const std::string& field) {
+            previous[field] = path;
+        });
+    }
+    bool ok = true;
+    particles::ParticleModules::visitAssets(document, [&](std::string& path, std::string& guid, particles::ParticleModules::AssetKind, const std::string& field) {
+        if (!ok || path.empty()) return;
+        // "builtin:...", "library:...": no file of the project (a drive letter is no scheme)
+        const size_t colon = path.find(':');
+        if (colon != std::string::npos && colon > 1 && colon < path.find('/')) return;
+        if (before) {
+            auto it = previous.find(field);
+            if (it != previous.end() && it->second == path) return;
+        }
+        std::string text = path;
+        if (!assetsRelativePathFromJson(project, field, text, error)) {
+            ok = false;
+            return;
+        }
+        if (text != path) {
+            path = text;
+            guid.clear();
+        }
+    });
+    return ok;
 }
 
 bool McpValues::storedAssetPathFromJson(Project* project, const std::string& text, std::string& stored, std::string& error) {
@@ -1895,6 +2040,11 @@ bool McpValues::entityReferenceFromJson(Project* project, SceneProject* scene, c
 }
 
 
+// A six-face cube map's faces by name, in the engine's face order (Texture::setCubePath's index)
+const char* const McpValues::cubeFaceNames[6] = {"px", "nx", "py", "ny", "pz", "nz"};
+const char* const McpValues::cubeFacesHint =
+    "cube is one cube map image path or the six faces by name: {\"px\": +X, \"nx\": -X, \"py\": +Y, \"ny\": -Y, \"pz\": +Z, \"nz\": -Z}.";
+
 Json McpValues::textureToJson(Project* project, SceneProject* scene, const Texture& texture) {
     const Entity camera = CameraTextureLink::parse(texture.getId());
     if (camera != NULL_ENTITY) {
@@ -1908,7 +2058,13 @@ Json McpValues::textureToJson(Project* project, SceneProject* scene, const Textu
     if (video != NULL_ENTITY) {
         return Json{{"video", entityToJson(scene, video)}};
     }
-    if (texture.empty() || texture.isFramebuffer()) return nullptr;
+    // a cube with an empty face is no cube map yet (Texture::setCubePath) and loads nothing: its faces
+    // are shown all the same, as the scene file keeps them
+    bool anyOtherFace = false;
+    for (size_t face = 1; face < 6; face++) {
+        if (!texture.getPath(face).empty()) anyOtherFace = true;
+    }
+    if ((texture.empty() && !anyOtherFace) || texture.isFramebuffer()) return nullptr;
 
     static const Texture defaults = Stream::savedTexture();
     const bool defaultSampler = texture.getMinFilter() == defaults.getMinFilter() &&
@@ -1916,7 +2072,7 @@ Json McpValues::textureToJson(Project* project, SceneProject* scene, const Textu
                                 texture.getWrapU() == defaults.getWrapU() &&
                                 texture.getWrapV() == defaults.getWrapV() &&
                                 texture.getAlphaBorder() == defaults.getAlphaBorder();
-    const bool cube = texture.isCubeMap() || texture.getNumFaces() == 6;
+    const bool cube = texture.isCubeMap() || texture.getNumFaces() == 6 || anyOtherFace;
 
     Json out = Json::object();
     if (!cube) {
@@ -1930,16 +2086,13 @@ Json McpValues::textureToJson(Project* project, SceneProject* scene, const Textu
             if (texture.getSvgScale() != 1.0f) out["svg_scale"] = number(texture.getSvgScale());
         }
     } else {
-        bool anyOtherFace = false;
-        for (size_t face = 1; face < 6; face++) {
-            if (!texture.getPath(face).empty()) anyOtherFace = true;
-        }
         if (!anyOtherFace && !texture.getPath(0).empty()) {
             out["cube"] = assetPathToJson(project, texture.getPath(0));
         } else {
-            // front, back, left, right, up, down: the order a write takes (setCubePaths)
-            Json faces = Json::array();
-            for (size_t face : {4, 5, 1, 0, 2, 3}) faces.push_back(assetPathToJson(project, texture.getPath(face)));
+            // named, in the engine's face order (the scene file's, the Inspector's): a list read in
+            // another order turned skies (#1021)
+            Json faces = Json::object();
+            for (size_t face = 0; face < 6; face++) faces[cubeFaceNames[face]] = assetPathToJson(project, texture.getPath(face));
             out["cube"] = faces;
         }
     }
@@ -2018,7 +2171,7 @@ bool McpValues::textureFromJson(Project* project, SceneProject* scene, const Jso
     }
     if (!value.is_object()) {
         error = "a texture is null, a project-relative path, {\"path\": ..., \"min_filter\": ...}, "
-                "{\"cube\": [front, back, left, right, up, down] or \"path\"}, {\"camera\": <entity>}, {\"fluid\": <entity>} or {\"video\": <entity>}.";
+                "{\"cube\": {px, nx, py, ny, pz, nz} or \"path\"}, {\"camera\": <entity>}, {\"fluid\": <entity>} or {\"video\": <entity>}.";
         return false;
     }
     // a texture node copied from a .material or scene file: its camelCase keys are the tool's
@@ -2130,14 +2283,16 @@ bool McpValues::textureFromJson(Project* project, SceneProject* scene, const Jso
             std::string stored;
             if (!storedPath(cube, stored)) return false;
             out.setCubeMap(stored);
-        } else if (cube.is_array() && cube.size() == 6) {
+        } else if (cube.is_object() && cube.size() == 6 &&
+                   std::all_of(std::begin(cubeFaceNames), std::end(cubeFaceNames), [&](const char* name) { return cube.contains(name); })) {
             std::string faces[6];
             for (size_t face = 0; face < 6; face++) {
-                if (!storedPath(cube[face], faces[face])) return false;
+                if (!storedPath(cube[cubeFaceNames[face]], faces[face])) return false;
             }
-            out.setCubePaths(faces[0], faces[1], faces[2], faces[3], faces[4], faces[5]);
+            // front, back, left, right, up, down
+            out.setCubePaths(faces[4], faces[5], faces[1], faces[0], faces[2], faces[3]);
         } else {
-            error = "cube must be one cube map image path or 6 face paths (front, back, left, right, up, down).";
+            error = std::string(cubeFacesHint) + (cube.is_array() ? " A list is refused (it was front-first)." : "");
             return false;
         }
     } else if (value.contains("id")) {
@@ -2995,7 +3150,7 @@ Json McpValues::readProperty(ReadContext& ctx, const std::string& name, const Pr
         }
         case PropertyType::Asset: {
             const std::string& value = static_cast<AssetRef*>(ref)->path;
-            return isAssetPathProperty(ctx.component, name) ? assetPathToJson(ctx.project, value) : value;
+            return isAssetPathProperty(ctx.component, name) || isAssetsRelativeRef(ctx.component, name) ? assetPathToJson(ctx.project, value) : value;
         }
         case PropertyType::Shader:
             return static_cast<ShaderRef*>(ref)->path;
@@ -3032,6 +3187,9 @@ Json McpValues::readProperty(ReadContext& ctx, const std::string& name, const Pr
         case PropertyType::Ease:
             return enumToJson((int)static_cast<Ease*>(ref)->getType(), easeOptions());
         case PropertyType::UInt:
+            if (const reflect::FieldDesc* field = rigidbodyConstraintsField(ctx.component, name)) {
+                return yamlToJson(field->ops->toYaml(*field, ref, reflect::EncodeContext{}));
+            }
             if (ctx.component == ComponentType::AudioSourceComponent && name == "playOn") {
                 Json names = Json::array();
                 const unsigned int flags = *static_cast<unsigned int*>(ref);
@@ -3437,6 +3595,10 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
                 }
             }
             if (isAssetPathProperty(component, propertyName) && !storedAssetPathFromJson(project, text, text, error)) return nullptr;
+            if (stringType == PropertyType::Asset && !text.empty() && !isAssetPathProperty(component, propertyName) &&
+                    isAssetsRelativeRef(component, propertyName) && !assetsRelativePathFromJson(project, propertyName, text, error)) {
+                return nullptr;
+            }
             // a light's IES Profile (S99 R36): an .ies file the renderer reads (TILT=NONE, Type C)
             if (component == ComponentType::LightComponent && propertyName == "iesProfile" && !text.empty()) {
                 std::string contents;
@@ -3697,6 +3859,15 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
                                          Ease(static_cast<EaseType>(parsed)), onChanged);
         }
         case PropertyType::UInt:
+            if (const reflect::FieldDesc* field = rigidbodyConstraintsField(component, propertyName)) {
+                uint8_t allowed = 0;
+                std::string why;
+                if (!field->ops->fromYaml(*field, jsonToYaml(value), &allowed, reflect::DecodeContext{}, why)) {
+                    error = "Property " + propertyName + ": " + why + ".";
+                    return nullptr;
+                }
+                return new PropertyCmd<unsigned int>(project, sceneId, entity, component, propertyName, allowed, onChanged);
+            }
             if (component == ComponentType::AudioSourceComponent && propertyName == "playOn") {
                 if (!value.is_array()) return expect("a list of names (ui_click, ui_press, ui_hover, collision_2d, collision_3d, sensor_2d, sensor_3d)");
                 unsigned int flags = 0;
@@ -4544,6 +4715,33 @@ static bool withAnchorWrites(Scene* scene, Entity entity, std::vector<McpValues:
 // write of Mixed on a light that cannot be Mixed, or of Discoball on a Spot light, is refused; a type
 // change that leaves either invalid resets it in the same command, as the Inspector's Type row does.
 // A call that writes none of the three leaves an odd value a file holds as it is.
+// #1006, #1020: a Sprite's first image, a texture or a sheet (pixelart::firstSpriteImage), makes it
+// native and From Frame in the same step, unless these values set its width, height, size or pivot
+// themselves (theirs stand)
+static void withFirstSpriteImageWrites(Scene* scene, Entity entity, std::vector<McpValues::Change>& changes) {
+    if (!scene->findComponent<SpriteComponent>(entity)) return;
+    std::string image;
+    for (const McpValues::Change& change : changes) {
+        if (change.op != "set") continue;
+        if (change.component == ComponentType::SpriteComponent &&
+            (change.property == "width" || change.property == "height" || change.property == "size" || change.property == "pivotPreset")) {
+            return;
+        }
+        // its texture, or its sheet (#1020: a plain texture, a Sprite Mode, an atlas, an .aseprite)
+        if ((change.component == ComponentType::MeshComponent && change.property == "submeshes[0].material.baseColorTexture") ||
+            (change.component == ComponentType::SpriteComponent && change.property == "sheet")) {
+            if (change.value.is_string()) image = change.value.get<std::string>();
+            else if (change.value.is_object() && change.value.contains("path") && change.value["path"].is_string()) image = change.value["path"].get<std::string>();
+        }
+    }
+    const editor::pixelart::FirstSpriteImage first = editor::pixelart::firstSpriteImage(scene, entity, image);
+    if (first.native) {
+        changes.push_back({ComponentType::SpriteComponent, "width", "set", Json(0), -1});
+        changes.push_back({ComponentType::SpriteComponent, "height", "set", Json(0), -1});
+    }
+    if (first.framePivot) changes.push_back({ComponentType::SpriteComponent, "pivotPreset", "set", Json("frame"), -1});
+}
+
 static bool withLightModeWrites(Scene* scene, Entity entity, std::vector<McpValues::Change>& changes, std::string& error) {
     const LightComponent* light = scene->findComponent<LightComponent>(entity);
     if (!light) return true;
@@ -4622,6 +4820,22 @@ namespace {
         return Json(McpValues::number(static_cast<float>(value))).dump();
     }
 
+    // Whole fields whose edits belong to a tool of their own (the tool keeps what a raw value would
+    // break: a script's file, class and declared properties; a layer's tiles and values): set_properties
+    // refuses them and names it. Their parts set here stay settable (scripts[i].<name>, scripts[i].enabled)
+    struct DedicatedToolRoute {
+        ComponentType component;
+        const char* property;
+        const char* route;
+    };
+    constexpr DedicatedToolRoute kDedicatedToolRoutes[] = {
+        {ComponentType::ScriptComponent, "scripts",
+         "attach_script adds a script, detach_script removes one, update_script_entry changes one; "
+         "set_script_properties sets their property values"},
+        {ComponentType::TilemapLayerComponent, "bakedTiles", "import_tilemap writes a layer's baked tiles"},
+        {ComponentType::TilemapLayerComponent, "valueTable", "edit_tilemap's values op edits a Values layer"},
+    };
+
     // "0..255", "at least 0", "at most 1"
     std::string rangeText(const reflect::FieldDesc& field) {
         const bool low = std::isfinite(field.min);
@@ -4647,6 +4861,13 @@ bool McpValues::checkReflectedChanges(std::vector<Change>& changes, std::vector<
                 warnings.push_back(std::string(desc->key) + "." + change.property + " is now " + desc->key + "." + canonical);
                 change.property = canonical;
             }
+        }
+        const auto routed = std::find_if(std::begin(kDedicatedToolRoutes), std::end(kDedicatedToolRoutes), [&](const DedicatedToolRoute& r) {
+            return r.component == change.component && change.property == r.property;
+        });
+        if (routed != std::end(kDedicatedToolRoutes)) {
+            error = component + "." + change.property + " is not set here: " + routed->route + ".";
+            return false;
         }
         if (field->flags & (reflect::ReadOnly | reflect::NoMcpWrite | reflect::Derived)) {
             error = component + "." + change.property + " is read-only: the editor sets it.";
@@ -4732,6 +4953,7 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
             error += " (" + label + ")";
             return false;
         }
+        withFirstSpriteImageWrites(scene->scene, entity, changes);
         // an entry's layer is one of the player's layers after this edit (anim layers spec 10)
         if (const AnimationPlayerComponent* player = scene->scene->findComponent<AnimationPlayerComponent>(entity)) {
             int layers = (int)anim::playerLayers(*player).size();
@@ -5104,6 +5326,11 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                 // the scene encoding names a rotation's components: another form there would be read as
                 // nothing (four numbers were [w, x, y, z] once, the tools' order is [x, y, z, w])
                 if (const reflect::ComponentDesc* desc = reflect::find(component)) {
+                    std::string listError;
+                    if (!nameListedRotations(desc->body, value, "", listError)) {
+                        error = componentLabel + "." + listError + " on " + label;
+                        return false;
+                    }
                     std::vector<std::string> unnamed;
                     customUnnamedRotations(desc->body, value, "", unnamed);
                     if (!unnamed.empty()) {
@@ -5173,6 +5400,14 @@ Json McpValues::meshBoundsJson(Scene* scene, Entity entity) {
                     {"min", toJson(b.getMinimum())}, {"max", toJson(b.getMaximum())}};
     };
     return Json{{"local", box(local)}, {"world", box(world)}};
+}
+
+bool McpValues::isModelLoading(Project* project, uint32_t sceneId, Entity entity) {
+    if (ModelLoadCmd::isLoadPending(sceneId, entity)) return true;
+    SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
+    const ModelComponent* model = sceneProject && sceneProject->scene && sceneProject->scene->isEntityCreated(entity)
+        ? sceneProject->scene->findComponent<ModelComponent>(entity) : nullptr;
+    return model && !model->filename.empty() && project->isModelReloadPending(model->filename);
 }
 
 void McpStepsCmd::refresh() {

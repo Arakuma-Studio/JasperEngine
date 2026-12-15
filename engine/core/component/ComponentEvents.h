@@ -17,6 +17,7 @@
 #include "component/ButtonComponent.h"
 #include "component/DialogueRunnerComponent.h"
 #include "component/InputFieldComponent.h"
+#include "component/LaunchPadComponent.h"
 #include "component/LevelWorldComponent.h"
 #include "component/NavMeshAgentComponent.h"
 #include "component/NavMeshSurfaceComponent.h"
@@ -50,6 +51,8 @@ namespace jasperengine {
         ButtonComponent,
         DialogueRunnerComponent,
         InputFieldComponent,
+        LaunchPadComponent,
+        LaunchPad2DComponent,
         LevelWorldComponent,
         NavMeshAgentComponent,
         NavMeshSurfaceComponent,

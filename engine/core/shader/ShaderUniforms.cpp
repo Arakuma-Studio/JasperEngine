@@ -68,9 +68,15 @@ bool ShaderUniforms::warnShadowedByMaterial(const void* scene, uint32_t entity, 
     static std::set<std::tuple<const void*, uint32_t, std::string>> warned;
     std::lock_guard<std::mutex> lock(mutex);
     if (warned.insert({scene, entity, name}).second){
-        Log::warn("'%s': its shader uniform '%s' is hidden by its material's parameter of the same name. "
-                  "Set it as a Property Override instead (Lua MaterialPropertyBlock and Mesh:setPropertyBlock; "
-                  "MCP set_shader_uniform with override: true), which wins over the material", owner.c_str(), name.c_str());
+        // the value is kept (a later material without the name draws it), so the line says what
+        // is drawn meanwhile and the per-object route that wins (#1049)
+        const Vector4 drawn = get(materialParams, name);
+        Log::warn("'%s': the value set for shader uniform '%s' is not drawn: its material's parameter of the same name, "
+                  "(%g, %g, %g, %g), wins over a value set on the object. For a per-object value use a Property Override, "
+                  "which wins over the material (Lua: a MaterialPropertyBlock with setFloat or setVector, then "
+                  "setPropertyBlock on the Mesh or Sprite; MCP: set_shader_uniform with override: true); to change it for "
+                  "every user of the material, set the material's parameter", owner.c_str(), name.c_str(),
+                  drawn.x, drawn.y, drawn.z, drawn.w);
     }
     return true;
 }

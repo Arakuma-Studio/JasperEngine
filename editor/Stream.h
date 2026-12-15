@@ -608,7 +608,8 @@ namespace jasperengine::editor {
 
         // textureIsAtlas: a Text's UI, whose texture is the font atlas the UISystem publishes once the
         // glyphs are built (a new id at each atlas change): only its sampler settings are written,
-        // and the decode keeps the atlas the live component shows
+        // and the decode keeps the atlas the live component shows; its aabb (the glyphs' box at the
+        // view's raster scale) is not written
         static YAML::Node encodeUIComponent(const UIComponent& ui, bool encodeBuffers = true, bool embedTextureData = true, bool textureIsAtlas = false);
         static UIComponent decodeUIComponent(const YAML::Node& node, const UIComponent* oldUI = nullptr, bool textureIsAtlas = false);
         // A Text's font atlas: only its sampler settings (authored, they outlive each atlas the

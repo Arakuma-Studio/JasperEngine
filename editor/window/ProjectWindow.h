@@ -659,6 +659,8 @@ namespace jasperengine::editor {
         void assetsCreateShakePreset(const fs::path& directory);
         // a .fogprofile setting no field (FogProfileAssetCmd, a project undo step)
         void assetsCreateFogProfile(const fs::path& directory);
+        // a .postprofile ticking no field (PostProcessingProfileAssetCmd, a project undo step)
+        void assetsCreatePostProcessingProfile(const fs::path& directory);
         // Assets > Create > Title Art (S80 R7): "New Title Art.titleart", baked at once
         void assetsCreateTitleArt(const fs::path& directory);
         // a .vfx (VFX R59): VisualEffectDocuments::create's starting document, one undo step

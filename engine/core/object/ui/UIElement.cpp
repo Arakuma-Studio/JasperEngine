@@ -14,10 +14,12 @@
 #include "htmlui/compat/LuaHooks.h"
 #include "htmlui/compat/runtime/HtmlDialogElement.h"
 #include "htmlui/compat/runtime/HtmlFormSupport.h"
+#include "htmlui/compat/runtime/HtmlImageElement.h"
 #include "htmlui/effects/EffectInstancers.h"
 #include "htmlui/effects/EffectRegistry.h"
 #include "htmlui/effects/EffectRuntime.h"
 #include "htmlui/effects/EffectValue.h"
+#include "texture/Framebuffer.h"
 
 #include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
@@ -37,6 +39,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <cctype>
 #include <cmath>
 
@@ -1298,4 +1301,37 @@ void UIElement::setCssText(const std::string& css){
     const auto declarations = isCompatElement(element) ? LuaHooks::rewriteDeclarations(css) : splitDeclarations(css);
     for (const auto& declaration : declarations)
         setStyleProperty(declaration.first, declaration.second);
+}
+
+// #1078: an <img> showing a live render target (a camera's) in place of its src
+bool UIElement::setTexture(Framebuffer* framebuffer, std::string* error){
+    std::string reason;
+    Rml::Element* element = get();
+    htmlui::compat::HtmlImageElement* image = element ? rmlui_dynamic_cast<htmlui::compat::HtmlImageElement*>(element) : nullptr;
+    if (!element){
+        reason = kHtmlUIDeadElementMessage;
+    }else if (!image){
+        reason = "<" + element->GetTagName() + "> is not an <img>: show the texture in an <img> element";
+    }else if (framebuffer && framebuffer->getRender().getNumColorAttachments() < 1){
+        // (a depth-only target made through its FramebufferRender)
+        reason = "the Framebuffer has no colour image (a depth-only target): pass a camera's target (camera:getFramebuffer())";
+    }
+    if (!reason.empty()){
+        if (error){
+            *error = reason;
+        }else{
+            static std::set<std::string> logged;
+            if (logged.insert(reason).second)
+                Log::error("[HTML UI] UIElement::setTexture: %s", reason.c_str());
+        }
+        return false;
+    }
+    image->setBoundTexture(framebuffer);
+    return true;
+}
+
+bool UIElement::hasTexture() const{
+    Rml::Element* element = get();
+    htmlui::compat::HtmlImageElement* image = element ? rmlui_dynamic_cast<htmlui::compat::HtmlImageElement*>(element) : nullptr;
+    return image && image->hasBoundTexture();
 }

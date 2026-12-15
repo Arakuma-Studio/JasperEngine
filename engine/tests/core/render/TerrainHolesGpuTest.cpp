@@ -7,16 +7,20 @@
 #include "TerrainGpuFixture.h"
 
 #include "LogCapture.h"
+#include "SceneSettings.h"
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "object/Primitive.h"
 #include "object/TerrainEdit.h"
 #include "pool/ShaderPool.h"
+#include "render/SSAOFrameStats.h"
+#include "render/SystemRender.h"
 #include "subsystem/MeshSystem.h"
 #include "terrain/TerrainHoles.h"
 #include "terrain/TerrainOps.h"
 
 #include <span>
+#include <string_view>
 
 namespace TerrainHolesGpuTest_cpp {
 
@@ -58,6 +62,23 @@ namespace {
             terrain->setPosition(0.0f, height, 0.0f);
             terrain->setColor(0.1f, 0.8f, 0.2f);
             terrain->setReceiveLights(false);
+        }
+
+        ::testing::AssertionResult renderWithAO(std::string_view method){
+            if (!render())
+                return ::testing::AssertionFailure() << "terrain did not load";
+            // Switching from Classic can start the fullscreen programs one frame
+            // after the new terrain depth variant has finished loading.
+            const auto renderer = scene.getSystem<RenderSystem>();
+            const auto visible = [&](){
+                const SSAOFrameStats stats = renderer->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME);
+                return stats.active && stats.receivers && stats.requested == method && stats.effective == method;
+            };
+            if (visible() || (GpuEnvironment::runFrames(visible) && visible()))
+                return ::testing::AssertionSuccess();
+            const SSAOFrameStats stats = renderer->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME);
+            return ::testing::AssertionFailure() << stats.requested << " -> " << stats.effective << " (" << stats.reason
+                                                 << "), receivers " << stats.receivers;
         }
 
         // texels: f(x, y) says hole; a map of width x height
@@ -195,6 +216,77 @@ TEST_F(TerrainHolesGpu, EveryPassCuts){
         differ += std::abs(cut[i] - uncut[i]) > 8 ? 1 : 0;
     }
     EXPECT_GT(differ, 100) << "SSAO drew the same with and without the hole";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// With another Lit surface behind a hole both fragments would show the same screen texel.
+// The black background makes a terrain fragment that survives inside a hole visible.
+TEST_F(TerrainHolesGpu, AoDebugLeavesHolesOpen){
+    JASPER_REQUIRE_GPU();
+    flatTerrain(0.0f);
+    terrain->setReceiveLights(true);
+    asymmetricHoles();
+    scene.setSSAOEnabled(true);
+    scene.setSSAODebug(true);
+    for (SSAOMethod method : {SSAOMethod::CLASSIC, SSAOMethod::CORTAO}){
+        const char* name = method == SSAOMethod::CLASSIC ? "classic" : "cortao";
+        SCOPED_TRACE(name);
+        scene.setSSAOMethod(method);
+        ASSERT_TRUE(renderWithAO(name));
+        const SSAOFrameStats stats = scene.getSystem<RenderSystem>()->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME);
+        ASSERT_TRUE(stats.active) << stats.reason;
+        ASSERT_STREQ(stats.effective, name);
+        ASSERT_GT(stats.receivers, 0u);
+        std::vector<uint8_t> frame;
+        ASSERT_TRUE(readFrame(frame));
+        expectMask(frame, TerrainHolesPixelColor{255, 255, 255}, TerrainHolesPixelColor{0, 0, 0}, name);
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// Both surfaces are Lit and horizontal. The rim above the exposed floor is the only occluder
+// within six metres. Removing the hole must remove its shadow in the very same view.
+TEST_F(TerrainHolesGpu, CortaoDarkensOnlyTheFloorInsideTheRim){
+    JASPER_REQUIRE_GPU();
+    flatTerrain(0.0f);
+    terrain->setReceiveLights(true);
+    setHoles(8, 8, [](int x, int y){ return x >= 3 && x < 5 && y >= 3 && y < 5; });
+    Primitive floor(&scene);
+    floor.createPlane(320.0f, 320.0f);
+    floor.setPosition(0.0f, -1.5f, 0.0f);
+    scene.setSSAOEnabled(true);
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    scene.setSSAORadius(6.0f);
+    scene.setSSAOIntensity(1.0f);
+    scene.setSSAODebug(true);
+    ASSERT_TRUE(renderWithAO("cortao"));
+    const SSAOFrameStats stats = scene.getSystem<RenderSystem>()->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME);
+    ASSERT_TRUE(stats.active) << stats.reason;
+    ASSERT_STREQ(stats.effective, "cortao");
+    std::vector<uint8_t> cut, uncut;
+    ASSERT_TRUE(readFrame(cut));
+    component().holeMap = Texture();
+    component().needUpdateTexture = true;
+    ASSERT_TRUE(renderWithAO("cortao"));
+    ASSERT_TRUE(readFrame(uncut));
+    int rim = 0, leaks = 0, stale = 0;
+    for (int y = 0; y < FRAME_HEIGHT; ++y){
+        for (int x = 0; x < FRAME_WIDTH; ++x){
+            const Vector2 world = worldOfPixel(x, y);
+            const float distance = std::max(std::abs(world.x), std::abs(world.y));
+            if (distance > 32.0f)
+                continue;
+            const size_t i = ((size_t)y * FRAME_WIDTH + x) * 4;
+            if (distance >= 10.0f && distance < 16.0f)
+                rim += cut[i] < 235;
+            else if (distance < 9.0f || distance > 16.5f)
+                leaks += cut[i] < 250;
+            stale += uncut[i] < 250;
+        }
+    }
+    EXPECT_GT(rim, 200);
+    EXPECT_EQ(leaks, 0);
+    EXPECT_EQ(stale, 0);
     EXPECT_NO_ENGINE_ERRORS();
 }
 
@@ -338,6 +430,8 @@ TEST_F(TerrainHolesGpu, NoHoleNoCost){
 // reads 1 in that variant; without a hole map the occlusion texture draws as it always did
 TEST_F(TerrainHolesGpu, BaseOcclusionGivesItsSlot){
     JASPER_REQUIRE_GPU();
+    scene.setSSREnabled(true);
+    scene.setSSRDebugMode(8); // the visibility used for the reflection swap
     makeTerrain(1.0f, [](float, float){ return 0.0f; });
     terrain->setTextureLayer(0, writeColorMap("grass", 90, 150, 60));
     setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
@@ -351,6 +445,8 @@ TEST_F(TerrainHolesGpu, BaseOcclusionGivesItsSlot){
         ShaderData& data = mesh.submeshes[0].shader.get()->shaderData;
         EXPECT_NE(data.getTextureIndexByName("u_occlusionTexture").first, -1);
         EXPECT_EQ(data.getTextureIndex(TextureShaderType::TERRAINHOLES).first, -1);
+        ASSERT_TRUE(mesh.submeshes[0].gbufferShader);
+        EXPECT_NE(mesh.submeshes[0].gbufferShader->shaderData.getTextureIndexByName("u_occlusionTexture").first, -1);
     }
     setHoles(4, 4, [](int x, int y){ return x == 1 && y == 1; });
     ASSERT_TRUE(render());
@@ -359,7 +455,12 @@ TEST_F(TerrainHolesGpu, BaseOcclusionGivesItsSlot){
         ShaderData& data = mesh.submeshes[0].shader.get()->shaderData;
         EXPECT_EQ(data.getTextureIndexByName("u_occlusionTexture").first, -1) << "the hole map took its slot";
         EXPECT_NE(data.getTextureIndex(TextureShaderType::TERRAINHOLES).first, -1);
+        ASSERT_TRUE(mesh.submeshes[0].gbufferShader);
+        EXPECT_EQ(mesh.submeshes[0].gbufferShader->shaderData.getTextureIndexByName("u_occlusionTexture").first, -1);
     }
+    std::vector<uint8_t> frame;
+    ASSERT_TRUE(readFrame(frame));
+    expectMask(frame, TerrainHolesPixelColor{255, 255, 255}, TerrainHolesPixelColor{0, 0, 0}, "SSR occlusion");
     EXPECT_NO_ENGINE_ERRORS();
 }
 

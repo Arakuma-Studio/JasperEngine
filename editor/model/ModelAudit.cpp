@@ -4,7 +4,15 @@
 #include "ModelAudit.h"
 
 #include "Project.h"
+#include "Scene.h"
+#include "animation/AnimationClipIO.h"
+#include "animation/AnimatorAssetIO.h"
+#include "component/ModelComponent.h"
+#include "math/Matrix4.h"
+#include "math/Quaternion.h"
+#include "math/Vector3.h"
 #include "model/ModelCooker.h"
+#include "subsystem/MeshSystem.h"
 #include "util/FbxImporter.h"
 #include "util/FileUtils.h"
 
@@ -12,8 +20,11 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
+#include <set>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -121,6 +132,7 @@ ModelAuditRow ModelAudit::row(Project& project, const std::string& assetPath, Mo
         row.headerError = "its import settings cannot be read: " + error;
     row.resolved = row.stored.resolve(family, project.getModelSettings());
     row.materialCreationMode = row.stored.materialCreationMode.value_or(project.getModelSettings().materialCreationMode);
+    row.collapseSingleRoot = row.stored.collapseSingleRoot.value_or(project.getModelSettings().collapseSingleRoot);
     if (cooked){
         row.hasState = true;
         row.state = *cooked;
@@ -432,6 +444,8 @@ Json ModelAudit::toJson(const ModelAuditRow& row, bool details){
     }
     out["settings"] = {{"resolved", resolvedJson(row.resolved)}, {"stored", storedJson(row.stored)}};
     out["settings"]["resolved"]["material_creation_mode"] = materialCreationModeName(row.materialCreationMode);
+    if (FbxImporter::isFbxFile(row.projectPath))
+        out["settings"]["resolved"]["collapse_single_root"] = row.collapseSingleRoot;
     out["read_write"] = {{"keep", row.readWrite.keep}, {"reasons", row.readWrite.reasons}};
     Json diagnostics = Json::array();
     for (const GltfDiagnostic& diagnostic : row.diagnostics)
@@ -482,3 +496,178 @@ Json ModelAudit::cookSummaryJson(Project& project, const std::string& assetPath)
     out["cooked"] = platforms;
     return out;
 }
+
+namespace {
+
+    // a track or mask path that ends in a moved node path (an Animator above the model sees it
+    // under its own path): the same path with the node's new one, else false
+    bool movedPath(const std::string& path, const std::vector<std::pair<std::string, std::string>>& moves, std::string& out) {
+        for (const auto& [from, to] : moves) {
+            if (from.empty()) continue;
+            std::string prefix;
+            if (path == from) {
+                prefix.clear();
+            } else if (path.size() > from.size() && path.compare(path.size() - from.size(), from.size(), from) == 0 &&
+                       path[path.size() - from.size() - 1] == '/') {
+                prefix = path.substr(0, path.size() - from.size() - 1);
+            } else {
+                continue;
+            }
+            out = prefix.empty() ? to : (to.empty() ? prefix : prefix + "/" + to);
+            return true;
+        }
+        return false;
+    }
+
+    std::string readAll(const fs::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+
+    std::string numbers(const std::vector<double>& values) {
+        std::string out;
+        for (double value : values) {
+            char text[32];
+            std::snprintf(text, sizeof(text), "%g", value);
+            out += (out.empty() ? "" : ", ") + std::string(text);
+        }
+        return "(" + out + ")";
+    }
+
+}
+
+Json ModelAudit::relayoutJson(Project& project, const std::string& assetPath, const FbxImporter::Result::Relayout& relayout, std::string& text){
+    const std::string projectPath = project.normalizeToProjectRelative(project.getAssetsPath() / FileUtils::pathFromUtf8(assetPath)).generic_string();
+    Json out = {{"path", projectPath}, {"collapsed", relayout.collapsed}, {"root", relayout.rootName}};
+    text = projectPath + (relayout.collapsed ? ": Collapse Single Root is on" : ": Collapse Single Root is off");
+
+    // the model's own GameObject took (or gave back) the root node's transform
+    const bool moved = !relayout.rootName.empty() && (!relayout.rootTranslation.empty() || !relayout.rootRotation.empty() || !relayout.rootScale.empty());
+    if (!relayout.rootName.empty()) {
+        Json own = Json::object();
+        if (!relayout.rootTranslation.empty()) own["position"] = relayout.rootTranslation;
+        if (!relayout.rootRotation.empty()) own["rotation"] = relayout.rootRotation;
+        if (!relayout.rootScale.empty()) own["scale"] = relayout.rootScale;
+        out["root_transform"] = own;
+        text += relayout.collapsed ? ": '" + relayout.rootName + "' is the model's own GameObject now"
+                                   : ": '" + relayout.rootName + "' is a GameObject under the model again";
+    }
+
+    Json paths = Json::array();
+    for (const auto& [from, to] : relayout.paths) {
+        if (paths.size() < 20) paths.push_back({{"old", from}, {"new", to}});
+    }
+    out["paths"] = paths;
+    out["paths_moved"] = relayout.paths.size();
+    if (!relayout.paths.empty()) {
+        const auto& first = relayout.paths.front();
+        text += "; " + std::to_string(relayout.paths.size()) + " node path(s) moved (" + (first.first.empty() ? "(model)" : first.first) +
+                " -> " + (first.second.empty() ? "(model)" : first.second) + (relayout.paths.size() > 1 ? ", ..." : "") + ")";
+    }
+
+    // the GameObjects of it: their Transforms are kept, so where they draw moves by the root's own transform
+    ModelUsageIndex::get().refresh(project);
+    const ModelUsage usage = ModelUsageIndex::get().usageOf(assetPath);
+    Json documents = Json::array();
+    for (const ModelDocumentUse& use : usage.documents) {
+        documents.push_back({{"document", use.document}, {"objects", use.objects}, {"prefab", !use.scene}});
+    }
+    Json loaded = Json::array();
+    const std::string key = MeshSystem::getModelFilenameKey(assetPath);
+    auto vec3Of = [](const std::vector<double>& v, const Vector3& fallback) {
+        return v.size() == 3 ? Vector3((float)v[0], (float)v[1], (float)v[2]) : fallback;
+    };
+    const Quaternion rootRotation = relayout.rootRotation.size() == 4
+        ? Quaternion((float)relayout.rootRotation[3], (float)relayout.rootRotation[0], (float)relayout.rootRotation[1], (float)relayout.rootRotation[2])
+        : Quaternion::IDENTITY;
+    const Matrix4 rootMatrix = Matrix4::composeTRS(vec3Of(relayout.rootTranslation, Vector3::ZERO), rootRotation,
+                                                   vec3Of(relayout.rootScale, Vector3::UNIT_SCALE));
+    for (const SceneProject& sceneProject : project.getScenes()) {
+        if (!sceneProject.scene || !sceneProject.scene->isComponentRegistered<ModelComponent>()) continue;
+        auto models = sceneProject.scene->getComponentArray<ModelComponent>();
+        for (size_t i = 0; i < models->size() && loaded.size() < 50; i++) {
+            const ModelComponent& model = models->getComponentFromIndex(i);
+            if (model.filename.empty() || MeshSystem::getModelFilenameKey(model.filename) != key) continue;
+            const Entity entity = models->getEntity(i);
+            Json instance = {{"scene", sceneProject.name}, {"entity", sceneProject.scene->getEntityName(entity)}};
+            // the one rule (MeshSystem::takeRootTransform): a field at its default takes the root's
+            // value, one the scene set keeps its own; a field holding it already took it
+            uint8_t fieldsMoved = 0;
+            if (!relayout.rootName.empty() &&
+                    MeshSystem::previewRootTransform(sceneProject.scene, entity, rootMatrix, relayout.collapsed, fieldsMoved)) {
+                Json fields = Json::object();
+                using Field = std::pair<uint8_t, const char*>;
+                for (const Field& entry : {Field{MeshSystem::ROOT_POSITION, "position"}, Field{MeshSystem::ROOT_ROTATION, "rotation"},
+                                           Field{MeshSystem::ROOT_SCALE, "scale"}}) {
+                    const uint8_t bit = entry.first;
+                    const char* field = entry.second;
+                    fields[field] = (fieldsMoved & bit) ? (relayout.collapsed ? "taken from the node" : "given back to the node") : "kept (the scene's)";
+                }
+                instance["fields"] = fields;
+            }
+            loaded.push_back(instance);
+        }
+    }
+    out["documents"] = documents;
+    out["open_instances"] = loaded;
+    if (moved && usage.objects() > 0) {
+        text += "; " + std::to_string(usage.objects()) + " GameObject(s) of it in " + std::to_string(usage.documents.size()) +
+                " scene(s)/prefab(s): " + (relayout.collapsed
+                    ? "each position, rotation and scale still at its default takes '" + relayout.rootName + "''s own " +
+                      (relayout.rootTranslation.empty() ? std::string() : "(position " + numbers(relayout.rootTranslation) + ") ") +
+                      "and one the scene set stays (Unity's overrides)"
+                    : "each position, rotation and scale holding '" + relayout.rootName + "''s value goes back to its default");
+        for (const Json& instance : loaded) {
+            if (!instance.contains("fields")) continue;
+            std::string taken, kept;
+            for (const auto& [field, what] : instance["fields"].items()) {
+                std::string& list = what.get<std::string>().rfind("kept", 0) == 0 ? kept : taken;
+                list += (list.empty() ? "" : ", ") + field;
+            }
+            text += "; '" + instance["entity"].get<std::string>() + "': " + (taken.empty() ? std::string() : taken + (relayout.collapsed ? " taken" : " given back")) +
+                    (taken.empty() || kept.empty() ? "" : ", ") + (kept.empty() ? std::string() : kept + " kept");
+        }
+    }
+
+    // clips and masks that address the old node paths (relative to an Animator, maybe above the model)
+    Json unresolved = Json::array();
+    size_t unresolvedCount = 0;
+    std::error_code ec;
+    const fs::path assets = project.getAssetsPath();
+    for (fs::recursive_directory_iterator it(assets, fs::directory_options::skip_permission_denied, ec), end; it != end && !ec; it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        const std::string extension = it->path().extension().string();
+        const bool clip = extension == anim::ANIM_EXTENSION;
+        if (!clip && extension != anim::MASK_EXTENSION) continue;
+        std::vector<std::string> found;
+        if (clip) {
+            const anim::ClipParseResult parsed = anim::parseClip(readAll(it->path()));
+            if (!parsed.ok()) continue;
+            for (const ClipTrackData& track : parsed.data->tracks) found.push_back(track.path);
+        } else {
+            const anim::MaskParseResult parsed = anim::parseMask(readAll(it->path()));
+            if (!parsed.ok) continue;
+            for (const anim::MaskPathDef& entry : parsed.data.paths) found.push_back(entry.path);
+        }
+        std::set<std::string> seen;
+        for (const std::string& path : found) {
+            std::string fixed;
+            if (!seen.insert(path).second || !movedPath(path, relayout.paths, fixed)) continue;
+            unresolvedCount++;
+            if (unresolved.size() < 30) {
+                unresolved.push_back({{"file", project.normalizeToProjectRelative(it->path()).generic_string()},
+                                      {"kind", clip ? "clip" : "mask"}, {"path", path}, {"new", fixed}});
+            }
+        }
+    }
+    out["unresolved"] = unresolved;
+    out["unresolved_count"] = unresolvedCount;
+    if (unresolvedCount > 0) {
+        const Json& first = unresolved.front();
+        text += "; " + std::to_string(unresolvedCount) + " clip/mask path(s) no longer resolve (" + first["file"].get<std::string>() + ": \"" +
+                first["path"].get<std::string>() + "\" is now \"" + first["new"].get<std::string>() + "\"" + (unresolvedCount > 1 ? ", ..." : "") + ")";
+    }
+    text += ".";
+    return out;
+}
+

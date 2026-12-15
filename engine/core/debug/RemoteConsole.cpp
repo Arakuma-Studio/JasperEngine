@@ -96,6 +96,8 @@ void setQueueWaitForTests(int){}
 int port(){ return 0; }
 bool pending(){ return false; }
 void serviceRequests(){}
+int goneClientLinesForTests(){ return 0; }
+void setQueuedHookForTests(void (*)(uintptr_t)){}
 
 }
 
@@ -141,6 +143,8 @@ namespace {
     struct RemoteWaiting {
         uint64_t serial = 0;
         nlohmann::json request;
+        // open while the request waits: its listener thread holds it until remoteAsk returns
+        RemoteSocket client = REMOTE_NO_SOCKET;
     };
 
     struct RemoteServer {
@@ -161,6 +165,8 @@ namespace {
 
     RemoteServer* remoteServer = nullptr;
     std::atomic<bool> remoteRequestsWaiting{false};
+    std::atomic<int> remoteGoneClientLines{0};
+    std::atomic<void (*)(uintptr_t)> remoteQueuedHook{nullptr};
 
     // -1 error, 0 timeout, 1 readable
     int remoteWaitReadable(RemoteSocket s, int timeoutMs){
@@ -268,8 +274,10 @@ namespace {
         const nlohmann::json id = request.contains("id") ? request["id"] : nlohmann::json(nullptr);
         std::unique_lock<std::mutex> lock(server.mutex);
         const uint64_t serial = server.nextSerial++;
-        server.waiting.push_back({serial, std::move(request)});
+        server.waiting.push_back({serial, std::move(request), client});
         remoteRequestsWaiting.store(true);
+        if (auto* hook = remoteQueuedHook.load())
+            hook(static_cast<uintptr_t>(client));
         const auto queuedUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(remoteQueueWaitMs);
         while (true){
             server.answered.wait_for(lock, std::chrono::milliseconds(REMOTE_ACCEPT_WAIT_MS), [&server, serial](){
@@ -285,8 +293,10 @@ namespace {
             const bool late = std::chrono::steady_clock::now() >= queuedUntil;
             if (stopping || gone || late){
                 if (remoteWithdraw(server, serial)){
-                    if (gone)
+                    if (gone){
+                        remoteGoneClientLines++;
                         return nlohmann::json();
+                    }
                     return {{"id", id}, {"error", std::string("the game did not take the line in ") + std::to_string(remoteQueueWaitMs / 1000) +
                                                   " s (its main thread is held: a breakpoint, a load, the app in the background, or the game is "
                                                   "quitting); it did not run"}};
@@ -505,6 +515,14 @@ bool pending(){
     return remoteRequestsWaiting.load(std::memory_order_relaxed);
 }
 
+int goneClientLinesForTests(){
+    return remoteGoneClientLines.load();
+}
+
+void setQueuedHookForTests(void (*hook)(uintptr_t client)){
+    remoteQueuedHook.store(hook);
+}
+
 void serviceRequests(){
     RemoteServer* server = remoteServer;
     if (!server)
@@ -520,6 +538,14 @@ void serviceRequests(){
             next = std::move(server->waiting.front());
             server->waiting.pop_front();
             remoteRequestsWaiting.store(!server->waiting.empty());
+            // its client closed before we took it: it never runs. The listener only looks every
+            // REMOTE_ACCEPT_WAIT_MS, and a frame comes sooner; a null answer ends that client
+            if (remoteClientGone(next.client)){
+                server->answers[next.serial] = nlohmann::json();
+                remoteGoneClientLines++;
+                server->answered.notify_all();
+                continue;
+            }
         }
         // (outside the lock: a command may log, and a log line must not wait for a client)
         nlohmann::json answer = handle(next.request);

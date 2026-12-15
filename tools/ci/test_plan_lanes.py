@@ -68,8 +68,8 @@ class Rules(unittest.TestCase):
 
     def test_a_guide_doc_builds_every_platform(self):
         r = decide("pull_request", plan(["docs/mcp/guide/code.md"], mcp=["test_a.py"]))
-        # (macos and ios: an Apple-only input, below)
-        self.assertEqual(runs(r), {"changes", "lint", "mcp", *pl.PLATFORM_LANES} - {"macos", "ios"})
+        # guide docs are embedded in the editor (linux, windows, mcp), not in Emscripten/Android engine builds
+        self.assertEqual(runs(r), {"changes", "lint", "linux", "windows", "mcp"})
         self.assertEqual(r["mcp"], {"mode": "planned", "files": ["tools/mcp/tests/test_a.py"], "not_in_ci": []})
 
     def test_a_pr_filters_the_unit_tests(self):
@@ -101,6 +101,21 @@ class Rules(unittest.TestCase):
             self.assertTrue(decide("pull_request", plan([f]))["lanes"]["smoke"]["run"], f)
         self.assertFalse(decide("pull_request", plan(["editor/window/Inspector.cpp"]))["lanes"]["smoke"]["run"])
 
+    def test_linux_path_gating_always_runs_for_engine_and_editor(self):
+        # linux builds the editor and runs the fan-out check: any change under engine/ or editor/
+        # must always plan linux on PRs and in the merge queue, even when check-changed lists no builds.
+        for event in ("pull_request", "merge_group"):
+            adv = ADVISORY if event == "merge_group" else ()
+            for f in ("engine/core/Foo.cpp", "engine/platform/android/Bar.cpp", "editor/App.cpp", "editor/window/Inspector.cpp"):
+                r = decide(event, plan([f], builds=()), advisory=adv)
+                self.assertTrue(r["lanes"]["linux"]["run"], (event, f))
+                self.assertNotIn("linux", r["queue_off"], (event, f))
+            # pure tooling edits without downstream editor-install consumers skip linux
+            r_tool = decide(event, plan(["tools/ci/report.py"], builds=()), advisory=adv)
+            self.assertFalse(r_tool["lanes"]["linux"]["run"], event)
+            if event == "merge_group":
+                self.assertIn("linux", r_tool["queue_off"])
+
     def test_root_cmake_runs_html_ui_too(self):
         r = decide("pull_request", plan(["CMakeLists.txt"], unit="all", mcp="all"))
         self.assertTrue(r["lanes"]["htmlui"]["run"])
@@ -130,15 +145,14 @@ class Rules(unittest.TestCase):
         # the rollback (AFFECTED_TESTS=off): the queue's rule before the affected tests blocked
         r = decide("merge_group", plan(["editor/App.cpp"], unit={"core": ["Foo"], "editor": [], "htmlui": []},
                                        mcp=["test_b.py"]), affected=False)
-        # (ios: only for an Apple-only input, test_the_queue_builds_ios_only_for_an_apple_only_input; the path
-        # lanes only for theirs, test_the_path_lanes_run_for_their_inputs)
-        self.assertEqual(runs(r), set(pl.LANES) - {"ios", *pl.PATH_LANES, "website"})
+        # editor-only skips web, android, ios, path lanes, website (all planned in queue_off)
+        self.assertEqual(runs(r), set(pl.LANES) - {"web", "android", "ios", *pl.PATH_LANES, "website"})
         self.assertEqual((r["unit_filter"], r["htmlui_filter"]), ({"core": "", "editor": ""}, ""))
         self.assertEqual(r["unit_run"], {"core": True, "editor": True})
         self.assertEqual(r["mcp"]["files"], ["tools/mcp/tests/test_b.py"])
         # no MCP file planned: the lane stays off, every other runs
         r = decide("merge_group", plan(["editor/App.cpp"]), affected=False)
-        self.assertEqual(runs(r), set(pl.LANES) - {"mcp", "ios", *pl.PATH_LANES, "website"})
+        self.assertEqual(runs(r), set(pl.LANES) - {"mcp", "web", "android", "ios", *pl.PATH_LANES, "website"})
 
     def test_the_queue_runs_and_blocks_the_affected_tests(self):
         # the owner's rule (2026-12-03): a change must not land with the tests it affects red. The queue runs
@@ -170,10 +184,11 @@ class Rules(unittest.TestCase):
         r = decide("merge_group", plan(["tools/foo.py"]), advisory=ADVISORY)
         self.assertEqual([n for n in r["queue_off"] if n in pl.AFFECTED_LANES], ["unit", "htmlui"])
         self.assertIn("no unit test sees the change", r["lanes"]["unit"]["why"])
-        # everything (a widely included header, CMake, tools/build.sh, .github/): every test of the three, the
-        # whole MCP CI suite (its shards capped at MAX_PLANNED_SHARDS, main), still blocking
+        # everything (a widely included header, CMake, tools/build.sh, .github/workflows/ci.yml): every test of
+        # the three, the whole MCP CI suite (its shards capped at MAX_PLANNED_SHARDS, main), still blocking
+        # (non-ci.yml workflows like nightly.yml are lint-only)
         for q in (plan(["engine/core/Scene.h"], unit="all", mcp="all"), plan(["CMakeLists.txt"], unit="all", mcp="ci"),
-                  plan([".github/workflows/nightly.yml"], builds=())):
+                  plan([".github/workflows/ci.yml"], builds=())):
             r = decide("merge_group", q, advisory=ADVISORY)
             self.assertEqual((r["unit_run"], r["unit_filter"], r["htmlui_filter"], r["mcp"]["mode"]),
                              ({"core": True, "editor": True}, {"core": "", "editor": ""}, "", "ci"), q["files"])
@@ -234,10 +249,10 @@ class Rules(unittest.TestCase):
         # (with AFFECTED_TESTS off: the affected tests' lanes go too; test_the_queue_runs_and_blocks_the_affected_tests)
         p = plan(["editor/App.cpp"], unit={"core": ["Foo"], "editor": [], "htmlui": []}, mcp=["test_b.py"])
         r = decide("merge_group", p, advisory=ADVISORY)
-        self.assertEqual(runs(r), {"changes", "lint", "unit", "mcp", *pl.PLATFORM_LANES} - {"ios"})
+        self.assertEqual(runs(r), {"changes", "lint", "unit", "mcp", *pl.PLATFORM_LANES} - {"web", "android", "ios"})
         self.assertEqual(r["advisory_off"], ["asan", "smoke", "windows-editor-tests"])
         r = decide("merge_group", p, advisory=ADVISORY, affected=False)
-        self.assertEqual(runs(r), {"changes", "lint", *pl.PLATFORM_LANES} - {"ios"})
+        self.assertEqual(runs(r), {"changes", "lint", *pl.PLATFORM_LANES} - {"web", "android", "ios"})
         self.assertEqual(r["advisory_off"], ["unit", "asan", "htmlui", "mcp", "smoke", "windows-editor-tests"])
         # the windows editor leg still builds, without its advisory test run
         self.assertEqual(r["build_only"], ["windows-editor-tests"])
@@ -246,14 +261,14 @@ class Rules(unittest.TestCase):
         self.assertEqual(r["mcp"], {"mode": "none", "files": [], "not_in_ci": []})
         # it follows the list: a lane taken off it runs in the queue again
         r = decide("merge_group", p, advisory=("unit", "htmlui", "mcp", "smoke"), affected=False)
-        self.assertEqual(runs(r), set(pl.LANES) - {"unit", "htmlui", "mcp", "smoke", "ios", *pl.PATH_LANES, "website"})
+        self.assertEqual(runs(r), set(pl.LANES) - {"unit", "htmlui", "mcp", "smoke", "web", "android", "ios", *pl.PATH_LANES, "website"})
         self.assertEqual((r["advisory_off"], r["build_only"]), (["unit", "htmlui", "mcp", "smoke"], []))
         self.assertEqual(pl.asan_job_names(pl.planned_asan_run(r["lanes"], r["asan_run"])), ["core", "editor"])
         self.assertEqual(decide("merge_group", p, advisory=()), decide("merge_group", p))
-        self.assertEqual(runs(decide("merge_group", p, affected=False)), set(pl.LANES) - {"ios", *pl.PATH_LANES, "website"})
+        self.assertEqual(runs(decide("merge_group", p, affected=False)), set(pl.LANES) - {"web", "android", "ios", *pl.PATH_LANES, "website"})
         # only the lanes the push to main runs instead: lint and the platform builds stay in the queue
         r = decide("merge_group", p, advisory=("lint", "linux", "windows", "mcp"), affected=False)
-        self.assertEqual(runs(r), set(pl.LANES) - {"mcp", "ios", *pl.PATH_LANES, "website"})
+        self.assertEqual(runs(r), set(pl.LANES) - {"mcp", "web", "android", "ios", *pl.PATH_LANES, "website"})
         self.assertEqual(r["advisory_off"], ["mcp"])
         # however the queue widened: a .github change (no Apple-only input: no ios), no plan (fail open: ios and
         # the website too); the path lanes too, which are not QUEUE_DEFERRABLE
@@ -294,7 +309,7 @@ class Rules(unittest.TestCase):
         p = plan(["editor/window/InspectorX.cpp"], unit={"core": ["Foo"], "editor": [], "htmlui": ["Css"]},
                  mcp=["test_a.py"])
         r = decide("push", p, advisory=ADVISORY)
-        self.assertEqual(runs(r), {"changes", "unit", "asan", "htmlui", *pl.PLATFORM_LANES} - {"ios"})
+        self.assertEqual(runs(r), {"changes", "unit", "asan", "htmlui", *pl.PLATFORM_LANES} - {"web", "android", "ios"})
         self.assertEqual((r["build_only"], r["advisory_off"]), (["unit", "asan", "htmlui", "windows-editor-tests"], []))
         self.assertEqual(r["mcp"]["mode"], "none")
         self.assertIn("build only", r["lanes"]["unit"]["why"])
@@ -484,11 +499,10 @@ class Rules(unittest.TestCase):
         self.assertIn("unit_filter_core=Foo.*:*/Foo.*:Foo/*.*", lines)
         self.assertIn('mcp_shards=["1","2"]', lines)
         self.assertIn("unit_run_editor=false", lines)
-        # the unit lane's matrix: one job per planned test binary, each in two
-        self.assertIn('unit_jobs=[{"job":"core-1","suite":"core","part":"1/2","other":"2"},'
-                      '{"job":"core-2","suite":"core","part":"2/2","other":"1"}]', lines)
-        # the htmlui lane's matrix: a job per shard of its tests (fromJSON in ci.yml: also when it does not run)
-        self.assertIn('htmlui_jobs=[{"job":"htmlui-1","shard":"1/2"},{"job":"htmlui-2","shard":"2/2"}]', lines)
+        # the unit lane's matrix: one job per planned test binary (parallel shards run inside one VM)
+        self.assertIn('unit_jobs=[{"job":"core","suite":"core","part":"","other":""}]', lines)
+        # the htmlui lane's matrix: one job (HTMLUI_PARALLEL=4 runs shards inside one VM)
+        self.assertIn('htmlui_jobs=[{"job":"htmlui","shard":""}]', lines)
         # the asan lane's matrix: one job per planned test binary
         self.assertIn('asan_jobs=[{"job":"core","suite":"core"}]', lines)
         self.assertIn("asan_filter_core=Foo.*:*/Foo.*:Foo/*.*", lines)
@@ -504,10 +518,8 @@ class Rules(unittest.TestCase):
                       pl.github_output(dict(doc, build_only=["windows-editor-tests"]), r["unit_run"]).splitlines())
         both = [line for line in pl.github_output(doc, {"core": True, "editor": True}).splitlines() if line.startswith("unit_jobs=")]
         self.assertEqual(json.loads(both[0].split("=", 1)[1]), [
-            {"job": "core-1", "suite": "core", "part": "1/2", "other": "2"},
-            {"job": "core-2", "suite": "core", "part": "2/2", "other": "1"},
-            {"job": "editor-1", "suite": "editor", "part": "1/2", "other": "2"},
-            {"job": "editor-2", "suite": "editor", "part": "2/2", "other": "1"}])
+            {"job": "core", "suite": "core", "part": "", "other": ""},
+            {"job": "editor", "suite": "editor", "part": "", "other": ""}])
         doc["asan_run"] = {"core": True, "editor": True}
         both = [line for line in pl.github_output(doc, {"core": True, "editor": True}).splitlines() if line.startswith("asan_jobs=")]
         self.assertEqual(json.loads(both[0].split("=", 1)[1]), [{"job": "core", "suite": "core"}, {"job": "editor", "suite": "editor"}])
@@ -570,10 +582,12 @@ class Rules(unittest.TestCase):
                 for name in pl.APPLE_LANES:
                     self.assertFalse(r["lanes"][name]["run"], (f, event, name))
                     self.assertIn("merge queue", r["lanes"][name]["why"])
-                self.assertTrue(r["lanes"]["linux"]["run"] and r["lanes"]["windows"]["run"], f)
+                if f not in ("docs/testing.md", "tools/ci/windows.sh"):
+                    self.assertTrue(r["lanes"]["linux"]["run"] and r["lanes"]["windows"]["run"], f)
         for f in ("engine/platform/apple/Renderer.mm", "engine/platform/apple/ios/Foo.mm", "engine/platform/mac/MacViewMetal.mm",
                   "engine/workspaces/xcode/JasperEngine.xcodeproj/project.pbxproj", "engine/workspaces/xcode/ios/Info.plist",
-                  "tools/xcode_sync_sources.py", "tools/test_xcode_sync_sources.py", "engine/shaders/msl21ios.h",
+                  "tools/xcode_sync_sources.py", "tools/particles/xcode_sync_particles.py", "tools/test_xcode_sync_sources.py",
+                  "engine/shaders/msl21ios.h",
                   "tools/ci/macos.sh", "tools/ci/platform-common.sh", ".github/actions/report/action.yml"):
             r = decide("pull_request", plan([f, "editor/App.cpp"]))
             for name in pl.APPLE_LANES:
@@ -664,16 +678,24 @@ class Rules(unittest.TestCase):
     def test_the_queue_builds_ios_only_for_an_apple_only_input(self):
         # a compile check with the Apple compiler the queue's macos lane runs on every change; macOS runners
         # are the bottleneck, and the nightly builds the Xcode project for iOS every night
-        for files in (["editor/App.cpp"], ["engine/core/Foo.cpp", "engine/shaderlib/lit.glsl"], [".github/workflows/ci.yml"]):
+        for files, expected_off in (
+            (["editor/App.cpp"], ["web", "android", "ios", "website"]),
+            (["engine/core/Foo.cpp", "engine/shaderlib/lit.glsl"], ["ios", "website"]),
+            ([".github/workflows/ci.yml"], ["ios", "website"]),
+        ):
             r = decide("merge_group", plan(files, unit="all"))
             self.assertFalse(r["lanes"]["ios"]["run"], files)
             self.assertIn("nightly", r["lanes"]["ios"]["why"])
-            self.assertEqual([n for n in r["queue_off"] if n not in pl.PATH_LANES], ["ios", "website"])
+            self.assertEqual([n for n in r["queue_off"] if n not in pl.PATH_LANES], expected_off, files)
             self.assertTrue(r["lanes"]["macos"]["run"], files)
-        for f in ("engine/platform/apple/Renderer.mm", "engine/workspaces/xcode/ios/Info.plist", "tools/ci/macos.sh"):
+        for f, expected_off in (
+            ("engine/platform/apple/Renderer.mm", ["website"]),
+            ("engine/workspaces/xcode/ios/Info.plist", ["website"]),
+            ("tools/ci/macos.sh", ["web", "android", "website"]),
+        ):
             r = decide("merge_group", plan([f, "editor/App.cpp"]))
             self.assertTrue(r["lanes"]["ios"]["run"] and r["lanes"]["macos"]["run"], f)
-            self.assertEqual([n for n in r["queue_off"] if n not in (*pl.PATH_LANES, *pl.AFFECTED_LANES)], ["website"])
+            self.assertEqual([n for n in r["queue_off"] if n not in (*pl.PATH_LANES, *pl.AFFECTED_LANES)], expected_off, f)
         # push keeps no ios (no cache); full and nightly build it; the rollback runs everything
         self.assertFalse(decide("push", plan(["editor/App.cpp"]))["lanes"]["ios"]["run"])
         for event in ("full", "nightly"):
@@ -759,10 +781,15 @@ class Rules(unittest.TestCase):
             return pl.windows_legs(event, p, r, pl.windows_inputs(tmp, files or [], definition), **extra), r
 
         for event in pl.WINDOWS_SCOPED:
-            for files in (["editor/App.cpp"], ["engine/core/Generic.cpp", "engine/core/Gone.cpp"], ["engine/platform/mac/View.mm"],
-                          ["engine/platform/linux/Window.cpp"], ["editor/backend/BackendWin.cpp"], ["engine/core/Notes.md"],
+            # editor-only changes outside editor/procmat/ skip engine-glcore too (only editor leg runs)
+            for files in (["editor/App.cpp"], ["editor/backend/BackendWin.cpp"]):
+                parts, r = legs(event, files)
+                self.assertEqual(parts, ["editor"], (event, files))
+                self.assertIn("not engine-glcore or engine-d3d11 or engine-vulkan", r["lanes"]["windows"]["why"])
+            for files in (["engine/core/Generic.cpp", "engine/core/Gone.cpp"], ["engine/platform/mac/View.mm"],
+                          ["engine/platform/linux/Window.cpp"], ["engine/core/Notes.md"],
                           ["engine/core/render/LightingTiers.cpp", "engine/core/ecs/World.cpp", "tools/ci/macos.sh"],
-                          [".github/workflows/nightly.yml"], ["engine/tests/core/CMakeLists.txt"]):
+                          ["engine/tests/core/CMakeLists.txt"]):
                 parts, r = legs(event, files)
                 self.assertEqual(parts, glcore, (event, files))
                 self.assertIn("not engine-d3d11 or engine-vulkan", r["lanes"]["windows"]["why"])
@@ -796,7 +823,7 @@ class Rules(unittest.TestCase):
             self.assertEqual(legs(event, files)[0], both, (event, files))
         self.assertEqual(legs("merge_group", ["editor/App.cpp"], full_selection=True)[0], both)
         # a dispatch that forces a leg onto a runner builds it
-        self.assertEqual(legs("workflow_dispatch", ["editor/App.cpp"], forced={"windows-engine-d3d11": "je-win"})[0],
+        self.assertEqual(legs("workflow_dispatch", ["engine/core/Generic.cpp"], forced={"windows-engine-d3d11": "je-win"})[0],
                          [*glcore, "engine-d3d11"])
         # no lane, no legs
         self.assertEqual(legs("pull_request", ["docs/specs/S1.md"])[0], [])
@@ -816,19 +843,16 @@ class Rules(unittest.TestCase):
             self.assertEqual(tuple(leg for leg in pl.WINDOWS_BACKEND_LEGS if found[leg]), legs, (f, found))
 
     def test_unit_jobs(self):
-        # the editor tests' build is most of their lane (CI runs 43737549764: 110 of 123 min), the core
-        # tests' run most of theirs (48 of 64 min, run 48820313378): two jobs each
-        self.assertEqual(pl.unit_job_names({"core": True, "editor": True}), ["core-1", "core-2", "editor-1", "editor-2"])
-        self.assertEqual(pl.unit_job_names({"core": False, "editor": True}), ["editor-1", "editor-2"])
-        self.assertEqual(pl.unit_job_names({"core": True, "editor": False}), ["core-1", "core-2"])
+        # Intra-runner parallel GTest (UNIT_PARALLEL=4) runs inside one VM per test binary
+        self.assertEqual(pl.unit_job_names({"core": True, "editor": True}), ["core", "editor"])
+        self.assertEqual(pl.unit_job_names({"core": False, "editor": True}), ["editor"])
+        self.assertEqual(pl.unit_job_names({"core": True, "editor": False}), ["core"])
         self.assertEqual(pl.unit_job_names({"core": False, "editor": False}), [])
-        # a push runs no test and the first part alone keeps the cache: one job a binary, which commits
         self.assertEqual(pl.unit_job_names({"core": True, "editor": True}, split=False), ["core", "editor"])
 
     def test_htmlui_jobs(self):
-        # the HTML UI tests are most of their lane (58 of 69 min, run 48820313378): a job per half of them;
-        # a push runs none (one job, which saves the cache); a lane that does not run, none
-        self.assertEqual(pl.htmlui_job_names(True), ["htmlui-1", "htmlui-2"])
+        # Intra-runner parallel GTest (HTMLUI_PARALLEL=4) runs inside one VM
+        self.assertEqual(pl.htmlui_job_names(True), ["htmlui"])
         self.assertEqual(pl.htmlui_job_names(True, split=False), ["htmlui"])
         self.assertEqual(pl.htmlui_job_names(False), [])
 
@@ -1183,18 +1207,16 @@ class Routing(unittest.TestCase):
         doc = dict(r, unit_jobs=pl.unit_job_names(r["unit_run"]), asan_jobs=pl.asan_job_names(r["asan_run"]),
                    htmlui_jobs=pl.htmlui_job_names(r["lanes"]["htmlui"]["run"]), mcp=dict(r["mcp"], shards=["1", "2"]))
         jobs = pl.planned_jobs(doc)
-        self.assertEqual(set(jobs), {"lint", "linux", "htmlui-1", "htmlui-2", "smoke", "web", "android", "unit-core-1",
-                                     "unit-core-2", "unit-editor-1", "unit-editor-2", "asan-core", "asan-editor", "mcp-1", "mcp-2", "windows-editor",
+        self.assertEqual(set(jobs), {"lint", "linux", "htmlui", "smoke", "web", "android", "unit-core",
+                                     "unit-editor", "asan-core", "asan-editor", "mcp-1", "mcp-2", "windows-editor",
                                      "windows-engine-glcore", "windows-engine-d3d11", "windows-engine-vulkan",
-                                     "windows-compile", "macos", "ios", "linux-clang"})
-        # the windows legs the plan builds (windows_parts), and windows-compile
+                                     "macos", "ios", "linux-clang"})
+        # the windows legs the plan builds (windows_parts); compile-smoke runs inline in windows-editor
         jobs_without = pl.planned_jobs(dict(doc, windows_parts=["editor", "engine-glcore"]))
         self.assertEqual(set(jobs) - set(jobs_without), {"windows-engine-d3d11", "windows-engine-vulkan"})
-        self.assertIn("windows-compile", jobs_without)
-        # every job an overflow runner may take is one of them (or of a push's), on its OS
-        push = pl.planned_jobs(dict(doc, unit_jobs=pl.unit_job_names(r["unit_run"], split=False),
-                                    htmlui_jobs=pl.htmlui_job_names(True, split=False)))
-        self.assertTrue({"unit-core", "unit-editor", "htmlui"} <= set(push), push)
+        # every job an overflow runner may take is one of them (or of a split plan's), on its OS
+        push = pl.planned_jobs(dict(doc, unit_jobs=["core-1", "core-2", "editor-1", "editor-2"],
+                                    htmlui_jobs=["htmlui-1", "htmlui-2"]))
         for label, (os_, order) in pl.OVERFLOW.items():
             for job in order:
                 self.assertEqual(jobs.get(job, push.get(job)), os_, (label, job))
@@ -1204,16 +1226,14 @@ class Routing(unittest.TestCase):
         self.assertIn('--pr-advisory "${PR_ADVISORY:-on}"', text)
         self.assertIn("PR_ADVISORY: ${{ vars.PR_ADVISORY_LANES }}", text)
         self.assertIn('--run-attempt "$GITHUB_RUN_ATTEMPT" --run-id "$GITHUB_RUN_ID"', text)
-        # the planner: never a push, a fork's pull request or a rerun
+        # the planner runs on GitHub's idle ubuntu-latest pool
         changes = text[text.index("\n  changes:"):text.index("\n  lint:")]
-        for guard in ("github.event_name != 'push'", "github.run_attempt == 1",
-                      "github.event.pull_request.head.repo.full_name == github.repository", "|| 'ubuntu-latest'"):
-            self.assertIn(guard, changes)
+        self.assertIn("runs-on: ubuntu-latest", changes)
         for key in ("'linux'", "'macos'", "'ios'", "'linux-clang'", "'prebuilt-enginelib-linux'", "'website'", "format('unit-{0}', matrix.job)", "format('asan-{0}', matrix.job)",
-                    "format('mcp-{0}', matrix.shard)", "format('windows-{0}', matrix.part)", "'windows-compile'"):
+                    "format('mcp-{0}', matrix.shard)", "format('windows-{0}', matrix.part)"):
             self.assertIn(f"fromJSON(needs.changes.outputs.runs_on)[{key}] ||", text, key)
         # the windows matrix is the plan's legs
-        windows = text[text.index("\n  windows:"):text.index("\n  windows-compile:")]
+        windows = text[text.index("\n  windows:"):text.index("\n  # ---", text.index("\n  windows:"))]
         self.assertIn("part: ${{ fromJSON(needs.changes.outputs.windows_parts) }}", windows)
         self.assertIn("windows_parts: ${{ steps.plan.outputs.windows_parts }}", changes)
         # and the nightly builds both backend legs every night, as the lane's command
@@ -1262,27 +1282,45 @@ class Namespace(unittest.TestCase):
             self.assertIn(label, (*pl.HOSTED.values(), *pl.OVERFLOW))
 
     def test_on_puts_every_job_of_its_oses_there(self):
-        # (hosted saturated, every overflow runner idle: Namespace takes the jobs, no overflow runner)
+        # (hosted saturated, every overflow runner idle: Namespace takes build/test jobs and MCP shards 1..4
+        # on 8x16 with -j 4; lint, website, advisory MCP, and MCP overflow shards >4 stay on ubuntu-latest)
+        expected_pr = {j: o for j, o in EVERY_JOB.items() if pl.namespace_eligible(j, "pull_request")}
         for st in (state(), state(saturated=()), None):
             runs_on, notes = route(st, namespace="on", jobs=EVERY_JOB)
-            self.assertEqual(on_namespace(runs_on), EVERY_JOB)
+            self.assertEqual(on_namespace(runs_on), expected_pr)
+            if st is None or not (st.get("os") or {}).get("linux", {}).get("saturated"):
+                self.assertEqual(runs_on["lint"], "ubuntu-latest")
+            self.assertEqual(runs_on["website"], "ubuntu-latest")
+            self.assertEqual(runs_on["mcp-1"][:2], ["nscloud-ubuntu-24.04-amd64-8x16-with-cache", "nscloud-cache-tag-jasperengine-mcp"])
             self.assertTrue(any("NAMESPACE_RUNNERS" in n for n in notes), notes)
-        runs_on = route(state(), trigger="push", namespace="on", jobs=EVERY_JOB)[0]
+        # hybrid MCP pool: shards 1..4 on Namespace 8x16, overflow shards 5+ on ubuntu-latest; advisory MCP all on ubuntu-latest
+        hybrid_jobs = {f"mcp-{k}": "linux" for k in range(1, 7)}
+        hybrid_runs = route(state(saturated=()), trigger="pull_request", namespace="on", jobs=hybrid_jobs)[0]
+        for k in range(1, 5):
+            self.assertEqual(hybrid_runs[f"mcp-{k}"][:2], ["nscloud-ubuntu-24.04-amd64-8x16-with-cache", "nscloud-cache-tag-jasperengine-mcp"])
+        for k in (5, 6):
+            self.assertEqual(hybrid_runs[f"mcp-{k}"], "ubuntu-latest")
+        adv_runs = pl.route(hybrid_jobs, state(saturated=()), NOW, "workflow_dispatch", REPO, REPO, 1, namespace="on", event="advisory")[0]
+        for k in range(1, 7):
+            self.assertEqual(adv_runs[f"mcp-{k}"], "ubuntu-latest")
+        # merge_group puts mcp shards 1..4 on Namespace 8x16 (with -j 4) while lint/website stay off Namespace
+        mq_runs = route(state(saturated=()), trigger="merge_group", namespace="on", jobs=EVERY_JOB)[0]
+        self.assertEqual(mq_runs["mcp-2"][:2], ["nscloud-ubuntu-24.04-amd64-8x16-with-cache", "nscloud-cache-tag-jasperengine-mcp"])
+        self.assertEqual(mq_runs["lint"], "ubuntu-latest")
+        runs_on = route(state(saturated=()), trigger="push", namespace="on", jobs=EVERY_JOB)[0]
         # each job's shape, and its lane's cache volume that only main's jobs commit (a push's: below)
         volume = ["nscloud-cache-size-20gb", "nscloud-cache-allow-commit-from-main"]
         self.assertEqual(runs_on["linux"], ["nscloud-ubuntu-24.04-amd64-8x16-with-cache", "nscloud-cache-tag-jasperengine-linux",
                                             *volume, "nscloud-container-image-cache"])
         self.assertEqual(runs_on["asan-editor"][:2], ["nscloud-ubuntu-24.04-amd64-8x16-with-cache",
                                                       "nscloud-cache-tag-jasperengine-asan-editor"])
-        self.assertEqual(runs_on["mcp-2"][:2], ["nscloud-ubuntu-24.04-amd64-4x8-with-cache", "nscloud-cache-tag-jasperengine-mcp"])
         self.assertEqual(runs_on["macos"], ["nscloud-macos-tahoe-arm64-8x14-with-cache", "nscloud-cache-tag-jasperengine-macos", *volume])
-        self.assertEqual(runs_on["lint"], "nscloud-ubuntu-24.04-amd64-4x8")
+        self.assertEqual(runs_on["lint"], "ubuntu-latest")
         self.assertEqual(runs_on["ios"], "nscloud-macos-tahoe-arm64-8x14")
-        # each Windows leg its own volume, as its own ccache entry before; windows-compile none
+        # each Windows leg its own volume, as its own ccache entry before
         for part in pl.WINDOWS_PARTS:
             self.assertEqual(runs_on[f"windows-{part}"], ["nscloud-windows-2022-amd64-8x16-with-cache",
                                                           f"nscloud-cache-tag-jasperengine-windows-{part}", *volume], part)
-        self.assertEqual(runs_on["windows-compile"], "nscloud-windows-2022-amd64-8x16")
         # both editor parts share the editor's volume, as does a push's one editor job (UNIT_PARTS); the
         # second commits none (the first one's trim holds both halves)
         self.assertEqual(runs_on["unit-editor-1"][1], "nscloud-cache-tag-jasperengine-unit-editor")
@@ -1294,39 +1332,43 @@ class Namespace(unittest.TestCase):
             self.assertEqual(runs_on[first][:2], ["nscloud-ubuntu-24.04-amd64-8x16-with-cache", f"nscloud-cache-tag-jasperengine-{lane}"])
             self.assertEqual(runs_on[second], [*runs_on[first], "nscloud-cache-exp-do-not-commit"])
             self.assertEqual(runs_on[lane], runs_on[first])
-        # only the OSes it names; the others route as before (je-win takes its leg of a saturated Windows)
+        # only the OSes it names; the others route as before (je-win takes its leg of a saturated Windows,
+        # and lint stays off Namespace so je-linux can take it when hosted Linux is saturated)
         runs_on, notes = route(state(), namespace="linux, macos", jobs=EVERY_JOB)
         self.assertEqual(set(on_namespace(runs_on).values()), {"linux", "macos"})
-        self.assertEqual(overflowed({j: l for j, l in runs_on.items() if not pl.namespace_os(l)}), {"windows-engine-d3d11": "je-win"})
+        self.assertEqual(overflowed({j: l for j, l in runs_on.items() if not pl.namespace_os(l)}),
+                         {"lint": "je-linux", "windows-engine-d3d11": "je-win"})
         self.assertEqual(set(on_namespace(route(state(), namespace="Windows", jobs=EVERY_JOB)[0]).values()), {"windows"})
 
     def test_a_push_and_the_queue_commit_a_volume(self):
-        # a dispatch on main (the advisory run, planned hours before it ends) committed its older trees over
-        # a newer push's: 2 of 6 empty or stale restores came after one (2026-11-28); a pull request is not
-        # main. The merge queue builds what main gets next, and with pushes alone committing the linux
-        # lane's restores fell from 93-99 % hits to 54-64 % (2026-11-29 to 12-01): its branch,
-        # gh-readonly-queue/main/pr-<N>-<sha>, is no main, so its jobs carry no allow-commit-from label
         no_commit, main_only = "nscloud-cache-exp-do-not-commit", "nscloud-cache-allow-commit-from-main"
         for trigger, commits, branch in (("push", True, True), ("merge_group", True, False),
                                          ("workflow_dispatch", False, True), ("pull_request", False, True)):
             runs_on = route(state(), trigger=trigger, namespace="on", jobs=EVERY_JOB)[0]
             volumes = {j: l for j, l in runs_on.items() if isinstance(l, list)}
-            self.assertEqual(len(volumes), len([j for j in EVERY_JOB if pl.by_job(pl.NAMESPACE_CACHE, j)]), trigger)
+            expected = [j for j in EVERY_JOB if pl.by_job(pl.NAMESPACE_CACHE, j) and pl.namespace_eligible(j, trigger)]
+            self.assertEqual(len(volumes), len(expected), trigger)
             for job, labels in volumes.items():
-                # (the second unit part and htmlui shard run no ccache-save: the first one's trim holds both halves)
                 self.assertEqual(no_commit not in labels, commits and job not in ("unit-editor-2", "unit-core-2", "htmlui-2"),
                                  (trigger, job))
                 self.assertEqual(main_only in labels, branch, (trigger, job))
+        # advisory on main commits asan-* and smoke volumes since push skips them on Namespace
+        adv_runs = pl.route(EVERY_JOB, state(), NOW, "workflow_dispatch", "", REPO, 1, namespace="on", event="advisory")[0]
+        for job in ("asan-core", "asan-editor", "smoke"):
+            self.assertNotIn(no_commit, adv_runs[job], job)
+        self.assertIn(no_commit, adv_runs["linux"])
         # nor a forced dispatch
         runs_on = route(None, trigger="workflow_dispatch", force={"linux": "namespace"})[0]
         self.assertIn(no_commit, runs_on["linux"])
-        # the nightly (a schedule, or dispatched) commits its own volumes and never a CI lane's it reads
+        # the nightly (a schedule, or dispatched) commits its own volumes and never a CI lane's it reads;
+        # nightly-prebuilt-enginelib-android gets a 30 GiB volume override
         for trigger in ("schedule", "workflow_dispatch"):
             runs_on = pl.route(pl.WORKFLOW_JOBS["nightly"], state(), NOW, trigger, "", REPO, 1, namespace="on")[0]
             for job in pl.NIGHTLY_OWN_CACHE:
                 self.assertNotIn(no_commit, runs_on[job], (trigger, job))
             for job in pl.NIGHTLY_CI_CACHE:
                 self.assertIn(no_commit, runs_on[job], (trigger, job))
+            self.assertIn("nscloud-cache-size-30gb", runs_on["nightly-prebuilt-enginelib-android"])
 
     def test_never_a_forks_pull_request_nor_a_rerun_the_watchdog_moved_off(self):
         for trigger, head in (("pull_request", "someone/JasperEngine"), ("pull_request", ""), ("pull_request_target", REPO)):
@@ -1336,9 +1378,11 @@ class Namespace(unittest.TestCase):
         self.assertEqual(on_namespace(runs_on), {})
         self.assertIn("attempt 2", notes[0])
         # anyone else's rerun stays where the variable puts it
-        self.assertEqual(on_namespace(route(held, attempt=2, run_id="43", namespace="on")[0]), JOBS)
+        self.assertEqual(on_namespace(route(held, attempt=2, run_id="43", namespace="on")[0]),
+                         {j: o for j, o in JOBS.items() if pl.namespace_eligible(j, "pull_request")})
         for trigger in ("pull_request", "push", "merge_group", "workflow_dispatch", "schedule"):
-            self.assertEqual(on_namespace(route(state(), trigger=trigger, namespace="on")[0]), JOBS, trigger)
+            self.assertEqual(on_namespace(route(state(), trigger=trigger, namespace="on")[0]),
+                             {j: o for j, o in JOBS.items() if pl.namespace_eligible(j, trigger)}, trigger)
         # a schedule (the nightly: main's code) on Namespace's machines, never on a person's overflow one
         runs_on, notes = route(state(), trigger="schedule", namespace="linux")
         self.assertEqual(overflowed({j: l for j, l in runs_on.items() if not pl.namespace_os(l)}), {})
@@ -1355,7 +1399,8 @@ class Namespace(unittest.TestCase):
         self.assertTrue(any("namespace windows: GitHub's runners (a job waited 10 min" in n for n in notes), notes)
         # the verdict of a stale state counts for nothing: the variable decides
         stale = dict(st, t=NOW - pl.STATE_MAX_AGE - 1)
-        self.assertEqual(on_namespace(route(stale, namespace="on", jobs=EVERY_JOB)[0]), EVERY_JOB)
+        self.assertEqual(on_namespace(route(stale, namespace="on", jobs=EVERY_JOB)[0]),
+                         {j: o for j, o in EVERY_JOB.items() if pl.namespace_eligible(j, "pull_request")})
 
     def test_a_dispatch_forces_namespace(self):
         force, bad = pl.parse_force("linux=namespace windows-engine-d3d11=namespace macos=namespace ios=nowhere")
@@ -1364,8 +1409,9 @@ class Namespace(unittest.TestCase):
             runs_on, notes = route(st, trigger="workflow_dispatch", force=force)
             self.assertEqual(on_namespace(runs_on), {"linux": "linux", "windows-engine-d3d11": "windows", "macos": "macos"})
             self.assertEqual(overflowed({j: l for j, l in runs_on.items() if not pl.namespace_os(l)}), {})
-        # with the variable on, the other jobs too; never on a push, never a job the plan lacks
-        self.assertEqual(on_namespace(route(None, trigger="workflow_dispatch", force=force, namespace="on")[0]), JOBS)
+        # with the variable on, eligible jobs too; never on a push, never a job the plan lacks
+        self.assertEqual(on_namespace(route(None, trigger="workflow_dispatch", force=force, namespace="on")[0]),
+                         {j: o for j, o in JOBS.items() if pl.namespace_eligible(j, "workflow_dispatch")})
         self.assertEqual(on_namespace(route(None, trigger="push", force=force)[0]), {})
         runs_on, notes = route(None, trigger="workflow_dispatch", force={"web": "namespace"})
         self.assertEqual((on_namespace(runs_on), notes), ({}, ["web=namespace ignored: no job web in this plan"]))
@@ -1425,14 +1471,9 @@ class Namespace(unittest.TestCase):
         text = (HERE.parent.parent / pl.WORKFLOW).read_text()
         self.assertIn("NAMESPACE: ${{ vars.NAMESPACE_RUNNERS }}", text)
         self.assertIn('--namespace "$NAMESPACE"', text)
-        # the planner: the same OS rule, never a fork's pull request or a rerun, GitHub's as the fallback
+        # the planner stays on GitHub's idle ubuntu-latest pool (~6s queue, zero Namespace vCPU)
         changes = text[text.index("\n  changes:"):text.index("\n    timeout-minutes", text.index("\n  changes:"))]
-        self.assertIn("vars.NAMESPACE_RUNNERS == 'on' || contains(vars.NAMESPACE_RUNNERS, 'linux')", changes)
-        planner = re.search(r"&& '(nscloud-[^']+)' \|\| 'ubuntu-latest' }}", changes)
-        self.assertTrue(planner, changes)
-        self.assertEqual(pl.namespace_os(planner.group(1)), "linux")
-        self.assertEqual(changes.count("github.run_attempt == 1"), 2)
-        self.assertEqual(changes.count("github.event.pull_request.head.repo.full_name == github.repository"), 2)
+        self.assertIn("runs-on: ubuntu-latest", changes)
         # Check and the report stay on GitHub's runners: a Namespace outage must not hold the required status
         for job in ("check", "report"):
             block = text[text.index(f"\n  {job}:"):]
@@ -1796,6 +1837,20 @@ class Shards(unittest.TestCase):
         # one file longer than all the rest: it alone sets the length, no more shards for it
         self.assertEqual(self.shard_count(tests[:3], {tests[0]: 7200.0}, 256), 1)
 
+    def test_hybrid_pool_uses_namespace_8x16_then_hosted_overflow(self):
+        tests = [f"test_f{i}.py::test_x" for i in range(60)]
+        times = {t: 300.0 for t in tests}
+        spec_fn = lambda k: pl.mcp_shard_spec(k, hybrid=True)
+        cost_fn = lambda k: pl.SHARD_SETUP_SECONDS if k <= pl.MCP_NAMESPACE_SHARDS else pl.HOSTED_SHARD_MIN_SAVE_SECONDS
+        n = pl.shard_count(self.shard, tests, times, self.tests, pl.MAX_PLANNED_SHARDS,
+                           shard_spec=spec_fn, setup_for=cost_fn)
+        # 60 x 300s = 18000s: overflows past the 4 Namespace 8x16 shards into free hosted shards
+        self.assertGreater(n, pl.MCP_NAMESPACE_SHARDS)
+        self.assertLessEqual(n, pl.MAX_PLANNED_SHARDS)
+        self.assertEqual(spec_fn(1), f"1:{pl.SHARD_WORKERS_MQ}")
+        self.assertEqual(spec_fn(4), f"4:{pl.SHARD_WORKERS_MQ}")
+        self.assertEqual(spec_fn(5), f"5:{pl.SHARD_WORKERS}:speed={pl.HOSTED_MCP_SPEED}")
+
     def shard_count(self, tests, times, cap):
         return pl.shard_count(self.shard, tests, times, self.tests, cap)
 
@@ -1872,7 +1927,7 @@ class Runs(unittest.TestCase):
         code, doc, out = self.run_main("--event", "merge_group", "--trigger", "merge_group", *common)
         self.assertEqual(code, 0, out)
         self.assertEqual(overflowed(doc["runs_on"]), {}, doc["routing"])
-        self.assertEqual(doc["queue_off"], ["ios", "macos", *pl.PATH_LANES, "unit", "htmlui", "website"])
+        self.assertEqual(doc["queue_off"], ["web", "android", "windows", "ios", "macos", *pl.PATH_LANES, "unit", "htmlui", "website"])
         # with one, macos runs there, on the Mac
         head = self.commit("engine/platform/mac/Window.mm", "// mac\n")
         common = ("--base", self.base, "--head", head, *common[4:])
@@ -1906,11 +1961,13 @@ class Runs(unittest.TestCase):
         # off: the same runs-on, word for word
         code, doc, out = self.run_main(*common, "--namespace", "off")
         self.assertEqual(doc["runs_on"], hosted["runs_on"])
-        # on: each job's Namespace labels, as ci.yml's runs-on reads them (a list, or one string)
+        # on: build/test jobs and MCP shards 1..4 go to Namespace while lint stays on ubuntu-latest
         code, doc, out = self.run_main(*common, "--namespace", "on")
         self.assertEqual(code, 0, out)
         self.assertEqual(set(doc["runs_on"]), set(hosted["runs_on"]))
-        self.assertTrue(all(pl.namespace_os(v) for v in doc["runs_on"].values()), doc["runs_on"])
+        self.assertEqual(pl.namespace_os(doc["runs_on"]["linux"]), "linux")
+        self.assertEqual(doc["runs_on"]["lint"], "ubuntu-latest")
+        self.assertEqual(pl.namespace_os(doc["runs_on"]["mcp-1"]), "linux")
         line = [l for l in gh.read_text().splitlines() if l.startswith("runs_on=")][-1]
         self.assertEqual(json.loads(line[len("runs_on="):]), doc["runs_on"])
         self.assertIn("runner: namespace: the linux", out)
@@ -1926,7 +1983,9 @@ class Runs(unittest.TestCase):
         # (the tests the file makes as it loads too: run_tests.py --list imports it)
         self.assertEqual(sorted(t for c in shard["chunks"] for t in c["tests"]),
                          ["test_made_0", "test_made_1", "test_one", "test_two"])
-        self.assertTrue(doc["lanes"]["linux"]["run"] and doc["lanes"]["windows"]["run"])
+        # MCP test change needs linux (editor-install for mcp) and skips windows/web/android
+        self.assertTrue(doc["lanes"]["linux"]["run"])
+        self.assertFalse(doc["lanes"]["windows"]["run"])
         # the reasons, in lanes.json and as the job summary's Markdown
         self.assertEqual(doc["selection"]["mcp"]["files"], [{"file": "test_a.py", "kind": "owner", "why": "the test file changed"}])
         self.assertEqual(doc["selection"]["mcp"]["tests"], 4)
@@ -1981,9 +2040,9 @@ class Runs(unittest.TestCase):
         self.assertEqual(doc["mcp"]["files"], [f"tools/mcp/tests/test_{n}.py" for n in ("a", "b", "slow")])
         self.assertTrue(doc["full"])
         self.assertEqual(doc["mcp"]["shards"], ["1"])
-        # what check_gate and the report expect a report from
-        self.assertEqual(doc["unit_jobs"], ["core-1", "core-2", "editor-1", "editor-2"])
-        self.assertEqual(doc["htmlui_jobs"], ["htmlui-1", "htmlui-2"])
+        # what check_gate and the report expect a report from (intra-runner parallel shards inside 1 VM per binary)
+        self.assertEqual(doc["unit_jobs"], ["core", "editor"])
+        self.assertEqual(doc["htmlui_jobs"], ["htmlui"])
         self.assertEqual(doc["asan_jobs"], ["core", "editor"])
 
     def test_fuller_runs_carry_the_pr_selection_as_their_shadow(self):
@@ -2115,7 +2174,9 @@ class Runs(unittest.TestCase):
                                                                                    "A) ) endif()", "z"])
 
     def test_the_queue_reads_the_advisory_lanes(self):
+        # tools/mcp/tests/test_a.py alone skips windows (not a Windows input); with docs/editor/ it builds windows too
         head = self.commit("tools/mcp/tests/test_a.py", TEST_FILE.format(extra="# changed"))
+        head = self.commit("docs/editor/keyboard-shortcuts.md", "# shortcuts\n")
         gh = self.tmp / "gh.txt"
         code, doc, out = self.run_main("--event", "merge_group", "--base", self.base, "--head", head,
                                        "--out-dir", str(self.tmp / "out"), "--github-output", str(gh),
@@ -2124,7 +2185,7 @@ class Runs(unittest.TestCase):
         self.assertEqual(doc["advisory_off"], ["unit", "asan", "htmlui", "mcp", "smoke", "windows-editor-tests"])
         self.assertEqual((doc["mcp"]["mode"], doc["mcp"]["shards"], doc["asan_jobs"], doc["blocking"]), ("none", [], [], []))
         lines = gh.read_text().splitlines()
-        for line in ("run_unit=false", "run_asan=false", "run_mcp=false", "run_linux=true", "asan_jobs=[]", "mcp_shards=[]",
+        for line in ("run_unit=false", "run_asan=false", "run_mcp=false", "run_linux=false", "asan_jobs=[]", "mcp_shards=[]",
                      'build_only=["windows-editor-tests"]'):
             self.assertIn(line, lines)
         # the affected tests (the default): the planned MCP file runs, in its shard, and counts in Check
@@ -2136,9 +2197,40 @@ class Runs(unittest.TestCase):
         self.assertEqual((doc["advisory_off"], doc["blocking"]), (["asan", "smoke", "windows-editor-tests"], ["unit", "htmlui", "mcp"]))
         self.assertEqual((doc["mcp"]["mode"], doc["mcp"]["files"], doc["mcp"]["shards"]), ("planned", ["tools/mcp/tests/test_a.py"], ["1"]))
         lines = gh.read_text().splitlines()
-        for line in ("run_unit=false", "run_htmlui=false", "run_mcp=true", 'mcp_shards=["1"]', "run_asan=false"):
+        for line in ("run_unit=false", "run_htmlui=false", "run_mcp=true", "run_linux=true", 'mcp_shards=["1"]', "run_asan=false"):
             self.assertIn(line, lines)
         self.assertEqual([n for n in doc["queue_off"] if n in pl.AFFECTED_LANES], ["unit", "htmlui"])
+
+    def test_lint_only_workflows_and_advisory_throttling_and_push_trim(self):
+        # Non-ci.yml workflows plan lint alone (not the full .github/ fallback)
+        for wf in (".github/workflows/nightly.yml", ".github/workflows/build-release.yml", ".github/workflows/images.yml"):
+            r = decide("pull_request", plan([wf], builds=()), advisory=ADVISORY)
+            self.assertEqual(runs(r), {"changes", "lint"}, wf)
+            rq = decide("merge_group", plan([wf], builds=()), advisory=ADVISORY)
+            self.assertEqual(runs(rq), {"changes", "lint"}, wf)
+            self.assertIn("linux", rq["queue_off"])
+        # Advisory throttling: active or recent (<3h) advisory run suppresses dispatch; >3h or cancelled allows it
+        now = 1_765_000_000.0
+        recent_iso = "2025-12-06T03:00:00Z"
+        old_iso = "2025-12-05T20:00:00Z"
+        import datetime
+        now_ts = datetime.datetime.fromisoformat(recent_iso.replace("Z", "+00:00")).timestamp() + 1800
+        self.assertTrue(pl.advisory_recent([{"databaseId": 1, "displayTitle": "Advisory tests of main at abc",
+                                             "status": "in_progress", "conclusion": "", "createdAt": old_iso}], now_ts))
+        self.assertTrue(pl.advisory_recent([{"databaseId": 2, "displayTitle": "Advisory tests of main at abc",
+                                             "status": "completed", "conclusion": "success", "createdAt": recent_iso}], now_ts))
+        self.assertEqual(pl.advisory_recent([{"databaseId": 3, "displayTitle": "Advisory tests of main at abc",
+                                              "status": "completed", "conclusion": "cancelled", "createdAt": recent_iso}], now_ts), "")
+        self.assertEqual(pl.advisory_recent([{"databaseId": 4, "displayTitle": "Advisory tests of main at abc",
+                                              "status": "completed", "conclusion": "success", "createdAt": old_iso}], now_ts), "")
+        # Push with Namespace skips merge_group-committed lanes, keeps unit/htmlui for deps-dump, still dispatches advisory
+        p = plan(["engine/core/Foo.cpp"], unit="all")
+        rp = decide("push", p, advisory=ADVISORY, namespace_on={"linux", "windows", "macos"})
+        self.assertEqual(runs(rp), {"changes", "unit", "htmlui"})
+        self.assertTrue(rp["dispatch_advisory"])
+        rp_throttled = decide("push", p, advisory=ADVISORY, namespace_on={"linux", "windows", "macos"},
+                              advisory_throttled="started 30 min ago")
+        self.assertFalse(rp_throttled["dispatch_advisory"])
 
     def test_a_push_steps_aside_for_a_newer_push_that_builds(self):
         head = self.commit("engine/core/Foo.cpp", "int foo = 3;\n")

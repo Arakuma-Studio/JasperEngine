@@ -6,8 +6,8 @@
 // Cooked scenes (.jscn) and prefabs (.jpfb) v1 (docs/specs/S30-shipping.md D2): what a prebuilt
 // player builds its scenes from, instead of the generated C++ of a Compile build.
 //
-//   header   magic "JSCN" / "JPFB", u16 major, u16 minor, u32 scene (prefab) id, u32 entity
-//            count, u32 flags, u64 string table offset                                  (28 bytes)
+//   header   magic "JSCN" / "JPFB", u16 major, u16 minor, u32 scene id (a prefab: 0, it is known by
+//            its GUID since 1.15), u32 entity count, u32 flags, u64 string table offset  (28 bytes)
 //   body     a scene: the settings record, the entity records, the camera, the resources, the
 //            hierarchy (1.7);
 //            a prefab: its link, the root and slot records, the components, the hierarchy
@@ -48,24 +48,32 @@ namespace jasperengine {
         // UI documents' render mode and MSAA samples (S92); 10: Environment Lighting's ambientMode and
         // gradient (S99); 11: BUILD_PROFILE_MINOR's (below); 12: script list properties (a value kind) and,
         // after a Script component's scripts, their element types (S95 REQ-20); 13: the scene's Fixed
-        // Timestep (S95 REQ-13); 14: the scene's baked lighting reference and bake settings (S105 R83)
-        constexpr uint16_t FORMAT_MINOR = 14;
+        // Timestep (S95 REQ-13); 14: the scene's baked lighting reference and bake settings (S105 R83); 15:
+        // PREFAB_GUID_MINOR's (below); 16: the scene's screen space AO method, quality and options
+        constexpr uint16_t FORMAT_MINOR = 16;
         // Content minors past the cooked files' layout: what a build's game.json uses. A build stamps one
         // only when it uses it, so a build that does not stays playable by every runtime of FORMAT_MINOR.
         // 11: game.json's buildProfile and defines (build-profiles: a runtime of 10 or older ignores them and
         // would run a demo as the full game)
         constexpr uint16_t BUILD_PROFILE_MINOR = 11;
+        // The oldest minor a runtime must read to play any build of this editor. 15: a prefab is known by
+        // its GUID (content-bundles R12): its file is prefabs/<guid>.jpfb, its header's id 0, and game.json
+        // (schema 2) lists prefabs by GUID. A runtime of 14 or older reads none of that (its game.json
+        // schema check refuses the build), so the editor pairs no build with one, --allow-player-mismatch
+        // or not (PlayerRuntimes::find)
+        constexpr uint16_t PREFAB_GUID_MINOR = 15;
         // The newest content minor this runtime reads: its player-info's contentFormatVersion
         // (tools/players/package_player.py reads this line)
-        constexpr uint16_t CONTENT_MINOR = 14;
+        constexpr uint16_t CONTENT_MINOR = 16;
         static_assert(CONTENT_MINOR >= FORMAT_MINOR && CONTENT_MINOR >= BUILD_PROFILE_MINOR, "CONTENT_MINOR is the newest minor");
+        static_assert(FORMAT_MINOR >= PREFAB_GUID_MINOR, "every build names its prefabs by GUID");
         constexpr size_t HEADER_BYTES = 28;
 
         // entity record flags
         constexpr uint8_t ENTITY_SYSTEM = 1;     // made with createSystemEntity (a default camera)
         constexpr uint8_t ENTITY_PRESENT = 2;    // a prefab slot that holds a GameObject
 
-        // "1.11": the newest content format this runtime reads (player-info's contentFormatVersion)
+        // The newest content format this runtime reads (player-info's contentFormatVersion)
         JASPERENGINE_API std::string contentFormatVersion();
         // The content format a build's content needs (its content manifest's contentFormatVersion):
         // the cooked files' layout, or no older than BUILD_PROFILE_MINOR when game.json carries a Build Profile

@@ -104,6 +104,11 @@ namespace SoLoud
 		mOverallRelativePlaySpeed = 1;
 		mHeldFrames = 0;
 		mPendingFrames = 0;
+		mTailSeconds = 0;
+		mTailOf = 0;
+		mTailFrames = 0;
+		mTailPlayed = 0;
+		mTailGain = 1;
 	}
 
 	AudioSourceInstance::~AudioSourceInstance()

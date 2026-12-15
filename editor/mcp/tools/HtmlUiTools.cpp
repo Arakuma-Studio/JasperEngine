@@ -739,6 +739,9 @@ Json elementJson(const hui::InspectElement& e, const std::vector<hui::InspectSty
         }
         out["media"] = media;
     }
+    // #1078: the render target an <img> shows (el:setTexture)
+    if (e.texture)
+        out["texture"] = {{"width", e.texture->width}, {"height", e.texture->height}, {"state", e.texture->state}};
     // S17: a virtual view's window (0-based indices)
     if (e.widget) {
         const hui::InspectWidget& w = *e.widget;
@@ -809,6 +812,11 @@ std::string elementLine(const hui::InspectElement& e, const std::vector<hui::Ins
         line += buffer;
         if (e.media->errorCode != 0)
             line += " !error" + std::to_string(e.media->errorCode);
+    }
+    // "texture:320x180", "texture:320x180 destroyed"
+    if (e.texture) {
+        line += " texture:" + std::to_string(e.texture->width) + "x" + std::to_string(e.texture->height);
+        if (e.texture->state != "live") line += " " + e.texture->state;
     }
     if (styles && !styles->empty()) {
         line += " {";
@@ -1111,6 +1119,29 @@ void inspectUiTool(const CallPtr& call) {
                 over = under.front().ref;
             data["gamepad_cursor"] = {{"active", GamepadCursor::isActive()}, {"x", std::round(point.x * 10.0f) / 10.0f},
                                       {"y", std::round(point.y * 10.0f) / 10.0f}, {"over", over}};
+        }
+
+        // the elements pinned over world points and their state (indicators-camera-avoidance-stick-response R6)
+        std::vector<hui::InspectAnchor> anchors;
+        std::string anchorsError;
+        if (hui::HtmlUIInspector::anchors(sp->scene, target.entity, anchors, anchorsError) && !anchors.empty()) {
+            Json list = Json::array();
+            for (const hui::InspectAnchor& a : anchors) {
+                const UIWorldAnchorState& st = a.state;
+                Json entry = {{"ref", a.ref}, {"offscreen", a.clamp ? "clamp" : "hide"}, {"onscreen", st.onscreen},
+                              {"clamped", st.clamped}, {"hidden", st.hidden}, {"occluded", st.occluded}, {"in_range", st.inRange},
+                              {"angle", std::round(st.angle * 10.0f) / 10.0f}, {"distance", std::round(st.distance * 100.0f) / 100.0f},
+                              {"x", std::round(st.x * 10.0f) / 10.0f}, {"y", std::round(st.y * 10.0f) / 10.0f}};
+                if (a.target != NULL_ENTITY) entry["target"] = {{"entity", a.target}, {"name", a.targetName}};
+                else entry["point"] = {a.point.x, a.point.y, a.point.z};
+                if (a.margin > 0.0f) entry["margin"] = a.margin;
+                if (a.maxDistance > 0.0f) entry["max_distance"] = a.maxDistance;
+                if (a.occlusion) entry["occlusion"] = true;
+                list.push_back(entry);
+                text += "\nanchor " + a.ref + (st.onscreen ? " onscreen" : st.clamped ? " clamped" : st.hidden ? " hidden" : " offscreen") +
+                        (st.occluded ? " occluded" : "") + (st.inRange ? "" : " out-of-range");
+            }
+            data["anchors"] = list;
         }
 
         // the focused text field's soft keyboard (text-entry R30)
@@ -1904,7 +1935,7 @@ ResourceResult resourceText(const std::string& uri, const std::string& mime, con
 namespace htmlui_mcp {
 
 bool elementCenter(McpContext& ctx, const Json& documentRef, const std::string& selector, double& x, double& y,
-                   std::string& error, Json* found) {
+                   std::string& error, Json* found, bool pointer) {
     Project* project = ctx.project();
     if (!project) {
         error = "No project is open.";
@@ -1968,10 +1999,9 @@ bool elementCenter(McpContext& ctx, const Json& documentRef, const std::string& 
     }
     std::string searched;
     for (const Candidate& c : candidates) {
-        std::vector<hui::InspectElement> matches;
-        bool more = false;
+        hui::InspectPointerTarget target;
         std::string why;
-        if (!hui::HtmlUIInspector::query(c.sp->scene, c.entity, selector, 0, 1000, matches, more, why)) {
+        if (!hui::HtmlUIInspector::pointerTarget(c.sp->scene, c.entity, selector, target, why)) {
             // an invalid selector is invalid in every document
             if (why.find("is not valid") != std::string::npos) {
                 error = why;
@@ -1980,30 +2010,17 @@ bool elementCenter(McpContext& ctx, const Json& documentRef, const std::string& 
             searched += (searched.empty() ? "" : "; ") + documentLabel(project, c.sp, c.entity, true) + ": " + why;
             continue;
         }
-        // the first visible match; else the first transparent one: a pointer still reaches an element
-        // with opacity 0 (the invisible checkbox over a styled switch), as in a browser
-        const hui::InspectElement* pick = nullptr;
-        for (const hui::InspectElement& e : matches) {
-            if (e.flags.hidden || e.flags.zeroSize) continue;
-            if (!e.flags.transparent) {
-                pick = &e;
-                break;
-            }
-            if (!pick) pick = &e;
+        if (pointer && !target.blocked.empty()) {
+            error = documentLabel(project, c.sp, c.entity, true) + " " + target.ref + ": " + target.blocked;
+            return false;
         }
-        if (pick) {
-            x = pick->border.x + pick->border.width / 2.0;
-            y = pick->border.y + pick->border.height / 2.0;
-            if (found) {
-                *found = {{"scene", c.sp->id}, {"entity", McpRefs::entityJson(c.sp, c.entity)},
-                          {"html", documentHtml(project, c.sp, c.entity)}, {"ref", pick->ref}};
-            }
-            return true;
+        x = target.x;
+        y = target.y;
+        if (found) {
+            *found = {{"scene", c.sp->id}, {"entity", McpRefs::entityJson(c.sp, c.entity)},
+                      {"html", documentHtml(project, c.sp, c.entity)}, {"ref", target.ref}};
         }
-        why = matches.empty() ? "selector \"" + selector + "\" matched nothing"
-                              : "selector \"" + selector + "\" matched " + std::to_string(matches.size()) + " element" +
-                                    (matches.size() == 1 ? "" : "s") + ", none shown (display: none, visibility: hidden or zero size)";
-        searched += (searched.empty() ? "" : "; ") + documentLabel(project, c.sp, c.entity, true) + ": " + why;
+        return true;
     }
     error = "no visible element matches \"" + selector + "\". UI Documents searched (topmost first): " + searched;
     return false;
@@ -2102,8 +2119,8 @@ void registerHtmlUiTools(McpRegistry& registry) {
         tool.name = "inspect_ui";
         tool.title = "Inspect UI Document";
         tool.description =
-            "A live HTML/CSS UI document: element tree (ref = reusable selector, box [x,y,w,h] canvas px = "
-            "send_input coords, flags overflow/clipped/hidden/offscreen, effects), diagnostics. file: a .html/.css's "
+            "A live HTML/CSS UI document: element tree (ref = selector, box [x,y,w,h] canvas px = "
+            "send_input coords, flags overflow/clipped/hidden/offscreen, effects), diagnostics, anchors. file: a .html/.css's "
             "diagnostics (= "
             "`jasperengine-editor check --ui`). l10n: String Tables. Lua content: play only.";
         tool.inputSchema = object({

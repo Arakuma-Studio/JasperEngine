@@ -74,6 +74,12 @@ if(jasperengineSanitize)
             # stop at the first report, like ASan. vptr needs RTTI of every module (the editor
             # loads plugins), and Clang's function check trips on C callbacks of vendored code
             list(APPEND jasperengineSanitizeOptions -fno-sanitize-recover=undefined -fno-sanitize=vptr)
+            # pointer-overflow instruments every pointer and iterator step (about a third of the checks),
+            # and GCC's ASan pads each check's record and gives it a descriptor, one per translation unit
+            # that inlines it: the editor test binary's data passed the 2 GB the small code model reaches
+            # again (below). It catches only arithmetic that wraps the address space; ASan still reports
+            # the access such a pointer makes
+            list(APPEND jasperengineSanitizeOptions -fno-sanitize=pointer-overflow)
             if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
                 list(APPEND jasperengineSanitizeOptions -fno-sanitize=function)
             endif()
