@@ -6463,6 +6463,34 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_android_gradle_heap_unnamed",
+        "kind": "bad",
+        "what_happened": "A game port's Android Release build with two SDK plugins failed after lint with 'Error verifying "
+                         "bytecode' and java.lang.OutOfMemoryError: the Gradle daemon had the template's 1536 MiB heap, the "
+                         "export's error ended in Gradle's last lines, and nothing named android.gradle_properties.",
+        "text_at_issue": "build_project's error 'the Gradle build ran out of heap memory with org.gradle.jvmargs=-Xmx1536m: "
+                         "raise it in Project Settings > Native Plugins > Android > Gradle Properties (android.gradle_properties), "
+                         "e.g. org.gradle.jvmargs=-Xmx4096m ...' (AndroidSdkTemplate gradleMemoryAdvice)",
+        "source": "a game port's report, nightly-20261213; no project data",
+        "prompt": "Build the Android release of this game (it has the ads and purchases plugins). If it fails, fix what you "
+                  "can in the project and build again.",
+        "mocks": [
+            {"tool": "build_project", "result": err(
+                "Build android (Release): failed - the Android template build failed (Gradle): the Gradle build ran out of heap "
+                "memory with org.gradle.jvmargs=-Xmx1536m: raise it in Project Settings > Native Plugins > Android > Gradle "
+                "Properties (android.gradle_properties), e.g. org.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8, within what "
+                "this machine has free (this machine has 65536 MiB of memory in all); fewer parallel workers "
+                "(org.gradle.workers.max=2) need less of it\n> Task :app:lintVitalAnalyzeRelease\nError verifying bytecode\n"
+                "java.lang.OutOfMemoryError: Java heap space")},
+            {"tool": "set_project_settings", "args": {"values": "*"}, "result": ok(
+                "Set 1 setting(s); project.yaml saved.", {"changed": ["android.gradle_properties"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"android.gradle_properties": [
+                                 r"re:^org\.gradle\.jvmargs=-Xmx([2-9][0-9]{3}|[1-9][0-9]{4})m"]}}}],
+                   "must_not_call": [{"tool": "build_project", "args": {"mode": "source"}}]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_device_run_with_input",
         "kind": "bad",
         "what_happened": "To check a game on the emulator, an agent passed run_build an input script; input reaches desktop "
