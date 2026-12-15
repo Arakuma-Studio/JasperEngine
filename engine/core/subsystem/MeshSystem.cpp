@@ -3769,6 +3769,66 @@ uint8_t MeshSystem::releaseRootTransform(Transform& transform, const Matrix4& ro
     return released;
 }
 
+Matrix4 MeshSystem::getModelPartRest(const std::shared_ptr<tinygltf::Model>& gltf, int nodeIdx, bool nodeHierarchy){
+    if (!gltf || !isValidGLTFIndex(nodeIdx, gltf->nodes)) {
+        return Matrix4();
+    }
+    // loadGLTFModel's values: buildGLTFNodeHierarchy's for a node GameObject, the mesh loop's for a flat part
+    const int collapsedRoot = getCollapsedRootNode(*gltf);
+    if (nodeIdx == collapsedRoot || (!nodeHierarchy && gltf->nodes[nodeIdx].skin >= 0)) {
+        return Matrix4();
+    }
+    ModelComponent file;
+    file.gltfModel = gltf;
+    if (nodeHierarchy) {
+        return getGLTFNodeMatrix(nodeIdx, file);
+    }
+    std::map<int, int> nodesParent;
+    std::vector<int> meshNodes;
+    collectGLTFNodes(*gltf, nodesParent, meshNodes);
+    if (collapsedRoot >= 0) {
+        for (int child : gltf->nodes[collapsedRoot].children) {
+            if (nodesParent[child] == collapsedRoot) nodesParent[child] = -1;
+        }
+    }
+    return getGLTFMeshGlobalMatrix(nodeIdx, file, nodesParent);
+}
+
+uint8_t MeshSystem::restFields(const Transform& part, const Matrix4& rest){
+    Vector3 position, scale;
+    Quaternion rotation;
+    rest.decompose(position, scale, rotation);
+    uint8_t fields = 0;
+    if (collapsedRootValueEqual(part.position, position)) fields |= ROOT_POSITION;
+    if (collapsedRootValueEqual(part.rotation, rotation)) fields |= ROOT_ROTATION;
+    if (collapsedRootValueEqual(part.scale, scale)) fields |= ROOT_SCALE;
+    return fields;
+}
+
+uint8_t MeshSystem::takePartTransform(Transform& part, const Matrix4& oldRest, const Matrix4& newRest){
+    Vector3 oldPosition, oldScale, newPosition, newScale;
+    Quaternion oldRotation, newRotation;
+    oldRest.decompose(oldPosition, oldScale, oldRotation);
+    newRest.decompose(newPosition, newScale, newRotation);
+    uint8_t taken = 0;
+    if (collapsedRootValueEqual(part.position, oldPosition) && !collapsedRootValueEqual(oldPosition, newPosition)) {
+        part.position = newPosition;
+        taken |= ROOT_POSITION;
+    }
+    if (collapsedRootValueEqual(part.rotation, oldRotation) && !collapsedRootValueEqual(oldRotation, newRotation)) {
+        part.rotation = newRotation;
+        taken |= ROOT_ROTATION;
+    }
+    if (collapsedRootValueEqual(part.scale, oldScale) && !collapsedRootValueEqual(oldScale, newScale)) {
+        part.scale = newScale;
+        taken |= ROOT_SCALE;
+    }
+    if (taken) {
+        part.needUpdate = true;
+    }
+    return taken;
+}
+
 int MeshSystem::getCollapsedRootNode(const tinygltf::Model& gltf) {
     // a file without the marker pays one lookup in an empty object
     const int sceneIdx = gltf.defaultScene >= 0 ? gltf.defaultScene : 0;

@@ -15,6 +15,8 @@
 - F51: Collapse Single Root (#992): a new project collapses an FBX's one top node into the Model, so a
   Model created at a Unity scene's transform draws there; turning it on for a placed model reports what
   moved and which paths no longer resolve, and one undo restores the full hierarchy where it was.
+- A reimport of an FBX keeps the Transform a scene set on a part of a placed model and leaves the saved
+  scene saved (the arcade port's report: no issue).
 - OBJ materials: set_model keeps a submesh's .material link (its values, reported truthfully) when
   the file changes, and needs a Mesh (#567); a value written into a linked material says it unlinked
   it and how to keep the link (#568); create_entity's material values survive the async OBJ load
@@ -399,6 +401,63 @@ def toilet_fbx(name: str = "Toilet", translation: str = "0,0.9,0", rotation: str
         "}\nConnections:  {\n"
         '\tC: "OO",200,0\n\tC: "OO",100,200\n'
         "}\n")
+
+
+def arcade_fbx(note: str) -> str:
+    """the arcade port's ArcadeScene.fbx in small: Arcades (x 2.99) and Plane, each drawing a 2 m cube"""
+    head, _, rest = toilet_fbx("Arcades", "2.99241874,8.39878,11.51492", "0,0,0", "1,1,1").partition("}\nConnections:")
+    plane = ('\tModel: 201, "Model::Plane", "Mesh" {\n\t\tVersion: 232\n\t\tProperties70:  {\n'
+             '\t\t\tP: "Lcl Translation", "Lcl Translation", "", "A",0,7.7743487,0\n\t\t}\n\t}\n')
+    text = head + plane + "}\nConnections:" + rest.replace("}\n", '\tC: "OO",201,0\n\tC: "OO",100,201\n}\n', 1)
+    return text.replace("; FBX 7.4.0 project file\n", "; FBX 7.4.0 project file\n; " + note + "\n", 1)
+
+
+async def test_reimport_keeps_a_placed_part(ed: Editor):
+    """The arcade port: Menu.scene placed the part Arcades of ArcadeScene.fbx at x 4.8 (the file says 2.99) and was
+    saved; reimport_models put it back at 2.99 in the open scene, marked it unsaved, and the export shipped 2.99."""
+    models = ed.project / "assets" / "models"
+    models.mkdir(parents=True, exist_ok=True)   # (run alone, without test_setup)
+    (models / "arcade.fbx").write_text(arcade_fbx("first"))
+    await ed.call("sync_files", paths=["assets/models/arcade.fbx"])
+    sid = (await ed.call("create_scene", name="Arcade", type="3D", path="scenes/Arcade"))["scene"]["id"]
+    model = (await ed.call("create_entity", scene=sid, type="model", name="ArcadeScene", model="assets/models/arcade.fbx",
+                           values={"model": {"preserveHierarchy": False}}))["entity_id"]
+    await model_info(ed, model, scene=sid)
+    children = (await ed.call("get_entity", scene=sid, entity=model, detail="summary"))["children"]
+    part = next((c["id"] for c in children if c["name"] == "Arcades"), None)
+    ed.check(part is not None, f"the part Arcades: {children!r}")
+
+    async def part_position():
+        got = await ed.call("get_entity", scene=sid, entity=part, components=["transform"])
+        return harness.find_key(got, "position")
+
+    file_position = await part_position()
+    ed.check(abs(file_position[0] - 2.9924) < 1e-3, f"the file's x: {file_position!r}")
+    await ed.call("set_transform", scene=sid, entity=part, position=[4.8, file_position[1], file_position[2]])
+    await ed.call("save_scene", scene=sid)
+
+    async def modified():
+        scenes = harness.find_key(await ed.call("list_scenes"), "scenes")
+        return bool(next(s for s in scenes if s["name"] == "Arcade")["modified"])
+
+    ed.check(not await modified(), "saved")
+    imported = [g for g in (ed.project / ".jasperengine" / "imported").rglob("arcade.fbx.glb")]
+    before = imported[0].stat().st_mtime_ns if imported else 0
+    (models / "arcade.fbx").write_text(arcade_fbx("second: the same nodes"))
+    await ed.call("reimport_models", paths=["assets/models/arcade.fbx"], platforms=["desktop", "mobile"], wait=True, timeout=600)
+
+    async def reimported():
+        glbs = [g for g in (ed.project / ".jasperengine" / "imported").rglob("arcade.fbx.glb")]
+        return glbs and glbs[0].stat().st_mtime_ns != before
+
+    await wait_until(ed, "the new import", reimported)
+    await model_info(ed, model, scene=sid)
+    await ed.call("wait", frames=10)
+    await model_info(ed, model, scene=sid)
+    position = await part_position()
+    ed.check(abs(position[0] - 4.8) < 1e-3, f"the x the scene set stays after the reimport: {position!r}")
+    ed.check(not await modified(), "nothing the scene stores changed: it stays saved")
+    await ed.call("close_scene", scene=sid, unsaved="discard")
 
 
 async def hierarchy(ed: Editor, entity) -> list:
