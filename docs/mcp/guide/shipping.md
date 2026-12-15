@@ -99,7 +99,9 @@ Folders the editor must not scan at all (notes, screenshots, tools beside the ga
 Every mode's result carries `warnings[{code, message}]` and `notes[]`: `W-EXPORT-FOLDER-SKIPPED`
 (an earlier export inside the project, left out: move it out), `W-SCENE-UNSAVED` (a scene or
 prefab with unsaved changes, or an untitled scene, shipped as the editor shows it; its file is not
-written: save_scene to keep it), `W-SHADER-FORK-MISSING` (variants of a deleted
+written: save_scene to keep it), `W-MODEL-PARTS-RESET` (a reimport took parts or values the scene set off a
+placed model, which ships so; the scene's file still has them: tell the user before a save_scene writes the loss),
+`W-SHADER-FORK-MISSING` (variants of a deleted
 fork left out), `W-UNREADABLE-FOLDER`, `W-SCRIPT-SHADER-VARIANTS` (`graphics.runtime_shaders` off and
 a script can make objects whose shader variants the build may lack: `next` names the three fixes); a note when D3D11 shaders ship as HLSL source (built off
 Windows). A failed build's message names what failed: the file a copy or write could not make, or
