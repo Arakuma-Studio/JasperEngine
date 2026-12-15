@@ -211,6 +211,28 @@ async def test_refusals(ed: Editor):
         ed.check_in("Emscripten", msg)
 
 
+async def test_build_jobs_reach_every_mode(ed: Editor):
+    """build_jobs is the argument, else Preferences' (preferences.build_jobs = JOBS, test_prepare_project), 0 automatic,
+    on player, desktop and web alike (desktop and player ignored it: 8 compiles OOM-killed a CI slot). A bad shader key
+    refuses each call after the jobs are read and before a build starts: the Console's submit line names them."""
+    out = str(ed.scratch.root / "x")
+    bad_shaders = {"add": ["not-a-key"]}
+    for mode in ("desktop", "player", "web"):
+        for given, expected in ((JOBS + 1, f"MCP: build jobs {JOBS + 1}"), (None, f"MCP: build jobs {JOBS}"),
+                                (0, "MCP: build jobs automatic (")):
+            cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+            args = {"mode": mode, "output_dir": out, "shaders": bad_shaders}
+            if given is not None:
+                args["build_jobs"] = given
+            msg = await ed.call("build_project", **args, expect_error=True)
+            ed.check_in("Bad shader key", msg)
+            lines = [e.get("message", "") for e in (await ed.call("read_console", since=cursor, limit=50))["entries"]]
+            ed.check([line for line in lines if line.startswith(expected)], f"{mode}, build_jobs {given}: {expected!r} in {lines}")
+        for wrong in (1025, -1):
+            await ed.check_error("build_project", mode=mode, output_dir=out, build_jobs=wrong, shaders=bad_shaders,
+                                 contains="build_jobs must be 0 (automatic) to 1024")
+
+
 async def test_source_export(ed: Editor):
     out = ed.scratch.root / "export-source"
     r = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", timeout_seconds=600)
