@@ -3820,7 +3820,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
                 continue;
             }
             appendUnresolved();
-            appendScene(sceneProject.filepath.string());
+            appendScene(portablePath(sceneProject.filepath));
         }
         appendUnresolved();
     }
@@ -5133,7 +5133,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
                 continue;
             }
 
-            std::string relStr = sceneNode["filepath"].as<std::string>();
+            // with '/' whatever wrote it: an older Windows editor wrote backslashes (FileUtils::portablePath)
+            std::string relStr = portablePath(sceneNode["filepath"].as<std::string>());
             const size_t position = listPosition++;
             // S04: a scene file moved since is found by its GUID
             if (sceneNode["filepathGuid"] && !fs::exists(project->getProjectPath() / relStr)) {
@@ -6577,7 +6578,7 @@ YAML::Node editor::Stream::encodeScriptProperty(const ScriptProperty& prop) {
             auto encodePrefab = [](const PrefabAsset& prefab) {
                 YAML::Node value(YAML::NodeType::Map);
                 if (!prefab.getGuid().empty()) value["guid"] = prefab.getGuid();
-                if (!prefab.getPath().empty()) value["path"] = prefab.getPath();
+                if (!prefab.getPath().empty()) value["path"] = Stream::portablePath(prefab.getPath());
                 return value;
             };
             node["value"] = encodePrefab(prop.getValue<PrefabAsset>());
@@ -6589,7 +6590,7 @@ YAML::Node editor::Stream::encodeScriptProperty(const ScriptProperty& prop) {
             auto encodeAsset = [](const AssetRef& ref) {
                 YAML::Node value(YAML::NodeType::Map);
                 if (!ref.guid.isNull()) value["guid"] = ref.guid.str();
-                if (!ref.path.empty()) value["path"] = ref.path;
+                if (!ref.path.empty()) value["path"] = Stream::portablePath(ref.path);
                 return value;
             };
             if (!prop.assetType.empty()) node["assetType"] = prop.assetType;
@@ -6669,7 +6670,7 @@ ScriptProperty editor::Stream::decodeScriptProperty(const YAML::Node& node) {
                         return PrefabAsset();
                     }
                     return PrefabAsset(value["guid"] ? value["guid"].as<std::string>() : std::string(),
-                                       value["path"] ? value["path"].as<std::string>() : std::string());
+                                       value["path"] ? Stream::portablePath(value["path"].as<std::string>()) : std::string());
                 };
                 prop.value = decodePrefab(node["value"]);
                 prop.defaultValue = decodePrefab(node["defaultValue"]);
@@ -6680,7 +6681,7 @@ ScriptProperty editor::Stream::decodeScriptProperty(const YAML::Node& node) {
                     if (!value || !value.IsMap()) {
                         return AssetRef();
                     }
-                    return AssetRef(value["path"] ? value["path"].as<std::string>() : std::string(),
+                    return AssetRef(value["path"] ? Stream::portablePath(value["path"].as<std::string>()) : std::string(),
                                     value["guid"] ? Guid::parse(value["guid"].as<std::string>()) : Guid());
                 };
                 prop.value = decodeAsset(node["value"]);
