@@ -17,6 +17,7 @@
 #include "object/Mesh.h"
 #include "object/Sprite.h"
 #include "pool/TextureDataPool.h"
+#include "pool/TexturePool.h"
 #include "render/TextureRender.h"
 #include "script/LuaBinding.h"
 #include "subsystem/RenderSystem.h"
@@ -502,6 +503,10 @@ namespace {
 
 }
 
+// the editor's cycle: the GPU-only use uploads and releases first (on the main thread its release
+// runs at once), the reader loads the image again; then each swap of the entry (the cook queue's
+// replace + invalidate, a progressive load's rest) makes the GPU-only use upload the new copy, and
+// that upload released the reader's pixels: one more load of the reader per swap
 TEST_F(TexturePixelsGpu, ACpuReaderKeepsThePixelsAGpuOnlyUseReleasesAfterItsUpload){
     TempDir dir;
     const std::string path = halvesPng(dir, "cpu-reader-after");
@@ -510,14 +515,23 @@ TEST_F(TexturePixelsGpu, ACpuReaderKeepsThePixelsAGpuOnlyUseReleasesAfterItsUplo
     ASSERT_TRUE(gpu.isReleaseDataAfterLoad()) << "a file's default";
     ASSERT_TRUE(cpuReaderLoaded(gpu));
     TextureRender fallback;
-    ASSERT_NE(gpu.getRender(&fallback), &fallback) << "its upload, which schedules the release of its pixels";
-    // the reader takes the image before the render queue runs that release
+    ASSERT_NE(gpu.getRender(&fallback), &fallback) << "its upload, which released its pixels";
     Texture reader(path);
     reader.setKeepCpuData(true);
     ASSERT_TRUE(cpuReaderLoaded(reader));
-    cpuReaderFrames(reader, 30);
-    EXPECT_TRUE(cpuReaderHasPixels(reader)) << "the reader keeps the pixels";
-    EXPECT_EQ(decodes.decodes(), 1) << "one load: the GPU-only use's release did not make the reader load again";
+    const int afterReader = decodes.decodes();
+    EXPECT_LE(afterReader, 2) << "at most one load more: the release that came before the reader";
+    const std::string id = reader.getId();
+    for (int swap = 0; swap < 3; swap++){
+        TextureSource source;
+        ASSERT_TRUE(TextureDataPool::getSource(id, source));
+        TextureDataPool::replace(id, TextureDataPool::shareDecoded(TextureDataPool::decode(id, source)));
+        TexturePool::invalidate(id);
+        ASSERT_NE(gpu.getRender(&fallback), &fallback) << "swap " << swap << ": the GPU-only use uploads the new copy";
+        cpuReaderFrames(reader, 3);
+        EXPECT_TRUE(cpuReaderHasPixels(reader)) << "swap " << swap << ": the reader keeps the pixels";
+    }
+    EXPECT_EQ(decodes.decodes(), afterReader) << "no load of the reader per swap";
     EXPECT_EQ(TextureDataPool::describeLoading(8, false), "");
 }
 

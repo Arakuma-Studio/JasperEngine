@@ -27,7 +27,7 @@ namespace {
     struct TextureFaceCleanup{
         std::shared_ptr<std::array<TextureData,6>> data;
         size_t face;
-        std::string id;     // a CPU reader that came since (TextureDataPool::addCpuReader) keeps them
+        std::string id;     // a CPU reader that came since (TextureDataPool::setCpuReader) keeps them
     };
 
     void cleanupTextureFace(void* cleanupData){
@@ -224,8 +224,8 @@ bool Texture::operator != ( const Texture& rhs ) const{
 }
 
 Texture::~Texture(){
-    if (!cpuReaderId.empty())
-        TextureDataPool::removeCpuReader(cpuReaderId);
+    if (cpuReader)
+        TextureDataPool::setCpuReader(this, std::string());
 }
 
 void Texture::setPath(const std::string& path){
@@ -528,8 +528,6 @@ TextureLoadResult Texture::load() {
         return result;
     }
 
-    // a CPU reader counts itself for the id it loads (an id set since is caught here)
-    syncCpuReader();
     refreshFromPool();
 
     // Refresh from the data pool if we don't have a local reference yet, skipping
@@ -927,14 +925,12 @@ void Texture::setKeepCpuData(bool keep){
 }
 
 void Texture::syncCpuReader() const{
-    const std::string wanted = keepCpuData ? id : std::string();
-    if (wanted == cpuReaderId)
+    // (nothing to do for the many Textures that never read on the CPU: no lock)
+    const bool wanted = keepCpuData && !id.empty();
+    if (!wanted && !cpuReader)
         return;
-    if (!cpuReaderId.empty())
-        TextureDataPool::removeCpuReader(cpuReaderId);
-    cpuReaderId = wanted;
-    if (!cpuReaderId.empty())
-        TextureDataPool::addCpuReader(cpuReaderId);
+    TextureDataPool::setCpuReader(this, wanted ? id : std::string());
+    cpuReader = wanted;
 }
 
 bool Texture::isKeepCpuData() const{

@@ -182,12 +182,11 @@ namespace jasperengine{
         // whoever asks an entry for them on another thread
         static void releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face);
         // A Texture that reads an id's pixels on the CPU (keepCpuData: a spot mask's atlas, a
-        // terrain's blend map) counts itself while it holds the id: until its count is back to 0,
-        // another Texture of the id keeps them after its upload (releasePixels with the id does
-        // nothing), so a GPU-only use loaded first cannot make the reader load again and again.
-        // Under entriesMutex; any thread.
-        static void addCpuReader(const std::string& id);
-        static void removeCpuReader(const std::string& id);
+        // terrain's blend map) counts itself while it holds the id (holder: the Texture; "" stops
+        // it): while an id has a reader, another Texture of it keeps the pixels after its upload
+        // (releasePixels with the id does nothing), so a GPU-only use loaded first cannot make the
+        // reader load again and again. Under entriesMutex; any thread.
+        static void setCpuReader(const void* holder, const std::string& id);
         static bool isCpuRead(const std::string& id);
         // releasePixels, unless a CPU reader holds the id now
         static void releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face, const std::string& id);

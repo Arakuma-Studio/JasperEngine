@@ -28,6 +28,10 @@ namespace jasperengine{
             std::shared_ptr<TextureRender> render = NULL;
             // the TextureRender::getRevision getRender last gave
             uint32_t renderRevision = 0;
+            // this instance counts itself a CPU reader of its id (TextureDataPool::setCpuReader;
+            // never copied: each instance counts once). In renderRevision's padding: a Texture
+            // does not grow (MeshMemory's ceilings)
+            mutable bool cpuReader = false;
             Framebuffer* framebuffer;
             // keeps a shared framebuffer alive while this texture shows it (one made with
             // std::make_shared, see Framebuffer); empty for the others
@@ -53,9 +57,6 @@ namespace jasperengine{
             // a runtime reader of the pixels needs them (never stored: releaseDataAfterLoad is the
             // project's setting)
             bool keepCpuData = false;
-            // the pool id this instance counts itself a CPU reader of (TextureDataPool::addCpuReader),
-            // "" when none: never copied, each instance counts once
-            mutable std::string cpuReaderId;
             bool needLoad;
 
             //render properties
