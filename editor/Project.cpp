@@ -1611,6 +1611,10 @@ bool editor::Project::reloadModelFile(const fs::path& fbxPath, bool synchronous)
     if (synchronous) {
         Engine::setAsyncLoading(false);
     }
+    std::shared_ptr<ModelImportNodes> importNodes = std::make_shared<ModelImportNodes>();
+    if (!FbxImporter::readNodes(glbPath, *importNodes)) {
+        importNodes.reset();
+    }
     for (const auto& [sceneProject, users] : reloads) {
         std::shared_ptr<MeshSystem> meshSystem = sceneProject->scene->getSystem<MeshSystem>();
         meshSystem->reloadFoliageMesh(filename);
@@ -1620,8 +1624,13 @@ bool editor::Project::reloadModelFile(const fs::path& fbxPath, bool synchronous)
         for (Entity entity : users) {
             const ModelComponent& model = sceneProject->scene->getComponent<ModelComponent>(entity);
             // Not a user edit: the redo steps stay (undoing it puts the parts of the old import back)
-            CommandHandle::get(sceneProject->id)->insertCommand(
-                new ModelLoadCmd(this, sceneProject->id, entity, model.filename, model.mergeStaticMeshes));
+            ModelLoadCmd* load = new ModelLoadCmd(this, sceneProject->id, entity, model.filename, model.mergeStaticMeshes);
+            // the parts of the nodes the new import still has keep their GameObjects and what the
+            // scene set on them, as reopening the scene does
+            if (importNodes) {
+                load->keepParts(importNodes);
+            }
+            CommandHandle::get(sceneProject->id)->insertCommand(load);
         }
     }
     Engine::setAsyncLoading(wasAsync);
@@ -1635,6 +1644,16 @@ bool editor::Project::reloadModelFile(const fs::path& fbxPath, bool synchronous)
         Out::warning("%s", text.c_str());
     }
     return true;
+}
+
+void editor::Project::noteModelReloadWarning(const std::string& line) {
+    modelReloadWarnings.push_back(line);
+}
+
+std::vector<std::string> editor::Project::takeModelReloadWarnings() {
+    std::vector<std::string> lines;
+    lines.swap(modelReloadWarnings);
+    return lines;
 }
 
 fs::path editor::Project::applyModelReloads(bool synchronous) {

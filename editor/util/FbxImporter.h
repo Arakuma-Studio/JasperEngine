@@ -14,6 +14,21 @@ namespace tinygltf {
 
 namespace jasperengine::editor {
 
+    // The nodes of a model as a reimport pairs the placed GameObjects with them (ModelLoadCmd::keepParts):
+    // by node, its name, children, whether it has a mesh and a skin; the root a Collapse Single
+    // Root import marks (-1 without), and the file's skin and animation counts
+    struct ModelImportNodes {
+        std::vector<std::string> names;
+        std::vector<std::vector<int>> children;
+        std::vector<bool> meshes;
+        std::vector<bool> skinned;
+        int collapsedRoot = -1;
+        size_t skins = 0;
+        size_t animations = 0;
+
+        bool sameNodes(const ModelImportNodes& other) const;
+    };
+
     // Converts an FBX into a .glb, which the engine loads in its place
     class FbxImporter {
     public:
@@ -80,6 +95,9 @@ namespace jasperengine::editor {
         static std::string legacySourceId(const std::string& sourceId);
         // Whether a loaded model is a parse of the .glb as it is now
         static bool isCurrentImport(const tinygltf::Model& model, const std::filesystem::path& glbPath);
+        // The nodes of a .glb (its JSON alone), and of a loaded model, read the same way
+        static bool readNodes(const std::filesystem::path& glbPath, ModelImportNodes& out);
+        static void readNodes(const tinygltf::Model& model, ModelImportNodes& out);
 
         // The warnings of the import that made the .glb (its import report), in the order they came
         static std::vector<std::string> getImportWarnings(const std::filesystem::path& glbPath);

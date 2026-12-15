@@ -669,6 +669,64 @@ bool FbxImporter::isCurrentImport(const tinygltf::Model& model, const fs::path& 
         });
 }
 
+bool ModelImportNodes::sameNodes(const ModelImportNodes& other) const {
+    return names == other.names && children == other.children && meshes == other.meshes && skinned == other.skinned &&
+        collapsedRoot == other.collapsedRoot;
+}
+
+bool FbxImporter::readNodes(const fs::path& glbPath, ModelImportNodes& out) {
+    out = ModelImportNodes();
+    Json doc;
+    if (!readGlbJson(glbPath, doc) || !doc.is_object()) {
+        return false;
+    }
+    const Json nodes = doc.value("nodes", Json::array());
+    if (!nodes.is_array()) {
+        return false;
+    }
+    for (const Json& node : nodes) {
+        if (!node.is_object()) {
+            return false;
+        }
+        std::vector<int> children;
+        for (const Json& child : node.value("children", Json::array())) {
+            children.push_back(child.is_number_integer() ? child.get<int>() : -1);
+        }
+        out.names.push_back(node.value("name", std::string()));
+        out.children.push_back(std::move(children));
+        out.meshes.push_back(node.contains("mesh"));
+        out.skinned.push_back(node.contains("skin"));
+    }
+    out.collapsedRoot = nodeLayoutOf(doc).collapsed;
+    const Json skins = doc.value("skins", Json::array());
+    const Json animations = doc.value("animations", Json::array());
+    out.skins = skins.is_array() ? skins.size() : 0;
+    out.animations = animations.is_array() ? animations.size() : 0;
+    return true;
+}
+
+void FbxImporter::readNodes(const tinygltf::Model& model, ModelImportNodes& out) {
+    out = ModelImportNodes();
+    for (const tinygltf::Node& node : model.nodes) {
+        out.names.push_back(node.name);
+        out.children.push_back(node.children);
+        out.meshes.push_back(node.mesh >= 0);
+        out.skinned.push_back(node.skin >= 0);
+    }
+    // the marked root as nodeLayoutOf reads it from the JSON
+    const int sceneIndex = model.defaultScene >= 0 ? model.defaultScene : 0;
+    if (sceneIndex < static_cast<int>(model.scenes.size())) {
+        const tinygltf::Scene& scene = model.scenes[static_cast<size_t>(sceneIndex)];
+        const tinygltf::Value& extras = scene.extras;
+        if (scene.nodes.size() == 1 && extras.IsObject() && extras.Has(MeshSystem::GLTF_COLLAPSED_ROOT_KEY) &&
+                extras.Get(MeshSystem::GLTF_COLLAPSED_ROOT_KEY).IsBool() && extras.Get(MeshSystem::GLTF_COLLAPSED_ROOT_KEY).Get<bool>()) {
+            out.collapsedRoot = scene.nodes[0];
+        }
+    }
+    out.skins = model.skins.size();
+    out.animations = model.animations.size();
+}
+
 std::vector<std::string> FbxImporter::getImportWarnings(const fs::path& glbPath) {
     return readImportInfo(glbPath).warnings;
 }
