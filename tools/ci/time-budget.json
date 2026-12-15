@@ -643,10 +643,6 @@
    "test_jobs_memory_ui.py::test_reserved_frame_workers_from_project_settings": {
     "seconds": 61,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
-   },
-   "test_voxels.py::test_budgets_cave_world": {
-    "seconds": 312,
-    "reason": "nine settled readings, a set rebuilt per camera move or change of levels, on CI's MCP runner under llvmpipe: 311.6 s in run 48947325559 (#1028), 227.9 s in 49044927446, 213.5 s in 49318203849. #1028 dropped this entry from an 8-core box measurement (64 s), not CI's"
    }
   }
  },

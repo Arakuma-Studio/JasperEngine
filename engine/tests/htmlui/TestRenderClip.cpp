@@ -161,6 +161,138 @@ TEST(RenderClip, RoundedClipIsAnalyticAndAntialiased){
     }
 }
 
+namespace {
+
+    // an element's padding box in document px (what its children are clipped to, with the inner curves),
+    // for failure messages with the context size
+    Rml::Rectanglef paddingBoxOf(Rml::Element* element){
+        return Rml::Rectanglef::FromPositionSize(element->GetAbsoluteOffset(Rml::BoxArea::Padding), element->GetBox().GetSize(Rml::BoxArea::Padding));
+    }
+
+    std::string describeBox(const char* what, Rml::Rectanglef box, Rml::Vector2i context){
+        return std::string(what) + ": padding box left " + std::to_string(box.Left()) + " top " + std::to_string(box.Top()) + " width " +
+               std::to_string(box.Width()) + " height " + std::to_string(box.Height()) + ", context " + std::to_string(context.x) + " x " +
+               std::to_string(context.y);
+    }
+
+    // the context resized (the target stays: a narrower context is drawn stretched), drawn and read back
+    bool resizeAndRead(RenderTestContext& test, int contextWidth, std::vector<uint8_t>& screen){
+        test.contextSize = Rml::Vector2i(contextWidth, height);
+        test.context->SetDimensions(test.contextSize);
+        return test.renderUntilDrawn() && test.readScreen(screen);
+    }
+
+    // #1079: a rounded overflow box with one child filling it
+    const char* const resizedBoxCss =
+        "body { width: 100%; }"
+        "#box { position: absolute; left: 10px; top: 20px; width: 50%; height: 60px; border-radius: 12px; overflow: hidden;"
+        " background-color: #303040; }"
+        "#fill { position: absolute; left: 0px; top: 0px; right: 0px; bottom: 0px; background-color: #40c0f0; }";
+    const char* const resizedBoxBody = "<div id=\"box\"><div id=\"fill\"/></div>";
+
+}
+
+// #1079: rounded overflow slots of a grid (the report's), grown by a wider context across a media query
+// (an Android window widened with the panel open), clip their absolute children at their new right
+// edges, not at the shape their clip had when first drawn narrower
+TEST(RenderClip, RoundedClipFollowsAResize){
+    JASPER_REQUIRE_GPU();
+    S16On s16;
+    const std::string rml = documentOf(
+        // (a document is as wide as its content unless told otherwise)
+        "body { width: 100%; }"
+        "#grid { display: grid; margin: 20px 10px 0px 10px; gap: 10px; grid-template-columns: repeat(3, 1fr); grid-template-rows: 120px; }"
+        ".slot { position: relative; border: 4px solid #082140; border-radius: 22px; overflow: hidden; width: 100%; height: 100%;"
+        " min-width: 0px; min-height: 0px; background-color: #303040; }"
+        ".caption { position: absolute; left: 0px; right: 0px; bottom: 0px; height: 25%; background-color: #e0a020; }"
+        "@media (max-width: 240px) { #grid { gap: 6px; } }",
+        "<div id=\"grid\"><div class=\"slot\"><div class=\"caption\"/></div><div class=\"slot\"><div class=\"caption\"/></div>"
+        "<div class=\"slot\"><div class=\"caption\"/></div></div>");
+    RenderTestContext test(width, height, 200, height, 1);
+    ASSERT_TRUE(test.isValid());
+    Rml::ElementDocument* document = test.loadFromMemory(rml, "render/clip_resize.rml");
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(test.renderUntilDrawn());
+    Rml::ElementList slots;
+    document->GetElementsByClassName(slots, "slot");
+    ASSERT_EQ(slots.size(), 3u);
+    for (size_t k = 0; k < slots.size(); k++){
+        const Rml::Rectanglef box = paddingBoxOf(slots[k]);
+        ASSERT_GT(box.Width(), 30.0f) << describeBox("narrow slot", box, test.contextSize);
+    }
+
+    std::vector<uint8_t> wide;
+    ASSERT_TRUE(resizeAndRead(test, width, wide));
+    PixelProbe probe{wide, width};
+    for (size_t k = 0; k < slots.size(); k++){
+        const Rml::Rectanglef box = paddingBoxOf(slots[k]);
+        const std::string where = describeBox("slot", box, test.contextSize) + ", slot " + std::to_string(k);
+        ASSERT_GT(box.Width(), 80.0f) << where;
+        ASSERT_GT(box.Height(), 100.0f) << where;
+        // inside the caption (the bottom quarter), above the bottom curves (inner radius 18): near the
+        // slot's left edge and near its right edge
+        const int y = (int)(box.Bottom() - 0.25f * box.Height() + 3.0f);
+        EXPECT_TRUE(probe.is((int)(box.Left() + 8.0f), y, 0xE0, 0xA0, 0x20, 255, 2)) << where << ", left";
+        EXPECT_TRUE(probe.is((int)(box.Right() - 8.0f), y, 0xE0, 0xA0, 0x20, 255, 2)) << where << ", right";
+    }
+}
+
+// #1079: a plain rounded overflow box grown with its context: its child shows up to the new right edge
+TEST(RenderClip, RoundedClipFollowsAGrownBox){
+    JASPER_REQUIRE_GPU();
+    S16On s16;
+    RenderTestContext test(width, height, 200, height, 1);
+    ASSERT_TRUE(test.isValid());
+    Rml::ElementDocument* document = test.loadFromMemory(documentOf(resizedBoxCss, resizedBoxBody), "render/clip_grow.rml");
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(test.renderUntilDrawn());
+    Rml::Element* box = document->GetElementById("box");
+    ASSERT_NE(box, nullptr);
+    ASSERT_GT(paddingBoxOf(box).Width(), 80.0f) << describeBox("narrow box", paddingBoxOf(box), test.contextSize);
+
+    std::vector<uint8_t> wide;
+    ASSERT_TRUE(resizeAndRead(test, width, wide));
+    const Rml::Rectanglef grown = paddingBoxOf(box);
+    const std::string where = describeBox("box", grown, test.contextSize);
+    ASSERT_GT(grown.Width(), 140.0f) << where;
+    PixelProbe probe{wide, width};
+    // mid-height, clear of the curves (radius 12): near the left and the new right edge
+    const int y = (int)(grown.Top() + 0.5f * grown.Height());
+    EXPECT_TRUE(probe.is((int)(grown.Left() + 4.0f), y, 0x40, 0xC0, 0xF0, 255, 2)) << where << ", left";
+    EXPECT_TRUE(probe.is((int)(grown.Right() - 3.0f), y, 0x40, 0xC0, 0xF0, 255, 2)) << where << ", right";
+}
+
+// #1079: a plain rounded overflow box shrunk with its context: its bottom-right corner is the new curve
+TEST(RenderClip, RoundedClipFollowsAShrunkBox){
+    JASPER_REQUIRE_GPU();
+    S16On s16;
+    RenderTestContext test(width, height, 0, 0, 1);
+    ASSERT_TRUE(test.isValid());
+    Rml::ElementDocument* document = test.loadFromMemory(documentOf(resizedBoxCss, resizedBoxBody), "render/clip_shrink.rml");
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(test.renderUntilDrawn());
+    Rml::Element* box = document->GetElementById("box");
+    ASSERT_NE(box, nullptr);
+    ASSERT_GT(paddingBoxOf(box).Width(), 140.0f) << describeBox("wide box", paddingBoxOf(box), test.contextSize);
+
+    // the context drawn 1.6 times wider than it is
+    std::vector<uint8_t> narrow;
+    ASSERT_TRUE(resizeAndRead(test, 200, narrow));
+    const Rml::Rectanglef shrunk = paddingBoxOf(box);
+    const std::string where = describeBox("box", shrunk, test.contextSize);
+    ASSERT_GT(shrunk.Width(), 80.0f) << where;
+    ASSERT_LT(shrunk.Width(), 120.0f) << where;
+    const float scale = (float)width / 200.0f;
+    PixelProbe probe{narrow, width};
+    // inside, clear of the curves
+    EXPECT_TRUE(probe.is((int)((shrunk.Left() + 0.5f * shrunk.Width()) * scale), (int)(shrunk.Top() + 0.5f * shrunk.Height()), 0x40, 0xC0,
+                         0xF0, 255, 2))
+        << where << ", inside";
+    // 1.5 px inside the bottom-right corner: about 2.8 px outside the curve (radius 12), not the child's colour
+    EXPECT_FALSE(probe.is((int)((shrunk.Right() - 1.5f) * scale), (int)(shrunk.Bottom() - 1.5f), 0x40, 0xC0, 0xF0, 255, 40))
+        << where << ", corner";
+}
+
 TEST(RenderClip, NestedRoundedClipsUseTheStencil){
     JASPER_REQUIRE_GPU();
     // three rounded clips, each one's content reaching the next one's curves: more than the two

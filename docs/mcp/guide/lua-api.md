@@ -1511,7 +1511,11 @@ ignoreListenerPause = false}`; the playing track again does nothing; false for a
 `Audio.stopMusic([fade [, {sync}]])`, `Audio.advanceMusic()` -> bool (the section ends at its next loop end),
 `Audio.playStinger(eventOrClip [, sync = "beat"])` -> `SoundHandle` (on the next beat or bar, owned by the music),
 `Audio.getMusic()` -> string, `Audio.getMusicTime()` -> seconds, `Audio.getMusicPosition()` -> `{section, bar, beat,
-beatFraction, bpm, beatsPerBar}` or nil (no music or no tempo). `Audio.setMusicVolume(volume [, seconds])` and
+beatFraction, bpm, beatsPerBar}` or nil (no music or no tempo). For visuals that follow the beat (a pulse, a
+progress bar) read `Audio.getMusicSmoothPosition()` / `Audio.getMusicSmoothTime()`: the same values moving smoothly
+between the device's mix callbacks (the exact ones step by a device block, 120 ms on some phones). Never schedule
+from them: they trail the mix by up to one block, are not latency-compensated (`AudioSystem.getOutputLatency()`), and
+equal the exact ones on the deterministic and null drivers. `Audio.setMusicVolume(volume [, seconds])` and
 `Audio.setMusicPitch(pitch [, seconds])` change the music live (a duck, a slow motion): on the playing track and every
 later one, reached linearly over unscaled `seconds` (default 0); the pitch moves the beats, the callbacks and
 `getMusicTime` with it. `Audio.getMusicVolume()`, `Audio.getMusicPitch()` (1 and 1 at each Play's start). `Audio.onMusicBeat` (bar, beat) and
@@ -1522,6 +1526,7 @@ with one warning.
 ```lua run
 assert(Audio.getMusic() == "")
 assert(Audio.getMusicPosition() == nil)
+assert(Audio.getMusicSmoothPosition() == nil and Audio.getMusicSmoothTime() == 0)
 assert(Audio.advanceMusic() == false)
 Audio.setMusicPitch(0.82)
 assert(math.abs(Audio.getMusicPitch() - 0.82) < 1e-6)
