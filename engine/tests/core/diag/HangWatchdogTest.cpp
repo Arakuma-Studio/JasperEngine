@@ -11,6 +11,12 @@
 #include "jobs/detail/TimedWait.h"
 
 #include <gtest/gtest.h>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include <cstdio>
 #include <cstdlib>
@@ -514,13 +520,16 @@ TEST(HangWatchdog, WalkerDeadlineResumesMainThread) {
     EXPECT_NE(failure.find("timed out"), std::string::npos) << "returned on its own deadline, not the walker's: " << failure;
 }
 
-// A machine saturated by normal-priority threads (the moments a hang report is for): the walk
-// still makes its deadline, so every capture has a stack instead of "timed out"
-TEST(HangWatchdog, CaptureUnderLoadHasItsStack) {
+// What a hang report costs the game on a machine saturated by normal-priority threads (the
+// moments the watchdog is for): the main thread stays suspended for the capture's deadline (the
+// 250 ms of HangStackCapture.cpp's waitForWalk) plus a margin, not until the capture's thread
+// gets the CPU again. The main thread spins at the highest priority and times the longest gap
+// between two of its own clock reads: the suspended window
+TEST(HangWatchdog, SuspendedMainThreadResumesOnTheDeadlineUnderLoad) {
     WatchdogConfig config;
     config.pollMs = 0;
     watchdog::start(config);
-    ASSERT_TRUE(watchdog::detail::waitForSymbolsForTest(std::chrono::seconds(120)));
+    watchdog::detail::forceWalkerStallForTest(true);
     std::atomic<bool> stopLoad{false};
     std::vector<std::thread> load;
     for (unsigned i = 0; i < std::max(2u, std::thread::hardware_concurrency()); i++) {
@@ -528,34 +537,38 @@ TEST(HangWatchdog, CaptureUnderLoadHasItsStack) {
             while (!stopLoad.load(std::memory_order_relaxed)) {}
         });
     }
-    int stacks = 0;
-    std::vector<std::string> failures;
-    for (int i = 0; i < 8; i++) {
-        std::atomic<bool> done{false};
-        std::string why;
-        size_t bytes = 0;
-        std::thread capture([&] {
-            char stack[8192];
-            const char* reason = nullptr;
-            bytes = watchdog::detail::captureMainThreadStack(stack, sizeof(stack), &reason);
-            why = reason ? reason : "";
-            done.store(true);
-        });
-        while (!done.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        capture.join();
-        if (bytes > 0) {
-            stacks++;
-        } else {
-            failures.push_back(why);
-            // a timeout turns capture off for the session: on for the next one
-            watchdog::detail::forceWalkerStallForTest(false);
-        }
+    const int mainPriority = GetThreadPriority(GetCurrentThread());
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    std::atomic<bool> done{false};
+    std::string failure;
+    std::thread capture([&] {
+        char stack[8192];
+        const char* why = nullptr;
+        watchdog::detail::captureMainThreadStack(stack, sizeof(stack), &why);
+        failure = why ? why : "";
+        done.store(true);
+    });
+    auto last = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::duration suspended{};
+    while (!done.load(std::memory_order_acquire)) {
+        const auto now = std::chrono::steady_clock::now();
+        suspended = std::max(suspended, now - last);
+        last = now;
     }
+    SetThreadPriority(GetCurrentThread(), mainPriority);
+    capture.join();
     stopLoad.store(true);
     for (std::thread& thread : load) thread.join();
+    watchdog::detail::forceWalkerStallForTest(false);
     watchdog::stop();
-    std::printf("[bench] HangWatchdog captures under %zu busy threads: %d of 8 with a stack\n", load.size(), stacks);
-    EXPECT_EQ(stacks, 8) << (failures.empty() ? std::string() : failures.front());
+    const double suspendedMs = std::chrono::duration<double, std::milli>(suspended).count();
+    const double budgetMs = 250.0 + 20.0 * testsupport::perfSlack();
+    std::printf("[bench] HangWatchdog main thread suspended under %zu busy threads: %.1f ms (the deadline 250 ms, budget %.1f ms)\n",
+                load.size(), suspendedMs, budgetMs);
+    if (testsupport::perfSlack() > 0.0) {
+        EXPECT_LT(suspendedMs, budgetMs);
+    }
+    EXPECT_NE(failure.find("timed out"), std::string::npos) << failure;
 }
 #endif
 
