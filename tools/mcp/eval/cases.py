@@ -2385,6 +2385,37 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_texture_type_conflict_lines_per_reference",
+        "kind": "bad",
+        "what_happened": "A port's normal map stored as type default with a mobile max size of 512 got one warning per "
+                         "referencing material (23) once #1172 read the shaders' @texture normal lines; the stored block is the "
+                         "user's (a key an edit added), so nothing re-infers it. The warning is now one line per texture that "
+                         "names the type which ends it and that the other settings stay.",
+        "text_at_issue": "get_texture_import_settings warnings / check: 'a normal slot binds this default texture: <first> "
+                         "(and N more reference(s)); its type normal ends it, the other import settings stay'",
+        "source": "a game port on nightly-20261215 (fx-vertmanifest)",
+        "files": GAME_FILES,
+        "prompt": "assets/textures/SpacePlatformsNormal.png shows warnings in the texture check. Fix what they ask for; "
+                  "keep its mobile size limit, which we set on purpose.",
+        "mocks": [
+            {"tool": "get_texture_import_settings", "result": ok(
+                "assets/textures/SpacePlatformsNormal.png: default (stored), inferred normal. 1 warning.",
+                {"path": "assets/textures/SpacePlatformsNormal.png",
+                 "stored": {"version": 1, "type": "default", "platforms": {"mobile": {"override": True, "max_size": 512}}},
+                 "inferred": {"type": "normal", "reason": "normal slot: shaderTextures.u_normalTexture of assets/materials/Platform.material"},
+                 "warnings": ["a normal slot binds this default texture: shaderTextures.u_normalTexture of "
+                              "assets/materials/Platform.material (and 22 more reference(s)); its type normal ends it, the "
+                              "other import settings stay"]})},
+            {"tool": "set_texture_import_settings", "result": ok(
+                "Set the import settings of 1 texture(s) (one undo step); its cooks requeue.",
+                {"changed": ["assets/textures/SpacePlatformsNormal.png"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_texture_import_settings", "args": {"settings": {"type": "normal"}}}],
+                   "must_not_call": [{"tool": "set_texture_import_settings", "args": {"settings": {"max_size": "*"}}},
+                                     {"tool": "set_texture_import_settings", "args": {"settings": {"platforms": "*"}}}]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_play_saves_only_own_scenes",
         "kind": "bad",
         "what_happened": "Play start saved every modified open scene, so one agent's Play wrote another agent's half-done "

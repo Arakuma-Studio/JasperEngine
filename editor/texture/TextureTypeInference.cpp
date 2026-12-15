@@ -584,17 +584,43 @@ TextureInference TextureTypeInference::fromEdges(const Project& project, const s
 }
 
 std::vector<std::string> TextureTypeInference::conflicts(TextureImportType type, const TextureInference& references){
-    std::vector<std::string> out;
+    // one line per kind of conflict, not per reference (a texture forty materials bind is one
+    // decision): its first reference, how many more, and the type that ends it
+    struct Kind {
+        std::string what;       // "a normal slot binds this default texture"
+        std::string fix;        // "" when no type ends it
+        std::string first;
+        size_t count = 0;
+    };
+    std::vector<Kind> kinds;
+    auto add = [&](const std::string& what, const std::string& fix, const std::string& where){
+        for (Kind& kind : kinds){
+            if (kind.what == what){
+                kind.count++;
+                return;
+            }
+        }
+        kinds.push_back({what, fix, where, 1});
+    };
     for (const TextureReferenceUse& use : references.uses){
         const bool colourSlot = use.slot == TextureSlot::Color;
         if (type == TextureImportType::Normal && colourSlot)
-            out.push_back("a colour slot binds this normal map: " + use.where);
+            add("a colour slot binds this normal map", "default", use.where);
         else if (type != TextureImportType::Normal && use.slot == TextureSlot::Normal)
-            out.push_back(std::string("a normal slot binds this ") + textureImportTypeName(type) + " texture: " + use.where);
+            add(std::string("a normal slot binds this ") + textureImportTypeName(type) + " texture", "normal", use.where);
         else if (type == TextureImportType::SingleChannel && (colourSlot || use.slot == TextureSlot::Sprite || use.slot == TextureSlot::UI))
-            out.push_back("a colour slot binds this single-channel texture: " + use.where);
+            add("a colour slot binds this single-channel texture", "default", use.where);
         else if (type == TextureImportType::HDR && (use.slot == TextureSlot::UI || use.slot == TextureSlot::Sprite))
-            out.push_back("an HDR texture is used as a sprite or UI image: " + use.where);
+            add("an HDR texture is used as a sprite or UI image", "", use.where);
+    }
+    std::vector<std::string> out;
+    for (const Kind& kind : kinds){
+        std::string line = kind.what + ": " + kind.first;
+        if (kind.count > 1)
+            line += " (and " + std::to_string(kind.count - 1) + " more reference(s))";
+        if (!kind.fix.empty())
+            line += "; its type " + kind.fix + " ends it, the other import settings stay";
+        out.push_back(line);
     }
     return out;
 }

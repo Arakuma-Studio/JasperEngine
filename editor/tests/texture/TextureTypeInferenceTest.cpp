@@ -322,6 +322,14 @@ TEST(TextureTypeInference, ConflictsAreWarnings){
     EXPECT_NE(conflicts[0].find("normal slot"), std::string::npos);
     EXPECT_TRUE(TextureTypeInference::conflicts(TextureImportType::Default,
                                                 TextureTypeInference::fromUses({U{TextureSlot::Color, "a"}}, "a.png")).empty());
+    // one line per kind, not per reference, naming the type that ends it (a port's default
+    // texture bound by 23 normal slots said it 23 times)
+    const TextureInference many = TextureTypeInference::fromUses({U{TextureSlot::Normal, "m1"}, U{TextureSlot::Normal, "m2"},
+                                                                  U{TextureSlot::Normal, "m3"}, U{TextureSlot::Color, "albedo"}}, "n.png");
+    conflicts = TextureTypeInference::conflicts(TextureImportType::Default, many);
+    ASSERT_EQ(conflicts.size(), 1u);
+    EXPECT_NE(conflicts[0].find("normal slot binds this default texture: m1 (and 2 more reference(s))"), std::string::npos) << conflicts[0];
+    EXPECT_NE(conflicts[0].find("its type normal ends it, the other import settings stay"), std::string::npos) << conflicts[0];
 }
 
 // T3 R52, AC44: a hole map is CPU readable and linear: never block compressed, like the height map
