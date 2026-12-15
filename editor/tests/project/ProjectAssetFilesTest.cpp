@@ -27,6 +27,7 @@
 #include "support/PosixCompat.h"
 #include "support/TestTempDir.h"
 
+#include "TestSystem.h"
 #include "json.hpp"
 
 #include <algorithm>
@@ -39,6 +40,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace ProjectAssetFilesTest_cpp {
@@ -371,13 +373,23 @@ TEST(ProjectTextureSources, SixFileSkyFacesShipTheCpuCopyIblReads) {
 
         // the game's loader (the faces and their copies read in parallel, joined once all are in) and
         // the synchronous one
+        // "part": the sky with faces 0-3 cooked without their copy (cooked before a sky referenced
+        // them, as the editor can have them for a moment): it loads with no error and no joined copy,
+        // the load cannot know whether IBL will need one (RenderSystem asks the editor for it)
         for (const bool async : {true, false})
-        for (const std::string& set : {std::string("sky"), std::string("mixed")}) {
+        for (const std::string& set : {std::string("sky"), std::string("mixed"), std::string("part")}) {
             Engine::setAsyncLoading(async);
             std::array<std::string, 6> paths;
             const std::string id = std::string("sky-faces-") + textureFamilyName(family) + "-" + set + (async ? "-async" : "-sync");
+            const std::vector<std::string> setPaths = facePaths(set == "part" ? "sky" : set);
             for (int f = 0; f < 6; f++)
-                paths[(size_t)f] = facePaths(set)[(size_t)f];
+                paths[(size_t)f] = setPaths[(size_t)f];
+            std::map<std::string, std::string> heldCopies;
+            if (set == "part") {
+                for (int f = 0; f < 4; f++)
+                    heldCopies[setPaths[(size_t)f]] = std::exchange(table[setPaths[(size_t)f]].cpuFile, std::string());
+            }
+            const size_t errorsBefore = jasperengine::test::TestSystem::get().countLogs(D_LOG_ERROR);
             TextureLoadResult loaded;
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
             do {
@@ -393,6 +405,18 @@ TEST(ProjectTextureSources, SixFileSkyFacesShipTheCpuCopyIblReads) {
                 if (loaded.state == ResourceLoadState::Finished && loaded.data) {
                     EXPECT_FALSE(IBLEnvironment::canGenerate(*loaded.data)) << textureFamilyName(family);
                 }
+                TextureDataPool::remove(id);
+                continue;
+            }
+            if (set == "part") {
+                for (const auto& [path, cpuFile] : heldCopies)
+                    table[path].cpuFile = cpuFile;
+                ASSERT_EQ(loaded.state, ResourceLoadState::Finished) << textureFamilyName(family) << ": " << loaded.errorMessage;
+                ASSERT_TRUE(loaded.data);
+                EXPECT_FALSE(loaded.data->at(0).getCpuCopy()) << "no copy joined from part of a sky";
+                EXPECT_FALSE(IBLEnvironment::canGenerate(*loaded.data));
+                EXPECT_EQ(jasperengine::test::TestSystem::get().countLogs(D_LOG_ERROR), errorsBefore)
+                    << "a load with faces missing their copy logs nothing: " << textureFamilyName(family);
                 TextureDataPool::remove(id);
                 continue;
             }

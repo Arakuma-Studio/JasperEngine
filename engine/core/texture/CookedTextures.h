@@ -61,9 +61,11 @@ namespace jasperengine {
 
         // A face of a six-file cube (a Skybox's, a Reflection Probe's) whose cook has no CPU copy for
         // IBL: the editor's handler cooks it again with one (an export's faces have theirs). True
-        // when a handler takes it, once a face path until reset(); a game has no handler.
+        // when a handler takes it; a game has none. The caller bounds how often it asks
+        // (RenderSystem::cubeFaceCopyState).
         using CpuCopyHandler = std::function<void(const std::string& assetPath)>;
         static void setCpuCopyHandler(CpuCopyHandler handler);
+        static bool hasCpuCopyHandler();
         static bool requireCpuCopy(const std::string& sourcePath);
 
         // "asset://a/../b.png", "/project/assets/b.png" -> "b.png" ('/' separated)

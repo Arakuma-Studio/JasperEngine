@@ -13,7 +13,6 @@
 
 #include <mutex>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #if defined(__APPLE__)
@@ -30,7 +29,6 @@ namespace {
         CookedTextures::CpuReadHandler cpuReadHandler;
         std::unordered_map<std::string, std::string> cpuReadFailures;
         CookedTextures::CpuCopyHandler cpuCopyHandler;
-        std::unordered_set<std::string> cpuCopyRequests;
         bool loaded = false;
         // the content generation the index was read at: a mount reads it again
         uint64_t generation = 0;
@@ -196,7 +194,12 @@ void CookedTextures::setCpuCopyHandler(CpuCopyHandler handler){
     CookedState& s = cookedState();
     std::lock_guard<std::mutex> lock(s.mutex);
     s.cpuCopyHandler = std::move(handler);
-    s.cpuCopyRequests.clear();
+}
+
+bool CookedTextures::hasCpuCopyHandler(){
+    CookedState& s = cookedState();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    return (bool)s.cpuCopyHandler;
 }
 
 bool CookedTextures::requireCpuCopy(const std::string& sourcePath){
@@ -207,8 +210,7 @@ bool CookedTextures::requireCpuCopy(const std::string& sourcePath){
     {
         CookedState& s = cookedState();
         std::lock_guard<std::mutex> lock(s.mutex);
-        // a face its new cook still leaves without a copy is not asked for again
-        if (!s.cpuCopyHandler || !s.cpuCopyRequests.insert(key).second)
+        if (!s.cpuCopyHandler)
             return false;
         handler = s.cpuCopyHandler;
     }
@@ -293,5 +295,4 @@ void CookedTextures::reset(){
     std::lock_guard<std::mutex> lock(s.mutex);
     s.loaded = false;
     s.entries.clear();
-    s.cpuCopyRequests.clear();
 }

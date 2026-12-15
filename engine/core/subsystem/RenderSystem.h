@@ -1180,6 +1180,16 @@ namespace jasperengine{
 		bool hasFog = false;
 		bool hasIBL = false;
 		bool hasReflectionProbes = false;
+		// cubeFaceCopyState's requests: by cube id, the image generation last asked about or
+		// reported and how many requests (kept for the scene's life: a cook that kept coming back
+		// without the copy cannot turn into a cycle of recooks)
+		struct CubeCopyAsk {
+			uint32_t generation = 0;
+			int requests = 0;
+			bool reported = false;
+		};
+		static constexpr int MAX_CUBE_COPY_ASKS = 3;
+		std::unordered_map<std::string, CubeCopyAsk> cubeCopyAsks;
 		// the scene has a Water Excluder / a Water Wake (enabled or not): the water variants'
 		// 'Wex' / 'Wwk' (MeshShaderEnvironment), and the GPU side of WaterInteractionSystem
 		bool hasWaterExcluders = false;
@@ -3025,6 +3035,12 @@ namespace jasperengine{
 		bool loadAndProcessFog();
 		void releaseSkyEnvironment(SkyboxComponent& sky);
 		void updateSkyEnvironment(SkyboxComponent& sky);
+		// A six-file cube whose faces IBL cannot read: Wait while the editor cooks them again with
+		// their CPU copy (one request an image generation, at most MAX_CUBE_COPY_ASKS a cube id),
+		// Report the first time it cannot (no editor, the bound reached), Quiet after that for the
+		// same image (#995)
+		enum class CubeCopyState { Wait, Report, Quiet };
+		CubeCopyState cubeFaceCopyState(const Texture& texture, const std::string& id, uint32_t generation);
 		void updateReflectionProbes(double dt);
 		void renderReflectionProbeCapture();
 		void loadProbeFilter();

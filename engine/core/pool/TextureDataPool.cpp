@@ -143,28 +143,24 @@ namespace {
     }
 
     // The copies of a cube's files as the cube's copy: a one-file cube's own, or the six faces' of a
-    // six-file cube, all there and of one size; else none (`path` names the cube in the error)
+    // six-file cube, all there and of one size; else none. A face without one is no error here: the
+    // load does not know whether IBL needs it (its maps may be cached, a cook with the copy may be on
+    // its way), RenderSystem decides. Faces of two sizes are (`path` names the cube).
     std::shared_ptr<std::array<TextureData,6>> joinCpuCopies(const std::vector<std::shared_ptr<std::array<TextureData,6>>>& copies,
                                                              const std::string& path){
         if (copies.size() == 1)
             return copies[0];
         if (copies.size() != 6)
             return nullptr;
-        std::string missing;
         for (size_t f = 0; f < 6; f++)
             if (!copies[f] || !(*copies[f])[0].getData())
-                missing += (missing.empty() ? "" : ", ") + std::to_string(f);
-        if (!missing.empty()){
-            Log::error("The six-file cube of %s has no CPU copy of face(s) %s (cooked GPU-only, or the copy did not load): "
-                       "IBL cannot read the sky; let those faces cook again", path.c_str(), missing.c_str());
-            return nullptr;
-        }
+                return nullptr;
         auto faces = std::make_shared<std::array<TextureData,6>>();
         for (size_t f = 0; f < 6; f++){
             (*faces)[f] = (*copies[f])[0];
             if ((*faces)[f].getWidth() != (*faces)[0].getWidth() || (*faces)[f].getHeight() != (*faces)[0].getHeight()){
-                Log::error("The CPU copies of a six-file cube's faces differ in size (face %zu is %dx%d, face 0 %dx%d): give the six faces one size",
-                           f, (*faces)[f].getWidth(), (*faces)[f].getHeight(), (*faces)[0].getWidth(), (*faces)[0].getHeight());
+                Log::error("The six-file cube of %s has faces of two sizes (face %zu is %dx%d, face 0 %dx%d): give the six faces one size",
+                           path.c_str(), f, (*faces)[f].getWidth(), (*faces)[f].getHeight(), (*faces)[0].getWidth(), (*faces)[0].getHeight());
                 return nullptr;
             }
         }
