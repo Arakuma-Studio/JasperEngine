@@ -35,7 +35,9 @@ import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.Locale;
+import java.util.Map;
 
 // Platform services of the engine (System.openURL, the locale, app and device information,
 // vibration, Screen.orientation, Input.deviceOrientation), called from the native game thread
@@ -60,12 +62,26 @@ public final class JasperPlatform {
 	public static volatile int safeAreaRevision = 0;
 	public static volatile int[] safeAreaInfo = new int[]{0, 0, 0, 0, 0};
 
-	private static View.OnLayoutChangeListener safeAreaListener;
-	// every layout pass of the window (a half turn re-lays the window out with the cutout on the
-	// other side but leaves the content's bounds as they were)
-	private static ViewTreeObserver.OnGlobalLayoutListener safeAreaGlobalListener;
-	private static OrientationEventListener orientationListener;
-	private static DisplayManager.DisplayListener displayListener;
+	// What one activity registered, removed through that activity only: a relaunch (a launcher's
+	// intent with CLEAR_TASK) creates the new activity before the old one's onDestroy, and the old
+	// one must take neither the new one's listeners nor ask its own PowerManager or DisplayManager to
+	// remove listeners they never had (IllegalArgumentException: Listener was not added)
+	private static final class Listeners {
+		View content;
+		View.OnLayoutChangeListener safeArea;
+		// every layout pass of the window (a half turn re-lays the window out with the cutout on the
+		// other side but leaves the content's bounds as they were)
+		ViewTreeObserver.OnGlobalLayoutListener safeAreaGlobal;
+		OrientationEventListener orientation;
+		DisplayManager displays;
+		DisplayManager.DisplayListener display;
+		// a PowerManager.OnThermalStatusChangedListener (API 29), and the PowerManager it was added to
+		PowerManager power;
+		Object thermal;
+	}
+
+	// each live activity's (the UI thread's: the lifecycle calls)
+	private static final Map<Activity, Listeners> listeners = new IdentityHashMap<>();
 	private static boolean warnedNetworkPermission = false;
 
 	// ---- thermal and memory state (Device.thermalState, Device.onLowMemory; spec S56)
@@ -76,8 +92,6 @@ public final class JasperPlatform {
 	// onTrimMemory calls at TRIM_MEMORY_RUNNING_LOW and above (MainActivity), counted for the
 	// game thread, which handles each new one as a low-memory warning
 	public static volatile int trimMemoryCount = 0;
-	// a PowerManager.OnThermalStatusChangedListener (API 29), registered while the activity lives
-	private static Object thermalListener;
 
 	private JasperPlatform() {
 	}
@@ -93,7 +107,7 @@ public final class JasperPlatform {
 	// The API 29+ calls, only reached behind an SDK_INT check
 	@android.annotation.TargetApi(29)
 	private static final class Thermal {
-		static void register(Activity activity) {
+		static void register(Activity activity, Listeners own) {
 			PowerManager power = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
 			if (power == null) return;
 			thermalState = thermalStateOf(power.getCurrentThermalStatus());
@@ -104,15 +118,16 @@ public final class JasperPlatform {
 				}
 			};
 			power.addThermalStatusListener(activity.getMainExecutor(), listener);
-			thermalListener = listener;
+			own.power = power;
+			own.thermal = listener;
 		}
 
-		static void unregister(Activity activity) {
-			PowerManager power = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
-			if (power != null && thermalListener != null) {
-				power.removeThermalStatusListener((PowerManager.OnThermalStatusChangedListener) thermalListener);
+		static void unregister(Listeners own) {
+			if (own.power != null && own.thermal != null) {
+				own.power.removeThermalStatusListener((PowerManager.OnThermalStatusChangedListener) own.thermal);
 			}
-			thermalListener = null;
+			own.power = null;
+			own.thermal = null;
 		}
 
 		// the status now and, from API 30, the forecast of 10 s ahead (1 is where SEVERE
@@ -149,33 +164,36 @@ public final class JasperPlatform {
 	// ---- lifecycle (MainActivity)
 
 	public static void onCreate(final Activity activity) {
+		final Listeners own = new Listeners();
+		listeners.put(activity, own);
 		updateDisplayRotation(activity);
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
 			try {
-				Thermal.register(activity);
+				Thermal.register(activity, own);
 			} catch (RuntimeException e) {
 				Log.w(TAG, "thermal listener: " + e);
 			}
 		}
 		final View content = activity.findViewById(android.R.id.content);
 		if (content != null) {
-			safeAreaListener = new View.OnLayoutChangeListener() {
+			own.content = content;
+			own.safeArea = new View.OnLayoutChangeListener() {
 				@Override
 				public void onLayoutChange(View v, int left, int top, int right, int bottom,
 				                           int oldLeft, int oldTop, int oldRight, int oldBottom) {
 					updateSafeAreaInfo(activity);
 				}
 			};
-			content.addOnLayoutChangeListener(safeAreaListener);
-			safeAreaGlobalListener = new ViewTreeObserver.OnGlobalLayoutListener() {
+			content.addOnLayoutChangeListener(own.safeArea);
+			own.safeAreaGlobal = new ViewTreeObserver.OnGlobalLayoutListener() {
 				@Override
 				public void onGlobalLayout() {
 					updateSafeAreaInfo(activity);
 				}
 			};
-			activity.getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(safeAreaGlobalListener);
+			activity.getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(own.safeAreaGlobal);
 		}
-		orientationListener = new OrientationEventListener(activity) {
+		own.orientation = new OrientationEventListener(activity) {
 			@Override
 			public void onOrientationChanged(int degrees) {
 				deviceDegrees = degrees == OrientationEventListener.ORIENTATION_UNKNOWN ? -1 : degrees;
@@ -183,7 +201,8 @@ public final class JasperPlatform {
 		};
 		DisplayManager displays = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
 		if (displays != null) {
-			displayListener = new DisplayManager.DisplayListener() {
+			own.displays = displays;
+			own.display = new DisplayManager.DisplayListener() {
 				@Override public void onDisplayAdded(int displayId) {}
 				@Override public void onDisplayRemoved(int displayId) {}
 				@Override public void onDisplayChanged(int displayId) {
@@ -199,45 +218,44 @@ public final class JasperPlatform {
 					}
 				}
 			};
-			displays.registerDisplayListener(displayListener, new Handler(Looper.getMainLooper()));
+			displays.registerDisplayListener(own.display, new Handler(Looper.getMainLooper()));
 		}
 	}
 
 	public static void onResume(Activity activity) {
 		updateDisplayRotation(activity);
-		if (orientationListener != null && orientationListener.canDetectOrientation()) {
-			orientationListener.enable();
+		Listeners own = listeners.get(activity);
+		if (own != null && own.orientation != null && own.orientation.canDetectOrientation()) {
+			own.orientation.enable();
 		}
 	}
 
 	public static void onPause(Activity activity) {
-		if (orientationListener != null) {
-			orientationListener.disable();
+		Listeners own = listeners.get(activity);
+		if (own != null && own.orientation != null) {
+			own.orientation.disable();
 		}
 		deviceDegrees = -1;
 	}
 
+	// Only this activity's listeners, through what they were added to
 	public static void onDestroy(Activity activity) {
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Thermal.unregister(activity);
-		View content = activity.findViewById(android.R.id.content);
-		if (content != null && safeAreaListener != null) {
-			content.removeOnLayoutChangeListener(safeAreaListener);
+		Listeners own = listeners.remove(activity);
+		if (own == null) return;
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Thermal.unregister(own);
+		if (own.content != null && own.safeArea != null) {
+			own.content.removeOnLayoutChangeListener(own.safeArea);
 		}
-		safeAreaListener = null;
-		if (safeAreaGlobalListener != null) {
+		if (own.safeAreaGlobal != null) {
 			ViewTreeObserver observer = activity.getWindow().getDecorView().getViewTreeObserver();
-			if (observer.isAlive()) observer.removeOnGlobalLayoutListener(safeAreaGlobalListener);
+			if (observer.isAlive()) observer.removeOnGlobalLayoutListener(own.safeAreaGlobal);
 		}
-		safeAreaGlobalListener = null;
-		if (orientationListener != null) {
-			orientationListener.disable();
-			orientationListener = null;
+		if (own.orientation != null) {
+			own.orientation.disable();
 		}
-		DisplayManager displays = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
-		if (displays != null && displayListener != null) {
-			displays.unregisterDisplayListener(displayListener);
+		if (own.displays != null && own.display != null) {
+			own.displays.unregisterDisplayListener(own.display);
 		}
-		displayListener = null;
 	}
 
 	// UI thread (the layout listener): see safeAreaInfo

@@ -92,6 +92,7 @@ namespace {
         ScriptState& state = runtimeStates()[entry.instance];
         state.scene = scene;
         state.entity = entity;
+        state.lua = entry.type == ScriptType::LUA;
         return &state;
     }
 
@@ -729,6 +730,18 @@ void ScriptRuntime::forgetScene(Scene* scene) {
         it = it->second.scene == scene ? runtimeStates().erase(it) : std::next(it);
     }
     ScriptMessages::forgetScene(scene);
+}
+
+void ScriptRuntime::forgetLuaInstances() {
+    for (auto it = runtimeStates().begin(); it != runtimeStates().end();) {
+        it = it->second.lua ? runtimeStates().erase(it) : std::next(it);
+    }
+    auto& queue = runtimeStartQueue();
+    queue.erase(std::remove_if(queue.begin(), queue.end(), [](const void* instance) { return !runtimeStates().count(instance); }),
+                queue.end());
+    // the start coroutines they ran, in the closed state
+    eventChecks.clear();
+    unregisteredWarned.clear();
 }
 
 void ScriptRuntime::remap(Scene* from, Scene* to, const std::unordered_map<Entity, Entity>& entities) {

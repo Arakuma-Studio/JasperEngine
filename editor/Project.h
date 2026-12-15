@@ -933,6 +933,10 @@ namespace jasperengine::editor{
         // (".debug"), so it installs beside the release one; a prebuilt build signed with the
         // debug key takes it too
         std::string debugPackageSuffix;
+        // Debug Symbols (android.debugSymbols): the native debug metadata a release App Bundle carries for Google
+        // Play: full (function names, files and lines), symbol_table (function names) or none
+        // (export/AndroidNativeBuild.h). The build keeps the full symbols beside it whatever this says.
+        std::string debugSymbols = "full";
         // native plugins (android.*): what SDKs need from the Gradle project
         std::vector<std::string> gradleDependencies;   // "group:name:version" -> implementation; other text verbatim
         std::vector<std::string> gradleRepositories;   // Maven repository URLs
