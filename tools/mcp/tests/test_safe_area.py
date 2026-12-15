@@ -361,6 +361,36 @@ async def test_edit_mode_document_lays_out_at_the_game_view_canvas(ed: Editor):
         await ed.call("delete_entities", scene=s["scene"], entities=[ent["entity_id"]])
 
 
+async def test_hidden_game_view_takes_a_fixed_resolution_at_once(ed: Editor):
+    """#1064: a fixed resolution is the Game view's size as soon as it is set, with its tab behind the Scene tab
+    (a headless editor's) and no Play: the reply's sizes and an edit-mode UI Document's layout are the new
+    resolution's, not the size the tab last drew."""
+    s = await setup(ed)
+    (ed.project / "assets" / "ui").mkdir(parents=True, exist_ok=True)
+    (ed.project / "assets" / "ui" / "device.html").write_text(DEVICE_HTML, encoding="utf-8")
+    (ed.project / "assets" / "ui" / "device.css").write_text(DEVICE_CSS, encoding="utf-8")
+    ent = await ed.call("create_entity", scene=s["scene"], type="ui_document", name="Hidden")
+    await ed.call("set_properties", scene=s["scene"], entity=ent["entity_id"], values={"uidocument": {"filename": "assets/ui/device.html"}})
+    try:
+        # the tab draws once at another size, then goes behind the Scene tab
+        await settled_view(ed, await ed.call("configure_game_view", device="none", resolution="1170x2000"), 1170 / 2000)
+        await ed.call("focus_window", window="scene", scene=s["scene"])
+        view = await ed.call("configure_game_view", device="none", resolution="1080x2400")
+        ed.check(not view["visible"], f"the Game tab is hidden: {view}")
+        ed.check_eq((view["view_size"], view["render_size"]), ([1080, 2400], [1080, 2400]), "the size in effect now")
+        r = await ed.call("inspect_ui", scene=s["scene"], entity="Hidden", selector="#bar", depth=0)
+        ed.check_eq(r["document"]["viewport"], [390, 866], f"edit mode lays out at the new canvas: {r['document']}")
+        # the reporter's damage: a UI scene saved now stores its layout at the project canvas (#1034), from no stale view
+        await ed.call("save_scene", scene=s["scene"])
+        got = await ed.call("get_entity", scene=s["scene"], entity="Background", components=["recttransform"])
+        ed.check_eq((rect_value(got, "width"), rect_value(got, "height"), got.get("layout_canvas")), (390, 844, [390, 844]),
+                    f"the saved layout: {got}")
+        # "free" with the tab hidden keeps the last size until the tab draws again (the view's own size needs a draw)
+    finally:
+        await ed.call("configure_game_view", device="none", resolution="free")
+        await ed.call("delete_entities", scene=s["scene"], entities=[ent["entity_id"]])
+
+
 def rect_value(got: dict, key: str):
     value = got["components"]["recttransform"][key]
     return value["value"] if isinstance(value, dict) and "value" in value else value
