@@ -104,7 +104,7 @@ def make_script(path: Path, body: str) -> Path:
 async def check_xcode_workspace(ed: Editor, out: Path) -> None:
     """The exported Xcode workspace compiles the project's own sources, as the CMake build does:
     main.cpp, scene_scripts.cpp and the C++ scripts (no scene or prefab has code: S98 D1), in both
-    app targets, and copies game.json with the cooked scenes and prefabs into both apps."""
+    app targets, and copies game.json, cooked scenes, prefabs and licenses into both apps."""
     project_dir = out / "project"
     pbx_file = out / "workspaces" / "xcode" / "JasperEngine.xcodeproj" / "project.pbxproj"
     ed.check(pbx_file.is_file(), f"no {pbx_file}")
@@ -125,13 +125,15 @@ async def check_xcode_workspace(ed: Editor, out: Path) -> None:
     ed.check(not any(s.startswith(("scene_", "prefab_")) and s != "scene_scripts.cpp" for s in sources), f"no scene code: {sources}")
 
     in_group = pbxproj.group_paths(root, "../../project")
+    ed.check_eq([ref.get("lastKnownFileType") for ref in root["objects"].values() if ref.get("path") == "content/licenses"],
+                ["folder"], "Xcode copies the staged notices as a folder")
     for name in ("JasperEngine iOS", "JasperEngine macOS"):
         compiled = pbxproj.target_sources(root, name)
         for source in sources:
             ed.check_eq(compiled.count(Path(source).name), 1, f"{name} compiles {source} once: {compiled}")
             ed.check_eq(in_group.get(source), "PBXFileReference", f"{source} in the project group: {in_group}")
         resources = pbxproj.target_resources(root, name)
-        for content in ("content/scenes", "content/game.json"):
+        for content in ("content/scenes", "content/game.json", "content/licenses"):
             ed.check_eq(resources.count(content), 1, f"{name} copies {content} once: {resources}")
         for settings in pbxproj.target_settings(root, name):
             ed.check_in("$(SRCROOT)/../../project", settings["HEADER_SEARCH_PATHS"], f"{name} include directories")
@@ -220,6 +222,11 @@ async def test_source_export(ed: Editor):
     ed.check("how_to_build" in result, "how_to_build")
     ed.check(Path(result["log_file"]).exists(), "build log file")
     ed.check_eq(result["errors"], [])
+    # Every build links the CORTAO table. Apps package project/content, leaving the workspace root behind.
+    notice = Path("licenses/CORTAO-LICENSE.txt")
+    expected = (harness.REPO / "engine/shaderlib/LICENSE.CORTAO.txt").read_bytes()
+    for path in (out / notice, out / "project" / "content" / notice):
+        ed.check(path.is_file() and path.read_bytes() == expected, f"{path} must match the renderer's CORTAO notice")
     await check_xcode_workspace(ed, out)
     # built from a terminal as the docs say (./jasperengine.py, ./gradlew): the installed editor's
     # engine copy and the export keep them executable

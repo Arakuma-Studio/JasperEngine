@@ -4,9 +4,10 @@
 // A clip's import settings (spec S36 R7): the `import.audioImporter` section of its S04 meta
 // sidecar, Unity's AudioImporter in our names. What the bytes cannot say about how a clip plays:
 // its type, gain, trims, click-safe fades, loop region, Force To Mono (build-size-tools R15), music
-// tempo (S39 R3) and how it is held in memory (its Load Type, S97 REQ-16). Keys are written
-// only when they differ from their default, in this order; unknown keys survive a round trip after
-// them.
+// tempo (S39 R3), how it is held in memory (its Load Type, S97 REQ-16) and how an export cooks it
+// (AudioCookSettings.h: Compression Format, Quality, Sample Rate Setting, with a block per
+// platform that overrides them). Keys are written only when they differ from their default, in
+// this order; unknown keys survive a round trip after them.
 //
 //   import:
 //     audioImporter:
@@ -22,15 +23,23 @@
 //         beats_per_bar: 4
 //         first_beat_ms: 12.4
 //       load_type: streaming
+//       compression_format: vorbis
+//       quality: 40
+//       sample_rate_setting: override
+//       sample_rate: 22050
+//       platforms:
+//         mobile: {override: true, quality: 25}
 
 #pragma once
 
 #include "audio/AudioImport.h"
+#include "audio/AudioCookSettings.h"
 
 #include "json.hpp"
 #include "util/YamlValue.h"
 #include "yaml-cpp/yaml.h"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -115,13 +124,17 @@ namespace jasperengine::editor {
         Music music;
         // auto (the value-initialised one) or a SoundPool::loadTypeName; never changes the samples
         AudioLoadType loadType{};
+        // how exports cook the clip: its own values, and each platform's block (never the sound in Play)
+        AudioCookValues cook;
+        std::array<AudioCookPlatform, kAudioPlatformCount> platforms{};
         // the keys this version does not read (a later version's), in file order
         YamlValue unknown;
 
         // no key but `version` would be written
         bool isDefault() const;
         bool operator==(const AudioImportSettings& other) const;
-        // the section differs in how the clip sounds (not its type, its tempo, its load type or an unknown key)
+        // the section differs in how the clip sounds in Play (not its type, its tempo, its load type, how
+        // exports cook it or an unknown key)
         bool sameSound(const AudioImportSettings& other) const;
 
         // The one validation of the values (Inspector, MCP, export); false with the reason
@@ -141,6 +154,11 @@ namespace jasperengine::editor {
         bool apply(const Json& keys, std::string& error);
         // The R7 key names, in order
         static const std::vector<std::string>& keyNames();
+        // What an export for `platform` cooks the clip with, given the project's default for it
+        ResolvedAudioCook resolveCook(AudioPlatform platform, const AudioCookValues& projectDefault) const;
+        // The cook keys of a platform block or of the clip as set_audio_import_settings reads them; the
+        // block's `override` is read by apply itself
+        static bool applyCookKeys(const Json& keys, AudioCookValues& values, const std::string& where, std::string& error);
 
         // To frames at the file's rate, round(ms x rate / 1000), `auto` trims from the file's head and
         // tail silence (AudioAnalysis::silence, in ms), the loop points checked against the trimmed
@@ -156,6 +174,9 @@ namespace jasperengine::editor {
         // After resolve: out.forceMono from playsMono, and resolved (when given) gets force_mono and
         // channels (as the clip plays)
         void resolveChannels(const Channels& file, ClipImportSettings& out, Json* resolved = nullptr) const;
+        // How a game holds a shipped file of `bytes` (SoundPool::resolveLoadType without a source's own
+        // choice and outside a pack): the clip's Load Type, else Auto's choice by the file's size
+        static std::string shippedLoadType(const ClipImportSettings& played, uint64_t bytes);
         // A number as the section writes it: at most 4 decimals, no trailing zeros, no locale
         static std::string numberText(double value);
     };

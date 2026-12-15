@@ -839,6 +839,10 @@ uint64_t ShaderPool::getGBufferTextureRectProperty(){
     return shaderPropertyBit(28);
 }
 
+uint64_t ShaderPool::getGBufferVertexOcclusionProperty(){
+    return shaderPropertyBit(29);
+}
+
 uint64_t ShaderPool::getTerrainWorldProperty(ShaderType shaderType){
     switch (shaderType) {
         case ShaderType::MESH:    return shaderPropertyBit(53);
@@ -901,14 +905,15 @@ int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
         // names of their own; and the editor's 'Mcv', 63)
         case ShaderType::MESH:   return 64;
         case ShaderType::DEPTH:  return 27;
-        case ShaderType::GBUFFER: return 29;
+        case ShaderType::GBUFFER: return 30;
         case ShaderType::UI:     return 6;
         case ShaderType::POINTS: return 5;
         // Vc3 Vc4 Pcl, and the ribbon of thick lines and trails: Rib, Tex (its base texture), Pxw
         case ShaderType::LINES:  return 6;
         case ShaderType::SKYBOX: return 1;
-        case ShaderType::SSAO:   return 0;
-        case ShaderType::SSAO_BLUR: return 0;
+        // render/SSAOVariants.h, zero keeps the two Classic programs
+        case ShaderType::SSAO:   return 5;
+        case ShaderType::SSAO_BLUR: return 5;
         case ShaderType::SSR:    return 0;
         case ShaderType::SSR_BLUR: return 0;
         case ShaderType::COMPOSITE: return 0;
@@ -1113,7 +1118,7 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             case 10: return shortName ? "Sto" : "Stochastic Tiling";
             // the lattice deformer (HAS_LATTICE, includes/lattice.glsl)
             case 11: return shortName ? "Ltc" : "Lattice";
-            // the vertex colour a lattice's mask reads, never set without 'Ltc'
+            // the colour for vertex occlusion, a lattice mask or foliage wind
             case 12: return shortName ? "Vc3" : "Vertex Color 3";
             case 13: return shortName ? "Vc4" : "Vertex Color 4";
             // a Vertex Animator's baked animation (includes/vat.glsl), as MESH 33/34
@@ -1137,6 +1142,7 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             case 27: return shortName ? "Twd" : "Terrain World"; // T4 R58
             // its UVs through the submesh's texture rect (#592: the material's Tiling and Offset)
             case 28: return shortName ? "Trt" : "Texture Rect";
+            case 29: return shortName ? "Vao" : "Vertex Occlusion";
         }
     } else if (shaderType == ShaderType::UI) {
         switch (bit) {
@@ -1172,6 +1178,22 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
     } else if (shaderType == ShaderType::LIGHTING_PASS) {
         switch (bit) {
             case 0: return shortName ? "Oir" : "OIT Resolve";
+        }
+    } else if (shaderType == ShaderType::SSAO) {
+        switch (bit) {
+            case 0: return shortName ? "C08" : "CORTAO 8 Samples";
+            case 1: return shortName ? "C12" : "CORTAO 12 Samples";
+            case 2: return shortName ? "C16" : "CORTAO 16 Samples";
+            case 3: return shortName ? "Pyr" : "Depth Pyramid";
+            case 4: return shortName ? "Bnt" : "Bent Normals";
+        }
+    } else if (shaderType == ShaderType::SSAO_BLUR) {
+        switch (bit) {
+            case 0: return shortName ? "Flt" : "CORTAO Filter";
+            case 1: return shortName ? "Rdc" : "CORTAO Depth Reduction";
+            case 2: return shortName ? "Tmp" : "CORTAO Temporal Accumulation";
+            case 3: return shortName ? "Pub" : "CORTAO Publish Visibility";
+            case 4: return shortName ? "His" : "CORTAO Depth History";
         }
     } else if (shaderType == ShaderType::CAVITY) {
         switch (bit) {
@@ -1765,7 +1787,11 @@ bool ShaderPool::isShaderCreationRunning(){
 }
 
 bool ShaderPool::isCreationIdle(){
-    return getPendingShaderCount() == 0 && (!shaderBuildsPendingFn || shaderBuildsPendingFn() == 0) && SystemRender::isGpuCreationIdle();
+    return getPendingShaderCount() == 0 && getBuilderPendingCount() == 0 && SystemRender::isGpuCreationIdle();
+}
+
+size_t ShaderPool::getBuilderPendingCount(){
+    return shaderBuildsPendingFn ? shaderBuildsPendingFn() : 0;
 }
 
 bool ShaderPool::isRuntimeCompilationSupported(){
@@ -2308,8 +2334,8 @@ uint64_t ShaderPool::getGBufferMeshProperties(bool baseColorTexture, bool normal
     prop |= terrainPBR              ? shaderPropertyBit(9) : 0;
     prop |= stochasticTiling        ? shaderPropertyBit(10) : 0;
     prop |= lattice                 ? shaderPropertyBit(11) : 0;
-    prop |= (lattice && vertexColorVec3) ? shaderPropertyBit(12) : 0;
-    prop |= (lattice && vertexColorVec4) ? shaderPropertyBit(13) : 0;
+    prop |= vertexColorVec3         ? shaderPropertyBit(12) : 0;
+    prop |= vertexColorVec4         ? shaderPropertyBit(13) : 0;
     prop |= (vat && !vatBones)      ? shaderPropertyBit(14) : 0;
     prop |= vatBones                ? shaderPropertyBit(15) : 0;
     prop |= occlusionTexture        ? shaderPropertyBit(16) : 0;

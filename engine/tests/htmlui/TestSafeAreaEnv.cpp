@@ -237,3 +237,38 @@ TEST_F(SafeAreaDocumentTest, InlineStyleAndLaterDocuments){
     EXPECT_NEAR(offsetTop(document, "bar"), 720.0f - 34.0f - 10.0f, 0.01f);
     fixture.reset();
 }
+
+// #1150: a width-only shrink at FITHEIGHT keeps the safe rectangle and changes its insets; the
+// platforms push the insets with the new surface size before the view changes. A square at
+// right: env(safe-area-inset-right) must reach the new right edge, through shrink/expand cycles
+TEST_F(SafeAreaDocumentTest, ResizeThatKeepsTheRectangleMovesTheRightEdge){
+    GpuEnvironment::setView(1920, 1200, 1280, 720, Scaling::FITHEIGHT);
+    Screen::setPlatformSafeArea(EdgeInsets(113, 0, 0, 0));
+    page("resize", "html, body { margin: 0; }\n"
+                   "#sq { position: absolute; right: env(safe-area-inset-right); top: 20px; width: 10px; height: 10px; }\n",
+         "<div id=\"sq\"></div>");
+    std::unique_ptr<SceneFixture> fixture(new SceneFixture());
+    UIDocument document = fixture->addDocument("ui/resize.html");
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    Rml::ElementDocument* rmlDocument = documentSystem(fixture->getScene()).getDocument(document.getEntity());
+    ASSERT_NE(rmlDocument, nullptr);
+    for (int cycle = 0; cycle < 3; cycle++){
+        SCOPED_TRACE("cycle " + std::to_string(cycle));
+        for (const int width : {1600, 1920}){
+            SCOPED_TRACE(width);
+            TestSystem::get().setScreenSize(width, 1200);
+            Screen::setPlatformSafeArea(EdgeInsets(113, 0, 0, 0));
+            Engine::systemViewChanged();
+            ASSERT_TRUE(fixture->waitUntilLoaded());
+            const Rml::Property* right = rmlDocument->GetProperty("--jasper-safe-area-inset-right");
+            ASSERT_NE(right, nullptr);
+            EXPECT_EQ(right->ToString(), "0px");
+            Rml::Element* square = UIElementAccess::get(document.getElementById("sq"));
+            ASSERT_NE(square, nullptr);
+            const float squareRight = square->GetAbsoluteOffset(Rml::BoxArea::Border).x + square->GetBox().GetSize(Rml::BoxArea::Border).x;
+            EXPECT_NEAR(squareRight, rmlDocument->GetClientWidth(), 0.01f);
+        }
+    }
+    fixture.reset();
+    GpuEnvironment::setView(1280, 720, 1280, 720, Scaling::FITWIDTH);
+}

@@ -8,6 +8,7 @@
 
 #include "support/TestTempDir.h"
 
+#include "Project.h"
 #include "platform/AndroidPackager.h"
 #include "platform/AndroidSdkTemplate.h"
 
@@ -151,6 +152,36 @@ TEST(AndroidDepsFingerprint, ChangedInputsNameWhatDiffers) {
     ASSERT_TRUE(depsDocument(b, db, error));
     EXPECT_EQ(changedInputs(da, db), (std::vector<std::string>{"android.gradle_dependencies", "build.min_sdk"}));
     EXPECT_TRUE(changedInputs(da, da).empty());
+}
+
+// #1133, #1032: the template's manifest declares what a Gradle project of the game does, so a change of what the code
+// or the settings need rebuilds it (red before: only the ticked permissions, so no INTERNET for Http, Internet Access
+// require or a Development Build, no VIBRATE for System.vibrate)
+TEST(AndroidTemplateInputs, PermissionsAreWhatTheCodeAndSettingsNeed) {
+    TestTempDir dir("android-template-permissions");
+    TestTempDir::write(dir / "project.yaml", "name: NetGame\nassetsDir: assets\nluaDir: lua\n");
+    TestTempDir::write(dir / "assets" / "readme.txt", "assets");
+    TestTempDir::write(dir / "lua" / "Shake.lua", "local Shake = {}\nfunction Shake.hit() System.vibrate(40) end\nreturn Shake\n");
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir.path(), false));
+    auto permissions = [&project](bool development) {
+        Inputs inputs;
+        std::string error;
+        // its result also needs the editor's Android player sources beside the binary, which a test has not: the
+        // permissions are read before them
+        (void)projectInputs(project, project, development, ToolVersions(), inputs, error);
+        return inputs.permissions;
+    };
+    const std::vector<std::string> vibrate = {"android.permission.VIBRATE"};
+    const std::vector<std::string> online = {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE", "android.permission.VIBRATE"};
+    EXPECT_EQ(permissions(false), vibrate);
+    EXPECT_EQ(permissions(true), online) << "a Development Build's remote console";
+    project.getAndroidProjectSettings().internetAccess = AndroidInternetAccess::Require;
+    EXPECT_EQ(permissions(false), online) << "Internet Access require";
+    project.getAndroidProjectSettings().internetAccess = AndroidInternetAccess::Auto;
+    TestTempDir::write(dir / "lua" / "Scores.lua", "local H = Http\nreturn { send = function(s) H.post(\"https://scores.example.com\", {score = s}) end }\n");
+    EXPECT_EQ(permissions(false), online) << "Http in a script";
 }
 
 TEST(AndroidTemplateCache, VerifyAcceptsAnIntactTemplateAndRefusesAChangedOne) {
@@ -329,6 +360,43 @@ TEST(AndroidTemplateGradle, WritesTheExportTemplateWithTheFourDifferences) {
         EXPECT_TRUE(fs::is_regular_file(workspace / "app" / "jasper-template-res" / "mipmap-xxhdpi" / (name + ".png"))) << name;
     EXPECT_TRUE(fs::is_regular_file(workspace / "game_content" / "src" / "main" / "assets" / "jasper-template-placeholder.txt"));
     EXPECT_NE(TestTempDir::read(workspace / "local.properties").find("sdk.dir="), std::string::npos);
+}
+
+// player.allow_insecure_http reaches the template as the source export's Gradle project declares it: the manifest names a
+// network security config allowing plain http:// to localhost always, to other hosts only when the setting is on (red
+// before: none, so a target API 28+ game could send no plain http://, localhost included)
+TEST(AndroidTemplateGradle, DeclaresTheExportsCleartextPolicy) {
+    TestTempDir dir("android-gradle-cleartext");
+    TestTempDir::write(dir / "project" / "project.yaml", "name: NetGame\nassetsDir: assets\nluaDir: lua\n");
+    TestTempDir::write(dir / "project" / "assets" / "readme.txt", "assets");
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir / "project", false));
+    for (const bool insecure : {false, true}) {
+        project.getApplicationSettings().allowInsecureHttp = insecure;
+        GradleBuild build;
+        std::string error;
+        // its result also needs the editor's Android player sources beside the binary, which a test has not: the
+        // inputs writeGradleProject reads are filled before them
+        (void)projectInputs(project, project, false, ToolVersions(), build.inputs, error);
+        build.engineDir = fs::path(JASPER_TEST_REPO_DIR) / "engine";
+        build.workDir = dir / (insecure ? "work-insecure" : "work");
+        build.tools.sdk = dir / "sdk";
+        ASSERT_TRUE(writeGradleProject(build, error)) << error;
+        const fs::path app = build.workDir / "gradle" / "workspaces" / "androidstudio" / "app";
+        const std::string manifest = TestTempDir::read(app / "src" / "main" / "AndroidManifest.xml");
+        const size_t application = manifest.find("<application");
+        const size_t at = manifest.find("android:networkSecurityConfig=\"@xml/game_network_security_config\"");
+        ASSERT_NE(at, std::string::npos) << manifest;
+        EXPECT_GT(at, application);
+        EXPECT_LT(at, manifest.find('>', application)) << "an attribute of <application>: " << manifest;
+        const fs::path config = app / "jasper-template-res" / "xml" / "game_network_security_config.xml";
+        ASSERT_TRUE(fs::is_regular_file(config)) << config;
+        const std::string xml = TestTempDir::read(config);
+        EXPECT_NE(xml.find(std::string("<base-config cleartextTrafficPermitted=\"") + (insecure ? "true" : "false") + "\"/>"),
+                  std::string::npos) << xml;
+        EXPECT_NE(xml.find("<domain includeSubdomains=\"false\">localhost</domain>"), std::string::npos) << xml;
+    }
 }
 
 TEST(AndroidTemplateGradle, AFullBuildWritesTheBuildsValues) {

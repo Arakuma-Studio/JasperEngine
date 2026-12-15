@@ -189,6 +189,7 @@ namespace {
         {"material.emissiveTexture", SubmeshOverride_EmissiveTexture},
         {"material.metallicRoughnessTexture", SubmeshOverride_MetallicRoughnessTexture},
         {"material.occlusionTexture", SubmeshOverride_OcclusionTexture},
+        {"material.occlusionTexCoord", SubmeshOverride_OcclusionTexture},
         {"material.normalTexture", SubmeshOverride_NormalTexture},
         {"material.shader", SubmeshOverride_Shader},
         {"material.shaderParams", SubmeshOverride_ShaderParams},

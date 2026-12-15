@@ -1130,7 +1130,8 @@ TEST_F(ScriptLifecycleTest, EnabledMidFrameStartsBeforeItsFirstUpdate) {
 // frame on, or when a waiting start finishes) it is said at Info level (a strict console counting
 // warnings stays clean), once per script class and Play; a registration in init, by a base class
 // on the instance's behalf, late in start, a name that is no engine event and a by-name message
-// (onEnable) say nothing
+// (onEnable) say nothing. onBack is not scanned (#1140): one subscriber takes Back by design, so a
+// script's onBack is routinely a method that subscriber calls, registered or not
 TEST_F(ScriptLifecycleTest, AnEngineEventNeverRegisteredIsToldOncePerScriptClass) {
     writeScript("Forgot", "local M = {}\n"
                           "function M:onUpdate() log[#log + 1] = 'ran' end\n"
@@ -1159,8 +1160,23 @@ TEST_F(ScriptLifecycleTest, AnEngineEventNeverRegisteredIsToldOncePerScriptClass
                              "function M:start() Coroutine.waitFrames(2); RegisterEngineEvent(self, 'onPostUpdate') end\n"
                              "function M:onPostUpdate() end\n"
                              "return M\n");
+    // an attached script whose onBack a Back manager calls by hand, one that registers it, and a
+    // plain module table (no script) with one
+    writeScript("BackHelper", "local H = {}\n"
+                              "function H.onBack() end\n"
+                              "return H\n");
+    writeScript("BackByHand", "local M = {}\n"
+                              "function M:init() self.helper = require('BackHelper') end\n"
+                              "function M:onBack() end\n"
+                              "return M\n");
+    writeScript("BackRegistered", "local M = {}\n"
+                                  "function M:init() RegisterEngineEvent(self, 'onBack') end\n"
+                                  "function M:onBack() end\n"
+                                  "return M\n");
     Scene* scene = newScene();
     addScript(scene, entity(scene, "A"), "Forgot");
+    addScript(scene, entity(scene, "G"), "BackByHand");
+    addScript(scene, entity(scene, "H"), "BackRegistered");
     addScript(scene, entity(scene, "B"), "Forgot");
     addScript(scene, entity(scene, "C"), "InInit");
     addScript(scene, entity(scene, "D"), "InStart");
@@ -1173,12 +1189,14 @@ TEST_F(ScriptLifecycleTest, AnEngineEventNeverRegisteredIsToldOncePerScriptClass
                              [&](const std::string& line) { return line.find(part) != std::string::npos; });
     };
     frame();
-    EXPECT_EQ(count("but does not register it"), 0) << "not in the frame its start ran: a registration may still come";
+    EXPECT_EQ(count("but never registers it"), 0) << "not in the frame its start ran: a registration may still come";
     for (int i = 0; i < 6; i++) frame();
-    EXPECT_EQ(count("Script 'Forgot.lua' defines onUpdate but does not register it: it runs only if something calls it. Call "
-                    "RegisterEngineEvent(self, \"onUpdate\") in its init to have the engine call it"), 1)
+    EXPECT_EQ(count("Script 'Forgot.lua' defines onUpdate, the name of the Engine event Engine.onUpdate, but never registers "
+                    "it: the engine never calls it. Register it in init with RegisterEngineEvent(self, \"onUpdate\"), or "
+                    "rename it if it is a method of its own"), 1)
         << "once for the class: not per instance, not per frame";
-    EXPECT_EQ(count("but does not register it"), 1) << "onHit, onEnable and helper are no engine events; the others registered";
+    EXPECT_EQ(count("defines onBack"), 0) << "onBack by hand, registered or on a module table: never told";
+    EXPECT_EQ(count("but never registers it"), 1) << "onHit, onEnable and helper are no engine events; the others registered";
     EXPECT_EQ(takeLog(), "") << "the unregistered onUpdate never ran";
 }
 

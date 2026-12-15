@@ -171,10 +171,11 @@ bool editor::gatherTextureInputs(Project& project, const std::string& assetPath,
     if (!error.empty())
         return false;
     out.inference = TextureTypeInference::infer(project, out.projectRelative);
-    // a block inferred from no reference gives way to what the texture's uses say now
+    // a block inferred from no reference, or by an earlier rule the current one reads otherwise
+    // (#1127), gives way to what the texture's uses say now
     if (!out.hasSettings){
         out.settings = TextureTypeInference::inferredSettings(out.inference);
-    }else if (TextureTypeInference::isProvisional(out.settings)){
+    }else if (TextureTypeInference::isProvisional(out.settings) || TextureTypeInference::isSuperseded(out.settings, out.inference, out.projectRelative)){
         TextureImportSettings inferred = TextureTypeInference::inferredSettings(out.inference);
         if (!sameButTheReason(inferred, out.settings))
             out.settings = std::move(inferred);
@@ -272,6 +273,7 @@ struct TextureCookQueue::Job {
     TextureCookResult result;
     bool sourceOnly = false;
     bool inferred = false;              // settings were inferred: written by the main thread
+    std::string replaces;               // YAML of the superseded inference they replace ("" none)
     bool cpuRead = false;               // read on the CPU (isReadOnCpu, requireCpuReadable)
     bool uncompressedPreview = false;   // Preferences > Uncompressed Desktop Previews (desktop jobs)
     // the Pixel Art Cleanup run its plan and cook share with the texture's other families in
@@ -898,12 +900,16 @@ void TextureCookQueue::startJobs(){
                 inputs.inference.cpuReason = "read on the CPU";
             }
             // written down once, from the texture's first use (R2): an inference of no reference
-            // stays in memory, and a stored one of no reference is replaced only by a different result
-            const bool provisional = inputs.hasSettings && TextureTypeInference::isProvisional(inputs.settings);
+            // stays in memory, and a stored one of no reference is replaced only by a different result,
+            // as is one an earlier rule wrote that the current rule reads otherwise (#1127)
+            const bool superseded = inputs.hasSettings && TextureTypeInference::isSuperseded(inputs.settings, inputs.inference, inputs.projectRelative);
+            const bool provisional = inputs.hasSettings && (superseded || TextureTypeInference::isProvisional(inputs.settings));
             if (!inputs.hasSettings || provisional){
                 TextureImportSettings inferred = TextureTypeInference::inferredSettings(inputs.inference);
                 if (!provisional || !sameButTheReason(inferred, inputs.settings)){
                     job->inferred = TextureTypeInference::hasEvidence(inputs.inference);
+                    if (superseded)
+                        job->replaces = YAML::Dump(inputs.settings.serialize());
                     inputs.settings = std::move(inferred);
                 }
             }
@@ -999,7 +1005,7 @@ void TextureCookQueue::collectJobs(){
             auto it = entries.find({job->assetPath, (int)job->family});
             const bool current = it != entries.end() && it->second.job == job && it->second.epoch == job->epoch && !job->cancel;
             if (job->inferred && current){
-                metaWrites.push_back({job->assetPath, YAML::Dump(job->inputs.settings.serialize())});
+                metaWrites.push_back({job->assetPath, YAML::Dump(job->inputs.settings.serialize()), job->replaces});
                 job->inferred = false;
             }
             if (!current){
@@ -1089,12 +1095,14 @@ void TextureCookQueue::collectJobs(){
 }
 
 void TextureCookQueue::writeInferredSettings(){
-    std::deque<std::pair<std::string, std::string>> writes;
+    std::deque<MetaWrite> writes;
     {
         std::lock_guard<std::mutex> lock(mutex);
         writes.swap(metaWrites);
     }
-    for (const auto& [assetPath, yaml] : writes){
+    for (const MetaWrite& write : writes){
+        const std::string& assetPath = write.assetPath;
+        const std::string& yaml = write.yaml;
         const fs::path absolute = absoluteOf(assetPath);
         // the sidecar S04 made with the GUID; none yet: inferred again next time
         std::error_code ec;
@@ -1103,8 +1111,10 @@ void TextureCookQueue::writeInferredSettings(){
         StoredImport stored;
         std::string error;
         stored.has = readStoredImport(absolute, stored.settings, stored.pixelCleanupRecipe, error);
-        // settings stored meanwhile (an edit) are the user's: only a block of no reference gives way
-        if (!error.empty() || (stored.has && !TextureTypeInference::isProvisional(stored.settings)))
+        // settings stored meanwhile (an edit) are the user's: only a block of no reference, or the
+        // superseded inference the plan read, gives way
+        const bool replaced = stored.has && !write.replaces.empty() && YAML::Dump(stored.settings.serialize()) == write.replaces;
+        if (!error.empty() || (stored.has && !replaced && !TextureTypeInference::isProvisional(stored.settings)))
             continue;
         TextureImportSettings settings;
         if (!TextureImportSettings::parse(YAML::Load(yaml), settings))
@@ -1119,21 +1129,53 @@ void TextureCookQueue::writeInferredSettings(){
         // not a step of the history: the settings a texture always had, written down (R30)
         SetAssetMetaCmd command(project, project->normalizeToProjectRelative(absolute), TextureImportSettings::metaKey,
                                 settings.serialize());
-        if (command.execute()){
-            inferredWrites.count++;
-            const size_t slash = assetPath.rfind('/');
-            inferredWrites.folders.insert(slash == std::string::npos ? std::string() : assetPath.substr(0, slash));
+        if (!command.execute())
+            continue;
+        if (replaced){
+            // what its cook changes, file by file: a port's goldens move, and this says why
+            auto typeOf = [](const TextureImportSettings& s){
+                std::string text = textureImportTypeName(s.resolvedType());
+                if (s.srgb == std::optional<bool>(false))
+                    text += " (linear)";
+                return text;
+            };
+            inferredWrites.corrections.push_back("assets/" + assetPath + ": " + typeOf(stored.settings) + " -> " + typeOf(settings));
+            continue;
         }
+        inferredWrites.count++;
+        const size_t slash = assetPath.rfind('/');
+        inferredWrites.folders.insert(slash == std::string::npos ? std::string() : assetPath.substr(0, slash));
     }
 }
 
 void TextureCookQueue::reportInferredWrites(){
-    if (inferredWrites.count == inferredWrites.reported || isBusy())
+    const bool corrected = inferredWrites.corrections.size() > inferredWrites.correctionsReported;
+    if ((inferredWrites.count == inferredWrites.reported && !corrected) || isBusy())
         return;
     // once the queue settles: one line for the whole scan, not one per texture
-    const int count = inferredWrites.count - inferredWrites.reported;
-    inferredWrites.reported = inferredWrites.count;
-    Out::info("%s", inferredWritesMessage(count, inferredWrites.folders).c_str());
+    if (inferredWrites.count != inferredWrites.reported){
+        const int count = inferredWrites.count - inferredWrites.reported;
+        inferredWrites.reported = inferredWrites.count;
+        Out::info("%s", inferredWritesMessage(count, inferredWrites.folders).c_str());
+    }
+    if (corrected){
+        const std::vector<std::string> fresh(inferredWrites.corrections.begin() + (std::ptrdiff_t)inferredWrites.correctionsReported,
+                                             inferredWrites.corrections.end());
+        inferredWrites.correctionsReported = inferredWrites.corrections.size();
+        Out::warning("%s", inferredCorrectionsMessage(fresh).c_str());
+    }
+}
+
+std::string TextureCookQueue::inferredCorrectionsMessage(const std::vector<std::string>& corrections){
+    std::string list;
+    const size_t shown = std::min<size_t>(corrections.size(), 10);
+    for (size_t i = 0; i < shown; i++)
+        list += (i ? "; " : "") + corrections[i];
+    if (corrections.size() > shown)
+        list += "; +" + std::to_string(corrections.size() - shown) + " more (texture_metas_corrected lists them)";
+    return "Texture import: " + std::to_string(corrections.size()) + " .meta file(s) held an inferred type the current rule reads "
+           "otherwise and were inferred again, so their cooks change: " + list + ". Commit them; set_texture_import_settings "
+           "keeps another type.";
 }
 
 std::string TextureCookQueue::inferredWritesMessage(int count, const std::set<std::string>& folders){
@@ -1283,6 +1325,7 @@ void TextureCookQueue::collectSwaps(){
             for (const auto& [id, data] : swap->task.get()){
                 TextureDataPool::replace(id, data);
                 TexturePool::invalidate(id);
+                TextureDataPool::noteLoadReplacedImage();
                 changed = true;
             }
         }catch (const std::exception& e){

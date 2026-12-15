@@ -7,8 +7,8 @@
 //              colour pass adds as environment specular, which the SSR composite swaps
 //              (includes/ssr_source.glsl)
 //   color[3] = the occlusion the colour pass weighs that specular by (.r): the material's
-//              occlusion map times a painted terrain's occlusion; the normal's next 8 bits
-//              (.gb, includes/octahedral.glsl octEncode16), so SSR reads it in 16 bits
+//              map and vertex, terrain or voxel occlusion, and the normal's next 8 bits
+//              (.gb, includes/octahedral.glsl octEncode16). Alpha marks a supplied normal.
 //
 // HAS_TERRAIN_PBR evaluates the painted layers here too, so what this writes matches
 // what the color pass shades. The maps are read on the UV set the material names, through
@@ -21,6 +21,9 @@ layout(location = 3) out vec4 frag_occlusion;
 
 in vec2 v_projZW;
 in vec3 v_normal;
+#ifdef GBUFFER_VERTEX_OCCLUSION
+    in vec4 v_color;
+#endif
 
 #if defined(HAS_BASECOLOR_TEXTURE) || defined(HAS_METALLICROUGHNESS_TEXTURE) || defined(HAS_OCCLUSION_TEXTURE)
     #define GBUFFER_UV
@@ -37,11 +40,11 @@ uniform u_fs_gbufferMaterial {
     vec4 baseColorFactor;
     #ifdef GBUFFER_STOCHASTIC
         vec4 stochastic; // the material's cell size, blend sharpness, contrast, rotation
-    #elif defined(HAS_UV_SET2)
+    #elif defined(HAS_UV_SET2) || defined(GBUFFER_VERTEX_OCCLUSION)
         vec4 stochasticPadding; // keeps texCoordSets at the CPU block's offset
     #endif
-    #ifdef HAS_UV_SET2
-        vec4 texCoordSets; // the UV set (0 = UV1, 1 = UV2) of x base colour, y metallic-roughness, z occlusion
+    #if defined(HAS_UV_SET2) || defined(GBUFFER_VERTEX_OCCLUSION)
+        vec4 texCoordSets; // xyz UV set for base colour, metallic-roughness, occlusion. w vertex AO channel bits
     #endif
 } gbufferMaterial;
 
@@ -187,6 +190,13 @@ void main() {
         #endif
     #endif
 
+    #ifdef GBUFFER_VERTEX_OCCLUSION
+        // Mirror Lit's vertexColorMask(1.0), including multi-channel masks.
+        int mask = int(gbufferMaterial.texCoordSets.w);
+        vec4 values = mix(vec4(1.0), v_color, vec4(notEqual(ivec4(mask) & ivec4(1, 2, 4, 8), ivec4(0))));
+        occlusion *= values.r * values.g * values.b * values.a;
+    #endif
+
     // Higher precision equivalent of gl_FragCoord.z (see depth.frag).
     frag_depth = encodeDepth(0.5 * v_projZW[0] / v_projZW[1] + 0.5);
 
@@ -208,6 +218,7 @@ void main() {
         roughness = voxelSurface.roughness;
         metallic = voxelSurface.metallic;
         n = voxelSurface.normal;
+        occlusion *= voxelSurface.occlusion;
     #endif
 
     vec2 normalCoarse;
@@ -218,4 +229,8 @@ void main() {
     frag_albedo = vec4(baseColor.rgb, gbufferMaterial.params.z);
 
     frag_occlusion = vec4(clamp(occlusion, 0.0, 1.0), normalFine, 1.0);
+    #ifndef HAS_NORMALS
+        // Keep SSR's fallback direction but let CORTAO reconstruct the actual surface.
+        frag_occlusion.a = 0.0;
+    #endif
 }

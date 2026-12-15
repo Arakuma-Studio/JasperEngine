@@ -26,9 +26,10 @@ using namespace jasperengine;
 
 namespace {
 
+    // leaked: a game's global Scene releases its runtimes in the exit handlers (release())
     TerrainWorldSystem::Host& worldHost() {
-        static TerrainWorldSystem::Host host;
-        return host;
+        static auto* host = new TerrainWorldSystem::Host();
+        return *host;
     }
 
     // every live system, for the pump. Scenes are made and let go on other threads too (a game's

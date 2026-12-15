@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 
 using namespace jasperengine;
@@ -110,11 +111,81 @@ int64_t importFrames(double ms, unsigned int rate) {
     return (int64_t)std::llround(ms * (double)rate / 1000.0);
 }
 
+bool isCookKey(const std::string& key) {
+    const std::vector<std::string>& keys = audioCookKeys();
+    return std::find(keys.begin(), keys.end(), key) != keys.end();
+}
+
+// a cook value of set_audio_import_settings as the scalar text a .meta holds
+bool cookTextOfJson(const nlohmann::json& value, std::string& out) {
+    if (value.is_string()) {
+        out = value.get<std::string>();
+        return true;
+    }
+    if (value.is_number_integer()) {
+        out = std::to_string(value.get<long long>());
+        return true;
+    }
+    if (value.is_number()) {
+        out = AudioImportSettings::numberText(value.get<double>());
+        return true;
+    }
+    return false;
+}
+
+// a platform block of the .meta: {override, cook keys}
+bool readPlatformBlock(const YAML::Node& block, const std::string& name, AudioCookPlatform& out, std::string& error) {
+    out = AudioCookPlatform();
+    if (!block.IsMap()) {
+        error = "platforms." + name + " must be a mapping of override and the cook keys";
+        return false;
+    }
+    for (const auto& field : block) {
+        const std::string key = field.first.as<std::string>("");
+        const YAML::Node value = field.second;
+        if (key == "override") {
+            bool on = false;
+            if (!value.IsScalar() || !YAML::convert<bool>::decode(value, on)) {
+                error = "platforms." + name + ".override must be true or false";
+                return false;
+            }
+            out.override = on;
+        } else if (isCookKey(key)) {
+            if (!value.IsScalar() || !setAudioCookValue(out.values, key, value.Scalar(), error)) {
+                if (!value.IsScalar()) error = "platforms." + name + "." + key + " must be a scalar";
+                else error = "platforms." + name + ": " + error;
+                return false;
+            }
+        } else {
+            error = "platforms." + name + "." + key + " is not a key: override, compression_format, quality, sample_rate_setting, sample_rate";
+            return false;
+        }
+    }
+    return true;
+}
+
+void writeCookValues(YAML::Node& node, const AudioCookValues& values) {
+    for (const auto& [key, text] : audioCookEntries(values)) {
+        if (key == "quality" || key == "sample_rate") node[key] = std::atoi(text.c_str());
+        else node[key] = text;
+    }
+}
+
+nlohmann::json cookValuesJson(const AudioCookValues& values) {
+    nlohmann::json out = nlohmann::json::object();
+    for (const auto& [key, text] : audioCookEntries(values)) {
+        if (key == "quality" || key == "sample_rate") out[key] = std::atoi(text.c_str());
+        else out[key] = text;
+    }
+    return out;
+}
+
 } // namespace
 
 const std::vector<std::string>& AudioImportSettings::keyNames() {
     static const std::vector<std::string> names = {"type", "gain_db", "trim_head_ms", "trim_tail_ms", "fade_in_ms", "fade_out_ms",
-                                                   "loop_start_ms", "loop_end_ms", "force_to_mono", "music", "load_type"};
+                                                   "loop_start_ms", "loop_end_ms", "force_to_mono", "music", "load_type",
+                                                   "compression_format", "quality", "sample_rate_setting", "sample_rate", "platforms"};
     return names;
 }
 
@@ -196,12 +267,13 @@ void AudioImportSettings::resolveChannels(const Channels& file, ClipImportSettin
 }
 
 bool AudioImportSettings::operator==(const AudioImportSettings& other) const {
-    return type == other.type && sameSound(other) && music == other.music && loadType == other.loadType &&
-           YAML::Dump(unknown) == YAML::Dump(other.unknown);
+    return type == other.type && sameSound(other) && music == other.music && loadType == other.loadType && cook == other.cook &&
+           platforms == other.platforms && YAML::Dump(unknown) == YAML::Dump(other.unknown);
 }
 
 bool AudioImportSettings::isDefault() const {
-    return type.empty() && sameSound(AudioImportSettings()) && music.isDefault() && loadType == AudioLoadType::Auto &&
+    return type.empty() && sameSound(AudioImportSettings()) && music.isDefault() && loadType == AudioLoadType::Auto && cook.empty() &&
+           std::all_of(platforms.begin(), platforms.end(), [](const AudioCookPlatform& p) { return p.empty(); }) &&
            (!unknown.IsMap() || unknown.size() == 0);
 }
 
@@ -291,6 +363,26 @@ bool AudioImportSettings::parse(const YAML::Node& section, AudioImportSettings& 
                 return false;
             }
             ok = loadTypeOf(value.as<std::string>(""), out.loadType, error);
+        } else if (isCookKey(key)) {
+            if (!value.IsScalar()) {
+                error = key + " must be a scalar";
+                return false;
+            }
+            ok = setAudioCookValue(out.cook, key, value.Scalar(), error);
+        } else if (key == "platforms") {
+            if (!value.IsMap()) {
+                error = "platforms must be a mapping of desktop, mobile and web blocks";
+                return false;
+            }
+            for (const auto& block : value) {
+                const std::string name = block.first.as<std::string>("");
+                AudioPlatform platform;
+                if (!audioPlatformFromName(name, platform)) {
+                    error = "platforms." + name + " is not a platform: desktop, mobile or web";
+                    return false;
+                }
+                if (!readPlatformBlock(block.second, name, out.platforms[(size_t)platform], error)) return false;
+            }
         } else {
             if (!out.unknown.IsMap()) out.unknown = YAML::Node(YAML::NodeType::Map);
             out.unknown[key] = YAML::Clone(value);
@@ -336,6 +428,16 @@ YAML::Node AudioImportSettings::toYaml() const {
         node["music"] = block;
     }
     if (loadType != AudioLoadType::Auto) node["load_type"] = std::string(SoundPool::loadTypeName(loadType));
+    writeCookValues(node, cook);
+    YAML::Node blocks(YAML::NodeType::Map);
+    for (size_t p = 0; p < kAudioPlatformCount; p++) {
+        if (platforms[p].empty()) continue;
+        YAML::Node block(YAML::NodeType::Map);
+        if (platforms[p].override) block["override"] = true;
+        writeCookValues(block, platforms[p].values);
+        blocks[audioPlatformName((AudioPlatform)p)] = block;
+    }
+    if (blocks.size()) node["platforms"] = blocks;
     if (unknown.IsMap()) {
         for (const auto& entry : unknown) node[entry.first.as<std::string>("")] = YAML::Clone(entry.second);
     }
@@ -360,6 +462,14 @@ AudioImportSettings::Json AudioImportSettings::toJson() const {
     if (forceToMono != ForceToMono::Off) out["force_to_mono"] = forceToMonoName(forceToMono);
     if (!music.isDefault()) out["music"] = music.toJson();
     if (loadType != AudioLoadType::Auto) out["load_type"] = SoundPool::loadTypeName(loadType);
+    const Json cookKeys = cookValuesJson(cook);
+    for (auto it = cookKeys.begin(); it != cookKeys.end(); ++it) out[it.key()] = it.value();
+    for (size_t p = 0; p < kAudioPlatformCount; p++) {
+        if (platforms[p].empty()) continue;
+        Json block = cookValuesJson(platforms[p].values);
+        if (platforms[p].override) block["override"] = true;
+        out["platforms"][audioPlatformName((AudioPlatform)p)] = block;
+    }
     return out;
 }
 
@@ -460,6 +570,46 @@ bool AudioImportSettings::apply(const Json& keys, std::string& error) {
             } else {
                 ok = loadTypeOf(value.get<std::string>(), next.loadType, error);
             }
+        } else if (isCookKey(key)) {
+            ok = applyCookKeys(Json{{key, value}}, next.cook, "", error);
+        } else if (key == "platforms") {
+            if (value.is_null()) {
+                next.platforms = {};
+                continue;
+            }
+            if (!value.is_object()) {
+                error = "platforms must be an object of desktop, mobile and web blocks (null removes them)";
+                return false;
+            }
+            for (auto block = value.begin(); block != value.end(); ++block) {
+                AudioPlatform platform;
+                if (!audioPlatformFromName(block.key(), platform)) {
+                    error = "platforms." + block.key() + " is not a platform: desktop, mobile or web";
+                    return false;
+                }
+                AudioCookPlatform& target = next.platforms[(size_t)platform];
+                if (block.value().is_null()) {
+                    target = AudioCookPlatform();
+                    continue;
+                }
+                if (!block.value().is_object()) {
+                    error = "platforms." + block.key() + " must be an object of override and the cook keys (null removes it)";
+                    return false;
+                }
+                Json cookKeys = Json::object();
+                for (auto field = block.value().begin(); field != block.value().end(); ++field) {
+                    if (field.key() != "override") {
+                        cookKeys[field.key()] = field.value();
+                        continue;
+                    }
+                    if (!field.value().is_null() && !field.value().is_boolean()) {
+                        error = "platforms." + block.key() + ".override must be true or false";
+                        return false;
+                    }
+                    target.override = field.value().is_boolean() && field.value().get<bool>();
+                }
+                if (!applyCookKeys(cookKeys, target.values, "platforms." + block.key() + ".", error)) return false;
+            }
         }
         if (!ok) return false;
     }
@@ -521,4 +671,35 @@ bool AudioImportSettings::resolve(uint64_t fileFrames, unsigned int sampleRate, 
         }
     }
     return true;
+}
+
+bool AudioImportSettings::applyCookKeys(const Json& keys, AudioCookValues& values, const std::string& where, std::string& error) {
+    AudioCookValues next = values;
+    for (auto it = keys.begin(); it != keys.end(); ++it) {
+        if (!isCookKey(it.key())) {
+            error = where + it.key() + " is not a key: override, compression_format, quality, sample_rate_setting, sample_rate";
+            return false;
+        }
+        if (it.value().is_null()) {
+            resetAudioCookValue(next, it.key());
+            continue;
+        }
+        std::string text;
+        if (!cookTextOfJson(it.value(), text) || !setAudioCookValue(next, it.key(), text, error)) {
+            if (error.empty()) error = it.key() + " must be a string or a number";
+            error = where + error + " (null resets it)";
+            return false;
+        }
+    }
+    values = next;
+    return true;
+}
+
+ResolvedAudioCook AudioImportSettings::resolveCook(AudioPlatform platform, const AudioCookValues& projectDefault) const {
+    return resolveAudioCook(cook, platforms[(size_t)platform], projectDefault);
+}
+
+std::string AudioImportSettings::shippedLoadType(const ClipImportSettings& played, uint64_t bytes) {
+    if (played.loadType != AudioLoadType::Auto) return SoundPool::loadTypeName(played.loadType);
+    return SoundPool::loadTypeName(bytes >= SoundPool::streamingThreshold ? AudioLoadType::Streaming : AudioLoadType::DecompressOnLoad);
 }

@@ -594,6 +594,16 @@ TEST_F(AsyncCreateGpu, ASlowCreationLogsItsProgressAndReadyOnce){
     std::string error;
     ASSERT_TRUE(compileFlat("tests/async_progress.frag", data, error)) << error;
     restartCreation("deferred");
+    // what the tests before this one in the process left compiling or unpublished (a variant a
+    // scene's last frame settled, a creation still running) is settled by frames first: the run
+    // this test counts is its own
+    const auto settleBy = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (!ShaderPool::isCreationIdle() && std::chrono::steady_clock::now() < settleBy)
+        Engine::systemDraw();
+    ASSERT_TRUE(ShaderPool::isCreationIdle()) << "left by earlier tests after 60 s of frames: "
+        << ShaderPool::getPendingShaderCount() << " shaders compiling or being created ("
+        << RuntimeShaderCompiler::getPendingCount() << " compiling), "
+        << ShaderPool::getPendingPipelineCount() << " pipelines, GPU creation idle: " << SystemRender::isGpuCreationIdle();
     // the frames before this test fed the clock; whatever run they saw ends here
     const double t0 = Engine::getSystemTime() + 1000.0;
     ShaderPool::updateCreationProgress(t0);
