@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -511,6 +512,50 @@ TEST(HangWatchdog, WalkerDeadlineResumesMainThread) {
         EXPECT_LT(tookMs, budgetMs);
     }
     EXPECT_NE(failure.find("timed out"), std::string::npos) << "returned on its own deadline, not the walker's: " << failure;
+}
+
+// A machine saturated by normal-priority threads (the moments a hang report is for): the walk
+// still makes its deadline, so every capture has a stack instead of "timed out"
+TEST(HangWatchdog, CaptureUnderLoadHasItsStack) {
+    WatchdogConfig config;
+    config.pollMs = 0;
+    watchdog::start(config);
+    ASSERT_TRUE(watchdog::detail::waitForSymbolsForTest(std::chrono::seconds(120)));
+    std::atomic<bool> stopLoad{false};
+    std::vector<std::thread> load;
+    for (unsigned i = 0; i < std::max(2u, std::thread::hardware_concurrency()); i++) {
+        load.emplace_back([&] {
+            while (!stopLoad.load(std::memory_order_relaxed)) {}
+        });
+    }
+    int stacks = 0;
+    std::vector<std::string> failures;
+    for (int i = 0; i < 8; i++) {
+        std::atomic<bool> done{false};
+        std::string why;
+        size_t bytes = 0;
+        std::thread capture([&] {
+            char stack[8192];
+            const char* reason = nullptr;
+            bytes = watchdog::detail::captureMainThreadStack(stack, sizeof(stack), &reason);
+            why = reason ? reason : "";
+            done.store(true);
+        });
+        while (!done.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        capture.join();
+        if (bytes > 0) {
+            stacks++;
+        } else {
+            failures.push_back(why);
+            // a timeout turns capture off for the session: on for the next one
+            watchdog::detail::forceWalkerStallForTest(false);
+        }
+    }
+    stopLoad.store(true);
+    for (std::thread& thread : load) thread.join();
+    watchdog::stop();
+    std::printf("[bench] HangWatchdog captures under %zu busy threads: %d of 8 with a stack\n", load.size(), stacks);
+    EXPECT_EQ(stacks, 8) << (failures.empty() ? std::string() : failures.front());
 }
 #endif
 
