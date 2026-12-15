@@ -256,6 +256,14 @@ namespace {
         }
     };
 
+    // the faces read, then a fixed number of frames for the sky's environment updates (these
+    // block-only faces are not waited for through RenderSystem::isAllLoaded, which a frame budget
+    // would spend in full)
+    void settleFaces(){
+        GpuEnvironment::runFrames([](){ return TextureDataPool::getLoadingCount() == 0; });
+        GpuEnvironment::drawFrames(30);
+    }
+
     // the sky's image has new pixels, as a cook swapped in gives it (TextureCookQueue::collectSwaps)
     void replaceSkyImage(Skybox& sky){
         const std::string id = sky.getComponent<SkyboxComponent>().texture.getId();
@@ -275,8 +283,7 @@ TEST_F(SkyGpu, AGameSkyOfGpuOnlyFacesSaysSoOnce){
     LogCapture log;
     Skybox sky(&scene);
     sky.setTextures(faces.paths[0], faces.paths[1], faces.paths[2], faces.paths[3], faces.paths[4], faces.paths[5]);
-    render();
-    GpuEnvironment::runFrames([](){ return false; }, 30);
+    settleFaces();
     EXPECT_EQ(log.count(D_LOG_ERROR, "Cannot generate IBL environment"), 1u) << log.describeErrors();
     EXPECT_EQ(log.count(D_LOG_ERROR, "+X (face 0)"), 1u) << "names the faces: " << log.describeErrors();
     EXPECT_EQ(log.count(D_LOG_ERROR, "Read/Write"), 1u) << "names the fix: " << log.describeErrors();
@@ -295,23 +302,22 @@ TEST_F(SkyGpu, AnEditorSkyOfGpuOnlyFacesAsksForTheirCopyBoundedAndQuietly){
     LogCapture log;
     Skybox sky(&scene);
     sky.setTextures(faces.paths[0], faces.paths[1], faces.paths[2], faces.paths[3], faces.paths[4], faces.paths[5]);
-    render();
-    GpuEnvironment::runFrames([](){ return false; }, 30);
+    settleFaces();
     ASSERT_EQ(asked.size(), 6u) << "one request for the image, not one a frame";
     EXPECT_EQ(asked[0], faces.paths[0]);
     EXPECT_EQ(log.count(D_LOG_ERROR), 0u) << "nothing while it waits: " << log.describeErrors();
     EXPECT_EQ(log.count(D_LOG_WARN, "IBL"), 0u) << log.describeErrors();
     for (size_t image = 2; image <= 3; image++){
         replaceSkyImage(sky);
-        GpuEnvironment::runFrames([](){ return false; }, 30);
+        GpuEnvironment::drawFrames(30);
         EXPECT_EQ(asked.size(), 6u * image) << "the same faces are asked for again for new pixels";
         EXPECT_EQ(log.count(D_LOG_ERROR), 0u) << log.describeErrors();
     }
     replaceSkyImage(sky);
-    GpuEnvironment::runFrames([](){ return false; }, 30);
+    GpuEnvironment::drawFrames(30);
     EXPECT_EQ(asked.size(), 18u) << "at most three requests";
     EXPECT_EQ(log.count(D_LOG_ERROR, "Cannot generate IBL environment"), 1u) << log.describeErrors();
-    GpuEnvironment::runFrames([](){ return false; }, 30);
+    GpuEnvironment::drawFrames(30);
     EXPECT_EQ(log.count(D_LOG_ERROR, "Cannot generate IBL environment"), 1u) << "once for that image";
 }
 
