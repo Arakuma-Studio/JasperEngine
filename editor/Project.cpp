@@ -237,6 +237,7 @@
 #include "input/InputScheme.h"
 #include "io/UserSettings.h"
 #include "io/UserSettingsStore.h"
+#include "players/ModuleUsage.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderBuilder.h"
 #include "shader/ShaderVariantCollector.h"
@@ -557,6 +558,12 @@ editor::Project::~Project(){
     if (engineRunning){
         destroying = true;
         deleteScenes();
+    } else {
+        // left to the exit, still owned: a leak check at exit (LeakSanitizer) reads an unowned
+        // scene render as a leak
+        static auto* const leftToExit = new std::vector<SceneProject>();
+        leftToExit->insert(leftToExit->end(), std::make_move_iterator(scenes.begin()), std::make_move_iterator(scenes.end()));
+        scenes.clear();
     }
     if (shaderForkReaderProject == this){
         shaderForkReaderProject = nullptr;
@@ -5103,10 +5110,7 @@ void editor::Project::collectSceneShaderKeys(const SceneProject* sceneProject, s
         }
     }
 
-    if (scene->isSSAOEnabled()) {
-        keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO, 0));
-        keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, 0));
-    }
+    ShaderVariantCollector::addSSAOKeys(*scene, keys);
 
     if (scene->isSSREnabled()) {
         keys.insert(ShaderPool::getShaderKey(ShaderType::SSR, 0));
@@ -5199,6 +5203,7 @@ void editor::Project::collectSavedShaderKeys(const SceneProject* sceneProject, s
 struct editor::Project::ShaderKeyPrefabs {
     const Project* project = nullptr;
     std::vector<ShaderVariantContent> prefabContents;
+    ScriptedSSAO scriptedSSAO;
     std::vector<std::unique_ptr<EntityRegistry>> fileRegistries;
     std::vector<std::unique_ptr<Scene>> previewScenes;
     std::set<fs::path> loadedBefore;
@@ -5236,9 +5241,42 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
     for (const auto& [path, asset] : prefabAssets) {
         loadedBefore.insert(path);
     }
+    const bool cacheFiles = usesProjectFileList();
+    // Like prefabs, a script can affect every scene. Check its Lua properties and C++
+    // setters together once per pass over the project, even when no scene starts with AO.
+    auto scanSSAO = [&](const std::string& code) {
+        if (code.find("ssao") == std::string::npos && code.find("setSSAO") == std::string::npos) return;
+        auto names = [&](const char* property, const char* setter) {
+            return code.find(property) != std::string::npos || code.find(setter) != std::string::npos;
+        };
+        ScriptedSSAO& switches = gathered->scriptedSSAO;
+        switches.enabled = switches.enabled || names("ssaoEnabled", "setSSAOEnabled");
+        switches.method = switches.method || names("ssaoMethod", "setSSAOMethod");
+        switches.quality = switches.quality || names("ssaoQuality", "setSSAOQuality");
+        switches.bentNormals = switches.bentNormals || names("ssaoBentNormals", "setSSAOBentNormals");
+        switches.depthPyramid = switches.depthPyramid || names("ssaoDepthPyramid", "setSSAODepthPyramid");
+        switches.temporal = switches.temporal || names("ssaoTemporal", "setSSAOTemporal");
+    };
+    if (cacheFiles) {
+        for (const auto& entry : projectScriptTexts()) scanSSAO(entry.second.second);
+    } else {
+        for (const std::string& code : readProjectScripts()) scanSSAO(code);
+    }
+    // Inline scripts and UI event handlers have the same Scene API as a .lua file.
+    auto scanFile = [&](const fs::path& file) {
+        std::string code;
+        if (ProjectChecks::readFile(file, code)) scanSSAO(code);
+    };
+    for (const fs::path& path : findProjectFiles(ModuleUsageDetector::isScriptDocument))
+        scanFile(projectPath / path);
+    // Lua can also ship from the external roots tracked by shaderListContext.
+    for (const fs::path& root : {getAssetsPath(), getLuaPath()}) {
+        if (projectPath.empty() || !spelledBelowRoot(root, projectPath).empty()) continue;
+        for (const fs::path& script : ProjectChecks::findProjectFiles(root, {".lua", ".html", ".htm", ".rml", ".xhtml"}))
+            scanFile(script);
+    }
     // a file read before, unchanged with every .material file, is not read again (the file list's
     // serials say so: main thread, with the watcher's journal)
-    const bool cacheFiles = usesProjectFileList();
     const uint64_t materials = cacheFiles ? materialFilesKey() : 0;
     for (const PrefabSceneInfo& info : collectAllPrefabs()) {
         ShaderVariantContent content;
@@ -5326,7 +5364,7 @@ void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject
     ShaderVariantCollector::collectScene(sceneProject->scene, sceneContent, prefabContents, keys, getProjectPath(), scriptsSetLightCapacity(),
                                          scriptsPost, scriptsPost ? scriptsPostProcessingFields() : std::vector<std::string>(),
                                          scriptsSetShadowQuality(), scriptsMention("litQuality"), getMobilePbrTier(), getShippedTerrainTiers(),
-                                         scriptsSetLight2D(), scriptsMention("Outline"));
+                                         scriptsSetLight2D(), scriptsMention("Outline"), prefabs.scriptedSSAO);
     // a fluid a script makes (FluidSimulation in Lua or C++) needs its programs too
     if (scriptsMention("FluidSimulation"))
         ShaderVariantCollector::addFluidKeys(keys);
@@ -7971,6 +8009,7 @@ bool editor::Project::restorePlaySnapshot(SceneProject* sceneProject) {
         return false;
     }
     Stream::decodeScene(sceneProject->scene, sceneProject->playStateSnapshot["scene"]);
+    sceneProject->scene->setSSAODebug(sceneProject->playStateSnapshot["editSSAODebug"].as<bool>(false));
 
     // entities are still live, so the decode also removes components added during play
     auto entitiesNode = sceneProject->playStateSnapshot["entities"];
@@ -8717,6 +8756,8 @@ bool editor::Project::saveProjectToPath(const std::filesystem::path& requestedPa
             for (fs::directory_iterator it(from, copyEc), end; !copyEc && it != end; it.increment(copyEc)) {
                 const fs::path entry = it->path().lexically_normal();
                 if (entry == internalBuild || entry == externalBuild || entry == trash || entry == oldLock) continue;
+                // a save in flight (io/AtomicFile.h) is renamed over its file a moment later
+                if (io::isTemporarySiblingName(FileUtils::pathToUtf8(entry.filename()))) continue;
                 const fs::path target = to / entry.filename();
                 std::error_code entryEc;
                 if (fs::is_directory(fs::symlink_status(entry, entryEc)) && !watch::isLink(entry)) {
@@ -9249,6 +9290,7 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
         // the file is in the current format now: nothing left for save_scene migrated to upgrade
         sceneProject->loadReport.versionRead = StreamMigrations::currentVersion(DocumentKind::Scene);
         sceneProject->loadReport.versionCurrent = sceneProject->loadReport.versionRead;
+        sceneProject->loadReport.repaired = false;
         // the file has these changes now: the backup protects nothing more (R16)
         deleteSceneBackup(*sceneProject, previousPath);
 

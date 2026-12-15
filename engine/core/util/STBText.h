@@ -104,8 +104,10 @@ namespace jasperengine {
         void measureAdvances(const std::vector<uint32_t>& codepoints, size_t offset, size_t length, std::vector<float>& advances);
         //shapes a candidate line alone and returns the width it really takes
         float shapeLineInto(const std::vector<uint32_t>& codepoints, size_t offset, size_t length, unsigned int line, std::vector<ShapedGlyph>& lineGlyphs);
-        //splits on newlines, wraps to width, and shapes each resulting line
-        unsigned int shapeLines(const std::vector<uint32_t>& codepoints, unsigned int width, bool fixedWidth, bool multiline, std::vector<ShapedGlyph>& shaped);
+        //splits on newlines, wraps to width, and shapes each resulting line; brokeWord (optional)
+        //is set when a word wider than the width had to be broken between its letters
+        unsigned int shapeLines(const std::vector<uint32_t>& codepoints, unsigned int width, bool fixedWidth, bool multiline, std::vector<ShapedGlyph>& shaped,
+                                bool* brokeWord = nullptr);
 
         void resetAtlas(unsigned int width, unsigned int height);
         bool growAtlas();
@@ -157,9 +159,10 @@ namespace jasperengine {
 
         // S93 Auto Size: the size of the text laid out at another font size, without a glyph
         // raster or an atlas: its widest line's advances and its lines' height (text pixels);
-        // width wraps it as createText does
+        // width wraps it as createText does, at the scale its unit (em or pixel height) gives;
+        // brokeWord (optional): a word did not fit a line and was broken between its letters
         void measure(const std::string& text, unsigned int fontSize, unsigned int width, bool fixedWidth, bool multiline,
-                     float& outWidth, float& outHeight);
+                     float& outWidth, float& outHeight, bool* brokeWord = nullptr);
 
         TextureData* getTextureData();
         

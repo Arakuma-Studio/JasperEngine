@@ -183,7 +183,7 @@ namespace jasperengine{
         // held (its uniforms copied, its draw drawn with its batch)
         static void beginHeld(SokolObject* object, sg_pipeline pipeline);
         static bool holdUniforms(SokolObject* object, int slot, unsigned int size, const void* data);
-        static bool holdDraw(SokolObject* object, unsigned int base, unsigned int count, unsigned int instances);
+        static bool holdDraw(SokolObject* object, unsigned int base, unsigned int count, unsigned int instances, bool tagged);
         // (docs/specs/instance-fast-path.md) one more instance of the held batch: what a draw equal to
         // `last`'s last held draw in all but its object block would have added. False (nothing appended)
         // when no batch is held, its last draw was not `last`'s, or the block is not an object block
@@ -438,6 +438,8 @@ namespace jasperengine{
         bool isDrawWaiting() const;
         bool isViewDrawn() const;
         static uint32_t getWaitingDrawCount();
+        void tagSubmission();
+        static uint32_t getTaggedSubmissionCount();
         // ObjectRender::watchWindowOnlyDraws
         static void watchWindowOnlyDraws(bool watch);
         static uint32_t getWindowOnlyDrawCount();

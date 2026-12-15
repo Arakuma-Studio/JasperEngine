@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 #include <yaml-cpp/yaml.h>
 
+#include <limits>
 #include <string>
 
 namespace StreamLightingSettingsTest_cpp {
@@ -56,6 +57,132 @@ namespace stream_lighting_settings_test {
 
 }
 using namespace stream_lighting_settings_test;
+
+// docs/specs/cortao.md R9, R15. Old scenes and Play snapshots have just the original
+// four fields, including finite values outside today's sliders.
+TEST(StreamLightingTest, SSAORestoresClassicFromPlaySnapshot) {
+    Project project;
+    Scene scene;
+    SceneProject owner;
+    owner.id = 9105;
+    owner.sceneType = SceneType::SCENE_3D;
+    owner.scene = &scene;
+    Stream::decodeScene(&scene, YAML::Load("{ssaoEnabled: true, ssaoRadius: 123, ssaoIntensity: 7, ssaoBias: -0.5}"));
+    scene.setSSAODebug(true);
+    owner.playStateSnapshot = Stream::encodePlaySnapshot(nullptr, &owner);
+    const YAML::Node before = owner.playStateSnapshot["scene"];
+    for (const char* key : {"ssaoMethod", "ssaoQuality", "ssaoCombine", "ssaoBentNormals", "ssaoTemporal",
+                            "ssaoHalfResolution", "ssaoDepthPyramid", "ssaoDebug"}) {
+        EXPECT_FALSE(before[key]) << key;
+    }
+    EXPECT_TRUE(before["ssaoEnabled"].as<bool>());
+    EXPECT_FLOAT_EQ(before["ssaoRadius"].as<float>(), 123.0f);
+    EXPECT_FLOAT_EQ(before["ssaoIntensity"].as<float>(), 7.0f);
+    EXPECT_FLOAT_EQ(before["ssaoBias"].as<float>(), -0.5f);
+
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    scene.setSSAOQuality(SSAOQuality::HIGH);
+    scene.setSSAOCombine(SSAOCombine::MINIMUM);
+    scene.setSSAOBentNormals(true);
+    scene.setSSAOTemporal(true);
+    scene.setSSAOHalfResolution(true);
+    scene.setSSAODepthPyramid(true);
+    const YAML::Node saved = YAML::Load(dumpScene(&scene));
+    EXPECT_EQ(saved["ssaoMethod"].as<std::string>(), "cortao");
+    EXPECT_EQ(saved["ssaoQuality"].as<std::string>(), "high");
+    EXPECT_EQ(saved["ssaoCombine"].as<std::string>(), "minimum");
+    for (const char* key : {"ssaoBentNormals", "ssaoTemporal", "ssaoHalfResolution", "ssaoDepthPyramid"})
+        EXPECT_TRUE(saved[key].as<bool>()) << key;
+    EXPECT_FALSE(saved["ssaoDebug"]);
+    Scene read;
+    Stream::decodeScene(&read, saved);
+    EXPECT_EQ(read.getSSAOMethod(), SSAOMethod::CORTAO);
+    EXPECT_EQ(read.getSSAOQuality(), SSAOQuality::HIGH);
+    EXPECT_EQ(read.getSSAOCombine(), SSAOCombine::MINIMUM);
+    EXPECT_TRUE(read.isSSAOBentNormals());
+    EXPECT_TRUE(read.isSSAOTemporal());
+    EXPECT_TRUE(read.isSSAOHalfResolution());
+    EXPECT_TRUE(read.isSSAODepthPyramid());
+    EXPECT_FALSE(read.isSSAODebug());
+    EXPECT_FLOAT_EQ(read.getSSAOBias(), -0.5f);
+
+    // Inactive options remain authored, including when a scene starts disabled.
+    read.setSSAOMethod(SSAOMethod::CLASSIC);
+    read.setSSAOEnabled(false);
+    const YAML::Node hidden = Stream::encodeScene(&read);
+    EXPECT_FALSE(hidden["ssaoMethod"]);
+    EXPECT_EQ(hidden["ssaoQuality"].as<std::string>(), "high");
+    EXPECT_TRUE(hidden["ssaoTemporal"].as<bool>());
+
+    scene.setSSAOEnabled(false);
+    scene.setSSAORadius(0.25f);
+    scene.setSSAOIntensity(1.0f);
+    scene.setSSAOBias(0.0f);
+    scene.setSSAODebug(false);
+    ASSERT_TRUE(project.restorePlaySnapshot(&owner));
+    EXPECT_TRUE(scene.isSSAODebug());
+    EXPECT_EQ(scene.getSSAOMethod(), SSAOMethod::CLASSIC);
+    EXPECT_EQ(scene.getSSAOQuality(), SSAOQuality::MEDIUM);
+    EXPECT_EQ(scene.getSSAOCombine(), SSAOCombine::MULTIPLY);
+    EXPECT_FALSE(scene.isSSAOBentNormals());
+    EXPECT_FALSE(scene.isSSAOTemporal());
+    EXPECT_FALSE(scene.isSSAOHalfResolution());
+    EXPECT_FALSE(scene.isSSAODepthPyramid());
+    EXPECT_EQ(dumpScene(&scene), YAML::Dump(before));
+}
+
+TEST(StreamLightingTest, SSAOEditsAreUndoable) {
+    Project project;
+    Scene scene;
+    constexpr uint32_t sceneId = 9106;
+    SceneProject& owner = project.getScenes().emplace_back();
+    owner.id = sceneId;
+    owner.name = "Lighting";
+    owner.sceneType = SceneType::SCENE_3D;
+    owner.scene = &scene;
+    auto check = [&](const char* key, auto initial, auto value, auto read) {
+        SCOPED_TRACE(key);
+        using T = decltype(initial);
+        EXPECT_EQ(Catalog::getScenePropertyDefault<T>(key), initial);
+        ScenePropertyCmd<T> edit(&project, sceneId, key, value);
+        EXPECT_EQ(edit.describe().find("Set SSAO "), 0u);
+        ASSERT_TRUE(edit.execute());
+        EXPECT_TRUE(owner.isModified);
+        EXPECT_EQ((scene.*read)(), value);
+        EXPECT_EQ(Catalog::getSceneProperty<T>(&scene, key), value);
+        edit.undo();
+        EXPECT_FALSE(owner.isModified);
+        EXPECT_EQ((scene.*read)(), initial);
+    };
+    check("ssao_method", SSAOMethod::CLASSIC, SSAOMethod::CORTAO, &Scene::getSSAOMethod);
+    check("ssao_quality", SSAOQuality::MEDIUM, SSAOQuality::LOW, &Scene::getSSAOQuality);
+    check("ssao_combine", SSAOCombine::MULTIPLY, SSAOCombine::MINIMUM, &Scene::getSSAOCombine);
+    check("ssao_bent_normals", false, true, &Scene::isSSAOBentNormals);
+    check("ssao_temporal", false, true, &Scene::isSSAOTemporal);
+    check("ssao_half_resolution", false, true, &Scene::isSSAOHalfResolution);
+    check("ssao_depth_pyramid", false, true, &Scene::isSSAODepthPyramid);
+    owner.scene = nullptr;
+}
+
+TEST(StreamLightingTest, SSAOIgnoresInvalidValuesFromScripts) {
+    Scene scene;
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    scene.setSSAOQuality(SSAOQuality::LOW);
+    scene.setSSAOCombine(SSAOCombine::MINIMUM);
+    scene.setSSAOMethod(static_cast<SSAOMethod>(2));
+    scene.setSSAOQuality(static_cast<SSAOQuality>(-1));
+    scene.setSSAOCombine(static_cast<SSAOCombine>(99));
+    scene.setSSAORadius(std::numeric_limits<float>::infinity());
+    scene.setSSAOIntensity(std::numeric_limits<float>::quiet_NaN());
+    scene.setSSAOBias(-std::numeric_limits<float>::infinity());
+    EXPECT_EQ(scene.getSSAOMethod(), SSAOMethod::CORTAO);
+    EXPECT_EQ(scene.getSSAOQuality(), SSAOQuality::LOW);
+    EXPECT_EQ(scene.getSSAOCombine(), SSAOCombine::MINIMUM);
+    const SceneSettings defaults;
+    EXPECT_FLOAT_EQ(scene.getSSAORadius(), defaults.ssaoRadius);
+    EXPECT_FLOAT_EQ(scene.getSSAOIntensity(), defaults.ssaoIntensity);
+    EXPECT_FLOAT_EQ(scene.getSSAOBias(), defaults.ssaoBias);
+}
 
 TEST(StreamLightingTest, SceneSettingsOmitIfDefault) {
     Scene scene;

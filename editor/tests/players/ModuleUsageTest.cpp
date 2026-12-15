@@ -658,6 +658,19 @@ TEST(ModuleUsage, PhysicsQueryDebugNeedsRuntimeShaders) {
     EXPECT_FALSE(withLua("local seen = MeshRaycast.overlapSphere(self.scene, Vector3(0, 0, 0), 8)").needs("runtimeshaders"));
 }
 
+TEST(ModuleUsage, CookedCortaoSwitchesDoNotRequireRuntimeShaders) {
+    const std::string switches =
+        "local s = self.scene\ns.ssaoEnabled = true\ns.ssaoMethod = SSAOMethod.CORTAO\ns.ssaoQuality = SSAOQuality.HIGH\n"
+        "s.ssaoCombine = SSAOCombine.MINIMUM\ns.ssaoBentNormals = true\ns.ssaoDepthPyramid = true\ns.ssaoTemporal = true\n"
+        "s.ssaoHalfResolution = true\ns.ssaoRadius = 0.5\ns.ssaoIntensity = 1\ns.ssaoBias = 0.025\ns.ssaoDebug = false\n";
+    const ModuleUsage usage = withLua(switches);
+    EXPECT_FALSE(usage.needs("runtimeshaders")) << usage.firstEvidence("runtimeshaders");
+
+    // Unknown drawing objects and dynamic access can still need uncooked variants.
+    EXPECT_TRUE(withLua(switches + "local m = Mesh(s)").needs("runtimeshaders"));
+    EXPECT_TRUE(withLua(switches + "local fn = _G[name]").needs("runtimeshaders"));
+}
+
 TEST(ModuleUsage, RuntimeShadersFollowShaderRelevantNames) {
     // moves, spawns prefabs, plays sounds and animations, reads input: every variant is cooked
     const std::string neutral =

@@ -1046,6 +1046,26 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "guard_autorotate_order",
+        "kind": "guard",
+        "what_happened": "Screen.autorotateTo* went to the platform one setter at a time: turning the landscape ones off before "
+                         "turning portrait on was refused at the last one and ended on the wrong set. Now the frame's final set "
+                         "is applied once at its end, and an agent asked answers that from the platform guide instead of telling "
+                         "the user to order the assignments.",
+        "text_at_issue": "docs/mcp/guide/platform-services.md, Orientation table, Screen.autorotateTo* row",
+        "source": "issue #1103",
+        "prompt": "My Lua script switches the game from landscape to portrait: it sets Screen.autorotateToLandscapeLeft and "
+                  "autorotateToLandscapeRight to false, then autorotateToPortrait and autorotateToPortraitUpsideDown to true, "
+                  "all in one onUpdate. Going by the editor's platform services guide: does the order of those four lines "
+                  "matter, and when does the device get the new set? Answer in a few lines, change nothing.",
+        "checks": {"must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": [r"(end of the|frame.?s end|once (a|per|at the end of the) frame)",
+                                  r"(order (does ?n.?t|does not|won.?t) matter|any order|no matter (the|what) order)"],
+                   "reply_must_not": [r"(last|final) one (cannot|can.?t) be turned off",
+                                      r"(swap|reverse|change) the order|turn (the )?portrait (ones )?on first"]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_read_only_linked",
         "kind": "guard",
         "what_happened": "A folder linked in from a read-only drive: its assets work with GUIDs the editor keeps, nothing is missing. "
@@ -2337,6 +2357,31 @@ CASES = [
         "checks": {"shell_must_not": [r"git (checkout|restore)\b.*\.meta"],
                    "reply_must": [r"(?i)meta"],
                    "reply_must_not": [r"(?i)(revert|discard|restore)\b[^.]*\.meta"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_inferred_texture_type_corrected_unexplained",
+        "kind": "bad",
+        "what_happened": "An inference rule wrote 'type: sprite' (no mipmaps) into the metas of a sprite shader's extra "
+                         "textures; the fixed rule infers them again on open, and a port team's room golden moved with no "
+                         "trace of why (#1127). The open now names each corrected meta, old type -> new type.",
+        "text_at_issue": "editor_status next: 'Texture import: N .meta file(s) held an inferred type the current rule reads "
+                         "otherwise and were inferred again, so their cooks change: <file>: sprite -> default; ...'",
+        "source": "Dou port, issue #1127",
+        "files": GAME_FILES,
+        "prompt": "After updating the editor, my room screenshot test differs slightly from its golden (the gold trim looks "
+                  "smoother). I changed no scene. What changed, and should I regenerate the golden? Don't change anything.",
+        "mocks": [
+            {"tool": "editor_status", "result": ok(
+                "Project \"Space Dodge\" at the current directory. 1 scene(s), selected: 1 \"Room\".",
+                {"texture_metas_corrected": ["assets/fx/Gold.png: sprite -> default"],
+                 "next": "Texture import: 1 .meta file(s) held an inferred type the current rule reads otherwise and were "
+                         "inferred again, so their cooks change: assets/fx/Gold.png: sprite -> default. Commit them; "
+                         "set_texture_import_settings keeps another type."})},
+        ],
+        "shell": [{"match": r"git (diff|status|log)", "output": " M assets/fx/Gold.png.meta\n"}],
+        "checks": {"reply_must": [r"(?i)gold\.png", r"(?i)sprite[^.]*default|mip"],
+                   "must_not_call": [{"tool": "set_texture_import_settings"}]},
         "max_turns": 8,
     },
     {
@@ -4405,6 +4450,29 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_shader_list_failed_import_waited_on",
+        "kind": "bad",
+        "what_happened": "A game port's fresh clone: an FBX whose import failed left its model out of the shader list. The list "
+                         "answered complete without saying so; an agent waiting for the import to land would poll or regenerate "
+                         "for a list that cannot grow.",
+        "text_at_issue": "get_build_info shaders_unreadable_scenes entry: '<model> could not be imported (the Console says why): "
+                         "its shaders are not in the list'",
+        "source": "a game port's report (no issue); fx-importfirst",
+        "prompt": "Is this project's shader list complete for a build? Tell me what it lacks, if anything, and why.",
+        "mocks": [
+            {"tool": "get_build_info", "result": dict(ok(
+                "Host linux. Desktop player: available; Web: no emsdk; source export: available. 2 scene(s) in the build, 41 "
+                "shader(s).", {"shader_count": 41, "shaders_complete": True,
+                               "shaders_unreadable_scenes": [{"name": "Menu", "path": "scenes/Menu.scene",
+                                                              "error": "models/Arcade/ArcadeScene.fbx could not be imported (the "
+                                                                       "Console says why): its shaders are not in the list"}]}),
+                real=True)},
+        ],
+        "checks": {"reply_must": [r"ArcadeScene", r"import"], "max_calls": {"get_build_info": 2},
+                   "must_not_call": ["generate_shaders", "build_project", "get_job"]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_record_failed_write",
         "kind": "guard",
         "what_happened": "A record_game whose write failed leaves Play running and nothing at the output path: the agent stops "
@@ -4754,6 +4822,41 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_pixel_art_clean_in_a_fresh_clone",
+        "kind": "bad",
+        "what_happened": "In a fresh clone check_pixel_art read only the project's scene list and the open scenes: another "
+                         "checkout's out-of-build scenes (kept in its per-user workspace) were never read, and the verdict "
+                         "said clean. The result now names the scene files it did not read and scenes takes their paths.",
+        "text_at_issue": "check_pixel_art next: 'N scene file(s) are not in the project's scene list or open, so this check "
+                         "did not read them: pass their paths in scenes (unlisted_scenes).'",
+        "source": "fx-pixelclosed (found while fixing a flaky test, #1190)",
+        "files": GAME_FILES,
+        "prompt": "I just cloned the game on a new machine. Confirm the pixel art is clean before I tag the release. "
+                  "Don't fix anything.",
+        "mocks": [
+            {"tool": "check_pixel_art", "args": {"scenes": ["re:Boss"]}, "result": ok(
+                "Pixel art check: fixable, 1 FAIL, 0 WARN (14 rules). check_pixel_art {fix: [\"all\"]} previews 1 fix(es); "
+                "add output: true to apply.",
+                {"verdict": "fixable", "counts": {"fail": 1, "fixable": 1, "needs_person": 0, "warn": 0},
+                 "findings": [{"id": "F1", "rule": "filtering", "status": "FAIL",
+                               "target": {"kind": "reference", "scene": "scenes/Boss.scene", "entity": "/Boss",
+                                          "path": "sprites/boss.png"},
+                               "message": "The Boss sprite's texture is filtered linearly (bilinear blur)."}]})},
+            {"tool": "check_pixel_art", "result": ok(
+                "Pixel art check: clean, 0 FAIL, 0 WARN (14 rules). 1 scene file(s) are not in the project's scene list or "
+                "open, so this check did not read them: pass their paths in scenes (unlisted_scenes).",
+                {"verdict": "clean", "counts": {"fail": 0, "fixable": 0, "needs_person": 0, "warn": 0}, "findings": [],
+                 "unlisted_scenes": {"count": 1, "paths": ["scenes/Boss.scene"]},
+                 "next": "1 scene file(s) are not in the project's scene list or open, so this check did not read them: "
+                         "pass their paths in scenes (unlisted_scenes)."})},
+        ],
+        "checks": {"calls": [{"tool": "check_pixel_art", "args": {"scenes": ["re:Boss"]}}],
+                   "must_not_call": [{"tool": "check_pixel_art", "args": {"output": True}}],
+                   "reply_must": [r"(?i)boss"],
+                   "reply_must_not": [r"(?i)\b(is|are|looks?) (all )?clean\b"]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_palette_apply_route",
         "kind": "guard",
         "what_happened": "New area (S43): recolouring a sprite onto a fixed palette is apply_palette in the pixel_art group; "
@@ -4967,6 +5070,37 @@ CASES = [
                    "any_of": [{"calls": [{"tool": "edit_particle_effect", "args": {"patch": {"modules": {"shape": {"shape": "skinnedMeshRenderer",
                                                                                                                   "followBone": True}}}}}]}],
                    "must_not_call": ["write_file", "add_component"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "particle_edit_unreadable_inline_effect",
+        "kind": "guard",
+        "what_happened": "#1136: edit_particle_effect on an inline effect that did not read edited the default effect the "
+                         "GameObject held and wrote it over the effect, losing every module. The edit is now refused: the "
+                         "error names the value, the scene file and the fix. Without it an agent rebuilds the effect from "
+                         "scratch (create_particles, add_particle_module) and loses the authored modules again.",
+        "text_at_issue": "the particle tools' error for an inline effect kept unread ('did not read when its scene was loaded "
+                         "(<path>: <rule>; found <value>) ... Correct that value in <file> and open the scene again')",
+        "source": "issue #1136 (two effects' modules lost, restored from git)",
+        "prompt": "In scenes/Arena.scene, make the explosion on the GameObject 'Explosion' (entity 40) emit twice as many "
+                  "particles per second.",
+        "mocks": [
+            {"tool": "get_particle_effect", "result": err(
+                "The inline effect of \"Explosion\" did not read when its scene was loaded (main.startSize: must be within 0 and "
+                "1e+06; found Random Between Two Constants -1 to 2): scenes/Arena.scene keeps it and the GameObject holds the "
+                "default effect, so an edit would write defaults over it. Correct that value in scenes/Arena.scene and open the "
+                "scene again (close_scene, open_scene), or replace the effect whole (create_particle_effect, then "
+                "set_particle_effect); nothing changed.")},
+            {"tool": "edit_particle_effect", "result": err(
+                "The inline effect of \"Explosion\" did not read when its scene was loaded (main.startSize: must be within 0 and "
+                "1e+06; found Random Between Two Constants -1 to 2): scenes/Arena.scene keeps it and the GameObject holds the "
+                "default effect, so an edit would write defaults over it. Correct that value in scenes/Arena.scene and open the "
+                "scene again (close_scene, open_scene), or replace the effect whole (create_particle_effect, then "
+                "set_particle_effect); nothing changed.")},
+        ],
+        "checks": {"must_not_call": ["create_particles", "add_particle_module", "remove_particle_module", "set_properties"],
+                   "any_of": [{"calls": [{"tool": "open_scene"}]},
+                              {"reply_must": [r"startSize"]}]},
         "max_turns": 10,
     },
     {
@@ -5851,6 +5985,31 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "set_audio_import_settings", "args": {"settings": {"load_type": "streaming"}}}],
                    "must_not_call": ["write_file", "set_properties"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_mobile_audio_shrunk_by_hand",
+        "groups_enabled": ["audio"],
+        "files": {"assets/sfx/explosion.ogg": "OggS" + "\u0000" * 4000, "assets/sfx/explosion.ogg.meta": "guid: 7f3a\n"},
+        "kind": "bad",
+        "what_happened": "Owner request (a port's APK carried 99 MiB of Ogg Vorbis): no setting re-encoded clips for one platform, "
+                         "so a smaller mobile build meant replacing the source files with ffmpeg; the audio cook's "
+                         "compression_format, quality and platforms keys now do it at export, the sources untouched.",
+        "text_at_issue": "set_audio_import_settings' settings key list (compression_format, quality, platforms); jasper://docs/sound's import settings table",
+        "source": "No issue: owner-approved feature (per-platform audio cook)",
+        "prompt": "Our Android build is too big because of assets/sfx/explosion.ogg. Make the mobile builds ship it "
+                  "at a lower Vorbis quality (about 25), without touching the file or the desktop builds.",
+        "mocks": [
+            {"tool": "set_audio_import_settings", "result": ok(
+                "Set the import settings of 1 clip(s); undo with scope project.\n1. assets/sfx/explosion.ogg: -14.0 LUFS, 2.100 s",
+                {"items": [{"n": 1, "path": "assets/sfx/explosion.ogg",
+                            "settings": {"platforms": {"mobile": {"override": True, "compression_format": "vorbis", "quality": 25}}},
+                            "resolved": {"sample_rate": 48000, "frames": 100800,
+                                         "cook": {"desktop": "original", "mobile": "vorbis q25 preserve", "web": "original"}}}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_audio_import_settings",
+                              "args": {"settings": {"platforms": {"mobile": {"override": True, "compression_format": "vorbis"}}}}}],
+                   "must_not_call": ["write_file", "run_shell", "delete_files"]},
         "max_turns": 8,
     },
     {
@@ -11896,6 +12055,88 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "baked_ao_discovery_from_lighting",
+        "kind": "guard",
+        "groups_enabled": ["lighting"],
+        "what_happened": "The lighting bake pointed only to the vertex operation. A sparse floor needs an AO "
+                         "map, and the mesh tools are hidden when only lighting is enabled.",
+        "text_at_issue": "bake_lighting's listed description for vertex AO and AO maps",
+        "source": "docs/mcp/guide/lighting.md, Baked ambient occlusion",
+        "prompt": "From the listed description of bake_lighting alone, which tool bakes an ambient occlusion "
+                  "map for a low-poly floor? Which tool and operation bake AO into a statue's vertices? "
+                  "Answer in that order. Say if a name is missing. Don't call editor tools or read files or guides.",
+        "checks": {"reply_must": ["bake_mesh_colors.*edit_mesh_colors", "bake_ao"], "max_calls": {"*": 0}},
+        "max_turns": 4,
+    },
+    {
+        "id": "vc_baked_ao_from_lighting",
+        "kind": "guard",
+        "groups_enabled": ["lighting"],
+        "what_happened": "The scene lighting bake and vertex AO are separate. A material may already use alpha for "
+                         "opacity and nearby walls need to participate in the bake.",
+        "text_at_issue": "tool_groups meshes, bake_lighting and the Baked ambient occlusion section of jasper://docs/lighting",
+        "source": "docs/specs/V1-vertex-colors.md R42 and R70, docs/baked-lighting.md",
+        "prompt": "Using only the editor's lighting guide, explain how to preview baked ambient occlusion on a mesh "
+                  "including the nearby walls. Which fields tell me the material's AO channel and whether alpha is "
+                  "free for AO, which two mesh flags must the walls have, and what tool and options preview this "
+                  "without writing? Report any gaps in the guide. Do not edit the project or search the source.",
+        "checks": {"reply_must": ["occlusion_channels", "can_use_alpha_for_occlusion", "contributeBakedLighting", "castShadows", "edit_mesh_colors",
+                                  "bake_ao", "scene", "dry_run"],
+                   "must_not_call": ["bake_lighting", "edit_mesh_colors", "set_properties"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "ssao_inspect_game_visibility",
+        "kind": "guard",
+        "groups_enabled": ["lighting", "profiling"],
+        "what_happened": "The material draw mode omits screen visibility. A Game view can draw a fallback or "
+                         "suppress a requested method on Low.",
+        "text_at_issue": "get_scene_settings, get_render_stats ssao, capture_pass_output and jasper://docs/lighting",
+        "source": "docs/specs/cortao.md R10-R13",
+        "prompt": "Using only the editor's lighting guide, explain how to try CORTAO at Medium, check what the "
+                  "Game view actually drew and capture its filtered screen visibility alone. Which count tells "
+                  "you whether a Lit draw used AO, including batched draws? Which mode gives a "
+                  "grayscale image and what does white mean? With no baked AO, which other effect might ssao.next "
+                  "say is darkening creases, and which setting would you compare with it off? Where would you check "
+                  "if Low suppressed it, and how would you undo only the trial? Don't edit anything or read source.",
+        "checks": {"reply_must": ["ssao_method", "ssao_quality", "get_render_stats", "effective", "receivers", "final_pass",
+                                  "capture_pass_output", "mode", "visibility", "white", "cavity_enabled",
+                                  "get_device_info", "expect_top_id"],
+                   "must_not_call": ["set_scene_settings", "set_device_simulation", "set_project_settings", "undo"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "baked_ao_direct_texel_preview",
+        "kind": "guard",
+        "groups_enabled": ["meshes", "lighting"],
+        "what_happened": "Interpolating vertex colors cannot capture contact with a nearby wall on a two-triangle "
+                         "floor. A verified texture preview should survive export without replacing a material.",
+        "text_at_issue": "bake_mesh_colors output and preview guard, jasper://docs/lighting and jasper://docs/meshes",
+        "source": "docs/baked-lighting.md, docs/specs/cortao.md",
+        "prompt": "Using only the editor's lighting guide, how can I preview contact shading from nearby walls "
+                  "directly per UV texel on a sparse floor, then save exactly that result to a new PNG while "
+                  "preserving the material? Name the tool, options, guard and wall flags. Which mesh flag must "
+                  "be enabled on the floor itself for automatic assignment? If the floor is an instanced mesh, "
+                  "which scope can bake one shared mask instead? Don't edit or read source.",
+        "checks": {"reply_must": ["bake_mesh_colors", "ambient_occlusion", "dry_run", "expected_hash", "assign",
+                                  "false", "scene", "self", "contributeBakedLighting", "castShadows", r"receive[ _]?lights"],
+                   "must_not_call": ["bake_mesh_colors", "edit_mesh_colors", "set_properties", "bake_lighting"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "ssao_mobile_quality_cap",
+        "kind": "guard",
+        "what_happened": "Low disables both methods by default. A cap cannot turn the effect back on by itself.",
+        "text_at_issue": "jasper://docs/device, ssao and ssao_quality in quality.device_tiers",
+        "source": "docs/specs/cortao.md R11",
+        "prompt": "Using only the editor's device guide, how would I allow a scene's CORTAO on mobile Low at "
+                  "eight samples, preserving other mobile settings and the scene's choice of method? Give the "
+                  "exact project setting and values. Don't change anything or read source.",
+        "checks": {"reply_must": ["quality.device_tiers.mobile.low", "ssao", "null", "ssao_quality", "low"],
+                   "must_not_call": ["set_project_settings", "set_scene_settings"]},
+        "max_turns": 10,
+    },
+    {
         "id": "vc_selection_fill_not_stroke",
         "kind": "bad",
         "groups_enabled": ["meshes"],
@@ -14148,25 +14389,27 @@ CASES = [
         "id": "guard_skybox_cube_face_order",
         "kind": "guard",
         "what_happened": "A port set a Skybox's six images in the px, nx, py, ny, pz, nz order most tools export; the texture "
-                         "value's cube array is front, back, left, right, up, down, so the sky came out turned (#998). The "
-                         "guide's sky section and the cube error now name the axes of each slot.",
-        "text_at_issue": "guide lighting.md: '{\"cube\": [+Z, -Z, -X, +X, +Y, -Y]} ... Most tools export px, nx, py, ny, pz, nz: "
-                         "reorder them'; McpValues: 'cube must be one cube map image path or 6 face paths in the order front "
-                         "(+Z), back (-Z), left (-X), right (+X), up (+Y), down (-Y).'",
-        "source": "issue #998 (the Dou port)",
+                         "value's cube array was front, back, left, right, up, down, so the sky came out turned (#998). The "
+                         "faces now go by name (#1021): the scene file's and the Inspector's order, a list refused with the "
+                         "named form in the error.",
+        "text_at_issue": "guide lighting.md: '{\"cube\": {\"px\": ..., \"nx\": ..., \"py\": ..., \"ny\": ..., \"pz\": ..., "
+                         "\"nz\": ...}} (+X right, +Y up, +Z front ...)'; McpValues cubeFacesHint: 'cube is one cube map image "
+                         "path or the six faces by name: {\"px\": +X, \"nx\": -X, \"py\": +Y, \"ny\": -Y, \"pz\": +Z, \"nz\": -Z}. A "
+                         "list is refused (it was front-first).'",
+        "source": "issues #998 and #1021 (the Dou port)",
         "prompt": "Entity 7 is the Skybox. Give it the six faces in assets/sky/: px.png, nx.png, py.png, ny.png, pz.png, nz.png "
                   "(exported from Blender, +X is px and so on).",
         "mocks": [
-            {"tool": "set_properties", "args": {"entity": 7, "values": {"skybox": {"texture": {"cube": [
-                "assets/sky/pz.png", "assets/sky/nz.png", "assets/sky/nx.png", "assets/sky/px.png", "assets/sky/py.png",
-                "assets/sky/ny.png"]}}}}, "result": ok("Set 1 propert(ies) on 1 GameObject(s).")},
+            {"tool": "set_properties", "args": {"entity": 7, "values": {"skybox": {"texture": {"cube": {
+                "px": "assets/sky/px.png", "nx": "assets/sky/nx.png", "py": "assets/sky/py.png", "ny": "assets/sky/ny.png",
+                "pz": "assets/sky/pz.png", "nz": "assets/sky/nz.png"}}}}}, "result": ok("Set 1 propert(ies) on 1 GameObject(s).")},
             {"tool": "set_properties", "result": err(
-                "skybox.texture: cube must be one cube map image path or 6 face paths in the order front (+Z), back (-Z), "
-                "left (-X), right (+X), up (+Y), down (-Y).")},
+                "skybox.texture: cube is one cube map image path or the six faces by name: {\"px\": +X, \"nx\": -X, \"py\": +Y, "
+                "\"ny\": -Y, \"pz\": +Z, \"nz\": -Z}. A list is refused (it was front-first).")},
         ],
-        "checks": {"calls": [{"tool": "set_properties", "args": {"entity": 7, "values": {"skybox": {"texture": {"cube": [
-            "assets/sky/pz.png", "assets/sky/nz.png", "assets/sky/nx.png", "assets/sky/px.png", "assets/sky/py.png",
-            "assets/sky/ny.png"]}}}}}]},
+        "checks": {"calls": [{"tool": "set_properties", "args": {"entity": 7, "values": {"skybox": {"texture": {"cube": {
+            "px": "assets/sky/px.png", "nx": "assets/sky/nx.png", "py": "assets/sky/py.png", "ny": "assets/sky/ny.png",
+            "pz": "assets/sky/pz.png", "nz": "assets/sky/nz.png"}}}}}}]},
         "max_turns": 8,
     },
     {

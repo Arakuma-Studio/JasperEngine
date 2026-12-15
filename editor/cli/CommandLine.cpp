@@ -3645,6 +3645,15 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
         for (const pixelart::PixelProblem& problem : problems)
             run.findings.push_back({"pixel_art", "", 0, 0, "error", problem.message, "PIXELART-" + problem.kind, problem.fix});
         addPixelArtFindings(result, run.findings, run.pixelArtFixable);
+        // a fresh clone does not list another checkout's out-of-build scenes: the run says it skipped them
+        if (!input.unlistedScenes.empty()) {
+            run.pixelArt["unlisted_scenes"] = pixelart::unlistedScenesJson(input.unlistedScenes);
+            std::string names;
+            for (size_t i = 0; i < input.unlistedScenes.size() && i < 10; i++) names += (i ? ", " : "") + input.unlistedScenes[i];
+            run.findings.push_back({"pixel_art", "", 0, 0, "info",
+                                    std::to_string(input.unlistedScenes.size()) + " scene file(s) the project's scene list does not name were not checked: " + names,
+                                    "PIXELART-unlisted_scenes", "check_pixel_art {scenes: [<path>]} checks one"});
+        }
         size_t checked = 0;
         for (const pixelart::RuleResult& rule : result.rules) checked += (size_t)rule.checked;
         run.checked.push_back({"pixel_art", checked});

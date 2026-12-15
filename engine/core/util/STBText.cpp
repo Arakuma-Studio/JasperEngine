@@ -99,8 +99,11 @@ float STBText::shapeLineInto(const std::vector<uint32_t>& codepoints, size_t off
     return total;
 }
 
-unsigned int STBText::shapeLines(const std::vector<uint32_t>& codepoints, unsigned int width, bool fixedWidth, bool multiline, std::vector<ShapedGlyph>& shaped){
+unsigned int STBText::shapeLines(const std::vector<uint32_t>& codepoints, unsigned int width, bool fixedWidth, bool multiline, std::vector<ShapedGlyph>& shaped,
+                                 bool* brokeWord){
     unsigned int line = 0;
+    if (brokeWord)
+        *brokeWord = false;
 
     std::vector<float> advances;
     if (multiline && fixedWidth){
@@ -159,6 +162,9 @@ unsigned int STBText::shapeLines(const std::vector<uint32_t>& codepoints, unsign
 
                 shaped.insert(shaped.end(), lineGlyphs.begin(), lineGlyphs.end());
                 line++;
+
+                if (brokeWord && breakAt < end && codepoints[breakAt] != 32 && codepoints[breakAt - 1] != 32)
+                    *brokeWord = true;
 
                 //a break on a space swallows it, like a newline would
                 lineStart = (breakAt < end && codepoints[breakAt] == 32) ? breakAt + 1 : breakAt;
@@ -779,21 +785,25 @@ void STBText::createText(const std::string& text, Buffer* buffer, std::vector<ui
 }
 
 void STBText::measure(const std::string& text, unsigned int fontSize, unsigned int width, bool fixedWidth, bool multiline,
-                      float& outWidth, float& outHeight){
+                      float& outWidth, float& outHeight, bool* brokeWord){
     outWidth = 0.0f;
     outHeight = 0.0f;
+    if (brokeWord)
+        *brokeWord = false;
     if (!fontLoaded || faces.empty())
         return;
 
     bool hadInvalid = false;
     const std::vector<uint32_t> codepoints = StringUtils::decodeUtf8ToCodepoints(text, hadInvalid);
 
-    // the shaping at the other size: each face's scale for it, then the loaded ones back
+    // the shaping at the other size: each face's scale for it in the unit addFace scales by (an em
+    // size measured by the pixel height comes out (ascender - descender) / unitsPerEm too small),
+    // then the loaded ones back
     const std::vector<float> loadedScales = faceScales;
     for (size_t i = 0; i < faces.size(); i++)
-        faceScales[i] = faces[i]->scaleForPixelHeight((float)fontSize);
+        faceScales[i] = options.emSize ? faces[i]->scaleForEmSize((float)fontSize) : faces[i]->scaleForPixelHeight((float)fontSize);
     std::vector<ShapedGlyph> shaped;
-    const unsigned int lines = shapeLines(codepoints, width, fixedWidth, multiline, shaped);
+    const unsigned int lines = shapeLines(codepoints, width, fixedWidth, multiline, shaped, brokeWord);
     const float scale = faceScales[0];
     faceScales = loadedScales;
 

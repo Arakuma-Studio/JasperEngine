@@ -20,6 +20,7 @@
 #include "App.h"
 #include "AppSettings.h"
 #include "Catalog.h"
+#include "Engine.h"
 #include "Project.h"
 #include "SceneSettings.h"
 #include "component/ParticleSystemComponent.h"
@@ -331,7 +332,7 @@ void sampleViewColorNow(const CallPtr& call);
 // the pixel of a frame drawn with every shader and pipeline created (S32) and every texture
 // loaded: it waits for them as screenshot does (up to 30 s), then fails naming them
 void sampleViewColorTool(const CallPtr& call) {
-    auto idle = []() { return SystemRender::isGpuCreationIdle() && TextureDataPool::getLoadingCount() == 0; };
+    auto idle = []() { return Engine::isSettledForCapture(); };
     if (idle()) {
         sampleViewColorNow(call);
         return;
@@ -342,6 +343,9 @@ void sampleViewColorTool(const CallPtr& call) {
             std::string pending = SystemRender::isGpuCreationIdle() ? "" : "shaders or pipelines being made";
             if (const std::string textures = TextureDataPool::describeLoading(8, true); !textures.empty())
                 pending += (pending.empty() ? "" : "; ") + textures;
+            std::string cooks;
+            if (TextureDataPool::getPendingReplacementCount(&cooks) > 0)
+                pending += (pending.empty() ? "" : "; ") + cooks;
             call->fail("No colour sampled: still loading after 30 s (a stand-in is never sampled): " + pending + ". Retry.");
             return;
         }
@@ -586,7 +590,7 @@ void evaluateCurveTool(const CallPtr& call) {
         // a particle effect field by its keyed path ("sizeOverLifetime.size", "main.startColor")
         const ParticleSystemComponent* particles = scene->scene->findComponent<ParticleSystemComponent>(entity);
         particles::ParticleEffectDocument document;
-        if (!particles || !ParticleEffectEdit::read(*particles, document, nullptr)) {
+        if (!particles || !ParticleEffectEdit::read(scene->scene, entity, document, nullptr)) {
             call->fail("The GameObject's effect cannot be read (get_particle_effect shows why).");
             return;
         }

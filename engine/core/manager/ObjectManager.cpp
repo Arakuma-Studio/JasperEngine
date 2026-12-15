@@ -43,9 +43,17 @@ struct PendingDestroy {
     Entity entity;
     double timeLeft;
 };
-std::vector<PendingDestroy> pendingDestroys;
+// Never destroyed: a game's global Scene, made before this file's statics, forgets itself here
+// in the exit handlers (forgetScene)
+std::vector<PendingDestroy>& pendingDestroys() {
+    static auto* value = new std::vector<PendingDestroy>();
+    return *value;
+}
 
-std::vector<Scene*> activeScenes;
+std::vector<Scene*>& activeScenes() {
+    static auto* value = new std::vector<Scene*>();
+    return *value;
+}
 
 ObjectManager::DestroyListener destroyListener;
 ObjectManager::MoveListener moveListener;
@@ -326,24 +334,24 @@ Entity ObjectManager::instantiate(Scene* scene, Entity original, Scene* targetSc
 }
 
 Scene* ObjectManager::getActiveScene() {
-    if (!activeScenes.empty()) {
-        return activeScenes.back();
+    if (!activeScenes().empty()) {
+        return activeScenes().back();
     }
     return Engine::getScene();
 }
 
 void ObjectManager::pushActiveScene(Scene* scene) {
-    activeScenes.push_back(scene);
+    activeScenes().push_back(scene);
 }
 
 void ObjectManager::popActiveScene() {
-    if (!activeScenes.empty()) {
-        activeScenes.pop_back();
+    if (!activeScenes().empty()) {
+        activeScenes().pop_back();
     }
 }
 
 std::vector<Scene*> ObjectManager::getActiveSceneStack() {
-    return activeScenes;
+    return activeScenes();
 }
 
 namespace {
@@ -363,7 +371,7 @@ void ObjectManager::destroy(Scene* scene, Entity entity, float delay) {
     if (!scene || entity == NULL_ENTITY || isBeingDestroyed(scene, entity)) {
         return;
     }
-    pendingDestroys.push_back({scene, entity, delay > 0.0f ? (double)delay : 0.0});
+    pendingDestroys().push_back({scene, entity, delay > 0.0f ? (double)delay : 0.0});
 }
 
 namespace {
@@ -416,11 +424,11 @@ void destroyNow(Scene* scene, const std::vector<Entity>& roots) {
 }
 
 bool ObjectManager::isDestroyPending(Scene* scene, Entity entity) {
-    if (!scene || pendingDestroys.empty()) {
+    if (!scene || pendingDestroys().empty()) {
         return false;
     }
     for (int depth = 0; entity != NULL_ENTITY && depth < 4096; depth++) {
-        for (const PendingDestroy& pending : pendingDestroys) {
+        for (const PendingDestroy& pending : pendingDestroys()) {
             if (pending.scene == scene && pending.entity == entity && pending.timeLeft <= 0.0) {
                 return true;
             }
@@ -560,7 +568,7 @@ std::vector<Entity> ObjectManager::moveToScene(Scene* from, Entity root, Scene* 
     }
 
     // GameObject.destroy calls still pending (a delay) go with them
-    for (PendingDestroy& pending : pendingDestroys) {
+    for (PendingDestroy& pending : pendingDestroys()) {
         if (pending.scene != from) {
             continue;
         }
@@ -605,14 +613,14 @@ void ObjectManager::update(double deltatime) {
     // and the destroys (a GameObject destroyed before it moved does not move)
     SceneManager::flushPersistentMoves();
 
-    if (pendingDestroys.empty()) {
+    if (pendingDestroys().empty()) {
         return;
     }
     // what is due now; a script stopped here may ask for more, which waits for the next frame
     std::vector<PendingDestroy> due;
     std::vector<PendingDestroy> waiting;
-    waiting.reserve(pendingDestroys.size());
-    for (PendingDestroy& entry : pendingDestroys) {
+    waiting.reserve(pendingDestroys().size());
+    for (PendingDestroy& entry : pendingDestroys()) {
         entry.timeLeft -= deltatime;
         if (entry.timeLeft <= 0.0) {
             due.push_back(entry);
@@ -620,7 +628,7 @@ void ObjectManager::update(double deltatime) {
             waiting.push_back(entry);
         }
     }
-    pendingDestroys.swap(waiting);
+    pendingDestroys().swap(waiting);
     // by scene, each scene's in one pass
     while (!due.empty()) {
         Scene* scene = due.front().scene;
@@ -637,15 +645,15 @@ void ObjectManager::update(double deltatime) {
 void ObjectManager::forgetScene(Scene* scene) {
     SceneManager::forgetPendingMoves(scene);
     EntityHandle::forgetMovesInto(scene);
-    activeScenes.erase(std::remove(activeScenes.begin(), activeScenes.end(), scene), activeScenes.end());
-    pendingDestroys.erase(std::remove_if(pendingDestroys.begin(), pendingDestroys.end(),
-        [scene](const PendingDestroy& entry) { return entry.scene == scene; }), pendingDestroys.end());
+    activeScenes().erase(std::remove(activeScenes().begin(), activeScenes().end(), scene), activeScenes().end());
+    pendingDestroys().erase(std::remove_if(pendingDestroys().begin(), pendingDestroys().end(),
+        [scene](const PendingDestroy& entry) { return entry.scene == scene; }), pendingDestroys().end());
 }
 
 void ObjectManager::clearAll() {
-    pendingDestroys.clear();
+    pendingDestroys().clear();
     EntityHandle::clearMoves();
-    activeScenes.clear();
+    activeScenes().clear();
     destroyListener = nullptr;
     moveListener = nullptr;
 }
