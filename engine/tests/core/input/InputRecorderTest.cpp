@@ -385,6 +385,42 @@ TEST_F(InputRecorderTest, RecordsTheAccelerometerOncePerFrame){
     Input::reset();
 }
 
+// #1232 review: a frame keeps ONE accelerometer record (spec R14) also when other events come between
+// its samples: sample, key, sample -> one record holding the last value, at the first sample's place
+// (a sample is a level the latch takes, so its place among the frame's events is not observable), and
+// the key record as it was; its replay gives the game that one value
+TEST_F(InputRecorderTest, OneAccelerometerRecordPerFrameAroundOtherEvents){
+    std::string error;
+    ASSERT_TRUE(InputRecorder::begin(options(), error)) << error;
+    Engine::systemAcceleration(0.1f, 0.0f, -1.0f);
+    Engine::systemKeyDown(D_KEY_A, false, 0);
+    Engine::systemAcceleration(0.3f, 0.0f, -0.9f);
+    runFrame();
+    Engine::systemKeyUp(D_KEY_A, false, 0);
+    runFrame();
+    std::shared_ptr<ParsedScript> script = stop();
+    std::vector<std::string> recorded;
+    for (const ScriptAction& a : script->actions) {
+        if (a.type == ActionType::Accelerometer)
+            recorded.push_back(std::to_string(a.frame) + " accelerometer " + Vector3(a.value, a.value2, a.value3).toString());
+        else
+            recorded.push_back(std::to_string(a.frame) + " " + actionTypeName(a.type) + " " + std::to_string(a.code));
+    }
+    EXPECT_EQ(recorded, (std::vector<std::string>{"0 accelerometer " + Vector3(0.3f, 0.0f, -0.9f).toString(),
+                                                  "0 key down " + std::to_string(D_KEY_A),
+                                                  "1 key up " + std::to_string(D_KEY_A)})) << trace(*script);
+
+    Input::reset();
+    auto player = std::make_shared<ScriptPlayer>(script, PlayerHost(), PlayOptions());
+    ScriptRunner::start(player);
+    runFrame();
+    EXPECT_EQ(Input::getDeviceAcceleration(), Vector3(0.3f, 0.0f, -0.9f));
+    EXPECT_TRUE(Input::getKeyDown(D_KEY_A));
+    runFrame();
+    EXPECT_TRUE(Input::getKeyUp(D_KEY_A));
+    Input::reset();
+}
+
 TEST_F(InputRecorderTest, RecordsEachBackOnce){
     std::vector<std::string> heard;
     Engine::onBack.add("core-tests-input-recorder", std::function<void(const std::string&)>([&](const std::string& source) { heard.push_back(source); }));
