@@ -301,6 +301,7 @@ struct PlayToolsState {
         uint64_t frame = 0;
         double gameTime = 0.0;
     } inputEnd;
+    uint64_t holdHintSerial = 0;    // the session whose screenshot hint already gave the auto_pause route
 };
 
 PlayToolsState& state() {
@@ -880,8 +881,12 @@ std::string takeInputDriftNext(McpContext& ctx) {
     const uint64_t frames = Engine::getTotalGameFrames() - std::min(Engine::getTotalGameFrames(), end.frame);
     if (end.serial != s.current.serial || s.time.autoPause || frames == 0) return {};
     const std::string seconds = Json(round3(std::max(0.0, Engine::getTotalGameTime() - end.gameTime))).dump();
-    return std::to_string(frames) + " frame(s) (" + seconds + " s of game time) ran between the end of send_input and this "
-           "image: the game runs in real time between calls. To catch a short effect, hold it between calls: play {action: "
+    const std::string ran = std::to_string(frames) + " frame(s) (" + seconds + " s of game time) ran between the end of send_input "
+                            "and this image";
+    // the route once a session: an agent that read it needs only the measure after that
+    if (s.holdHintSerial == s.current.serial) return ran + ".";
+    s.holdHintSerial = s.current.serial;
+    return ran + ": the game runs in real time between calls. To catch a short effect, hold it between calls: play {action: "
            "\"set\", auto_pause: true, fixed_fps: 60}, then send_input with frames_after (the frames to show after the input) "
            "and screenshot; wait {frames} steps on.";
 }
