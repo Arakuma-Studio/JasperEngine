@@ -496,8 +496,9 @@ TEST(ModuleUsage, LooseWordsAreNoEvidence) {
 
 // The scan reads what the export ships (Exporter::shipsProjectFile): a native plugin's mocks/
 // outside the Lua root (the reporter's layout), an editor script and an Exclude From Build match are
-// the editor's; in the default layout (the Lua root is the project) the mock ships and is read, and
-// gives no module
+// the editor's (a new project's assets/ and scripts/ folders); in the flat layout (a project.yaml
+// without the keys: the Lua root is the project) the mock ships and is read, and gives neither video
+// nor runtimeshaders
 TEST(ModuleUsage, TheScanReadsWhatTheExportShips) {
     const std::string mock = "local M = {}\nfunction M.show(s)\n  Native.emitMock('Wortise', 'event', {paused = s.paused})\nend\nreturn M\n";
     const std::string menu = "---@menu Tools/Rebuild UI\nfunction rebuild() local d = UIDocument(nil, 0) end\n";
@@ -517,9 +518,11 @@ TEST(ModuleUsage, TheScanReadsWhatTheExportShips) {
         project.setSkipProjectLock(true);
         std::string error;
         ASSERT_TRUE(project.createProjectAt(dir.path() / "Default", "Default", &error)) << error;
+        project.setAssetsDir(".");
+        project.setLuaDir(".");
         const ModuleScan scan = ModuleUsageDetector::collect(&project);
         const std::set<std::string> paths = scanned(scan);
-        EXPECT_TRUE(paths.count("plugins/native/Wortise/mocks/Wortise.lua")) << "the default layout's Lua root ships it";
+        EXPECT_TRUE(paths.count("plugins/native/Wortise/mocks/Wortise.lua")) << "the flat layout's Lua root ships it";
         EXPECT_TRUE(paths.count("hud.lua"));
         EXPECT_FALSE(paths.count("Editor/Tools.lua")) << "an editor script never ships";
         const ModuleUsage usage = ModuleUsageDetector::analyze(scan);
