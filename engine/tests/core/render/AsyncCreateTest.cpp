@@ -1375,12 +1375,14 @@ TEST_F(VariantSwitchGpu, SsaoOnKeepsATexturedMeshDrawn){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
-// a material texture that flips the built-in Lit's variant (a normal map): the image loads while
-// the loaded variant draws (the prediction waits for it as the load would), then the switch
+// a material texture that flips the built-in Lit's variant (a normal map over its base colour
+// texture: the same vertex inputs): the image loads while the loaded variant draws (the prediction
+// waits for it as the load would), then the switch, its warm draw made ahead
 TEST_F(VariantSwitchGpu, ANormalMapAddedKeepsTheMeshDrawn){
     JASPER_REQUIRE_GPU();
     SokolAsyncCreate::setWarmDrawsHeld(true);
     addQuads(1, "");
+    quads[0]->setTexture("picking/tiles.png");
     const size_t quadPixels = loadAndMeasure();
     ASSERT_GT(quadPixels, 0u);
     const uint64_t before = meshOf(0).submeshes[0].shaderProperties;
@@ -1393,24 +1395,41 @@ TEST_F(VariantSwitchGpu, ANormalMapAddedKeepsTheMeshDrawn){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
-// the same with an image that does not exist: its failed load binds the fallback, the switch is
-// not held past it, and the mesh draws in every frame
-TEST_F(VariantSwitchGpu, AMissingNormalMapStillSwitches){
+// a base colour texture on a mesh that had none: its variant reads the UVs (a vertex input the
+// loaded one has not), so its pipelines are made by the reload and its warm draw cannot be made
+// ahead (prewarmWith: another layout). The colour pass's first draw is the one backstop draw
+TEST_F(VariantSwitchGpu, ATextureThatAddsUvsUsesTheBackstopOnce){
     JASPER_REQUIRE_GPU();
     SokolAsyncCreate::setWarmDrawsHeld(true);
     addQuads(1, "");
     const size_t quadPixels = loadAndMeasure();
     ASSERT_GT(quadPixels, 0u);
     const uint64_t before = meshOf(0).submeshes[0].shaderProperties;
-    {
-        LogCapture missing;
-        quads[0]->setNormalTexture("variant_switch/missing.png");
-        const VariantSwitchRun run = runSwitch(quadPixels);
-        ASSERT_TRUE(run.settled) << "the switch waited past the failed load";
-        EXPECT_NE(meshOf(0).submeshes[0].shaderProperties, before);
-        EXPECT_EQ(run.emptyFrames, 0) << "of " << run.frames << " frames, some drew no quad";
-        EXPECT_LT(run.frames, 120) << "nothing waits past the load's failure";
-    }
+    quads[0]->setTexture("picking/tiles.png");
+    const VariantSwitchRun run = runSwitch(quadPixels);
+    ASSERT_TRUE(run.settled);
+    EXPECT_NE(meshOf(0).submeshes[0].shaderProperties, before) << "the textured variant reads the UVs";
+    EXPECT_EQ(run.emptyFrames, 0) << "of " << run.frames << " frames, some drew no quad";
+    EXPECT_EQ(run.backstopDraws, 1u) << "the colour pass's first draw on the new layout";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// an image that does not exist: its failed load binds the fallback, nothing waits past it, and the
+// mesh draws in every frame
+TEST_F(VariantSwitchGpu, AMissingTextureNeverHoldsTheMesh){
+    JASPER_REQUIRE_GPU();
+    SokolAsyncCreate::setWarmDrawsHeld(true);
+    addQuads(1, "");
+    quads[0]->setTexture("picking/tiles.png");
+    const size_t quadPixels = loadAndMeasure();
+    ASSERT_GT(quadPixels, 0u);
+    LogCapture missing;
+    quads[0]->setNormalTexture("variant_switch/missing.png");
+    const VariantSwitchRun run = runSwitch(quadPixels);
+    ASSERT_TRUE(run.settled) << "the mesh waited past the failed load";
+    EXPECT_EQ(run.emptyFrames, 0) << "of " << run.frames << " frames, some drew no quad";
+    EXPECT_LT(run.frames, 120) << "nothing waits past the load's failure";
+    EXPECT_GE(missing.count(D_LOG_ERROR, "missing.png"), 1u) << "the load failed (and said so)";
 }
 
 // a first appearance keeps S32 R4: a mesh never drawn waits for its warm draw
@@ -1419,10 +1438,11 @@ TEST_F(VariantSwitchGpu, AFirstAppearanceWaitsForItsWarmDraw){
     SokolAsyncCreate::setWarmDrawsHeld(true);
     addQuads(1, "variant_switch/probe");
     const uint32_t backstopBefore = ObjectRender::getWarmBackstopDrawCount();
-    // never released: loaded, then waiting for its warm draws
-    Scene* current = &scene;
-    ASSERT_TRUE(GpuEnvironment::runFrames([current](){
-        return current->getSystem<RenderSystem>()->isAllLoaded() && SystemRender::getGpuCreationStats().pendingWarmDraws > 0;
+    // never released: loaded, then waiting for its warm draws (a pending warm draw is not loaded
+    // for isAllLoaded, R9)
+    MeshComponent& loading = meshOf(0);
+    ASSERT_TRUE(GpuEnvironment::runFrames([&loading](){
+        return loading.loaded && SystemRender::getGpuCreationStats().pendingWarmDraws > 0;
     }, 3000));
     GpuEnvironment::drawFrames(2);
     EXPECT_EQ(covered(readAsyncCreateTarget()), 0u) << "drawn before its warm draw";
