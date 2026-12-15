@@ -486,6 +486,30 @@ TEST_F(ClipPool, PollOrLoadInvalidateAndRelease){
     EXPECT_TRUE(weak.expired()) << "nothing but the pool held it";
 }
 
+// A clip its job cached is the pool's once it is polled: the worker lets go of the job's task a
+// moment after it finished, and releaseUnused right then still frees the clip nobody holds (the
+// SoundPool flake, #1191)
+TEST_F(ClipPool, AClipPolledFromItsJobIsNotHeldByIt){
+    animtest::writeAsset(p("taken.anim"), largeClipText(4));
+    AsyncLoadingOn async;
+    AnimationClipPoolTestHooks hooks;
+    hooks.singleThreaded = [](){ return false; };
+    setAnimationClipPoolTestHooks(hooks);
+    bool loading = false;
+    EXPECT_FALSE(AnimationClipPool::pollOrLoad(p("taken.anim"), loading));
+    ASSERT_TRUE(loading);
+    // the worker that has not let go yet: a second handle of the job, finished
+    jobs::TaskRef late = animationClipPoolPendingLoad(p("taken.anim"));
+    ASSERT_TRUE(late.isValid());
+    late.wait();
+    std::shared_ptr<const AnimationClip> clip = clipPoolPollUntilDone(p("taken.anim"));
+    ASSERT_TRUE(clip);
+    std::weak_ptr<const AnimationClip> weak = clip;
+    clip.reset();
+    AnimationClipPool::releaseUnused(p("taken.anim"));
+    EXPECT_TRUE(weak.expired()) << "nothing but the pool held it";
+}
+
 // Generations come from one counter: no two (key, version) pairs share a number
 TEST_F(ClipPool, GenerationsAreUniqueAcrossKeys){
     std::set<uint64_t> seen;
