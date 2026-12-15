@@ -1481,6 +1481,9 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   there within a day; the nightly's report opens or updates its issue. Full runs build it, a push
   does not (it keeps no cache). There are no iOS
   CMake toolchain files: `ios` builds the Xcode project, not CMake.
+- **A merge-queue entry plans the whole group**: its diff is `git merge-base origin/main <group head>`..head,
+  every PR ahead of it plus its own, not `merge_group.base_sha` (the previous entry), so the run of the
+  group's last entry covers everything the queue lands with it.
 - **MCP in the merge queue** is planned from the coverage map, not the whole suite: a regression the
   map misses is the nightly's to find. A planned file outside the CI suite (it needs the fixture
   project, or is `CI_EXCLUDED`) is listed under "not run in CI"; `MCP_SUITE=all` locally covers it.
