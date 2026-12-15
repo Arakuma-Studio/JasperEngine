@@ -365,7 +365,14 @@ namespace jasperengine::editor {
         // MSVC's /MP processMax accepts at most 65536, making this the universal
         // (machine-independent) ceiling for a stored Parallel Jobs value.
         static constexpr unsigned int MAX_SUPPORTED_PARALLEL_BUILD_JOBS = 65536;
+        // Parallel Jobs "automatic": the compiles this machine's memory holds, never more than its cores
+        // (automaticParallelBuildJobs of its logical CPUs and HostServices::systemMemoryMiB)
         static unsigned int getAutomaticParallelBuildJobs();
+        // tools/ci/build_jobs.py's rule, so the editor and CI agree: the memory to the nearest GiB over
+        // 2.5 GiB a compile (4 GiB a unity or sanitizer one), within the cores, at least 1; memory 0
+        // (unknown) leaves the cores
+        static unsigned int automaticParallelBuildJobs(unsigned int cores, unsigned long long memoryMiB, bool unity);
+        // the most a stored or given Parallel Jobs may be: 4 a logical CPU (never bounded by memory)
         static unsigned int getMaxParallelBuildJobs();
         // cmake --build's --parallel for the tree configured at buildPath: `jobs`, but 1 under a
         // Visual Studio generator. There each project's cl already compiles `jobs` files at once
