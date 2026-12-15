@@ -80,11 +80,11 @@ TEST(HtmlUIVideoStubTest, LogsOncePerDocument){
         // a script's createElement: no document yet, said once for all of them
         if (menu) {
             Rml::ElementPtr made = menu->CreateElement("video");
-            EXPECT_NE(made, nullptr);
+            EXPECT_TRUE(made != nullptr);
         }
         if (hud) {
             Rml::ElementPtr made = hud->CreateElement("VIDEO");
-            EXPECT_NE(made, nullptr);
+            EXPECT_TRUE(made != nullptr);
         }
         context->Update();
         Rml::RemoveContext("video-stub");

@@ -503,13 +503,14 @@ TEST(ModuleUsage, TheScanReadsWhatTheExportShips) {
     };
     jasperengine::test::TempDir dir;
     {
+        // written first: the project lists its files when it is made
+        dir.write("Default/plugins/native/Wortise/mocks/Wortise.lua", mock);
+        dir.write("Default/hud.lua", "local doc = UIDocument(self.scene, self.entity)\n");
+        dir.write("Default/Editor/Tools.lua", menu);
         Project project;
         project.setSkipProjectLock(true);
         std::string error;
         ASSERT_TRUE(project.createProjectAt(dir.path() / "Default", "Default", &error)) << error;
-        dir.write("Default/plugins/native/Wortise/mocks/Wortise.lua", mock);
-        dir.write("Default/hud.lua", "local doc = UIDocument(self.scene, self.entity)\n");
-        dir.write("Default/Editor/Tools.lua", menu);
         const ModuleScan scan = ModuleUsageDetector::collect(&project);
         const std::set<std::string> paths = scanned(scan);
         EXPECT_TRUE(paths.count("plugins/native/Wortise/mocks/Wortise.lua")) << "the default layout's Lua root ships it";
@@ -522,10 +523,6 @@ TEST(ModuleUsage, TheScanReadsWhatTheExportShips) {
         project.releaseScenes();
     }
     {
-        Project project;
-        project.setSkipProjectLock(true);
-        std::string error;
-        ASSERT_TRUE(project.createProjectAt(dir.path() / "Port", "Port", &error)) << error;
         // the HTML UI without a shader-relevant name: a document's video would count
         dir.write("Port/scripts/hud.lua", "InputActions.bindVirtualStick(el, 'move')\n");
         dir.write("Port/scripts/dev/cheats.lua", "local m = Mesh(self.scene)\n");
@@ -534,6 +531,10 @@ TEST(ModuleUsage, TheScanReadsWhatTheExportShips) {
         dir.write("Port/assets/ui/Editor/Tools.lua", menu);
         dir.write("Port/docs/intro.html", "<body><video src='intro.webm'></video></body>");
         dir.write("Port/plugins/native/Wortise/mocks/Wortise.lua", mock);
+        Project project;
+        project.setSkipProjectLock(true);
+        std::string error;
+        ASSERT_TRUE(project.createProjectAt(dir.path() / "Port", "Port", &error)) << error;
         project.setAssetsDir("assets");
         project.setLuaDir("scripts");
         AssetStrippingSettings stripping;
