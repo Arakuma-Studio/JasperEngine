@@ -59,19 +59,22 @@ namespace{
         // whose mesh, when it has one, a GameObject of its name holds; -1 without one
         int collapsedRoot = -1;
         std::string collapsedMeshPath;
+        // each node's parent node in that layout (-1: under the model root)
+        std::vector<int> parents;
     };
 
     // buildGLTFNodeHierarchy's layout: the parent of a node is the last node listing it as a child
     // (loadGLTF's nodesParent), nodes without one sit under the model root, siblings keep node index
     // order. A node listing itself, or a parent loop (invalid files), goes under the model root. A
     // collapsed root is the model root: its children sit under it as nodes without a parent do.
-    NodePaths computeNodePaths(const tinygltf::Model& model){
-        const size_t count = model.nodes.size();
-        const int collapsedRoot = MeshSystem::getCollapsedRootNode(model);
+    // `names` as the file has them (an empty one is loadGLTF's "Node <i>")
+    NodePaths computeNodePaths(const std::vector<std::string>& names, const std::vector<std::vector<int>>& children,
+                               int collapsedRoot){
+        const size_t count = names.size();
         std::vector<int> parents(count, -1);
-        for (size_t i = 0; i < count; i++){
+        for (size_t i = 0; i < count && i < children.size(); i++){
             if ((int)i == collapsedRoot) continue;
-            for (int child : model.nodes[i].children){
+            for (int child : children[i]){
                 if (child >= 0 && (size_t)child < count && (size_t)child != i) parents[child] = (int)i;
             }
         }
@@ -91,7 +94,7 @@ namespace{
         std::vector<bool> ownAddressable(count);
         std::map<std::pair<int, std::string>, int> siblings;
         for (size_t i = 0; i < count; i++){
-            std::string name = nodeName(model, i);
+            std::string name = names[i].empty() ? "Node " + std::to_string(i) : names[i];
             int index = siblings[{parents[i], name}]++;
             ownAddressable[i] = anim::isAddressableName(name);   // ClipBinding's rule (spec 9.R39)
             segments[i] = pathSegment(name, index);
@@ -127,7 +130,20 @@ namespace{
             out.paths[collapsedRoot].clear();
             out.addressable[collapsedRoot] = true;
         }
+        out.parents = std::move(parents);
         return out;
+    }
+
+    NodePaths computeNodePaths(const tinygltf::Model& model){
+        std::vector<std::string> names;
+        std::vector<std::vector<int>> children;
+        names.reserve(model.nodes.size());
+        children.reserve(model.nodes.size());
+        for (const tinygltf::Node& node : model.nodes){
+            names.push_back(node.name);
+            children.push_back(node.children);
+        }
+        return computeNodePaths(names, children, MeshSystem::getCollapsedRootNode(model));
     }
 
     std::vector<std::string> animationNames(const tinygltf::Model& model){
@@ -539,6 +555,13 @@ int anim::findModelClip(const tinygltf::Model& model, const std::string& clip){
 
 std::vector<std::string> anim::modelNodePaths(const tinygltf::Model& model){
     return computeNodePaths(model).paths;
+}
+
+void anim::modelNodeLayout(const std::vector<std::string>& names, const std::vector<std::vector<int>>& children, int collapsedRoot,
+                           std::vector<std::string>& paths, std::vector<int>& parents){
+    NodePaths nodes = computeNodePaths(names, children, collapsedRoot);
+    paths = std::move(nodes.paths);
+    parents = std::move(nodes.parents);
 }
 
 bool anim::buildSubClip(const tinygltf::Model& model, int animationIndex, ClipData& out,
