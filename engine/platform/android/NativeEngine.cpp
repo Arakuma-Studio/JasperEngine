@@ -35,6 +35,7 @@
 #include "input/TextEntry.h"
 #include "Screen.h"
 #include "Log.h"
+#include "util/PlatformRules.h"
 #include "debug/RemoteConsole.h"
 #include "render/GpuWorkerContext.h"
 #include "render/SystemRender.h"
@@ -1298,6 +1299,12 @@ void NativeEngine::doFrame() {
     // a rotation changes the display rotation; a half turn changes nothing else
     const bool rotated = refreshDisplayRotation();
 
+    // (the view's size with the rotation and Screen.orientation they make, a line a change past the game's
+    // log level: tools/android-emulator-test.sh --rotation-check compares them with the system's)
+    if (rotated || width != mSurfWidth || height != mSurfHeight) {
+        __android_log_print(ANDROID_LOG_INFO, "JasperEngine", "[android] view %dx%d rotation %d orientation %d", width, height,
+                            mDisplayRotation, (int)jasperengine::PlatformRules::orientationFromRotation(mDisplayRotation, mNaturalPortrait));
+    }
     if (width != mSurfWidth || height != mSurfHeight || mViewChangePending) {
         mSurfWidth = width;
         mSurfHeight = height;

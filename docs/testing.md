@@ -393,6 +393,10 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   alternate), one MainActivity left, the cold start's rotation turns reported as often on it (values not
   checked) and a screen that is not blank; the
   nightly's Android emulator check (tools/ci/enginelib_link.py) runs both.
+- `--rotation-check` turns the display (`user_rotation` 1, 3, 0) once the engine is ready and
+  requires, after each turn, the engine's last `[android] view WxH rotation R orientation O` line to
+  name the system's rotation (`dumpsys window displays`) and a size of that shape. The nightly's
+  Android emulator check runs it.
 - `--expect` matches a `logcat -v tag` line: `W/JasperEngine: [render] text` checks the priority,
   the tag and the text. `--ordered` requires the order given, `--forbid` fails on a line,
   `--expect-file` reads expectations one per line. A `FATAL EXCEPTION`, a native crash of the

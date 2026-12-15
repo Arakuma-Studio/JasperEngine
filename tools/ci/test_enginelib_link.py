@@ -331,6 +331,7 @@ class Routes(unittest.TestCase):
             # a relaunch with CLEAR_TASK and a stacked instance: one engine run at a time
             self.assertIn("clear-task", seen["args"])
             self.assertIn("stack", seen["args"])
+            self.assertIn("--rotation-check", seen["args"])
             self.assertIsNotNone(seen["env"])
             self.assertNotIn("JASPER_DOCKER_IMAGE", seen["env"])
             self.assertEqual(seen["env"]["PATH"], el.os.environ["PATH"])

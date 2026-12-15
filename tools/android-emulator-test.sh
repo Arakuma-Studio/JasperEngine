@@ -43,6 +43,13 @@
 #                       not blank (task-relaunch.png, tools/android-screen-check.py); --two-finger-tap
 #                       and --ime act after it, on the surviving instance
 #   --task-relaunch-after SECONDS  when --task-relaunch starts the activity again
+#   --rotation-check    once the engine's ready line is in (after --task-relaunch, on the survivor),
+#                       turn the display (user_rotation 1, 3, 0: a quarter turn, a half turn, back)
+#                       and after each require the engine's last '[android] view WxH rotation R
+#                       orientation O' line to name the rotation the system has (dumpsys window) and
+#                       a size of the same shape (landscape orientation 3 or 4 wider than tall,
+#                       portrait 1 or 2 taller); the emulator's display is naturally portrait.
+#                       The game must allow rotation: a fixed orientation fails the check
 #   --view-loss         once the engine's ready line is in, the app goes to the background (Home),
 #                       gets a trim-memory call (COMPLETE: APP_CMD_LOW_MEMORY without a window drops
 #                       the EGL context) and comes back from the launcher. The run then needs a new
@@ -138,7 +145,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
-    sed -n '2,120p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,127p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -182,6 +189,7 @@ TAP_AFTER=10
 RELAUNCH=0
 TASK_RELAUNCH=""
 TASK_RELAUNCH_AFTER=14
+ROTATION_CHECK=0
 VIEW_LOSS=0
 ONCES=()
 KILL_AFTER=""
@@ -212,6 +220,7 @@ while [[ $# -gt 0 ]]; do
         --task-relaunch)
             [[ "$2" == clear-task || "$2" == stack ]] || { echo "android-emulator-test: --task-relaunch takes clear-task or stack (got $2)" >&2; exit 2; }
             TASK_RELAUNCH="${TASK_RELAUNCH:+$TASK_RELAUNCH }$2"; shift 2 ;;
+        --rotation-check) ROTATION_CHECK=1; shift ;;
         --task-relaunch-after)
             [[ "$2" =~ ^[0-9]+$ ]] || { echo "android-emulator-test: --task-relaunch-after takes seconds (got $2)" >&2; exit 2; }
             TASK_RELAUNCH_AFTER="$2"; shift 2 ;;
@@ -311,7 +320,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
     -v "$ROOT:/src" -w /src \
     -e HOME=/src/build/.cache/home \
     -e APK="$APK_IN" -e BUNDLETOOL="$BUNDLETOOL_IN" -e OUT="/src/$OUT" -e ORDERED="$ORDERED" -e TIMEOUT="$TIMEOUT" -e SECONDS_TO_RUN="$SECONDS_TO_RUN" \
-    -e TWO_FINGER_TAP="$TWO_FINGER_TAP" -e TAP_AFTER="$TAP_AFTER" -e RELAUNCH="$RELAUNCH" -e TASK_RELAUNCH="$TASK_RELAUNCH" -e TASK_RELAUNCH_AFTER="$TASK_RELAUNCH_AFTER" -e VIEW_LOSS="$VIEW_LOSS" -e READY="$READY" -e LOCALE_CHANGE="$LOCALE_CHANGE" \
+    -e TWO_FINGER_TAP="$TWO_FINGER_TAP" -e TAP_AFTER="$TAP_AFTER" -e RELAUNCH="$RELAUNCH" -e TASK_RELAUNCH="$TASK_RELAUNCH" -e TASK_RELAUNCH_AFTER="$TASK_RELAUNCH_AFTER" -e ROTATION_CHECK="$ROTATION_CHECK" -e VIEW_LOSS="$VIEW_LOSS" -e READY="$READY" -e LOCALE_CHANGE="$LOCALE_CHANGE" \
     -e IME_AFTER="$IME_AFTER" -e IME_EDITOR_INFO="$IME_EDITOR_INFO" \
     -e EXPECT_NATIVE_CRASH="$EXPECT_NATIVE_CRASH" -e KILL_AFTER="$KILL_AFTER" \
     -e SCENES="${SCENES[*]+"${SCENES[*]}"}" -e SETPROPS="$SETPROP_LINES" -e PUSHES="$PUSH_LINES" -e SCREENSHOT_ON_PRESENT="$([[ -n "$GOLDEN" ]] && echo 1 || echo 0)" \
@@ -533,6 +542,41 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                     taskrelaunched="found        $TASK_RELAUNCH relaunch: one engine run at a time ($runs), one MainActivity, a rotation reached it"
                 fi
             done
+            # the rotation the engine reports against the one of the system after each turn (--rotation-check)
+            rotationchecked=""
+            if [[ "$ROTATION_CHECK" == 1 && -z "$crashes" ]]; then
+                start=$SECONDS
+                until adb logcat -d -v tag | grep -q "I/JasperEngine: Engine ready:"; do
+                    (( SECONDS - start > TIMEOUT )) && break
+                    sleep 1
+                done
+                sleep 3
+                adb shell settings put system accelerometer_rotation 0
+                rotationchecked="found        the engine reported the system rotation and a size of its shape after turns 1 3 0"
+                : > "$DIR/rotation-check.txt"
+                changed=0
+                for turn in 1 3 0; do
+                    adb shell settings put system user_rotation "$turn"
+                    # (JasperPlatform reads the rotation for 2 s after a display change)
+                    sleep 5
+                    system="$(adb shell dumpsys window displays 2>/dev/null | tr -d "\r" | grep -m1 -oE "mRotation=(ROTATION_)?[0-9]+" | grep -oE "[0-9]+$" || true)"
+                    [[ -n "$system" && "$system" -lt 4 ]] && system=$((system * 90))
+                    view="$(adb logcat -d -v tag | grep "I/JasperEngine: \[android\] view " | tail -1)"
+                    echo "turn $turn: system ${system:-?}, engine: ${view#*\] view }" >> "$DIR/rotation-check.txt"
+                    [[ "$system" != 0 ]] && changed=1
+                    read -r w h r o <<< "$(echo "$view" | sed -E "s/.*view ([0-9]+)x([0-9]+) rotation (-?[0-9]+) orientation ([0-9]+).*/\1 \2 \3 \4/")"
+                    if [[ -z "$system" || -z "$view" ]]; then
+                        rotationchecked="MISSING      the rotation after turn $turn (system: ${system:-none}, engine line: ${view:-none})"; break
+                    elif [[ "$r" != "$system" ]]; then
+                        rotationchecked="MISSING      the engine reporting rotation $system after turn $turn (it reports $r: rotation-check.txt)"; break
+                    elif { [[ "$o" == 3 || "$o" == 4 ]] && (( w <= h )); } || { [[ "$o" == 1 || "$o" == 2 ]] && (( w >= h )); }; then
+                        rotationchecked="MISSING      a size of the shape of orientation $o after turn $turn (${w}x${h}: rotation-check.txt)"; break
+                    fi
+                done
+                adb shell settings put system user_rotation 0
+                [[ "$rotationchecked" == found* && "$changed" == 0 ]] &&
+                    rotationchecked="MISSING      a display that turns (the system rotation stayed 0: a fixed orientation?)"
+            fi
             if [[ "$TWO_FINGER_TAP" == 1 ]]; then
                 ( sleep "$TAP_AFTER"; bash /src/tools/android-two-finger-tap.sh > "$DIR/tap.log" 2>&1 ) &
             fi
@@ -739,6 +783,10 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             if [[ -n "$taskrelaunched" ]]; then
                 echo "$taskrelaunched" >> "$DIR/result.txt"
                 [[ "$taskrelaunched" == found* ]] || result=1
+            fi
+            if [[ -n "$rotationchecked" ]]; then
+                echo "$rotationchecked" >> "$DIR/result.txt"
+                [[ "$rotationchecked" == found* ]] || result=1
             fi
             while IFS= read -r once; do
                 [[ -z "$once" ]] && continue

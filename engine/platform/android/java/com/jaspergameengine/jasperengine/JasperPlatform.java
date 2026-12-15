@@ -75,10 +75,19 @@ public final class JasperPlatform {
 		OrientationEventListener orientation;
 		DisplayManager displays;
 		DisplayManager.DisplayListener display;
+		// the rotation read again after a display change (see onDisplayChanged)
+		Handler handler;
+		Runnable reread;
+		int rereadsLeft;
 		// a PowerManager.OnThermalStatusChangedListener (API 29), and the PowerManager it was added to
 		PowerManager power;
 		Object thermal;
 	}
+
+	// after a display change the rotation is read every ROTATION_REREAD_MS for ROTATION_REREADS
+	// reads (2 s): the activity's view of the display follows the display's own change
+	private static final int ROTATION_REREAD_MS = 100;
+	private static final int ROTATION_REREADS = 20;
 
 	// each live activity's (the UI thread's: the lifecycle calls)
 	private static final Map<Activity, Listeners> listeners = new IdentityHashMap<>();
@@ -188,6 +197,8 @@ public final class JasperPlatform {
 			own.safeAreaGlobal = new ViewTreeObserver.OnGlobalLayoutListener() {
 				@Override
 				public void onGlobalLayout() {
+					// a rotation re-lays the window out once the activity has the new turn
+					updateDisplayRotation(activity);
 					updateSafeAreaInfo(activity);
 				}
 			};
@@ -202,11 +213,26 @@ public final class JasperPlatform {
 		DisplayManager displays = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
 		if (displays != null) {
 			own.displays = displays;
+			own.handler = new Handler(Looper.getMainLooper());
+			own.reread = new Runnable() {
+				@Override public void run() {
+					updateDisplayRotation(activity);
+					if (--own.rereadsLeft > 0) own.handler.postDelayed(this, ROTATION_REREAD_MS);
+				}
+			};
 			own.display = new DisplayManager.DisplayListener() {
 				@Override public void onDisplayAdded(int displayId) {}
 				@Override public void onDisplayRemoved(int displayId) {}
 				@Override public void onDisplayChanged(int displayId) {
 					updateDisplayRotation(activity);
+					// The activity's Display reports the rotation "corresponding to the activity"
+					// (Display.getRotation), which reaches the activity after this callback: here it is
+					// still the previous turn, and a half turn changes no configuration that would call
+					// it again. So it is read again on the UI thread for a while after the change
+					// (and in onConfigurationChanged and every layout pass)
+					own.rereadsLeft = ROTATION_REREADS;
+					own.handler.removeCallbacks(own.reread);
+					own.handler.postDelayed(own.reread, ROTATION_REREAD_MS);
 					// the cutout moves with a rotation: read again once the window has its new insets
 					View decor = activity.getWindow().getDecorView();
 					if (decor != null) {
@@ -220,6 +246,12 @@ public final class JasperPlatform {
 			};
 			displays.registerDisplayListener(own.display, new Handler(Looper.getMainLooper()));
 		}
+	}
+
+	// a quarter turn is a configuration change (configChanges keeps the activity): its view of the
+	// display has the new rotation here
+	public static void onConfigurationChanged(Activity activity) {
+		updateDisplayRotation(activity);
 	}
 
 	public static void onResume(Activity activity) {
@@ -255,6 +287,9 @@ public final class JasperPlatform {
 		}
 		if (own.displays != null && own.display != null) {
 			own.displays.unregisterDisplayListener(own.display);
+		}
+		if (own.handler != null && own.reread != null) {
+			own.handler.removeCallbacks(own.reread);
 		}
 	}
 

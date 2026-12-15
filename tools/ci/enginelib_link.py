@@ -17,7 +17,7 @@ jobs:
    (R6). The units it compiled are printed.
 3. The game runs: headless with a screenshot (Linux under Xvfb, Windows, macOS), the browser gate (web), the
    emulator check (Android, tools/android-emulator-test.sh --relaunch --task-relaunch clear-task --task-relaunch stack
-   --forbid E/JasperEngine and
+   --rotation-check --forbid E/JasperEngine and
    E/SwappyDisplayManager), the simulator to `Engine ready:` (iOS); --no-run skips it (the lane's build-only legs).
 4. --compare-local (AC6): the same build with `--engine-library local` (the shared tree, which compiles the
    engine, every module of the archive's variant: Strip Engine Code off in its copy, so both games hold the same
@@ -610,7 +610,9 @@ def run_game(build: Build) -> Path | None:
         # (--task-relaunch: the activity started again while it lives, as a launcher's CLEAR_TASK intent and an
         # intent stacking a second instance do: one engine run at a time in the process, the survivor drawing)
         run([REPO / "tools/android-emulator-test.sh", apk, "--relaunch", "--task-relaunch", "clear-task",
-             "--task-relaunch", "stack", "--forbid", "E/JasperEngine",
+             "--task-relaunch", "stack",
+             # the rotation the game reports is the system's after each turn, its size of the same shape
+             "--rotation-check", "--forbid", "E/JasperEngine",
              # Swappy's display manager from the app's dex (#971)
              "--forbid", "E/SwappyDisplayManager", "--out",
              emulator.relative_to(REPO)], cwd=REPO, env=env, timeout=1800, log=build.root / "run.log")

@@ -261,6 +261,8 @@ public class MainActivity extends GameActivity {
 	@Override
 	public void onConfigurationChanged(Configuration newConfig) {
 		super.onConfigurationChanged(newConfig);
+		if (engineDeferred) return;
+		JasperPlatform.onConfigurationChanged(this);
 		JasperNative.dispatchConfigurationChanged(newConfig);
 	}
 
