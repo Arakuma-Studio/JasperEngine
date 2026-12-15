@@ -85,6 +85,8 @@ namespace {
             {"bitDepth", "Bit Depth", "", 8.0f, 0.5f, 16.0f, C::Linear, LOFI_BITDEPTH}}});
         table.push_back({AudioEffectType::BassBoost, "bassboost", "Bass Boost", "Boosts the low frequencies", false, {
             {"boost", "Boost", "", 4.0f, 0.0f, 10.0f, C::Linear, BASSBOOST_BOOST}}});
+        table.push_back({AudioEffectType::PitchShift, "pitchshift", "Pitch Shifter", "Changes the pitch and keeps the speed (1 = off)", false, {
+            {"pitch", "Pitch", "", 1.0f, 0.5f, 2.0f, C::Linear, PitchShiftFilter::PITCH}}});
         table.push_back({AudioEffectType::Duck, "duck", "Duck", "Lowers this group while the side-chain group plays", false, {
             {"level", "Level", "", 0.5f, 0.0f, 1.0f, C::Linear, DUCK_LEVEL},
             {"attack", "Attack", "s", 0.1f, 0.0f, 5.0f, C::Linear, DUCK_ONRAMP},
@@ -231,6 +233,12 @@ std::unique_ptr<SoLoud::Filter> EffectFilters::make(AudioEffectType type, const 
             filter->setParams(param("boost"));
             return filter;
         }
+        case AudioEffectType::PitchShift: {
+            auto filter = std::make_unique<PitchShiftFilter>();
+            filter->pitch = param("pitch");
+            filter->sampleRate = sampleRate;
+            return filter;
+        }
         case AudioEffectType::Duck:
         case AudioEffectType::Limiter:
         case AudioEffectType::Unknown:
@@ -240,6 +248,10 @@ std::unique_ptr<SoLoud::Filter> EffectFilters::make(AudioEffectType type, const 
 }
 
 bool EffectFilters::atOffValue(AudioEffectType type, const ParamValue& value, float sampleRate) {
+    if (type == AudioEffectType::PitchShift) {
+        const AudioEffectParamInfo* pitch = AudioEffects::findParam(type, "pitch");
+        return AudioEffects::pitchShiftOff(value(*pitch), 1.0f);
+    }
     if (type != AudioEffectType::LowPass && type != AudioEffectType::HighPass) return false;
     const AudioEffectParamInfo* cutoff = AudioEffects::findParam(type, "cutoff");
     const float hz = std::clamp(value(*cutoff), cutoff->minValue, cutoff->maxValue);
