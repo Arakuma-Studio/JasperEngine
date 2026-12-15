@@ -2653,10 +2653,24 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
             if (!entityDeleted && ImGui::MenuItem(ICON_FA_COPY "  Duplicate", shortcutText("edit.duplicate"), false, !node.isLocked)) {
                 CommandHandle::get(sceneId)->addCommandNoMerge(new DuplicateEntityCmd(project, sceneId, targets));
             }
-            if (!entityDeleted && ImGui::MenuItem(ICON_FA_TRASH "  Delete", shortcutText("edit.delete"), false, !node.isLocked)) {
+            // a model's part: Delete leaves it out of the model (its Removed Parts, #1061)
+            if (!entityDeleted && ImGui::MenuItem(ICON_FA_TRASH "  Delete", shortcutText("edit.delete"), false,
+                                                  !node.isLocked || (node.isModelNode && !node.isPlayCreated))) {
                 // One command for all of them: one snapshot pass and one undo step
                 if (!targets.empty()) {
                     CommandHandle::get(sceneId)->addCommandNoMerge(new DeleteEntityCmd(project, sceneId, targets));
+                }
+                entityDeleted = true;
+            }
+            const bool keepOnly = !entityDeleted && node.isModelNode && !node.isPlayCreated && ImGui::MenuItem(ICON_FA_FILTER "  Keep Only This Part");
+            if (!entityDeleted && node.isModelNode && !node.isPlayCreated) UIProbe::item("hierarchy.menu.keepOnlyPart");
+            if (keepOnly) {
+                std::string error;
+                Command* keep = ModelLoadCmd::keepOnlyPart(project, sceneId, node.id, error);
+                if (keep) {
+                    CommandHandle::get(sceneId)->addCommandNoMerge(keep);
+                } else {
+                    Out::warning("%s", error.c_str());
                 }
                 entityDeleted = true;
             }
@@ -3274,8 +3288,11 @@ namespace {
             row.hasTransform = hasTransform;
             row.isLocked = locks.get(entity) != NULL_ENTITY;
             row.canEditModelHierarchy = false;
+            row.isModelNode = false;
             row.hierarchyReason.clear();
             if (modelAncestor != NULL_ENTITY){
+                const ModelComponent& model = scene->getComponent<ModelComponent>(modelAncestor);
+                row.isModelNode = model.gltfModel && editor::ProjectUtils::isModelNode(model, entity);
                 row.isLocked = row.isLocked || editor::ProjectUtils::getModelBranchOwner(scene, entity) != NULL_ENTITY;
                 row.canEditModelHierarchy = editor::ProjectUtils::canEditModelBranch(scene, entity, &row.hierarchyReason);
             }

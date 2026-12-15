@@ -3923,6 +3923,44 @@ std::string MeshSystem::getModelNodePath(const tinygltf::Model& gltf, int nodeId
     return anim::modelNodePaths(gltf)[static_cast<size_t>(nodeIdx)];
 }
 
+std::vector<std::string> MeshSystem::removedPartsKeepingOnly(const tinygltf::Model& gltf, int nodeIdx) {
+    std::vector<std::string> out;
+    if (!isValidGLTFIndex(nodeIdx, gltf.nodes)) {
+        return out;
+    }
+    std::vector<std::string> names;
+    std::vector<std::vector<int>> children;
+    for (const tinygltf::Node& node : gltf.nodes) {
+        names.push_back(node.name);
+        children.push_back(node.children);
+    }
+    const int collapsedRoot = getCollapsedRootNode(gltf);
+    std::vector<std::string> paths;
+    std::vector<int> parents;
+    anim::modelNodeLayout(names, children, collapsedRoot, paths, parents);
+    const size_t count = names.size();
+    std::vector<bool> kept(count, false);
+    // the part, the nodes holding it, and every node under it (the parents are loop free)
+    for (int current = nodeIdx; current >= 0; current = parents[static_cast<size_t>(current)]) {
+        kept[static_cast<size_t>(current)] = true;
+    }
+    for (size_t i = 0; i < count; i++) {
+        for (int current = static_cast<int>(i); current >= 0; current = parents[static_cast<size_t>(current)]) {
+            if (current == nodeIdx) {
+                kept[i] = true;
+                break;
+            }
+        }
+    }
+    for (size_t i = 0; i < count; i++) {
+        const int parent = parents[i];
+        // the model itself (a collapsed root) is never an entry
+        if (kept[i] || static_cast<int>(i) == collapsedRoot || paths[i].empty()) continue;
+        if (parent < 0 || kept[static_cast<size_t>(parent)]) out.push_back(paths[i]);
+    }
+    return out;
+}
+
 std::string MeshSystem::removedPartsRefusal(const tinygltf::Model& gltf, const ModelComponent& model,
                                             const std::vector<bool>& removed, bool clipEntities) {
     auto isRemoved = [&removed](int node) {
@@ -3952,7 +3990,7 @@ std::string MeshSystem::removedPartsRefusal(const tinygltf::Model& gltf, const M
         keptMesh = gltf.nodes[i].mesh >= 0 && !isRemoved(static_cast<int>(i));
     }
     if (!keptMesh) {
-        return "it would leave the model no mesh: delete the model instead";
+        return "it would leave the model no mesh: delete the model instead, or hide the part (set_entity_state active false)";
     }
     // a skin drawn by a part that stays needs every one of its bones
     const bool hierarchy = !model.nodesIdMapping.empty();
