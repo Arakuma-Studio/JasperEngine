@@ -14,6 +14,9 @@
 #include "Project.h"
 #include "Scene.h"
 #include "animation/ClipBinding.h"
+#include "command/CommandHandle.h"
+#include "command/type/CreateEntityCmd.h"
+#include "command/type/ModelLoadCmd.h"
 #include "component/MeshComponent.h"
 #include "component/ModelComponent.h"
 #include "component/Transform.h"
@@ -36,6 +39,7 @@
 #include "texture/Texture.h"
 #include "Log.h"
 #include "util/AssetDatabase.h"
+#include "util/FbxImporter.h"
 #include "util/PngWriter.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VisualEffectDocument.h"
@@ -44,6 +48,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <functional>
 #include <iterator>
@@ -696,6 +702,257 @@ TEST_F(HotReloadServiceTests, AQueuedModelReloadSaysLoadingUntilItRuns) {
     EXPECT_FALSE(project.isModelReloadPending("models/crate.fbx"));
     EXPECT_FALSE(mcp::McpValues::isModelLoading(&project, scene->id, entity));
     scene->scene->destroyEntity(entity);
+}
+
+namespace {
+
+    struct ArcadeNode {
+        const char* name;
+        double x;
+        double y;
+        double z;
+    };
+
+    // the arcade port's ArcadeScene.fbx in small: nodes each drawing a 2 m cube, under the file's
+    // root (metres, y up); `note` changes the file's bytes and nothing of its nodes
+    std::string arcadeFbx(const std::vector<ArcadeNode>& nodes, const std::string& note) {
+        std::string text =
+            "; FBX 7.4.0 project file\n; " + note + "\n"
+            "FBXHeaderExtension:  {\n\tFBXHeaderVersion: 1003\n\tFBXVersion: 7400\n}\n"
+            "GlobalSettings:  {\n\tVersion: 1000\n\tProperties70:  {\n"
+            "\t\tP: \"UpAxis\", \"int\", \"Integer\", \"\",1\n\t\tP: \"UpAxisSign\", \"int\", \"Integer\", \"\",1\n"
+            "\t\tP: \"FrontAxis\", \"int\", \"Integer\", \"\",2\n\t\tP: \"FrontAxisSign\", \"int\", \"Integer\", \"\",1\n"
+            "\t\tP: \"CoordAxis\", \"int\", \"Integer\", \"\",0\n\t\tP: \"CoordAxisSign\", \"int\", \"Integer\", \"\",1\n"
+            "\t\tP: \"UnitScaleFactor\", \"double\", \"Number\", \"\",100\n\t}\n}\n"
+            "Documents:  {\n\tCount: 1\n\tDocument: 1000, \"\", \"Scene\" {\n\t\tRootNode: 0\n\t}\n}\n"
+            "Objects:  {\n"
+            "\tGeometry: 100, \"Geometry::Cube\", \"Mesh\" {\n"
+            "\t\tVertices: *24 {\n\t\t\ta: -1,-1,-1,1,-1,-1,1,1,-1,-1,1,-1,-1,-1,1,1,-1,1,1,1,1,-1,1,1\n\t\t}\n"
+            "\t\tPolygonVertexIndex: *24 {\n\t\t\ta: 0,3,2,-2,4,5,6,-8,0,1,5,-5,3,7,6,-3,0,4,7,-4,1,2,6,-6\n\t\t}\n"
+            "\t\tGeometryVersion: 124\n\t}\n";
+        std::string connections;
+        for (size_t i = 0; i < nodes.size(); i++) {
+            char values[512];
+            std::snprintf(values, sizeof(values),
+                          "\tModel: %d, \"Model::%s\", \"Mesh\" {\n\t\tVersion: 232\n\t\tProperties70:  {\n"
+                          "\t\t\tP: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",%.8g,%.8g,%.8g\n"
+                          "\t\t\tP: \"Lcl Rotation\", \"Lcl Rotation\", \"\", \"A\",0,0,0\n"
+                          "\t\t\tP: \"Lcl Scaling\", \"Lcl Scaling\", \"\", \"A\",1,1,1\n\t\t}\n\t}\n",
+                          200 + static_cast<int>(i), nodes[i].name, nodes[i].x, nodes[i].y, nodes[i].z);
+            text += values;
+            const std::string id = std::to_string(200 + i);
+            connections += "\tC: \"OO\"," + id + ",0\n\tC: \"OO\",100," + id + "\n";
+        }
+        return text + "}\nConnections:  {\n" + connections + "}\n";
+    }
+
+    const ArcadeNode kArcades{"Arcades", 2.99241874, 8.39878, 11.51492};
+    const ArcadeNode kPlane{"Plane", 0.0, 7.7743487, 0.0};
+
+    // the FBX and its sidecar written, and converted now (what the editor's import queue does)
+    void importArcade(Project& project, const fs::path& fbx, const std::string& text, bool collapse) {
+        hotReloadServiceWriteText(fbx, text);
+        hotReloadServiceWriteText(fs::path(fbx.string() + ".meta"), std::string("import:\n  modelImporter:\n    version: 1\n    collapseSingleRoot: ") +
+                                                                    (collapse ? "true" : "false") + "\n");
+        const FbxImporter::Result result = FbxImporter::import(fbx, project.getImportedModelPath(fbx), project.getAssetsPath(), true);
+        ASSERT_TRUE(result.success) << result.error;
+    }
+
+    // a new import of the file, reloaded into the open scenes as the editor's frames do
+    void reimportArcade(Project& project, const fs::path& fbx, const std::string& text, bool collapse) {
+        importArcade(project, fbx, text, collapse);
+        ModelReloadTestAccess::queue(project, fbx);
+        EXPECT_TRUE(ModelReloadTestAccess::apply(project).empty());
+    }
+
+    // a Model GameObject loaded by the editor's own command, as create_entity makes one
+    Entity createArcadeModel(Project& project, uint32_t sceneId, const std::string& path, bool preserve) {
+        CreateEntityCmd* create = new CreateEntityCmd(&project, sceneId, "ArcadeScene", EntityCreationType::MODEL);
+        create->setQuiet(true);
+        CommandHandle::get(sceneId)->addCommandNoMerge(create);
+        const Entity entity = create->getEntity();
+        project.getScene(sceneId)->scene->getComponent<ModelComponent>(entity).preserveHierarchy = preserve;
+        CommandHandle::get(sceneId)->addCommandNoMerge(new ModelLoadCmd(&project, sceneId, entity, path));
+        return entity;
+    }
+
+    float partX(Scene& scene, Entity model, const std::string& name) {
+        const Entity part = hotReloadNamed(scene, model, name);
+        return part != NULL_ENTITY ? scene.getComponent<Transform>(part).position.x : -1000.0f;
+    }
+
+    // the model's GameObjects named `name`
+    int partsNamed(Scene& scene, Entity root, const std::string& name) {
+        int count = 0;
+        for (Entity child : anim::getChildren(&scene, root)) {
+            count += (scene.getEntityName(child) == name ? 1 : 0) + partsNamed(scene, child, name);
+        }
+        return count;
+    }
+
+    std::string joinedWarnings(Project& project) {
+        std::string text;
+        for (const std::string& line : project.takeModelReloadWarnings()) text += line + "\n";
+        return text;
+    }
+
+}
+
+TEST_F(HotReloadServiceTests, AReimportKeepsWhatTheSceneSetOnTheModelsParts) {
+    // the arcade port (no issue): Menu.scene placed ArcadeScene.fbx's part Arcades at X 4.8 (the
+    // file says 2.99) and was saved; a reimport of the FBX reloaded the open scene's model, which
+    // put the part back at the file's X and marked the scene unsaved, and the export shipped that.
+    // A part keeps its GameObject and what the scene set on it by node name; a field still at the
+    // old file's value takes the new one; a node the file adds gets a part, one it drops loses its
+    // part (said once, and to an export's report)
+    SceneProject* sceneProject = project.getSelectedScene();
+    ASSERT_NE(sceneProject, nullptr);
+    ASSERT_NE(sceneProject->scene, nullptr);
+    const uint32_t sceneId = sceneProject->id;
+    Scene& scene = *sceneProject->scene;
+    CommandHistory* history = CommandHandle::get(sceneId);
+    struct Layout { const char* name; bool preserve; bool collapse; };
+    for (const Layout& layout : {Layout{"flat_parts", false, false}, Layout{"node_hierarchy", true, false},
+                                 Layout{"flat_collapsed", false, true}, Layout{"hierarchy_collapsed", true, true}}) {
+        SCOPED_TRACE(layout.name);
+        const fs::path fbx = (project.getAssetsPath() / "models" / (std::string("arcade_") + layout.name + ".fbx")).lexically_normal();
+        const fs::path glb = project.getImportedModelPath(fbx);
+        importArcade(project, fbx, arcadeFbx({kArcades, kPlane}, "first"), layout.collapse);
+        const Entity model = createArcadeModel(project, sceneId, fbx.generic_string(), layout.preserve);
+        const Entity arcades = hotReloadNamed(scene, model, "Arcades");
+        const Entity plane = hotReloadNamed(scene, model, "Plane");
+        ASSERT_NE(arcades, NULL_ENTITY);
+        ASSERT_NE(plane, NULL_ENTITY);
+        const float fileX = partX(scene, model, "Arcades");
+        const float planeX = partX(scene, model, "Plane");
+        const float sceneX = fileX + 1.80758126f;   // 4.8 in the port
+        scene.getComponent<Transform>(arcades).position.x = sceneX;
+        scene.getComponent<Transform>(arcades).needUpdate = true;
+        sceneProject->isModified = false;   // saved
+        joinedWarnings(project);
+
+        // the same nodes, other bytes: a new import whose nodes say what they said
+        reimportArcade(project, fbx, arcadeFbx({kArcades, kPlane}, "second"), layout.collapse);
+        const ModelComponent& loaded = scene.getComponent<ModelComponent>(model);
+        ASSERT_TRUE(loaded.gltfModel);
+        EXPECT_TRUE(FbxImporter::isCurrentImport(*loaded.gltfModel, glb)) << "the model reloaded the new import";
+        std::printf("[reimport %s] Arcades x: file %.6f, scene %.6f, after the reimport %.6f; scene unsaved: %d\n", layout.name, fileX,
+                    sceneX, partX(scene, model, "Arcades"), sceneProject->isModified ? 1 : 0);
+        EXPECT_NEAR(partX(scene, model, "Arcades"), sceneX, 1e-4f) << "the X the scene set stays";
+        EXPECT_EQ(hotReloadNamed(scene, model, "Arcades"), arcades) << "the same GameObject (what refers to it still does)";
+        EXPECT_NEAR(partX(scene, model, "Plane"), planeX, 1e-4f);
+        EXPECT_FALSE(sceneProject->isModified) << "nothing the scene stores changed";
+        EXPECT_TRUE(history->undo());
+        EXPECT_NEAR(partX(scene, model, "Arcades"), sceneX, 1e-4f);
+        EXPECT_TRUE(history->redo());
+        EXPECT_NEAR(partX(scene, model, "Arcades"), sceneX, 1e-4f);
+        EXPECT_FALSE(sceneProject->isModified);
+
+        // the file moves both parts: Plane, which the scene left where the file put it, follows; the
+        // X the scene set on Arcades stays
+        const ArcadeNode movedArcades{"Arcades", 3.5, kArcades.y, kArcades.z};
+        const ArcadeNode movedPlane{"Plane", 1.0, kPlane.y, kPlane.z};
+        reimportArcade(project, fbx, arcadeFbx({movedArcades, movedPlane}, "third"), layout.collapse);
+        const float movedPlaneX = partX(scene, model, "Plane");
+        EXPECT_NEAR(partX(scene, model, "Arcades"), sceneX, 1e-4f) << "the X the scene set stays";
+        EXPECT_GT(std::fabs(movedPlaneX - planeX), 0.5f) << "Plane takes the file's new X";
+        EXPECT_TRUE(sceneProject->isModified) << "Plane's X in the scene changed";
+        // one undo: the values before the reimport
+        EXPECT_TRUE(history->undo());
+        EXPECT_NEAR(partX(scene, model, "Plane"), planeX, 1e-4f);
+        EXPECT_NEAR(partX(scene, model, "Arcades"), sceneX, 1e-4f);
+        EXPECT_TRUE(history->redo());
+        EXPECT_NEAR(partX(scene, model, "Plane"), movedPlaneX, 1e-4f);
+        EXPECT_NEAR(partX(scene, model, "Arcades"), sceneX, 1e-4f);
+
+        // a node added: a part of its own with the file's values; the others are the same GameObjects
+        sceneProject->isModified = false;
+        const ArcadeNode cabinet{"Cabinet", -2.0, 1.0, 0.0};
+        reimportArcade(project, fbx, arcadeFbx({movedArcades, movedPlane, cabinet}, "added"), layout.collapse);
+        EXPECT_EQ(hotReloadNamed(scene, model, "Arcades"), arcades);
+        EXPECT_EQ(hotReloadNamed(scene, model, "Plane"), plane);
+        EXPECT_NEAR(partX(scene, model, "Arcades"), sceneX, 1e-4f);
+        EXPECT_NE(hotReloadNamed(scene, model, "Cabinet"), NULL_ENTITY) << "the new node's part";
+        EXPECT_TRUE(sceneProject->isModified) << "the scene has a part more";
+        EXPECT_TRUE(history->undo());
+        EXPECT_EQ(hotReloadNamed(scene, model, "Cabinet"), NULL_ENTITY) << "undo takes the new part away";
+        EXPECT_NEAR(partX(scene, model, "Arcades"), sceneX, 1e-4f);
+        EXPECT_FALSE(sceneProject->isModified);
+        EXPECT_TRUE(history->redo());
+        EXPECT_NE(hotReloadNamed(scene, model, "Cabinet"), NULL_ENTITY);
+        EXPECT_EQ(hotReloadNamed(scene, model, "Arcades"), arcades);
+        EXPECT_NEAR(partX(scene, model, "Arcades"), sceneX, 1e-4f);
+
+        // a node dropped: its part goes, said once; what the user hung on it moves to the model
+        // where it stands; Arcades is untouched
+        const Entity hat = scene.createUserEntity();
+        scene.addComponent<Transform>(hat);
+        scene.setEntityName(hat, "Hat");
+        scene.addEntityChild(plane, hat, false);
+        scene.getComponent<Transform>(hat).position = Vector3(0.0f, 1.0f, 0.0f);
+        sceneProject->entities.push_back(hat);
+        sceneProject->isModified = false;
+        joinedWarnings(project);
+        reimportArcade(project, fbx, arcadeFbx({movedArcades, cabinet}, "removed"), layout.collapse);
+        EXPECT_EQ(hotReloadNamed(scene, model, "Plane"), NULL_ENTITY) << "the dropped node's part is gone";
+        EXPECT_EQ(hotReloadNamed(scene, model, "Arcades"), arcades);
+        EXPECT_NEAR(partX(scene, model, "Arcades"), sceneX, 1e-4f);
+        ASSERT_TRUE(scene.isEntityCreated(hat));
+        EXPECT_EQ(scene.getComponent<Transform>(hat).parent, model) << "the Hat moves to the model";
+        EXPECT_TRUE(sceneProject->isModified);
+        const std::string warnings = joinedWarnings(project);
+        EXPECT_NE(warnings.find("'Plane'"), std::string::npos) << warnings;
+        EXPECT_NE(warnings.find("1 GameObject(s) hung on them"), std::string::npos) << warnings;
+        EXPECT_TRUE(history->undo());
+        const Entity planeBack = hotReloadNamed(scene, model, "Plane");
+        ASSERT_NE(planeBack, NULL_ENTITY) << "undo puts the part back";
+        EXPECT_EQ(scene.getComponent<Transform>(hat).parent, planeBack) << "with the Hat on it";
+        EXPECT_NEAR(scene.getComponent<Transform>(hat).position.y, 1.0f, 1e-4f);
+        EXPECT_FALSE(sceneProject->isModified);
+        EXPECT_TRUE(history->redo());
+        EXPECT_EQ(hotReloadNamed(scene, model, "Plane"), NULL_ENTITY);
+        EXPECT_EQ(scene.getComponent<Transform>(hat).parent, model);
+        EXPECT_NEAR(partX(scene, model, "Arcades"), sceneX, 1e-4f);
+        joinedWarnings(project);
+
+        // the file now has two nodes called Arcades: the importer names the second Arcades_2, so the
+        // part stays with the first one in the file (its name), the other gets a part of its own
+        const ArcadeNode second{"Arcades", 6.0, kArcades.y, kArcades.z};
+        reimportArcade(project, fbx, arcadeFbx({movedArcades, second, cabinet}, "duplicate"), layout.collapse);
+        EXPECT_EQ(partsNamed(scene, model, "Arcades"), 1);
+        EXPECT_EQ(hotReloadNamed(scene, model, "Arcades"), arcades);
+        EXPECT_NEAR(partX(scene, model, "Arcades"), sceneX, 1e-4f);
+        EXPECT_NE(hotReloadNamed(scene, model, "Arcades_2"), NULL_ENTITY);
+
+        // a Model placed now from the same file puts its parts where the reimport did
+        const Entity fresh = createArcadeModel(project, sceneId, fbx.generic_string(), layout.preserve);
+        EXPECT_NEAR(partX(scene, fresh, "Cabinet"), partX(scene, model, "Cabinet"), 1e-4f);
+        EXPECT_NEAR(partX(scene, fresh, "Arcades_2"), partX(scene, model, "Arcades_2"), 1e-4f);
+    }
+}
+
+TEST(ModelImportNodesTest, AGlbAndItsParseReadTheSameNodes) {
+    // what a reimport pairs the parts by: FbxImporter::readNodes reads the .glb's JSON and a loaded parse alike
+    TempDir dir;
+    const fs::path file = dir.path() / "nodes.glb";
+    writeArmModel(file, true, true);
+    ModelImportNodes fromFile;
+    ASSERT_TRUE(FbxImporter::readNodes(file, fromFile));
+    EXPECT_EQ(fromFile.names, (std::vector<std::string>{"Root", "Arm", "Leg"}));
+    EXPECT_EQ(fromFile.collapsedRoot, 0);
+    EXPECT_EQ(fromFile.meshes, (std::vector<bool>{false, true, true}));
+    editor::test::ensureEngine();
+    Scene scene;
+    Model model(&scene);
+    model.setPreserveHierarchy(true);
+    ASSERT_TRUE(scene.getSystem<MeshSystem>()->loadGLTF(model.getEntity(), file.string()));
+    const ModelComponent& loaded = scene.getComponent<ModelComponent>(model.getEntity());
+    ASSERT_TRUE(loaded.gltfModel);
+    ModelImportNodes fromParse;
+    FbxImporter::readNodes(*loaded.gltfModel, fromParse);
+    EXPECT_TRUE(fromParse.sameNodes(fromFile));
+    fromParse.names[2] = "Arm";
+    EXPECT_FALSE(fromParse.sameNodes(fromFile));
 }
 
 TEST(HotReloadKinds, FilesByKind) {
