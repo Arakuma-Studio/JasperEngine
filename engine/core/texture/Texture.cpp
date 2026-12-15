@@ -449,6 +449,7 @@ void Texture::setFramebuffer(Framebuffer* framebuffer){
     this->framebufferOwner = ownerOf(framebuffer);
     noteFramebufferLink(framebuffer);
     this->id.clear();
+    syncCpuReader();
     clearPathGuids(pathGuids);
     this->numFaces = 1;
     this->loadFromPath = false;

@@ -21,6 +21,7 @@
 #include "render/TextureRender.h"
 #include "script/LuaBinding.h"
 #include "subsystem/RenderSystem.h"
+#include "texture/Framebuffer.h"
 #include "texture/Texture.h"
 #include "texture/TextureData.h"
 #include "texture/TexturePrepare.h"
@@ -608,6 +609,26 @@ TEST_F(TexturePixelsGpu, AReaderGivenAnotherImageOrNoneStopsHoldingTheOldOne){
     const std::string newId = reader.getId();
     reader = Texture();
     EXPECT_FALSE(TextureDataPool::isCpuRead(newId)) << "none: nothing held";
+}
+
+// a reader switched to a framebuffer (setFramebuffer) no longer holds the image it read
+TEST_F(TexturePixelsGpu, AReaderSwitchedToAFramebufferStopsHoldingItsImage){
+    TempDir dir;
+    const std::string path = halvesPng(dir, "cpu-reader-to-target");
+    Framebuffer target;
+    Texture reader(path);
+    reader.setKeepCpuData(true);
+    ASSERT_TRUE(cpuReaderLoaded(reader));
+    const std::string oldId = reader.getId();
+    ASSERT_TRUE(TextureDataPool::isCpuRead(oldId));
+    reader.setFramebuffer(&target);
+    EXPECT_FALSE(TextureDataPool::isCpuRead(oldId)) << "a framebuffer: the image is not held";
+    Texture gpu(path);
+    ASSERT_TRUE(cpuReaderLoaded(gpu));
+    TextureRender fallback;
+    ASSERT_NE(gpu.getRender(&fallback), &fallback);
+    GpuEnvironment::drawFrames(3);
+    EXPECT_FALSE(cpuReaderHasPixels(gpu)) << "the image's GPU-only use releases again";
 }
 
 TEST_F(TexturePixelsGpu, WithoutACpuReaderAGpuOnlyUseReleasesItsPixelsAsBefore){
