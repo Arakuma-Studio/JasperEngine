@@ -80,7 +80,8 @@
 #                       keep the process (MainActivity logs "destroyed: the process stays (<why>)"):
 #                       config is a configuration change the manifest does not handle (bold text,
 #                       font_weight_adjustment: the activity is made again); dont-keep is "Don't keep
-#                       activities" (always_finish_activities), Home, then the launcher. Each needs the
+#                       activities" (always_finish_activities, applied by a reboot: give it last; the
+#                       logcat before it is gone), the game, Home, then the launcher. Each needs the
 #                       same process, a new view and its line; the settings are restored. Repeatable
 #   --locale-change TAG once the expected lines are in, set the system language to TAG
 #                       (`adb shell cmd locale set-system-locales`, falling back to the app's own
@@ -781,9 +782,31 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                     adb shell settings put secure font_weight_adjustment 300
                 else
                     why="it is not finishing"
-                    log "Do not keep activities, Home, then the launcher"
+                    # (the system reads the setting at boot: the Developer options switch also tells the running
+                    # system, which a shell cannot; so a reboot, then the game again)
+                    log "Do not keep activities (a reboot to apply it), the game, Home, then the launcher"
                     adb shell settings put global always_finish_activities 1
-                    sleep 2
+                    adb reboot
+                    adb wait-for-device
+                    start=$SECONDS
+                    until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do
+                        (( SECONDS - start > BOOT_TIMEOUT )) && break
+                        sleep 3
+                    done
+                    adb shell input keyevent 82 >/dev/null 2>&1 || true
+                    adb shell setprop debug.jasperengine.ready_signal 1
+                    adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n "$activity" \
+                        > "$DIR/process-stays-start.txt" 2>&1 || true
+                    start=$SECONDS
+                    until adb logcat -d -v tag | grep -q "I/JasperEngine: Engine ready:"; do
+                        (( SECONDS - start > TIMEOUT )) && break
+                        sleep 1
+                    done
+                    sleep 4
+                    adb logcat -d -v tag > "$DIR/logcat.txt"
+                    pid="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
+                    views="$(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true)"
+                    stays="$(grep -c "I/JasperEngine: MainActivity .* destroyed: the process stays" "$DIR/logcat.txt" || true)"
                     adb shell input keyevent 3
                     sleep 6
                     adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n "$activity" \
