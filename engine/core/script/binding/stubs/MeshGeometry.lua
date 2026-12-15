@@ -11,3 +11,10 @@
 ---@field colors? (Vector4|number)[] # one a vertex, linear RGBA tinting as a model's vertex colours (default white)
 ---@field indices? integer[] # 0-based, three a triangle, counter-clockwise from the front (default: the vertices in order)
 ---@field dynamic? boolean # rebuilt often: the GPU buffers are rewritten in place while the counts stay (default false)
+---@field reserve? MeshGeometryReserve # with dynamic: room kept for a geometry that grows and shrinks
+
+---Room a dynamic mesh keeps (Mesh:setGeometry's reserve): while a later call with a reserve fits it, the GPU
+---buffers are rewritten in place and only the filled part is sent; past it they grow to 1.5 times the room, or more
+---@class MeshGeometryReserve
+---@field vertices? integer # vertices (default: as many as given)
+---@field indices? integer # indices, three a triangle (default: as many as given)

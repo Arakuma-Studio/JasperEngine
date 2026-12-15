@@ -350,9 +350,11 @@ namespace jasperengine{
         static void keepRendererTexture(EntityRegistry* registry, Entity entity, const Material& current, Material& incoming);
         // the renderers keepRendererTexture serves: a Sprite, a Tilemap or a tilemap layer
         static bool drawsComponentTexture(EntityRegistry* registry, Entity entity);
+        // reserveVertices, reserveIndices (dynamic only): room kept in the buffers, so a later call
+        // that fits is written in place (Mesh::setGeometry)
         bool createMesh(MeshComponent& mesh, const std::vector<Vector3>& positions, const std::vector<Vector3>& normals,
                         const std::vector<Vector2>& uvs, const std::vector<Vector4>& colors, const std::vector<uint32_t>& indices,
-                        bool dynamic, std::string& error);
+                        bool dynamic, std::string& error, unsigned int reserveVertices = 0, unsigned int reserveIndices = 0);
         bool canMergeStaticModel(const ModelComponent& model, std::string* reason = nullptr) const;
         bool canEditModelHierarchy(const ModelComponent& model, std::string* reason = nullptr) const;
         // Whether a part or local group can move without breaking the model's animation.

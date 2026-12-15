@@ -14,6 +14,7 @@
 #include "component/MeshComponent.h"
 #include "object/Camera.h"
 #include "object/Mesh.h"
+#include "pool/MeshLodPool.h"
 #include "render/RenderStats.h"
 #include "render/SystemRender.h"
 #include "subsystem/MeshSystem.h"
@@ -28,6 +29,7 @@
 
 #include <array>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace MeshDynamicUploadTest_cpp {
@@ -78,7 +80,7 @@ namespace {
         Camera camera{&scene};
         Mesh mesh{&scene};
 
-        CapacityScene(){
+        explicit CapacityScene(bool lod = false){
             scene.setBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
             camera.setType(CameraType::CAMERA_PERSPECTIVE);
             camera.setPosition(0.0f, 3.0f, 0.01f);
@@ -86,8 +88,8 @@ namespace {
             camera.activate();
             Engine::setScene(&scene);
             fillCapacityMesh(component());
-            // (no simplified levels: they would be cut from the whole capacity at the load)
-            component().lodEnabled = false;
+            // (no simplified levels but where asked: they are cut from the whole capacity at the load)
+            component().lodEnabled = lod;
             Material material;
             material.lighting = MaterialLighting::NONE;
             material.baseColorFactor = Vector4(1.0f, 1.0f, 1.0f, 1.0f);
@@ -141,55 +143,6 @@ namespace {
 
 }
 
-// ---- the rule (CPU)
-
-TEST(MeshDynamicUpload, DrawnBytesAreTheIndexRangeAndTheVerticesItReaches){
-    MeshComponent mesh;
-    fillCapacityMesh(mesh);
-    const size_t stride = mesh.buffer.getStride();
-    mesh.submeshes[0].vertexCount = 6;
-    size_t vertexBytes = 0, indexBytes = 0;
-    ASSERT_TRUE(RenderSystem::dynamicUploadBytes(mesh, true, vertexBytes, indexBytes));
-    EXPECT_EQ(vertexBytes, 4 * stride);
-    EXPECT_EQ(indexBytes, 6 * sizeof(uint16_t));
-    // without the scan only what needs no index read: the index range
-    ASSERT_TRUE(RenderSystem::dynamicUploadBytes(mesh, false, vertexBytes, indexBytes));
-    EXPECT_EQ(vertexBytes, 0u);
-    EXPECT_EQ(indexBytes, 6 * sizeof(uint16_t));
-    mesh.submeshes[0].vertexCount = 12;
-    ASSERT_TRUE(RenderSystem::dynamicUploadBytes(mesh, true, vertexBytes, indexBytes));
-    EXPECT_EQ(vertexBytes, 8 * stride);
-    EXPECT_EQ(indexBytes, 12 * sizeof(uint16_t));
-}
-
-TEST(MeshDynamicUpload, LayoutsOutsideTheRuleUploadTheWhole){
-    size_t vertexBytes = 0, indexBytes = 0;
-    {
-        // an attribute read per instance from the vertex buffer
-        MeshComponent mesh;
-        fillCapacityMesh(mesh);
-        mesh.submeshes[0].vertexCount = 6;
-        mesh.buffer.Buffer::addAttribute(AttributeType::COLOR, Attribute(AttributeDataType::UNSIGNED_BYTE, "", 4, 0, kVertexCapacity, true, true));
-        EXPECT_FALSE(RenderSystem::dynamicUploadBytes(mesh, true, vertexBytes, indexBytes));
-    }
-    {
-        // an index format the draws do not take
-        MeshComponent mesh;
-        fillCapacityMesh(mesh);
-        mesh.submeshes[0].vertexCount = 6;
-        mesh.submeshes[0].attributes[AttributeType::INDEX] = Attribute(AttributeDataType::UNSIGNED_BYTE, "indices", 1, 0, 6, false, false);
-        EXPECT_FALSE(RenderSystem::dynamicUploadBytes(mesh, true, vertexBytes, indexBytes));
-    }
-    {
-        // indices in another buffer than the mesh's
-        MeshComponent mesh;
-        fillCapacityMesh(mesh);
-        mesh.submeshes[0].vertexCount = 6;
-        mesh.submeshes[0].attributes[AttributeType::INDEX] = Attribute(AttributeDataType::UNSIGNED_SHORT, "other", 1, 0, 6, false, false);
-        EXPECT_FALSE(RenderSystem::dynamicUploadBytes(mesh, true, vertexBytes, indexBytes));
-    }
-}
-
 // ---- the uploads (GPU)
 
 TEST(MeshDynamicUploadGpu, AnUpdateSendsTheBytesTheDrawsReadAndAReachPastThemUploadsAgain){
@@ -239,6 +192,108 @@ TEST(MeshDynamicUploadGpu, AnUpdateSendsTheBytesTheDrawsReadAndAReachPastThemUpl
         GpuEnvironment::drawFrames(2);
         EXPECT_TRUE(litAt(kCentre));
         EXPECT_FALSE(litAt(kRing)) << "A back as it was";
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// ---- what needs this branch's API (the red run, on main's engine, builds the file without it)
+
+// ---- the rule (CPU)
+
+TEST(MeshDynamicUpload, DrawnBytesAreTheIndexRangeAndTheVerticesItReaches){
+    MeshComponent mesh;
+    fillCapacityMesh(mesh);
+    const size_t stride = mesh.buffer.getStride();
+    mesh.submeshes[0].vertexCount = 6;
+    size_t vertexBytes = 0, indexBytes = 0;
+    ASSERT_TRUE(RenderSystem::dynamicUploadBytes(mesh, true, vertexBytes, indexBytes));
+    EXPECT_EQ(vertexBytes, 4 * stride);
+    EXPECT_EQ(indexBytes, 6 * sizeof(uint16_t));
+    // without the scan only what needs no index read: the index range
+    ASSERT_TRUE(RenderSystem::dynamicUploadBytes(mesh, false, vertexBytes, indexBytes));
+    EXPECT_EQ(vertexBytes, 0u);
+    EXPECT_EQ(indexBytes, 6 * sizeof(uint16_t));
+    mesh.submeshes[0].vertexCount = 12;
+    ASSERT_TRUE(RenderSystem::dynamicUploadBytes(mesh, true, vertexBytes, indexBytes));
+    EXPECT_EQ(vertexBytes, 8 * stride);
+    EXPECT_EQ(indexBytes, 12 * sizeof(uint16_t));
+}
+
+TEST(MeshDynamicUpload, LayoutsOutsideTheRuleUploadTheWhole){
+    size_t vertexBytes = 0, indexBytes = 0;
+    {
+        // an attribute read per instance from the vertex buffer
+        MeshComponent mesh;
+        fillCapacityMesh(mesh);
+        mesh.submeshes[0].vertexCount = 6;
+        mesh.buffer.Buffer::addAttribute(AttributeType::COLOR, Attribute(AttributeDataType::UNSIGNED_BYTE, "", 4, 0, kVertexCapacity, true, true));
+        EXPECT_FALSE(RenderSystem::dynamicUploadBytes(mesh, true, vertexBytes, indexBytes));
+    }
+    {
+        // an index format the draws do not take
+        MeshComponent mesh;
+        fillCapacityMesh(mesh);
+        mesh.submeshes[0].vertexCount = 6;
+        mesh.submeshes[0].attributes[AttributeType::INDEX] = Attribute(AttributeDataType::UNSIGNED_BYTE, "indices", 1, 0, 6, false, false);
+        EXPECT_FALSE(RenderSystem::dynamicUploadBytes(mesh, true, vertexBytes, indexBytes));
+    }
+    {
+        // indices in another buffer than the mesh's
+        MeshComponent mesh;
+        fillCapacityMesh(mesh);
+        mesh.submeshes[0].vertexCount = 6;
+        mesh.submeshes[0].attributes[AttributeType::INDEX] = Attribute(AttributeDataType::UNSIGNED_SHORT, "other", 1, 0, 6, false, false);
+        EXPECT_FALSE(RenderSystem::dynamicUploadBytes(mesh, true, vertexBytes, indexBytes));
+    }
+}
+
+// a Mesh with a reserve (Mesh::setGeometry): a smaller geometry is written in place, its filled
+// bytes sent
+TEST(MeshDynamicUploadGpu, AReservedMeshSendsItsFilledBytes){
+    JASPER_REQUIRE_GPU();
+    {
+        CapacityScene s;
+        const std::vector<Vector3> quad = {Vector3(-0.2f, 0, -0.2f), Vector3(-0.2f, 0, 0.2f), Vector3(0.2f, 0, 0.2f), Vector3(0.2f, 0, -0.2f)};
+        const std::vector<uint32_t> quadIndices = {0, 1, 2, 0, 2, 3};
+        std::string error;
+        ASSERT_TRUE(s.mesh.setGeometry(quad, {}, {}, {}, quadIndices, true, error, 64, 96)) << error;
+        ASSERT_TRUE(s.settle()) << "the scene never finished loading";
+        MeshComponent& mesh = s.component();
+        const long long stride = (long long)mesh.buffer.getStride();
+        EXPECT_TRUE(litAt(kCentre));
+
+        const std::vector<Vector3> triangle = {Vector3(-0.2f, 0, -0.2f), Vector3(-0.2f, 0, 0.2f), Vector3(0.2f, 0, 0.2f)};
+        ASSERT_TRUE(s.mesh.setGeometry(triangle, {}, {}, {}, {}, true, error, 64, 96)) << error;
+        ASSERT_FALSE(mesh.needReload) << "it fits: in place";
+        EXPECT_EQ(s.frameUploadBytes(), 3 * stride + 3 * 2) << "3 of 64 vertices, 3 of 96 indices";
+        EXPECT_FALSE(mesh.needReload);
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// a capacity mesh with simplified levels: they are cut at the load from every index it holds, and
+// draw over its vertices, so its vertex upload reaches as far as the levels do (only the index
+// upload is the drawn range)
+TEST(MeshDynamicUploadGpu, ACapacityMeshWithLevelsUploadsTheVerticesTheyReach){
+    JASPER_REQUIRE_GPU();
+    {
+        CapacityScene s(true);
+        ASSERT_TRUE(s.settle()) << "the scene never finished loading";
+        MeshComponent& mesh = s.component();
+        Scene* scene = &s.scene;
+        Entity entity = s.mesh.getEntity();
+        ASSERT_TRUE(GpuEnvironment::runFrames([scene, entity](){
+            const Submesh& submesh = scene->getComponent<MeshComponent>(entity).submeshes[0];
+            return submesh.lodData && submesh.lodData->numLevels > 1;
+        })) << "the mesh never got its levels";
+        const long long stride = (long long)mesh.buffer.getStride();
+        const long long reached = (long long)mesh.submeshes[0].lodData->vertexEnd;
+        ASSERT_GT(reached, 4) << "the levels reach past the drawn quad";
+
+        mesh.submeshes[0].vertexCount = 6;
+        mesh.vertexCount = 4;
+        mesh.needUpdateBuffer = true;
+        EXPECT_EQ(s.frameUploadBytes(), reached * stride + 6 * 2) << "the levels' vertices, the drawn indices";
     }
     EXPECT_NO_ENGINE_ERRORS();
 }

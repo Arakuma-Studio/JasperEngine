@@ -150,6 +150,49 @@ TEST(MeshGeometry, DynamicMeshIsRewrittenInPlaceWhileTheCountsStay){
     EXPECT_TRUE(component.needReload);
 }
 
+// a reserve keeps room in a dynamic mesh's buffers: a later call that fits is written in place (the
+// draw taking its index count), one past it grows the room to 1.5 times, or what it needs
+TEST(MeshGeometry, AReserveKeepsRoomForADynamicMeshToGrowInPlace){
+    Scene scene;
+    Mesh mesh(&scene);
+    MeshComponent& component = scene.getComponent<MeshComponent>(mesh.getEntity());
+    std::string error;
+    ASSERT_TRUE(mesh.setGeometry(kQuad, {}, {}, {}, kQuadIndices, true, error, 64, 96)) << error;
+    const size_t stride = component.buffer.getStride();
+    EXPECT_EQ(component.buffer.getSize(), 64 * stride);
+    EXPECT_EQ(component.indices.getSize(), 96 * sizeof(uint16_t));
+    EXPECT_EQ(component.indices.getCount(), 6u) << "the draw's count: what was given";
+    EXPECT_EQ(mesh.getVertexCount(), 4u);
+
+    // as the render system leaves a loaded mesh
+    component.loaded = true;
+    component.needReload = false;
+    component.needUpdateBuffer = false;
+    const std::vector<Vector3> triangle = {Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0)};
+    ASSERT_TRUE(mesh.setGeometry(triangle, {}, {}, {}, {}, true, error, 64, 96)) << error;
+    EXPECT_TRUE(component.needUpdateBuffer) << "fits: in place";
+    EXPECT_FALSE(component.needReload);
+    EXPECT_EQ(component.submeshes[0].vertexCount, 3u) << "the draw takes the new index count";
+    EXPECT_EQ(component.buffer.getSize(), 64 * stride);
+    EXPECT_EQ(mesh.getVertexCount(), 3u);
+
+    // past the room: made again, 1.5 times as large
+    component.needUpdateBuffer = false;
+    std::vector<Vector3> many(72);
+    for (size_t i = 0; i < many.size(); i++) many[i] = Vector3((float)(i % 3 == 1), (float)(i % 3 == 2), (float)(i / 3));
+    ASSERT_TRUE(mesh.setGeometry(many, {}, {}, {}, {}, true, error, 64, 96)) << error;
+    EXPECT_TRUE(component.needReload);
+    EXPECT_EQ(component.buffer.getSize(), 96 * stride) << "1.5 times the 64 vertices it had";
+    EXPECT_EQ(component.indices.getSize(), 96 * sizeof(uint16_t)) << "the 72 indices fit the room of 96";
+
+    // a reserve smaller than the data is raised to it
+    Mesh small(&scene);
+    MeshComponent& smallComponent = scene.getComponent<MeshComponent>(small.getEntity());
+    ASSERT_TRUE(small.setGeometry(kQuad, {}, {}, {}, kQuadIndices, true, error, 2, 3)) << error;
+    EXPECT_EQ(smallComponent.buffer.getSize(), 4 * stride);
+    EXPECT_EQ(smallComponent.indices.getSize(), 6 * sizeof(uint16_t));
+}
+
 TEST(MeshGeometry, LuaSetGeometry){
     lua_State* L = LuaBinding::getLuaState();
     ASSERT_NE(L, nullptr);
@@ -183,6 +226,24 @@ TEST(MeshGeometry, LuaSetGeometry){
     EXPECT_NE(error.find("indices[3] must be an integer of 0 or more"), std::string::npos) << error;
     error = runGeometryLua(L, "geometryMesh:setGeometry(5)");
     EXPECT_NE(error.find("call it with a table"), std::string::npos) << error;
+
+    // a reserve: room for 64 vertices and 96 indices, the draw's count what was given
+    ASSERT_EQ(runGeometryLua(L, R"(
+        geometryMesh:setGeometry{positions = {0, 0, 0, 1, 0, 0, 0, 1, 0}, dynamic = true, reserve = {vertices = 64, indices = 96}}
+        assert(geometryMesh.vertexCount == 3)
+    )"), "");
+    // (the one mesh of the scene)
+    ASSERT_EQ(scene.getComponentArray<MeshComponent>()->size(), 1u);
+    MeshComponent& reserved = scene.getComponentArray<MeshComponent>()->getComponentFromIndex(0);
+    EXPECT_EQ(reserved.buffer.getSize(), 64 * reserved.buffer.getStride());
+    EXPECT_EQ(reserved.indices.getSize(), 96 * sizeof(uint16_t));
+    EXPECT_EQ(reserved.indices.getCount(), 3u);
+    error = runGeometryLua(L, "geometryMesh:setGeometry{positions = {0, 0, 0, 1, 0, 0, 0, 1, 0}, reserve = {vertices = 64}}");
+    EXPECT_NE(error.find("reserve keeps room in dynamic buffers: add dynamic = true"), std::string::npos) << error;
+    error = runGeometryLua(L, "geometryMesh:setGeometry{positions = {0, 0, 0, 1, 0, 0, 0, 1, 0}, dynamic = true, reserve = {vertices = -1}}");
+    EXPECT_NE(error.find("reserve.vertices must be an integer of 0 or more"), std::string::npos) << error;
+    error = runGeometryLua(L, "geometryMesh:setGeometry{positions = {0, 0, 0, 1, 0, 0, 0, 1, 0}, dynamic = true, reserve = 64}");
+    EXPECT_NE(error.find("reserve must be a table"), std::string::npos) << error;
 
     ASSERT_EQ(runGeometryLua(L, "geometryMesh = nil; geometryScene = nil"), "");
 }

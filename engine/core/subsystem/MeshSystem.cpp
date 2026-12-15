@@ -5392,7 +5392,7 @@ void MeshSystem::keepRendererTexture(EntityRegistry* registry, Entity entity, co
 
 bool MeshSystem::createMesh(MeshComponent& mesh, const std::vector<Vector3>& positions, const std::vector<Vector3>& normals,
                             const std::vector<Vector2>& uvs, const std::vector<Vector4>& colors, const std::vector<uint32_t>& indices,
-                            bool dynamic, std::string& error){
+                            bool dynamic, std::string& error, unsigned int reserveVertices, unsigned int reserveIndices){
     const size_t vertexCount = positions.size();
     if (vertexCount == 0){
         error = "positions is empty: give one Vector3 a vertex";
@@ -5450,6 +5450,7 @@ bool MeshSystem::createMesh(MeshComponent& mesh, const std::vector<Vector3>& pos
 
     const size_t previousVertexBytes = mesh.buffer.getSize();
     const size_t previousIndexBytes = mesh.indices.getSize();
+    const unsigned int previousIndexStride = mesh.indices.getStride();
     const bool wasDynamic = mesh.buffer.getUsage() == BufferUsage::DYNAMIC && mesh.indices.getUsage() == BufferUsage::DYNAMIC;
 
     dropMeshAssetLink(mesh);
@@ -5501,14 +5502,44 @@ bool MeshSystem::createMesh(MeshComponent& mesh, const std::vector<Vector3>& pos
         mesh.indices.setValues(0, attIndex, (unsigned int)narrow.size(), (char*)narrow.data(), sizeof(uint16_t));
     }
 
+    // a reserve: the buffers keep room past the data (zeros no draw reads), the room they had
+    // while the data fits it (written in place below), else what the data needs, the reserve or
+    // 1.5 times the room they had, whichever is largest
+    if (dynamic && (reserveVertices > 0 || reserveIndices > 0)){
+        const size_t stride = mesh.buffer.getStride();
+        const size_t indexSize = mesh.indices.getStride();
+        const bool sameLayout = wasDynamic && stride > 0 && indexSize > 0 && indexSize == previousIndexStride &&
+                                previousVertexBytes % stride == 0 && previousIndexBytes % indexSize == 0;
+        auto room = [](size_t needed, size_t reserved, size_t had){
+            const size_t wanted = std::max(needed, reserved);
+            if (had >= wanted)
+                return had;
+            return std::max(wanted, needed > had ? had + had / 2 : (size_t)0);
+        };
+        const size_t vertexRoom = room(vertexCount, reserveVertices, sameLayout ? previousVertexBytes / stride : 0);
+        const size_t indexRoom = room(mesh.indices.getCount(), reserveIndices, sameLayout ? previousIndexBytes / indexSize : 0);
+        if (!mesh.buffer.increase(vertexRoom * stride) && vertexRoom * stride > mesh.buffer.getSize()){
+            error = "not enough memory for the reserve of " + std::to_string(vertexRoom) + " vertices";
+            return false;
+        }
+        if (!mesh.indices.increase(indexRoom * indexSize) && indexRoom * indexSize > mesh.indices.getSize()){
+            error = "not enough memory for the reserve of " + std::to_string(indexRoom) + " indices";
+            return false;
+        }
+    }
+
     calculateMeshAABB(mesh);
 
     if (mesh.loaded){
-        // a GPU buffer keeps its usage and size: only a dynamic one of the same sizes is rewritten
-        if (dynamic && wasDynamic && mesh.buffer.getSize() == previousVertexBytes && mesh.indices.getSize() == previousIndexBytes)
+        // a GPU buffer keeps its usage, size and index format: only a dynamic one of the same sizes
+        // is rewritten, its draw taking the new index count (the bytes past it are not read)
+        if (dynamic && wasDynamic && mesh.buffer.getSize() == previousVertexBytes && mesh.indices.getSize() == previousIndexBytes &&
+                mesh.indices.getStride() == previousIndexStride){
+            mesh.submeshes[0].vertexCount = mesh.indices.getCount();
             mesh.needUpdateBuffer = true;
-        else
+        }else{
             mesh.needReload = true;
+        }
     }
     return true;
 }
