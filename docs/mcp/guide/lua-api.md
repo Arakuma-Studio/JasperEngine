@@ -661,6 +661,10 @@ Functions:
 | `Input.isGamepadConnected(id)`, `Input.getGamepadName(id)`, `Input.isGamepadButtonPressed(id, button)`, `Input.getGamepadAxis(id, axis)`, `Input.numGamepads()`, `Input.getGamepadId(index)` | gamepad |
 | `Input.getModifiers()` | bitmask of `Input.MODIFIER_*` |
 | `Input.deviceOrientation` (property) | `DeviceOrientation.*`: how the device is held; `Unknown` on desktops and flat Android devices |
+| `Input.acceleration` (property) | `Vector3`, the accelerometer in g (x right, y up, z toward you; face up `(0, 0, -1)`), turned with `Screen.orientation` while `Input.compensateSensors`. The first read starts the sensor and reads `(0, 0, 0)` until its first sample: calibrate once `Input.accelerationEventCount > 0`. `(0, 0, 0)` without an accelerometer |
+| `Input.accelerationEventCount` (property) | integer, accelerometer samples this frame (starts the sensor too) |
+| `Input.hasAccelerometer` (property) | bool: false on desktops and on the web until a sample comes |
+| `Input.compensateSensors` (property) | bool, default true (Unity's): `acceleration` turned with the screen orientation; false: the device's frame |
 
 Unity-style polling with edges, touches and input actions (details: `jasper://docs/input`).
 `key` is an `Input.KEY_*` code or a control name (`"space"`, `"a"`, `"left_shift"`,

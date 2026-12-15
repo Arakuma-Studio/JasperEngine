@@ -7900,8 +7900,8 @@ bool editor::Exporter::applyIosOrientations(std::string& plist, const Presentati
 }
 
 const std::vector<std::string>& editor::Exporter::appleEngineFrameworks(bool ios) {
-    static const std::vector<std::string> iosFrameworks = {"AVFoundation", "AudioToolbox", "CoreGraphics", "CoreMedia", "CoreVideo", "Foundation",
-                                                           "GameController", "Metal", "MetalKit", "QuartzCore", "UIKit"};
+    static const std::vector<std::string> iosFrameworks = {"AVFoundation", "AudioToolbox", "CoreGraphics", "CoreMedia", "CoreMotion", "CoreVideo",
+                                                           "Foundation", "GameController", "Metal", "MetalKit", "QuartzCore", "UIKit"};
     static const std::vector<std::string> macosFrameworks = {"AVFoundation", "AppKit", "AudioToolbox", "CoreAudio", "CoreGraphics", "CoreMedia",
                                                              "CoreVideo", "Foundation", "GameController", "Metal", "MetalKit", "QuartzCore"};
     return ios ? iosFrameworks : macosFrameworks;
