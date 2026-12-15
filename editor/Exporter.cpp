@@ -2050,6 +2050,54 @@ bool editor::Exporter::isLuaSourceFile(const fs::path& path) {
     return ext == ".lua" || ext == ".luac";
 }
 
+bool editor::Exporter::leavesOutTopLevel(const fs::path& treeRoot, const fs::path& relPath, const fs::path& testRoot) {
+    // hidden directories (starting with '.'), build directories and the test root
+    const std::string firstComponent = relPath.empty() ? std::string() : relPath.begin()->string();
+    return !firstComponent.empty() && (Project::isNonAssetTopLevelDir(firstComponent) || isTestRootDir(testRoot, treeRoot / firstComponent));
+}
+
+bool editor::Exporter::luaTreeTakes(const fs::path& absolute, const fs::path& relPath, const fs::path& projectRoot,
+                                    bool luaRootIsProjectRoot, bool luaRootIsAssetsRoot) {
+    // project support files that should not ship in the Lua directory, and metas (S04)
+    if (shouldSkipExportSupportFile(relPath) || AssetTypes::isMetaFile(relPath)) return false;
+    // C++ sources and headers: registered scripts ship via copyCppScripts
+    if (isCppSourceFile(absolute)) return false;
+    if (luaRootIsAssetsRoot && !isLuaSourceFile(absolute)) return false;
+    if (luaRootIsProjectRoot && !isLuaExportFile(absolute)) return false;
+    // editor scripts (Editor/ with ---@menu annotations) never ship
+    if (EditorScripts::isEditorOnlyScript(absolute, projectRoot)) return false;
+    // nor does a Procedural Material in a Lua root of its own (S90 R4), nor a Preset
+    return !Util::isProceduralMaterialFile(absolute.string()) && !Util::isPresetFile(absolute.string());
+}
+
+bool editor::Exporter::shipsProjectFile(const Project& project, const fs::path& projectRelative) {
+    const fs::path projectRoot = project.getProjectPath();
+    if (AssetStrippingPlan::excludedBy(project.getAssetStripping(), FileUtils::pathToGenericUtf8(projectRelative))) return false;
+    // compared as paths below the project (a linked folder's files are at the paths the walks reach
+    // them by); the roots as the walks compare them
+    const fs::path absolute = (projectRoot / projectRelative).lexically_normal();
+    auto below = [](const fs::path& root, const fs::path& path, fs::path& rel) {
+        rel = path.lexically_relative(root.lexically_normal());
+        return !rel.empty() && rel != "." && *rel.begin() != "..";
+    };
+    std::error_code ec;
+    const fs::path canonicalProject = fs::weakly_canonical(projectRoot, ec);
+    const fs::path canonicalLua = fs::weakly_canonical(project.getLuaPath(), ec);
+    const fs::path canonicalAssets = fs::weakly_canonical(project.getAssetsPath(), ec);
+    const fs::path testRoot = gametests::findRoot(projectRoot);
+    fs::path rel;
+    if (below(project.getLuaPath(), absolute, rel) && !leavesOutTopLevel(project.getLuaPath(), rel, testRoot) &&
+            luaTreeTakes(absolute, rel, projectRoot, canonicalLua == canonicalProject, canonicalLua == canonicalAssets)) {
+        return true;
+    }
+    // the assets tree (copyAssets): never plugins/native (the platform projects take it), nor an editor script
+    if (!below(project.getAssetsPath(), absolute, rel) || leavesOutTopLevel(project.getAssetsPath(), rel, testRoot)) return false;
+    fs::path nativeRel;
+    if (below(NativePlugins::root(projectRoot), absolute, nativeRel)) return false;
+    if (shouldSkipExportSupportFile(rel) || AssetTypes::isMetaFile(rel)) return false;
+    return !(isLuaSourceFile(absolute) && EditorScripts::isEditorOnlyScript(absolute, projectRoot));
+}
+
 bool editor::Exporter::checkTargetDir() {
     setProgress("Checking target directory...", 0.0f);
 
@@ -4881,10 +4929,8 @@ bool editor::Exporter::copyAssets() {
         std::error_code ec;
 
         // Skip hidden directories (starting with '.') and build directories
-        std::string firstComponent = relPath.begin()->string();
-        if (!firstComponent.empty() && (Project::isNonAssetTopLevelDir(firstComponent) || isTestRootDir(testRoot, assetsSrc / firstComponent))) {
-            return TreeStep::Skip;
-        }
+        if (leavesOutTopLevel(assetsSrc, relPath, testRoot)) return TreeStep::Skip;
+        const std::string firstComponent = relPath.begin()->string();
 
         // Build Profiles R10, R11: what the profile excludes is neither copied nor packed
         if (!contentFilter.empty() && contentFilter.excludes(filterPrefix + relPath.generic_string())) {
@@ -5598,26 +5644,14 @@ bool editor::Exporter::copyLua() {
     const fs::path testRoot = gametests::findRoot(project->getProjectPath());
     walkTree(luaSrc, [&](const fs::directory_entry& entry, const fs::path& relPath, bool isDirectory, const fs::path& real) {
         // Skip hidden directories (starting with '.'), build directories and the test root
-        std::string firstComponent = relPath.begin()->string();
-        if (!firstComponent.empty() && (Project::isNonAssetTopLevelDir(firstComponent) || isTestRootDir(testRoot, luaSrc / firstComponent)))
-            return TreeStep::Skip;
+        if (leavesOutTopLevel(luaSrc, relPath, testRoot)) return TreeStep::Skip;
         // Build Profiles R11: an excluded folder's Lua stays out too
         if (!contentFilter.empty() && contentFilter.excludes(filterPrefix + relPath.generic_string())) return TreeStep::Skip;
         if (isDirectory) return TreeStep::Enter;
 
-        // Skip project support files that should not ship in the Lua directory, and metas (S04)
-        if (shouldSkipExportSupportFile(relPath) || AssetTypes::isMetaFile(relPath)) return TreeStep::Skip;
-
-        // Skip C++ source/header files; registered scripts ship via copyCppScripts
         std::error_code ec;
-        if (!entry.is_regular_file(ec) || isCppSourceFile(entry.path())) return TreeStep::Skip;
-
-        if (luaRootIsAssetsRoot && !isLuaSourceFile(entry.path())) return TreeStep::Skip;
-        if (luaRootIsProjectRoot && !isLuaExportFile(entry.path())) return TreeStep::Skip;
-        // editor scripts (Editor/ with ---@menu annotations) never ship
-        if (EditorScripts::isEditorOnlyScript(entry.path(), project->getProjectPath())) return TreeStep::Skip;
-        // nor does a Procedural Material in a Lua root of its own (S90 R4), nor a Preset
-        if (Util::isProceduralMaterialFile(entry.path().string()) || Util::isPresetFile(entry.path().string())) return TreeStep::Skip;
+        if (!entry.is_regular_file(ec) || !luaTreeTakes(entry.path(), relPath, project->getProjectPath(), luaRootIsProjectRoot, luaRootIsAssetsRoot))
+            return TreeStep::Skip;
         // nor a file Exclude From Build names (S98 REQ-8; Asset Stripping keeps every Lua source)
         {
             const std::string projectRelative = luaRoot.empty() ? relPath.generic_string() : luaRoot + "/" + relPath.generic_string();

@@ -11,6 +11,7 @@
 #include "ShaderNeutralApi.h"
 #include "component/TerrainComponent.h"
 #include "Project.h"
+#include "Exporter.h"
 #include "DocumentFile.h"
 #include "util/Prefab.h"
 #include "util/Util.h"
@@ -56,6 +57,7 @@
 #include <cctype>
 #include <cstring>
 #include <fstream>
+#include <functional>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -248,6 +250,8 @@ namespace {
         std::set<std::string> shaderNames;                          // shader-relevant entry points
         std::set<std::string> relevantClasses;
         std::set<std::string> videoNames;                           // the media API's entry points
+        // the API's names that give or name a Video Player (VideoPlayer, getVideoPlayer, ...)
+        std::set<std::string> videoPlayerNames;
         // the names of classes and enums that are no member of anything: in a string they reach
         // nothing (a global by its name needs _G or the like, a dynamic access)
         std::set<std::string> typeOnlyNames;
@@ -284,6 +288,39 @@ namespace {
         for (const std::string& member : members) tables.typeOnlyNames.erase(member);
         const auto& entry = ModuleUsageDetector::moduleEntryPoints(api);
         if (auto it = entry.find("video"); it != entry.end()) tables.videoNames = it->second;
+        // A media member also bound, always built, on another class (paused, load, volume, error ...)
+        // names that one as often: it is no evidence of video. A <video> to call it on is found on
+        // its own (the tag, a "video" string, a video file or MIME type, a Video Player).
+        std::set<std::string> alwaysBuilt;
+        if (api.contains("classes")) {
+            for (const mcp::Json& cls : api["classes"]) {
+                if (!stringList(cls, "modules").empty()) continue;
+                for (const mcp::Json* member : membersOf(cls))
+                    if (stringList(*member, "modules").empty()) alwaysBuilt.insert(member->value("name", std::string()));
+            }
+        }
+        for (const std::string& name : alwaysBuilt) {
+            if (!tables.videoNames.erase(name)) continue;
+            if (auto it = tables.nameModules.find(name); it != tables.nameModules.end()) {
+                it->second.erase("video");
+                if (it->second.empty()) tables.nameModules.erase(it);
+            }
+        }
+        // a Video Player plays without a document: the names that reach one
+        if (api.contains("classes")) {
+            for (const mcp::Json& cls : api["classes"]) {
+                const std::string name = cls.value("name", std::string());
+                if (lower(name).find("videoplayer") != std::string::npos) tables.videoPlayerNames.insert(name);
+                for (const mcp::Json* member : membersOf(cls)) {
+                    const std::string memberName = member->value("name", std::string());
+                    if (lower(memberName).find("videoplayer") != std::string::npos) tables.videoPlayerNames.insert(memberName);
+                }
+            }
+        }
+        for (const mcp::Json& en : api.value("enums", mcp::Json::array())) {
+            const std::string name = en.value("name", std::string());
+            if (lower(name).find("videoplayer") != std::string::npos) tables.videoPlayerNames.insert(name);
+        }
         return tables;
     }
 
@@ -309,7 +346,7 @@ namespace {
                 for (const std::string& module : detectedModules()) add(module, source, "C++ script (it can use any engine code)");
             for (const ModuleContent& content : scan.contents) scanContent(content);
             for (const ModuleSource& script : scan.luaScripts) scanLua(script.path, script.text, 0);
-            for (const ModuleSource& document : scan.documents) scanDocument(document);
+            for (const ModuleSource& document : scan.documents) scanDocument(document, 0);
             // <video> needs the HTML UI that plays it
             if (usage.needs("video") && !usage.needs("htmlui")) usage.modules.erase("video");
             if (usage.needs("htmlui")) {
@@ -507,7 +544,7 @@ namespace {
                     const bool member = afterMember(i);
                     if (member || tables.globalNames.count(token.text)) lookUp(token.text, where(token.line));
                     if (!member) dynamicAccess(tokens, i, where(token.line));
-                    if (lower(token.text).find("videoplayer") != std::string::npos) addVideoPlayer(where(token.line), token.text);
+                    if (tables.videoPlayerNames.count(token.text)) addVideoPlayer(where(token.line), token.text);
                     if (token.text == "DebugOverlay") add("htmlui", where(token.line), "DebugOverlay (an HTML UI document)");
                     // the Dialogue table is bound with the C API, which the Lua API description does not list
                     if (!member && (token.text == "Dialogue" || token.text == "DialogueRunner")) add("dialogue", where(token.line), token.text);
@@ -515,14 +552,16 @@ namespace {
                     if (!member && (token.text == "InputRecording" || token.text == "InputReplay")) add("inputscripts", where(token.line), token.text);
                     // VFX R58: the bindings are core (stubs without the module), so the API description names no module
                     if ((!member && token.text == "VisualEffect") || (member && token.text == "getVisualEffect")) add("vfx", where(token.line), token.text);
-                    if (lower(token.text).find("video") != std::string::npos) addVideo(where(token.line), token.text);
                 } else if (token.kind == LuaToken::String) {
-                    for (const std::string& word : wordsOf(token.text)) {
-                        // a member by its name (obj["getRigidbody"]); a class or an enum is not reached so
-                        if (!tables.typeOnlyNames.count(word)) lookUp(word, where(token.line));
+                    const std::vector<std::string> words = wordsOf(token.text);
+                    // a member by its name (obj["getRigidbody"]): the whole string is the name (a word in
+                    // a sentence, "Game paused", reaches nothing); a class or an enum is not reached so
+                    if (words.size() == 1 && words[0] == token.text && !tables.typeOnlyNames.count(token.text)) lookUp(token.text, where(token.line));
+                    for (const std::string& word : words)
                         if (word == "_G" || word == "_ENV") escape("\"" + word + "\" in a string", where(token.line));
-                    }
-                    if (lower(token.text).find("video") != std::string::npos) addVideo(where(token.line), "\"" + token.text.substr(0, 40) + "\"");
+                    if (isVideoString(token.text)) addVideo(where(token.line), "\"" + token.text.substr(0, 40) + "\"");
+                    // markup a script builds (innerHTML): its tags and inline handlers, as a document's
+                    if (token.text.find('<') != std::string::npos) scanDocument({path, token.text}, firstLine + token.line - 1);
                 }
             }
         }
@@ -568,7 +607,16 @@ namespace {
             escape(name, where);
         }
 
-        void scanDocument(const ModuleSource& document) {
+        // what in a string makes a <video> or names what one plays: the tag (createElement("video"),
+        // "<video ...>"), a video MIME type, or a file the engine's <video> plays (VideoFormats), any case
+        static bool isVideoString(const std::string& text) {
+            const std::string lowered = lower(text);
+            return lowered == "video" || lowered.find("<video") != std::string::npos || lowered.find("video/") != std::string::npos ||
+                   VideoFormats::isPlayableExtension(text);
+        }
+
+        // a document (or markup in a Lua string starting at `firstLine`)
+        void scanDocument(const ModuleSource& document, int firstLine) {
             const std::string text = lower(document.text);
             if (text.find("<video") != std::string::npos) addVideo(document.path, "<video>");
             // the document's Lua: <script> bodies and on... event attributes
@@ -579,7 +627,7 @@ namespace {
                 const size_t close = text.find("</script", open);
                 const size_t end = close == std::string::npos ? text.size() : close;
                 const int line = (int)std::count(document.text.begin(), document.text.begin() + (std::ptrdiff_t)open, '\n');
-                scanLua(document.path, document.text.substr(open + 1, end - open - 1), line);
+                scanLua(document.path, document.text.substr(open + 1, end - open - 1), firstLine + line);
                 at = end;
             }
             // attribute values whose name starts with "on" or "data-event"
@@ -595,7 +643,7 @@ namespace {
                 const size_t endQuote = text.find(text[quote], quote + 1);
                 if (endQuote == std::string::npos) continue;
                 const int line = (int)std::count(document.text.begin(), document.text.begin() + (std::ptrdiff_t)quote, '\n');
-                scanLua(document.path, document.text.substr(quote + 1, endQuote - quote - 1), line);
+                scanLua(document.path, document.text.substr(quote + 1, endQuote - quote - 1), firstLine + line);
                 i = endQuote;
             }
         }
@@ -763,20 +811,28 @@ ModuleScan ModuleUsageDetector::collect(Project* project) {
         std::ifstream in(project->getProjectPath() / relative, std::ios::binary);
         return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     };
-    for (const fs::path& path : project->findProjectFiles([](const std::string& p) { return Util::isLuaFile(p); }))
+    // the files the build ships, by the export's own rule: a native plugin's mocks/ outside the Lua
+    // root, an editor script or an Exclude From Build match is the editor's only
+    auto shipped = [project](const std::function<bool(const std::string&)>& matches) {
+        std::vector<fs::path> files = project->findProjectFiles(matches);
+        files.erase(std::remove_if(files.begin(), files.end(), [project](const fs::path& path) { return !Exporter::shipsProjectFile(*project, path); }),
+                    files.end());
+        return files;
+    };
+    for (const fs::path& path : shipped([](const std::string& p) { return Util::isLuaFile(p); }))
         scan.luaScripts.push_back({path.generic_string(), read(path)});
-    for (const fs::path& path : project->findProjectFiles(isScriptDocument))
+    for (const fs::path& path : shipped(isScriptDocument))
         scan.documents.push_back({path.generic_string(), read(path)});
     // clips with audio cues: a cheap text test first, the parser decides (S40 §6.6)
-    for (const fs::path& path : project->findProjectFiles([](const std::string& p) { return lower(fs::path(p).extension().string()) == ".anim"; })) {
+    for (const fs::path& path : shipped([](const std::string& p) { return lower(fs::path(p).extension().string()) == ".anim"; })) {
         const std::string text = read(path);
         if (text.find("\"audio\"") == std::string::npos) continue;
         const anim::ClipParseResult parsed = anim::parseClip(text);
         if (parsed.ok() && !parsed.data->audio.empty()) scan.cueClips.push_back(path.generic_string());
     }
-    for (const fs::path& path : project->findProjectFiles([](const std::string& p) { return Util::isDialogueFile(p); }))
+    for (const fs::path& path : shipped([](const std::string& p) { return Util::isDialogueFile(p); }))
         scan.dialogues.push_back(path.generic_string());
-    for (const fs::path& path : project->findProjectFiles([](const std::string& p) { return lower(fs::path(p).extension().string()) == ".vfx"; })) {
+    for (const fs::path& path : shipped([](const std::string& p) { return lower(fs::path(p).extension().string()) == ".vfx"; })) {
         scan.visualEffects.push_back(path.generic_string());
         vfx::VfxDocument document;
         std::vector<vfx::Issue> issues;

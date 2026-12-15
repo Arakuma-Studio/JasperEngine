@@ -600,3 +600,14 @@ sample, not this scene on E's Mesa 23.
   _export -k test_publish`, slow builds) on F: 44 passed; the 7 failures were tests that depend on
   an earlier test of their file which the filter left out, and those six files run whole pass
   (92 passed, 0 failed).
+- **(n) D4 reads what ships, and a word is no member.** A game port's iOS build kept `video` and
+  `runtimeshaders` for a native plugin's editor mock (`plugins/native/<X>/mocks/*.lua`, outside its
+  Lua root) that names `Native` and reads `s.paused`. The scan now reads the files the export ships
+  (`Exporter::shipsProjectFile`, which the Lua and asset walks ask too): not an editor script, an
+  Exclude From Build match or a file outside the Lua and asset roots. A string reaches a member only
+  when it is that member's name (`go["getRigidbody"]`), and markup in a string is read as a
+  document's. The media names also bound, always built, on other classes (`paused`, `load`,
+  `volume` ...) are no evidence of video; a `<video>` is found by its tag, a `"video"` string, a video
+  MIME type or a file `<video>` plays, or a Video Player's API names. `Native` and `NativeCall` are
+  reviewed shader-neutral (D5). A player without the video module logs once per document that its
+  `<video>` draws nothing and names the remedy (Strip Engine Code off keeps every module).
