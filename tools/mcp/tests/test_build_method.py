@@ -29,6 +29,9 @@ import pbxproj
 from audio_refs import write_tone
 from harness import Editor, editor_command, record_built_player
 
+sys.path.insert(0, str(Path(__file__).parent))
+from test_windows_signing import EXE as WINDOWS_EXE, runtime_archive as windows_runtime_archive  # noqa: E402  (helpers only)
+
 CI = True
 EDITOR = {"create": True, "name": "Build Method Test"}
 RUNTIME = "linux-x64-glcore-release"
@@ -60,7 +63,7 @@ def runtime_archive(path: Path, version: str) -> Path:
     info = {
         "schemaVersion": 1, "id": RUNTIME, "platform": "linux", "arch": "x64", "backend": "glcore", "flavour": "release",
         "engineVersion": version, "gitSha": "", "contentFormatVersion": content_format(), "modelCookFormats": [1],
-        "capacities": {}, "features": ["physics2d", "physics3d", "navigation", "runtimeshaders", "soundlayer"], "notices": ["lua"],
+        "capacities": {}, "features": FEATURES, "notices": ["lua"],
         "executables": {"files/jasperengine-player": hashlib.sha256(binary).hexdigest()}, "executable": "jasperengine-player",
     }
     with zipfile.ZipFile(path, "w") as zipped:
@@ -69,6 +72,17 @@ def runtime_archive(path: Path, version: str) -> Path:
         zipped.writestr("licenses/lua-LICENSE", "MIT\n")
         zipped.writestr("THIRD-PARTY-NOTICES.txt", "Lua (MIT)\n")
     return path
+
+
+def check_manifest_files_ship(ed: Editor, out: Path, manifest: dict) -> None:
+    """What the player's --verify-content checks (ContentManifest.cpp checkContent): every file the manifest lists is
+    in the build under that name, with that SHA-256 and size."""
+    ed.check(manifest["files"], "the manifest lists the build's loose files")
+    for name, entry in manifest["files"].items():
+        file = out / name
+        ed.check(file.is_file(), f"{name} is listed but the build has no such file: {sorted(p.name for p in out.iterdir())}")
+        data = file.read_bytes()
+        ed.check_eq((hashlib.sha256(data).hexdigest(), len(data)), (entry["sha256"], entry["size"]), f"{name} as listed")
 
 
 async def test_build_info_platforms(ed: Editor):
@@ -145,6 +159,9 @@ async def test_prebuilt_linux_build(ed: Editor):
     ed.check((out / "licenses" / "lua-LICENSE").is_file(), "the player's notices")
     exe = Path(result["executable"])
     ed.check(exe.is_file() and exe.stat().st_mode & stat.S_IXUSR, f"executable {exe}")
+    # the executable takes the game's name: the manifest names it so, not the runtime's jasperengine-player
+    ed.check(exe.name != "jasperengine-player" and exe.name in manifest["files"], f"{exe.name} listed: {sorted(manifest['files'])}")
+    check_manifest_files_ship(ed, out, manifest)
     ed.check(not any(p.name.startswith(out.name + ".staging-") for p in out.parent.iterdir()), "no staging folder left")
     # a second build replaces the first one whole
     (out / "stale.txt").write_text("from before")
@@ -155,6 +172,23 @@ async def test_prebuilt_linux_build(ed: Editor):
     await ed.check_error("build_project", mode="player", platform="linux", output_dir=str(out), graphics_api="d3d11",
                          contains="opengl")
     await ed.check_error("build_project", mode="player", platform="linux", output_dir=str(out), method="fast", contains="method")
+
+
+async def test_prebuilt_windows_manifest_names_the_shipped_executable(ed: Editor):
+    """The Windows finalizer renames jasperengine-player.exe to <game>.exe (and, on a Windows host, patches its
+    resources): the content manifest lists the executable as it ships. Uses the project test_prebuilt_linux_build saved."""
+    info = await ed.call("get_build_info")
+    r = await ed.call("install_player_runtime", archive=str(windows_runtime_archive(ed.scratch.root / "windows-runtime.zip", info["editor_version"])),
+                      timeout_seconds=120)
+    ed.check_eq(r["status"], "succeeded", f"{r}")
+    out = ed.scratch.root / "game-windows"
+    r = await ed.call("build_project", mode="player", platform="windows", graphics_api="opengl", output_dir=str(out), timeout_seconds=600)
+    ed.check_eq(r["status"], "succeeded", f"{r}")
+    exe = Path(r["result"]["executable"])
+    ed.check_eq(exe.read_bytes(), WINDOWS_EXE, "unsigned and built on Linux: the runtime's executable byte for byte")
+    manifest = json.loads(Path(r["result"]["content_manifest"]).read_text())
+    ed.check(exe.name != "jasperengine-player.exe" and exe.name in manifest["files"], f"{exe.name} listed: {sorted(manifest['files'])}")
+    check_manifest_files_ship(ed, out, manifest)
 
 
 async def test_default_output_folder_without_an_export_folder():
@@ -292,7 +326,8 @@ async def test_engine_library_reasons(ed: Editor):
 
 
 # a full runtime's modules: the mixer test leaves the project a clip with a Load Type, which needs the sound layer
-FEATURES = ["physics2d", "physics3d", "navigation", "runtimeshaders", "soundlayer"]
+# (the bundles module: a project with a bundle signing key or Protect Content needs it, content-bundles.md Deviations)
+FEATURES = ["physics2d", "physics3d", "navigation", "runtimeshaders", "soundlayer", "bundles"]
 
 
 def fake_runtime(path: Path, version: str, runtime: str, platform: str, arch: str, backend: str, files: dict[str, bytes],
@@ -556,6 +591,23 @@ async def test_prebuilt_ios_old_runtime_privacy(ed: Editor):
     finally:
         await ed.call("set_project_settings", values={"apple.privacy_tracking": False, "apple.privacy_tracking_domains": []})
         await install_ios_runtime(ed, "ios-runtime.zip")
+
+
+async def test_prebuilt_ios_transport_security(ed: Editor):
+    """Player > Allow Insecure HTTP reaches the prebuilt iOS project's Info.plist as the source export
+    writes it: local networking only, or arbitrary loads (red before: the runtime template's plist had
+    no App Transport Security, so the setting did nothing)."""
+    await ed.call("save_project", untitled_scene_dir="scenes")
+    await install_ios_runtime(ed, "ios-runtime.zip")
+    try:
+        for insecure, key in ((False, "NSAllowsLocalNetworking"), (True, "NSAllowsArbitraryLoads")):
+            await ed.call("set_project_settings", values={"player.allow_insecure_http": insecure})
+            _, staged = await build_ios(ed, f"game-ios-ats-{int(insecure)}")
+            text = (staged / "Info.plist").read_text()
+            ed.check_in(f"<key>NSAppTransportSecurity</key>\n\t<dict>\n\t\t<key>{key}</key>\n\t\t<true/>\n\t</dict>", text)
+            ed.check_eq(text.count("NSAllows"), 1, f"one ATS key: {text}")
+    finally:
+        await ed.call("set_project_settings", values={"player.allow_insecure_http": False})
 
 
 async def test_prebuilt_mock_warning(ed: Editor):

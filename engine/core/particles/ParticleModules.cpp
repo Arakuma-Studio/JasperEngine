@@ -5,6 +5,8 @@
 
 #include "pixelart/PaletteRampTexture.h"
 #include "action/Ease.h"
+#include "io/FileData.h"
+#include "texture/CookedTextures.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -1313,6 +1315,23 @@ void ParticleModules::visitAssets(ParticleEffectDocument& document, const AssetV
         visitStruct(subEmitterFields(), &document.subEmitters[i], "subEmitters[" + std::to_string(i) + "]", visit);
     for (size_t i = 0; i < document.triggers.size(); i++)
         visitStruct(triggerFields(), &document.triggers[i], "triggers[" + std::to_string(i) + "]", visit);
+}
+
+size_t ParticleModules::readWithoutAssetsFolder(ParticleEffectDocument& document){
+    size_t corrected = 0;
+    visitAssets(document, [&](std::string& path, std::string&, AssetKind kind, const std::string&){
+        const std::string stripped = FileData::withoutAssetsFolder(path);
+        if (stripped.empty()) return;
+        // an exported game's textures may be cooked: their sources are not files any more
+        auto readable = [kind](const std::string& candidate){
+            CookedTextureEntry entry;
+            return FileData::isAssetReadable(candidate) || (kind == AssetKind::Texture && CookedTextures::find(candidate, entry));
+        };
+        if (readable(path) || !readable(stripped)) return;
+        path = stripped;
+        corrected++;
+    });
+    return corrected;
 }
 
 }  // namespace jasperengine::particles

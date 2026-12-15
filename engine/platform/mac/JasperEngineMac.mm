@@ -221,10 +221,12 @@ namespace {
     VulkanContext::beginFrame();
     Engine::systemDraw();
     VulkanContext::endFrame();
+    Engine::systemFramePresented();
 #else
     [gameView makeContextCurrent];
     Engine::systemDraw();
     [gameView presentFrame];
+    Engine::systemFramePresented();
 #endif
 }
 
@@ -232,6 +234,8 @@ namespace {
 - (void)drawInMTKView:(MTKView*)view {
     (void)view;
     Engine::systemDraw();
+    // the frame's drawable is presented with its commit
+    Engine::systemFramePresented();
 }
 
 // The Metal counterpart of MacViewGL's reshape

@@ -451,6 +451,7 @@ namespace {
     std::atomic<bool> physicsDebugDraw{false};
     std::atomic<bool> physicsDebugDrawContacts{false};
     std::atomic<bool> physicsDebugDrawQueries{false};
+    std::atomic<int> physicsDebugDrawColor{(int)PhysicsDebugColor::BODY_TYPE};
     std::atomic<uint64_t> physicsQueryCount{0};
     std::atomic<uint64_t> physicsQueryHitCount{0};
 }
@@ -461,6 +462,39 @@ void Physics::setDebugDrawQueries(bool debugDrawQueries){
 
 bool Physics::isDebugDrawQueries(){
     return physicsDebugDrawQueries.load(std::memory_order_relaxed);
+}
+
+void Physics::setDebugDrawColor(PhysicsDebugColor color){
+    physicsDebugDrawColor.store((int)color, std::memory_order_relaxed);
+}
+
+PhysicsDebugColor Physics::getDebugDrawColor(){
+    return (PhysicsDebugColor)physicsDebugDrawColor.load(std::memory_order_relaxed);
+}
+
+Vector4 Physics::debugMaterialColor(const std::string& path, bool scriptMade){
+    if (path.empty()){
+        return scriptMade ? Vector4(1.0f, 1.0f, 1.0f, 1.0f) : Vector4(0.5f, 0.5f, 0.5f, 1.0f);
+    }
+    // FNV-1a of the path, its hue on a bright wheel: the same colour in every run and view
+    uint32_t hash = 2166136261u;
+    for (char c : path){
+        hash ^= (uint8_t)c;
+        hash *= 16777619u;
+    }
+    const float hue = (float)(hash % 360u) / 60.0f;
+    const float x = 1.0f - std::fabs(std::fmod(hue, 2.0f) - 1.0f);
+    float r = 0.0f, g = 0.0f, b = 0.0f;
+    switch ((int)hue){
+        case 0: r = 1.0f; g = x; break;
+        case 1: r = x; g = 1.0f; break;
+        case 2: g = 1.0f; b = x; break;
+        case 3: g = x; b = 1.0f; break;
+        case 4: r = x; b = 1.0f; break;
+        default: r = 1.0f; b = x; break;
+    }
+    // lifted off black so dark hues stay visible over dark scenes
+    return Vector4(0.25f + 0.75f * r, 0.25f + 0.75f * g, 0.25f + 0.75f * b, 1.0f);
 }
 
 uint64_t Physics::getQueryCount(){

@@ -62,6 +62,9 @@ VkResult createSokolImage(VkDevice device, const VkImageCreateInfo* createInfo,
 using namespace jasperengine;
 
 namespace {
+    // SokolTexture::getRepeatedUpdateCount
+    uint64_t sokolTextureRepeatedUpdates = 0;
+
     // The sampler of every float data texture (createDynamicTexture: bones, lattice records),
     // which only texelFetch reads: one for all of them, not one each (a skinned mesh has a
     // bones texture: 10,000 of them would each hold a sampler). Destroyed with its last holder.
@@ -643,6 +646,7 @@ bool SokolTexture::createTexture3D(
         image = sg_make_image(imageDesc);
         sampler = sg_make_sampler(samplerDesc);
     }
+    trackImage(image, imageDesc, false, false);
     createTextureView(label.c_str());
     return image.id != SG_INVALID_ID && sampler.id != SG_INVALID_ID && view.id != SG_INVALID_ID;
 }
@@ -751,7 +755,8 @@ bool SokolTexture::createDynamicColorTexture(const std::string& label, int width
     return image.id != SG_INVALID_ID && sampler.id != SG_INVALID_ID && view.id != SG_INVALID_ID;
 }
 
-bool SokolTexture::createDynamicMapTexture(const std::string& label, int width, int height, ColorFormat colorFormat){
+bool SokolTexture::createDynamicMapTexture(const std::string& label, int width, int height, ColorFormat colorFormat,
+                                           TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV){
     destroyTexture();
     stampContext();
     if (width <= 0 || height <= 0){
@@ -795,11 +800,12 @@ bool SokolTexture::createDynamicMapTexture(const std::string& label, int width, 
     imageDesc.pixel_format = pixelFormat;
     imageDesc.label = label.c_str();
 
+    // (no mipmap filter: the image has level 0 only)
     sg_sampler_desc samplerDesc = {};
-    samplerDesc.min_filter = SG_FILTER_LINEAR;
-    samplerDesc.mag_filter = SG_FILTER_LINEAR;
-    samplerDesc.wrap_u = SG_WRAP_CLAMP_TO_EDGE;
-    samplerDesc.wrap_v = SG_WRAP_CLAMP_TO_EDGE;
+    samplerDesc.min_filter = getFilter(minFilter);
+    samplerDesc.mag_filter = getFilter(magFilter);
+    samplerDesc.wrap_u = getWrap(wrapU);
+    samplerDesc.wrap_v = getWrap(wrapV);
 
     if (Engine::isAsyncThread()){
         image = SokolCmdQueue::add_command_make_image(imageDesc);
@@ -839,7 +845,21 @@ bool SokolTexture::updateTexture(const void* data, size_t size){
         SokolCmdQueue::add_command_update_image(image, imageData);
         return true;
     }
-    return SokolSystem::updateImage(image, imageData);
+    if (!SokolSystem::updateImage(image, imageData))
+        return false;
+    const uint64_t frame = SystemRender::getFrameCount();
+    if (frame == lastUpdateFrame)
+        sokolTextureRepeatedUpdates++;
+    lastUpdateFrame = frame;
+    return true;
+}
+
+bool SokolTexture::isUpdatedThisFrame() const{
+    return lastUpdateFrame == SystemRender::getFrameCount();
+}
+
+uint64_t SokolTexture::getRepeatedUpdateCount(){
+    return sokolTextureRepeatedUpdates;
 }
 
 bool SokolTexture::createTextureCubeWithMips(
@@ -1068,6 +1088,7 @@ bool SokolTexture::createImageAliasView(uint32_t imageId, int mipLevel, const ch
 }
 
 void SokolTexture::destroyTexture(){
+    lastUpdateFrame = UINT64_MAX;
     // one of a lost context went with it (its ids may be other objects' now): only forgotten
     if (!isCurrent()){
         sharedSampler.reset();
@@ -1075,6 +1096,7 @@ void SokolTexture::destroyTexture(){
         sampler.id = SG_INVALID_ID;
         view.id = SG_INVALID_ID;
         streamBytes = 0;
+        dynamicMap = false;
         aliasImage = false;
         return;
     }
@@ -1112,6 +1134,9 @@ void SokolTexture::destroyTexture(){
     sampler.id = SG_INVALID_ID;
     view.id = SG_INVALID_ID;
     streamBytes = 0;
+    // an image made again in its place (a stale pool entry rebuilt from new pixels) is immutable
+    // until a creator says otherwise: updateTexture must not take it for a stream image
+    dynamicMap = false;
     aliasImage = false;
 }
 

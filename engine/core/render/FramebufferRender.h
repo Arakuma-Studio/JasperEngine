@@ -71,6 +71,10 @@ namespace jasperengine{
 
         int getNumColorAttachments() const;
         int getSampleCount() const;
+        // a pass (CameraRender) drawing or resolving into it ended since its images were made: what
+        // it holds is drawn, not what creation left (uninitialised texels on GL). A reader that
+        // may run before the first pass (the HTML UI's <img> showing a camera) waits for it
+        bool isDrawn() const;
 
         TextureRender& getColorTexture();
         TextureRender& getColorAttachmentTexture(int index);

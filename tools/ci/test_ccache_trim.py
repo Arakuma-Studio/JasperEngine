@@ -190,13 +190,14 @@ class CcacheTrim(unittest.TestCase):
         self.assertFalse(self.gh_log.exists())
         self.assertTrue((volume / "saved-by.txt").read_text().startswith("run 4242 attempt 1 (CI schedule)"))
 
-    def test_the_merge_queue_trims_and_cuts_its_volume_and_saves_no_entry(self):
-        # the queue builds what main gets next; Namespace commits its volume (tools/ci/plan_lanes.py), but
-        # an Actions-cache entry of its branch would reach no other run
+    def test_the_merge_queue_keeps_and_cuts_its_volume_and_saves_no_entry(self):
+        # the queue builds what main gets next; Namespace commits its volume (tools/ci/plan_lanes.py),
+        # without --evict-older-than so multi-commit objects (and editor-tests) stay warm in the 20 GiB volume
         volume = self.volume()
         queue = dict(event="merge_group", REF="refs/heads/gh-readonly-queue/main/pr-7-c0ffee")
         calls = self.trim(1000 * 1024, JASPER_CCACHE_VOLUME="1", CCACHE_DIR=str(volume), **queue)
-        self.assertTrue([c for c in calls if c.startswith("--evict-older-than")], calls)
+        self.assertFalse([c for c in calls if c.startswith("--evict-older-than")], calls)
+        self.assertFalse([c for c in calls if c.startswith("--recompress")], calls)
         self.assertIn("--cleanup maxsize=0.95G", calls)
         self.assertIn("kept on the Namespace cache volume", self.stdout)
         self.assertIn("kept by run 4242 attempt 1 (CI merge_group)", self.stdout)
@@ -209,9 +210,9 @@ class CcacheTrim(unittest.TestCase):
         self.assertIn("merge_group runs restore only", self.stdout)
         self.assertEqual(self.output.read_text(), "save=false\n")
 
-    def test_a_volume_of_a_failed_or_cancelled_job_is_kept_whole_and_cut_to_the_cap(self):
-        # its working set lacks what the build did not reach (all of it when configure failed), and
-        # Namespace commits a job whose runner exits cleanly, a failed one too
+    def test_a_volume_never_evicts_older_than_and_cuts_only_over_cap(self):
+        # Namespace volumes keep multi-commit history on both failed and successful runs; only Actions-cache
+        # entries run --evict-older-than to shrink the uploaded archive
         for event, ref in (("push", "refs/heads/main"), ("merge_group", "refs/heads/gh-readonly-queue/main/pr-7-c0ffee")):
             for status in ("failure", "cancelled"):
                 volume = self.volume()
@@ -224,11 +225,11 @@ class CcacheTrim(unittest.TestCase):
                 self.log.unlink()
                 self.output.unlink()
                 shutil.rmtree(self.root / "cache")
-        # a successful one (or a caller that names no status) is trimmed to its working set
+        # a successful volume run also skips --evict-older-than (multi-commit cache)
         for extra in ({"JOB_STATUS": "success"}, {}):
             volume = self.volume()
             calls = self.trim(1000 * 1024, JASPER_CCACHE_VOLUME="1", CCACHE_DIR=str(volume), FAKE_GH_AGE="3600", **extra)
-            self.assertTrue([c for c in calls if c.startswith("--evict-older-than")], (extra, calls))
+            self.assertFalse([c for c in calls if c.startswith("--evict-older-than")], (extra, calls))
             self.assertNotIn("untrimmed", (volume / "saved-by.txt").read_text())
             self.log.unlink()
             shutil.rmtree(self.root / "cache")

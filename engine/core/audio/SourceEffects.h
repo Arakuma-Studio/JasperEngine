@@ -20,6 +20,17 @@ namespace jasperengine {
 
     struct SourceEffectChain;
 
+    // A voice of the source whose sound ended and whose effects ring out (docs/specs/S97-audio-gaps.md
+    // REQ-47): SoLoud plays it on under a handle of its own (Soloud::setVoiceTail)
+    struct SourceEffectTail {
+        unsigned int handle = 0;
+        // its volume over the source's when it ended (its one-shot's scale, blend and occlusion then)
+        float scale = 1.0f;
+        // the source's volume and pause it was last given
+        float volume = 0.0f;
+        bool paused = false;
+    };
+
     // What a source's voices play when its effects are on: a SoLoud source that wraps the shared
     // sample of the pool. Its createInstance is the sample's, and its mFilter[] holds the source's
     // filters, so Soloud::play gives each voice its own filter instances. Filters are never set on
@@ -36,6 +47,9 @@ namespace jasperengine {
         std::vector<unsigned int> handles;
         // per filter slot, the attribute values the voices were last given
         std::vector<std::vector<float>> applied;
+        // the effect tail its voices were given (seconds, 0: none), and the voices playing theirs
+        float tailSeconds = 0.0f;
+        std::vector<SourceEffectTail> tails;
 
     private:
         std::shared_ptr<SoLoud::AudioSource> sample;
@@ -101,6 +115,19 @@ namespace jasperengine {
         // the value of an effect's parameter ("wet" too): what it sets, else its default
         static bool getParameter(const AudioSourceComponent& audio, size_t index, const std::string& name, float& value);
         static float paramValue(const AudioSourceEffectDef& effect, AudioEffectType type, const AudioEffectParamInfo& param);
+
+        // How long the source's effects ring out after its sound ends, for a sample at `sampleRate`
+        // (REQ-47): an echo or a reverb to -60 dB, a flanger its delay, the others nothing; in
+        // series they add up, at most maxTailSeconds. 0 for a source whose effects are all off.
+        static float tailSeconds(const AudioSourceComponent& audio, float sampleRate);
+        static constexpr float maxTailSeconds = 10.0f;
+        // Its ringing tails take the source's volume and pause when they change (a few compares a
+        // frame while a tail rings; nothing for a source without one)
+        static void followTails(AudioSourceComponent& audio, float volume, bool paused);
+        // stop(), a disable, a removal: its tails stop at once
+        static void stopTails(AudioSourceComponent& audio);
+        // whether a tail of the source rings now (as last seen by update)
+        static bool hasTails(const AudioSourceComponent& audio);
 
         // tests: the sample a wrapper plays (null when `sound` is not one)
         static SoLoud::AudioSource* sampleOf(SoLoud::AudioSource* sound);

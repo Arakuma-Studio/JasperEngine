@@ -234,3 +234,25 @@ keeps the default overload in `detail`, which compiles every check below away.
   `ScriptLifecycleTest.SceneObjectsKeptAcrossASceneLoadGoStale`; the cost:
   `LuaBindingBench.CallsAndProperties`.
 - Carry it over on every update of the header.
+
+## 13. A class may bring its object up to date before it is read (#1082)
+
+A GameObject handle Lua kept (a table, a closure, another script) names its GameObject by scene and
+id; after `SceneManager.moveGameObjectToScene` or `DontDestroyOnLoad` the GameObject is in another
+scene, often with another id. The member call's object is brought up to date in change 9's hook,
+but a by-value argument is copied inside `Stack<T>::get`, before change 11's check sees it, and an
+application's explicit `luabridge::get` takes no check at all.
+
+The application declares `void luabridgeFollowObject(C*)` beside a class `C`, found by
+argument-dependent lookup for `C` and every class derived from it (`has_object_follow_v`); every
+other class keeps the default overload in `detail`: nothing is called. `Userdata::get` (an argument
+of any kind, a property's value, `check_proxy_self`'s object, an application's explicit get) calls
+it with the object once its class is confirmed (and after change 12's token), before the pointer is
+returned, so before any copy. The engine's hook is inline and is one branch on a flag while no
+GameObject has moved (`engine/core/object/EntityHandle.h`).
+
+- Test: `LuaBridgePatches.FollowedObjectIsUpToDateBeforeTheRead`; the engine's use:
+  `PersistenceTest.WrappersMadeBeforeAMoveFollowTheObjects`,
+  `PersistenceTest.WrappersFollowAPersistentObjectAfterTheLevelIsGone`; the cost:
+  `LuaBindingBench.CallsAndProperties`.
+- Carry it over on every update of the header.

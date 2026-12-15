@@ -14,6 +14,8 @@
 #include "object/physics/Collision2D.h"
 #include "object/physics/Rigidbody.h"
 #include "object/physics/Rigidbody2D.h"
+#include "physics/PhysicsMaterial.h"
+#include "pool/PhysicsMaterialPool.h"
 #include "registry/PhysicsLayers.h"
 #include "script/ScriptBase.h"
 #include "script/ScriptMessages.h"
@@ -23,6 +25,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cmath>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -281,6 +284,50 @@ namespace {
 
 }
 
+// docs/specs/physics-gameplay-volumes.md R24: Collision.otherMaterial and a contact point's
+// thisMaterial / otherMaterial in Lua, 3D and 2D: each side's own .physicsmaterial; nil on a side
+// without one
+TEST_F(PhysicsContactsTest, CollisionsCarryEachSidesPhysicsMaterial) {
+    auto material = [&](const std::string& name, float friction) {
+        PhysicsMaterialData data;
+        data.friction = friction;
+        const std::string path = (dir / name).generic_string();
+        std::ofstream(path) << physicsmaterial::write(data);
+        return path;
+    };
+    const std::string stone = material("stone.physicsmaterial", 0.8f);
+    const std::string felt = material("felt.physicsmaterial", 0.3f);
+    writeScript("Ball", std::string(LOGGER_LUA) +
+        "function M:onCollisionEnter(c) local p = c:getContact(0)\n"
+        "  hit3D = {other = c.otherMaterial and c.otherMaterial.path or 'nil', pThis = p.thisMaterial and p.thisMaterial.path or 'nil',\n"
+        "           pOther = p.otherMaterial and p.otherMaterial.path or 'nil', part = c.otherPart} end\n"
+        "function M:onCollisionEnter2D(c) local p = c:getContact(0)\n"
+        "  hit2D = {other = c.otherMaterial and c.otherMaterial.path or 'nil', pThis = p.thisMaterial and p.thisMaterial.path or 'nil',\n"
+        "           pOther = p.otherMaterial and p.otherMaterial.path or 'nil'} end\n"
+        "return M\n");
+    Collider3D floorBox = box(40, 1, 40);
+    floorBox.material = stone;
+    body3D("Floor", Vector3(0, -0.5f, 0), BodyType::STATIC, {floorBox});
+    Collider3D ball = sphere(0.5f);
+    ball.material = felt;
+    body3D("Ball", Vector3(0, 2, 0), BodyType::DYNAMIC, {ball}, false, "Ball");
+    // the 2D pair: a floor without a material of its own
+    const Entity floor2D = body2D("Floor2D", Vector3(1000, -16, 0), BodyType::STATIC);
+    box2D(floor2D, 2000, 32);
+    const Entity ball2D = body2D("Ball2D", Vector3(1000, 64, 0), BodyType::DYNAMIC, "Ball");
+    circle2D(ball2D, 16).material = felt;
+    start();
+    run(120);
+    EXPECT_EQ(lua("return hit3D and hit3D.other or 'none'"), stone);
+    EXPECT_EQ(lua("return hit3D and hit3D.pOther or 'none'"), stone);
+    EXPECT_EQ(lua("return hit3D and hit3D.pThis or 'none'"), felt);
+    EXPECT_EQ(number("hit3D.part"), -1.0) << "a collider without parts";
+    EXPECT_EQ(lua("return hit2D and hit2D.other or 'none'"), "nil") << "the floor has none";
+    EXPECT_EQ(lua("return hit2D and hit2D.pThis or 'none'"), felt);
+    PhysicsMaterialPool::invalidate(stone);
+    PhysicsMaterialPool::invalidate(felt);
+}
+
 // T1: a ball dropped on a static floor: one Enter, a Stay every step until it sleeps, no Exit;
 // normals point away from the other collider, the relative velocity is the impact speed
 TEST_F(PhysicsContactsTest, BallOnFloorEnterStayUntilSleepNoExit) {
@@ -461,6 +508,73 @@ TEST_F(PhysicsContactsTest, DeactivateAndActivateEndAndStartThePair) {
     run(10);
     EXPECT_EQ(sequence("Floor"), "CE CX CE");
     EXPECT_EQ(sequence("Ball"), "CE CE");
+}
+
+// #1055: GameObjects deactivated from inside contact callbacks (a ball's onCollisionEnter turns off
+// itself and the floor; a zone's onTriggerEnter turns off itself and the ball that entered) are out
+// of the queries the callback makes right after, with no step between; a watching trigger gets one
+// Exit for each, at the next step as before (that step's sync used to take them out), never again
+TEST_F(PhysicsContactsTest, DeactivatedInCallbacksLeaveTheQueriesAtOnceAndExitOnce) {
+    const std::string others =
+        "local function others(scene, at, radius)\n"
+        "  local n = 0\n"
+        "  for _, c in ipairs(Physics.overlapSphere(scene, at, radius)) do\n"
+        "    if not c.gameObject or c.gameObject.name ~= 'Watcher' then n = n + 1 end\n"
+        "  end\n"
+        "  return n\n"
+        "end\n";
+    writeScript("BallOff", std::string(LOGGER_LUA) + others +
+        "local base = M.onCollisionEnter\n"
+        "function M:onCollisionEnter(c) base(self, c)\n"
+        "  if offStep or not c.gameObject or c.gameObject.name ~= 'Floor' then return end\n"
+        "  offStep = step\n"
+        "  c.gameObject:setActive(false)\n"
+        "  self.gameObject:setActive(false)\n"
+        "  leftAfterCollision = others(self.scene, Vector3(0, -0.5, 0), 0.1) + others(self.scene, Vector3(0, 0.5, 0), 0.3)\n"
+        "end\n"
+        "return M\n");
+    writeScript("ZoneOff", std::string(LOGGER_LUA) + others +
+        "local base = M.onTriggerEnter\n"
+        "function M:onTriggerEnter(o) base(self, o)\n"
+        "  if zoneStep or not o.gameObject or o.gameObject.name ~= 'Ball2' then return end\n"
+        "  zoneStep = step\n"
+        "  o.gameObject:setActive(false)\n"
+        "  self.gameObject:setActive(false)\n"
+        "  leftAfterTrigger = others(self.scene, Vector3(10, 3, 0), 1.6)\n"
+        "end\n"
+        "return M\n");
+    const bool hitTriggers = Physics::getQueriesHitTriggers();
+    Physics::setQueriesHitTriggers(true);
+    lua("leftAfterCollision = -1; leftAfterTrigger = -1");
+    floor3D();
+    body3D("Ball", Vector3(0, 1.5f, 0), BodyType::DYNAMIC, {sphere(0.5f)}, false, "BallOff");
+    body3D("Zone", Vector3(10, 3, 0), BodyType::KINEMATIC, {box(2, 2, 2)}, true, "ZoneOff");
+    body3D("Ball2", Vector3(10, 6, 0), BodyType::DYNAMIC, {sphere(0.5f)}, false, "Contacts");
+    body3D("Watcher", Vector3(5, 2, 0), BodyType::KINEMATIC, {box(40, 10, 4)}, true, "Contacts");
+    start();
+    run(90);
+    const int offStep = (int)number("offStep");
+    const int zoneStep = (int)number("zoneStep");
+    run(30);
+    Physics::setQueriesHitTriggers(hitTriggers);
+
+    ASSERT_GT(offStep, 0) << "the ball reached the floor";
+    ASSERT_GT(zoneStep, 0) << "the second ball entered the zone";
+    EXPECT_EQ(number("leftAfterCollision"), 0.0) << "the floor and the ball, deactivated in onCollisionEnter";
+    EXPECT_EQ(number("leftAfterTrigger"), 0.0) << "the zone and the second ball, deactivated in onTriggerEnter";
+    for (const auto& [who, offAt] : std::vector<std::pair<std::string, int>>{{"Floor", offStep}, {"Ball", offStep}, {"Ball2", zoneStep}}) {
+        std::vector<int> exits;
+        int enters = 0;
+        for (const Event& event : of("Watcher")) {
+            if (event.other != who) continue;
+            if (event.method == "TX") exits.push_back(event.step);
+            if (event.method == "TE") enters++;
+        }
+        EXPECT_EQ(enters, 1) << who;
+        ASSERT_EQ(exits.size(), 1u) << who << ": one Exit, never twice";
+        EXPECT_EQ(exits[0], offAt + 1) << who << ": at the step after the switch";
+    }
+    EXPECT_EQ(count("Ball2", "TX"), 0) << "an inactive GameObject gets nothing";
 }
 
 // #433: a level section (road pieces and a trigger under one root) switched off and on with crates

@@ -16,6 +16,7 @@
 
 #include <map>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -182,7 +183,7 @@ namespace jasperengine{
         // held (its uniforms copied, its draw drawn with its batch)
         static void beginHeld(SokolObject* object, sg_pipeline pipeline);
         static bool holdUniforms(SokolObject* object, int slot, unsigned int size, const void* data);
-        static bool holdDraw(SokolObject* object, unsigned int base, unsigned int count, unsigned int instances);
+        static bool holdDraw(SokolObject* object, unsigned int base, unsigned int count, unsigned int instances, bool tagged);
         // (docs/specs/instance-fast-path.md) one more instance of the held batch: what a draw equal to
         // `last`'s last held draw in all but its object block would have added. False (nothing appended)
         // when no batch is held, its last draw was not `last`'s, or the block is not an object block
@@ -249,6 +250,8 @@ namespace jasperengine{
         // the last beginDraw drew nothing because its pipeline (or shader) is still being created
         // or warmed, not because it failed: the object needs no reload (isDrawWaiting)
         bool drawWaiting = false;
+        // the last beginDraw drew with its view variant (isViewDrawn)
+        bool viewDrawn = false;
         // the pipelines made ahead for another variant of the shader (prewarmWith), per type
         struct Prewarmed {
             uint32_t shader;
@@ -315,6 +318,9 @@ namespace jasperengine{
         // the pipeline of a type for a draw: a variant made on first use (mirrored, no cull,
         // LOD fade), or the type's own; waits (false, drawWaiting) while it is being made
         enum class Selection { READY, WAIT, FAIL };
+        // a draw into an offscreen colour target found no pipeline for it while the object has the
+        // window's (watchWindowOnlyDraws): counted, the first ones named
+        void noteWindowOnlyDraw(PipelineType pipType) const;
         Selection selectPipeline(PipelineType pipType, bool disableFaceCulling, bool mirrored, ShaderRender* lodFadeShader, ShaderRender* viewShader,
                                  sg_pipeline& selected);
         // types whose pipeline already culls nothing (its no-cull variant is itself), by bit index
@@ -430,7 +436,14 @@ namespace jasperengine{
         uint32_t getPipelineSortKey(PipelineType pipType) const;
         bool prewarmWith(ShaderRender* shader);
         bool isDrawWaiting() const;
+        bool isViewDrawn() const;
         static uint32_t getWaitingDrawCount();
+        void tagSubmission();
+        static uint32_t getTaggedSubmissionCount();
+        // ObjectRender::watchWindowOnlyDraws
+        static void watchWindowOnlyDraws(bool watch);
+        static uint32_t getWindowOnlyDrawCount();
+        static const std::string& describeWindowOnlyDraws();
         bool endLoad(uint32_t pipelines, const RenderState& state, int msaaSamples = 1);
         // records shader, vertex layout and index type for beginDraw(PipelineState); creates no pipeline
         bool endLoadDynamic(PrimitiveType primitiveType, IndexType indexType);

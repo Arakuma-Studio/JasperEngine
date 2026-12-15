@@ -12,13 +12,17 @@
 #include "input/InputActions.h"
 #include "component/RectTransformComponent.h"
 #include "component/UIComponent.h"
+#include "component/CanvasGroupComponent.h"
 #include "component/ImageComponent.h"
 #include "component/ButtonComponent.h"
 #include "component/CameraComponent.h"
 #include "component/InputFieldComponent.h"
 #include "component/LayoutGroupComponent.h"
 #include "component/TextComponent.h"
+#include "component/ScrollbarComponent.h"
 #include "object/Camera.h"
+#include "object/ui/PointerEventData.h"
+#include "util/CanvasScaler.h"
 #include "htmlui/HtmlUIClock.h"
 #include "texture/TextureData.h"
 #include "Screen.h"
@@ -703,20 +707,290 @@ TEST_F(UIComponentsTest, CursorMoveReentryKeepsItsOwnScenes) {
         Engine::removeScene(gone);
     Engine::removeScene(late);
 
+    // The move walks the component UI top layer first (#1009): the top scene's handler runs
+    // first. Its nested move takes the cursor off the top element, so the outer move, back on
+    // its own scenes, finds the bottom one uncovered and enters it there
     int topEnters = 0, lateEnters = 0, bottomEnters = 0;
-    uic(topElement, top).onPointerEnter.add("reentry", [&](float, float){ topEnters++; });
+    uic(bottom).onPointerEnter.add("reentry", [&](float, float){ bottomEnters++; });
     uic(lateElement, late).onPointerEnter.add("reentry", [&](float, float){ lateEnters++; });
-    uic(bottom).onPointerEnter.add("reentry", [&](float, float){
-        if (bottomEnters++ > 0)
+    uic(topElement, top).onPointerEnter.add("reentry", [&](float, float){
+        if (topEnters++ > 0)
             return;
-        // a scene loads and the cursor moves away, inside the bottom scene's handler
+        // a scene loads and the cursor moves away, inside the top scene's handler
         Engine::addSceneLayer(late);
         EngineTestAccess::cursorMove(900.0f, 900.0f);
     });
     EngineTestAccess::cursorMove(10.0f, 10.0f);
-    EXPECT_EQ(bottomEnters, 1);
-    EXPECT_EQ(topEnters, 1) << "the outer move skipped a scene it started with";
+    EXPECT_EQ(topEnters, 1);
+    EXPECT_EQ(bottomEnters, 1) << "the outer move skipped a scene it started with";
     EXPECT_EQ(lateEnters, 0) << "the outer move reached a scene added during it";
+}
+
+// ---- across scenes (#1009): what the player sees on top is what the pointer reaches. The scene
+// drawn on top is the later layer (Engine::systemDraw draws the layers in order)
+
+namespace {
+
+    // the screen is the canvas, so the platform's pointer positions are canvas positions
+    struct ScreenIsCanvas {
+        ScreenIsCanvas() { Engine::setStartScreenSize(1000, 1000); }
+        ~ScreenIsCanvas() { Engine::setStartScreenSize(0, 0); }
+    };
+
+}
+
+// the persistent scene over a level's UI scene (a SceneManager load) and a UI scene over the
+// persistent one: one table, each case's press checked against the order the scenes draw in,
+// for a finger, the mouse and the gamepad cursor
+TEST_F(UIComponentsTest, APressGoesToTheUIDrawnOnTopAcrossScenes) {
+    const ScreenIsCanvas screenIsCanvas;
+    ASSERT_EQ(Engine::getViewRect().getWidth(), 1000.0f);
+    Scene* persistent = uiScene();
+    Scene* child = uiScene();
+    // the persistent modal: a dark full-screen backdrop, its OK button over it (#1101)
+    const Entity backdrop = element("Backdrop", 0, 0, 1000, 1000, NULL_ENTITY, persistent);
+    uic(backdrop, persistent).color = Vector4(0.0f, 0.0f, 0.0f, 0.78f);
+    const Entity popup = button("Popup", 100, 100, persistent);
+    const Entity modal = button("Modal", 100, 100, child);
+    const Entity menu = button("Menu", 400, 400, child);
+    const Entity play = button("Play", 600, 600, child);
+    start();
+    LuaBinding::initializeLuaScripts(persistent);
+    LuaBinding::initializeLuaScripts(child);
+    count(btn(popup, persistent).onPress, "persistent");
+    count(btn(popup, persistent).onClick, "persistentClick");
+    count(btn(modal, child).onPress, "child");
+    count(btn(modal, child).onClick, "childClick");
+    count(btn(play, child).onPress, "play");
+    int gamePresses = 0;
+    Engine::onTouchStart.add("uicomponents-top", std::function<void(int, float, float)>([&](int, float, float) { gamePresses++; }));
+    Engine::onMouseDown.add("uicomponents-top", std::function<void(int, float, float, int)>([&](int, float, float, int) { gamePresses++; }));
+
+    struct Case { const char* name; Scene* below; Scene* above; };
+    for (const Case& c : {Case{"persistent over child", child, persistent}, Case{"child over persistent", persistent, child}}) {
+        SCOPED_TRACE(c.name);
+        Engine::removeScene(persistent);
+        Engine::removeScene(child);
+        Engine::addSceneLayer(c.below);
+        Engine::addSceneLayer(c.above);
+        frame();
+        ASSERT_EQ(Engine::getSceneLayers().back(), c.above);
+        const std::string top = c.above == persistent ? "persistent" : "child";
+        const std::string under = c.above == persistent ? "child" : "persistent";
+        ui(child).setSelected(menu);
+        counts.clear();
+
+        // #1101 (b): one tap on the button drawn on top (the modal's OK over the level's button)
+        Engine::systemTouchStart(1, 150, 125);
+        Engine::systemTouchEnd(1, 150, 125);
+        EXPECT_EQ(counts[top], 1) << "a finger: the button drawn on top";
+        EXPECT_EQ(counts[top + "Click"], 1);
+        EXPECT_EQ(counts[under], 0) << "a finger: the button drawn under it";
+        EXPECT_EQ(counts[under + "Click"], 0);
+
+        Engine::systemMouseDown(D_MOUSE_BUTTON_LEFT, 150, 125, 0);
+        Engine::systemMouseUp(D_MOUSE_BUTTON_LEFT, 150, 125, 0);
+        EXPECT_EQ(counts[top], 2) << "the mouse";
+        EXPECT_EQ(counts[under], 0) << "the mouse";
+
+        EngineTestAccess::cursorDown(150, 125);
+        EngineTestAccess::cursorUp(150, 125);
+        EXPECT_EQ(counts[top], 3) << "the gamepad cursor";
+        EXPECT_EQ(counts[under], 0) << "the gamepad cursor";
+        EXPECT_EQ(counts[under + "Click"], 0);
+
+        // #1101 (a): a tap on the persistent modal's backdrop where the level's PLAY button is
+        Engine::systemTouchStart(2, 650, 625);
+        Engine::systemTouchEnd(2, 650, 625);
+        if (c.above == persistent) {
+            EXPECT_EQ(counts["play"], 0) << "the backdrop drawn over the level's button takes the tap";
+        } else {
+            EXPECT_EQ(counts["play"], 1) << "the level's button drawn over the backdrop";
+        }
+
+        if (c.above == persistent) {
+            // the press on the persistent popup is a press elsewhere for the level's menu
+            EXPECT_EQ(ui(child).getSelected(), NULL_ENTITY) << "a press elsewhere lets the selection go";
+        }
+    }
+    EXPECT_EQ(gamePresses, 0) << "the UI took every press";
+    Engine::onTouchStart.remove("uicomponents-top");
+    Engine::onMouseDown.remove("uicomponents-top");
+    Engine::removeScene(persistent);
+    Engine::removeScene(child);
+}
+
+// across scenes a press is blocked by what blocks it inside a scene and from the game: an Image
+// (even a fully transparent one) blocks; a root without an Image, an Image ignoring events and
+// one in a Canvas Group that does not block raycasts let it through to the scene drawn below
+TEST_F(UIComponentsTest, WhatBlocksAPressAcrossScenes) {
+    const ScreenIsCanvas screenIsCanvas;
+    const Entity under = button("Under", 100, 100);
+    count(btn(under).onPress, "under");
+    start();
+    int gamePresses = 0;
+    Engine::onTouchStart.add("uicomponents-block", std::function<void(int, float, float)>([&](int, float, float) { gamePresses++; }));
+
+    struct Case { const char* name; bool blocks; };
+    const Case cases[] = {
+        {"a full-screen root without an Image", false},
+        {"an Image that ignores events", false},
+        {"an Image in a Canvas Group that does not block raycasts", false},
+        {"a transparent Image", true},
+    };
+    for (int i = 0; i < 4; i++) {
+        SCOPED_TRACE(cases[i].name);
+        Scene* above = uiScene();
+        const Entity cover = element("Cover", 0, 0, 1000, 1000, NULL_ENTITY, above);
+        if (i == 0) {
+            above->removeComponent<ImageComponent>(cover);
+        } else if (i == 1) {
+            above->getComponent<RectTransformComponent>(cover).ignoreEvents = true;
+        } else if (i == 2) {
+            CanvasGroupComponent group;
+            group.blocksRaycasts = false;
+            above->addComponent<CanvasGroupComponent>(cover, group);
+        } else {
+            above->getComponent<UIComponent>(cover).color = Vector4(1.0f, 1.0f, 1.0f, 0.0f);
+        }
+        Engine::addSceneLayer(above);
+        LuaBinding::initializeLuaScripts(above);
+        frame();
+        counts.clear();
+        const int gameBefore = gamePresses;
+
+        Engine::systemTouchStart(1, 150, 125);
+        Engine::systemTouchEnd(1, 150, 125);
+        EXPECT_EQ(counts["under"], cases[i].blocks ? 0 : 1);
+        // on empty space of the scene below: the game, unless the cover took it
+        Engine::systemTouchStart(2, 800, 800);
+        Engine::systemTouchEnd(2, 800, 800);
+        EXPECT_EQ(gamePresses - gameBefore, cases[i].blocks ? 0 : 1) << "the game, as the scene below";
+        Engine::removeScene(above);
+    }
+    Engine::onTouchStart.remove("uicomponents-block");
+}
+
+// the mouse hovers only what is drawn on top: an element under one of a scene drawn above gets
+// no hover, and gets it back where nothing covers it
+TEST_F(UIComponentsTest, HoverOnlyOnTheUIDrawnOnTop) {
+    const ScreenIsCanvas screenIsCanvas;
+    const Entity lower = element("Lower", 100, 100, 300, 100);
+    Scene* above = uiScene();
+    const Entity upper = element("Upper", 100, 100, 100, 100, NULL_ENTITY, above);
+    Engine::addSceneLayer(above);
+    start();
+    LuaBinding::initializeLuaScripts(above);
+    frame();
+    int lowerEnters = 0, lowerLeaves = 0, upperEnters = 0;
+    uic(lower).onPointerEnter.add("hover", [&](float, float) { lowerEnters++; });
+    uic(lower).onPointerLeave.add("hover", [&](float, float) { lowerLeaves++; });
+    uic(upper, above).onPointerEnter.add("hover", [&](float, float) { upperEnters++; });
+
+    Engine::systemMouseMove(150, 150, 0);
+    EXPECT_EQ(upperEnters, 1);
+    EXPECT_EQ(lowerEnters, 0) << "covered by the upper scene's element";
+    Engine::systemMouseMove(300, 150, 0);
+    EXPECT_EQ(lowerEnters, 1) << "uncovered";
+    Engine::systemMouseMove(150, 150, 0);
+    EXPECT_EQ(lowerLeaves, 1) << "covered again";
+    EngineTestAccess::cursorMove(300, 150);
+    EXPECT_EQ(lowerEnters, 2) << "the gamepad cursor the same";
+    Engine::removeScene(above);
+}
+
+namespace {
+    // the scene's UI at half the canvas (Constant Pixel Size, scale 2): canvas px = 2 x UI units
+    void scaleUIByTwo(Scene* scene) {
+        CanvasScalerSettings scaler;
+        scaler.mode = UIScaleMode::ConstantPixelSize;
+        scaler.scaleFactor = 2.0f;
+        scene->setCanvasScaler(scaler);
+        scene->setCanvasScalerUseProjectDefault(false);
+        scene->updateCameraSize();
+    }
+}
+
+// #1134: PointerEventData.position, delta and pressPosition are canvas px (Input's, Engine.canvasWidth's,
+// Unity's screen position) and uiPosition / uiDelta the scene's UI units, for a finger, the mouse and
+// the gamepad cursor; the legacy (x, y) and getPointerEventData the same. Before: position = uiPosition
+TEST_F(UIComponentsTest, PointerEventPositionIsCanvasPixelsOnAScaledCanvas) {
+    const ScreenIsCanvas screenIsCanvas;
+    ASSERT_EQ(Engine::getViewRect().getWidth(), 1000.0f);
+    writeScript("Probe",
+        "local M = {}\n"
+        "local function v(p) return string.format('%g,%g', p.x, p.y) end\n"
+        "function M:onPointerDown(e) log[#log + 1] = 'down p' .. v(e.position) .. ' ui' .. v(e.uiPosition) .. ' press' .. v(e.pressPosition) .. ' local' .. v(e.localPosition) end\n"
+        "function M:onInitializePotentialDrag(e) e.useDragThreshold = false end\n"
+        "function M:onBeginDrag(e) end\n"
+        "function M:onDrag(e) log[#log + 1] = 'drag p' .. v(e.position) .. ' d' .. v(e.delta) .. ' ui' .. v(e.uiPosition) .. ' uid' .. v(e.uiDelta) .. ' press' .. v(e.pressPosition) end\n"
+        "return M\n");
+    const Entity target = element("Target", 100, 100, 400, 400);
+    addScript(scene, target, "Probe");
+    start();
+    Vector2 legacyArgs, legacyPosition, legacyUIPosition;
+    uic(target).onPointerDown.add("probe", std::function<void(float, float)>([&](float x, float y) {
+        legacyArgs = Vector2(x, y);
+        const PointerEventData* event = UISystem::getCurrentLegacyEvent();
+        legacyPosition = event ? event->position : Vector2(-1, -1);
+        legacyUIPosition = event ? event->uiPosition : Vector2(-1, -1);
+    }));
+
+    // no Canvas Scaler: the two spaces are one, as before
+    Engine::systemTouchStart(1, 300, 300);
+    Engine::systemTouchEnd(1, 300, 300);
+    EXPECT_EQ(takeLog(), "down p300,300 ui300,300 press300,300 local200,200") << "unscaled: unchanged";
+
+    scaleUIByTwo(scene);
+    ASSERT_TRUE(scene->isUIScaled());
+    const std::string expected = "down p300,300 ui150,150 press300,300 local50,50 "
+                                 "drag p340,320 d40,20 ui170,160 uid20,10 press300,300";
+
+    Engine::systemTouchStart(1, 300, 300);
+    Engine::systemTouchMove(1, 340, 320);
+    Engine::systemTouchEnd(1, 340, 320);
+    EXPECT_EQ(takeLog(), expected) << "a finger";
+    EXPECT_FLOAT_EQ(legacyArgs.x, 50.0f) << "the legacy (x, y): the element's local UI units";
+    EXPECT_FLOAT_EQ(legacyArgs.y, 50.0f);
+    EXPECT_FLOAT_EQ(legacyPosition.x, 300.0f) << "getPointerEventData: canvas px";
+    EXPECT_FLOAT_EQ(legacyPosition.y, 300.0f);
+    EXPECT_FLOAT_EQ(legacyUIPosition.x, 150.0f);
+    EXPECT_FLOAT_EQ(legacyUIPosition.y, 150.0f);
+
+    Engine::systemMouseMove(300, 300, 0);
+    Engine::systemMouseDown(D_MOUSE_BUTTON_LEFT, 300, 300, 0);
+    Engine::systemMouseMove(340, 320, 0);
+    Engine::systemMouseUp(D_MOUSE_BUTTON_LEFT, 340, 320, 0);
+    EXPECT_EQ(takeLog(), expected) << "the mouse";
+
+    EngineTestAccess::cursorMove(300, 300);
+    EngineTestAccess::cursorDown(300, 300);
+    EngineTestAccess::cursorMove(340, 320);
+    EngineTestAccess::cursorUp(340, 320);
+    EXPECT_EQ(takeLog(), expected) << "the gamepad cursor";
+}
+
+// #1134: the built-in widgets drag in UI units on a scaled canvas: 40 canvas px down a 200-unit
+// Scrollbar track (bar size 0.5) are 20 UI units, a step of 0.2 (0.4 if they took canvas px)
+TEST_F(UIComponentsTest, ScrollbarTravelIsInUIUnitsOnAScaledCanvas) {
+    const ScreenIsCanvas screenIsCanvas;
+    const Entity bar = element("Bar", 0, 0, 20, 200);
+    const Entity handle = element("Handle", 0, 0, 20, 100, bar);
+    scene->getComponent<RectTransformComponent>(handle).ignoreEvents = true;
+    ScrollbarComponent scrollbar;
+    scrollbar.barSize = 0.5f;
+    scrollbar.bar = handle;
+    scene->addComponent<ScrollbarComponent>(bar, scrollbar);
+    start();
+    scaleUIByTwo(scene);
+    ASSERT_TRUE(scene->isUIScaled());
+
+    Engine::systemTouchStart(1, 10, 200);
+    ASSERT_TRUE(scene->getComponent<ScrollbarComponent>(bar).barPointerDown);
+    const float pressed = scene->getComponent<ScrollbarComponent>(bar).step;
+    Engine::systemTouchMove(1, 10, 240);
+    EXPECT_NEAR(scene->getComponent<ScrollbarComponent>(bar).step - pressed, 0.2f, 1e-4f);
+    Engine::systemTouchEnd(1, 10, 240);
 }
 
 TEST_F(UIComponentsTest, InputActionsSuppressedWhileSelected) {

@@ -14,6 +14,9 @@
 //   another seed changes it.
 // - TitleGenGpu.FallbackWithinClass (AC6): the RGBA8 path (TITLE_ART_TEST_NO_FLOAT_TARGETS, and
 //   TITLE_ART_TEST_NO_FLOAT_BLEND) agrees with the float path within each definition's class.
+// - TitleGenGpu.ARealtimeTitleReadsItsAnalysisGridInTheFrame: Ink Splatter's analysis grid, read back in
+//   the middle of the frame, through TitleArtLive and the scheduler as a player runs a Realtime title,
+//   against the same golden.
 // - QuadBatchGpu (AC13): a 0.3 px quad keeps its area x colour, quads at and above min_px match
 //   their analytic coverage, 65,536 instances draw in one call.
 
@@ -26,11 +29,14 @@
 #include "titleart/render/TitleArtCaps.h"
 #include "titleart/render/TitleEffectContext.h"
 #include "titleart/render/TitlePassKit.h"
+#include "titleart/runtime/TitleArtLive.h"
+#include "titleart/runtime/TitleArtScheduler.h"
 
 #include "../support/TitleGenTestSupport.h"
 
 #include "GpuEnvironment.h"
 #include "HeadlessContext.h"
+#include "JobsTestUtil.h"
 
 #include <map>
 #include <set>
@@ -217,6 +223,51 @@ TEST_F(TitleGenGpuSlow, Deterministic) {
         ASSERT_TRUE(presetRender(c, reseeded, error, 0, Json{{"seed", seed + 7}})) << error;
         EXPECT_FALSE(a.rgba == reseeded.rgba) << "another seed draws the same";
     }
+}
+
+TEST_F(TitleGenGpu, ARealtimeTitleReadsItsAnalysisGridInTheFrame) {
+    // Ink Splatter draws its blots from the followed title's analysis grid (analysis/ReadGrid), a pass
+    // read back in the middle of the job's frame. As a game runs a Realtime title (TitleArtLive, the
+    // scheduler, the frame committed after it), the image is the preset's golden. Before: on Metal,
+    // with the reader every macOS/iOS player installs, the read waited forever behind the frame's
+    // enqueued command buffer (the game froze); on Vulkan it read the grid before the frame drew it
+    Json preset;
+    for (const Json& p : loadGeneratorPresets("ink_splatter")) {
+        if (p.value("id", std::string()) == "ink_behind") preset = p;
+    }
+    ASSERT_TRUE(preset.is_object()) << "no ink_splatter preset ink_behind";
+    auto doc = std::make_shared<const TitleArtDoc>(generatorPresetDocument("ink_splatter", preset));
+    static TestAssetResolver assets;
+    TitleArtRenderer renderer;
+    TitleArtLive live("assets/ink.titleart", TitleArtRenderMode::REALTIME, doc, 1);
+    TitleArtLiveState state;
+    state.label = "TitleArt/Ink";
+    state.resolution = GEN_SCALE;
+    live.setState(state, 1, {});
+    const TitleJobFactory factory = makeRendererJobFactory(renderer, &assets);
+    testsupport::runWithWatchdog(240.0, "TitleGenGpu.ARealtimeTitleReadsItsAnalysisGridInTheFrame: a Realtime title's frames", [&] {
+        TitleLiveLimits limits;
+        double clock = 0.0;
+        const auto start = std::chrono::steady_clock::now();
+        while (live.hasWork() && std::chrono::steady_clock::now() - start < std::chrono::minutes(3)) {
+            SystemRender::updateGpuCreation();
+            RuntimeShaderCompiler::beginFrame();
+            TitleArtScheduler::schedule({&live}, factory, 1000000000u, 1.0);
+            SystemRender::commit();
+            size_t cache = 0;
+            clock += 1.0 / 60.0;
+            live.endFrame(clock, 1.0 / 60.0, limits, cache);
+        }
+    });
+    ASSERT_TRUE(live.front().valid()) << live.status().error;
+    const TitleDisplayImage& front = live.front();
+    TextureRender* texture = front.target.get() ? front.target.get()->colorTexture() : nullptr;
+    ASSERT_NE(texture, nullptr);
+    GenImage image;
+    image.width = front.width;
+    image.height = front.height;
+    ASSERT_TRUE(jasperengine::test::readTexture(*texture, front.width, front.height, image.rgba));
+    expectGenGolden("ink_splatter_ink_behind", image);
 }
 
 TEST_F(TitleGenGpu, FallbackWithinClass) {

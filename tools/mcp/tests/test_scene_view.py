@@ -414,6 +414,27 @@ async def test_alt_f_frames_all(ed: Editor):
     ed.check(spread > 0.3, f"framed on the boxes, not the terrain: {uvs}")
 
 
+async def test_frame_selected_keeps_the_side(ed: Editor):
+    """Frame Selected (F, frame_entity on the selection) backs the camera away from the selection along
+    the view: it stays on the side it looked from, and a second press lands where the first did (it put
+    the camera past the selection, looking back, every other press: getWorldDirection points back)."""
+    sid = await new_scene(ed, "FrameSide")
+    await cube(ed, sid, "Body", (0, 0, 0), (2, 1, 1))
+    await cube(ed, sid, "Marker", (1.5, 0.9, 0), (0.6, 0.6, 0.6), kind="sphere")
+    await look(ed, sid, (0, 3, 10), (0, 0, 0))
+    back = [0, 3 / math.sqrt(109), 10 / math.sqrt(109)]
+    await ed.call("select_entities", scene=sid, entities=["Body", "Marker"])
+    poses = []
+    for press in (1, 2):
+        cam = (await ed.call("frame_entity", scene=sid))["camera"]
+        offset = [p - t for p, t in zip(cam["position"], cam["target"])]
+        side = sum(o * b for o, b in zip(offset, back))
+        ed.check(side > 0, f"press {press}: the camera stays on the side it looked from ({side:.3f}): {cam}")
+        poses.append((cam["position"], cam["target"]))
+    ed.check(close(poses[0][0], poses[1][0], 1e-2) and close(poses[0][1], poses[1][1], 1e-2),
+             f"a second press lands where the first did: {poses}")
+
+
 async def test_ortho_top_golden(ed: Editor):
     """The grid lies in the plane an orthographic axis view looks at (golden, glcore)."""
     sid = await new_scene(ed, "OrthoTop")

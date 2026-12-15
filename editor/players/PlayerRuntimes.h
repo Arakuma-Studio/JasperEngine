@@ -97,19 +97,29 @@ namespace jasperengine::editor {
         static bool hostBuildsRuntime(const std::string& id, const std::string& host);
         static bool isReleaseVersion(const std::string& version);
 
-        // where runtimes are looked for, in order; `override` (--players-dir) first
+        // where runtimes are looked for, in order; `override` (--players-dir) first (find looks
+        // only there when it is given)
         static std::vector<std::filesystem::path> searchDirs(const std::filesystem::path& override = {});
         // where installs and downloads go
         static std::filesystem::path installRoot(const std::filesystem::path& override = {});
 
         static std::vector<PlayerInfo> list(const std::filesystem::path& override = {});
+        // "" when `dir` holds the runtime `id` (<dir>/<id>/player-info.json, any version), else why
+        // not, naming `dir` as `name` (--players-dir, JASPER_PLAYERS_DIR), the runtimes found there
+        // and each <dir>/<sub>/<id> a level deeper with the directory to pass instead
+        static std::string missingFromDir(const std::filesystem::path& dir, const std::string& name, const std::string& id);
+        // A build's W-PLAYERS-DIR: "" unless JASPER_PLAYERS_DIR is set and does not hold `used`,
+        // which came from another search dir. Only a warning: downloads and installs go to the
+        // cache, never to that directory
+        static std::string outsideEnvDir(const PlayerInfo& used);
         // the runtime of that id this editor may use (R10: its engineVersion, and a content format
         // of the same major that reads the build's `content`), else nullopt with why. allowMismatch
         // takes any engine version and an older minor, unless the build needs what that minor
         // lacks: content above the cooked files' layout (a Build Profile's game.json) is never run
         // by a runtime that would ignore it, nor is a Build Profile's build (`buildProfile`) by a
         // runtime older than BUILD_PROFILE_MINOR, which ignores game.json's profile and defines
-        // whatever the cooked layout's minor. `content` "": a build without a Build Profile
+        // whatever the cooked layout's minor, nor is any build by a runtime older than
+        // PREFAB_GUID_MINOR, which reads no build of this editor. `content` "": a build without a Build Profile
         // (cook::buildContentFormatVersion)
         static std::optional<PlayerInfo> find(const std::string& id, const std::filesystem::path& override, bool allowMismatch,
                                               std::string& error, const std::string& content = std::string(), bool buildProfile = false);

@@ -55,15 +55,22 @@ namespace{
         std::vector<std::string> paths;
         // false when a name on the way can't be addressed
         std::vector<bool> addressable;
+        // Collapse Single Root (spec S94 F51): the node that is the model root itself (path ""),
+        // whose mesh, when it has one, a GameObject of its name holds; -1 without one
+        int collapsedRoot = -1;
+        std::string collapsedMeshPath;
     };
 
     // buildGLTFNodeHierarchy's layout: the parent of a node is the last node listing it as a child
     // (loadGLTF's nodesParent), nodes without one sit under the model root, siblings keep node index
-    // order. A node listing itself, or a parent loop (invalid files), goes under the model root.
+    // order. A node listing itself, or a parent loop (invalid files), goes under the model root. A
+    // collapsed root is the model root: its children sit under it as nodes without a parent do.
     NodePaths computeNodePaths(const tinygltf::Model& model){
         const size_t count = model.nodes.size();
+        const int collapsedRoot = MeshSystem::getCollapsedRootNode(model);
         std::vector<int> parents(count, -1);
         for (size_t i = 0; i < count; i++){
+            if ((int)i == collapsedRoot) continue;
             for (int child : model.nodes[i].children){
                 if (child >= 0 && (size_t)child < count && (size_t)child != i) parents[child] = (int)i;
             }
@@ -113,6 +120,12 @@ namespace{
                 }
                 done[node] = true;
             }
+        }
+        if (collapsedRoot >= 0){
+            out.collapsedRoot = collapsedRoot;
+            out.collapsedMeshPath = out.paths[collapsedRoot];
+            out.paths[collapsedRoot].clear();
+            out.addressable[collapsedRoot] = true;
         }
         return out;
     }
@@ -571,7 +584,9 @@ bool anim::buildSubClip(const tinygltf::Model& model, int animationIndex, ClipDa
             drop("it targets no node");
             continue;
         }
-        if (!nodes.addressable[channel.target_node]){
+        // a collapsed root's weights are its mesh's GameObject's, its transform the model root's
+        const bool rootMesh = channel.target_node == nodes.collapsedRoot && kind == ClipChannel::Morph;
+        if (rootMesh ? !anim::isAddressableName(nodes.collapsedMeshPath) : !nodes.addressable[channel.target_node]){
             drop("node \"" + nodes.paths[channel.target_node] +
                  "\" has a name with '/' or ending in '#' or \"#<number>\" on its path, which a clip can't address");
             continue;
@@ -620,7 +635,7 @@ bool anim::buildSubClip(const tinygltf::Model& model, int animationIndex, ClipDa
         }
 
         ClipTrackData track;
-        track.path = nodes.paths[channel.target_node];
+        track.path = rootMesh ? nodes.collapsedMeshPath : nodes.paths[channel.target_node];
         track.channel = kind;
         track.keys.reserve(keys);
         size_t skipped = 0;
@@ -739,8 +754,10 @@ bool anim::readModelFileNodes(const std::string& modelPath, std::vector<ModelNod
             out[i].path = paths.paths[i];
             out[i].addressable = paths.addressable[i];
         }
-        // computeNodePaths' parent rule: the last node listing it, loops broken
+        // computeNodePaths' parent rule: the last node listing it, loops broken; a collapsed
+        // root's children have none (the model root is their parent)
         for (size_t i = 0; i < count; i++){
+            if ((int)i == paths.collapsedRoot) continue;
             for (int child : model.nodes[i].children){
                 if (child >= 0 && (size_t)child < count && (size_t)child != i) out[(size_t)child].parent = (int)i;
             }

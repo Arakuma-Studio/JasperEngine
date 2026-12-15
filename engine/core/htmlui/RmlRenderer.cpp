@@ -4281,14 +4281,16 @@ uint64_t RmlRenderer::getGpuCreateCount() const{
 
 namespace {
 
+    // leaked (#1072): a context or scene destroyed by the exit handlers, after these statics would have been,
+    // still finds them
     std::unordered_map<const Rml::Context*, RmlRenderer*>& contextRenderers(){
-        static std::unordered_map<const Rml::Context*, RmlRenderer*> value;
-        return value;
+        static auto* value = new std::unordered_map<const Rml::Context*, RmlRenderer*>();
+        return *value;
     }
 
     std::unordered_map<const Rml::RenderManager*, RmlRenderer*>& managerRenderers(){
-        static std::unordered_map<const Rml::RenderManager*, RmlRenderer*> value;
-        return value;
+        static auto* value = new std::unordered_map<const Rml::RenderManager*, RmlRenderer*>();
+        return *value;
     }
 
 }

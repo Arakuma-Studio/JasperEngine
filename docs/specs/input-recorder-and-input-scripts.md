@@ -159,8 +159,11 @@ verify with checkpoints. No code.
   ownership, `mouse_leave` when the view loses the pointer).
 - **R8 Targets.** `target`/`to_target` resolve through a host callback: the editor passes
   `htmlui_mcp::elementCenter`; a player resolves the selector against its running UI Documents
-  (`htmlui` module) with the same rules (topmost document first, the element's centre); without the
-  module the step fails "target needs the htmlui module in this player".
+  (`htmlui` module) with the same rules (topmost document first, the first shown match, the centre
+  of its border box as drawn, through the CSS transforms of the current layout, in canvas px:
+  `HtmlUIInspector::pointerTarget`); a match whose centre is outside the viewport or under another
+  element fails the step, naming the cover (#1074); without the module the step fails "target needs
+  the htmlui module in this player".
 - **R9 Parity.** For every event type, the editor's `send_input` and the core interpreter make the
   same sequence of `Engine::system*` calls on the same game frames (AC3).
 
@@ -740,3 +743,8 @@ wait until clicked, shot). Red controls are named per criterion.
   nothing. Measured on release glcore players (`tools/build.sh players`, this branch before and after,
   the same image): lite3d `.text` 23,854,482 -> 23,600,946 bytes (-253,536; `.rodata` -9,888); the full
   player, which keeps the module, 40,666,306 -> 40,665,538.
+- **Markers and the replay transport (`replay-transport-and-benchmark.md`).** Recordings gain an
+  optional `markers` list (`{frame, name}`, added by `InputRecording.marker(name)` while recording;
+  no version bump), and the editor's replays gain pause points, Pause At Divergence, Speed, Fast
+  Forward and Run To (backward: a restart plus a run to the point). §2's "no timeline editor" and
+  "no state snapshots" stand: there is no scrub timeline and no marker editor.

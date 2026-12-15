@@ -218,7 +218,8 @@ SPEC_GROUPS = {
     "rendering_fx": ["get_shadow_stats", "set_shadow_debug",                               # S10
                      "list_atmosphere_presets", "apply_atmosphere_preset", "get_atmosphere_info",  # S12
                      "edit_fog_profile",                                                   # Vapor
-                     "inspect_color_lut", "get_post_processing_status", "set_post_processing_debug"],  # S13
+                     "inspect_color_lut", "get_post_processing_status", "set_post_processing_debug",  # S13
+                     "edit_post_processing_profile", "edit_decals"],                       # scene-rendering-controls
     "assets_pipeline": ["resolve_asset", "find_references", "get_asset_dependencies", "list_missing_assets",  # S04
                         "retarget_asset_references", "clear_asset_references",
                         "get_texture_import_settings", "set_texture_import_settings", "reimport_textures",  # S14

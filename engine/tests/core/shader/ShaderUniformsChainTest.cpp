@@ -136,7 +136,8 @@ TEST(ShaderUniformsChain, PropertyOverridesWin) {
 }
 
 // S94 F8 (AC8): a Mesh value its material's parameter of the same name hides warns once per
-// GameObject and name, naming Property Overrides; a name the material does not set is silent
+// GameObject and name, naming Property Overrides and the value drawn instead (#1049); a name the
+// material does not set is silent
 TEST(ShaderUniforms, ShadowedMeshUniformWarnsOnce) {
     test::LogCapture log;
     const ShaderUniformValues material = {{"zoneColor", Vector4(1, 0, 0, 1)}};
@@ -145,6 +146,26 @@ TEST(ShaderUniforms, ShadowedMeshUniformWarnsOnce) {
     EXPECT_TRUE(ShaderUniforms::warnShadowedByMaterial(&sceneTag, 7, "Zone", "zoneColor", material));
     EXPECT_FALSE(ShaderUniforms::warnShadowedByMaterial(&sceneTag, 7, "Zone", "speed", material));
     EXPECT_EQ(log.count(D_LOG_WARN, "Property Override"), 1u);
+    // #1049: the line says plainly that the object's value is not drawn, which value is, and the
+    // per-object route a Sprite (a Mesh) has
+    const std::vector<test::TestSystem::LogEntry> lines = log.entries(D_LOG_WARN, "'zoneColor'");
+    ASSERT_EQ(lines.size(), 1u);
+    const std::string& line = lines[0].message;
+    EXPECT_NE(line.find("is not drawn"), std::string::npos) << line;
+    EXPECT_NE(line.find("(1, 0, 0, 1)"), std::string::npos) << line;
+    EXPECT_NE(line.find("MaterialPropertyBlock"), std::string::npos) << line;
+    EXPECT_NE(line.find("setPropertyBlock on the Mesh or Sprite"), std::string::npos) << line;
+    EXPECT_NE(line.find("override: true"), std::string::npos) << line;
+    // what the draw takes: the material's value, the object's one falls under it
+    const ShaderUniformValues object = {{"zoneColor", Vector4(0, 1, 0, 1)}};
+    UniformChain chain;
+    chain.values = &material;
+    chain.fallback = &object;
+    UniformSource source = UniformSource::Zero;
+    const Vector4 drawn = ShaderUniforms::resolve(chain, "zoneColor", &source);
+    EXPECT_EQ(source, UniformSource::Own);
+    EXPECT_FLOAT_EQ(drawn.x, 1.0f);
+    EXPECT_FLOAT_EQ(drawn.y, 0.0f);
     // another GameObject: its own warning
     EXPECT_TRUE(ShaderUniforms::warnShadowedByMaterial(&sceneTag, 8, "Zone 2", "zoneColor", material));
     EXPECT_EQ(log.count(D_LOG_WARN, "Property Override"), 2u);
