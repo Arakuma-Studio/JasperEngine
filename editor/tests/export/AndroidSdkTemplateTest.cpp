@@ -370,9 +370,9 @@ TEST(AndroidTemplateGradle, AHeapFailureSaysWhatToChange) {
         const fs::path properties = build.workDir / "gradle" / "workspaces" / "androidstudio" / "gradle.properties";
         TestTempDir::write(properties, "android.useAndroidX=true\norg.gradle.jvmargs=-Xmx1536m\n");
         // a stand-in for the wrapper's JVM: the port's lines, then a failure (JASPER_GRADLE_PROPERTIES_COPY: where it
-        // copies the gradle.properties it was given, for a real Gradle run to use)
+        // copies the first gradle.properties it was given, this machine's, for a real Gradle run to use)
         TestTempDir::write(build.tools.jdk / "bin" / "java",
-                           "#!/bin/sh\n[ -n \"$JASPER_GRADLE_PROPERTIES_COPY\" ] && cp gradle.properties \"$JASPER_GRADLE_PROPERTIES_COPY\"\n"
+                           "#!/bin/sh\nC=\"$JASPER_GRADLE_PROPERTIES_COPY\"; [ -n \"$C\" ] && [ ! -e \"$C\" ] && cp gradle.properties \"$C\"\n"
                            "echo '> Task :app:lintVitalAnalyzeRelease'\necho 'Error verifying bytecode'\n"
                            "echo 'java.lang.OutOfMemoryError: Java heap space'\necho 'BUILD FAILED in 6m 31s'\nexit 1\n");
         fs::permissions(build.tools.jdk / "bin" / "java", fs::perms::owner_all);
