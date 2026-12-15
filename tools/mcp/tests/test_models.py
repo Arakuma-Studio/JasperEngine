@@ -416,6 +416,7 @@ async def test_reimport_keeps_a_placed_part(ed: Editor):
     """The arcade port: Menu.scene placed the part Arcades of ArcadeScene.fbx at x 4.8 (the file says 2.99) and was
     saved; reimport_models put it back at 2.99 in the open scene, marked it unsaved, and the export shipped 2.99."""
     models = ed.project / "assets" / "models"
+    models.mkdir(parents=True, exist_ok=True)   # (run alone, without test_setup)
     (models / "arcade.fbx").write_text(arcade_fbx("first"))
     await ed.call("sync_files", paths=["assets/models/arcade.fbx"])
     sid = (await ed.call("create_scene", name="Arcade", type="3D", path="scenes/Arcade"))["scene"]["id"]
