@@ -6892,6 +6892,9 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     }
     manifest += "            android:exported=\"true\">\n";
     manifest += "            <meta-data android:name=\"android.app.lib_name\" android:value=\"jasperengine-android\" />\n";
+    // Player > Android > End Process On Quit (MainActivity reads it; absent: on)
+    manifest += std::string("            <meta-data android:name=\"jasperengine.endProcessOnQuit\" android:value=\"") +
+                (android.endProcessOnQuit ? "true" : "false") + "\" />\n";
     manifest += "            <intent-filter>\n";
     manifest += "                <action android:name=\"android.intent.action.MAIN\" />\n";
     manifest += "                <category android:name=\"android.intent.category.LAUNCHER\" />\n";

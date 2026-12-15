@@ -75,6 +75,12 @@
 #                       one engine run at a time (started, ended, started) and a new view. A tap then
 #                       lands on the relaunched game (its lines go in --expect)
 #   --quit-at TEXT      with --quit-relaunch: press Back once a line contains TEXT
+#   --process-stays MODE  once the engine's ready line is in, destroy the activity in a way that must
+#                       keep the process (MainActivity logs "destroyed: the process stays (<why>)"):
+#                       config is a configuration change the manifest does not handle (bold text,
+#                       font_weight_adjustment: the activity is made again); dont-keep is "Don't keep
+#                       activities" (always_finish_activities), Home, then the launcher. Each needs the
+#                       same process, a new view and its line; the settings are restored. Repeatable
 #   --locale-change TAG once the expected lines are in, set the system language to TAG
 #                       (`adb shell cmd locale set-system-locales`, falling back to the app's own
 #                       locales, `cmd locale set-app-locales`) while the game runs, and require its
@@ -209,6 +215,7 @@ ONCES=()
 KILL_AFTER=""
 QUIT_RELAUNCH=""
 QUIT_AT=""
+PROCESS_STAYS=""
 LOCALE_CHANGE=""
 IME_AFTER=""
 IME_EDITOR_INFO=""
@@ -248,6 +255,9 @@ while [[ $# -gt 0 ]]; do
             [[ "$2" == new-process || "$2" == same-process ]] || { echo "android-emulator-test: --quit-relaunch takes new-process or same-process (got $2)" >&2; exit 2; }
             QUIT_RELAUNCH="$2"; shift 2 ;;
         --quit-at) QUIT_AT="$2"; shift 2 ;;
+        --process-stays)
+            [[ "$2" == config || "$2" == dont-keep ]] || { echo "android-emulator-test: --process-stays takes config or dont-keep (got $2)" >&2; exit 2; }
+            PROCESS_STAYS="${PROCESS_STAYS:+$PROCESS_STAYS }$2"; shift 2 ;;
         --locale-change) LOCALE_CHANGE="$2"; shift 2 ;;
         --ime) IME_AFTER="$2"; shift 2 ;;
         --ime-editor-info) IME_EDITOR_INFO="$2"; shift 2 ;;
@@ -344,7 +354,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
     -e APK="$APK_IN" -e BUNDLETOOL="$BUNDLETOOL_IN" -e OUT="/src/$OUT" -e ORDERED="$ORDERED" -e TIMEOUT="$TIMEOUT" -e SECONDS_TO_RUN="$SECONDS_TO_RUN" \
     -e TWO_FINGER_TAP="$TWO_FINGER_TAP" -e TAP_AFTER="$TAP_AFTER" -e RELAUNCH="$RELAUNCH" -e TASK_RELAUNCH="$TASK_RELAUNCH" -e TASK_RELAUNCH_AFTER="$TASK_RELAUNCH_AFTER" -e TASK_RELAUNCH_AT="$TASK_RELAUNCH_AT" -e PLAIN_START="$PLAIN_START" -e VIEW_LOSS="$VIEW_LOSS" -e READY="$READY" -e LOCALE_CHANGE="$LOCALE_CHANGE" \
     -e IME_AFTER="$IME_AFTER" -e IME_EDITOR_INFO="$IME_EDITOR_INFO" \
-    -e EXPECT_NATIVE_CRASH="$EXPECT_NATIVE_CRASH" -e KILL_AFTER="$KILL_AFTER" -e QUIT_RELAUNCH="$QUIT_RELAUNCH" -e QUIT_AT="$QUIT_AT" \
+    -e EXPECT_NATIVE_CRASH="$EXPECT_NATIVE_CRASH" -e KILL_AFTER="$KILL_AFTER" -e QUIT_RELAUNCH="$QUIT_RELAUNCH" -e QUIT_AT="$QUIT_AT" -e PROCESS_STAYS="$PROCESS_STAYS" \
     -e SCENES="${SCENES[*]+"${SCENES[*]}"}" -e SETPROPS="$SETPROP_LINES" -e PUSHES="$PUSH_LINES" -e SCREENSHOT_ON_PRESENT="$([[ -n "$GOLDEN" ]] && echo 1 || echo 0)" \
     -e GPU="${EMULATOR_GPU:-swangle_indirect}" \
     -e BOOT_TIMEOUT="${EMULATOR_BOOT_TIMEOUT:-600}" -e MEMORY="${EMULATOR_MEMORY:-3072}" -e CORES="${EMULATOR_CORES:-4}" \
@@ -675,6 +685,23 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                     sleep 1
                 done
                 quitpid="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
+                # an ended process: nothing starts it again by itself (10 s), what Android recorded of its
+                # end (exit-info: a self exit with status 0, no crash, ANR or signal) and no crash or ANR
+                # dialog in front (the window focus)
+                restarted=""
+                exitrecord=""
+                dialog=""
+                if [[ "$QUIT_RELAUNCH" == new-process && -z "$quitpid" ]]; then
+                    for second in 1 2 3 4 5 6 7 8 9 10; do
+                        sleep 1
+                        restarted="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
+                        [[ -n "$restarted" ]] && break
+                    done
+                    adb shell dumpsys activity exit-info "$PACKAGE" > "$DIR/exit-info.txt" 2>&1 || true
+                    exitrecord="$(awk -v p="pid=$pid " "index(\$0, p) { f = 1 } f && /reason=/ { print; exit }" "$DIR/exit-info.txt" | sed "s/^ *//")"
+                    adb shell dumpsys window > "$DIR/window-after-quit.txt" 2>&1 || true
+                    dialog="$(grep -E "mCurrentFocus|mFocusedApp" "$DIR/window-after-quit.txt" | grep -iE "Application Error|Not Responding|has stopped|keeps stopping|isn.t responding" | head -2 || true)"
+                fi
                 adb logcat -d -v tag > "$DIR/logcat-quit.txt"
                 ready_before_quit="$(grep -c "I/JasperEngine: Engine ready:" "$DIR/logcat-quit.txt" || true)"
                 views="$(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat-quit.txt" || true)"
@@ -714,15 +741,86 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                     quitrelaunched="MISSING      a new view after the relaunch (I/JasperEngine: Graphics:)"
                 elif [[ "$QUIT_RELAUNCH" == new-process && -n "$quitpid" ]]; then
                     quitrelaunched="NOT ENDED    process $quitpid lived on after the game quit (the relaunch: process $after)"
+                elif [[ "$QUIT_RELAUNCH" == new-process && -n "$restarted" ]]; then
+                    quitrelaunched="RESTARTED    $PACKAGE started again by itself within 10 s of its end (process $restarted)"
+                elif [[ "$QUIT_RELAUNCH" == new-process && ( "$exitrecord" != *"reason=1 (EXIT_SELF)"* || "$exitrecord" != *"status=0"* ) ]]; then
+                    quitrelaunched="MISSING      a self exit with status 0 in exit-info for process $pid (got: ${exitrecord:-no record}; exit-info.txt)"
+                elif [[ -n "$dialog" ]]; then
+                    quitrelaunched="DIALOG       after the process ended: $dialog"
                 elif [[ "$QUIT_RELAUNCH" == new-process && "$after" == "$pid" ]]; then
                     quitrelaunched="MISSING      a new process for the relaunch (still $pid)"
                 elif [[ "$QUIT_RELAUNCH" == same-process && "$after" != "$pid" ]]; then
                     quitrelaunched="MISSING      the relaunch in the process of the quit game (pid $pid; after the quit: ${quitpid:-none}; now $after)"
                 else
-                    quitrelaunched="found        quit, then relaunched in $( [[ "$QUIT_RELAUNCH" == new-process ]] && echo "a new process ($pid ended, now $after)" || echo "the same process $pid" ): one engine run at a time ($runs)"
+                    quitrelaunched="found        quit, then relaunched in $( [[ "$QUIT_RELAUNCH" == new-process ]] && echo "a new process ($pid ended: $exitrecord; now $after)" || echo "the same process $pid" ): one engine run at a time ($runs)"
                 fi
                 log "quit and relaunch: pid $pid, after the quit ${quitpid:-none}, after the relaunch ${after:-none}; runs: $runs"
             fi
+
+            # the activity destroyed in ways that keep the process: a configuration change it does not
+            # handle (made again), "Do not keep activities" (destroyed in the background, not finishing)
+            processstays=""
+            for mode in $PROCESS_STAYS; do
+                [[ -n "$processstays" && "$processstays" != found* ]] && break
+                start=$SECONDS
+                until adb logcat -d -v tag | grep -q "I/JasperEngine: Engine ready:"; do
+                    (( SECONDS - start > TIMEOUT )) && break
+                    sleep 1
+                done
+                sleep 4
+                adb logcat -d -v tag > "$DIR/logcat.txt"
+                pid="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
+                views="$(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true)"
+                stays="$(grep -c "I/JasperEngine: MainActivity .* destroyed: the process stays" "$DIR/logcat.txt" || true)"
+                if [[ "$mode" == config ]]; then
+                    why="a configuration change makes it again"
+                    log "a configuration change the manifest does not handle (font_weight_adjustment 300)"
+                    adb shell settings put secure font_weight_adjustment 300
+                else
+                    why="it is not finishing"
+                    log "Do not keep activities, Home, then the launcher"
+                    adb shell settings put global always_finish_activities 1
+                    sleep 2
+                    adb shell input keyevent 3
+                    sleep 6
+                    adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n "$activity" \
+                        > "$DIR/process-stays-$mode.txt" 2>&1 || true
+                fi
+                start=$SECONDS
+                while true; do
+                    sleep 2
+                    adb logcat -d -v tag > "$DIR/logcat.txt"
+                    adb logcat -d -v threadtime > "$DIR/logcat-full.txt"
+                    crashes="$(grep -E "FATAL EXCEPTION|Fatal signal|>>> $PACKAGE <<<" "$DIR/logcat-full.txt" | head -10 || true)"
+                    [[ -n "$crashes" ]] && break
+                    (( $(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true) > views )) && break
+                    (( SECONDS - start > TIMEOUT )) && break
+                done
+                [[ -z "$crashes" ]] && sleep 6
+                if [[ "$mode" == config ]]; then
+                    adb shell settings put secure font_weight_adjustment 0
+                else
+                    adb shell settings put global always_finish_activities 0
+                fi
+                sleep 6
+                adb logcat -d -v tag > "$DIR/logcat.txt"
+                adb logcat -d -v threadtime > "$DIR/logcat-full.txt"
+                crashes="$(grep -E "FATAL EXCEPTION|Fatal signal|>>> $PACKAGE <<<" "$DIR/logcat-full.txt" | head -10 || true)"
+                after="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
+                if [[ -n "$crashes" ]]; then
+                    processstays="CRASH        after the $mode step"
+                elif [[ -z "$after" || "$after" != "$pid" ]]; then
+                    processstays="NOT KEPT     process $pid after the $mode step (now: ${after:-none})"
+                elif (( $(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true) <= views )); then
+                    processstays="MISSING      a new view after the $mode step (I/JasperEngine: Graphics:): was the activity made again?"
+                elif (( $(grep -c "I/JasperEngine: MainActivity .* destroyed: the process stays ($why" "$DIR/logcat.txt" || true) <= stays )); then
+                    processstays="MISSING      \"destroyed: the process stays ($why\" after the $mode step"
+                elif grep -q "I/JasperEngine: the game quit: its process ends" "$DIR/logcat.txt"; then
+                    processstays="ENDED        the process was to end after the $mode step"
+                else
+                    processstays="found        $PROCESS_STAYS: the activity made again in process $pid ($why)"
+                fi
+            done
 
             if [[ -n "$KILL_AFTER" ]]; then
                 start=$SECONDS
@@ -914,6 +1012,10 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             if [[ -n "$quitrelaunched" ]]; then
                 echo "$quitrelaunched" >> "$DIR/result.txt"
                 [[ "$quitrelaunched" == found* ]] || result=1
+            fi
+            if [[ -n "$processstays" ]]; then
+                echo "$processstays" >> "$DIR/result.txt"
+                [[ "$processstays" == found* ]] || result=1
             fi
             while IFS= read -r once; do
                 [[ -z "$once" ]] && continue

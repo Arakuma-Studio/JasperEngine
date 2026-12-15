@@ -170,6 +170,7 @@ bool depsDocument(const Inputs& inputs, nlohmann::json& document, std::string& e
     build["permissions"] = permissions;
     build["features"] = inputs.astc ? json::array({"GL_KHR_texture_compression_astc_ldr"}) : json::array();
     build["allow_backup"] = s.allowBackup;
+    build["end_process_on_quit"] = s.endProcessOnQuit;
     build["cleartext"] = inputs.allowInsecureHttp ? "any" : "localhost";
     build["build_type"] = inputs.development ? "development" : "release";
     json moved = json::object();
@@ -681,6 +682,8 @@ namespace {
         templateReplaceAll(manifest, "{{THEME}}", value(SETTING_FULLSCREEN, SENTINEL_THEME, s.fullscreen ? "@style/AppTheme" : "@style/AppThemeWindowed"));
         templateReplaceAll(manifest, "{{FULLSCREEN}}", value(SETTING_FULLSCREEN, SENTINEL_FULLSCREEN, s.fullscreen ? "true" : "false"));
         templateReplaceAll(manifest, "{{KEEP_SCREEN_ON}}", value(SETTING_KEEP_SCREEN_ON, SENTINEL_KEEP_SCREEN_ON, presentation.keepScreenOn ? "true" : "false"));
+        // written in: an input of the template (rarely changed; no sentinel)
+        templateReplaceAll(manifest, "{{END_PROCESS_ON_QUIT}}", s.endProcessOnQuit ? "true" : "false");
         templateReplaceAll(manifest, "{{ORIENTATION}}", writeOrientation ? "\n            android:screenOrientation=\"" + orientation + "\"" : "");
         templateReplaceAll(manifest, "{{TEXTURE_SUPPORT}}", inputs.astc ? "    <supports-gl-texture android:name=\"GL_KHR_texture_compression_astc_ldr\" />\n" : "");
         templateReplaceAll(manifest, "{{NATIVE_MANIFEST_XML}}", templateFragment(s.manifestXml, "    "));

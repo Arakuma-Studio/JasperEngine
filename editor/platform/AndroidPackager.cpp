@@ -333,6 +333,8 @@ bool writeAndroidManifest(const AndroidPackage& package, const std::string& temp
     replaceAll(manifest, "{{ORIENTATION}}", orientation.empty() ? "" : "\n            android:screenOrientation=\"" + orientation + "\"");
     replaceAll(manifest, "{{FULLSCREEN}}", package.settings.fullscreen ? "true" : "false");
     replaceAll(manifest, "{{KEEP_SCREEN_ON}}", package.presentation.keepScreenOn ? "true" : "false");
+    // (a runtime of an older editor has no marker: MainActivity's default, on)
+    replaceAll(manifest, "{{END_PROCESS_ON_QUIT}}", package.settings.endProcessOnQuit ? "true" : "false");
     replaceAll(manifest, "{{TEXTURE_SUPPORT}}", package.astc ? "    <supports-gl-texture android:name=\"GL_KHR_texture_compression_astc_ldr\" />\n" : "");
     replaceAll(manifest, "{{NATIVE_MANIFEST_XML}}", fragment(package.settings.manifestXml, "    "));
     replaceAll(manifest, "{{NATIVE_APPLICATION_XML}}", fragment(package.settings.manifestApplicationXml, "        "));

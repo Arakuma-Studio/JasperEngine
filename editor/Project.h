@@ -922,6 +922,9 @@ namespace jasperengine::editor{
         AndroidInternetAccess internetAccess = AndroidInternetAccess::Auto;
         bool allowBackup = true;
         bool fullscreen = true;
+        // End Process On Quit: a game that quit (Engine.quit) ends its process once its engine run has
+        // ended, so the next launch starts in a new one (MainActivity, jasperengine.endProcessOnQuit)
+        bool endProcessOnQuit = true;
         // S30: a prebuilt player's package (androidFormatName: aab, the default; apk-per-abi; or
         // apk, the universal APK of every selected ABI), and the release keystore (its passwords
         // are never saved: the build asks, or JASPER_ANDROID_KS_PASS / JASPER_ANDROID_KEY_PASS);

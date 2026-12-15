@@ -5,6 +5,7 @@
 
 #include <android/log.h>
 #include <jni.h>
+#include <unistd.h>
 
 #include "NativeEngine.h"
 #include "util/EngineRunGuard.h"
@@ -60,6 +61,15 @@ namespace {
         }
     }
 
+}
+
+// MainActivity.endProcessNative: the end of the process of a game that quit (End Process On Quit),
+// once its engine run has ended. _exit, not exit: no C++ static destructor runs (a native game's
+// global Scene, while the system's and the libraries' threads still live), no Java shutdown hook;
+// the system records a self exit with status 0, not a crash
+extern "C" JNIEXPORT void JNICALL
+Java_com_jaspergameengine_jasperengine_MainActivity_endProcessNative(JNIEnv*, jclass) {
+    _exit(0);
 }
 
 void android_main(struct android_app* app) {

@@ -94,6 +94,7 @@ TEST(AndroidDepsFingerprint, EverySdkInputChangesIt) {
         {"a permission", [](Inputs& i) { i.permissions.push_back("android.permission.CAMERA"); }},
         {"the ASTC feature", [](Inputs& i) { i.astc = false; }},
         {"allowBackup", [](Inputs& i) { i.settings.allowBackup = false; }},
+        {"End Process On Quit", [](Inputs& i) { i.settings.endProcessOnQuit = false; }},
         {"the build type", [](Inputs& i) { i.development = true; }},
         {"the JDK", [](Inputs& i) { i.tools.jdk = "21.0.9"; }},
         {"Gradle", [](Inputs& i) { i.tools.gradle = "9.7.0"; }},
@@ -349,8 +350,10 @@ TEST(AndroidTemplateGradle, WritesTheExportTemplateWithTheFourDifferences) {
     EXPECT_NE(manifest.find("<uses-permission android:name=\"android.permission.VIBRATE\" />"), std::string::npos);
     EXPECT_NE(manifest.find("tools:replace=\"android:value\""), std::string::npos);
     EXPECT_NE(manifest.find("xmlns:tools="), std::string::npos);
+    EXPECT_NE(manifest.find("<meta-data android:name=\"jasperengine.endProcessOnQuit\" android:value=\"true\" />"), std::string::npos)
+        << "End Process On Quit written in (a template input)";
     for (const char* marker : {"{{PERMISSIONS}}", "{{LABEL}}", "{{THEME}}", "{{ICON}}", "{{ORIENTATION}}", "{{FULLSCREEN}}", "{{KEEP_SCREEN_ON}}",
-                               "{{NATIVE_APPLICATION_XML}}", "{{DEBUGGABLE}}"})
+                               "{{END_PROCESS_ON_QUIT}}", "{{NATIVE_APPLICATION_XML}}", "{{DEBUGGABLE}}"})
         EXPECT_EQ(manifest.find(marker), std::string::npos) << marker;
     EXPECT_EQ(manifest.find("package="), std::string::npos);
     EXPECT_EQ(manifest.find("<uses-sdk"), std::string::npos);

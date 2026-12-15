@@ -87,7 +87,8 @@
 # tools/test-projects/<name>/ instead of engine/project, into build/web-<name> or
 # build/android-<name> (core-utilities: the logger and Lua Timer, S09).
 # android: ANDROID_ABIS="x86_64" (comma separated) builds only those ABIs (the emulator's is
-# x86_64); the default is every ABI an export ships.
+# x86_64); the default is every ABI an export ships. ANDROID_END_PROCESS_ON_QUIT=false builds the
+# APK with Player > Android > End Process On Quit off (default true).
 # web, web-gate: WASM_SIMD=0 builds (and gates) the scalar particle kernels instead of simd128
 # (-DJASPERENGINE_WASM_SIMD=OFF), next to the default build (build/web*-scalar).
 # web-gate: GATE=sample-project (default, build/web), sample-project-threads (build/web-threads)
@@ -981,6 +982,12 @@ android)
             || { echo "ANDROID_ABIS must list arm64-v8a, armeabi-v7a, x86_64 (got $ANDROID_ABIS)" >&2; exit 1; }
         # app/build.gradle builds only these
         PROJECT_ENV="$PROJECT_ENV JASPERENGINE_ANDROID_ABIS=$ANDROID_ABIS"
+    fi
+    if [[ -n "${ANDROID_END_PROCESS_ON_QUIT:-}" ]]; then
+        [[ "$ANDROID_END_PROCESS_ON_QUIT" == true || "$ANDROID_END_PROCESS_ON_QUIT" == false ]] \
+            || { echo "ANDROID_END_PROCESS_ON_QUIT must be true or false (got $ANDROID_END_PROCESS_ON_QUIT)" >&2; exit 1; }
+        # the manifest's jasperengine.endProcessOnQuit (Player > Android > End Process On Quit)
+        PROJECT_ENV="$PROJECT_ENV JASPERENGINE_ANDROID_END_PROCESS_ON_QUIT=$ANDROID_END_PROCESS_ON_QUIT"
     fi
     mkdir -p "$ROOT/$APK_DIR"
     # Gradle's output also goes to gradle.log: a deprecation in our Gradle files fails the build
