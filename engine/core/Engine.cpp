@@ -401,6 +401,15 @@ FunctionSubscribe<void(const std::string&)> Engine::onPauseRequested;
 
 namespace {
 
+    // A pointer coordinate from one space's size to another's (view and canvas), its origin already
+    // taken off in double. In float, dividing by a size and multiplying by the same size is not an
+    // identity: an integer row came out a hair below itself (407 -> 406.99997 at 720p) and fell
+    // into the pixel above (#1198). In double the product of floats is exact, so equal sizes give
+    // the coordinate back and other sizes the float nearest the exact value
+    float scalePointer(double value, float toSize, float fromSize){
+        return (float)(value * (double)toSize / (double)fromSize);
+    }
+
     // ---- Back and menus (Engine::systemBack, Engine::isMenuShowing)
     BackRoute lastBackRoute = BackRoute::Unconsumed;
     // the Escape a Back button or agent Back pressed: released at the start of the frame after the
@@ -1166,9 +1175,9 @@ void Engine::systemFocusChanged(bool focused){
     float screenX = viewRect.getX() + viewShift.x;
     float screenY = viewRect.getY() + viewShift.y;
     if (canvasWidth != 0)
-        screenX += (mouse.x / (float)canvasWidth) * viewRect.getWidth();
+        screenX += scalePointer(mouse.x, viewRect.getWidth(), (float)canvasWidth);
     if (canvasHeight != 0)
-        screenY += (mouse.y / (float)canvasHeight) * viewRect.getHeight();
+        screenY += scalePointer(mouse.y, viewRect.getHeight(), (float)canvasHeight);
     for (int button = 0; button <= D_MOUSE_BUTTON_LAST; button++){
         if (Input::getMouseButton(button)){
             systemMouseUp(button, screenX, screenY, 0);
@@ -1205,9 +1214,9 @@ void Engine::setMousePosition(float x, float y){
     float screenX = viewRect.getX() + viewShift.x;
     float screenY = viewRect.getY() + viewShift.y;
     if (canvasWidth != 0)
-        screenX += (x / (float)canvasWidth) * viewRect.getWidth();
+        screenX += scalePointer(x, viewRect.getWidth(), (float)canvasWidth);
     if (canvasHeight != 0)
-        screenY += (y / (float)canvasHeight) * viewRect.getHeight();
+        screenY += scalePointer(y, viewRect.getHeight(), (float)canvasHeight);
 
     System::instance().setMousePosition(screenX, screenY);
 }
@@ -4099,12 +4108,9 @@ namespace {
 bool Engine::transformCoordPos(float& x, float& y){
 
     // the sub-pixel smoothing's shift of the drawn image (S41 R12)
-    x = (x - viewShift.x - viewRect.getX()) / viewRect.getWidth();
-    y = (y - viewShift.y - viewRect.getY()) / viewRect.getHeight();
-    
     const Vector2 canvas = pointerCanvasSize();
-    x = canvas.x * x;
-    y = canvas.y * y;
+    x = scalePointer((double)x - viewShift.x - viewRect.getX(), canvas.x, viewRect.getWidth());
+    y = scalePointer((double)y - viewShift.y - viewRect.getY(), canvas.y, viewRect.getHeight());
     
     if (allowEventsOutCanvas || mouseMode == MouseMode::CAPTURED)
         return true;

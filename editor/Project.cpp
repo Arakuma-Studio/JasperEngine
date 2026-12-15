@@ -1210,12 +1210,12 @@ bool editor::Project::moveSceneFileHints(const std::filesystem::path& oldPath, c
 
         fs::path updatedPath;
         if (remapRelativePath(oldRelative, newRelative, sceneProject.filepath, updatedPath)) {
-            std::string oldStr = sceneProject.filepath.string();
+            const std::string oldStr = FileUtils::portablePath(sceneProject.filepath.string());
             sceneProject.filepath = updatedPath;
             // Update corresponding tab entry
             for (auto& tab : tabs) {
                 if (tab.type == TabType::SCENE && tab.filepath == oldStr) {
-                    tab.filepath = updatedPath.string();
+                    tab.filepath = FileUtils::portablePath(updatedPath.string());
                 }
             }
             changed = true;
@@ -1611,6 +1611,10 @@ bool editor::Project::reloadModelFile(const fs::path& fbxPath, bool synchronous)
     if (synchronous) {
         Engine::setAsyncLoading(false);
     }
+    std::shared_ptr<ModelImportNodes> importNodes = std::make_shared<ModelImportNodes>();
+    if (!FbxImporter::readNodes(glbPath, *importNodes)) {
+        importNodes.reset();
+    }
     for (const auto& [sceneProject, users] : reloads) {
         std::shared_ptr<MeshSystem> meshSystem = sceneProject->scene->getSystem<MeshSystem>();
         meshSystem->reloadFoliageMesh(filename);
@@ -1620,8 +1624,13 @@ bool editor::Project::reloadModelFile(const fs::path& fbxPath, bool synchronous)
         for (Entity entity : users) {
             const ModelComponent& model = sceneProject->scene->getComponent<ModelComponent>(entity);
             // Not a user edit: the redo steps stay (undoing it puts the parts of the old import back)
-            CommandHandle::get(sceneProject->id)->insertCommand(
-                new ModelLoadCmd(this, sceneProject->id, entity, model.filename, model.mergeStaticMeshes));
+            ModelLoadCmd* load = new ModelLoadCmd(this, sceneProject->id, entity, model.filename, model.mergeStaticMeshes);
+            // the parts of the nodes the new import still has keep their GameObjects and what the
+            // scene set on them, as reopening the scene does
+            if (importNodes) {
+                load->keepParts(importNodes);
+            }
+            CommandHandle::get(sceneProject->id)->insertCommand(load);
         }
     }
     Engine::setAsyncLoading(wasAsync);
@@ -1635,6 +1644,16 @@ bool editor::Project::reloadModelFile(const fs::path& fbxPath, bool synchronous)
         Out::warning("%s", text.c_str());
     }
     return true;
+}
+
+void editor::Project::noteModelReloadWarning(const std::string& line) {
+    modelReloadWarnings.push_back(line);
+}
+
+std::vector<std::string> editor::Project::takeModelReloadWarnings() {
+    std::vector<std::string> lines;
+    lines.swap(modelReloadWarnings);
+    return lines;
 }
 
 fs::path editor::Project::applyModelReloads(bool synchronous) {
@@ -2052,8 +2071,19 @@ void editor::Project::applyEditCanvasScale(Scene* scene, SceneType type, SceneRe
     UISystem* ui = scene->getSystem<UISystem>().get();
     ui->setAnchorReferenceSize(frameWidth, frameHeight);
     // what a save, a copy or a read of the scene's values gets: the layout at the project canvas,
-    // whatever the Game view is (the view only shows it at its own)
-    ui->setStoredReferenceSize(uiScaled ? scale.uiWidth : (float)canvasWidth, uiScaled ? scale.uiHeight : (float)canvasHeight);
+    // whatever the Game view is (the view only shows it at its own). A scaled UI's is the Canvas
+    // Scaler's UI size for the project canvas, not for the view: a save under a portrait view wrote a
+    // landscape scene's stretched root 6187 high and its Safe Area anchors at 0.99995, and a Text sized
+    // to its content measured at the view's raster size (#1139)
+    float storedWidth = (float)canvasWidth, storedHeight = (float)canvasHeight, storedTextScale = 0.0f;
+    if (uiScaled) {
+        const CanvasScalerResult stored = CanvasScaler::compute(scene->getEffectiveCanvasScaler(), (float)canvasWidth, (float)canvasHeight,
+                                                                (float)canvasWidth, (float)canvasHeight, 0.0f, scale);
+        storedWidth = stored.uiWidth;
+        storedHeight = stored.uiHeight;
+        storedTextScale = stored.scaleFactor;
+    }
+    ui->setStoredReferenceSize(storedWidth, storedHeight, storedTextScale);
 
     UIDocumentSystem* documents = scene->getSystem<UIDocumentSystem>().get();
     if (scale.scaled){
@@ -10476,24 +10506,31 @@ const std::vector<editor::TabEntry>& editor::Project::getTabs() const{
     return tabs;
 }
 
+// a scene tab holds its project path with '/' on every system (the workspace file keeps it so)
+static std::string projectTabPath(editor::TabType type, const std::string& filepath){
+    return type == editor::TabType::SCENE ? editor::FileUtils::portablePath(filepath) : filepath;
+}
+
 void editor::Project::addTab(TabType type, const std::string& filepath){
     if (!hasTab(type, filepath)){
-        tabs.push_back({type, filepath});
+        tabs.push_back({type, projectTabPath(type, filepath)});
     }
 }
 
 void editor::Project::removeTab(TabType type, const std::string& filepath){
+    const std::string key = projectTabPath(type, filepath);
     tabs.erase(
         std::remove_if(tabs.begin(), tabs.end(), [&](const TabEntry& t){
-            return t.type == type && t.filepath == filepath;
+            return t.type == type && t.filepath == key;
         }),
         tabs.end()
     );
 }
 
 bool editor::Project::hasTab(TabType type, const std::string& filepath) const{
+    const std::string key = projectTabPath(type, filepath);
     return std::any_of(tabs.begin(), tabs.end(), [&](const TabEntry& t){
-        return t.type == type && t.filepath == filepath;
+        return t.type == type && t.filepath == key;
     });
 }
 

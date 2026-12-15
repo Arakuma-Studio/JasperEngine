@@ -1887,6 +1887,12 @@ void RenderSystem::updateSpotMaskAtlas(int numLights){
             return true;
         };
 
+        // the atlas reads the mask's pixels on the CPU: no other Texture of the image (a
+        // material's GPU-only use) releases them from under it while it holds the mask
+        if (!light.spotMask.isKeepCpuData()){
+            light.spotMask.setKeepCpuData(true);
+        }
+
         std::shared_ptr<std::array<TextureData, 6>> pooledSource = TextureDataPool::get(sourceId);
         bool hasSource = acceptSource(pooledSource);
 
@@ -7325,11 +7331,11 @@ bool RenderSystem::materialRendersOutdated(const Submesh& submesh){
     return false;
 }
 
-bool RenderSystem::loadPbrExtTextures(Submesh& submesh, ShaderData& shaderData, ObjectRender& render){
+bool RenderSystem::loadPbrExtTextures(Submesh& submesh, const PbrMap* maps, ShaderData& shaderData, ObjectRender& render){
     static const char* const slotNames[MaterialPbr::MAX_EXTENSION_MAPS] = {"u_pbrExtTexture0", "u_pbrExtTexture1", "u_pbrExtTexture2"};
     MaterialPbrExtensions* pbr = submesh.material.pbr.editIfSet();
     for (int k = 0; k < MaterialPbr::MAX_EXTENSION_MAPS; k++){
-        const PbrMap map = submesh.pbrMaps[k];
+        const PbrMap map = maps[k];
         if (map == PbrMap::COUNT || !pbr)
             continue;
         const std::pair<int, int> slot = shaderData.getTextureIndexByName(slotNames[k]);
@@ -8018,6 +8024,47 @@ void RenderSystem::setDisableFixedResolution(bool disableFixedResolution){
     this->disableFixedResolution = disableFixedResolution;
 }
 
+bool RenderSystem::bindSubmeshTextures(MeshComponent& mesh, Submesh& submesh, ShaderData& shaderData, ObjectRender& render,
+                                       ShaderLibraryBindings& libraryBindings, const PbrMap* pbrMaps, uint64_t meshProperties){
+    // what the variant enables, from the property bits (see ShaderPool::getMeshProperties)
+    const bool receiveShadows = (meshProperties & (1u << 4)) != 0;
+    const bool ibl = (meshProperties & (1u << 19)) != 0;
+    const bool shadows2d = (meshProperties & (1u << 23)) != 0;
+    // the textures its Property Overrides name, over the material's (S94 F7)
+    resolveOverrideTextures(mesh, submesh);
+    if (!loadPBRTextures(submesh.material, shaderData, render, mesh.receiveLights, drawnBaseColor(submesh))){
+        return false;
+    }
+    if (!loadPbrExtTextures(submesh, pbrMaps, shaderData, render)){
+        return false;
+    }
+    // shader library: the frame block, the material's custom textures and palettes
+    if (!loadShaderLibraryBindings(libraryBindings, shaderData, render, drawnShaderTextures(submesh), submesh.manifest.get(),
+                                   ShaderReference::getEnabledFeatures(submesh.material.shader, submesh.material.shaderFeatures),
+                                   &submesh.material.shaderPalettes.get())){
+        return false;
+    }
+    loadShadowTextures(shaderData, render, mesh.receiveLights, receiveShadows);
+    loadShadow2DTexture(shaderData, render, shadows2d);
+
+    if (ibl){
+        auto skyArray = scene->getComponentArray<SkyboxComponent>();
+        TextureRender* irradiance = &emptyCubeBlack;
+        TextureRender* prefiltered = &emptyCubeBlack;
+        // the prefiltered map the SSR composite rebuilds the reflection with too
+        skyEnvironment(prefiltered);
+        // under a Gradient ambient the sky gives reflections alone: the gradient, in the
+        // object's SH, is the diffuse ambient (black irradiance; Lit adds the SH as overflow,
+        // which takes a scene light: without one the sky stays the ambient)
+        if (prefiltered != &emptyCubeBlack && !(loadedAmbientGradient && hasLights))
+            irradiance = skyArray->getComponentFromIndex(0).irradianceMap.get();
+        render.addTexture(shaderData.getTextureIndex(TextureShaderType::IRRADIANCEMAP), ShaderStageType::FRAGMENT, irradiance);
+        render.addTexture(shaderData.getTextureIndex(TextureShaderType::PREFILTEREDMAP), ShaderStageType::FRAGMENT, prefiltered);
+        render.addTexture(shaderData.getTextureIndex(TextureShaderType::REFLECTIONPROBE), ShaderStageType::FRAGMENT, &emptyCubeBlack);
+    }
+    return true;
+}
+
 bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelines, InstancedMeshComponent* instmesh, TerrainComponent* terrain){
     // a ready variant draws for one still being built or created (spec S32 R8)
     bool standIn = false;
@@ -8563,7 +8610,6 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         const bool p_ibl = (meshProperties & (1u << 19)) != 0;
         const bool p_mirror = (meshProperties & (1u << 20)) != 0;
         const bool p_light2d = (meshProperties & (1u << 22)) != 0;
-        const bool p_shadows2d = (meshProperties & (1u << 23)) != 0;
         const bool p_instanceFade = (meshProperties & (1u << 26)) != 0;
         const bool p_terrainSurface = (meshProperties & (1u << 27)) != 0;
         // see ShaderPool::getDepthMeshProperties
@@ -8709,38 +8755,8 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
 
         // what the binding below takes stand-ins for (noteTextureBinding)
         const TextureBindMark bindMark = markTextureBinding();
-        // the textures its Property Overrides name, over the material's (S94 F7)
-        resolveOverrideTextures(mesh, mesh.submeshes[i]);
-        if (!loadPBRTextures(mesh.submeshes[i].material, shaderData, mesh.submeshes[i].render, mesh.receiveLights, drawnBaseColor(mesh.submeshes[i]))){
+        if (!bindSubmeshTextures(mesh, mesh.submeshes[i], shaderData, render, mesh.submeshes[i].libraryBindings, mesh.submeshes[i].pbrMaps, meshProperties)){
             return false;
-        }
-        if (!loadPbrExtTextures(mesh.submeshes[i], shaderData, mesh.submeshes[i].render)){
-            return false;
-        }
-        // shader library: the frame block, the material's custom textures and palettes
-        if (!loadShaderLibraryBindings(mesh.submeshes[i].libraryBindings, shaderData, mesh.submeshes[i].render,
-                                       drawnShaderTextures(mesh.submeshes[i]), mesh.submeshes[i].manifest.get(),
-                                       ShaderReference::getEnabledFeatures(mesh.submeshes[i].material.shader, mesh.submeshes[i].material.shaderFeatures),
-                                       &mesh.submeshes[i].material.shaderPalettes.get())){
-            return false;
-        }
-        loadShadowTextures(shaderData, mesh.submeshes[i].render, mesh.receiveLights, p_receiveShadows);
-        loadShadow2DTexture(shaderData, mesh.submeshes[i].render, p_shadows2d);
-
-        if (p_ibl){
-            auto skyArray = scene->getComponentArray<SkyboxComponent>();
-            TextureRender* irradiance = &emptyCubeBlack;
-            TextureRender* prefiltered = &emptyCubeBlack;
-            // the prefiltered map the SSR composite rebuilds the reflection with too
-            skyEnvironment(prefiltered);
-            // under a Gradient ambient the sky gives reflections alone: the gradient, in the
-            // object's SH, is the diffuse ambient (black irradiance; Lit adds the SH as overflow,
-            // which takes a scene light: without one the sky stays the ambient)
-            if (prefiltered != &emptyCubeBlack && !(loadedAmbientGradient && hasLights))
-                irradiance = skyArray->getComponentFromIndex(0).irradianceMap.get();
-            render.addTexture(shaderData.getTextureIndex(TextureShaderType::IRRADIANCEMAP), ShaderStageType::FRAGMENT, irradiance);
-            render.addTexture(shaderData.getTextureIndex(TextureShaderType::PREFILTEREDMAP), ShaderStageType::FRAGMENT, prefiltered);
-            render.addTexture(shaderData.getTextureIndex(TextureShaderType::REFLECTIONPROBE), ShaderStageType::FRAGMENT, &emptyCubeBlack);
         }
 
 #if JASPERENGINE_VOXEL
@@ -16115,9 +16131,12 @@ void RenderSystem::destroyMesh(Entity entity, MeshComponent& mesh, bool clearAss
         }
 
         if (instmesh){
-            //Destroy instmesh buffer
+            // the frame's instance bytes go; the layout stays: the Instanced Mesh owns it
+            // (MeshSystem::onComponentAdded made it once), not the mesh's load, so a structural
+            // reload (prepareMeshForDataReload) drew the instanced variant with its instance
+            // inputs unfed
             if (!preserveAssets){
-                instmesh->buffer.clearAll();
+                instmesh->buffer.setData(nullptr, 0);
             }
             instmesh->buffer.getRender()->destroyBuffer();
             instmesh->vatBuffer.getRender()->destroyBuffer();
@@ -19192,12 +19211,30 @@ SubmeshShaderInputs RenderSystem::getCurrentSubmeshInputs(Entity entity, const M
 bool RenderSystem::meshVariantShadersReady(Entity entity, MeshComponent& mesh, const InstancedMeshComponent* instmesh, const TerrainComponent* terrain){
     if (!Engine::isViewLoaded())
         return false;
-    // the variants once built, with the object that will draw each (spec S32: warmed first)
-    std::vector<std::pair<ObjectRender*, std::shared_ptr<ShaderRender>>> targets;
-    auto ready = [this, &targets](ShaderType type, uint64_t properties, uint16_t customId, ObjectRender* render){
+    // the variants once built, with the object that will draw each and the shader it draws now
+    // (spec S32: warmed first, with the bindings it will have: those of the same names, and for a
+    // colour render what the load binds, predicted)
+    struct Target {
+        ObjectRender* render = nullptr;
+        std::shared_ptr<ShaderRender> shader;
+        ShaderData* current = nullptr;
+        // the submesh whose colour render it is, its variant's bits and extension maps (-1: none)
+        int submesh = -1;
+        uint64_t properties = 0;
+        PbrMap pbrMaps[MaterialPbr::MAX_EXTENSION_MAPS] = {PbrMap::COUNT, PbrMap::COUNT, PbrMap::COUNT};
+    };
+    std::vector<Target> targets;
+    auto currentOf = [](const std::shared_ptr<ShaderRender>& shader) -> ShaderData*{
+        return shader ? &shader->shaderData : nullptr;
+    };
+    auto ready = [this, &targets](ShaderType type, uint64_t properties, uint16_t customId, ObjectRender* render, ShaderData* current){
         std::shared_ptr<ShaderRender> shader = ShaderPool::get(type, properties, customId);
         if (shader->isCreated()){
-            targets.emplace_back(render, shader);
+            Target target;
+            target.render = render;
+            target.shader = shader;
+            target.current = current;
+            targets.push_back(std::move(target));
             return true;
         }
         const bool failed = ShaderPool::isShaderBuildFailed(type, properties, customId);
@@ -19215,37 +19252,64 @@ bool RenderSystem::meshVariantShadersReady(Entity entity, MeshComponent& mesh, c
         Submesh& submesh = mesh.submeshes[i];
         const SubmeshShaderInputs inputs = getCurrentSubmeshInputs(entity, mesh, i, terrain, instmesh, hasMirror, sceneMeshShader);
         const SubmeshShaderVariant variant = getSubmeshShaderVariant(shaderEnvironment, inputs);
+        const size_t colorTarget = targets.size();
         allReady = ready(ShaderType::MESH, variant.properties,
-                         ShaderPool::registerCustomShader(getSubmeshShaderReference(mesh, submesh, sceneMeshShader, variant.litDefines)), &submesh.render) && allReady;
+                         ShaderPool::registerCustomShader(getSubmeshShaderReference(mesh, submesh, sceneMeshShader, variant.litDefines)), &submesh.render,
+                         currentOf(submesh.shader)) && allReady;
+        if (targets.size() > colorTarget){
+            Target& color = targets[colorTarget];
+            color.submesh = (int)i;
+            color.properties = variant.properties;
+            for (int k = 0; k < MaterialPbr::MAX_EXTENSION_MAPS && k < (int)variant.pbr.maps.size(); k++)
+                color.pbrMaps[k] = variant.pbr.maps[k];
+        }
         if (variant.depth){
             allReady = ready(ShaderType::DEPTH, variant.depthProperties,
-                             ShaderPool::registerCustomShader(getSubmeshDepthShaderReference(mesh, submesh, sceneMeshShader)), &submesh.depthRender) && allReady;
+                             ShaderPool::registerCustomShader(getSubmeshDepthShaderReference(mesh, submesh, sceneMeshShader)), &submesh.depthRender,
+                             currentOf(submesh.depthShader)) && allReady;
         }
         if (variant.gbuffer){
-            allReady = ready(ShaderType::GBUFFER, variant.gbufferProperties, 0, &submesh.gbufferRender) && allReady;
+            allReady = ready(ShaderType::GBUFFER, variant.gbufferProperties, 0, &submesh.gbufferRender, currentOf(submesh.gbufferShader)) && allReady;
         }
         if (hasExtraPass(submesh, terrain != nullptr)){
             const SubmeshShaderVariant passVariant = getSubmeshShaderVariant(shaderEnvironment, getExtraPassShaderInputs(inputs, submesh.material.extraPass));
             allReady = ready(ShaderType::MESH, passVariant.properties, ShaderPool::registerCustomShader(getSubmeshExtraPassReference(submesh)),
-                             submesh.extraPass ? &submesh.extraPass->render : nullptr) && allReady;
+                             submesh.extraPass ? &submesh.extraPass->render : nullptr,
+                             submesh.extraPass ? currentOf(submesh.extraPass->shader) : nullptr) && allReady;
         }
         // its batch variants (GPU Instancing): built, or failed (it draws alone)
         const std::string meshShaderSrc = getSubmeshShaderReference(mesh, submesh, sceneMeshShader, variant.litDefines);
         const std::string depthShaderSrc = getSubmeshDepthShaderReference(mesh, submesh, sceneMeshShader);
         const SubmeshBatchVariant batch = getSubmeshBatchVariant(mesh, submesh, inputs, variant, meshShaderSrc, depthShaderSrc);
         if (batch.properties)
-            allReady = ready(ShaderType::MESH, batch.properties, ShaderPool::registerCustomShader(meshShaderSrc), nullptr) && allReady;
+            allReady = ready(ShaderType::MESH, batch.properties, ShaderPool::registerCustomShader(meshShaderSrc), nullptr, nullptr) && allReady;
         if (batch.depthProperties)
-            allReady = ready(ShaderType::DEPTH, batch.depthProperties, ShaderPool::registerCustomShader(depthShaderSrc), nullptr) && allReady;
+            allReady = ready(ShaderType::DEPTH, batch.depthProperties, ShaderPool::registerCustomShader(depthShaderSrc), nullptr, nullptr) && allReady;
     }
     if (!allReady)
         return false;
     // the loaded objects keep drawing until their pipelines on the new variants are created and
     // warmed (every one asked for in this update)
     bool warm = true;
-    for (auto& [render, shader] : targets){
-        if (render)
-            warm = render->prewarmWith(shader.get()) && warm;
+    for (Target& target : targets){
+        if (!target.render)
+            continue;
+        if (target.submesh < 0){
+            warm = target.render->prewarmWith(target.shader.get(), target.current) && warm;
+            continue;
+        }
+        // what the load will bind to the colour render, by the load's own binding (every backend:
+        // the same reload). An image it names still loading waits here, the old variant drawing,
+        // where the load after destroyMesh would draw nothing: Texture::getRender gives one not
+        // created only while its load is Loading, and a failed or missing image the fallback
+        ObjectRender predicted;
+        ShaderLibraryBindings libraryBindings;
+        if (!bindSubmeshTextures(mesh, mesh.submeshes[target.submesh], target.shader->shaderData, predicted, libraryBindings,
+                                 target.pbrMaps, target.properties)){
+            warm = false;
+            continue;
+        }
+        warm = target.render->prewarmWith(target.shader.get(), target.current, &predicted) && warm;
     }
     return warm;
 }

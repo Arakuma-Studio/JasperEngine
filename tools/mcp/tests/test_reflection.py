@@ -76,6 +76,7 @@ def first_difference(actual: str, expected: str) -> str:
 # - a Light's worldDirection and a Mesh's or UI's worldAABB;
 # - a Terrain's ranges under Auto Ranges, set from the camera's far clip;
 # - of a mesh a component generates, the vertex counts of its submeshes and its bounds;
+# - a Text's UI aabb, its glyphs' box at the raster scale the view drew it at (#1139);
 # - a cube texture's hasEmptyFaces, derived from its faces' paths and no longer written (#1018);
 # - in the code: a mesh's vertexCount (set when it loads), a rigidbody's runtime flags and, of a mesh
 #   a component generates, the geometry (the scene file never held it, the code held it when a
@@ -128,6 +129,10 @@ def scene_golden_as_now(golden: str, *, scene_project: str = "") -> str:
                     for k in body:
                         if lines[k].strip() == "ranges:":
                             dropped.update(range(k, block_end(lines, k)))
+            if "ui" in keys and "text" in keys:
+                for k in range(keys["ui"] + 1, block_end(lines, keys["ui"])):
+                    if lines[k].strip() == "aabb:" and indent_of(lines[k]) == indent_of(lines[keys["ui"]]) + 2:
+                        dropped.update(range(k, block_end(lines, k)))
             if "mesh" in keys and any(name in keys for name in GENERATED_MESH_COMPONENTS):
                 mesh_end = block_end(lines, keys["mesh"])
                 for k in range(keys["mesh"], mesh_end):

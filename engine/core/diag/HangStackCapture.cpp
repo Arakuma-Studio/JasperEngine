@@ -45,6 +45,9 @@ CONTEXT capturedContext{};
 ULONG_PTR stackLow = 0, stackHigh = 0;
 std::atomic<bool> disabled{false};
 std::atomic<bool> stallWalker{false};
+// The test's stall ends after 1 s or when forceWalkerStallForTest(false) sets this (manual reset),
+// so no stalled walk outlives its test
+std::atomic<HANDLE> stallRelease{nullptr};
 // 0 idle, 1 requested, 2 walking, 3 walked (frames final), 4 abandoned: a walk the watchdog gave
 // up on never starts, and one it gave up on midway is never formatted
 std::atomic<int> walkState{0};
@@ -184,7 +187,7 @@ size_t formatFrames(char* out, size_t capacity, bool symbols) {
 // The walk while the main thread is suspended; the names after the watchdog resumed it
 DWORD WINAPI walkMain(void*) {
     while (WaitForSingleObject(requestEvent, INFINITE) == WAIT_OBJECT_0) {
-        if (stallWalker.load(std::memory_order_relaxed)) Sleep(1000);
+        if (stallWalker.load(std::memory_order_acquire)) WaitForSingleObject(stallRelease.load(std::memory_order_acquire), 1000);
         int expected = 1;
         if (!walkState.compare_exchange_strong(expected, 2, std::memory_order_acq_rel)) {
             helperBusy.store(false, std::memory_order_release);
@@ -376,10 +379,25 @@ bool waitForSymbolsForTest(std::chrono::milliseconds timeout) {
 }
 void forceWalkerStallForTest(bool enabled) {
 #if defined(_WIN32)
-    je_hang_capture::stallWalker.store(enabled, std::memory_order_relaxed);
+    using namespace je_hang_capture;
+    if (enabled) {
+        HANDLE release = stallRelease.load(std::memory_order_acquire);
+        if (!release) {
+            release = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            stallRelease.store(release, std::memory_order_release);
+        }
+        ResetEvent(release);
+        stallWalker.store(true, std::memory_order_release);
+        return;
+    }
+    stallWalker.store(false, std::memory_order_release);
+    if (HANDLE release = stallRelease.load(std::memory_order_acquire)) SetEvent(release);
+    // the released walk gives its abandoned request up: the next test's capture finds the helper
+    // free, not "busy" for the rest of the stall
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (helperBusy.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) Sleep(1);
     // the timeout the stall caused disables capture for the session: not for the tests after it
-    // (the stalled helper is still busy, so the next capture says so instead of racing it)
-    if (!enabled) je_hang_capture::disabled.store(false, std::memory_order_release);
+    disabled.store(false, std::memory_order_release);
 #else
     (void)enabled;
 #endif
