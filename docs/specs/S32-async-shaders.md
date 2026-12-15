@@ -503,7 +503,8 @@ public:
 - A loaded object switches variants without an empty frame: once the new variant's shaders are
   built (`meshVariantShadersReady`), each of its objects (colour, depth, G-buffer, extra pass)
   makes its pipelines on the new shader ahead (`ObjectRender::prewarmWith`: its own description,
-  created where the backend creates pipelines) and warms them with its bindings. The reload
+  created where the backend creates pipelines) and warms them with the bindings its reload makes
+  (deviation 9). The reload
   waits for those, and its pipelines are then the same interned ones, ready at once. A stand-in
   that dropped a vertex attribute (Nmp, Tan, Uv1, Uv2) has another layout, so its exact
   variant's pipelines are new and that object can miss frames until they are made.
@@ -750,6 +751,22 @@ public:
    program a frame, 206-215 s with a fixed 50 ms budget, 67-72 s with the adaptive one; a cheap raster
    (1280x720, about 3 ms a frame) took 11.2-12.7 s, 8.1-9.1 s and 8.2-10.3 s. With the raster
    skipped (a slow raster of 40 layers, another run) 78-91 s against 52-58 s adaptive.
+9. **A variant switch warms with the bindings the reload makes, and its first draw never hides the
+   object** (R4, R8, §6.4, added for #1199). A mesh drew nothing for three frames after
+   `Light::setShadows(false)` on NVIDIA GL: the switch warmed its new pipelines with the loaded
+   variant's bindings, but a variant numbers its textures over what it uses, so the shadow-less one
+   had `u_baseTexture` where the loaded one had the shadow atlas; the reload's first draw asked for
+   another warm draw and waited for it. Now `ObjectRender::prewarmWith` warms with the bindings the
+   reloaded object's first draw has: each texture and sampler at its name's slot of the new shader,
+   and over those what the load binds, by the load's own binding into a scratch object
+   (`RenderSystem::bindSubmeshTextures`, which `loadMesh` binds with; an image it names still loading
+   holds the switch, the loaded variant drawing, until the load ends, loaded or failed). Where the
+   bindings cannot be known ahead (a texture bound outside that binding), the first draw after the
+   switch of a pipeline type the object drew asks for its warm draw and draws without waiting: one
+   compile of the driver on the render thread, never an empty frame. R4's "not until warm" stays for
+   a first appearance, where nothing was on screen to lose. `ObjectRender::getWarmBackstopDrawCount`
+   counts those draws. Tests: the `VariantSwitchGpu` suite (`AsyncCreateTest.cpp`), with the warm draws
+   held and released by the test (`SokolAsyncCreate::setWarmDrawsHeld`, GL only: llvmpipe runs none).
 
 ## Progress (implementation notes, keep updated)
 
