@@ -238,6 +238,8 @@ void getVcsStatusTool(const CallPtr& call) {
         call->fail("No project is open.");
         return;
     }
+    // a meta deleted alone is the asset's again before the status lists it as deleted
+    project->getAssetDatabase().writeMissingMetas();
     VcsService& service = project->getVcs();
     const Json& args = call->args();
     const Json paths = args.value("paths", Json());
@@ -604,6 +606,8 @@ void unlockFilesTool(const CallPtr& call) {
 void commitFilesTool(const CallPtr& call) {
     VcsService* service = activeVcs(call);
     if (!service) return;
+    // a meta deleted alone is written back first: the commit does not record its deletion
+    if (Project* project = call->ctx().project()) project->getAssetDatabase().writeMissingMetas();
     const Json& args = call->args();
     std::vector<fs::path> absolute;
     std::vector<RepoPath> keys;

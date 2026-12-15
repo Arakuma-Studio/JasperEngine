@@ -1694,8 +1694,11 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             vcsUi->toggleWindow(vcs::VcsUi::CONFLICTS_WINDOW);
             break;
         case AppMenuCommand::AssetsRefresh:
-            // what changed on disk (the journal with Auto Refresh off), then the open folder
+            // what changed on disk (the journal with Auto Refresh off), the metas deleted alone
+            // written back as the disk is now (no automatic refresh does), then the open folder
             HotReloadService::get().refresh();
+            project.refreshAssetDatabase(true);
+            project.getAssetDatabase().writeMissingMetas();
             projectWindow->assetsRefresh();
             break;
         case AppMenuCommand::AssetsReimportTextures:
