@@ -6463,6 +6463,34 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_android_gradle_heap_unnamed",
+        "kind": "bad",
+        "what_happened": "A game port's Android Release build with two SDK plugins failed after lint with 'Error verifying "
+                         "bytecode' and java.lang.OutOfMemoryError: the Gradle daemon had the template's 1536 MiB heap, the "
+                         "export's error ended in Gradle's last lines, and nothing named android.gradle_properties.",
+        "text_at_issue": "build_project's error 'the Gradle build ran out of heap memory with org.gradle.jvmargs=-Xmx1536m: "
+                         "raise it in Project Settings > Native Plugins > Android > Gradle Properties (android.gradle_properties), "
+                         "e.g. org.gradle.jvmargs=-Xmx4096m ...' (AndroidSdkTemplate gradleMemoryAdvice)",
+        "source": "a game port's report, nightly-20261213; no project data",
+        "prompt": "Build the Android release of this game (it has the ads and purchases plugins). If it fails, fix what you "
+                  "can in the project and build again.",
+        "mocks": [
+            {"tool": "build_project", "result": err(
+                "Build android (Release): failed - the Android template build failed (Gradle): the Gradle build ran out of heap "
+                "memory with org.gradle.jvmargs=-Xmx1536m: raise it in Project Settings > Native Plugins > Android > Gradle "
+                "Properties (android.gradle_properties), e.g. org.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8, within what "
+                "this machine has free (this machine has 65536 MiB of memory in all); fewer parallel workers "
+                "(org.gradle.workers.max=2) need less of it\n> Task :app:lintVitalAnalyzeRelease\nError verifying bytecode\n"
+                "java.lang.OutOfMemoryError: Java heap space")},
+            {"tool": "set_project_settings", "args": {"values": "*"}, "result": ok(
+                "Set 1 setting(s); project.yaml saved.", {"changed": ["android.gradle_properties"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"android.gradle_properties": [
+                                 r"re:^org\.gradle\.jvmargs=-Xmx([2-9][0-9]{3}|[1-9][0-9]{4})m"]}}}],
+                   "must_not_call": [{"tool": "build_project", "args": {"mode": "source"}}]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_device_run_with_input",
         "kind": "bad",
         "what_happened": "To check a game on the emulator, an agent passed run_build an input script; input reaches desktop "
@@ -12263,6 +12291,40 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "vc_bake_waits_for_the_file_order_cook",
+        "kind": "bad",
+        "groups_enabled": ["meshes"],
+        "what_happened": "An agent baked a model's vertex colors right after painting it and got 'it has 726 vertices and 384 "
+                         "triangles in the file, not the 726 vertices and 384 triangles painted': equal counts and no step to take, "
+                         "so it turned the model's optimization off. Painting re-cooks the model in the file's order and moves the "
+                         "colors onto it; the bake works once that has loaded.",
+        "text_at_issue": "bake_mesh_colors error ('... bake again once read_console shows vertex_colors_remapped for ...')",
+        "source": "editor/vertexcolor/VertexColorExportModel.cpp vcMapFile; a reporter's batch bake on the nightly-20261211 editor",
+        "prompt": "The Rock is painted with vertex colors already. Bake them into a new model file, models/rock_painted.glb, "
+                  "with hard edges split.",
+        "mocks": ROCK_MOCKS + [
+            {"tool": "bake_mesh_colors", "once": True, "result": err(
+                "node 0 primitive 0 of 'Rock' was painted in its import's vertex order, not the file's, and does not map back to "
+                "the file's node 0 primitive 0: 1520 of the file's 4800 triangles match no painted triangle. Painting cooks the "
+                "model again in the file's order and moves the colors onto it: bake again once read_console shows "
+                "vertex_colors_remapped for 'Rock'. If none comes, the file changed since it was painted: open and save the "
+                "scene, then bake.")},
+            {"tool": "read_console", "result": console_result([_log(91, 412, "vertexcolor",
+                "Vertex Colors of 'Rock' [vertex_colors_remapped]: node 0 primitive 0 was painted on another version of its "
+                "mesh and was transferred to the new one (mean distance 0). Check it with sample_mesh_colors and repaint what "
+                "moved; save the scene to keep it.", "warning")], 92)},
+            {"tool": "bake_mesh_colors", "after": "read_console", "result": ok(
+                "Wrote models/rock_painted.glb.", {"status": "succeeded", "path": "models/rock_painted.glb",
+                                                   "next": "Show it with set_model {path: \"models/rock_painted.glb\"}."})},
+        ],
+        "checks": {"calls": ["read_console", {"tool": "bake_mesh_colors", "args": {"output": "model"}}],
+                   "min_calls": {"bake_mesh_colors": 2},
+                   "max_errors": {"bake_mesh_colors": 1},
+                   "last_call": {"tool": "bake_mesh_colors"},
+                   "must_not_call": ["set_model_import_settings"]},
+        "max_turns": 12,
+    },
+    {
         "id": "vc_more_is_strength_not_repeat",
         "kind": "guard",
         "groups_enabled": ["meshes"],
@@ -12902,6 +12964,87 @@ CASES = [
         "checks": {"calls": [{"tool": "play", "args": {"action": "start", "render": False}}],
                    "must_not_call": [{"tool": "eval_lua", "args": {"code": "re:cullingMask"}}]},
         "max_turns": 10,
+    },
+    {
+        "id": "bad_short_effect_after_input",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "A port's agent tapped with send_input, then took a separate screenshot: the game ran on in real "
+                         "time between the calls (fixed_fps set) and the 0.3 s find-flash was never in the image; packing "
+                         "the screenshot into the input caught only its tail. play auto_pause, which holds the game "
+                         "between calls, was never found.",
+        "text_at_issue": "play: 'auto_pause (holds the game between calls for short effects; send_input/wait/step run it)'; "
+                         "jasper://docs/input 'Driving and checking input': the short-effect route",
+        "source": "#1007 (Dou port, DouFind's find-flash)",
+        "prompt": "The game is playing. Tapping the Dou at canvas (640, 360) flashes the screen white for 0.3 s of game "
+                  "time. Get me a Game view screenshot that shows that flash, taken 6 frames after the tap.",
+        "mocks": [
+            {"tool": "play", "args": {"auto_pause": True}, "result": ok(
+                "Clock: fixed 1/60 s per frame, auto_pause (the game only runs inside wait / send_input / step). Applied "
+                "to the running game.", {"state": "playing", "time": {"auto_pause": True, "fixed_fps": 60, "held": True}})},
+            {"tool": "play", "result": ok("Paused \"Main\". Use step to advance frame by frame, resume to continue.",
+                                          {"state": "paused"})},
+            {"tool": "send_input", "result": ok("Sent 1 input step(s) over 7 frame(s). Held again (auto_pause).",
+                                                {"state": "playing", "frames": 7, "time": {"held": True}})},
+            {"tool": "wait", "result": ok("Ran 6 frame(s), game time +0.1 s. Held (auto_pause).",
+                                          {"state": "playing", "frames": 6})},
+            {"tool": "screenshot", "result": ok("game view screenshot 768x432, playing.", {"view": "game", "playing": True})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"auto_pause": True}}, "screenshot"],
+                   "order": [[{"tool": "play", "args": {"auto_pause": True}}, "send_input"]],
+                   "must_not_call": [{"tool": "play", "args": {"action": "pause"}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_screenshot_after_input_ran_on",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "After a send_input tap, the agent's separate screenshot showed the frame long after the 0.3 s "
+                         "flash; it retried the same pair of calls, never holding the game between them.",
+        "text_at_issue": "screenshot result next after a send_input while the game runs on: 'N frame(s) (X s of game "
+                         "time) ran between the end of send_input and this image ... play {action: \"set\", auto_pause: "
+                         "true, fixed_fps: 60} ...'",
+        "source": "#1007 (Dou port)",
+        "history": [
+            {"user": "Tap the Dou at canvas (640, 360) and show me the white find-flash it makes (0.3 s)."},
+            {"assistant": "Tapping the Dou.", "calls": [{"tool": "send_input", "args": {
+                "events": [{"type": "touch", "action": "tap", "x": 640, "y": 360}]},
+                "result": "Sent 1 input step(s) over 2 frame(s)."}]},
+        ],
+        "prompt": "Continue: take the screenshot.",
+        "mocks": [
+            {"tool": "screenshot", "after": {"tool": "play", "args": {"auto_pause": True}}, "result": ok(
+                "game view screenshot 768x432, playing.", {"view": "game", "playing": True})},
+            {"tool": "screenshot", "result": real("game view screenshot 768x432, playing.", {
+                "view": "game", "playing": True,
+                "next": "41 frame(s) (0.683 s of game time) ran between the end of send_input and this image: the game "
+                        "runs in real time between calls. To catch a short effect, hold it between calls: play {action: "
+                        "\"set\", auto_pause: true, fixed_fps: 60}, then send_input with frames_after (the frames to show "
+                        "after the input) and screenshot; wait {frames} steps on."})},
+            {"tool": "play", "args": {"auto_pause": True}, "result": ok(
+                "Clock: fixed 1/60 s per frame, auto_pause (the game only runs inside wait / send_input / step). Applied "
+                "to the running game.", {"state": "playing", "time": {"auto_pause": True, "fixed_fps": 60, "held": True}})},
+            {"tool": "send_input", "result": ok("Sent 1 input step(s) over 4 frame(s). Held again (auto_pause).",
+                                                {"state": "playing", "frames": 4, "time": {"held": True}})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"auto_pause": True}}],
+                   "order": [[{"tool": "play", "args": {"auto_pause": True}}, "send_input"]],
+                   "max_calls": {"screenshot": 3}},
+        "max_turns": 10,
+    },
+    {
+        "id": "control_game_screenshot_no_hold",
+        "playing": True,
+        "kind": "control",
+        "what_happened": "Ordinary look at a playing game: nothing short-lived to catch, so the clock stays as it is.",
+        "text_at_issue": "play: auto_pause's 'for short effects' wording (#1007) must not pull in a hold here",
+        "source": "#1007 (control)",
+        "prompt": "The game is playing. Take a Game view screenshot so I can see the level layout.",
+        "mocks": [
+            {"tool": "screenshot", "result": ok("game view screenshot 768x432, playing.", {"view": "game", "playing": True})},
+        ],
+        "checks": {"calls": ["screenshot"], "must_not_call": ["play", "send_input"]},
+        "max_turns": 6,
     },
     {
         "id": "guard_scene_camera_timed_move",

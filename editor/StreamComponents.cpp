@@ -375,7 +375,11 @@ YAML::Node editor::Stream::encodeUIComponent(const UIComponent& ui, bool encodeB
     node["primitiveType"] = primitiveTypeToString(ui.primitiveType);
     node["vertexCount"] = ui.vertexCount;
 
-    node["aabb"] = encodeAABB(ui.aabb);
+    // a Text's box is its glyphs', snapped to the raster pixels of the scale the view draws it at: a
+    // cache every load builds again (an exported game never ships it), so a file does not depend on
+    // the view (#1139). One saved by an older editor still loads it.
+    if (!textureIsAtlas)
+        node["aabb"] = encodeAABB(ui.aabb);
     // computed from the aabb and the transform when the scene runs
     if (reflect::encodesComputedValues()) {
         node["worldAABB"] = encodeAABB(ui.worldAABB);
