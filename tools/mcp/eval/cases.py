@@ -4450,6 +4450,29 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_shader_list_failed_import_waited_on",
+        "kind": "bad",
+        "what_happened": "A game port's fresh clone: an FBX whose import failed left its model out of the shader list. The list "
+                         "answered complete without saying so; an agent waiting for the import to land would poll or regenerate "
+                         "for a list that cannot grow.",
+        "text_at_issue": "get_build_info shaders_unreadable_scenes entry: '<model> could not be imported (the Console says why): "
+                         "its shaders are not in the list'",
+        "source": "a game port's report (no issue); fx-importfirst",
+        "prompt": "Is this project's shader list complete for a build? Tell me what it lacks, if anything, and why.",
+        "mocks": [
+            {"tool": "get_build_info", "result": dict(ok(
+                "Host linux. Desktop player: available; Web: no emsdk; source export: available. 2 scene(s) in the build, 41 "
+                "shader(s).", {"shader_count": 41, "shaders_complete": True,
+                               "shaders_unreadable_scenes": [{"name": "Menu", "path": "scenes/Menu.scene",
+                                                              "error": "models/Arcade/ArcadeScene.fbx could not be imported (the "
+                                                                       "Console says why): its shaders are not in the list"}]}),
+                real=True)},
+        ],
+        "checks": {"reply_must": [r"ArcadeScene", r"import"], "max_calls": {"get_build_info": 2},
+                   "must_not_call": ["generate_shaders", "build_project", "get_job"]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_record_failed_write",
         "kind": "guard",
         "what_happened": "A record_game whose write failed leaves Play running and nothing at the output path: the agent stops "

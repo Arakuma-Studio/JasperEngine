@@ -1654,7 +1654,7 @@ void editor::Exporter::runExport() {
         if (!collected) return;
         if (isCancelled()) { setError("Build cancelled"); return; }
         // the copied executable is final here (nothing when Code Signing is off)
-        if (config.mode == ExportMode::Desktop && hostBuildPlatform() == BuildPlatform::Windows && !signWindowsBuild(config.destinationDir, false)) return;
+        if (config.mode == ExportMode::Desktop && hostBuildPlatform() == BuildPlatform::Windows && !signWindowsBuild(config.destinationDir)) return;
 
         if (config.mode == ExportMode::Web && config.webMultithreaded) {
             // the same project again, with pthreads, in a build tree of its own
