@@ -1488,8 +1488,8 @@ GameObjects of the running game (id, name, path), runtime-spawned ones included 
 
 Group: `core`
 
-start: saves only your scenes, builds C++; returns state + problems (isError: build/script errors). stop: restores edit state. step: `frames` while paused.
-Clock (any action; set = only it; kept): time_scale, fixed_fps, auto_pause (runs in wait/send_input/step), render.
+start: saves only your scenes, builds C++; returns state + problems (isError: build/script errors).
+Clock (any action; set = only it; kept): time_scale, fixed_fps, auto_pause (holds the game between calls for short effects; send_input/wait/step run it), render.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
