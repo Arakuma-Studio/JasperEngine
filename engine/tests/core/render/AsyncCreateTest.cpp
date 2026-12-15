@@ -1300,8 +1300,11 @@ TEST_F(VariantSwitchGpu, ShadowsOffKeepsATexturedMeshDrawn){
     JASPER_REQUIRE_GPU();
     for (const char* mode : {(const char*)nullptr, "sync"}){
         SCOPED_TRACE(mode ? mode : "default");
-        // the variants of the mode before are made again, and their warm draws asked again
-        GpuEnvironment::drawFrames(1);
+        // the variants of the mode before are made again, and their warm draws asked again; what
+        // the scene makes meanwhile (the shadow atlases' programs) is made before the creation is
+        // set up again in the mode
+        for (int frame = 0; frame < 3000 && !(settled() && ShaderPool::isCreationIdle()); frame++)
+            GpuEnvironment::drawFrames(1);
         ShaderPool::clearUnused();
         SokolAsyncCreate::forgetWarmDraws();
         restartCreation(mode);
