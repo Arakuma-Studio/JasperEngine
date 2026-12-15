@@ -2955,8 +2955,12 @@ bool editor::Exporter::loadAndCookAllScenes() {
             std::vector<uint32_t> temporarilyLoaded;
             auto& scenes = project->getScenes();
 
-            // Imports done before this export reload into the open scenes first
+            // Imports done before this export reload into the open scenes first; what the reloads
+            // since the last export dropped of the scenes' values is in the build's report
             bool imported = project->flushFbxReloads(importError);
+            for (const std::string& line : project->takeModelReloadWarnings()) {
+                warn("W-MODEL-PARTS-RESET", line);
+            }
 
             // Load all unloaded scenes (opened=false to avoid UI side-effects)
             for (size_t i = 0; imported && i < scenes.size(); i++) {

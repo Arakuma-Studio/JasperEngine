@@ -459,12 +459,16 @@ Geometry* ElementBackgroundBorder::GetClipGeometry(Element* element, BoxArea cli
 	}
 
 	RenderManager* render_manager = element->GetRenderManager();
-	Geometry& geometry = GetOrCreateBackground(type).geometry;
+	Background& background = GetOrCreateBackground(type);
+	Geometry& geometry = background.geometry;
 	if (render_manager && !geometry)
 	{
 		Mesh mesh = geometry.Release(Geometry::ReleaseMode::ClearMesh);
 		MeshUtilities::GenerateBackground(mesh, element->GetRenderBox(clip_area, 0, false), ColourbPremultiplied(255));
 		geometry = render_manager->MakeGeometry(std::move(mesh));
+		// Fork (#1079): the kept shape was the released geometry's. Every caller asks for the geometry before the shape, so
+		// GetClipShape never saw it released and kept the box the shape was first made for (a grown box clipped at its old edge).
+		background.clip_shape_valid = false;
 	}
 
 	return &geometry;
