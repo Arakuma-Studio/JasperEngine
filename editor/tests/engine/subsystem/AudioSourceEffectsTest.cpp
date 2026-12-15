@@ -609,7 +609,9 @@ TEST_F(AudioSourceEffectTails, APitchShifterPlaysOutWhatItHolds) {
     ASSERT_GT(dry, 0.05f);
     // pitched down, its delay grows a quarter of a frame a frame: about 25 ms at the shot's end
     EXPECT_GT(level(0.11, 0.12), dry * 0.3f) << "the delayed end of the shot is heard after the sound ended";
-    EXPECT_EQ(loudestFrom(0.1 + AudioEffects::pitchShiftTail(0.75f, 1.0f) + 0.04), 0.0f) << "and nothing after its longest delay";
+    // its longest delay is 47 ms (AudioEffects::pitchShiftTail; a literal, so that the red run of REQ-47's
+    // case builds without the effect)
+    EXPECT_EQ(loudestFrom(0.1 + 0.047 + 0.04), 0.0f) << "and nothing after its longest delay";
     EXPECT_FALSE(sound.isPlaying());
     EXPECT_EQ(soloud().getActiveVoiceCount(), buses) << "its voice is gone";
 }
