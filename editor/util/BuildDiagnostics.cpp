@@ -172,3 +172,46 @@ std::string BuildErrorLog::failureDetail() const {
     }
     return " with " + std::to_string(count) + " error(s). First: " + kept.front().summary();
 }
+
+void BuildRunDiagnostics::add(const std::string& line, uint64_t logId) {
+    BuildDiagnostic d;
+    if (logId <= dropped || !BuildDiagnostics::parse(line, d)) return;
+    const bool error = d.severity == "error";
+    (error ? errorIds : warningIds).push_back(logId);
+    const bool duplicate = std::any_of(diagnostics.begin(), diagnostics.end(), [&d](const BuildDiagnostic& o) {
+        return o.file == d.file && o.line == d.line && o.message == d.message;
+    });
+    const size_t errorsKept = static_cast<size_t>(std::count_if(diagnostics.begin(), diagnostics.end(),
+                                                                [](const BuildDiagnostic& o) { return o.severity == "error"; }));
+    if (!duplicate && ((error && errorsKept < kMaxErrors) || (!error && diagnostics.size() - errorsKept < kMaxWarnings))) {
+        diagnostics.push_back(std::move(d));
+        keptIds.push_back(logId);
+    }
+}
+
+void BuildRunDiagnostics::dropUpTo(uint64_t logId) {
+    if (logId <= dropped) return;
+    dropped = logId;
+    for (std::vector<uint64_t>* ids : {&errorIds, &warningIds})
+        ids->erase(std::remove_if(ids->begin(), ids->end(), [logId](uint64_t id) { return id <= logId; }), ids->end());
+    std::vector<BuildDiagnostic> keptAfter;
+    std::vector<uint64_t> idsAfter;
+    for (size_t i = 0; i < diagnostics.size(); i++) {
+        if (keptIds[i] <= logId) continue;
+        keptAfter.push_back(std::move(diagnostics[i]));
+        idsAfter.push_back(keptIds[i]);
+    }
+    diagnostics = std::move(keptAfter);
+    keptIds = std::move(idsAfter);
+}
+
+std::string BuildRunDiagnostics::errorSummary() const {
+    if (errorIds.empty()) return "";
+    std::string summary = " " + std::to_string(errorIds.size()) + " compiler error(s), first: ";
+    for (const BuildDiagnostic& d : diagnostics) {
+        if (d.severity != "error") continue;
+        summary += (d.file.empty() ? std::string() : d.file + ":" + std::to_string(d.line) + ": ") + d.message;
+        break;
+    }
+    return summary;
+}

@@ -3208,8 +3208,15 @@ namespace jasperengine{
 		// LightComponent::resolvedColor and resolvedIntensity of every light (photometric units,
 		// colour temperature, the scene's EV100), where they changed
 		void resolveLights();
-		// the extension maps the submesh's variant binds (Submesh::pbrMaps), false while one loads
-		bool loadPbrExtTextures(Submesh& submesh, ShaderData& shaderData, ObjectRender& render);
+		// the extension maps a variant of the submesh binds (Submesh::pbrMaps for the loaded one),
+		// false while one loads
+		bool loadPbrExtTextures(Submesh& submesh, const PbrMap* maps, ShaderData& shaderData, ObjectRender& render);
+		// the textures and samplers a load binds to a submesh's colour render for a variant (its
+		// shader's data, its property bits), false while one of them loads. loadMesh binds with it,
+		// and meshVariantShadersReady into a scratch object, so the warm draw of a variant switch
+		// has the bindings the reloaded object's first draw has (spec S32 R4)
+		bool bindSubmeshTextures(MeshComponent& mesh, Submesh& submesh, ShaderData& shaderData, ObjectRender& render,
+		                         ShaderLibraryBindings& libraryBindings, const PbrMap* pbrMaps, uint64_t meshProperties);
 		// u_fs_pbrParams of a lit variant: the material's prefix, the emissive factor times
 		// Material::emissiveStrength
 		static void applyLitMaterialBlock(ObjectRender& render, int slot, const Material& material, unsigned int size);
@@ -4904,6 +4911,9 @@ namespace jasperengine{
 		// and its aspect (true when they changed)
 		static bool usesOrthographicSize(const CameraComponent& camera);
 		static bool applyOrthographicSize(CameraComponent& camera);
+		// what the loads of a scope load, for the unfed vertex input warning: the load path and the
+		// entity (its name, its scene's when known), described only when a load warns
+		static ObjectRender::LoadOwner entityLoadOwner(const char* path, const Scene* scene, Entity entity);
 		bool isInsideCamera(const float cameraFar, const Plane frustumPlanes[6], const AABB& box);
 		bool isInsideCamera(CameraComponent& camera, const AABB& box);
 		bool isInsideCamera(CameraComponent& camera, const Vector3& point);
@@ -5022,6 +5032,7 @@ namespace jasperengine{
 			uint32_t colorCopies = 0;      // last frame: colour copies
 			uint32_t colorRecopies = 0;    // last frame: of them, taken again for readers over other readers
 			uint32_t targets = 0;          // depth and copy targets alive (the editor's views included)
+			uint32_t targetsCreated = 0;   // depth and copy targets made since the scene started (reuse keeps it)
 			bool depthPrograms = false;    // every mesh keeps a depth program for the scene depth
 			bool colorRedirect = false;    // the exported scene camera draws offscreen for the copy now
 		};

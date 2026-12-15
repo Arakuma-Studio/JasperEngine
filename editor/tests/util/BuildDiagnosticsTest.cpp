@@ -94,4 +94,45 @@ TEST(BuildDiagnostics, RepeatsPastTheKeptOnesCountOnce) {
     EXPECT_EQ(log.errors().size(), BuildErrorLog::kMaxKept);
 }
 
+// A build that gave up an attempt and retried (the prebuilt engine library its configure refused, then the engine
+// built from source) has the attempt's errors in its log; they are not the build's failure (a game port's Android
+// build quoted the refused configure's CMake error as the cause of a Gradle heap failure 20 minutes later)
+TEST(BuildRunDiagnostics, ARetriedAttemptIsNotTheCause) {
+    const std::string refused = "CMake Error at cmake/JasperEngineLibrary.cmake:784 (message):";
+    // then a Gradle heap failure: no compiler error of the build's own
+    BuildRunDiagnostics oom;
+    oom.add("-- Configuring incomplete, errors occurred!", 1);
+    oom.add(refused, 2);
+    oom.dropUpTo(3);
+    oom.add(refused, 2);   // a line of the refused attempt read after the retry was known
+    oom.add("[120/120] Linking CXX shared library libjasperengine-android.so", 40);
+    oom.add("Gradle build daemon has been stopped: since the JVM garbage collector is thrashing", 90);
+    EXPECT_EQ(oom.errorCount(), 0u);
+    EXPECT_TRUE(oom.kept().empty());
+    EXPECT_EQ(oom.errorSummary(), "");
+
+    // then a build that succeeds: no error, no warning of the refused configure
+    BuildRunDiagnostics ok;
+    ok.add(refused, 2);
+    ok.add("CMake Warning at CMakeLists.txt:10 (message):", 2);
+    ok.dropUpTo(3);
+    EXPECT_EQ(ok.errorCount(), 0u);
+    EXPECT_EQ(ok.warningCount(), 0u);
+
+    // then the source build's own compiler error: that one is the cause
+    BuildRunDiagnostics source;
+    source.add(refused, 2);
+    source.dropUpTo(3);
+    source.add("/src/engine/core/Scene.cpp:42:7: error: use of undeclared identifier 'frame'", 50);
+    EXPECT_EQ(source.errorCount(), 1u);
+    EXPECT_EQ(source.errorSummary().rfind(" 1 compiler error(s), first: /src/engine/core/Scene.cpp:42: ", 0), 0u) << source.errorSummary();
+    EXPECT_NE(source.errorSummary().find("undeclared identifier 'frame'"), std::string::npos) << source.errorSummary();
+
+    // without a retry every error counts, as before
+    BuildRunDiagnostics plain;
+    plain.add(refused, 2);
+    EXPECT_EQ(plain.errorCount(), 1u);
+    EXPECT_NE(plain.errorSummary().find("cmake/JasperEngineLibrary.cmake:784"), std::string::npos) << plain.errorSummary();
+}
+
 }  // namespace BuildDiagnosticsTest_cpp

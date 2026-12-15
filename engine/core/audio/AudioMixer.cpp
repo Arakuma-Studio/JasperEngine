@@ -1102,10 +1102,17 @@ unsigned int AudioMixer::getGroupLatencyFrames(const std::string& group){
     if (!found || found->bypassEffects) return 0;
     unsigned int frames = 0;
     for (const EffectState& effect : found->effects) {
-        if (effect.type != AudioEffectType::Limiter || effect.bypass) continue;
+        if (effect.bypass) continue;
         const AudioMixerEffectDef* def = effectDef(effect.id);
         if (!def) continue;
-        frames += LimiterFilter::lookaheadFrames(effectAttributes(*def)[LimiterFilter::LOOKAHEAD], state().sampleRate);
+        if (effect.type == AudioEffectType::Limiter) {
+            frames += LimiterFilter::lookaheadFrames(effectAttributes(*def)[LimiterFilter::LOOKAHEAD], state().sampleRate);
+        } else if (effect.type == AudioEffectType::PitchShift) {
+            // its delay moves with its taps: the average
+            const std::vector<float> attrs = effectAttributes(*def);
+            const float seconds = AudioEffects::pitchShiftLatency(attrs[PitchShiftFilter::PITCH], attrs[PitchShiftFilter::WET]);
+            frames += (unsigned int)std::lround((double)seconds * (double)state().sampleRate);
+        }
     }
     return frames;
 }

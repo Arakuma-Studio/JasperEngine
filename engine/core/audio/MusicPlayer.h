@@ -72,6 +72,9 @@ namespace jasperengine{
         static std::string current();
         static double time();
         static std::optional<MusicPosition> position();
+        // Audio::getMusicSmoothTime / getMusicSmoothPosition
+        static double smoothTime();
+        static std::optional<MusicPosition> smoothPosition();
         static Status status();
 
         // "now", "beat", "bar", "section_end"

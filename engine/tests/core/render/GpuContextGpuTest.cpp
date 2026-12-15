@@ -20,7 +20,9 @@
 #include "pool/MeshBufferPool.h"
 #include "pool/ShaderPool.h"
 #include "render/BufferRender.h"
+#include "render/CameraRender.h"
 #include "render/FramebufferRender.h"
+#include "render/GpuCreation.h"
 #include "render/SystemRender.h"
 #include "render/TextureRender.h"
 #include "script/LuaBinding.h"
@@ -224,6 +226,15 @@ namespace {
     bool makeBuffer(BufferRender& buffer){
         std::vector<uint8_t> bytes(256, 7);
         return buffer.createBuffer((unsigned int)bytes.size(), bytes.data(), BufferType::VERTEX_BUFFER, BufferUsage::IMMUTABLE);
+    }
+
+    // an environment variable of a death test's child, before its GPU is set up
+    void setChildEnv(const char* name, const char* value){
+    #if defined(_WIN32)
+        _putenv_s(name, value);
+    #else
+        setenv(name, value, 1);
+    #endif
     }
 
     bool makeTexture(TextureRender& texture){
@@ -831,6 +842,62 @@ TEST(GpuContextGpu, DISABLED_BenchHandleFetch){
     Engine::setGpuInstancingEnabled(true);
     buffer.destroyBuffer();
     texture.destroyTexture();
+}
+
+// A process that exits through exit() while its frames are still on the GPU, without the engine's
+// shutdown (an iOS game's XCTest host ends so, as a game calling exit() would): the exit handlers end
+// sokol's state with command buffers in flight. Before: on Metal it released the in-flight semaphore
+// with counts taken and libdispatch trapped (SIGTRAP in _dispatch_semaphore_dispose, sokol PATCHES.md
+// "An exit without sg_shutdown on Metal"). And where the shader creation has a worker thread (Vulkan's
+// thread mode; GL's worker mode, forced here on a software GL), the exit destroyed the creation state's
+// condition variable under the parked worker, and glibc's destroy waited for it: the exit hung. In a child
+// process, as the game's test host; every child is bounded: a hang at exit is a failure, never a stuck run
+TEST(GpuContextGpu, AnExitWithFramesOnTheGpuAndNoShutdownEndsCleanly){
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT({
+        std::thread([]{
+            std::this_thread::sleep_for(std::chrono::seconds(60));
+            std::fprintf(stderr, "the exit did not end within 60 s\n");
+            std::_Exit(124);
+        }).detach();
+        const GraphicBackend backend = Engine::getGraphicBackend();
+        const bool gl = backend == GraphicBackend::GLCORE || backend == GraphicBackend::GLES3;
+        if (gl){
+            // the creation's worker context, which a software GL's quirk otherwise keeps off (the child's
+            // frames are clears: no program the worker draws)
+            setChildEnv("JASPER_ASYNC_SHADERS", "worker");
+            setChildEnv("JASPERENGINE_GPU_QUIRKS", "gl_no_worker_context:off");
+        }
+        if (!::jasperengine::test::GpuEnvironment::ensure())
+            std::exit(2);
+        // the creation worker this test parks (Metal creates through its own handlers: none there)
+        const GpuCreationMode mode = SystemRender::getGpuCreationStats().mode;
+        if (gl && mode != GpuCreationMode::GlWorker)
+            std::exit(4);
+        if (backend == GraphicBackend::VULKAN && mode != GpuCreationMode::Thread)
+            std::exit(5);
+        FramebufferRender target;
+        FramebufferDesc desc;
+        desc.width = 1024;
+        desc.height = 1024;
+        desc.color = ColorFormat::RGBA;
+        desc.depth = DepthStencilFormat::NONE;
+        desc.label = "gpu-context-exit-test";
+        if (!target.createFramebuffer(desc))
+            std::exit(3);
+        SystemRender::commit();
+        // frames the GPU is still drawing when exit() runs
+        for (int frame = 0; frame < 3; frame++){
+            for (int pass = 0; pass < 32; pass++){
+                CameraRender clear;
+                clear.setColorActions(LoadAction::CLEAR, StoreAction::STORE, Vector4((float)pass / 32.0f, 0.5f, 0.25f, 1.0f));
+                clear.startRenderPass(&target);
+                clear.endRenderPass();
+            }
+            SystemRender::commit();
+        }
+        std::exit(0);
+    }, ::testing::ExitedWithCode(0), "");
 }
 
 } // namespace GpuContextGpuTest_cpp

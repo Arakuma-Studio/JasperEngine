@@ -10,6 +10,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <set>
 #include <string>
 #include <system_error>
@@ -179,6 +180,24 @@ namespace jasperengine::editor {
             exporter.result.engineLibrary = "prebuilt";
             exporter.result.engineLibraryId = id;
             exporter.fallBackFromPrebuiltEngine(reason);
+        }
+
+        // a Compile build's split symbols kept for publish prepare (S30 R23) from targetDir, the build linked on a
+        // prebuilt engine library or in the shared tree; an Android Compile build names its ABIs' packaged libraries
+        // (androidLibraries), else `executable` is the desktop one: whether the export goes on, the kept folder ("" none)
+        static bool keepBuildSymbols(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, bool prebuiltEngine,
+                                     const std::map<std::string, std::vector<std::filesystem::path>>& androidLibraries,
+                                     const std::filesystem::path& executable, std::filesystem::path& kept, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.platform = androidLibraries.empty() ? hostBuildPlatform() : BuildPlatform::Android;
+            exporter.config.targetDir = targetDir;
+            exporter.prebuiltEngine = prebuiltEngine;
+            exporter.androidLibraries = androidLibraries;
+            const bool ok = exporter.keepBuildSymbols(executable);
+            kept = exporter.buildSymbolsDir;
+            error = exporter.getProgress().errorMessage;
+            return ok;
         }
 
         // a desktop build's check of its binaries (docs/specs/content-bundles.md R60, R62): whether the
