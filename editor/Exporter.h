@@ -7,6 +7,7 @@
 #include "Project.h"
 #include "ShippingTypes.h"
 #include "buildprofile/BuildProfile.h"
+#include "audio/AudioImport.h"
 #include "cook/BuildReport.h"
 #include "cook/LightBakeCook.h"
 #include "cook/SceneCooker.h"
@@ -391,6 +392,8 @@ namespace jasperengine::editor {
         // build-size-tools R19: the WAVs Force To Mono shipped mono, the same way (build path
         // "assets/<rel>" -> the asset and the original file's bytes)
         std::map<std::string, std::pair<std::string, uint64_t>> cookedAudioSizes;
+        // the audio cook's clips (Compression Format Vorbis), for the Build Report
+        std::vector<BuildReportAudioCook> audioCookRows;
         BuildReport buildReport;
         // build-size-tools R2: the sources copyAssets() did not ship as themselves, and why
         std::vector<BuildReportLeftOut> leftOutSources;
@@ -588,14 +591,15 @@ namespace jasperengine::editor {
         bool stagePlayer();
         bool packContent();
         bool stageNotices();
-        bool writeContentManifest(bool prebuilt);
+        // `progress`: where the bar stands while it is written (after a finalizer: past the finalizer's)
+        bool writeContentManifest(bool prebuilt, float progress = 0.88f);
         bool finalizeLinux();
         bool finalizeWindows();
         // Build Settings > Windows > Code Signing: what stops it before anything is built ("" none or
         // off), and the signing of every .exe and .dll below `root` once nothing changes them any more
-        // (a prebuilt build's content manifest takes their signed hashes); a no-op when it is off
+        // (the content manifest, written after it, lists their signed hashes); a no-op when it is off
         std::string windowsSigningBlocker() const;
-        bool signWindowsBuild(const fs::path& root, bool prebuilt);
+        bool signWindowsBuild(const fs::path& root);
         bool finalizeMacOS();
         bool finalizeWeb();
         bool finalizeAndroid();
@@ -720,6 +724,11 @@ namespace jasperengine::editor {
         // S53: every model source cooked for the families of the export, into
         // assets/je-cooked/models; a cook error fails the export, naming the file
         bool cookModels();
+        // The audio cook: every shipped clip whose Compression Format resolves to Vorbis for the export's
+        // platform is re-encoded in place (never bigger), on the build's jobs, through the cook cache;
+        // `clips` (the import table) is resolved again at a cooked clip's new rate
+        bool cookAudio(std::map<std::string, ClipImportSettings>& clips);
+        static constexpr uint64_t AUDIO_COOK_CACHE_BYTES = 1ull << 30;
         // False, with the error set, when an asset sits where the engine loads an FBX's import
         // from (<relPath>.glb, relative to the assets)
         bool checkFbxImportPathFree(const fs::path& relPath);
@@ -871,6 +880,8 @@ namespace jasperengine::editor {
         static const char* openEngineLicensePath();
         // licenses/dynamiclighting-LICENSE.txt: every game links the light effects and presets (S105 R88)
         static const char* dynamicLightingLicensePath();
+        // Every player links the CORTAO lookup table, even when it ships no AO shaders.
+        static const char* cortaoLicensePath();
         // licenses/vfx-lab-LICENSE.txt when the export holds material ported from VFX.LAB (VFX
         // AC44): a Visual Effect program (a library:vfx_* custom shader or the vfx_screen pass) or
         // the library:halftone pass among the shaders, or a built-in pattern or sprite image
@@ -881,9 +892,9 @@ namespace jasperengine::editor {
         // that notice written or removed (writeEffectLicense's part for it)
         bool writeVfxLicense();
 
-        // the first scene or prefab file with a Video Player playing an http(s) url ("" for none:
-        // Android exports then need no INTERNET for videos)
-        std::string videoUrlScene() const;
+        // the first scene or prefab file of `project` with a Video Player playing an http(s) url ("" for
+        // none: Android exports then need no INTERNET for videos)
+        static std::string videoUrlScene(const Project& project);
         // Project-relative form of a script root, empty when it falls outside the project.
         fs::path scriptDirRelativePath(const fs::path& scriptDir) const;
         // Script roots inside the exported project, as copyCppScripts() lays them out.
@@ -1002,6 +1013,21 @@ namespace jasperengine::editor {
         // the manifest names of the Android permission keys and orientations (a Compile build's
         // AndroidManifest.xml and a prebuilt package's alike)
         static const char* androidPermissionName(const std::string& key);
+        // The <uses-permission> names ("android.permission.INTERNET") of an Android build of `project` with
+        // these settings, whichever way it is packaged: a Gradle project, a prebuilt player, an Android
+        // Compile template (#1133, #1032). The ticked ones; INTERNET (and ACCESS_NETWORK_STATE) for Internet
+        // Access "require", a Development Build (the remote console), Http in the code that ships or a video
+        // URL; VIBRATE and ACCESS_NETWORK_STATE for the scripts' System.vibrate and getInternetReachability.
+        // `codeDirs` (below `codeRoot`) hold the Lua, HTML UI documents and C++ scripts the build ships. With
+        // `report`, each addition is logged and native plugins without INTERNET are warned about
+        static std::vector<std::string> androidManifestPermissions(const Project& project, const AndroidProjectSettings& android,
+                                                                    bool development, const fs::path& codeRoot,
+                                                                    const std::vector<fs::path>& codeDirs, bool report = true);
+        // Project Settings > Player > Allow Insecure HTTP (plain http://) as every route of a build declares it to the
+        // platform: Android's network security config (localhost always; other hosts only when allowed) and Apple's
+        // App Transport Security in an Info.plist (local networking, or arbitrary loads when allowed)
+        static std::string androidNetworkSecurityConfig(bool allowInsecureHttp);
+        static void writeAppTransportSecurity(std::string& plist, bool allowInsecureHttp);
         static std::string escapeXml(const std::string& value);
         // a prebuilt web page: the markers filled, the head additions of the Compile shell, the loader tag
         static std::string composeWebPage(std::string page, const std::string& title, const std::string& headInclude, bool resize,
@@ -1037,7 +1063,7 @@ namespace jasperengine::editor {
         static std::string webTreePathRefusal(const std::vector<fs::path>& roots, size_t maxEntries = 200000);
         static std::string webTreeRefusal(const std::vector<fs::path>& roots);
         // The folders a Web build of `project` takes files from (assets, Lua, C++ script folders)
-        static std::vector<fs::path> webSourceRoots(Project* project);
+        static std::vector<fs::path> webSourceRoots(const Project* project);
         // The environment the SDK's tools run in: this process's, with the SDK folders first on
         // PATH and EMSDK / EM_CONFIG / EMSDK_NODE / EMSDK_PYTHON set (what emsdk_env sets)
         static CommandRunner::Environment emscriptenEnvironment(const EmsdkInfo& sdk);

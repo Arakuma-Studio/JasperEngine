@@ -169,11 +169,13 @@ PointerEventData UISystem::makeEventData(const UIPointerState& state, Entity tar
     e.pointerId = state.pointerId;
     e.button = state.button;
     e.isTouch = state.touch;
-    e.position = state.position;
-    e.delta = state.delta;
-    e.pressPosition = state.pressPosition;
+    // the state is in UI units (the hit tests'); the event's position is in canvas px, the space
+    // of Input and Engine.canvasWidth (Unity's screen position), so a scaled canvas converts back
+    // (a scale without an offset: the deltas too)
+    e.position = scene->uiToCanvas(state.position);
+    e.delta = scene->uiToCanvas(state.delta);
+    e.pressPosition = scene->uiToCanvas(state.pressPosition);
     e.localPosition = toLocal(target, state.position);
-    // ui-scaling-text gives the scene's UI units; without a canvas scaler they are canvas px
     e.uiPosition = state.position;
     e.uiDelta = state.delta;
     e.clickCount = state.clickCount;

@@ -13,7 +13,10 @@ AC10), on a new project:
 from __future__ import annotations
 
 import json
+import re
 import subprocess
+
+import yaml
 
 import harness
 import pngdiff
@@ -224,6 +227,51 @@ async def test_convert_onto_a_matching_grid_names_the_frame(ed: Editor):
     check(sprite.get("frame") == 1 and sprite.get("frameName") == "gr_1", f"frame 1 by the grid's name: {sprite}")
     check("mode: grid" in (ed.project / (gridded + ".meta")).read_text(), "the Grid is kept")
     await ed.call("delete_entities", scene=S["main"], entities=["OnGrid"])
+
+
+async def test_convert_names_rotation_tracks_of_an_older_file(ed: Editor):
+    """E1211 (#1165): the conversion writes a closed scene it migrated without decoding it. One of
+    format 12 holding a Rotate Tracks comes out at 13 with the track keys by name, each component as
+    written, a non-unit value and zero and non-unit tangents too (red before: [w, x, y, z] stamped 13,
+    which the decoder drops to identities)"""
+    tracked = "assets/legacy/tracked.png"
+    (ed.project / tracked).write_bytes(png(32, 16))
+    await ed.call("sync_files", paths=[tracked])
+    frames = [{"name": "t_0", "rect": [0, 0, 16, 16]}, {"name": "t_1", "rect": [16, 0, 16, 16]}]
+    sid = (await ed.call("create_scene", name="Tracked", type="2d", path="scenes/Tracked.scene"))["scene"]["id"]
+    await ed.call("set_sprite_frames", scene=sid, create={"name": "T1"}, texture=tracked, frames=frames, frame=0, inline=True)
+    await ed.call("save_scene", scene=sid)
+    await ed.call("close_scene", scene=sid)
+    file = ed.project / "scenes" / "Tracked.scene"
+    text = file.read_text()
+    check(text.startswith("formatVersion: 13\n") and "\nentities:\n" in text and text.endswith("\n"), f"entities last: {text[:80]}")
+    # the file as an editor of format 12 wrote it: its GameObjects last, a track's keys [w, x, y, z]
+    track_id = max(int(n) for n in re.findall(r"entity: (\d+)", text)) + 1
+    file.write_text(text.replace("formatVersion: 13\n", "formatVersion: 12\n", 1) +
+                    f"  - type: Entity\n    entity: {track_id}\n    name: Track\n    components:\n"
+                    "      transform:\n        position: [0, 0, 0]\n        rotation: [1, 0, 0, 0]\n        scale: [1, 1, 1]\n"
+                    "      keyframetracks:\n        times: [0, 1]\n"
+                    "      rotatetracks:\n"
+                    "        values: [[0.4823573, 0.1215465, -0.8648481, -0.0677909], [1.847759, 0, 0.7653668, 0]]\n"
+                    "        inTangents: [[0, 0, 0, 0], [2.5, -1.25, 0.5, 3]]\n")
+    await ed.call("sync_files", paths=["scenes/Tracked.scene"])
+    await ed.call("set_sprite_frames", scene=S["main"], create={"name": "T0"}, texture=tracked, frames=frames, frame=1, inline=True)
+
+    r = await ed.call("set_sprite_frames", scene=S["main"], entity="T0", convert=True, all_users=True)
+    check(len(r["converted"]) == 2, f"T0 and the closed scene's T1 converted: {r}")
+    written = file.read_text()
+    check(written.startswith("formatVersion: 13\n"), f"the converted file says format 13: {written[:80]}")
+    entity = next(e for e in yaml.safe_load(written)["entities"] if e["name"] == "Track")
+    tracks = entity["components"]["rotatetracks"]
+
+    def near(got, want):
+        return isinstance(got, dict) and got.keys() == want.keys() and all(abs(got[k] - want[k]) < 1e-7 for k in want)
+
+    want_values = [{"x": 0.1215465, "y": -0.8648481, "z": -0.0677909, "w": 0.4823573}, {"x": 0, "y": 0.7653668, "z": 0, "w": 1.847759}]
+    want_tangents = [{"x": 0, "y": 0, "z": 0, "w": 0}, {"x": -1.25, "y": 0.5, "z": 3, "w": 2.5}]
+    check(len(tracks["values"]) == 2 and all(near(g, w) for g, w in zip(tracks["values"], want_values)), f"values by name: {tracks}")
+    check(len(tracks["inTangents"]) == 2 and all(near(g, w) for g, w in zip(tracks["inTangents"], want_tangents)), f"tangents by name: {tracks}")
+    await ed.call("delete_entities", scene=S["main"], entities=["T0"])
 
 
 async def test_three_hundred_inline_frames_play(ed: Editor):

@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -69,6 +70,44 @@ TEST(ExportTreeWalk, AMissingAssetsFolderShipsNoAssets) {
     EXPECT_TRUE(fs::is_directory(dir / "export/project/assets"));
     EXPECT_TRUE(fs::is_empty(dir / "export/project/assets"));
     EXPECT_FALSE(fs::exists(dir / "game/assets")) << "the export writes nothing into the project";
+}
+
+// The editor's own atomic write in flight (io/AtomicFile.h, ".<name>.<pid>-<n>.je-tmp") is renamed
+// over its file a moment later: the walk never hands it to the copy (a game port's export failed
+// "Failed to copy .../.p09.png.meta.7850-1782.je-tmp ...: No such file or directory").
+TEST(ExportTreeWalk, AnAtomicWriteInFlightIsNotVisited) {
+    TestTempDir dir("export-tree-walk-temp");
+    TestTempDir::write(dir / "assets/notes/p09.png", "png");
+    TestTempDir::write(dir / "assets/notes/.p09.png.meta.7850-1782.je-tmp", "half a meta");
+    TestTempDir::write(dir / "assets/.project.yaml.7850-3.je-tmp", "half a project");
+    Exporter exporter;
+    std::vector<std::string> visited;
+    std::error_code ec;
+    ExporterTestAccess::walkTree(exporter, dir / "assets",
+        [&](const fs::directory_entry&, const fs::path& relPath, bool, const fs::path&) {
+            visited.push_back(relPath.generic_string());
+            return ExporterTestAccess::TreeStep::Enter;
+        }, ec);
+    EXPECT_FALSE(ec) << ec.message();
+    std::sort(visited.begin(), visited.end());
+    EXPECT_EQ(visited, (std::vector<std::string>{"notes", "notes/p09.png"}));
+}
+
+TEST(ExportTreeWalk, TheAssetsCopyShipsNoAtomicWriteInFlight) {
+    TestTempDir dir("export-tree-walk-temp-copy");
+    TestTempDir::write(dir / "game/project.yaml", "name: TempSibling\nassetsDir: assets\nluaDir: scripts\n");
+    TestTempDir::write(dir / "game/assets/Textures/notes/p09.png", "png");
+    TestTempDir::write(dir / "game/assets/Textures/notes/data.txt", "text");
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir / "game", false));
+    // written once the project is open, as the editor's save would be
+    TestTempDir::write(dir / "game/assets/Textures/notes/.data.txt.7850-1782.je-tmp", "half a save");
+    Exporter exporter;
+    std::string error;
+    EXPECT_TRUE(ExporterTestAccess::copyAssets(exporter, &project, dir / "export", error)) << error;
+    EXPECT_TRUE(fs::exists(dir / "export/project/assets/Textures/notes/data.txt"));
+    EXPECT_FALSE(fs::exists(dir / "export/project/assets/Textures/notes/.data.txt.7850-1782.je-tmp")) << "never shipped";
 }
 
 // #1138: a build started while a reimported model's reload waits for its model cook waits for that cook

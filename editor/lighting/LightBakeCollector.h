@@ -126,6 +126,31 @@ namespace jasperengine::editor {
         // contributor carries one LightBakeSubmesh per submesh of its mesh (a submesh that is not
         // a triangle list has no indices), so the bake's submesh numbers are the mesh's
         static std::shared_ptr<LightBakeInput> collect(const Scene& scene, const Options& options);
+        struct TextureTarget {
+            Entity mesh = NULL_ENTITY;
+            uint32_t submesh = 0;
+            bool sceneScope = false;
+            float distance = 0.0f; // maximum ray length in world space, zero disables culling
+        };
+        // A batch shares its vertex colors and UVs. A Scene bake on a receiver needs
+        // independent storage per copy. Null for a supported receiver.
+        static const char* sceneAORefusal(const Scene& scene, Entity mesh);
+        // Conservative bounds of the rays from one receiver. A vertex bake merges
+        // these for all targets before collecting its shared scene snapshot.
+        static AABB sceneAOReach(const std::vector<Vector3>& positions, const Matrix4& model, float distance, bool world);
+        // The same static shadow casters for vertex AO. For texture AO, collect the target
+        // part first and on its own (siblings can lack its UV set), then optionally the rest
+        // of the casters. No lights, probes, lightmap checks or radiance textures.
+        // Null on invalid instance transforms or when the expanded tree exceeds the bake budget.
+        static std::shared_ptr<LightBakeInput> collectOccluders(const Scene& scene, const TextureTarget* target = nullptr,
+                                                               std::string* error = nullptr, const AABB* vertexReach = nullptr);
+        // Use the same target as collectOccluders to recheck geometry, transforms and cutouts
+        // before a background bake lands. Vertex AO shares one scene snapshot across its targets.
+        static uint64_t occluderHash(const Scene& scene, const TextureTarget* target = nullptr, const LightBakeInput* snapshot = nullptr);
+
+    private:
+        static void collectGeometry(const Scene& scene, LightBakeInput& input, const Options* bake, bool needAlbedo, bool needRadiance,
+                                    const TextureTarget* target = nullptr);
     };
 
 }

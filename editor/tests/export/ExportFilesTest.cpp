@@ -5,8 +5,11 @@
 // one walker whose errors fail the export, copies that report failure, the folders an earlier
 // export left, and the engine workspaces' IDE output, never copied and never removed.
 
+#include "Exporter.h"
+#include "Project.h"
 #include "export/ExportFiles.h"
 
+#include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
 
 #include <gtest/gtest.h>
@@ -18,6 +21,59 @@ namespace ExportFilesTest_cpp {
 using namespace jasperengine::editor;
 using jasperengine::test::TestTempDir;
 namespace fs = std::filesystem;
+
+TEST(ExportFiles, CortaoNoticeShipsEvenWithoutAoShaders) {
+    TestTempDir dir("export-cortao");
+    const fs::path sdk = dir / "sdk";
+    const fs::path out = dir / "game";
+    const fs::path source = "shaderlib/LICENSE.CORTAO.txt";
+    const fs::path notice = "licenses/CORTAO-LICENSE.txt";
+    const std::string licence = TestTempDir::read(fs::path(JASPER_TEST_REPO_DIR) / "engine" / source);
+    ASSERT_NE(licence.find("Copyright (c) 2026 Daniel Isheden"), std::string::npos);
+    TestTempDir::write(sdk / source, licence);
+    TestTempDir::write(sdk / "core/spline/LICENSE.OpenEngine.txt", "spline");
+    TestTempDir::write(sdk / "core/lighting/LICENSE.dynamiclighting.txt", "lighting");
+    TestTempDir::write(out / notice, "stale");
+    Project project;
+    std::string error;
+    auto publish = [&](ExportMode mode, bool androidCompile = false) {
+        Exporter exporter;
+        return ExporterTestAccess::exportLicenses(exporter, project, sdk, out, error, mode, androidCompile);
+    };
+    const fs::path content = sdk / "project/content" / notice;
+    ASSERT_TRUE(publish(ExportMode::Desktop)) << error;
+    EXPECT_EQ(TestTempDir::read(sdk / notice), licence);
+    EXPECT_EQ(TestTempDir::read(out / notice), licence);
+    EXPECT_FALSE(fs::exists(content));
+
+    // Builders consume project/content. A re-export refreshes its copy and keeps other licences.
+    TestTempDir::write(content, "stale");
+    const fs::path sibling = sdk / "project/assets/licenses/game.txt";
+    TestTempDir::write(sibling, "game");
+    ASSERT_TRUE(publish(ExportMode::SourceCode)) << error;
+    EXPECT_EQ(TestTempDir::read(content), licence);
+    EXPECT_EQ(TestTempDir::read(sibling), "game");
+
+    // These package layouts flatten the trees. Never replace a game file with the renderer notice.
+    const fs::path conflict = sdk / "project/assets" / notice;
+    TestTempDir::write(conflict, "user");
+    EXPECT_FALSE(publish(ExportMode::SourceCode));
+    EXPECT_NE(error.find(notice.generic_string()), std::string::npos) << error;
+    EXPECT_FALSE(publish(ExportMode::Player, true));
+    EXPECT_NE(error.find(notice.generic_string()), std::string::npos) << error;
+    EXPECT_EQ(TestTempDir::read(conflict), "user");
+    fs::remove(conflict);
+    const fs::path blocked = sdk / "project/lua/licenses";
+    TestTempDir::write(blocked, "user");
+    EXPECT_FALSE(publish(ExportMode::SourceCode));
+    EXPECT_NE(error.find("lua"), std::string::npos) << error;
+    EXPECT_EQ(TestTempDir::read(blocked), "user");
+
+    // A cached copy from the previous build must not hide a missing SDK notice.
+    fs::remove(sdk / source);
+    EXPECT_FALSE(publish(ExportMode::Desktop));
+    EXPECT_NE(error.find("LICENSE.CORTAO.txt"), std::string::npos) << error;
+}
 
 TEST(ExportFiles, OpenErrorsClassify) {
     // a folder that can't be read is left out with a warning; anything else stops the export
@@ -79,6 +135,39 @@ TEST(ExportFiles, CopyFileFailsOverADirectory) {
     EXPECT_EQ(TestTempDir::read(dir / "dst/new/deep/logo.png"), "png");
 
     EXPECT_FALSE(exportfiles::writeFile(dir / "dst/ui/logo.png", "text", error));
+}
+
+// The editor's atomic writes (io/AtomicFile.h) leave ".<name>.<pid>-<n>.je-tmp" beside their file
+// for a moment: no file of the tree, and gone before a copy would read it (a game port's export
+// failed "Failed to copy .../.p09.png.meta.7850-1782.je-tmp").
+TEST(ExportFiles, WalkPassesAnAtomicWriteInFlight) {
+    TestTempDir dir("export-walk-temp");
+    TestTempDir::write(dir / "src/notes/p09.png", "png");
+    TestTempDir::write(dir / "src/notes/p09.png.meta", "meta");
+    TestTempDir::write(dir / "src/notes/.p09.png.meta.7850-1782.je-tmp", "half a meta");
+    TestTempDir::write(dir / "src/notes/mine.je-tmp", "not the writer's name");
+    std::vector<std::string> seen;
+    const exportfiles::WalkResult walked = exportfiles::walk(dir / "src", nullptr, [&seen](const fs::directory_entry&, const fs::path& rel) {
+        seen.push_back(rel.generic_string());
+        return true;
+    });
+    ASSERT_TRUE(walked.ok) << walked.error;
+    EXPECT_EQ(seen, (std::vector<std::string>{"notes/mine.je-tmp", "notes/p09.png", "notes/p09.png.meta"}));
+
+    std::string error;
+    ASSERT_TRUE(exportfiles::mirrorTree(dir / "src", dir / "dst", false, error)) << error;
+    EXPECT_FALSE(fs::exists(dir / "dst/notes/.p09.png.meta.7850-1782.je-tmp"));
+    EXPECT_TRUE(fs::exists(dir / "dst/notes/p09.png.meta"));
+}
+
+// A real file removed between the listing and its copy still fails the export (the build would
+// lack it), saying so instead of a bare "No such file or directory"
+TEST(ExportFiles, CopyOfAFileRemovedMidExportFailsSayingSo) {
+    TestTempDir dir("export-copy-gone");
+    std::string error;
+    EXPECT_FALSE(exportfiles::copyFile(dir / "src/p09.png", dir / "dst/p09.png", error));
+    EXPECT_NE(error.find("p09.png was removed or renamed while the export ran"), std::string::npos) << error;
+    EXPECT_FALSE(fs::exists(dir / "dst/p09.png"));
 }
 
 TEST(ExportFiles, MirrorNeverCopiesIdeOutput) {

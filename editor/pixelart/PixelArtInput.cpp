@@ -598,6 +598,44 @@ InputReads lastInputReads(){
     return reads();
 }
 
+std::vector<std::string> unlistedSceneFiles(Project& project){
+    std::set<std::string> listed;
+    for (const SceneProject& scene : project.getScenes())
+        if (!scene.filepath.empty())
+            listed.insert(project.sceneFileKey(scene.filepath));
+    std::vector<std::string> files;
+    project.getAssetDatabase().forEachAsset([&](const AssetDatabase::AssetInfo& asset){
+        if (asset.type == AssetType::Scene && !listed.count(project.sceneFileKey(asset.path)))
+            files.push_back(asset.path);
+    });
+    std::sort(files.begin(), files.end());
+    return files;
+}
+
+std::string unlistedScenesNote(size_t count){
+    return std::to_string(count) + " scene file(s) are not in the project's scene list or open, so this check did not read them: "
+           "pass their paths in scenes (unlisted_scenes).";
+}
+
+nlohmann::json unlistedScenesJson(const std::vector<std::string>& files){
+    nlohmann::json paths = nlohmann::json::array();
+    for (size_t i = 0; i < files.size() && i < 10; i++)
+        paths.push_back(files[i]);
+    return {{"count", files.size()}, {"paths", paths}};
+}
+
+namespace {
+
+    // the unlisted scene file `ref` names (its project path, with or without .scene), else ""
+    std::string unlistedSceneFileOf(Project& project, const std::string& ref){
+        for (const std::string& file : unlistedSceneFiles(project))
+            if (ref == file || ref + ".scene" == file)
+                return file;
+        return std::string();
+    }
+
+}
+
 std::vector<uint32_t> scopeScenes(Project& project, const Scope& scope, std::vector<PixelProblem>& errors){
     std::vector<uint32_t> order;
     if (scope.noScenes)
@@ -625,6 +663,9 @@ std::vector<uint32_t> scopeScenes(Project& project, const Scope& scope, std::vec
             }
         }
         if (!found){
+            // a scene file the project does not list: inputFromProject reads it from its file
+            if (!unlistedSceneFileOf(project, ref).empty())
+                continue;
             errors.push_back({"not_found", "scenes", "No scene \"" + ref + "\" in the project.", "name a scene by its path (list_scenes)"});
             continue;
         }
@@ -755,30 +796,34 @@ PixelArtCheckInput inputFromProject(Project& project, const Scope& scope, std::v
             input.scenes[at].spriteVariants = facts.scene.spriteVariants;
         }
     }
-    // the Project scope: scene files the project does not list too
-    if (scope.allScenes){
-        std::set<std::string> listed;
-        for (const SceneProject& scene : project.getScenes())
-            if (!scene.filepath.empty())
-                listed.insert(project.sceneFileKey(scene.filepath));
-        std::vector<std::string> files;
-        project.getAssetDatabase().forEachAsset([&](const AssetDatabase::AssetInfo& asset){
-            if (asset.type == AssetType::Scene && !listed.count(project.sceneFileKey(asset.path)))
-                files.push_back(asset.path);
-        });
-        std::sort(files.begin(), files.end());
-        for (const std::string& relative : files){
-            const fs::path file = project.getProjectPath() / fs::path(relative);
-            std::optional<SceneFacts> facts = closedFacts(file, [&](){ return project.loadSceneFileProbe(file); }, fs::path(relative).stem().string());
-            if (!facts){
-                errors.push_back({"unreadable", "scenes", "Scene file \"" + relative + "\" could not be read.", "open it to see its load errors"});
-                continue;
-            }
-            facts->scene.path = relative;
-            for (PixelArtDrawable& d : facts->scene.drawables)
-                d.scene = relative;
-            classify(project, *facts, false, info, input);
+    // a scene file the project does not list, read from its file
+    auto readUnlisted = [&](const std::string& relative){
+        const fs::path file = project.getProjectPath() / fs::path(relative);
+        std::optional<SceneFacts> facts = closedFacts(file, [&](){ return project.loadSceneFileProbe(file); }, fs::path(relative).stem().string());
+        if (!facts){
+            errors.push_back({"unreadable", "scenes", "Scene file \"" + relative + "\" could not be read.", "open it to see its load errors"});
+            return;
         }
+        facts->scene.path = relative;
+        for (PixelArtDrawable& d : facts->scene.drawables)
+            d.scene = relative;
+        classify(project, *facts, false, info, input);
+    };
+    if (scope.allScenes){
+        // the Project scope: scene files the project does not list too
+        for (const std::string& relative : unlistedSceneFiles(project))
+            readUnlisted(relative);
+    }else if (!scope.scenes.empty() && !scope.noScenes){
+        // ones `scenes` names by path (another checkout's out-of-build scenes)
+        std::set<std::string> named;
+        for (const std::string& ref : scope.scenes){
+            const std::string file = unlistedSceneFileOf(project, ref);
+            if (!file.empty() && named.insert(file).second)
+                readUnlisted(file);
+        }
+    }else if (!scope.noScenes && !scope.selectionOnly){
+        // what a call without `scenes` leaves unread (the caller says so)
+        input.unlistedScenes = unlistedSceneFiles(project);
     }
 
     // textures and fonts the scope names; else every texture whose import settings say pixel art

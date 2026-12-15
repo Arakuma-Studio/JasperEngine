@@ -68,6 +68,23 @@
 # with mTailSeconds 0 pays one compare in each of the two end tests in the call where it ends, a multiply by
 # 1 when its volume changes, one compare a mix while it is held, one a comparison of the sort past
 # mMaxActiveVoices, and nothing per block it plays; an inaudible-ticked voice ends at its end as upstream.
+# stb_vorbis reads a codebook with no entries (src/audiosource/wav/stb_vorbis.c start_decoder, two
+# `JasperEngine patch` lines): setup_malloc returns NULL for 0 bytes, which start_decoder took for out of memory,
+# so a file with such a book did not open; OptiVorbis 0.3.2 writes one for every book its packets never use, and
+# FFmpeg plays those files. A book with no entries is accepted only while no packet decodes with it: one that
+# does still fails (codebook_decode_scalar_raw finds no codeword and returns -1; its callers end the packet).
+# This departs from upstream on purpose: nothings/stb PR #1990 (the same change, by OptiVorbis's author) was
+# closed unmerged, and stb's dev branch treats a book with no entries as a malformed file. Whoever updates
+# stb_vorbis re-applies these two lines or drops them knowingly (SoloudOggCodebooks tests fail without them).
+# stb_vorbis takes its position from the first page that gives one after the start or a seek, then follows the
+# decode (src/audiosource/wav/stb_vorbis.c vorbis_decode_packet_rest, current_loc_from_page, reset wherever
+# current_loc_valid is): it re-took every page's granule position, and FFmpeg's Ogg muxer writes a page that ends
+# on a long block followed by a short one 448 frames past the Vorbis count, so such a page just before the last
+# made the end trim cut 448 of the clip's last frames (every FFmpeg-encoded Ogg whose paging lands that way).
+# Upstream stb has no fix: nothings/stb issue #1891 describes the same offset and was closed without a change.
+# libvorbis would end such a file short as well (by reading lib/block.c vorbis_synthesis_blockin: it adopts each
+# page's granule and strips the excess at end of stream), so this is a lenient reading of what FFmpeg's muxer
+# writes, chosen because the frames are in the file; a seek still takes its position from the first page it reads.
 
 include_directories ("${CMAKE_CURRENT_SOURCE_DIR}/include")
 

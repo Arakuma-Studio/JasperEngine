@@ -235,9 +235,24 @@ step_tests() {
     # docs/testing.md); minimum counts and skip limit as tools/build.sh unit-tests. The skips allowed:
     # what arm64 and Apple's own HTTP stack do not have (the 8-wide (AVX2) curl noise, the curl
     # backend's missing-library seam)
+    local parallel="${TEST_PARALLEL:-1}"
+    [[ "$parallel" =~ ^[1-9][0-9]*$ ]] || ci_usage "TEST_PARALLEL must be a positive number (got '$parallel')"
     for suite in $suites; do
         local binary="$core" minimum=CORE_MIN_TESTS skip='no 8-wide curl noise on this processor'
         [[ "$suite" == editor ]] && binary="$editor" minimum=EDITOR_MIN_TESTS skip="the missing library is the curl backend's \\(Linux\\)"
+        if [[ "$parallel" -gt 1 ]]; then
+            "$PY" -I tools/ci/unit_split.py run \
+                --binary "$binary" \
+                --result-prefix "$RESULTS/$suite-macos" \
+                --parallel "$parallel" \
+                --timings tools/ci/unit-timings.json \
+                --min-tests "$(ci_min_tests "$minimum")" \
+                --max-skipped 0 \
+                --allow-skip-reason 'count(s)? allocations|allocation counter' \
+                --allow-skip-reason "$skip" \
+                -- --gtest_filter="$(ci_gtest_filter)" || status=1
+            continue
+        fi
         rm -f "$RESULTS/$suite-macos.xml"
         "$binary" --gtest_filter="$(ci_gtest_filter)" --gtest_output=xml:"$RESULTS/$suite-macos.xml" || status=1
         "$PY" tools/ci/gtest-gate.py --xml "$RESULTS/$suite-macos.xml" --min-tests "$(ci_min_tests "$minimum")" --max-skipped 0 \

@@ -44,3 +44,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm /tmp/chrome-headless-shell.zip \
     && ln -s /opt/chrome-headless-shell/chrome-headless-shell /usr/local/bin/chrome-headless-shell \
     && ! ldd /opt/chrome-headless-shell/chrome-headless-shell | grep 'not found'
+
+# ccache 4.14.3 (matching docker/linux.Dockerfile and tools/ci/ccache_windows.sh) for remote HTTP storage.
+ARG CCACHE_VERSION=4.14.3
+ARG CCACHE_SHA256=e4583fd653b794a480b9915358679a75cdd7a7010dd865eaf4cbdc61e665a3f0
+RUN curl --retry 5 --retry-all-errors --connect-timeout 30 -fsSL -o /tmp/ccache.tar.gz \
+        "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/ccache-${CCACHE_VERSION}-linux-x86_64-musl-static.tar.gz" \
+    && echo "${CCACHE_SHA256}  /tmp/ccache.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/ccache.tar.gz -C /tmp \
+    && install -m 0755 "/tmp/ccache-${CCACHE_VERSION}-linux-x86_64-musl-static/ccache" /usr/local/bin/ccache \
+    && rm -rf /tmp/ccache.tar.gz "/tmp/ccache-${CCACHE_VERSION}-linux-x86_64-musl-static" \
+    && ccache --version | grep -q "ccache version ${CCACHE_VERSION}"

@@ -644,7 +644,12 @@ bool editor::Exporter::runPrebuilt() {
     if (protection && !writeContentManifest(true)) return false;
     if (!packContent()) return false;
     if (cancelled()) return false;
-    if (!protection && !writeContentManifest(true)) return false;
+    // a desktop build's content root holds the executable, which its finalizer names, patches and
+    // signs: the manifest lists it as it ships, so it is written after them (a protected build's is
+    // in its pack already)
+    const bool manifestAfterFinalizer = !protection && !config.contentOnly &&
+                                        (config.platform == BuildPlatform::Linux || config.platform == BuildPlatform::Windows);
+    if (!protection && !manifestAfterFinalizer && !writeContentManifest(true)) return false;
     if (cancelled()) return false;
     {
         std::lock_guard<std::mutex> lock(progressMutex);
@@ -668,7 +673,8 @@ bool editor::Exporter::runPrebuilt() {
     if (!finalized) return false;
     if (cancelled()) return false;
     // after the last change of its executables (finalizeWindows' resources)
-    if (config.platform == BuildPlatform::Windows && !signWindowsBuild(stagingDir, true)) return false;
+    if (config.platform == BuildPlatform::Windows && !signWindowsBuild(stagingDir)) return false;
+    if (manifestAfterFinalizer && !writeContentManifest(true, 0.96f)) return false;
 
     // R30: what the build made is what a release may hold
     setProgressRaw("Checking the build...", 0.97f);
@@ -1046,8 +1052,8 @@ bool editor::Exporter::checkReleaseSymbols(const std::vector<fs::path>& binaries
     return true;
 }
 
-bool editor::Exporter::writeContentManifest(bool prebuilt) {
-    setProgressRaw("Writing the content manifest...", 0.88f);
+bool editor::Exporter::writeContentManifest(bool prebuilt, float progress) {
+    setProgressRaw("Writing the content manifest...", progress);
     player::ContentManifest manifest;
     manifest.engineVersion = JASPERENGINE_EDITOR_VERSION;
     // what this build's content needs: a build without a Build Profile stays playable by older runtimes
@@ -1255,7 +1261,7 @@ std::string editor::Exporter::windowsSigningBlocker() const {
     return blocker.empty() ? "" : "Code Signing: " + blocker;
 }
 
-bool editor::Exporter::signWindowsBuild(const fs::path& root, bool prebuilt) {
+bool editor::Exporter::signWindowsBuild(const fs::path& root) {
     const WindowsCodeSigning& signing = settings->getWindowsProjectSettings().signing;
     if (!signing.enabled) return true;
     setProgressRaw("Signing the Windows build...", 0.95f);
@@ -1284,36 +1290,7 @@ bool editor::Exporter::signWindowsBuild(const fs::path& root, bool prebuilt) {
         result.signedFiles = outcome.files;
         result.signingKept = outcome.kept;
     }
-    // a prebuilt build's manifest was written before its executables were final: the signed files'
-    // entries take their new hashes (a compiled build writes its manifest after this)
-    const fs::path manifestFile = contentDir / "content-manifest.json";
-    std::error_code ec;
-    if (!prebuilt || outcome.files.empty() || !fs::is_regular_file(manifestFile, ec)) return true;
-    std::string text;
-    {
-        // closed before the manifest is replaced: Windows refuses to replace an open file
-        std::ifstream in(manifestFile, std::ios::binary);
-        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    }
-    nlohmann::json manifest = nlohmann::json::parse(text, nullptr, false);
-    if (!manifest.is_object() || !manifest.contains("files") || !manifest["files"].is_object()) return true;
-    bool changed = false;
-    // (a Windows build's content root is the build's: the manifest names the files as the build does)
-    for (const std::string& key : outcome.files) {
-        if (!manifest["files"].contains(key)) continue;
-        std::string sha256;
-        uint64_t size = 0;
-        if (!sha256File(root / FileUtils::pathFromUtf8(key), sha256, &error, &size)) {
-            setError("Code Signing: " + error);
-            return false;
-        }
-        manifest["files"][key] = {{"sha256", sha256}, {"size", size}};
-        changed = true;
-    }
-    if (changed && !writeText(manifestFile, manifest.dump(2) + "\n", error)) {
-        setError("content-manifest.json: " + error);
-        return false;
-    }
+    // (both methods write their manifest after this: it lists the signed files' hashes)
     return true;
 }
 
@@ -1336,9 +1313,11 @@ bool editor::Exporter::finalizeMacOS() {
     const ApplePrivacy::Composed privacy = ApplePrivacy::compose(project->getProjectPath(), settings->getApplePrivacy(), "macos");
     warnPrivacy("macOS", privacy.warnings);
     macBundle.privacyManifest = ApplePrivacy::toXml(privacy.manifest);
-    if (!mac.plistEntries.empty()) {
-        macBundle.customizePlist = [entries = mac.plistEntries](std::string& plist) { applyNativePlistEntries(plist, entries, ""); };
-    }
+    // then App Transport Security, as the source export writes them (Player > Allow Insecure HTTP)
+    macBundle.customizePlist = [entries = mac.plistEntries, insecure = settings->getApplicationSettings().allowInsecureHttp](std::string& plist) {
+        applyNativePlistEntries(plist, entries, "");
+        writeAppTransportSecurity(plist, insecure);
+    };
     std::string error;
     std::vector<BuildWarning> warnings;
     if (!platform::finishMacBundle(bundle, macBundle, warnings, error)) {
@@ -1520,11 +1499,17 @@ bool editor::Exporter::finalizeAndroid() {
     package.versionName = settings->getApplicationVersion(android.versionName);
     if (package.versionName.empty()) package.versionName = "1.0";
     package.astc = !settings->getTextureSettings().androidEtc2Fallback;
+    package.allowInsecureHttp = settings->getApplicationSettings().allowInsecureHttp;
     package.runtimeDir = player->dir / "android";
     package.contentDir = contentDir;
     package.projectPath = project->getProjectPath();
     package.format = config.androidFormat;
     package.debug = config.buildType == "Debug" || config.developmentBuild;
+    // what a Gradle project of the game declares (#1133): the code the build ships is in the export
+    // folder (cookContent copied it there)
+    const fs::path exportRoot = getExportProjectRoot();
+    package.permissions = androidManifestPermissions(*project, android, package.debug, exportRoot,
+                                                     {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"});
     package.keystore = android.keystorePath.empty() || android.keystorePath.is_absolute() ? android.keystorePath
                                                                                          : project->getProjectPath() / android.keystorePath;
     package.keystoreAlias = android.keystoreAlias;
