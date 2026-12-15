@@ -600,7 +600,8 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 adb logcat -d -v threadtime > "$DIR/logcat-full.txt"
                 crashes="$(grep -E "FATAL EXCEPTION|Fatal signal|>>> $PACKAGE <<<" "$DIR/logcat-full.txt" | head -10 || true)"
                 after="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
-                instances="$(grep -E "^ *\* (Hist|ActivityRecord)|Hist #" "$DIR/activities-$mode.txt" | grep -c "$PACKAGE/" || true)"
+                # (a record is listed in its task and again elsewhere: counted once by its id)
+                instances="$(grep -oE "ActivityRecord\{[0-9a-f]+ u[0-9]+ $PACKAGE/[^ ]*MainActivity" "$DIR/activities-$mode.txt" | sort -u | wc -l | tr -d " ")"
                 runs="$(grep -E "I/JasperEngine: engine run (started|ended)" "$DIR/logcat.txt" | sed -E "s/.*engine run (started|ended).*/\1/" | tr "\n" " ")"
                 if [[ -n "$crashes" ]]; then
                     taskrelaunched="CRASH        after the $mode relaunch"
@@ -917,7 +918,8 @@ if [[ -n "$TASK_RELAUNCH" && $status -ne 2 ]]; then
     for dir in "${dirs[@]}"; do
         check_status=0
         if [[ -s "$dir/task-relaunch.png" ]]; then
-            python3 "$ROOT/tools/android-screen-check.py" "$dir/task-relaunch.png" > "$dir/task-relaunch-check.txt" || check_status=$?
+            # (a game may draw little over a black screen: a field and a button are 1.5%; a dead window draws nothing)
+            python3 "$ROOT/tools/android-screen-check.py" "$dir/task-relaunch.png" --min-detail 0.005 > "$dir/task-relaunch-check.txt" || check_status=$?
         else
             echo "no screenshot after the relaunch" > "$dir/task-relaunch-check.txt"; check_status=1
         fi
