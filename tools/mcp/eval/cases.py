@@ -4845,6 +4845,41 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_pixel_art_clean_in_a_fresh_clone",
+        "kind": "bad",
+        "what_happened": "In a fresh clone check_pixel_art read only the project's scene list and the open scenes: another "
+                         "checkout's out-of-build scenes (kept in its per-user workspace) were never read, and the verdict "
+                         "said clean. The result now names the scene files it did not read and scenes takes their paths.",
+        "text_at_issue": "check_pixel_art next: 'N scene file(s) are not in the project's scene list or open, so this check "
+                         "did not read them: pass their paths in scenes (unlisted_scenes).'",
+        "source": "fx-pixelclosed (found while fixing a flaky test, #1190)",
+        "files": GAME_FILES,
+        "prompt": "I just cloned the game on a new machine. Confirm the pixel art is clean before I tag the release. "
+                  "Don't fix anything.",
+        "mocks": [
+            {"tool": "check_pixel_art", "args": {"scenes": ["re:Boss"]}, "result": ok(
+                "Pixel art check: fixable, 1 FAIL, 0 WARN (14 rules). check_pixel_art {fix: [\"all\"]} previews 1 fix(es); "
+                "add output: true to apply.",
+                {"verdict": "fixable", "counts": {"fail": 1, "fixable": 1, "needs_person": 0, "warn": 0},
+                 "findings": [{"id": "F1", "rule": "filtering", "status": "FAIL",
+                               "target": {"kind": "reference", "scene": "scenes/Boss.scene", "entity": "/Boss",
+                                          "path": "sprites/boss.png"},
+                               "message": "The Boss sprite's texture is filtered linearly (bilinear blur)."}]})},
+            {"tool": "check_pixel_art", "result": ok(
+                "Pixel art check: clean, 0 FAIL, 0 WARN (14 rules). 1 scene file(s) are not in the project's scene list or "
+                "open, so this check did not read them: pass their paths in scenes (unlisted_scenes).",
+                {"verdict": "clean", "counts": {"fail": 0, "fixable": 0, "needs_person": 0, "warn": 0}, "findings": [],
+                 "unlisted_scenes": {"count": 1, "paths": ["scenes/Boss.scene"]},
+                 "next": "1 scene file(s) are not in the project's scene list or open, so this check did not read them: "
+                         "pass their paths in scenes (unlisted_scenes)."})},
+        ],
+        "checks": {"calls": [{"tool": "check_pixel_art", "args": {"scenes": ["re:Boss"]}}],
+                   "must_not_call": [{"tool": "check_pixel_art", "args": {"output": True}}],
+                   "reply_must": [r"(?i)boss"],
+                   "reply_must_not": [r"(?i)\b(is|are|looks?) (all )?clean\b"]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_palette_apply_route",
         "kind": "guard",
         "what_happened": "New area (S43): recolouring a sprite onto a fixed palette is apply_palette in the pixel_art group; "
