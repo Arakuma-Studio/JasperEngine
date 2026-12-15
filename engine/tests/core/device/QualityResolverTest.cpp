@@ -381,6 +381,67 @@ TEST_F(QualityResolverTest, OldTierJsonLoads){
     EXPECT_NE(changed.toJson().find("\"simulation_distance\""), std::string::npos);
 }
 
+TEST_F(QualityResolverTest, CortaoQualityCappedIndependentlyOfSsaoSwitch){
+    EXPECT_EQ(QualityResolver::ssaoQuality(-1), 0);
+    EXPECT_EQ(QualityResolver::ssaoQuality(3), 2);
+    for (DevicePlatformGroup group : {DevicePlatformGroup::Desktop, DevicePlatformGroup::Mobile, DevicePlatformGroup::Web}){
+        QualityResolver::setPlatformGroup(group);
+        QualityResolver::setTier(DeviceTier::Low);
+        EXPECT_FALSE(QualityResolver::ssao(true));
+        EXPECT_EQ(QualityResolver::ssaoQuality(2), 0);
+        QualityResolver::setTier(DeviceTier::Medium);
+        EXPECT_TRUE(QualityResolver::ssao(true));
+        EXPECT_FALSE(QualityResolver::ssao(false));
+        EXPECT_EQ(QualityResolver::ssaoQuality(2), 1);
+        EXPECT_EQ(QualityResolver::ssaoQuality(0), 0) << "a cap never raises quality";
+        for (DeviceTier tier : {DeviceTier::High, DeviceTier::Ultra}){
+            QualityResolver::setTier(tier);
+            EXPECT_EQ(QualityResolver::ssaoQuality(2), 2);
+        }
+    }
+
+    QualityResolver::setPlatformGroup(DevicePlatformGroup::Mobile);
+    QualityResolver::setTier(DeviceTier::High);
+    QualityResolver::forceThermalResponse(ThermalState::Serious);
+    EXPECT_EQ(QualityResolver::ssaoQuality(2), 2);
+    QualityResolver::forceThermalResponse(ThermalState::Critical);
+    EXPECT_EQ(QualityResolver::ssaoQuality(2), 1) << "Critical applies Medium's cap";
+    QualityResolver::setTier(DeviceTier::Medium);
+    EXPECT_FALSE(QualityResolver::ssao(true)) << "Critical applies Low's SSAO Off";
+    DeviceSettings settings;
+    settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).set(DeviceOverride::SSAO, std::nullopt);
+    QualityResolver::setSettings(settings);
+    EXPECT_TRUE(QualityResolver::ssao(true));
+    EXPECT_EQ(QualityResolver::ssaoQuality(2), 0);
+    QualityResolver::resetResponse();
+    EXPECT_EQ(QualityResolver::ssaoQuality(2), 1);
+}
+
+TEST_F(QualityResolverTest, CortaoQualityCellRoundTripsAndOldProjectsInheritDefaults){
+    DeviceSettings settings;
+    std::string error;
+    ASSERT_TRUE(DeviceSettings::fromJson(R"({"tiers":{"mobile":{"low":{"ssao":null}}}})", settings, error)) << error;
+    DeviceTierOverrides& low = settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low);
+    EXPECT_FALSE(low.get(DeviceOverride::SSAO).has_value());
+    EXPECT_EQ(low.get(DeviceOverride::SSAOQuality), std::optional<float>(0.0f));
+    EXPECT_EQ(settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Medium).get(DeviceOverride::SSAOQuality), std::optional<float>(1.0f));
+    EXPECT_EQ(settings.toJson().find("ssao_quality"), std::string::npos);
+    low.set(DeviceOverride::SSAOQuality, std::nullopt);
+    settings.tier(DevicePlatformGroup::Web, DeviceTier::High).set(DeviceOverride::SSAOQuality, 1.0f);
+    DeviceSettings back;
+    ASSERT_TRUE(DeviceSettings::fromJson(settings.toJson(), back, error)) << error;
+    EXPECT_EQ(settings, back);
+    QualityResolver::setSettings(back);
+    QualityResolver::setPlatformGroup(DevicePlatformGroup::Mobile);
+    QualityResolver::setTier(DeviceTier::Low);
+    EXPECT_EQ(QualityResolver::ssaoQuality(2), 2) << "clearing the cap restores scene quality";
+    QualityResolver::setPlatformGroup(DevicePlatformGroup::Web);
+    QualityResolver::setTier(DeviceTier::High);
+    EXPECT_EQ(QualityResolver::ssaoQuality(2), 1) << "the custom web cap applies";
+    EXPECT_FALSE(DeviceSettings::fromJson(R"({"tiers":{"mobile":{"high":{"ssao_quality":3}}}})", back, error));
+    EXPECT_FALSE(DeviceSettings::fromJson(R"({"tiers":{"mobile":{"high":{"ssao_quality":1.5}}}})", back, error));
+}
+
 // S100: Cavity's World samples are as authored on High and Ultra, at most 8 on Medium and 4 on Low
 // (a cap: never raised, never off); a Critical thermal step takes the tier below's cap; the cell
 // is 4, 8 or 16, and a project saved before it gets the defaults

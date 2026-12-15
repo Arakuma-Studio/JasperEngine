@@ -88,3 +88,26 @@ function UIDataModel:set(path, value) end
 ---root; it bubbles. `event:preventDefault()` takes it; otherwise an open select, else the topmost
 ---modal dialog closes, then Engine.onBack(source) gets it.
 ---@alias UIBackEventType "back"
+
+---Options of UIDocument:setWorldAnchor (indicators-camera-avoidance-stick-response R2).
+---@class UIWorldAnchorOptions
+---@field offscreen "hide"|"clamp"|nil off screen or behind the camera: hidden (the default) or clamped to the safe area's edge
+---@field margin number|nil document px inside the safe area's insets (clamp)
+---@field maxDistance number|nil world units from the camera; past it `data-in-range` goes (0 or nil: no limit)
+---@field occlusion boolean|nil a raycast from the camera (at most 4 a frame, round robin) sets `data-occluded`
+---@field occlusionLayers integer|nil the layers that occlude (LayerMask.getMask); the raycast layers by default
+---@field offset Vector3|nil added to the target's position (world units)
+---@field camera Camera|nil the camera that sees it (the target scene's by default)
+
+---A world anchor's state at the last update (UIDocument:getWorldAnchorState).
+---@class UIWorldAnchorState
+---@field onscreen boolean in front of the camera and inside the safe area less the margin
+---@field offscreen boolean not onscreen (`data-offscreen`)
+---@field clamped boolean shown on the edge
+---@field hidden boolean hidden by the anchor (behind the camera, its target gone or inactive)
+---@field occluded boolean the last occlusion test hit something (`data-occluded`)
+---@field inRange boolean within maxDistance (`data-in-range`)
+---@field angle number degrees clockwise from screen-up, from the safe area's centre toward the point (`--anchor-angle`)
+---@field distance number world units from the camera (`--anchor-distance`)
+---@field x number the left written, document px
+---@field y number the top written, document px

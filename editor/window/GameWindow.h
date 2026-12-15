@@ -133,6 +133,16 @@ namespace jasperengine::editor {
         void drawTransitionMenu();
         void drawContent(uint32_t sceneId);
         void drawStats(ImVec2 imageMin, ImVec2 imageMax, const SceneProject* sceneProject);
+        // the replay bar while a recording replays (replay-transport-and-benchmark.md R25): Pause, Step,
+        // Speed, Run To Frame, Pause At Divergence, along the bottom of the game area
+        void drawReplayBar(ImVec2 areaMin, ImVec2 areaSize);
+        char replayRunTo[72] = {};
+        std::string replayBarMessage;
+        // docs/specs/physics-gameplay-volumes.md R26: with the physics lines coloured by material,
+        // their legend, and the readout of the collider under a Ctrl+click (true: the click was it)
+        bool drawPhysicsMaterialOverlay(SceneProject* sceneProject, ImVec2 imageMin, ImVec2 imageMax, ImVec2 inputScale, bool hovered);
+        std::string physicsReadout;
+        ImVec2 physicsReadoutAt;
         // the physics query totals at the last Stats draw: their difference is the frame's
         uint64_t statsQueryTotal = 0;
         uint64_t statsQueryHitTotal = 0;

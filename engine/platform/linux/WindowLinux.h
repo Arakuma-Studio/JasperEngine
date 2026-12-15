@@ -74,6 +74,8 @@ namespace jasperengine {
         // Sends WM_DELETE_WINDOW to our own window, so the caller's event loop
         // runs its shutdown instead of the window vanishing inside a script call.
         static void quit();
+        // a quit() that came before the window existed (a script's System.quit in init())
+        static bool quitPending();
         // True for that message and for the window manager's own close request
         static bool isCloseEvent(const XEvent& event);
 

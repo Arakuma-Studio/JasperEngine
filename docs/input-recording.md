@@ -37,7 +37,9 @@ player:
 
 The player waits for "Engine ready:", runs at the file's `fixed_fps`, logs `[input] begin`,
 `[input] shot`, `[input] done` (or `[input] failed`) and exits 0, 10 when a step failed, or 11 when a
-checkpoint differed with `--input-strict`. Real input is ignored meanwhile unless
+checkpoint differed with `--input-strict`. A file with `shot` steps makes the player draw offscreen
+from its first frame, as `--screenshot` does, so a shot has every object the window shows; a shot that
+would leave one out fails instead. Real input is ignored meanwhile unless
 `--input-allow-real`. On the web the file is a content path or a same-origin URL
 (`?input-script=/tests/menu.input.json&quit-after-input`), fetched before the start scene loads; a
 fetch that fails exits 10 naming the URL. From the editor, `run_build {input_script, resolutions,
@@ -108,6 +110,86 @@ GameObjects. A replay compares them and reports the first frame that differs, wh
 how far, and which values changed. It does not promise the same run: wall-clock reads, loads and
 worker results that land on other frames, HTTP, audio-driven logic and physics across platforms all
 diverge. Checkpoints compare only on the platform that recorded them.
+
+## Markers
+
+A game names moments of a recording while it records:
+
+```lua
+function Boss:onAwake()
+    InputRecording.marker("boss_start")   -- nil, err when nothing records: harmless in a shipped game
+end
+```
+
+The marker goes into the file as `{"frame": 1830, "name": "boss_start"}` in `markers` (the frames run
+when the frame that set it ended, wherever in the frame it was set; 1 to 64 characters, not digits
+alone, at most 1000 markers), for Record Input's
+recordings and `InputRecording.start`'s alike. Replays run to them, benchmarks split their numbers
+at them, and the Inspector lists them. Files without markers load as before.
+
+## Getting to the moment: the replay bar
+
+While a recording replays (Replay Input..., the Inspector's Replay, `play {input}`), the bottom of
+the Game view holds the replay bar:
+
+- **Pause** / **Resume** and **Step**: the editor's own Pause and Step; the replay stands still while
+  Play is paused and a Step is one replay frame.
+- **Speed**: 0.25x, 0.5x, 1x, 2x, 4x (game frames per editor frame, each at the recording's fixed
+  delta: below 1x frames are held, above it the extra ones update without drawing) and **Fast
+  Forward** (updates without drawing, as fast as the machine runs, never a larger delta).
+- **Run To**: a frame number or a marker's name (the bookmark button lists the markers), then **Run
+  To Frame**: the replay fast-forwards there and pauses. A point behind the replay restarts the
+  session on the same Play Data (a Clean or Snapshot session starts from fresh data again) and runs
+  to it (no snapshots: a replay always runs from Play's start).
+- Every Speed runs the same game: only drawing is skipped, `Engine.onDraw` still runs each frame.
+  Speed belongs to the replay it was set in: the next one starts at 1x.
+- **Pause At Divergence** (on by default): the replay pauses at the first checkpoint that differs,
+  with the banner naming what moved. Inspect it before going on: past the first difference every
+  checkpoint differs.
+- "frame N/M" and why it last paused (frame, marker, divergence).
+
+Agents do the same with `play {action: "start", input, pause_at}` and `play {action: "resume",
+pause_at}`, which reply paused with where and why (docs/mcp/guide/input.md). There is no timeline
+and no marker editor: markers come from the game's code and the file is JSON.
+
+While Play is paused (the editor's Pause, a player holding its game until ready or while a
+`--screenshot` waits for its shaders) a replay or an input script stands still, and a recording does
+not count those frames: Step runs one replay frame, and a player's script goes on with the next frame
+the game runs.
+
+## Replay benchmarks
+
+A recording is a repeatable workload. In the editor:
+
+```sh
+jasperengine-editor benchmark --project <dir> --input Tests/Input/boss.input.json --warmup 120 --out result.json
+jasperengine-editor benchmark --project <dir> --input Tests/Input/boss.input.json --out new.json --compare result.json
+```
+
+`--input` plays the recording's scene with its seed and fixed delta, VSync off and nothing pacing
+frames, so every machine does the same work as fast as it can. The `--warmup` frames draw the
+session held at the recording's frame 0 (shaders, pipelines and textures settle), then every
+replayed frame is timed from the first input frame to the last. `result.json` adds `input` (the
+file, its frames, whether its checkpoints diverged), `frameMs {mean, p50, p95, p99, max}`,
+`segments` (the frames between consecutive checkpoints and markers, each with its `frameMs`) and
+`worstFrames` (the 10 slowest, by recording frame: `play {input, pause_at}` takes you there).
+`--compare` adds `compare` (each number's previous value, delta and percent, segment by segment)
+and prints the table to stderr; it notes another recording, another length or a divergence, which
+make the comparison weak. Nothing is stored between runs: keep the result files you compare.
+
+On a device, the player route works today: a Development or release player given the recording and
+the Performance sampler's summary,
+
+```sh
+./MyGame --input-script tests/Input/boss.input.json --quit-after-input --perf-summary=perf.json
+```
+
+(the web: `?input-script=tests/Input/boss.input.json&quit-after-input&perf-summary=1`, the summary
+printed as `JASPERENGINE PERF: <json>`), writes gameplay percentiles (`frame_ms {p50, p90, p99, max}`,
+hitches) while the recording plays. Unlike `benchmark --input` it runs paced by the display at the
+file's fixed delta, so it shows where the device misses its refresh rather than how fast it could
+go, and it has no segments. Fixed budgets that fail a test run go in a replay test case
+(`perf = {p95Ms = 16.6}`, docs/game-tests.md), in the editor or a Development player's `--run-tests`.
 
 ## Attract mode
 

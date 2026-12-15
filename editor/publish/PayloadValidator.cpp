@@ -6,6 +6,7 @@
 
 #include "PayloadValidator.h"
 
+#include "bundle/BundlePack.h"
 #include "io/JPak.h"
 #include "platform/AndroidPackager.h"
 #include "platform/AndroidTools.h"
@@ -374,7 +375,15 @@ bool validatePayload(const fs::path& root, const ValidationTarget& target, std::
         const fs::path packPath = target.platform == BuildPlatform::Web ? root / "content.jpak" : contentRoot / "content.jpak";
         std::string error;
         const bool packed = fs::is_regular_file(packPath, ec);
-        if (packed && !pack.openFile(packPath, &error)) findings.push_back("content.jpak: " + error);
+        if (packed && !pack.openFile(packPath, &error)) {
+            // content-bundles R50: a protected build's pack, which only the game's own key opens; its
+            // content was checked as it was cooked, and is not readable here
+            bundle::BundlePack protectedPack;
+            std::string why;
+            if (protectedPack.openFile(packPath, &why) == bundle::PackStatus::Ok && protectedPack.isEncrypted() && !protectedPack.isSigned())
+                return findings.size() == before;
+            findings.push_back("content.jpak: " + error);
+        }
         Content content{
             [&](const std::string& path) {
                 return fs::is_regular_file(contentRoot / editor::FileUtils::pathFromUtf8(path), ec) || (target.platform == BuildPlatform::Web && fs::is_regular_file(root / editor::FileUtils::pathFromUtf8(path), ec)) ||

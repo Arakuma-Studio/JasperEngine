@@ -29,6 +29,7 @@
 #include "command/type/InputActionsCmd.h"
 #include "command/type/DebugSettingsCmd.h"
 #include "command/type/PhysicsQuerySettingsCmd.h"
+#include "command/type/MaxDecalsSettingsCmd.h"
 #include "titleart/TitleArtSettingsCmd.h"
 #include "command/type/DrawSubmissionSettingsCmd.h"
 #include "command/type/SortingLayersCmd.h"
@@ -1000,8 +1001,8 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
                 std::string("The ") + DeviceNames::tierLabel(tier) + " tier's overrides on " + DeviceNames::groupLabel(group) +
                 " (docs/device-tiers.md): an object of cells merged in, null inherits the project's value; caps lower, never raise "
                 "(render_scale, msaa_samples, shadow_quality, shadow_distance, lit_quality, target_frame_rate, max_pixel_lights, "
-                "particle_budget, cavity_samples 4/8/16), texture_quality drops at least, bloom/ssao/volumetrics false turns them off, lod_bias and "
-                "shadow_lod_bias multiply.",
+                "particle_budget, cavity_samples 4/8/16, max_decals, ssao_quality low/medium/high for CORTAO), texture_quality drops at least, "
+                "bloom/ssao/volumetrics false turns them off, lod_bias and shadow_lod_bias multiply.",
                 [group, tier](const DeviceSettings& d) { return deviceTierJson(d.tier(group, tier)); },
                 [group, tier](DeviceSettings& d, const Json& v, std::string& e) { return mergeDeviceTier(d.tier(group, tier), v, e); }));
         }
@@ -1590,6 +1591,18 @@ std::vector<Setting> mcpSettingsTable() {
         add(boolSetting("player.strip_engine_code", "Builds leave out the engine modules nothing in the project reaches (HTML UI, video, the runtime "
                         "shader compiler, 3D or 2D physics): a smaller player that behaves the same. Off: every module the settings allow.",
                         [](Project& p) { return p.isStripEngineCode(); }, [](Project& p, bool v) { p.setStripEngineCode(v); }));
+        // content-bundles R50, R55, R64: a Build Profile overrides them as it does any player.* key
+        add(boolSetting("player.protect_content", "Protect Content: release builds and bundles ship their content encrypted, Lua as "
+                        "bytecode. It makes taking the content need reverse engineering, not an unzip; it does not make it impossible. "
+                        "Development Builds are never protected.",
+                        [](Project& p) { return p.isProtectContent(); }, [](Project& p, bool v) { p.setProtectContent(v); }));
+        add(boolSetting("player.strip_lua_line_numbers", "Strip Lua Line Numbers: protected builds' Lua bytecode keeps no line numbers, so "
+                        "errors and crash reports no longer name path:line.",
+                        [](Project& p) { return p.isStripLuaLineNumbers(); }, [](Project& p, bool v) { p.setStripLuaLineNumbers(v); }));
+        nameChoice("player.bundles.apply_updates", "Bundles > Apply Updates: what a bundle mounted while the game runs does to content "
+                   "the game already has: next_start (newer copies wait for the next start) or when_mounted (hot reloaded at once).",
+                   {"next_start", "when_mounted"}, [](Project& p) { return p.getBundleApplyUpdates(); },
+                   [](Project& p, const std::string& v) { p.setBundleApplyUpdates(v); });
         {
             Setting s;
             s.key = "player.size_budgets";
@@ -2028,6 +2041,14 @@ std::vector<Setting> mcpSettingsTable() {
                             [](Project& p) -> std::vector<std::string>& { return p.getAndroidProjectSettings().extraPermissions; },
                             [](const std::string& v) { return (v.find('.') == std::string::npos || v.find_first_of("\"<>& ") != std::string::npos)
                                 ? std::string("is not a full permission name (android.permission.X)") : std::string(); }));
+        add(stringListField("android.allowed_signing_certificates", "Allowed Signing Certificates: the SHA-256 digests (64 hex "
+                            "characters) of the certificates a protected Android build may be installed with; with Play App Signing add "
+                            "Google's app signing certificate (Play Console > Test and release > App integrity).",
+                            [](Project& p) -> std::vector<std::string>& { return p.getAndroidProjectSettings().allowedSigningCertificates; },
+                            [](const std::string& v) {
+                                const bool hex = v.size() == 64 && std::all_of(v.begin(), v.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
+                                return hex ? std::string() : std::string("is not a SHA-256 digest: 64 hex characters, without the colons keytool prints");
+                            }));
         add(xmlField("android.manifest_xml", "Native plugins: raw XML inside <manifest>, before <application> (<queries>, tools:node=\"remove\" entries).",
                      [](Project& p) -> std::string& { return p.getAndroidProjectSettings().manifestXml; }));
         add(xmlField("android.manifest_application_xml", "Native plugins: raw XML inside <application> (<meta-data>, <activity>, <provider>).",
@@ -2434,6 +2455,16 @@ std::vector<Setting> mcpSettingsTable() {
                             bool flag = false;
                             if (!readBool(v, flag, e)) return false;
                             m.preserveHierarchyForNewModels = flag;
+                            return true;
+                        });
+            meshSetting("mesh.collapse_single_root", "bool",
+                        "Collapse Single Root of FBX models that do not set their own: a file of one top node imports it as the "
+                        "model's own GameObject, as Unity does (on in new projects; a change reimports those FBX).",
+                        [](const ModelProjectSettings& m) { return Json(m.collapseSingleRoot); },
+                        [](ModelProjectSettings& m, const Json& v, std::string& e) {
+                            bool flag = false;
+                            if (!readBool(v, flag, e)) return false;
+                            m.collapseSingleRoot = flag;
                             return true;
                         });
             meshSetting("mesh.generate_lightmap_uvs", "bool",
@@ -3362,6 +3393,30 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
+        // ---- runtime decals (docs/specs/scene-rendering-controls.md R36, R46; Project Settings > Graphics > Decals)
+        {
+            Setting s;
+            s.key = "decals.max_decals";
+            s.type = "int";
+            s.description = "Runtime decals (Decals.spawn, edit_decals) alive at once in a scene, 1..4096 (256); a full pool recycles the "
+                            "oldest non-permanent one. A Device Tier's max_decals caps it. Applies at once.";
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->getMaxDecals()); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                long long v;
+                if (!readInt(value, Project::minMaxDecals, Project::maxMaxDecals, v, error)) return false;
+                Project* p = ctx.project();
+                if (apply && static_cast<uint32_t>(v) != p->getMaxDecals()) {
+                    auto* command = new MaxDecalsSettingsCmd(p, p->getMaxDecals(), static_cast<uint32_t>(v));
+                    command->setNoMerge();
+                    if (!p->getProjectCommandHistory()->addCommand(command)) {
+                        error = "Max Decals could not be applied";
+                        return false;
+                    }
+                }
+                return true;
+            };
+            add(s);
+        }
         // the thresholds of the particle checks (S91 R28)
         for (const ParticleQaField& field : particleQaFields()) {
             Setting s;
@@ -3404,12 +3459,17 @@ std::vector<Setting> mcpSettingsTable() {
                     error = "must be a number from " + std::to_string(field.minimum) + " to " + std::to_string(field.maximum);
                     return false;
                 }
-                if (apply) {
-                    procmat::ProcMatQaSettings settings = ctx.project()->getProcMatQaSettings();
-                    if (field.real) settings.*field.real = value.get<float>();
-                    else settings.*field.whole = value.get<int>();
-                    ctx.project()->setProcMatQaSettings(settings);
+                procmat::ProcMatQaSettings settings = ctx.project()->getProcMatQaSettings();
+                if (field.real) settings.*field.real = value.get<float>();
+                else settings.*field.whole = value.get<int>();
+                // the Validate Albedo range keeps its minimum at or under its maximum
+                if (settings.validateAlbedoMin > settings.validateAlbedoMax) {
+                    error = "the Validate Albedo range would be empty (minimum " + std::to_string((int)settings.validateAlbedoMin) +
+                            " over maximum " + std::to_string((int)settings.validateAlbedoMax) +
+                            "): move the other end first";
+                    return false;
                 }
+                if (apply) ctx.project()->setProcMatQaSettings(settings);
                 return true;
             };
             add(std::move(s));
@@ -4125,6 +4185,54 @@ std::vector<Setting> mcpSettingsTable() {
                 return true;
             };
             add(s);
+        }
+
+        // Import Defaults: how exports for a platform cook the clips that do not say (null: the built-in)
+        for (size_t p = 0; p < kAudioPlatformCount; p++) {
+            const std::string platform = audioPlatformName((AudioPlatform)p);
+            for (const std::string& cookKey : audioCookKeys()) {
+                Setting s;
+                s.key = "audio.defaults." + platform + "." + cookKey;
+                s.type = cookKey == "quality" || cookKey == "sample_rate" ? "int" : "enum";
+                if (cookKey == "compression_format") {
+                    s.values = {"", "original", "vorbis"};
+                    s.description = "How " + platform + " exports ship clips that do not say: original (as they are) or vorbis (re-encoded, never bigger).";
+                } else if (cookKey == "quality") {
+                    s.description = "Vorbis quality of " + platform + " exports, 0-100 (libvorbis's quality x 100; built-in 40).";
+                } else if (cookKey == "sample_rate_setting") {
+                    s.values = {"", "preserve", "optimize", "override"};
+                    s.description = "Sample Rate Setting of " + platform + " Vorbis cooks; optimize keeps the content, override takes sample_rate. Never raises a rate.";
+                } else {
+                    s.description = "Override Sample Rate of " + platform + " Vorbis cooks, Hz: 8000, 11025, 22050, 44100, 48000, 96000 or 192000.";
+                }
+                s.get = [p, cookKey](SettingsContext& ctx) {
+                    for (const auto& [key, text] : audioCookEntries(ctx.project()->getAudioSettings().importDefaults[p])) {
+                        if (key != cookKey) continue;
+                        if (key == "quality" || key == "sample_rate") return Json(std::atoi(text.c_str()));
+                        return Json(text);
+                    }
+                    return Json(nullptr);
+                };
+                s.set = [p, cookKey](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                    AudioSettings settings = ctx.project()->getAudioSettings();
+                    AudioCookValues& values = settings.importDefaults[p];
+                    if (value.is_null() || (value.is_string() && value.get<std::string>().empty())) {
+                        resetAudioCookValue(values, cookKey);
+                    } else {
+                        std::string text;
+                        if (value.is_string()) text = value.get<std::string>();
+                        else if (value.is_number_integer()) text = std::to_string(value.get<long long>());
+                        else if (value.is_number()) text = std::to_string(value.get<double>());
+                        if (text.empty() || !setAudioCookValue(values, cookKey, text, error)) {
+                            if (error.empty()) error = cookKey + " must be a string or a number (null: the built-in)";
+                            return false;
+                        }
+                    }
+                    if (apply) ctx.project()->setAudioSettings(settings);
+                    return true;
+                };
+                add(s);
+            }
         }
 
         auto audioNumber = [&add](const char* key, const char* description, float minimum, float maximum, float AudioSettings::*field) {
@@ -5171,6 +5279,9 @@ const Placement placements[] = {
     {"player.engine_library", "Player", "Publishing Settings", "Engine Library", "prebuilt engine library compile locally c++ scripts download"},
     {"player.pack_content", "Player", "Publishing Settings", "Content Pack", "jpak pack"},
     {"player.strip_engine_code", "Player", "Publishing Settings", "Strip Engine Code", "size modules variant smaller"},
+    {"player.protect_content", "Player", "Build", "Protect Content", "protect encrypt encryption obfuscate bytecode key content bundles"},
+    {"player.strip_lua_line_numbers", "Player", "Build", "Strip Lua Line Numbers", "lua bytecode line numbers protect content"},
+    {"player.bundles.apply_updates", "Player", "Bundles", "Apply Updates", "bundles dlc mount update hot reload restart next start"},
     {"player.size_budgets", "Player", "Publishing Settings", "Size Budgets", "size budget download limit megabytes build report"},
     {"player.size_budget_action", "Player", "Publishing Settings", "When Over Budget", "size budget download warn fail build"},
     {"player.asset_stripping", "Player", "Build", "Asset Stripping", "strip unused unreferenced assets size referenced only ship all"},
@@ -5182,6 +5293,8 @@ const Placement placements[] = {
     {"android.package_format", "Player", "Android", "Package Format", "android apk aab bundle abi universal split"},
     {"android.keystore_path", "Player", "Android", "Keystore", "android signing key"},
     {"android.keystore_alias", "Player", "Android", "Key Alias", "android signing key"},
+    {"android.allowed_signing_certificates", "Player", "Android", "Allowed Signing Certificates",
+     "android signing certificate sha-256 digest play app signing repackaged apk protect content"},
     {"android.debug_package_suffix", "Player", "Android", "Debug Package Suffix", "android debug development applicationIdSuffix side by side install"},
     {"ios.team_id", "Player", "iOS", "Team ID", "ios signing apple developer"},
     {"ios.export_method", "Player", "iOS", "Export Method", "ios ipa app store ad hoc"},
@@ -5252,6 +5365,7 @@ const Placement placements[] = {
     {"graphics.html_ui_sdf_primitives", "Graphics", "", "HTML UI SDF Primitives", "batching shapes borders box shadows"},
     {"graphics.html_ui_transform_aware_text", "Graphics", "", "HTML UI Transform-Aware Text", "sharp text scale msdf distance field"},
     {"particles.world_budget", "Graphics", "", "World Particle Budget", "particles limit max effects sub-emitters"},
+    {"decals.max_decals", "Graphics", "Decals", "Max Decals", "decals runtime pool limit recycle impacts bullet holes footprints splats"},
     {"particles.qa.overdraw_mobile", "Graphics", "Particle Checks", "Overdraw Layers Mobile", "particles check overdraw fill rate"},
     {"particles.qa.overdraw_web", "Graphics", "Particle Checks", "Overdraw Layers Web", "particles check overdraw fill rate"},
     {"particles.qa.overdraw_desktop", "Graphics", "Particle Checks", "Overdraw Layers Desktop", "particles check overdraw fill rate"},
@@ -5270,6 +5384,8 @@ const Placement placements[] = {
     {"materials.qa.roughness_min_range", "Graphics", "Material Checks", "Roughness Min Range", "procedural material check roughness flat"},
     {"materials.qa.metallic_mid_percent", "Graphics", "Material Checks", "Metallic Mid (%)", "procedural material check metal"},
     {"materials.qa.fix_rounds", "Graphics", "Material Checks", "Fix Rounds", "procedural material check agent"},
+    {"materials.qa.validate_albedo_min_luminance", "Graphics", "Material Checks", "Validate Albedo Min Luminance", "scene view draw mode albedo dark luminance"},
+    {"materials.qa.validate_albedo_max_luminance", "Graphics", "Material Checks", "Validate Albedo Max Luminance", "scene view draw mode albedo bright luminance"},
     {"vfx.reduce_flashing", "Graphics", "Visual Effects", "Reduce Flashing", "visual effect vfx flash photosensitive epilepsy impact frame accessibility"},
     {"vfx.qa.overdraw_mobile", "Graphics", "Visual Effect Checks", "Overdraw Layers Mobile", "visual effect vfx check overdraw fill rate"},
     {"vfx.qa.overdraw_web", "Graphics", "Visual Effect Checks", "Overdraw Layers Web", "visual effect vfx check overdraw fill rate"},
@@ -5540,7 +5656,7 @@ bool deviceRowPlacement(const std::string& key, SettingRow& row) {
         row.page = "Quality";
         row.section = "Device Tiers";
         row.label = std::string(DeviceNames::tierLabel(tier)) + " (" + groupLabel(rest.substr(0, dot)) + ")";
-        row.keywords = "device tier gpu low medium high ultra render scale msaa shadows lod bias texture bloom ssao volumetrics frame rate lights particles";
+        row.keywords = "device tier gpu low medium high ultra render scale msaa shadows lod bias texture bloom ssao cortao ambient occlusion volumetrics frame rate lights particles";
         return true;
     }
     if (key.rfind(thermal, 0) == 0) {
@@ -5601,7 +5717,8 @@ void meshRowPlacement(const std::string& key, SettingRow& row) {
         {"generate_lods", "Generate LODs"}, {"lod_count", "LOD Count"}, {"lod_reduction", "Reduction"}, {"ship_source", "Ship Source Files"},
         {"cache_size_mb", "Cache Size (MB)"}, {"keep_cpu_data_for_scripts", "Keep CPU Data for Scripts"},
         {"triangles", "Triangle Budget"}, {"draw_calls", "Draw Call Budget"}, {"mesh_memory_mb", "Mesh Memory Budget (MB)"},
-        {"download_mb", "Download Budget (MB)"}, {"material_creation_mode", "Material Creation Mode"}};
+        {"download_mb", "Download Budget (MB)"}, {"material_creation_mode", "Material Creation Mode"},
+        {"collapse_single_root", "Collapse Single Root"}};
     static const std::map<std::string, const char*> platforms = {{"desktop", "Desktop"}, {"mobile", "Mobile"}, {"web", "Web"}};
     const std::string leaf = key.substr(key.rfind('.') + 1);
     auto label = labels.find(leaf);
@@ -5616,9 +5733,27 @@ void meshRowPlacement(const std::string& key, SettingRow& row) {
         row.keywords = "render budget triangles draw calls memory download check_render_budgets";
     } else {
         row.page = "Mesh";
-        row.section = key.rfind("mesh.defaults.", 0) == 0 || key == "mesh.material_creation_mode" ? "Defaults" : "Cache";
-        row.keywords = key == "mesh.material_creation_mode" ? "mesh model import fbx materials textures creation none" : "mesh model import cook";
+        const bool fbxDefault = key == "mesh.material_creation_mode" || key == "mesh.collapse_single_root";
+        row.section = key.rfind("mesh.defaults.", 0) == 0 || fbxDefault ? "Defaults" : "Cache";
+        row.keywords = key == "mesh.material_creation_mode" ? "mesh model import fbx materials textures creation none"
+                     : key == "mesh.collapse_single_root" ? "mesh model import fbx root hierarchy preserve unity collapse"
+                     : "mesh model import cook";
     }
+}
+
+// audio.defaults.<platform>.<setting>: Project Settings > Audio > Import Defaults
+void audioDefaultsRowPlacement(const std::string& key, SettingRow& row) {
+    static const std::map<std::string, const char*> labels = {{"compression_format", "Compression Format"}, {"quality", "Quality"},
+                                                              {"sample_rate_setting", "Sample Rate Setting"}, {"sample_rate", "Sample Rate"}};
+    const std::string leaf = key.substr(key.rfind('.') + 1);
+    const std::string platform = key.substr(std::string("audio.defaults.").size(), key.rfind('.') - std::string("audio.defaults.").size());
+    AudioPlatform which = AudioPlatform::Desktop;
+    audioPlatformFromName(platform, which);
+    const auto label = labels.find(leaf);
+    row.label = std::string(label != labels.end() ? label->second : leaf.c_str()) + " (" + audioPlatformLabel(which) + ")";
+    row.page = "Audio";
+    row.section = "Import Defaults";
+    row.keywords = "audio import compression vorbis ogg quality sample rate export cook mobile web desktop platform";
 }
 
 const Placement* placementOf(const std::string& key) {
@@ -5748,6 +5883,8 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
             shaderCreationRowPlacement(setting.key, row);
         } else if (setting.key.rfind("debug.", 0) == 0) {
             debugRowPlacement(setting.key, row);
+        } else if (setting.key.rfind("audio.defaults.", 0) == 0) {
+            audioDefaultsRowPlacement(setting.key, row);
         } else if (!deviceRowPlacement(setting.key, row)) {
             row.page = setting.preference ? "General" : "Editor";
             row.label = titleCase(setting.key);

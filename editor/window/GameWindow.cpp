@@ -40,6 +40,14 @@
 #include "subsystem/UIDocumentSystem.h"
 #include "subsystem/CameraControlSystem.h"
 #include "registry/PhysicsLayers.h"
+#include "object/physics/Collision2D.h"
+#include "physics/PhysicsQueries2D.h"
+#include "physics/PhysicsSurfaces.h"
+#include "object/Camera.h"
+#include "component/CameraComponent.h"
+#include "component/TerrainComponent.h"
+#include "component/Rigidbody2DComponent.h"
+#include "component/RigidbodyComponent.h"
 #include "Widgets.h"
 #include "external/IconsFontAwesome6.h"
 #include "net/Http.h"
@@ -1195,8 +1203,19 @@ void editor::GameWindow::drawToolbar() {
     ImGui::SameLine();
     // the runtime collider / joint / contact lines (Physics.debugDraw), for every playing scene
     const bool physicsShown = Physics::isDebugDraw();
-    if (toggleButton(physicsLabel, physicsShown, "Physics: draw colliders, joints and contacts while playing")) {
+    if (toggleButton(physicsLabel, physicsShown, "Physics: draw colliders, joints and contacts while playing (right-click: Color By)")) {
         Physics::setDebugDraw(!physicsShown);
+    }
+    // docs/specs/physics-gameplay-volumes.md R26: what the colours tell
+    if (ImGui::BeginPopupContextItem("##PhysicsColorBy")) {
+        ImGui::TextDisabled("Color By");
+        const PhysicsDebugColor color = Physics::getDebugDrawColor();
+        if (ImGui::MenuItem("Body Type", nullptr, color == PhysicsDebugColor::BODY_TYPE)) Physics::setDebugDrawColor(PhysicsDebugColor::BODY_TYPE);
+        if (ImGui::MenuItem("Physics Material", nullptr, color == PhysicsDebugColor::PHYSICS_MATERIAL)) {
+            Physics::setDebugDrawColor(PhysicsDebugColor::PHYSICS_MATERIAL);
+            Physics::setDebugDraw(true);
+        }
+        ImGui::EndPopup();
     }
 
     ImGui::SameLine();
@@ -1810,7 +1829,14 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
             }
         }
 
-        const bool hovered = ImGui::IsWindowHovered() && !overKeyboardChip;
+        bool hovered = ImGui::IsWindowHovered() && !overKeyboardChip;
+        if (running && sceneProject && sceneProject->scene) {
+            // a Ctrl+click on the material colours reads the collider there, and is not the game's
+            if (drawPhysicsMaterialOverlay(sceneProject, imageMin, ImVec2(imageMin.x + imageSize.x, imageMin.y + imageSize.y),
+                                           ImVec2(engineScale.x / zoom, engineScale.y / zoom), hovered)) {
+                hovered = false;
+            }
+        }
 
         if (running && sceneProject->playState == ScenePlayState::PLAYING) {
             // Escape is the game's while it plays here (Unity): ImGui's keyboard navigation
@@ -1831,7 +1857,8 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
         } else {
             playInput->release(sceneId);
         }
-        if (!inputBlockedReason.empty() && running) {
+        // (a replay's bar sits there, and its banner says the same)
+        if (!inputBlockedReason.empty() && running && !recordinput::RecordInput::get().transportShown()) {
             const ImVec2 pad(Theme::dpi(8.0f), Theme::dpi(4.0f));
             const ImVec2 textSize = ImGui::CalcTextSize(inputBlockedReason.c_str());
             const ImVec2 bannerMin(areaMin.x, areaMin.y + areaSize.y - textSize.y - pad.y * 2.0f);
@@ -1839,11 +1866,208 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
             drawList->AddText(ImVec2(bannerMin.x + pad.x, bannerMin.y + pad.y), IM_COL32(255, 200, 80, 255), inputBlockedReason.c_str());
         }
 
+        // the replay bar after every overlay of the canvas: a child window's background goes into
+        // the canvas's draw list when it begins, so an overlay drawn later (the audio capture's
+        // notice at the same corner) would show through the gaps between its widgets
+        drawReplayBar(areaMin, areaSize);
+
         if (settings.showStats) {
             drawStats(areaMin, ImVec2(areaMin.x + areaSize.x, areaMin.y + areaSize.y), sceneProject);
         }
     }
     ImGui::EndChild();
+}
+
+void editor::GameWindow::drawReplayBar(ImVec2 areaMin, ImVec2 areaSize) {
+    recordinput::RecordInput& replay = recordinput::RecordInput::get();
+    if (!replay.transportShown()) {
+        replayBarMessage.clear();
+        return;
+    }
+    const input::ParsedScript* script = replay.replayScript();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float height = ImGui::GetFrameHeight() + style.WindowPadding.y * 2.0f +
+                         (replayBarMessage.empty() ? 0.0f : ImGui::GetTextLineHeightWithSpacing());
+    ImGui::SetCursorScreenPos(ImVec2(areaMin.x, areaMin.y + areaSize.y - height));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(20, 20, 20, 255));
+    if (ImGui::BeginChild("##ReplayBar", ImVec2(areaSize.x, height), ImGuiChildFlags_AlwaysUseWindowPadding,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        const bool paused = replay.replayPaused();
+        if (ImGui::Button(paused ? ICON_FA_PLAY " Resume##ReplayBar" : ICON_FA_PAUSE " Pause##ReplayBar")) {
+            if (paused) replay.resumeReplay();
+            else replay.pauseReplay();
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!paused);
+        if (ImGui::Button(ICON_FA_FORWARD_STEP " Step##ReplayBar")) replay.stepReplay();
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+        const bool speedOpen = ImGui::BeginCombo("Speed##ReplayBar", recordinput::speedName(replay.speed()));
+        // BeginCombo reports no item to the test engine: find_ui_item finds Speed through this
+        {
+            ImGuiContext& g = *GImGui;   // (IMGUI_TEST_ENGINE_ITEM_INFO reads it)
+            (void)g;
+            IMGUI_TEST_ENGINE_ITEM_INFO(ImGui::GetItemID(), "Speed##ReplayBar", ImGuiItemStatusFlags_None);
+        }
+        if (speedOpen) {
+            using Speed = recordinput::ReplaySpeed;
+            for (const Speed speed : {Speed::Quarter, Speed::Half, Speed::Normal, Speed::Double, Speed::Quadruple, Speed::FastForward}) {
+                if (ImGui::Selectable(recordinput::speedName(speed), replay.speed() == speed)) replay.setSpeed(speed);
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(Theme::dpi(130.0f));
+        const bool entered = ImGui::InputTextWithHint("##ReplayRunToField", "frame or marker", replayRunTo, sizeof(replayRunTo),
+                                                      ImGuiInputTextFlags_EnterReturnsTrue);
+        if (script && !script->header.markers.empty()) {
+            ImGui::SameLine(0.0f, 0.0f);
+            if (ImGui::Button(ICON_FA_BOOKMARK "##ReplayMarkers")) ImGui::OpenPopup("##ReplayMarkerList");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Markers");
+            if (ImGui::BeginPopup("##ReplayMarkerList")) {
+                for (size_t i = 0; i < script->header.markers.size() && i < recordinput::MAX_LISTED_MARKERS; i++) {
+                    const input::Marker& m = script->header.markers[i];
+                    const std::string label = m.name + "  (frame " + std::to_string(m.frame) + ")##marker" + std::to_string(i);
+                    if (ImGui::Selectable(label.c_str())) std::snprintf(replayRunTo, sizeof(replayRunTo), "%s", m.name.c_str());
+                }
+                ImGui::EndPopup();
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Run To Frame##ReplayBar") || entered) {
+            std::string error;
+            replayBarMessage = replay.runTo(replayRunTo, error) ? std::string() : error;
+        }
+        ImGui::SameLine();
+        bool pauseAtDivergence = replay.pauseOnDivergence();
+        if (ImGui::Checkbox("Pause At Divergence##ReplayBar", &pauseAtDivergence)) replay.setPauseOnDivergence(pauseAtDivergence);
+        ImGui::SameLine();
+        std::string where = "frame " + std::to_string(std::max<int64_t>(replay.replayFrame(), 0)) + "/" +
+                            std::to_string(script ? script->lastFrame() : 0);
+        if (replay.pausedAtLastPause()) {
+            const recordinput::PauseReport& pause = *replay.lastPause();
+            where += "  \xc2\xb7  paused: " + pause.reason + (pause.marker.empty() ? std::string() : " " + pause.marker);
+        }
+        ImGui::TextDisabled("%s", where.c_str());
+        if (!replayBarMessage.empty()) ImGui::TextColored(Theme::Colors::WarningText, "%s", replayBarMessage.c_str());
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
+bool editor::GameWindow::drawPhysicsMaterialOverlay(SceneProject* sceneProject, ImVec2 imageMin, ImVec2 imageMax, ImVec2 inputScale, bool hovered) {
+    if (!Physics::isDebugDraw() || Physics::getDebugDrawColor() != PhysicsDebugColor::PHYSICS_MATERIAL) {
+        physicsReadout.clear();
+        return false;
+    }
+    Scene* scene = sceneProject->scene;
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+    // the legend: every material the scene's colliders and terrain layers name
+    std::vector<std::pair<std::string, Vector4>> legend;
+    auto addLegend = [&](const std::string& path) {
+        for (const auto& entry : legend) if (entry.first == path) return;
+        legend.push_back({path, Physics::debugMaterialColor(path, false)});
+    };
+    addLegend("");
+    auto bodies = scene->getComponentArray<RigidbodyComponent>();
+    for (size_t i = 0; i < bodies->size() && legend.size() < 16; i++) {
+        const RigidbodyComponent& body = bodies->getComponentFromIndex(i);
+        if (!body.material.empty()) addLegend(body.material);
+        for (const Collider3D& collider : body.colliders) {
+            if (!collider.material.empty()) addLegend(collider.material);
+            for (const std::string& path : collider.physicsMaterials) if (!path.empty()) addLegend(path);
+        }
+    }
+    auto bodies2D = scene->getComponentArray<Rigidbody2DComponent>();
+    for (size_t i = 0; i < bodies2D->size() && legend.size() < 16; i++) {
+        const Rigidbody2DComponent& body = bodies2D->getComponentFromIndex(i);
+        if (!body.material.empty()) addLegend(body.material);
+        for (const Collider2D& collider : body.colliders) if (!collider.material.empty()) addLegend(collider.material);
+    }
+    auto terrains = scene->getComponentArray<TerrainComponent>();
+    for (size_t i = 0; i < terrains->size() && legend.size() < 16; i++) {
+        for (const TerrainSurfaceLayer& layer : terrains->getComponentFromIndex(i).surfaceLayers) {
+            if (!layer.physicsMaterial.empty()) addLegend(layer.physicsMaterial);
+        }
+    }
+    const ImVec2 pad = Theme::dpi(ImVec2(8.0f, 4.0f));
+    const float line = ImGui::GetTextLineHeightWithSpacing();
+    float widest = ImGui::CalcTextSize("Physics Materials (Ctrl+click: read)").x;
+    for (const auto& entry : legend) widest = std::max(widest, ImGui::CalcTextSize(entry.first.empty() ? "(none)" : entry.first.c_str()).x + line);
+    const ImVec2 boxMin(imageMin.x + Theme::dpi(8.0f), imageMin.y + Theme::dpi(8.0f));
+    const ImVec2 boxMax(boxMin.x + widest + pad.x * 2.0f, boxMin.y + line * (float)(legend.size() + 1) + pad.y * 2.0f);
+    drawList->AddRectFilled(boxMin, boxMax, IM_COL32(20, 20, 20, 210), Theme::dpi(3.0f));
+    drawList->AddText(ImVec2(boxMin.x + pad.x, boxMin.y + pad.y), IM_COL32(235, 235, 235, 255), "Physics Materials (Ctrl+click: read)");
+    for (size_t i = 0; i < legend.size(); i++) {
+        const ImVec2 at(boxMin.x + pad.x, boxMin.y + pad.y + line * (float)(i + 1));
+        const Vector4& c = legend[i].second;
+        drawList->AddRectFilled(ImVec2(at.x, at.y + line * 0.2f), ImVec2(at.x + line * 0.6f, at.y + line * 0.8f),
+                                ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, 1.0f)));
+        drawList->AddText(ImVec2(at.x + line, at.y), IM_COL32(220, 220, 220, 255), legend[i].first.empty() ? "(none)" : legend[i].first.c_str());
+    }
+    UIProbe::rect("game.physicsMaterialLegend", boxMin.x, boxMin.y, boxMax.x, boxMax.y);
+
+    bool consumed = false;
+    const ImVec2 mouse = ImGui::GetMousePos();
+    if (hovered && ImGui::GetIO().KeyCtrl && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+            mouse.x >= imageMin.x && mouse.y >= imageMin.y && mouse.x < imageMax.x && mouse.y < imageMax.y) {
+        consumed = true;
+        physicsReadout.clear();
+        const Entity cameraEntity = scene->getCamera();
+        if (cameraEntity != NULL_ENTITY && scene->findComponent<CameraComponent>(cameraEntity)) {
+            Camera camera(scene, cameraEntity);
+            const float x = (mouse.x - imageMin.x) * inputScale.x;
+            const float y = (mouse.y - imageMin.y) * inputScale.y;
+            const Ray ray = camera.screenToRay(x, y);
+            RayReturn hit = Ray::NO_HIT;
+#ifdef JASPERENGINE_PHYSICS_3D
+            if (scene->getComponentArray<RigidbodyComponent>()->size() > 0) hit = Physics::raycast(scene, ray);
+#endif
+#ifdef JASPERENGINE_PHYSICS_2D
+            if (!hit.hit && bodies2D->size() > 0) {
+                const Vector3 origin = ray.getOrigin();
+                ColliderRef2D collider;
+                if (PhysicsQueries2D::overlapPoint(scene, Vector2(origin.x, origin.y), collider)) {
+                    hit = Ray::NO_HIT;
+                    hit.hit = true;
+                    hit.body = collider.entity;
+                    hit.colliderIndex = (size_t)std::max(0, collider.index);
+                    hit.scene = scene;
+                    hit.body2D = true;
+                }
+            }
+#endif
+            if (hit.hit) {
+                const PhysicsMaterial material = hit.body2D ? PhysicsSurfaces::materialOf2D(scene, hit.body, (int)hit.colliderIndex)
+                                                            : PhysicsSurfaces::materialOf3D(scene, hit.body, (int)hit.colliderIndex, hit.part);
+                const std::string described = PhysicsSurfaces::describe(material);
+                physicsReadout = scene->getEntityName(hit.body) + "  collider " + std::to_string(hit.colliderIndex);
+                if (hit.part >= 0) physicsReadout += "  part " + std::to_string(hit.part);
+                physicsReadout += "\n" + (described.empty() ? std::string("no physics material (the body's friction and bounciness)") : described);
+                if (material.valid()) {
+                    char values[96];
+                    std::snprintf(values, sizeof(values), "\nfriction %.2f  bounciness %.2f", material.getFriction(), material.getBounciness());
+                    physicsReadout += values;
+                }
+            } else {
+                physicsReadout = "No collider there";
+            }
+            physicsReadoutAt = mouse;
+        }
+    } else if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        physicsReadout.clear();
+    }
+    if (!physicsReadout.empty()) {
+        const ImVec2 size = ImGui::CalcTextSize(physicsReadout.c_str());
+        const ImVec2 at(physicsReadoutAt.x + Theme::dpi(12.0f), physicsReadoutAt.y + Theme::dpi(12.0f));
+        drawList->AddRectFilled(ImVec2(at.x - pad.x, at.y - pad.y), ImVec2(at.x + size.x + pad.x, at.y + size.y + pad.y), IM_COL32(20, 20, 20, 230),
+                                Theme::dpi(3.0f));
+        drawList->AddText(at, IM_COL32(235, 235, 235, 255), physicsReadout.c_str());
+        UIProbe::rect("game.physicsMaterialReadout", at.x - pad.x, at.y - pad.y, at.x + size.x + pad.x, at.y + size.y + pad.y);
+    }
+    return consumed;
 }
 
 float editor::GameWindow::statsFrameRate(bool playing, bool paused, float editorFps, float& played) {

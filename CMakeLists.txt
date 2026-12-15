@@ -385,12 +385,6 @@ set(YAML_CPP_BUILD_TOOLS OFF CACHE BOOL "Enable parse tools" FORCE) # For yaml-c
 
 set(GENERATED_DIR "${CMAKE_BINARY_DIR}/generated")
 
-configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/${EDITOR_DIR}/EditorVersion.h.in"
-    "${GENERATED_DIR}/EditorVersion.h"
-    @ONLY
-)
-
 # MCP agent reference docs (docs/mcp/guide/*.md, docs/unity-glossary.md) embedded in the editor
 # and served as jasper://docs/<name> (editor/mcp/tools/DocsTools.cpp)
 file(GLOB MCP_GUIDE_DOCS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/docs/mcp/guide/*.md")
@@ -410,6 +404,17 @@ string(APPEND mcp_docs_header "\nstruct McpEmbeddedDoc { const char* name; const
 string(APPEND mcp_docs_header "static const McpEmbeddedDoc mcp_embedded_docs[] = {\n${mcp_docs_entries}};\n")
 file(WRITE "${GENERATED_DIR}/mcp_docs.h.in" "${mcp_docs_header}")
 configure_file("${GENERATED_DIR}/mcp_docs.h.in" "${GENERATED_DIR}/mcp_docs.h" COPYONLY)
+
+# The exports a release binary may have (engine/platform/release-exports.txt, docs/specs/content-bundles.md
+# R60) embedded for the build's symbol check (editor/export/BinarySymbols.cpp, the only includer);
+# tools/ci/check_stripped.py reads the same file
+set(RELEASE_EXPORTS_FILE "${CMAKE_CURRENT_SOURCE_DIR}/engine/platform/release-exports.txt")
+file(READ "${RELEASE_EXPORTS_FILE}" release_exports_hex HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," release_exports_bytes "${release_exports_hex}")
+file(WRITE "${GENERATED_DIR}/release_exports.h.in" "// Generated from engine/platform/release-exports.txt by CMakeLists.txt. Do not edit.\n#pragma once\n\n"
+    "static const unsigned char release_exports_text[] = {${release_exports_bytes}0x00};\n")
+configure_file("${GENERATED_DIR}/release_exports.h.in" "${GENERATED_DIR}/release_exports.h" COPYONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RELEASE_EXPORTS_FILE}")
 
 # Built-in pose animation templates (editor/resources/pose-templates/*.poseanim) embedded in the
 # editor (editor/pose/PoseTemplatesBuiltin.cpp, the only includer)
@@ -703,6 +708,10 @@ endif()
 if(DEFINED JASPERENGINE_INPUT_SCRIPTS AND NOT JASPERENGINE_INPUT_SCRIPTS)
     message(FATAL_ERROR "The editor needs JASPERENGINE_INPUT_SCRIPTS: only players can leave it out")
 endif()
+# The editor exports, signs, checks and plays bundles and protected content (content-bundles.md)
+if(DEFINED JASPERENGINE_BUNDLES AND NOT JASPERENGINE_BUNDLES)
+    message(FATAL_ERROR "The editor needs JASPERENGINE_BUNDLES: only players can leave it out")
+endif()
 # The editor's terrain tools run the operation engine (T1)
 if(DEFINED JASPERENGINE_TERRAIN_EDIT AND NOT JASPERENGINE_TERRAIN_EDIT)
     message(FATAL_ERROR "The editor needs JASPERENGINE_TERRAIN_EDIT: only players can leave it out")
@@ -878,10 +887,30 @@ set_source_files_properties(${EDITOR_DIR}/model/ModelCooker.cpp ${EDITOR_DIR}/mo
     PROPERTIES COMPILE_OPTIONS "${JASPERENGINE_NO_FMA_FLAGS}")
 # and the charts of Generate Lightmap UVs (S105 R15)
 target_compile_options(xatlas PRIVATE ${JASPERENGINE_NO_FMA_FLAGS})
+# libvorbis's encoder with libogg: the export's audio cook re-encodes clips as Ogg Vorbis
+# (editor/audio/AudioCook, libs/vorbis/README.jasper.md). No contraction, so every Linux editor
+# writes the same bytes for the same clip. Editor only: games decode with SoLoud's stb_vorbis.
+add_library(vorbis_encoder STATIC
+    libs/ogg/src/bitwise.c libs/ogg/src/framing.c
+    libs/vorbis/lib/mdct.c libs/vorbis/lib/smallft.c libs/vorbis/lib/block.c libs/vorbis/lib/envelope.c
+    libs/vorbis/lib/window.c libs/vorbis/lib/lsp.c libs/vorbis/lib/lpc.c libs/vorbis/lib/analysis.c
+    libs/vorbis/lib/synthesis.c libs/vorbis/lib/psy.c libs/vorbis/lib/info.c libs/vorbis/lib/floor1.c
+    libs/vorbis/lib/floor0.c libs/vorbis/lib/res0.c libs/vorbis/lib/mapping0.c libs/vorbis/lib/registry.c
+    libs/vorbis/lib/codebook.c libs/vorbis/lib/sharedbook.c libs/vorbis/lib/lookup.c libs/vorbis/lib/bitrate.c
+    libs/vorbis/lib/vorbisenc.c)
+target_include_directories(vorbis_encoder PRIVATE libs/vorbis/lib)
+target_include_directories(vorbis_encoder SYSTEM PUBLIC libs/ogg/include libs/vorbis/include)
+if(NOT WIN32)
+    target_compile_definitions(vorbis_encoder PRIVATE HAVE_ALLOCA_H)
+endif()
+target_compile_options(vorbis_encoder PRIVATE ${EXTERNAL_WARNING_FLAG} ${JASPERENGINE_NO_FMA_FLAGS})
 # The audio analysis (S36, S39's tempo grid): the committed library analysis.json and every agent's
 # numbers are the same on every CPU (arm64 Clang fuses a multiply and an add by default); the
 # decoders and AudioMeter it reads get the same in engine/CMakeLists.txt
 set_source_files_properties(${EDITOR_DIR}/audio/AudioAnalysis.cpp ${EDITOR_DIR}/audio/AudioMusicGrid.cpp
+    PROPERTIES COMPILE_OPTIONS "${JASPERENGINE_NO_FMA_FLAGS}")
+# and the audio cook's converter and spectrum: a cooked clip's bytes are the same on every Linux editor
+set_source_files_properties(${EDITOR_DIR}/audio/AudioCook.cpp ${EDITOR_DIR}/audio/AudioResampler.cpp
     PROPERTIES COMPILE_OPTIONS "${JASPERENGINE_NO_FMA_FLAGS}")
 
 include(${EDITOR_DIR}/terrain/TerrainEditorSources.cmake)
@@ -911,6 +940,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/voxel/VoxelGeneration.cpp
     ${EDITOR_DIR}/voxel/VoxelProjectSettings.cpp
     ${EDITOR_DIR}/cook/JPakWriter.cpp
+    ${EDITOR_DIR}/bundle/BundlePackWriter.cpp
     ${EDITOR_DIR}/cook/BuildReport.cpp
     ${EDITOR_DIR}/cook/BuildReportHistory.cpp
     ${EDITOR_DIR}/cook/Reachability.cpp
@@ -925,6 +955,11 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/publish/Publishing.cpp
     ${EDITOR_DIR}/publish/StoreLimits.cpp
     ${EDITOR_DIR}/buildprofile/BuildProfile.cpp
+    ${EDITOR_DIR}/bundle/BundleDefinition.cpp
+    ${EDITOR_DIR}/bundle/BundleEdits.cpp
+    ${EDITOR_DIR}/bundle/BundlePanelData.cpp
+    ${EDITOR_DIR}/bundle/ContentKeyVaultWriter.cpp
+    ${EDITOR_DIR}/bundle/ContentProtection.cpp
     ${EDITOR_DIR}/platform/ExternalTools.cpp
     ${EDITOR_DIR}/platform/AndroidTools.cpp
     ${EDITOR_DIR}/platform/PinnedDownload.cpp
@@ -999,10 +1034,12 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/reflect/components/RenderReflect.cpp
     ${EDITOR_DIR}/reflect/components/UpstreamReflect.cpp
     ${EDITOR_DIR}/reflect/components/UpstreamMediaReflect.cpp
+    ${EDITOR_DIR}/reflect/components/WorldMarkerReflect.cpp
     ${EDITOR_DIR}/reflect/components/PixelArtReflect.cpp
     ${EDITOR_DIR}/reflect/components/SortingReflect.cpp
     ${EDITOR_DIR}/reflect/components/OutlineReflect.cpp
     ${EDITOR_DIR}/reflect/components/DecalProjectorReflect.cpp
+    ${EDITOR_DIR}/reflect/components/PhysicsVolumesReflect.cpp
     ${EDITOR_DIR}/reflect/components/SpriteSkinReflect.cpp
     ${EDITOR_DIR}/reflect/components/SpringBonesReflect.cpp
     ${EDITOR_DIR}/reflect/components/TilemapReflect.cpp
@@ -1041,11 +1078,19 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/HierarchyVisibilityGutter.cpp
     ${EDITOR_DIR}/Exporter.cpp
     ${EDITOR_DIR}/ExporterPrebuilt.cpp
+    ${EDITOR_DIR}/ExporterBundles.cpp
     ${EDITOR_DIR}/ExporterEngineLibrary.cpp
     ${EDITOR_DIR}/ShippingTypes.cpp
+    ${EDITOR_DIR}/bundle/LuaBytecode.cpp
     ${EDITOR_DIR}/export/AndroidNativeBuild.cpp
     ${EDITOR_DIR}/export/AndroidTemplateRoute.cpp
     ${EDITOR_DIR}/export/AssetStripping.cpp
+    ${EDITOR_DIR}/bundle/BundleClosure.cpp
+    ${EDITOR_DIR}/bundle/BundleExport.cpp
+    ${EDITOR_DIR}/bundle/BundlePlay.cpp
+    ${EDITOR_DIR}/bundle/BundlePlaySession.cpp
+    ${EDITOR_DIR}/bundle/BundleKeys.cpp
+    ${EDITOR_DIR}/export/BinarySymbols.cpp
     ${EDITOR_DIR}/export/PlayContentCheck.cpp
     ${EDITOR_DIR}/util/BuildGlob.cpp
     ${EDITOR_DIR}/asset/ExcludedFolders.cpp
@@ -1059,6 +1104,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/JobsMemoryWindow.cpp
     ${EDITOR_DIR}/window/AnimationStatisticsWindow.cpp
     ${EDITOR_DIR}/window/ReduceKeysDialog.cpp
+    ${EDITOR_DIR}/window/profiler/DrawSourceLookup.cpp
     ${EDITOR_DIR}/window/profiler/FrameDebuggerWindow.cpp
     ${EDITOR_DIR}/window/profiler/ProfilerWindow.cpp
     ${EDITOR_DIR}/mcp/McpAutoSync.cpp
@@ -1089,6 +1135,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/mcp/tools/CoreTools.cpp
     ${EDITOR_DIR}/mcp/tools/ProjectTools.cpp
     ${EDITOR_DIR}/mcp/tools/ShadowTools.cpp
+    ${EDITOR_DIR}/mcp/tools/DecalTools.cpp
     ${EDITOR_DIR}/mcp/tools/ProfilerTools.cpp
     ${EDITOR_DIR}/mcp/tools/ProfilingHints.cpp
     ${EDITOR_DIR}/mcp/tools/MeshLodTools.cpp
@@ -1125,6 +1172,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/mcp/tools/BuildDevices.cpp
     ${EDITOR_DIR}/mcp/tools/PublishTools.cpp
     ${EDITOR_DIR}/mcp/tools/BuildProfileTools.cpp
+    ${EDITOR_DIR}/mcp/tools/BundleTools.cpp
     ${EDITOR_DIR}/mcp/tools/WorldTools.cpp
     ${EDITOR_DIR}/mcp/tools/PhysicsQueryTools.cpp
     ${EDITOR_DIR}/mcp/TerrainMaterialInfo.cpp
@@ -1198,6 +1246,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/reload/handlers/Voxel.cpp
     ${EDITOR_DIR}/reload/handlers/Palettes.cpp
     ${EDITOR_DIR}/reload/handlers/FogProfiles.cpp
+    ${EDITOR_DIR}/reload/handlers/PostProcessingProfiles.cpp
     ${EDITOR_DIR}/reload/handlers/VisualEffects.cpp
     ${EDITOR_DIR}/reload/handlers/Common.cpp
     ${EDITOR_DIR}/reload/handlers/Fonts.cpp
@@ -1224,6 +1273,9 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/asset/MissingAssetTracker.cpp
     ${EDITOR_DIR}/asset/ModelSubAssets.cpp
     ${EDITOR_DIR}/asset/TextReferences.cpp
+    ${EDITOR_DIR}/bundle/LuaAst.cpp
+    ${EDITOR_DIR}/bundle/LuaApiScan.cpp
+    ${EDITOR_DIR}/bundle/LuaPathPatterns.cpp
     ${EDITOR_DIR}/util/Prefab.cpp
     ${EDITOR_DIR}/util/ScriptOverrideNames.cpp
     ${EDITOR_DIR}/util/ProjectUtils.cpp
@@ -1235,6 +1287,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/ParticleEffectTiming.cpp
     ${EDITOR_DIR}/util/ParticleMigrationReport.cpp
     ${EDITOR_DIR}/util/LatticeTrackKeys.cpp
+    ${EDITOR_DIR}/EditorVersion.cpp
     ${EDITOR_DIR}/util/EditorFingerprint.cpp
     ${EDITOR_DIR}/util/EditorScripts.cpp
     ${EDITOR_DIR}/util/ExternalCodeEditor.cpp
@@ -1440,6 +1493,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/material/MaterialPresets.cpp
     ${EDITOR_DIR}/PostProcessingPresets.cpp
     ${EDITOR_DIR}/FogProfileAssets.cpp
+    ${EDITOR_DIR}/PostProcessingProfileAssets.cpp
 
     ${EDITOR_DIR}/window/InspectorWindow.cpp
     ${EDITOR_DIR}/window/InspectorWindowClips.cpp
@@ -1456,6 +1510,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/InspectorMaterialPbr.cpp
     ${EDITOR_DIR}/window/InspectorParticles.cpp
     ${EDITOR_DIR}/window/InspectorFogProfiles.cpp
+    ${EDITOR_DIR}/window/InspectorPostProcessingVolumes.cpp
     ${EDITOR_DIR}/window/InspectorPostProcessing.cpp
     ${EDITOR_DIR}/window/InspectorFluid.cpp
     ${EDITOR_DIR}/window/InspectorShadows.cpp
@@ -1463,6 +1518,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/InspectorUpstream.cpp
     ${EDITOR_DIR}/window/InspectorButton.cpp
     ${EDITOR_DIR}/window/InspectorPhysics.cpp
+    ${EDITOR_DIR}/window/InspectorPhysicsVolumes.cpp
+    ${EDITOR_DIR}/render/PhysicsVolumeGizmos.cpp
     ${EDITOR_DIR}/window/InspectorVehicle.cpp
     ${EDITOR_DIR}/window/InspectorAnimation.cpp
     ${EDITOR_DIR}/window/InspectorRenderers.cpp
@@ -1598,6 +1655,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/dialog/ExportWindowShipping.cpp
     ${EDITOR_DIR}/window/dialog/ExportWindowDevices.cpp
     ${EDITOR_DIR}/window/dialog/BuildProfilesPane.cpp
+    ${EDITOR_DIR}/window/dialog/BundlesPane.cpp
     ${EDITOR_DIR}/window/dialog/EditorSettingsWindow.cpp
     ${EDITOR_DIR}/window/dialog/ProjectSettingsWindow.cpp
     ${EDITOR_DIR}/window/AudioMixerWindow.cpp
@@ -1774,13 +1832,19 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/audio/AudioMusicGrid.cpp
     ${EDITOR_DIR}/audio/AudioProvenance.cpp
     ${EDITOR_DIR}/audio/MonoWavCook.cpp
+    ${EDITOR_DIR}/audio/AudioCook.cpp
+    ${EDITOR_DIR}/audio/AudioCookSettings.cpp
+    ${EDITOR_DIR}/audio/AudioResampler.cpp
     ${EDITOR_DIR}/audio/LoudnessMonitor.cpp
     ${EDITOR_DIR}/command/type/ShaderGlobalsCmd.cpp
     ${EDITOR_DIR}/command/type/InputActionsCmd.cpp
     ${EDITOR_DIR}/command/type/DebugSettingsCmd.cpp
     ${EDITOR_DIR}/command/type/PhysicsQuerySettingsCmd.cpp
+    ${EDITOR_DIR}/command/type/MaxDecalsSettingsCmd.cpp
     ${EDITOR_DIR}/command/type/ShaderOverridesCmd.cpp
     ${EDITOR_DIR}/command/type/EditBuildProfileCmd.cpp
+    ${EDITOR_DIR}/command/type/EditBundleCmd.cpp
+    ${EDITOR_DIR}/command/type/SceneStringTablesCmd.cpp
     ${EDITOR_DIR}/command/type/ApplePrivacySettingsCmd.cpp
     ${EDITOR_DIR}/command/type/NativePluginValuesCmd.cpp
     ${EDITOR_DIR}/command/type/CopyFileCmd.cpp
@@ -1832,6 +1896,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/command/type/ParticleEffectAssetCmd.cpp
     ${EDITOR_DIR}/command/type/FogProfileAssetCmd.cpp
     ${EDITOR_DIR}/command/type/LinkFogProfileCmd.cpp
+    ${EDITOR_DIR}/command/type/PostProcessingProfileAssetCmd.cpp
+    ${EDITOR_DIR}/command/type/LinkPostProcessingProfileCmd.cpp
     ${EDITOR_DIR}/command/type/RevertFilesCmd.cpp
     ${EDITOR_DIR}/command/type/RevertToBaselineCmd.cpp
 
@@ -1888,6 +1954,11 @@ include(${EDITOR_DIR}/tilemap/ValueEditorSources.cmake)
 include(${EDITOR_DIR}/tilemap/LevelCheckSources.cmake)
 # component Presets and the Preset Manager (scene-check-presets-build-content R6-R11)
 include(${EDITOR_DIR}/preset/PresetSources.cmake)
+
+# The editor version string on this one file only so a new commit SHA does not recompile its 33 callers
+set_source_files_properties(${EDITOR_DIR}/EditorVersion.cpp PROPERTIES
+    COMPILE_DEFINITIONS "JASPERENGINE_EDITOR_VERSION_LITERAL=\"${JASPERENGINE_EDITOR_VERSION}\""
+    SKIP_UNITY_BUILD_INCLUSION ON)
 
 # The engine build C++ script libraries must be made for (S23 toolchain fingerprint): the
 # editor version, on this one file (as on the engine's ToolchainFingerprint.cpp)
@@ -2071,6 +2142,7 @@ function(configure_jasperengine_editor_target target_name)
         draco_decoder
         webp_decoder
         woff2_decoder
+        vorbis_encoder
     )
 
     if(WIN32)

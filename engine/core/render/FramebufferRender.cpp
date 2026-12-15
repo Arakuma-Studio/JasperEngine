@@ -93,6 +93,10 @@ int FramebufferRender::getSampleCount() const{
     return backend.getSampleCount();
 }
 
+bool FramebufferRender::isDrawn() const{
+    return backend.isDrawn();
+}
+
 TextureRender& FramebufferRender::getDepthTexture(){
     return backend.getDepthTexture();
 }

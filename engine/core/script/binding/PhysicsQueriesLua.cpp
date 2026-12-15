@@ -23,6 +23,7 @@
 #include "object/physics/Collision.h"
 #include "object/physics/Collision2D.h"
 #include "registry/PhysicsLayers.h"
+#include "physics/PhysicsSurfaces.h"
 
 #ifdef JASPERENGINE_PHYSICS_3D
 #include "component/RigidbodyComponent.h"
@@ -67,6 +68,9 @@ namespace jasperengine::luaphysics {
                     }
                 }else{
                     lua_pop(L, 2);
+                    // the caller's vector is not destroyed when luaL_error longjmps (Lua is built
+                    // as C): its buffer goes first, here and at the refusals below
+                    std::vector<Entity>().swap(ignore);
                     luaL_error(L, "%s: options.ignore[%d] must be a GameObject, a Rigidbody or an entity", function, (int)i);
                     return;
                 }
@@ -86,6 +90,7 @@ namespace jasperengine::luaphysics {
             const lua_Integer value = lua_isinteger(L, -1) ? lua_tointeger(L, -1) : -1;
             if (value < (lua_Integer)QueryTriggerInteraction::USE_GLOBAL || value > (lua_Integer)QueryTriggerInteraction::COLLIDE){
                 lua_pop(L, 1);
+                std::vector<Entity>().swap(ignore);
                 luaL_error(L, "%s: options.triggers must be QueryTriggerInteraction.USE_GLOBAL, IGNORE or COLLIDE", function);
                 return;
             }
@@ -111,6 +116,7 @@ namespace jasperengine::luaphysics {
             const lua_Integer value = lua_isinteger(L, -1) ? lua_tointeger(L, -1) : 0;
             if (value < 1){
                 lua_pop(L, 1);
+                std::vector<Entity>().swap(ignore);
                 luaL_error(L, "%s: options.maxHits must be a positive integer", function);
                 return;
             }
@@ -254,6 +260,17 @@ namespace jasperengine::pqlua {
         }
 #endif
         return luabridge::LuaRef(L);
+    }
+
+    // docs/specs/physics-gameplay-volumes.md R23: the material of the part hit, else its
+    // collider's, else its body's; nil when none
+    luabridge::LuaRef hitPhysicsMaterial(const RayReturn* self, lua_State* L){
+        if (!self->hit || !self->scene || !self->scene->isEntityCreated(self->body)){
+            return luabridge::LuaRef(L);
+        }
+        const PhysicsMaterial material = self->body2D ? PhysicsSurfaces::materialOf2D(self->scene, self->body, (int)self->colliderIndex)
+                                                      : PhysicsSurfaces::materialOf3D(self->scene, self->body, (int)self->colliderIndex, self->part);
+        return material.valid() ? luabridge::LuaRef(L, material) : luabridge::LuaRef(L);
     }
 
     luabridge::LuaRef hitGameObject(const RayReturn* self, lua_State* L){
@@ -681,6 +698,8 @@ void LuaBinding::registerPhysicsQueryClasses(lua_State* L){
         .addProperty("gameObject", &hitGameObject)
         .addProperty("rigidbody", &hitRigidbody)
         .addProperty("transform", &hitGameObject)
+        .addProperty("physicsMaterial", &hitPhysicsMaterial)
+        .addProperty("part", +[](const RayReturn* self) { return self->part; })
         .endClass();
 
     luabridge::getGlobalNamespace(L)
@@ -743,4 +762,6 @@ void LuaBinding::registerPhysicsQueryClasses(lua_State* L){
         .addFunction("castAll", &bodyCast2D<true>)
         .endClass();
 #endif
+
+    luaphysics::registerLaunch(L);
 }

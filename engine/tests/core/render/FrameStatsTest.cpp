@@ -6,6 +6,7 @@
 // Instancing's batches (#105: the Game view's Stats said "Instanced: 0" for 500 VAT instances).
 
 #include "Engine.h"
+#include "render/SystemRender.h"
 
 #include <gtest/gtest.h>
 
@@ -25,6 +26,58 @@ TEST(FrameStats, InstancedDrawsCountEveryDrawOfSeveralInstances) {
     EXPECT_EQ(stats.instancedDraws, 2u);
     EXPECT_EQ(stats.instancedInstances, 503u);
     Engine::beginFrameStats();
+}
+
+TEST(FrameStats, PassPreviewMatchesOnlyTheRequestedOutput) {
+    PassPreviewRequest wanted;
+    wanted.viewTag = 2;
+    wanted.label = "ssao cortao resolve";
+    wanted.mode = 3;
+    PassPreviewResult result;
+    result.request = wanted;
+    result.serial = 9;
+    result.frame = 20;
+    EXPECT_FALSE(result.matches(wanted, 8, 20)); // still pending
+    result.ready = true;
+    EXPECT_TRUE(result.matches(wanted, 8, 20));
+    EXPECT_FALSE(result.matches(wanted, 9, 20)); // the previous capture of the same pass
+    EXPECT_FALSE(result.matches(wanted, 8, 21));
+
+    auto other = [&](auto field, auto value) {
+        result.request = wanted;
+        result.request.*field = value;
+        EXPECT_FALSE(result.matches(wanted, 8, 20));
+    };
+    other(&PassPreviewRequest::viewTag, 1u);
+    other(&PassPreviewRequest::label, "ssao cortao");
+    other(&PassPreviewRequest::occurrence, 1u);
+    other(&PassPreviewRequest::attachment, 4);
+    other(&PassPreviewRequest::mode, 4);
+    other(&PassPreviewRequest::maxSize, 512);
+    other(&PassPreviewRequest::nearPlane, 0.1f);
+    other(&PassPreviewRequest::farPlane, 100.0f);
+    other(&PassPreviewRequest::depthMin, 0.2f);
+    other(&PassPreviewRequest::depthMax, 0.8f);
+
+    result.ready = false;
+    result.unavailable = true;
+    EXPECT_FALSE(result.matches(wanted, 8, 20)); // another caller's refusal
+    result.request = wanted;
+    EXPECT_TRUE(result.matches(wanted, 8, 20));
+}
+
+TEST(FrameStats, CancellingAPreviewLeavesAnotherPendingSelectionAlone) {
+    PassPreviewRequest game;
+    game.viewTag = 2;
+    game.label = "ssao cortao";
+    PassPreviewRequest scene = game;
+    scene.viewTag = 1;
+    SystemRender::requestPassPreview(game);
+    SystemRender::requestPassPreview(scene);
+    SystemRender::cancelPassPreview(game);
+    EXPECT_TRUE(SystemRender::isPassPreviewRequested());
+    SystemRender::cancelPassPreview(scene);
+    EXPECT_FALSE(SystemRender::isPassPreviewRequested());
 }
 
 }  // namespace FrameStatsTest_cpp

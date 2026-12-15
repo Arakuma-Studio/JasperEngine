@@ -19,22 +19,29 @@
 
 #include "DocumentFile.h"
 #include "PostProcessingPresets.h"
+#include "PostProcessingProfileAssets.h"
 #include "Project.h"
 #include "StreamMigrations.h"
 #include "StreamPreserved.h"
 #include "command/CommandNames.h"
 #include "command/type/AddChildSceneCmd.h"
 #include "command/type/DeleteFileCmd.h"
+#include "command/type/LinkPostProcessingProfileCmd.h"
+#include "command/type/PostProcessingProfileAssetCmd.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "command/type/MultiPropertyCmd.h"
 #include "command/type/RemoveChildSceneCmd.h"
 #include "command/type/SceneNameCmd.h"
 #include "command/type/ScenePropertyCmd.h"
+#include "command/type/SceneStringTablesCmd.h"
 #include "command/type/SetChildSceneStartActiveCmd.h"
 #include "command/type/SetMainCameraCmd.h"
 #include "asset/AssetFileWrite.h"
 #include "lighting/ExtractSun.h"
 #include "pool/ShaderPool.h"
 #include "render/FogResolve.h"
+#include "render/PostProcessingProfile.h"
+#include "render/PostProcessingResolve.h"
 #include "subsystem/RenderSystem.h"
 #include "util/FileUtils.h"
 #include "util/CubeLut.h"
@@ -47,8 +54,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -522,8 +532,9 @@ void saveSceneTool(const CallPtr& call) {
             for (const SceneProject& scene : project->getScenes()) {
                 if (scene.scene || scene.filepath.empty()) continue;
                 try {
-                    const YAML::Node root = YAML::LoadFile(FileUtils::pathToUtf8(project->getProjectPath() / scene.filepath));
-                    if (StreamMigrations::readVersion(DocumentKind::Scene, root) < StreamMigrations::currentVersion(DocumentKind::Scene)) {
+                    // older, or repaired at the current version
+                    YAML::Node root = YAML::LoadFile(FileUtils::pathToUtf8(project->getProjectPath() / scene.filepath));
+                    if (StreamMigrations::migrate(DocumentKind::Scene, root).migrated()) {
                         closedOlder.push_back(scene.filepath);
                     }
                 } catch (const std::exception&) {
@@ -570,7 +581,7 @@ void saveSceneTool(const CallPtr& call) {
                 continue;
             }
             const bool readOlder = migrated && !project->isPrefabStage(scene->id) &&
-                                   scene->loadReport.versionRead < scene->loadReport.versionCurrent;
+                                   (scene->loadReport.versionRead < scene->loadReport.versionCurrent || scene->loadReport.repaired);
             if (!project->hasSceneUnsavedChanges(scene->id) && !readOlder) continue;
             const uint32_t id = scene->id;
             const std::string name = scene->name;
@@ -1021,7 +1032,7 @@ void setMainCameraTool(const CallPtr& call) {
 
 enum class SettingKind { Bool, Int, Float, Vector2, Vector3, Vector4, String, ShadowQuality, SceneColorScale, LightState, LitQuality, AmbientMode, Filter, PostProcess,
                          PostProcessing, PostProcessingField, ShadowDebugView, CanvasScaler, PlanarReflectionResolution, LayerMask, ShaderUniforms,
-                         WaterWakeResolution, UIRenderMode };
+                         WaterWakeResolution, UIRenderMode, StringTables, SSAOMethod, SSAOQuality, SSAOCombine };
 
 struct SceneSetting {
     std::string name;
@@ -1097,11 +1108,18 @@ const std::vector<SceneSetting>& sceneSettings() {
          "texels a side of the Water Wakes' map around the main camera: auto (256; 128 on mobile and web), low 128, medium 256, high 512"},
         {"water_wake_area", SettingKind::Float, "metres the Water Wakes' map spans, 8-1024 (64)"},
         {"water_wake_fade", SettingKind::Float, "seconds a Water Wake takes to fade, 0.1-120 (8)"},
-        {"ssao_enabled", SettingKind::Bool, "screen-space ambient occlusion"},
-        {"ssao_radius", SettingKind::Float, "SSAO radius"},
-        {"ssao_intensity", SettingKind::Float, "SSAO intensity"},
-        {"ssao_bias", SettingKind::Float, "SSAO bias"},
-        {"ssao_debug", SettingKind::Bool, "show the SSAO buffer"},
+        {"ssao_enabled", SettingKind::Bool, "screen-space ambient occlusion on indirect light"},
+        {"ssao_method", SettingKind::SSAOMethod, "screen AO method (get_render_stats ssao shows what drew in each view)"},
+        {"ssao_quality", SettingKind::SSAOQuality, "CORTAO samples before the Device Tier cap (8, 12, 16)"},
+        {"ssao_combine", SettingKind::SSAOCombine, "combine screen and baked visibility (minimum avoids multiplying the same crease twice)"},
+        {"ssao_radius", SettingKind::Float, "reach in world units (positive for CORTAO)"},
+        {"ssao_intensity", SettingKind::Float, "visibility exponent (positive for CORTAO)"},
+        {"ssao_bias", SettingKind::Float, "Classic depth bias"},
+        {"ssao_bent_normals", SettingKind::Bool, "use the open direction for indirect lighting"},
+        {"ssao_temporal", SettingKind::Bool, "filter visibility across frames"},
+        {"ssao_half_resolution", SettingKind::Bool, "evaluate at half width and height"},
+        {"ssao_depth_pyramid", SettingKind::Bool, "sample reduced depth levels for distant taps"},
+        {"ssao_debug", SettingKind::Bool, "show filtered visibility on Lit receivers (unsaved)"},
         {"ssr_enabled", SettingKind::Bool, "screen-space reflections"},
         {"ssr_max_distance", SettingKind::Float, "SSR max ray distance"},
         {"ssr_thickness", SettingKind::Float, "SSR thickness"},
@@ -1135,7 +1153,10 @@ const std::vector<SceneSetting>& sceneSettings() {
         {"post_processing", SettingKind::PostProcessing,
          "the engine's post-processing of the main camera: {field: value} of the fields away from their defaults; "
          "setting an object changes the fields it names, null resets all. Each field is also the setting "
-         "post_processing.<field>"}
+         "post_processing.<field>"},
+        {"string_tables", SettingKind::StringTables,
+         "the scene's String Tables in order: .stringtable paths or GUIDs (edit_string_table lists them); a content bundle carries "
+         "its scenes' tables and no others. null clears"}
     };
     static const std::vector<SceneSetting> all = [](){
         std::vector<SceneSetting> list = settings;
@@ -1320,6 +1341,9 @@ const char* kindName(SettingKind kind) {
         case SettingKind::LightState:
         case SettingKind::LitQuality:
         case SettingKind::AmbientMode:
+        case SettingKind::SSAOMethod:
+        case SettingKind::SSAOQuality:
+        case SettingKind::SSAOCombine:
         case SettingKind::ShadowDebugView:
         case SettingKind::PlanarReflectionResolution:
         case SettingKind::WaterWakeResolution:
@@ -1331,6 +1355,7 @@ const char* kindName(SettingKind kind) {
         case SettingKind::PostProcessingField: return "post_processing_field";
         case SettingKind::CanvasScaler: return "canvas_scaler";
         case SettingKind::ShaderUniforms: return "shader_uniforms";
+        case SettingKind::StringTables: return "asset_list";
     }
     return "unknown";
 }
@@ -1346,6 +1371,9 @@ const McpValues::EnumOptions* settingOptions(SettingKind kind) {
         case SettingKind::LightState: return McpValues::enumTable("light_state");
         case SettingKind::LitQuality: return McpValues::enumTable("lit_quality");
         case SettingKind::AmbientMode: return McpValues::enumTable("ambient_mode");
+        case SettingKind::SSAOMethod: return McpValues::enumTable("ssao_method");
+        case SettingKind::SSAOQuality: return McpValues::enumTable("ssao_quality");
+        case SettingKind::SSAOCombine: return McpValues::enumTable("ssao_combine");
         case SettingKind::Filter: return McpValues::enumTable("framebuffer_filter");
         default: return nullptr;
     }
@@ -1490,6 +1518,18 @@ Json settingValue(Scene* scene, const SceneSetting& setting, bool defaults = fal
             return McpValues::enumToJson((int)(defaults ? Catalog::getScenePropertyDefault<AmbientMode>(setting.name)
                                                         : Catalog::getSceneProperty<AmbientMode>(scene, setting.name)),
                                          *settingOptions(setting.kind));
+        case SettingKind::SSAOMethod:
+            return McpValues::enumToJson((int)(defaults ? Catalog::getScenePropertyDefault<SSAOMethod>(setting.name)
+                                                        : Catalog::getSceneProperty<SSAOMethod>(scene, setting.name)),
+                                         *settingOptions(setting.kind));
+        case SettingKind::SSAOQuality:
+            return McpValues::enumToJson((int)(defaults ? Catalog::getScenePropertyDefault<SSAOQuality>(setting.name)
+                                                        : Catalog::getSceneProperty<SSAOQuality>(scene, setting.name)),
+                                         *settingOptions(setting.kind));
+        case SettingKind::SSAOCombine:
+            return McpValues::enumToJson((int)(defaults ? Catalog::getScenePropertyDefault<SSAOCombine>(setting.name)
+                                                        : Catalog::getSceneProperty<SSAOCombine>(scene, setting.name)),
+                                         *settingOptions(setting.kind));
         case SettingKind::Filter:
             return McpValues::enumToJson((int)(defaults ? Catalog::getScenePropertyDefault<TextureFilter>(setting.name)
                                                         : Catalog::getSceneProperty<TextureFilter>(scene, setting.name)),
@@ -1506,6 +1546,15 @@ Json settingValue(Scene* scene, const SceneSetting& setting, bool defaults = fal
             Json json = McpValues::canvasScalerToJson(value.settings);
             json["use_project_default"] = value.useProjectDefault;
             return json;
+        }
+        case SettingKind::StringTables: {
+            // a list of the scene's project file (SceneProject), not of the engine scene
+            Json list = Json::array();
+            if (defaults || !scene || !project) return list;
+            for (const SceneProject& owner : project->getScenes())
+                if (owner.scene == scene)
+                    for (const AssetRef& table : owner.stringTables) list.push_back(table.path);
+            return list;
         }
     }
     return nullptr;
@@ -1554,6 +1603,25 @@ Command* buildSettingCommand(Project* project, SceneProject* scene, const SceneS
         return nullptr;
     };
     switch (setting.kind) {
+        case SettingKind::StringTables: {
+            if (!value.is_null() && !value.is_array()) return expect("a list of .stringtable paths or GUIDs (null clears it)");
+            std::vector<AssetRef> tables;
+            for (const Json& item : value.is_null() ? Json::array() : value) {
+                AssetRef table;
+                std::string why;
+                if (!item.is_string()) return expect("a list of .stringtable paths or GUIDs (null clears it)");
+                if (!SceneStringTablesCmd::tableRef(*project, item.get<std::string>(), table, why)) {
+                    error = name + ": " + why + ".";
+                    return nullptr;
+                }
+                if (std::any_of(tables.begin(), tables.end(), [&table](const AssetRef& listed) { return listed.guid == table.guid; })) {
+                    error = name + ": " + table.path + " is listed twice; keep one.";
+                    return nullptr;
+                }
+                tables.push_back(table);
+            }
+            return new SceneStringTablesCmd(project, id, std::move(tables));
+        }
         case SettingKind::Bool:
             if (!value.is_boolean()) return expect("true or false");
             return new ScenePropertyCmd<bool>(project, id, name, value.get<bool>());
@@ -1574,6 +1642,10 @@ Command* buildSettingCommand(Project* project, SceneProject* scene, const SceneS
             return new ScenePropertyCmd<int>(project, id, name, value.get<int>());
         case SettingKind::Float:
             if (!value.is_number()) return expect("a number");
+            if (name.rfind("ssao_", 0) == 0) {
+                const double number = value.get<double>();
+                if (!std::isfinite(number) || std::abs(number) > std::numeric_limits<float>::max()) return expect("a finite float");
+            }
             if (const PhysicsWorldSettingField* field = findPhysicsWorldSettingField(name);
                 field && (value.get<double>() < field->minValue || value.get<double>() > field->maxValue)) {
                 return expect("a number from " + Json(McpValues::number(field->minValue)).dump() + " to " +
@@ -1639,6 +1711,8 @@ Command* buildSettingCommand(Project* project, SceneProject* scene, const SceneS
         case SettingKind::LightState:
         case SettingKind::LitQuality:
         case SettingKind::AmbientMode:
+        case SettingKind::SSAOQuality:
+        case SettingKind::SSAOCombine:
         case SettingKind::Filter: {
             int parsed = 0;
             std::string why;
@@ -1656,6 +1730,8 @@ Command* buildSettingCommand(Project* project, SceneProject* scene, const SceneS
             if (setting.kind == SettingKind::LightState) return new ScenePropertyCmd<LightState>(project, id, name, (LightState)parsed);
             if (setting.kind == SettingKind::LitQuality) return new ScenePropertyCmd<LitQuality>(project, id, name, (LitQuality)parsed);
             if (setting.kind == SettingKind::AmbientMode) return new ScenePropertyCmd<AmbientMode>(project, id, name, (AmbientMode)parsed);
+            if (setting.kind == SettingKind::SSAOQuality) return new ScenePropertyCmd<SSAOQuality>(project, id, name, (SSAOQuality)parsed);
+            if (setting.kind == SettingKind::SSAOCombine) return new ScenePropertyCmd<SSAOCombine>(project, id, name, (SSAOCombine)parsed);
             return new ScenePropertyCmd<TextureFilter>(project, id, name, (TextureFilter)parsed);
         }
         case SettingKind::PostProcessing:
@@ -1663,6 +1739,8 @@ Command* buildSettingCommand(Project* project, SceneProject* scene, const SceneS
             break; // setSceneSettingsTool gathers them (applyPostProcessingSetting)
         case SettingKind::ShadowDebugView:
             break; // editor state, applied by setSceneSettingsTool without an undo step
+        case SettingKind::SSAOMethod:
+            break; // setSceneSettingsTool checks the radius and intensity against the resulting method
         case SettingKind::ShaderUniforms: {
             if (value.is_null()) return new ScenePropertyCmd<ShaderUniformValues>(project, id, name, ShaderUniformValues());
             if (!value.is_object()) return expect("an object {member: number | [x,y,z,w] | \"#RRGGBB\" | null}, or null to clear");
@@ -1837,6 +1915,11 @@ void getSceneSettingsTool(const CallPtr& call) {
         if (detail) {
             Json entry = {{"type", kindName(setting->kind)}, {"default", settingValue(nullptr, *setting, true)}, {"help", setting->help}};
             if (const McpValues::EnumOptions* options = settingOptions(setting->kind)) entry["options"] = McpValues::enumNames(*options);
+            if (setting->name == "ssao_bias")
+                entry["applies_when"] = {{"ssao_method", "classic"}};
+            if (setting->kind == SettingKind::SSAOQuality || setting->name == "ssao_bent_normals" || setting->name == "ssao_temporal" ||
+                setting->name == "ssao_half_resolution" || setting->name == "ssao_depth_pyramid")
+                entry["applies_when"] = {{"ssao_method", "cortao"}};
             if (setting->field) {
                 using FT = PostProcessingSettings::FieldType;
                 entry["field_type"] = setting->field->type == FT::Bool ? "bool" : setting->field->type == FT::Int ? "int"
@@ -1904,6 +1987,9 @@ void setSceneSettingsTool(const CallPtr& call) {
     auto* multi = new MultiPropertyCmd();
     PostProcessingSettings postProcessing = scene->scene->getPostProcessing();
     bool postProcessingSet = false;
+    std::optional<ShadowDebugView> shadowDebugView;
+    bool ssaoSet = false;
+    SSAOMethod ssaoMethod = scene->scene->getSSAOMethod();
     for (auto it = settings.begin(); it != settings.end(); ++it) {
         const SceneSetting* setting = findSetting(it.key());
         if (!setting) {
@@ -1930,15 +2016,21 @@ void setSceneSettingsTool(const CallPtr& call) {
             postProcessingSet = true;
             continue;
         }
-        if (setting->kind == SettingKind::ShadowDebugView) {
-            // editor state, not a setting: applied at once, no undo step, never saved
+        if (setting->name.rfind("ssao_", 0) == 0) ssaoSet = true;
+        if (setting->kind == SettingKind::ShadowDebugView || setting->kind == SettingKind::SSAOMethod) {
             int parsed = 0;
             if (!McpValues::enumFromJson(it.value(), *settingOptions(setting->kind), parsed, error)) {
                 delete multi;
                 call->fail(it.key() + ": " + error);
                 return;
             }
-            scene->scene->setShadowDebugView((ShadowDebugView)parsed);
+            if (setting->kind == SettingKind::ShadowDebugView) {
+                // This preview has no undo step. Defer it until the whole edit succeeds.
+                shadowDebugView = (ShadowDebugView)parsed;
+            } else {
+                ssaoMethod = (SSAOMethod)parsed;
+                multi->addCommand(std::make_unique<ScenePropertyCmd<SSAOMethod>>(project, scene->id, setting->name, ssaoMethod));
+            }
             continue;
         }
         Command* cmd = buildSettingCommand(project, scene, *setting, it.value(), error);
@@ -1948,6 +2040,21 @@ void setSceneSettingsTool(const CallPtr& call) {
             return;
         }
         multi->addCommand(std::unique_ptr<Command>(cmd));
+    }
+    // Classic scenes may have values outside the sliders. Validate the final combination
+    // so callers can switch methods and correct either retained value in one undo step.
+    if (ssaoSet && ssaoMethod == SSAOMethod::CORTAO) {
+        const float radius = settings.value("ssao_radius", scene->scene->getSSAORadius());
+        const float intensity = settings.value("ssao_intensity", scene->scene->getSSAOIntensity());
+        const bool invalidRadius = !std::isfinite(radius) || radius <= 0.0f;
+        const bool invalidIntensity = !std::isfinite(intensity) || intensity <= 0.0f;
+        if (invalidRadius || invalidIntensity) {
+            delete multi;
+            const char* fields = invalidRadius && invalidIntensity ? "ssao_radius and ssao_intensity"
+                                : invalidRadius ? "ssao_radius" : "ssao_intensity";
+            call->fail(std::string(fields) + " must be positive for CORTAO. You can correct both values while switching ssao_method.");
+            return;
+        }
     }
     if (postProcessingSet) {
         multi->addCommand(std::unique_ptr<Command>(new ScenePropertyCmd<PostProcessingSettings>(project, scene->id, "post_processing", postProcessing)));
@@ -1969,6 +2076,7 @@ void setSceneSettingsTool(const CallPtr& call) {
         return;
     }
     SceneProject* updated = project->getScene(id);
+    if (shadowDebugView) updated->scene->setShadowDebugView(*shadowDebugView);
     Json values = Json::object();
     for (auto it = settings.begin(); it != settings.end(); ++it) {
         values[it.key()] = settingValue(updated->scene, *findSetting(it.key()), false, project);
@@ -2095,8 +2203,329 @@ void listPostProcessingPresetsTool(const CallPtr& call) {
     call->ok(text, Json{{"presets", presets}, {"current", current}});
 }
 
+// ------------------------------------------------------------------ Post-processing Volumes and Profiles
+
+const char* postVolumeShapeName(PostProcessingVolumeShape shape) {
+    switch (shape) {
+        case PostProcessingVolumeShape::GLOBAL: return "global";
+        case PostProcessingVolumeShape::BOX: return "box";
+        case PostProcessingVolumeShape::SPHERE: return "sphere";
+    }
+    return "global";
+}
+
+// the ticked fields of a profile by snake name, as get_scene_settings shows post_processing values
+Json postProfileFieldsJson(const PostProcessingProfileData& data, Project* project) {
+    Json fields = Json::object();
+    for (size_t i = 0; i < PostFields::count(); i++) {
+        if (!data.isSet(i)) continue;
+        const PostProcessingSettings::Field& field = *PostFields::info(i).field;
+        fields[field.snakeName] = postProcessingFieldToJson(data.values, field, project);
+    }
+    return fields;
+}
+
+Json postProfileUsersJson(const postprofiles::PostProfileUsers& users) {
+    Json list = Json::array();
+    for (const postprofiles::PostProfileUser& user : users.open)
+        list.push_back({{"scene", user.sceneId}, {"scene_name", user.sceneName}, {"entity", (uint64_t)user.entity}});
+    for (const std::string& file : users.closedFiles)
+        list.push_back({{"file", file}});
+    return list;
+}
+
+std::string postProfileList(const Project& project) {
+    std::string paths;
+    for (const postprofiles::ProjectPostProfile& profile : postprofiles::listProjectProfiles(project))
+        paths += (paths.empty() ? "" : ", ") + profile.path;
+    return paths.empty() ? std::string("none") : paths;
+}
+
+// the warnings (R3, R6) joined for `next`, each once
+void appendPostWarnings(std::vector<std::string>& out, const std::vector<std::string>& warnings) {
+    for (const std::string& warning : warnings)
+        if (std::find(out.begin(), out.end(), warning) == out.end()) out.push_back(warning);
+}
+
+std::string joinPostWarnings(const std::vector<std::string>& warnings) {
+    std::string text;
+    for (const std::string& warning : warnings) text += (text.empty() ? "" : ". ") + warning;
+    return text.empty() ? text : text + ".";
+}
+
+// apply_post_processing_preset {entity}: link (or unlink) a Post-processing Volume's profile
+void applyPostVolumeProfile(const CallPtr& call, Project& project, SceneProject& scene) {
+    const Json& args = call->args();
+    std::string error;
+    const Entity entity = McpRefs::resolveEntity(&scene, args["entity"], error);
+    if (entity == NULL_ENTITY) {
+        call->fail(error);
+        return;
+    }
+    const std::string name = scene.scene->getEntityName(entity);
+    if (!scene.scene->isComponentRegistered<PostProcessingVolumeComponent>() ||
+        !scene.scene->findComponent<PostProcessingVolumeComponent>(entity)) {
+        call->fail("\"" + name + "\" has no Post-processing Volume: create_entity {type: \"post_processing_volume\"}, or drop entity "
+                   "to set the scene's own post-processing.");
+        return;
+    }
+    const bool unlink = args.value("unlink", false);
+    if (unlink == args.contains("preset")) {
+        call->fail("Pass preset (a preset, a Look or a .postprofile path) or unlink: true, not both.");
+        return;
+    }
+    if (unlink) {
+        Command* cmd = LinkPostProcessingProfileCmd::unlink(&project, scene.id, {entity}, error);
+        if (!cmd) {
+            if (!error.empty()) call->fail(error + ".");
+            else call->ok("The Post-processing Volume of " + name + " has no profile: nothing changed.", {{"changed", false}});
+            return;
+        }
+        if (!runSceneCommand(scene.id, cmd, error)) {
+            call->fail(error);
+            return;
+        }
+        call->ok("Unlinked the profile of the Post-processing Volume " + name + " (one undo step): it blends nothing now.",
+                 {{"changed", true}, {"entity", (uint64_t)entity}, {"profile", nullptr}});
+        return;
+    }
+    const std::string preset = args.value("preset", std::string());
+    const postprofiles::ResolvedPostProfile profile = postprofiles::resolveProfileName(project, preset);
+    if (!profile.ok) {
+        call->fail("Unknown post-processing profile: " + profile.error + ". Presets: " + postPresetIdsText() + "; project profiles: " +
+                   postProfileList(project) + ".");
+        return;
+    }
+    Command* cmd = LinkPostProcessingProfileCmd::link(&project, scene.id, {entity}, preset, error);
+    if (!cmd) {
+        if (!error.empty()) call->fail(error + ".");
+        else call->ok(name + " already uses " + profile.path + ": nothing changed.", {{"changed", false}, {"profile", profile.path}});
+        return;
+    }
+    if (!runSceneCommand(scene.id, cmd, error)) {
+        call->fail(error);
+        return;
+    }
+    const size_t users = postprofiles::profileUsers(project, profile.assetPath).count();
+    std::string text = "Linked the Post-processing Volume " + name + " to " + profile.path;
+    if (profile.needsCopy) text += " (the project's new copy of the " + profile.presetId + " preset)";
+    text += " (one undo step). Used by " + std::to_string(users) + ".";
+    Json data = {{"changed", true}, {"entity", (uint64_t)entity}, {"profile", profile.path}, {"created", profile.needsCopy},
+                 {"used_by", users}, {"fields", postProfileFieldsJson(profile.data, &project)}};
+    std::vector<std::string> next;
+    appendPostWarnings(next, PostProcessingScene::profileWarnings(scene.scene, profile.data));
+    if (users > 1)
+        next.push_back("\"" + profile.path + "\" is used by " + std::to_string(users) + " volumes: edit_post_processing_profile {path: \"" +
+                       profile.path + "\", set} changes all of them; for this one only, edit_post_processing_profile {path: <new "
+                       ".postprofile>, from: {profile: \"" + profile.path + "\"}} and link the copy here.");
+    if (!next.empty()) data["next"] = joinPostWarnings(next);
+    call->ok(text, data);
+}
+
+// the project file edit_post_processing_profile's `path` names: project- or assets-relative, under the assets folder
+bool postProfileFile(Project& project, const std::string& given, std::string& projectRelative, bool& exists, std::string& error) {
+    if (!PostProcessingProfileIO::isProfilePath(given)) {
+        error = "path must be a .postprofile file (\"PostProcessingProfiles/cave.postprofile\"); presets and Looks are copied with "
+                "from: {preset}.";
+        return false;
+    }
+    const fs::path root = project.getProjectPath().lexically_normal();
+    const fs::path assets = project.getAssetsPath().lexically_normal();
+    fs::path file = (root / FileUtils::pathFromUtf8(given)).lexically_normal();
+    std::error_code ec;
+    const auto inside = [](const fs::path& path, const fs::path& folder) {
+        const std::string relative = FileUtils::pathToGenericUtf8(path.lexically_relative(folder));
+        return !relative.empty() && relative.rfind("..", 0) != 0;
+    };
+    if (!inside(file, assets) || (!fs::is_regular_file(file, ec) && fs::is_regular_file(assets / FileUtils::pathFromUtf8(given), ec)))
+        file = (assets / FileUtils::pathFromUtf8(given)).lexically_normal();
+    if (!inside(file, assets)) {
+        error = "path must be inside the project's assets folder.";
+        return false;
+    }
+    projectRelative = FileUtils::pathToGenericUtf8(file.lexically_relative(root));
+    exists = fs::is_regular_file(file, ec);
+    return true;
+}
+
+// edit_post_processing_profile's `from`: the profile a new file starts as
+bool postProfileFrom(Project& project, const Json& from, const std::string& path, PostProcessingProfileData& data, std::string& error) {
+    const std::string stem = fs::path(FileUtils::pathFromUtf8(path)).stem().generic_string();
+    if (!from.is_object() || (int)from.contains("preset") + (int)from.contains("scene") + (int)from.contains("profile") != 1) {
+        error = "from takes one of preset (a preset or Look id), scene (the scene's look: the fields of the effects it runs, ticked) or profile "
+                "(a .postprofile path).";
+        return false;
+    }
+    if (from.contains("preset")) {
+        const std::string id = from["preset"].is_string() ? from["preset"].get<std::string>() : from["preset"].dump();
+        const PostProcessingPreset* preset = findPostProcessingPreset(id);
+        if (!preset) {
+            error = "No post-processing preset \"" + id + "\". The presets: " + postPresetIdsText() + ".";
+            return false;
+        }
+        data = PostProcessingProfileData::fromSettings(preset->settings, preset->name);
+        return true;
+    }
+    if (from.contains("profile")) {
+        const std::string name = from["profile"].is_string() ? from["profile"].get<std::string>() : from["profile"].dump();
+        const postprofiles::ResolvedPostProfile source = postprofiles::resolveProfileName(project, name);
+        if (!source.ok) {
+            error = "from.profile: " + source.error + ".";
+            return false;
+        }
+        data = source.data;
+        data.name = stem;
+        return true;
+    }
+    SceneProject* scene = McpRefs::resolveScene(&project, from["scene"], error);
+    if (!scene || !scene->scene) {
+        if (scene) error = McpRefs::notOpenError(&project, *scene);
+        return false;
+    }
+    data = PostProcessingProfileData::fromScene(scene->scene->getPostProcessing(), stem);
+    return true;
+}
+
+void editPostProcessingProfileTool(const CallPtr& call) {
+    const Json& args = call->args();
+    Project& project = *call->ctx().project();
+    std::string error;
+    std::string path;
+    bool exists = false;
+    if (!postProfileFile(project, args.value("path", std::string()), path, exists, error)) {
+        call->fail(error);
+        return;
+    }
+    const bool creating = args.contains("from");
+    if (creating && exists) {
+        call->fail("\"" + path + "\" exists: drop from to edit it, or create another path.");
+        return;
+    }
+    if (!creating && !exists) {
+        call->fail("No post-processing profile at \"" + path + "\": pass from ({preset}, {scene} or {profile}) to create it. Project "
+                   "profiles: " + postProfileList(project) + ".");
+        return;
+    }
+    PostProcessingProfileData before;
+    PostProcessingProfileData data;
+    if (creating) {
+        if (!postProfileFrom(project, args["from"], path, data, error)) {
+            call->fail(error);
+            return;
+        }
+    } else {
+        std::ifstream in(project.getProjectPath() / FileUtils::pathFromUtf8(path), std::ios::binary);
+        if (!in) {
+            call->fail("\"" + path + "\" does not read.");
+            return;
+        }
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::string why;
+        if (!PostProcessingProfileIO::parse(text, before, &why)) {
+            call->fail("\"" + path + "\" is not a post-processing profile (" + why + "): fix it, or create another path with from.");
+            return;
+        }
+        data = before;
+    }
+
+    // set: fields by camelCase or snake_case name, values as get_scene_settings shows them; name, description
+    std::vector<std::string> changedFields;
+    if (args.contains("set")) {
+        const Json& set = args["set"];
+        for (auto it = set.begin(); it != set.end(); ++it) {
+            if (it.key() == "name" || it.key() == "description") {
+                if (!it.value().is_string()) {
+                    call->fail("set." + it.key() + " must be a string.");
+                    return;
+                }
+                (it.key() == "name" ? data.name : data.description) = it.value().get<std::string>();
+                continue;
+            }
+            size_t index = 0;
+            if (!PostFields::find(it.key(), index)) {
+                call->fail("set: '" + it.key() + "' is not a post-processing field; the fields are get_scene_settings' "
+                           "post_processing.<field> (e.g. exposure, vignette_intensity, bloom_tint).");
+                return;
+            }
+            if (!PostProcessingProfileIO::readFieldJson(it.value().dump(), index, data.values, &error)) {
+                call->fail("set: " + error + ".");
+                return;
+            }
+            data.set.set(index);
+            changedFields.push_back(PostFields::info(index).field->snakeName);
+        }
+    }
+    if (args.contains("clear")) {
+        for (const Json& item : args["clear"]) {
+            const std::string name = item.is_string() ? item.get<std::string>() : item.dump();
+            size_t index = 0;
+            if (!PostFields::find(name, index)) {
+                call->fail("clear: '" + name + "' is not a post-processing field.");
+                return;
+            }
+            data.clear(index);
+        }
+    }
+
+    const std::string assetPath = FileUtils::pathToGenericUtf8(
+        (project.getProjectPath() / FileUtils::pathFromUtf8(path)).lexically_normal().lexically_relative(project.getAssetsPath().lexically_normal()));
+    Command* cmd = creating ? PostProcessingProfileAssetCmd::create(&project, assetPath, data)
+                            : PostProcessingProfileAssetCmd::edit(&project, assetPath, before, data);
+    bool changed = false;
+    if (cmd) {
+        if (!runProjectCommand(&project, cmd, error, "Could not write " + path + ".")) {
+            call->fail(error);
+            return;
+        }
+        changed = true;
+    }
+
+    const postprofiles::PostProfileUsers users = postprofiles::profileUsers(project, assetPath);
+    Json result = {{"path", path}, {"created", creating}, {"changed", changed}, {"name", data.name}, {"description", data.description},
+                   {"fields", postProfileFieldsJson(data, &project)}, {"users", postProfileUsersJson(users)}, {"used_by", users.count()}};
+    // R3 for any scene; R6 against the scene of its first open user (the base it blends over)
+    std::vector<std::string> next;
+    SceneProject* userScene = users.open.empty() ? nullptr : project.getScene(users.open.front().sceneId);
+    if (userScene && userScene->scene) {
+        appendPostWarnings(next, PostProcessingScene::profileWarnings(userScene->scene, data));
+    } else {
+        for (size_t index : data.baseOnlyFields()) next.push_back(PostFields::baseOnlyWarning(index));
+    }
+    if (users.count() == 0)
+        next.push_back("apply_post_processing_preset {entity, preset: \"" + path + "\"} links it to a Post-processing Volume "
+                       "(create_entity {type: \"post_processing_volume\"}).");
+    if (!next.empty()) result["next"] = joinPostWarnings(next);
+    std::string text = std::string(creating ? "Created" : (changed ? "Edited" : "Unchanged:")) + " the post-processing profile " + path;
+    if (!changedFields.empty()) {
+        text += " (set";
+        for (const std::string& field : changedFields) text += " " + field;
+        text += ")";
+    }
+    text += changed ? "; one undo step." : ".";
+    text += " " + std::to_string(data.set.count()) + " fields ticked; used by " + std::to_string(users.count()) + ".";
+    call->ok(text, result);
+}
+
 void applyPostProcessingPresetTool(const CallPtr& call) {
     Project* project = call->ctx().project();
+    if (call->args().contains("entity")) {
+        SceneProject* scene = sceneArg(call);
+        if (!scene) return;
+        if (!scene->scene) {
+            call->fail(McpRefs::notOpenError(project, *scene));
+            return;
+        }
+        applyPostVolumeProfile(call, *project, *scene);
+        return;
+    }
+    if (call->args().value("unlink", false)) {
+        call->fail("unlink is for a Post-processing Volume: pass its entity.");
+        return;
+    }
+    if (!call->args().contains("preset")) {
+        call->fail("preset is required: a preset id (list_post_processing_presets).");
+        return;
+    }
     const std::string id = call->args().value("preset", std::string());
     const PostProcessingPreset* preset = findPostProcessingPreset(id);
     if (!preset) {
@@ -2235,13 +2664,15 @@ void getPostProcessingStatusTool(const CallPtr& call) {
     // what applies: the running game's renderer, else what the settings draw on the next frame
     // (an idle editor renders on demand, so its last tiers can be older than the settings)
     const bool playing = scene->playState == ScenePlayState::PLAYING || scene->playState == ScenePlayState::PAUSED;
-    const PostProcessingTiers tiers = (render && playing) ? render->getActivePostProcessingTiers() : RenderSystem::getPostProcessingTiers(settings);
+    // the pass set: the settings with what the scene's Post-processing Volumes turn on (R3)
+    const PostProcessingSettings passBase = PostProcessingScene::passSettings(scene->scene);
+    const PostProcessingTiers tiers = (render && playing) ? render->getActivePostProcessingTiers() : RenderSystem::getPostProcessingTiers(passBase);
     Json features = Json::array();
     const int count = ShaderPool::getShaderPropertyCount(ShaderType::BLIT);
     for (int bit = 0; bit < count && bit < 32; bit++) {
         if (tiers.uberFeatures & (1u << bit)) features.push_back(ShaderPool::getShaderPropertyName(ShaderType::BLIT, bit, false));
     }
-    const PostProcessingCost cost = sceneCost(scene->scene, settings);
+    const PostProcessingCost cost = sceneCost(scene->scene, passBase);
     Json passes = Json::array();
     for (const PostProcessingCostPass& pass : cost.engine.passes) {
         passes.push_back({{"label", pass.label}, {"count", pass.count}, {"screens", McpValues::number(pass.area)},
@@ -2264,6 +2695,63 @@ void getPostProcessingStatusTool(const CallPtr& call) {
                      {"world_samples", cavitySamples}, {"normals", cavity.normals}, {"added_prepass", cavity.addedPrepass},
                      {"draws", cavity.draws}};
     if (render) out["debug"] = postDebugJson(*render);
+    // Post-processing Volumes (R12) at the Game view's camera (the game's in Play, the Game
+    // view's at edit time; the Scene view resolves at its own): the resolve the renderer drew it
+    // with, and while it has not drawn the camera's place yet, the one its next frame draws
+    const Entity gameCamera = playing ? scene->scene->getCamera() : project->getGameCamera(scene->id);
+    const Vector3 camera = FogScene::cameraPosition(scene->scene, gameCamera);
+    const PostProcessingResolve* resolve = nullptr;
+    if (render) resolve = playing ? render->getPostProcessingResolve() : render->findPostProcessingResolve(gameCamera);
+    if (resolve && resolve->camera != camera) resolve = nullptr;
+    const bool drawn = resolve != nullptr;
+    PostProcessingResolve upcoming;
+    if (!resolve && PostProcessingScene::needsResolve(scene->scene)) {
+        std::shared_ptr<const CubeLut> lut;
+        if (passBase.colorGradingEnabled && !passBase.lutTexture.empty() && passBase.lutContribution > 0.0f)
+            lut = getCachedColorLut(passBase.lutTexture.path, passBase.lutFlipGreen);
+        PostProcessingScene::resolve(scene->scene, settings, camera, upcoming, lut.get());
+        resolve = &upcoming;
+    }
+    Json volumes = Json::array();
+    std::vector<std::string> warnings;
+    for (const PostVolumeState& state : PostProcessingScene::volumeStates(scene->scene, camera)) {
+        const float weight = resolve ? resolve->weightOf(state.entity) : 0.0f;
+        if (!(weight > 0.0f)) continue;
+        const std::string profilePath = state.profileKey.empty() ? std::string() : postprofiles::projectPathOfKey(*project, state.profileKey);
+        volumes.push_back({{"entity", (uint64_t)state.entity}, {"name", scene->scene->getEntityName(state.entity)},
+                           {"shape", postVolumeShapeName(state.shape)}, {"priority", state.priority},
+                           {"weight", McpValues::number(weight)}, {"profile", profilePath.empty() ? Json(nullptr) : Json(profilePath)}});
+        if (const std::shared_ptr<const PostProcessingProfileData> profile = PostProcessingProfileLibrary::get(state.profileKey))
+            appendPostWarnings(warnings, PostProcessingScene::profileWarnings(scene->scene, *profile));
+    }
+    out["volumes"] = volumes;
+    // the passes the volumes keep running in the whole scene, also where none weighs anything
+    const std::vector<std::string> volumePasses = PostProcessingScene::volumeEffects(scene->scene);
+    out["volume_passes"] = volumePasses;
+    if (!volumePasses.empty()) {
+        std::string names;
+        for (size_t i = 0; i < volumePasses.size(); i++)
+            names += (i == 0 ? "" : (i + 1 == volumePasses.size() ? " and " : ", ")) + volumePasses[i];
+        warnings.push_back("Post-processing Volumes keep " + names + " running everywhere in this scene, at zero strength "
+                           "outside them: that cost stays while the camera is outside every volume");
+    }
+    if (call->args().value("resolved", false)) {
+        // what the renderer read for the Game view (its own resolve, its LUT's gating), the
+        // scene's settings when no volume has a profile
+        const PostProcessingSettings& values = resolve ? resolve->resolved : settings;
+        out["resolved_at"] = {{"view", "game"}, {"camera", (uint64_t)gameCamera},
+                              {"position", Json::array({McpValues::number(camera.x), McpValues::number(camera.y), McpValues::number(camera.z)})},
+                              {"drawn", drawn}};
+        Json resolved = Json::object();
+        for (size_t i = 0; i < PostFields::count(); i++) {
+            if (!PostFields::isBlendable(i)) continue;
+            const PostProcessingSettings::Field& field = *PostFields::info(i).field;
+            resolved[field.snakeName] = {{"value", postProcessingFieldToJson(values, field, project)},
+                                         {"source", postFieldSourceName(resolve ? resolve->source[i] : NULL_ENTITY)}};
+        }
+        out["resolved"] = resolved;
+    }
+    if (!warnings.empty()) out["next"] = joinPostWarnings(warnings);
     char text[256];
     std::snprintf(text, sizeof(text), "\"%s\": %s, uber pass %s, render scale %.2f applied", scene->name.c_str(),
                   tiers.tailColor ? "in-shader colour" : "no in-shader colour", tiers.uber ? "on" : "off", applied);
@@ -2282,6 +2770,7 @@ void getPostProcessingStatusTool(const CallPtr& call) {
         if (cavity.active) message += std::string(", normals ") + cavity.normals + (cavity.addedPrepass ? ", added pre-pass" : "");
         message += ")";
     }
+    if (!volumes.empty()) message += "; " + std::to_string(volumes.size()) + " Post-processing Volume(s) blending at the camera";
     call->ok(message + ".", out);
 }
 
@@ -2339,6 +2828,16 @@ void setPostProcessingDebugTool(const CallPtr& call) {
 }
 
 } // namespace
+
+std::string depthTest2DNext(SceneProject* scene, Entity camera) {
+    if (!scene || !scene->scene || scene->sceneType != SceneType::SCENE_2D || camera == NULL_ENTITY) return {};
+    const CameraComponent* component = scene->scene->findComponent<CameraComponent>(camera);
+    if (!component || component->depthTest) return {};
+    if (component->type != CameraType::CAMERA_PERSPECTIVE) return {};
+    return "The camera \"" + McpRefs::entityPath(scene, camera) + "\" of this 2D scene has no depth test: meshes draw in "
+           "sorting order, not by distance. For depth: set_properties {entity: " + std::to_string(camera) +
+           ", values: {camera: {depthTest: true}}}.";
+}
 
 void registerSceneTools(McpRegistry& registry) {
 
@@ -2534,9 +3033,8 @@ void registerSceneTools(McpRegistry& registry) {
         tool.name = "get_scene_settings";
         tool.title = "Get Scene Settings";
         tool.description =
-            "Scene settings (Inspector > Scene: lighting, shadows, gravity, LOD, SSAO, SSR, default shaders, "
-            "post_process, post_processing...): the fields away from their defaults; detail adds type, default, "
-            "options, help.";
+            "Inspector > Scene settings include lighting, shadows, gravity, LOD, SSAO (Classic/CORTAO), SSR, shaders, "
+            "post_process and post_processing overrides. detail adds types, defaults and applicable options.";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"names", array(string(""), "")},
@@ -2565,9 +3063,7 @@ void registerSceneTools(McpRegistry& registry) {
         tool.name = "list_post_processing_presets";
         tool.title = "List Post-processing Presets";
         tool.description =
-            "Post-processing presets (none, mobile, mobile_adaptive, console, stylised, crt_retro, film, vhs): id, name, "
-            "description, the post_processing fields each sets, estimated cost. current: the scene's preset (null = custom), "
-            "settings and cost; in play also applied.";
+            "The post-processing presets and their costs; current: the scene's preset (null = custom).";
         tool.inputSchema = object({{"scene", sceneRef()}});
         tool.annotations.readOnly = true;
         tool.annotations.idempotent = true;
@@ -2580,11 +3076,14 @@ void registerSceneTools(McpRegistry& registry) {
         tool.title = "Apply Post-processing Preset";
         tool.description =
             "Replace the scene's post_processing with a preset (list_post_processing_presets) in one undo step; "
-            "fine-tune with set_scene_settings post_processing.<field>.";
+            "fine-tune with set_scene_settings post_processing.<field>. entity: a Post-processing Volume to link instead "
+            "(a Look or .postprofile too); unlink drops its link.";
         tool.inputSchema = object({
             {"preset", string("Preset id or name, e.g. \"mobile\".")},
-            {"scene", sceneRef()}
-        }, {"preset"});
+            {"scene", sceneRef()},
+            {"entity", entityRef()},
+            {"unlink", boolean("")}
+        });
         tool.annotations.idempotent = true;
         tool.handler = applyPostProcessingPresetTool;
         registry.addTool(std::move(tool));
@@ -2612,8 +3111,12 @@ void registerSceneTools(McpRegistry& registry) {
         tool.description =
             "What the scene's renderer applies now: tail_color, uber, uber_features, render_scale (settings) and "
             "render_scale_applied, passes (estimate), dynamic_resolution {enabled, running, idle, scale, source gpu|frame, "
-            "smoothed_ms, target_ms, saturated_low, ineffective, accepted_changes, probe_seconds}, debug pins.";
-        tool.inputSchema = object({{"scene", sceneRef()}});
+            "smoothed_ms, target_ms, saturated_low, ineffective, accepted_changes, probe_seconds}, debug pins, the "
+            "Post-processing Volumes blending at the game camera.";
+        tool.inputSchema = object({
+            {"scene", sceneRef()},
+            {"resolved", withDefault(boolean("Each blendable field's value at the game camera and its source."), false)}
+        });
         tool.annotations.readOnly = true;
         tool.annotations.idempotent = true;
         tool.handler = getPostProcessingStatusTool;
@@ -2641,6 +3144,30 @@ void registerSceneTools(McpRegistry& registry) {
         });
         tool.annotations.idempotent = true;
         tool.handler = setPostProcessingDebugTool;
+        registry.addTool(std::move(tool));
+    }
+    {
+        ToolDef tool;
+        tool.name = "edit_post_processing_profile";
+        tool.group = "rendering_fx";
+        tool.title = "Edit Post-processing Profile";
+        tool.description =
+            "Change or create a .postprofile, the look Post-processing Volumes blend over the scene's post_processing; one "
+            "undo step. from creates path from a preset or Look, the scene's settings or another profile; set writes fields "
+            "and ticks them; clear unticks. It changes every volume using it. A ticked effect switch or strength brings the "
+            "effect in, at zero outside the volumes.";
+        tool.inputSchema = object({
+            {"path", string("The .postprofile, e.g. PostProcessingProfiles/cave.postprofile.")},
+            {"from", object({
+                {"preset", string("")},
+                {"scene", sceneRef()},
+                {"profile", string("")}
+            })},
+            {"set", anyObject("{field: value} as get_scene_settings shows post_processing; also name, description.")},
+            {"clear", array(string(""), "Fields to untick.")}
+        }, {"path"});
+        tool.allowedWhilePlaying = false;
+        tool.handler = editPostProcessingProfileTool;
         registry.addTool(std::move(tool));
     }
 }

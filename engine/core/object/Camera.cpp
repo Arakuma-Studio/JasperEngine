@@ -3,6 +3,7 @@
 
 #include "Camera.h"
 #include <cmath>
+#include <algorithm>
 
 #include "util/Angle.h"
 #include "Engine.h"
@@ -418,6 +419,11 @@ Vector3 Camera::getWorldDirection() const{
     return camera.worldDirection;
 }
 
+Vector3 Camera::getWorldForward() const{
+    CameraComponent& camera = getComponent<CameraComponent>();
+    return -camera.worldDirection;
+}
+
 Vector3 Camera::getWorldUp() const{
     CameraComponent& camera = getComponent<CameraComponent>();
     return camera.worldUp;
@@ -677,6 +683,36 @@ void Camera::setFramebufferFilter(TextureFilter filter){
 	}
 }
 
+void Camera::setUpdateMode(CameraUpdateMode mode){
+    getComponent<CameraComponent>().updateMode = mode;
+}
+
+CameraUpdateMode Camera::getUpdateMode() const{
+    return getComponent<CameraComponent>().updateMode;
+}
+
+void Camera::setUpdateInterval(float seconds){
+    if (std::isfinite(seconds))
+        getComponent<CameraComponent>().updateInterval = std::max(seconds, 0.001f);
+}
+
+float Camera::getUpdateInterval() const{
+    return getComponent<CameraComponent>().updateInterval;
+}
+
+void Camera::setRenderShadows(bool renderShadows){
+    getComponent<CameraComponent>().renderShadows = renderShadows;
+}
+
+bool Camera::isRenderShadows() const{
+    return getComponent<CameraComponent>().renderShadows;
+}
+
+void Camera::render(){
+    if (std::shared_ptr<RenderSystem> renderSystem = scene->getSystem<RenderSystem>())
+        renderSystem->requestCameraRender(entity);
+}
+
 void Camera::setTransparencyMode(TransparencyMode mode){
     getComponent<CameraComponent>().transparencyMode = mode;
 }
@@ -769,6 +805,18 @@ Vector3 Camera::worldToScreenPoint(Vector3 world) const{
     }
     // the distance in front of the camera along its view (Unity's z): negative behind it
     return Vector3(x, y, -eye.z);
+}
+
+Vector3 Camera::worldToViewPoint(Vector3 world) const{
+    Matrix4 view;
+    Matrix4 projection;
+    getCurrentMatrices(view, projection);
+    return view * world;
+}
+
+bool Camera::isOrthographicProjection() const{
+    const CameraType type = getComponent<CameraComponent>().type;
+    return type == CameraType::CAMERA_ORTHO || type == CameraType::CAMERA_UI;
 }
 
 Vector3 Camera::screenToWorldPoint(Vector3 screen) const{

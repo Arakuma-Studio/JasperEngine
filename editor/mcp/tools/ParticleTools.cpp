@@ -187,7 +187,7 @@ void addAnalyticDiagnostics(const ParticleEffectDocument& document, std::vector<
 
 bool readTarget(const EffectTarget& target, ParticleEffectDocument& document, std::vector<Diagnostic>& diagnostics) {
     const bool read = target.entity != NULL_ENTITY
-                          ? ParticleEffectEdit::read(target.scene->scene->getComponent<ParticleSystemComponent>(target.entity), document, &diagnostics)
+                          ? ParticleEffectEdit::read(target.scene->scene, target.entity, document, &diagnostics)
                           : ParticleEffectEdit::readAsset(target.asset, document, &diagnostics);
     if (read) addAnalyticDiagnostics(document, diagnostics);
     // what the GameObject's bindings leave out (docs/specs/particle-limits-paths-skinned-shape.md R10, R17)
@@ -195,6 +195,22 @@ bool readTarget(const EffectTarget& target, ParticleEffectDocument& document, st
         for (Diagnostic& d : ParticleSubsystem::bindingDiagnostics(target.scene->scene, target.entity)) diagnostics.push_back(std::move(d));
     }
     return read;
+}
+
+// Why the target's effect cannot be read, as the error an agent acts on: an inline effect that did
+// not read as its scene loaded is kept by the file while the GameObject holds the default one, so
+// an edit made from it would write defaults over the effect (#1136)
+std::string unreadText(const EffectTarget& target, const std::vector<Diagnostic>& diagnostics) {
+    if (diagnostics.empty() || diagnostics.front().code != "inline_effect_kept")
+        return "The effect asset " + target.asset + " cannot be read (" + firstError(diagnostics) + "); nothing changed.";
+    std::string value;
+    for (size_t i = 1; i < diagnostics.size() && value.empty(); i++) value = diagnostics[i].path + ": " + diagnostics[i].message;
+    const std::string file = target.scene->filepath.empty() ? std::string("the scene file")
+                                                            : FileUtils::pathToGenericUtf8(target.project->normalizeToProjectRelative(target.scene->filepath));
+    return "The inline effect of \"" + target.scene->scene->getEntityName(target.entity) + "\" did not read when its scene was loaded" +
+           (value.empty() ? std::string() : " (" + value + ")") + ": " + file + " keeps it and the GameObject holds the default effect, "
+           "so an edit would write defaults over it. Correct that value in " + file + " and open the scene again (close_scene, open_scene), "
+           "or replace the effect whole (create_particle_effect, then set_particle_effect); nothing changed.";
 }
 
 Json targetJson(const EffectTarget& target) {
@@ -323,9 +339,27 @@ bool moduleFieldsJson(const Json& keys, Json& out, std::string& error) {
 // The patch as a command (null: it changes nothing); false, with the call failed, when refused.
 // A fallback chain the patch closes is refused too (docs/specs/particle-limits-paths-skinned-shape.md R24)
 bool buildEdit(const CallPtr& call, const EffectTarget& target, const Ordered& patch, std::vector<Diagnostic>& diagnostics, Command*& command) {
+    // what does not read is refused, not edited from defaults (ParticleEffectEdit::build leaves it out)
+    ParticleEffectDocument current;
+    std::vector<Diagnostic> unread;
+    if (!readTarget(target, current, unread)) {
+        call->fail(unreadText(target, unread), Json{{"diagnostics", diagnosticsJson(unread)}});
+        return false;
+    }
     bool refused = false;
     auto edit = [&](ParticleEffectDocument& document) {
+        const ParticleEffectDocument before = document;
         if (!ParticleEffectCodec::applyMergePatch(document, patch, diagnostics)) {
+            refused = true;
+            return false;
+        }
+        // the asset paths the patch sets, in the form the effect stores (#1003)
+        std::string pathError;
+        if (!McpValues::effectAssetPathsFromJson(target.project, document, &before, pathError)) {
+            Diagnostic d;
+            d.path = "$";
+            d.message = pathError;
+            diagnostics.push_back(std::move(d));
             refused = true;
             return false;
         }
@@ -412,6 +446,11 @@ void createEffectTool(const CallPtr& call) {
             call->fail("effect is not a valid effect (" + firstError(diagnostics) + ").", Json{{"diagnostics", diagnosticsJson(diagnostics)}});
             return;
         }
+        // its asset paths in the form the effect stores (#1003)
+        if (!McpValues::effectAssetPathsFromJson(project, document, nullptr, error)) {
+            call->fail("effect: " + error);
+            return;
+        }
     } else if (args.contains("preset")) {
         const std::string preset = args.value("preset", std::string());
         const std::vector<std::string>& pixel = pixelart::pixelParticlePresetNames();
@@ -483,7 +522,7 @@ void getEffectTool(const CallPtr& call) {
     ParticleEffectDocument document;
     std::vector<Diagnostic> diagnostics;
     if (!readTarget(target, document, diagnostics)) {
-        call->fail("The effect asset " + target.asset + " cannot be read (" + firstError(diagnostics) + ").", Json{{"diagnostics", diagnosticsJson(diagnostics)}});
+        call->fail(unreadText(target, diagnostics), Json{{"diagnostics", diagnosticsJson(diagnostics)}});
         return;
     }
     Json data = targetJson(target);
@@ -659,7 +698,7 @@ void editEffectTool(const CallPtr& call) {
         ParticleEffectDocument document;
         std::vector<Diagnostic> diagnostics;
         if (!readTarget(target, document, diagnostics)) {
-            call->fail("The effect asset " + target.asset + " cannot be read (" + firstError(diagnostics) + ").", Json{{"diagnostics", diagnosticsJson(diagnostics)}});
+            call->fail(unreadText(target, diagnostics), Json{{"diagnostics", diagnosticsJson(diagnostics)}});
             return;
         }
         ParticleEffectDocument patched = document;

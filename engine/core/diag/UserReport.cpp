@@ -70,7 +70,7 @@ namespace je_user_report {
     // what a screenshot waits for (spec S32): no shader or pipeline being made, no texture loading
     bool creationIdle() {
         if (creationIdleProbe) return creationIdleProbe();
-        return ShaderPool::isCreationIdle() && TextureDataPool::getLoadingCount() == 0;
+        return Engine::isSettledForCapture();
     }
 
     void appendBytes(void* context, void* data, int size) {

@@ -123,4 +123,18 @@ TEST(SpriteSlicedGeometry, IndicesCoverTheNineQuads) {
     EXPECT_FALSE(spriteFrameHasBorder(plain));
 }
 
+// Pins today's meaning of an explicit width/height on a sheet sprite, Simple and Sliced: world
+// units, whatever the Pixels Per Unit (a native axis is divided by it). S41 R6 and S44 R49 read as
+// pixels over the PPU; changing it changes what saved scenes mean (the #1020 follow-up decides it,
+// with a migration), so it must not change by accident. Simple's is pinned by
+// SpriteFrameGeometryTest.SizePixelsPerUnitAndRatio
+TEST(SpriteSlicedGeometry, ExplicitSizeIsWorldUnitsAtAnyPixelsPerUnit) {
+    SpriteFrameGeometryInput in = spriteSlicedGeometrySized(48, 32);
+    in.pixelsPerUnit = 16.0f;
+    const SpriteSlicedMesh m = spriteFrameSliced(panelFrame(), in);
+    ASSERT_FALSE(m.empty);
+    EXPECT_FLOAT_EQ(m.width, 48.0f);
+    EXPECT_FLOAT_EQ(m.height, 32.0f);
+}
+
 }  // namespace SpriteSlicedGeometryTest_cpp

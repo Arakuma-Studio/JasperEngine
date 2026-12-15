@@ -61,6 +61,17 @@ async def test_anchor_properties(ed: Editor):
                 ("right", "top", "justified", "middle"), f"anchor and alignment side by side: {text}")
 
 
+async def test_text_in_a_3d_scene_names_world_text(ed: Editor):
+    """#1065: a Text made in a 3D scene is a UI element; the result's next names the World Space UI
+    Document for text in the world"""
+    s = await setup(ed)
+    made = await ed.call("create_entity", scene=s["scene"], type="text", name="Sign")
+    hint = made.get("next", "")
+    ed.check("create_ui_document" in hint and "world" in hint, f"the next names the World Space document: {made}")
+    await ed.call("delete_entities", scene=s["scene"], entities=[made["entity_id"]])
+    await ed.call("save_scene", scene=s["scene"])
+
+
 async def test_lua_layout_and_anchor(ed: Editor):
     s = await setup(ed)
     cursor = (await ed.call("read_console", limit=1))["next_cursor"]

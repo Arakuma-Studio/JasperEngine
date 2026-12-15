@@ -25,7 +25,8 @@ list(APPEND EDITOR_TEST_SOURCES ${CMAKE_CURRENT_LIST_DIR}/pixelart/SpriteDrawBen
 # crash handler (editor/tests/util/LogCrashHelper.cpp)
 add_executable(je_log_crash_helper
     ${CMAKE_CURRENT_LIST_DIR}/util/LogCrashHelper.cpp
-    ${CMAKE_SOURCE_DIR}/${EDITOR_DIR}/util/CrashHandler.cpp)
+    ${CMAKE_SOURCE_DIR}/${EDITOR_DIR}/util/CrashHandler.cpp
+    ${CMAKE_SOURCE_DIR}/${EDITOR_DIR}/EditorVersion.cpp)
 target_include_directories(je_log_crash_helper PRIVATE ${CMAKE_SOURCE_DIR}/${EDITOR_DIR} ${GENERATED_DIR})
 target_link_libraries(je_log_crash_helper PRIVATE jasperengine)
 if(WIN32)
@@ -151,6 +152,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(jasperengine-texsynth-oom
         ${CMAKE_CURRENT_LIST_DIR}/texsynth/standalone/SynthesisOutOfMemory.cpp
         ${JASPERENGINE_TEXSYNTH_SOURCES}
+        ${CMAKE_SOURCE_DIR}/${EDITOR_DIR}/EditorVersion.cpp
         ${CMAKE_SOURCE_DIR}/${EDITOR_DIR}/util/PngWriter.cpp)
     target_include_directories(jasperengine-texsynth-oom PRIVATE ${CMAKE_SOURCE_DIR}/${EDITOR_DIR} ${GENERATED_DIR})
     target_link_libraries(jasperengine-texsynth-oom PRIVATE jasperengine)

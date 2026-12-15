@@ -574,8 +574,9 @@ bool AppSettings::applySettings(const YAML::Node& node) {
                 if (profilerNode["rendering"]) p.showRendering = profilerNode["rendering"].as<bool>();
                 if (profilerNode["memory"]) p.showMemory = profilerNode["memory"].as<bool>();
                 if (profilerNode["monitors_module"]) p.showMonitors = profilerNode["monitors_module"].as<bool>();
-                if (profilerNode["cpu_view"]) p.cpuView = std::clamp(profilerNode["cpu_view"].as<int>(), 0, 1);
-                if (profilerNode["sort_column"]) p.sortColumn = std::clamp(profilerNode["sort_column"].as<int>(), 0, 4);
+                if (profilerNode["asset_loading_module"]) p.showAssetLoading = profilerNode["asset_loading_module"].as<bool>();
+                if (profilerNode["cpu_view"]) p.cpuView = std::clamp(profilerNode["cpu_view"].as<int>(), 0, 2);
+                if (profilerNode["sort_column"]) p.sortColumn = std::clamp(profilerNode["sort_column"].as<int>(), 0, 5);
                 if (profilerNode["sort_ascending"]) p.sortAscending = profilerNode["sort_ascending"].as<bool>();
                 if (profilerNode["pause_on_spike"]) p.pauseOnSpike = profilerNode["pause_on_spike"].as<bool>();
                 if (profilerNode["pause_over_ms"]) p.pauseOverMs = std::clamp(profilerNode["pause_over_ms"].as<float>(), 1.0f, 10000.0f);
@@ -920,6 +921,7 @@ bool AppSettings::saveSettings() {
         profilerNode["rendering"] = profilerSettings.showRendering;
         profilerNode["memory"] = profilerSettings.showMemory;
         profilerNode["monitors_module"] = profilerSettings.showMonitors;
+        profilerNode["asset_loading_module"] = profilerSettings.showAssetLoading;
         profilerNode["cpu_view"] = profilerSettings.cpuView;
         profilerNode["sort_column"] = profilerSettings.sortColumn;
         profilerNode["sort_ascending"] = profilerSettings.sortAscending;
@@ -1445,9 +1447,13 @@ void AppSettings::setLoggingSettings(const LoggingSettings& settings) {
 }
 
 void AppSettings::applyLoggingSettings() {
-    // every category back to Info, then the ones the preferences change
+    // every category back to Info, then the ones the preferences change. An opt-in category (the
+    // events trace) is left as it is unless the preferences name it: these apply at every start and
+    // settings reload, and must neither turn the trace on nor undo a set_log_level or the Console's
+    // Events button
     for (size_t i = 0; i < Logger::categoryCount(); i++) {
-        Logger::setCategoryLevel(Logger::categoryAt(i), LogLevel::Info);
+        LogCategory& category = Logger::categoryAt(i);
+        if (!Logger::isOptIn(category)) Logger::setCategoryLevel(category, LogLevel::Info);
     }
     for (const auto& [category, levelName] : loggingSettings.categoryLevels) {
         LogLevel level;
@@ -1872,6 +1878,20 @@ bool AppSettings::setCrashReportsLocations(const std::filesystem::path& projectF
         if (!value.symbols.empty()) entry["symbols"] = value.symbols.generic_string();
         local["crash_reports"] = entry;
     }
+    return storeLocalSettings(projectFile, local);
+}
+
+std::filesystem::path AppSettings::getBundleSigningKeyPath(const std::filesystem::path& projectFile) {
+    const YAML::Node entry = loadLocalSettings(projectFile)["bundle_signing_key"];
+    if (!entry || !entry.IsScalar()) return {};
+    return FileUtils::pathFromUtf8(entry.Scalar());
+}
+
+bool AppSettings::setBundleSigningKeyPath(const std::filesystem::path& projectFile, const std::filesystem::path& secretFile) {
+    if (getBundleSigningKeyPath(projectFile) == secretFile) return true;
+    YAML::Node local = loadLocalSettings(projectFile);
+    if (secretFile.empty()) local.remove("bundle_signing_key");
+    else local["bundle_signing_key"] = FileUtils::pathToGenericUtf8(secretFile);
     return storeLocalSettings(projectFile, local);
 }
 

@@ -4,7 +4,8 @@
 // Fog Profiles and Fog Zones in Lua (docs/specs/S101-vapor.md R36, R43): FogProfile (load, builtin,
 // get, isSet, clone; a clone's set and clear), Fog's profile, blendTo, blending, getResolved,
 // clearOverride and clearOverrides, and the FogZone GameObject. Colours are sRGB here, as Fog's
-// own colour properties; the files and the components hold them linear.
+// own colour properties; the files and the components hold them linear. The PostProcessingVolume
+// GameObject, Fog Zone's pattern for post-processing (docs/specs/scene-rendering-controls.md R13).
 
 #include "LuaBinding.h"
 
@@ -17,6 +18,7 @@
 #include "Scene.h"
 #include "object/environment/Fog.h"
 #include "object/environment/FogZone.h"
+#include "object/environment/PostProcessingVolume.h"
 #include "render/FogProfile.h"
 #include "render/FogResolve.h"
 #include "util/Color.h"
@@ -355,6 +357,35 @@ namespace {
         return profileOfKey(zone->getProfile());
     }
 
+    std::optional<std::string> volumeProfile(const PostProcessingVolume* volume) {
+        const std::string key = volume->getProfile();
+        if (key.empty())
+            return std::nullopt;
+        return key;
+    }
+
+    // a .postprofile path, or nil for none
+    int setVolumeProfile(lua_State* L) {
+        ErrorText error;
+        bool ok = false;
+        {
+            PostProcessingVolume* volume = luabridge::detail::Userdata::get<PostProcessingVolume>(L, 1, false);
+            if (!volume) {
+                copyError(error, "PostProcessingVolume.profile: set it on a PostProcessingVolume");
+            } else if (lua_isnoneornil(L, 2)) {
+                volume->setProfile("");
+                ok = true;
+            } else if (lua_type(L, 2) == LUA_TSTRING) {
+                volume->setProfile(lua_tostring(L, 2));
+                ok = true;
+            } else {
+                copyError(error, "PostProcessingVolume.profile: expected a .postprofile path or nil");
+            }
+        }
+        if (!ok) return luaL_error(L, "%s", error);
+        return 0;
+    }
+
     int setZoneProfile(lua_State* L) {
         ErrorText error;
         bool ok = false;
@@ -422,6 +453,19 @@ void LuaBinding::registerFogClasses(lua_State* L){
         .addProperty("weight", &FogZone::getWeight, &FogZone::setWeight)
         .addProperty("profile", &zoneProfile, &setZoneProfile)
         .addProperty("currentWeight", &FogZone::getCurrentWeight)
+        .endClass();
+
+    luabridge::getGlobalNamespace(L)
+        .deriveClass<PostProcessingVolume, GameObject>("PostProcessingVolume")
+        .addConstructor <void (*) (Scene*), void (*) (Scene*, Entity)> ()
+        .addProperty("shape", &PostProcessingVolume::getShape, &PostProcessingVolume::setShape)
+        .addProperty("size", &PostProcessingVolume::getSize, (void(PostProcessingVolume::*)(Vector3))&PostProcessingVolume::setSize)
+        .addFunction("setSize", (void(PostProcessingVolume::*)(const float, const float, const float))&PostProcessingVolume::setSize)
+        .addProperty("blendDistance", &PostProcessingVolume::getBlendDistance, &PostProcessingVolume::setBlendDistance)
+        .addProperty("priority", &PostProcessingVolume::getPriority, &PostProcessingVolume::setPriority)
+        .addProperty("weight", &PostProcessingVolume::getWeight, &PostProcessingVolume::setWeight)
+        .addProperty("profile", &volumeProfile, &setVolumeProfile)
+        .addProperty("currentWeight", &PostProcessingVolume::getCurrentWeight)
         .endClass();
 #endif
 }
