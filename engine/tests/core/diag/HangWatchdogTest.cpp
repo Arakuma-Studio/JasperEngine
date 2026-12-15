@@ -564,14 +564,19 @@ TEST(HangWatchdog, SuspendedMainThreadResumesOnTheDeadlineUnderLoad) {
     for (std::thread& thread : load) thread.join();
     watchdog::detail::forceWalkerStallForTest(false);
     watchdog::stop();
+    // the capture's deadline (walkDeadlineMs, internal to HangStackCapture.cpp)
+    const double deadlineMs = 250.0;
     const double suspendedMs = std::chrono::duration<double, std::milli>(suspended).count();
-    const double budgetMs = 250.0 + 20.0 * testsupport::perfSlack();
-    std::printf("[bench] HangWatchdog main thread suspended under %zu busy threads: %.1f ms (the deadline 250 ms, budget %.1f ms)\n",
-                load.size(), suspendedMs, budgetMs);
+    const double budgetMs = deadlineMs + 20.0 * testsupport::perfSlack();
+    std::printf("[bench] HangWatchdog main thread suspended under %zu busy threads: %.1f ms (the deadline %.0f ms, budget %.1f ms)\n",
+                load.size(), suspendedMs, deadlineMs, budgetMs);
+    EXPECT_NE(failure.find("timed out"), std::string::npos) << failure;
+    // the stalled walker never answers, so the main thread stays suspended until the deadline ends
+    // the wait (a timeout returns at most a tick early): a shorter gap is a window this loop missed
+    EXPECT_GE(suspendedMs, deadlineMs / 2) << "the suspended window was not measured";
     if (testsupport::perfSlack() > 0.0) {
         EXPECT_LT(suspendedMs, budgetMs);
     }
-    EXPECT_NE(failure.find("timed out"), std::string::npos) << failure;
 }
 #endif
 
