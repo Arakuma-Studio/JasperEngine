@@ -55,6 +55,9 @@ namespace {
         bool pointerKnown = false;       // where the last recorded mouse event left the pointer
         float pointerX = 0.0f, pointerY = 0.0f;
         bool accelerationKnown = false;  // the last recorded accelerometer sample
+        // the record of this frame's accelerometer samples (spec R14: one a frame, the last value)
+        RecordedEvent* accelerationRecord = nullptr;
+        uint32_t accelerationRecordFrame = 0;
         float accelerationX = 0.0f, accelerationY = 0.0f, accelerationZ = 0.0f;
         size_t bytes = 0;
         bool truncated = false;
@@ -313,6 +316,7 @@ bool InputRecorder::begin(const RecordOptions& options, std::string& error){
     s.truncated = false;
     s.pointerKnown = false;
     s.accelerationKnown = false;
+    s.accelerationRecord = nullptr;
     s.checkpoints.clear();
     s.markers.clear();
     // the probes, chosen now (R17)
@@ -397,9 +401,10 @@ bool InputRecorder::record(const RecordedEvent& event, std::string_view text){
             if (event.kind == RecordKind::MouseMove && last && last->kind == RecordKind::MouseMove && last->frame == frame &&
                 Engine::getMouseMode() != MouseMode::CAPTURED) {
                 slot = last;
-            } else if (event.kind == RecordKind::Acceleration && last && last->kind == RecordKind::Acceleration && last->frame == frame) {
-                // the frame's last sample is the one its latch takes
-                slot = last;
+            } else if (event.kind == RecordKind::Acceleration && s.accelerationRecord && s.accelerationRecordFrame == frame) {
+                // the frame's last sample is the one its latch takes: it replaces the frame's record
+                // where that record is (a level, so its place among the frame's events is unseen)
+                slot = s.accelerationRecord;
             } else if (s.bytes + sizeof(RecordedEvent) + (text.empty() ? 0 : text.size() + sizeof(uint32_t)) > s.options.maxBytes) {
                 s.recording = false;
                 s.truncated = true;
@@ -415,6 +420,10 @@ bool InputRecorder::record(const RecordedEvent& event, std::string_view text){
             if (slot) {
                 *slot = event;
                 slot->frame = frame;
+                if (event.kind == RecordKind::Acceleration) {
+                    s.accelerationRecord = slot;
+                    s.accelerationRecordFrame = frame;
+                }
                 if (hasPoint(event.kind))
                     normalizePoint(slot->x, slot->y);
                 if (!text.empty() || event.kind == RecordKind::Text || event.kind == RecordKind::Ime ||
@@ -483,6 +492,7 @@ std::shared_ptr<RecordedInput> InputRecorder::end(){
     s.checkpoints.clear();
     s.markers.clear();
     s.recording = false;
+    s.accelerationRecord = nullptr;
     s.buffer.reset();
     updateActive(s, active);
     return buffer;
