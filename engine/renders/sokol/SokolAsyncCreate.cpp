@@ -271,7 +271,8 @@ namespace {
     // off a software GL), unless gl_no_warm_draws holds them back (GLES until an Adreno/Mali run
     // verifies them: docs/device-tiers.md "GPU quirks")
     bool warmOn(const State& s){
-        return s.warmHeld || s.mode == GpuCreationMode::GlWorker && s.settings.glWarmDraws && !GpuQuirks::active(GpuQuirk::GlNoWarmDraws);
+        // (tests: held, setWarmDrawsHeld)
+        return s.warmHeld || (s.mode == GpuCreationMode::GlWorker && s.settings.glWarmDraws && !GpuQuirks::active(GpuQuirk::GlNoWarmDraws));
     }
 
     // ---------------------------------------------------------------- the worker thread
