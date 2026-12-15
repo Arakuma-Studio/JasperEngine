@@ -522,6 +522,8 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 adb shell settings put system accelerometer_rotation 0
                 adb shell settings put system user_rotation 0
                 sleep 4
+                # the first scene of the cold start: a survivor that starts the game again shows it too
+                adb exec-out screencap -p > "$DIR/cold.png" 2>/dev/null || true
                 before="$(rotation_lines)"
                 for turn in 2 1 3; do
                     turns_seen+="$turn "
@@ -918,8 +920,18 @@ if [[ -n "$TASK_RELAUNCH" && $status -ne 2 ]]; then
     for dir in "${dirs[@]}"; do
         check_status=0
         if [[ -s "$dir/task-relaunch.png" ]]; then
-            # (a game may draw little over a black screen: a field and a button are 1.5%; a dead window draws nothing)
-            python3 "$ROOT/tools/android-screen-check.py" "$dir/task-relaunch.png" --min-detail 0.005 > "$dir/task-relaunch-check.txt" || check_status=$?
+            if [[ " $TASK_RELAUNCH " == *" clear-task "* && "${TASK_RELAUNCH##* }" == clear-task && -s "$dir/cold.png" ]]; then
+                # the game started again in the survivor: its screen is the cold start's first scene (pngdiff,
+                # the golden check's tolerance); the cold screenshot is that golden (scaled, written first)
+                python3 "$ROOT/tools/android-screen-check.py" "$dir/cold.png" --golden "$dir/cold-golden.png" --update --min-detail 0.005 \
+                    > "$dir/cold-check.txt" 2>&1 || true
+                python3 "$ROOT/tools/android-screen-check.py" "$dir/task-relaunch.png" --golden "$dir/cold-golden.png" --min-detail 0.005 \
+                    > "$dir/task-relaunch-check.txt" || check_status=$?
+            else
+                # (the running game kept its state: no cold picture to match; a game may draw little over
+                # black, a field and a button are 1.5%; a dead window draws nothing)
+                python3 "$ROOT/tools/android-screen-check.py" "$dir/task-relaunch.png" --min-detail 0.005 > "$dir/task-relaunch-check.txt" || check_status=$?
+            fi
         else
             echo "no screenshot after the relaunch" > "$dir/task-relaunch-check.txt"; check_status=1
         fi

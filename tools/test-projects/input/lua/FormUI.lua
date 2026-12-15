@@ -30,6 +30,7 @@ function FormUI:onDocumentLoad()
     local form = self.doc:getElementById("form")
     if not email or not form then return end
     self.email = email
+    Log.print("[gate] form loaded")
     email:addEventListener("input", self.onInput)
     form:addEventListener("submit", self.onSubmit)
     self.doc:addEventListener("back", self.onBack)
@@ -37,6 +38,8 @@ end
 
 function FormUI:onScheme()
     self.switches = self.switches + 1
+    -- (what decides the focus, for a run where it does not come)
+    if not self.email then Log.print("[gate] scheme switch " .. self.switches .. ": the form has no e-mail field yet") end
     if self.switches ~= 2 or not self.email then return end
     self.doc.isMenu = true
     self.email:focus()
