@@ -605,6 +605,9 @@ bool NativeEngine::refreshDisplayRotation(){
     JNIEnv* env = getJniEnv();
     const int rotation = env->GetStaticIntField(mJniData.platformClsRef, mJniData.platformDisplayRotation);
     if (rotation == mDisplayRotation) return false;
+    // (a line a change: tools/android-emulator-test.sh --task-relaunch checks a rotation reaches the
+    // activity that runs the engine)
+    if (mDisplayRotation >= 0) jasperengine::Log::print("[android] display rotation %d", rotation);
     mDisplayRotation = rotation;
     if (mJniData.platformIsNaturalPortrait) {
         mNaturalPortrait = env->CallStaticBooleanMethod(mJniData.platformClsRef, mJniData.platformIsNaturalPortrait,

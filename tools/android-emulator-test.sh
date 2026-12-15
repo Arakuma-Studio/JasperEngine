@@ -27,6 +27,20 @@
 #                       engine's 'Graphics:' line), the process still running and no crash; the
 #                       font scale is restored after. The screenshot is the one before it: the
 #                       relaunched scene is still loading after the new view.
+#   --task-relaunch MODE  once the engine's ready line is in and TASK_RELAUNCH_AFTER seconds
+#                       (--task-relaunch-after, default 14) more, start the activity again while it
+#                       lives, as a launcher or a deep link does: MODE clear-task is
+#                       `am start -W -f 0x10008000` (NEW_TASK | CLEAR_TASK: the old instance is
+#                       finished, the new one is created before its onDestroy), stack is
+#                       `am start -W -f 0x18000000` (NEW_TASK | MULTIPLE_TASK: a second instance in a
+#                       task of its own while the first one is NOT finishing, as standard launchMode
+#                       allows). The run then needs one engine run at a time ('engine run started',
+#                       'engine run ended', 'engine run started' in that order, AndroidMain.cpp), a new
+#                       ready line, one MainActivity left (dumpsys), the process still running, a
+#                       rotation reaching it ('[android] display rotation') and a screenshot that is
+#                       not blank (task-relaunch.png, tools/android-screen-check.py); --two-finger-tap
+#                       and --ime act after it, on the surviving instance
+#   --task-relaunch-after SECONDS  when --task-relaunch starts the activity again
 #   --view-loss         once the engine's ready line is in, the app goes to the background (Home),
 #                       gets a trim-memory call (COMPLETE: APP_CMD_LOW_MEMORY without a window drops
 #                       the EGL context) and comes back from the launcher. The run then needs a new
@@ -122,7 +136,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
-    sed -n '2,106p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,118p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -164,6 +178,8 @@ SECONDS_TO_RUN=20
 TWO_FINGER_TAP=0
 TAP_AFTER=10
 RELAUNCH=0
+TASK_RELAUNCH=""
+TASK_RELAUNCH_AFTER=14
 VIEW_LOSS=0
 ONCES=()
 KILL_AFTER=""
@@ -191,6 +207,12 @@ while [[ $# -gt 0 ]]; do
         --two-finger-tap) TWO_FINGER_TAP=1; shift ;;
         --tap-after) TAP_AFTER="$2"; shift 2 ;;
         --relaunch) RELAUNCH=1; shift ;;
+        --task-relaunch)
+            [[ "$2" == clear-task || "$2" == stack ]] || { echo "android-emulator-test: --task-relaunch takes clear-task or stack (got $2)" >&2; exit 2; }
+            TASK_RELAUNCH="$2"; shift 2 ;;
+        --task-relaunch-after)
+            [[ "$2" =~ ^[0-9]+$ ]] || { echo "android-emulator-test: --task-relaunch-after takes seconds (got $2)" >&2; exit 2; }
+            TASK_RELAUNCH_AFTER="$2"; shift 2 ;;
         --view-loss) VIEW_LOSS=1; shift ;;
         --once) ONCES+=("$2"); shift 2 ;;
         --kill-relaunch-after) KILL_AFTER="$2"; shift 2 ;;
@@ -287,7 +309,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
     -v "$ROOT:/src" -w /src \
     -e HOME=/src/build/.cache/home \
     -e APK="$APK_IN" -e BUNDLETOOL="$BUNDLETOOL_IN" -e OUT="/src/$OUT" -e ORDERED="$ORDERED" -e TIMEOUT="$TIMEOUT" -e SECONDS_TO_RUN="$SECONDS_TO_RUN" \
-    -e TWO_FINGER_TAP="$TWO_FINGER_TAP" -e TAP_AFTER="$TAP_AFTER" -e RELAUNCH="$RELAUNCH" -e VIEW_LOSS="$VIEW_LOSS" -e READY="$READY" -e LOCALE_CHANGE="$LOCALE_CHANGE" \
+    -e TWO_FINGER_TAP="$TWO_FINGER_TAP" -e TAP_AFTER="$TAP_AFTER" -e RELAUNCH="$RELAUNCH" -e TASK_RELAUNCH="$TASK_RELAUNCH" -e TASK_RELAUNCH_AFTER="$TASK_RELAUNCH_AFTER" -e VIEW_LOSS="$VIEW_LOSS" -e READY="$READY" -e LOCALE_CHANGE="$LOCALE_CHANGE" \
     -e IME_AFTER="$IME_AFTER" -e IME_EDITOR_INFO="$IME_EDITOR_INFO" \
     -e EXPECT_NATIVE_CRASH="$EXPECT_NATIVE_CRASH" -e KILL_AFTER="$KILL_AFTER" \
     -e SCENES="${SCENES[*]+"${SCENES[*]}"}" -e SETPROPS="$SETPROP_LINES" -e PUSHES="$PUSH_LINES" -e SCREENSHOT_ON_PRESENT="$([[ -n "$GOLDEN" ]] && echo 1 || echo 0)" \
@@ -408,6 +430,68 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             adb shell setprop debug.jasperengine.scene "\"$SCENE\""
             log "launching $PACKAGE${SCENE:+ (scene $SCENE)}"
             adb shell monkey -p "$PACKAGE" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+            # the activity started again while it lives (--task-relaunch): before the taps and the
+            # keyboard, which then act on the instance that survives
+            taskrelaunched=""
+            if [[ -n "$TASK_RELAUNCH" ]]; then
+                start=$SECONDS
+                until adb logcat -d -v tag | grep -q "I/JasperEngine: Engine ready:"; do
+                    (( SECONDS - start > TIMEOUT )) && break
+                    sleep 1
+                done
+                sleep "$TASK_RELAUNCH_AFTER"
+                adb logcat -d -v tag > "$DIR/logcat.txt"
+                readies="$(grep -c "I/JasperEngine: Engine ready:" "$DIR/logcat.txt" || true)"
+                pid="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
+                activity="$(adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$PACKAGE" | tail -1 | tr -d "\r")"
+                if [[ "$TASK_RELAUNCH" == clear-task ]]; then flags=0x10008000; else flags=0x18000000; fi
+                log "starting $activity again while it lives ($TASK_RELAUNCH: am start -W -f $flags)"
+                adb shell am start -W -f "$flags" -n "$activity" > "$DIR/task-relaunch.txt" 2>&1 || true
+                start=$SECONDS
+                while true; do
+                    sleep 2
+                    adb logcat -d -v tag > "$DIR/logcat.txt"
+                    adb logcat -d -v threadtime > "$DIR/logcat-full.txt"
+                    crashes="$(grep -E "FATAL EXCEPTION|Fatal signal|>>> $PACKAGE <<<" "$DIR/logcat-full.txt" | head -10 || true)"
+                    [[ -n "$crashes" ]] && break
+                    (( $(grep -c "I/JasperEngine: Engine ready:" "$DIR/logcat.txt" || true) > readies )) && break
+                    (( SECONDS - start > TIMEOUT )) && break
+                done
+                # frames of the survivor, then a half turn (a quarter turn where the game allows no half turn)
+                [[ -z "$crashes" ]] && sleep 5
+                adb exec-out screencap -p > "$DIR/task-relaunch.png" 2>/dev/null || true
+                rotations="$(grep -c "I/JasperEngine: \[android\] display rotation" "$DIR/logcat.txt" || true)"
+                adb shell settings put system accelerometer_rotation 0
+                for turn in 2 1; do
+                    adb shell settings put system user_rotation "$turn"
+                    sleep 4
+                    adb logcat -d -v tag > "$DIR/logcat.txt"
+                    (( $(grep -c "I/JasperEngine: \[android\] display rotation" "$DIR/logcat.txt" || true) > rotations )) && break
+                done
+                adb shell settings put system user_rotation 0
+                sleep 3
+                adb shell dumpsys activity activities > "$DIR/activities.txt" 2>&1 || true
+                adb logcat -d -v tag > "$DIR/logcat.txt"
+                adb logcat -d -v threadtime > "$DIR/logcat-full.txt"
+                after="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
+                instances="$(grep -E "^ *\* (Hist|ActivityRecord)|Hist #" "$DIR/activities.txt" | grep -c "$PACKAGE/" || true)"
+                runs="$(grep -E "I/JasperEngine: engine run (started|ended)" "$DIR/logcat.txt" | sed -E "s/.*engine run (started|ended).*/\1/" | tr "\n" " ")"
+                if [[ -n "$crashes" ]]; then
+                    taskrelaunched="CRASH        after the $TASK_RELAUNCH relaunch"
+                elif [[ -z "$after" || "$after" != "$pid" ]]; then
+                    taskrelaunched="NOT RUNNING  $PACKAGE in process $pid after the $TASK_RELAUNCH relaunch (now: ${after:-none})"
+                elif [[ "$runs" != "started ended started " ]]; then
+                    taskrelaunched="MISSING      one engine run at a time (started, ended, started; got: ${runs:-no run lines})"
+                elif (( $(grep -c "I/JasperEngine: Engine ready:" "$DIR/logcat.txt" || true) <= readies )); then
+                    taskrelaunched="MISSING      a ready line of the survivor after the $TASK_RELAUNCH relaunch"
+                elif [[ "$instances" != 1 ]]; then
+                    taskrelaunched="MISSING      one MainActivity after the $TASK_RELAUNCH relaunch ($instances in activities.txt)"
+                elif (( $(grep -c "I/JasperEngine: \[android\] display rotation" "$DIR/logcat.txt" || true) <= rotations )); then
+                    taskrelaunched="MISSING      a rotation reaching the survivor ([android] display rotation)"
+                else
+                    taskrelaunched="found        $TASK_RELAUNCH relaunch: one engine run at a time, one MainActivity, a rotation reached it"
+                fi
+            fi
             if [[ "$TWO_FINGER_TAP" == 1 ]]; then
                 ( sleep "$TAP_AFTER"; bash /src/tools/android-two-finger-tap.sh > "$DIR/tap.log" 2>&1 ) &
             fi
@@ -611,6 +695,10 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 echo "$viewloss" >> "$DIR/result.txt"
                 [[ "$viewloss" == found* ]] || result=1
             fi
+            if [[ -n "$taskrelaunched" ]]; then
+                echo "$taskrelaunched" >> "$DIR/result.txt"
+                [[ "$taskrelaunched" == found* ]] || result=1
+            fi
             while IFS= read -r once; do
                 [[ -z "$once" ]] && continue
                 n="$(grep -c -F -- "$once" "$DIR/logcat.txt" || true)"
@@ -702,6 +790,22 @@ if [[ -n "$GOLDEN" && $status -ne 2 ]]; then
             echo "FAIL (screen)" >> "$dir/result.txt"
             (( status == 0 )) && status=1
         fi
+    done
+fi
+
+# the survivor of --task-relaunch draws: its screenshot is not blank
+if [[ -n "$TASK_RELAUNCH" && $status -ne 2 ]]; then
+    dirs=("$ROOT/$OUT")
+    if (( ${#SCENES[@]} )); then dirs=(); for scene in "${SCENES[@]}"; do dirs+=("$ROOT/$OUT/$scene"); done; fi
+    for dir in "${dirs[@]}"; do
+        check_status=0
+        if [[ -s "$dir/task-relaunch.png" ]]; then
+            python3 "$ROOT/tools/android-screen-check.py" "$dir/task-relaunch.png" > "$dir/task-relaunch-check.txt" || check_status=$?
+        else
+            echo "no screenshot after the relaunch" > "$dir/task-relaunch-check.txt"; check_status=1
+        fi
+        sed "s/^/SURVIVOR     /" "$dir/task-relaunch-check.txt" | tee -a "$dir/result.txt" | sed "s/^/android-emulator-test: /"
+        if (( check_status )); then echo "FAIL (survivor screen)" >> "$dir/result.txt"; (( status == 0 )) && status=1; fi
     done
 fi
 
