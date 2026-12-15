@@ -97,6 +97,7 @@ int port(){ return 0; }
 bool pending(){ return false; }
 void serviceRequests(){}
 int goneClientLinesForTests(){ return 0; }
+void setQueuedHookForTests(void (*)(uintptr_t)){}
 
 }
 
@@ -165,6 +166,7 @@ namespace {
     RemoteServer* remoteServer = nullptr;
     std::atomic<bool> remoteRequestsWaiting{false};
     std::atomic<int> remoteGoneClientLines{0};
+    std::atomic<void (*)(uintptr_t)> remoteQueuedHook{nullptr};
 
     // -1 error, 0 timeout, 1 readable
     int remoteWaitReadable(RemoteSocket s, int timeoutMs){
@@ -274,6 +276,8 @@ namespace {
         const uint64_t serial = server.nextSerial++;
         server.waiting.push_back({serial, std::move(request), client});
         remoteRequestsWaiting.store(true);
+        if (auto* hook = remoteQueuedHook.load())
+            hook(static_cast<uintptr_t>(client));
         const auto queuedUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(remoteQueueWaitMs);
         while (true){
             server.answered.wait_for(lock, std::chrono::milliseconds(REMOTE_ACCEPT_WAIT_MS), [&server, serial](){
@@ -513,6 +517,10 @@ bool pending(){
 
 int goneClientLinesForTests(){
     return remoteGoneClientLines.load();
+}
+
+void setQueuedHookForTests(void (*hook)(uintptr_t client)){
+    remoteQueuedHook.store(hook);
 }
 
 void serviceRequests(){

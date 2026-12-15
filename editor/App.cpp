@@ -2729,7 +2729,7 @@ void editor::App::dockProjectTabs(){
 
     auto dockSceneTab = [&](const TabEntry& tab) {
         for (auto& sceneProject : project.getScenes()) {
-            if (sceneProject.opened && sceneProject.filepath.string() == tab.filepath) {
+            if (sceneProject.opened && FileUtils::portablePath(sceneProject.filepath.string()) == tab.filepath) {
                 addNewSceneToDock(sceneProject.id);
                 break;
             }
@@ -2835,7 +2835,7 @@ void editor::App::dockProjectTabs(){
 std::string editor::App::tabWindowName(const TabEntry& tab) const {
     if (tab.type == TabType::SCENE) {
         for (const auto& sceneProject : project.getScenes()) {
-            if (sceneProject.opened && sceneProject.filepath.string() == tab.filepath) {
+            if (sceneProject.opened && FileUtils::portablePath(sceneProject.filepath.string()) == tab.filepath) {
                 return "###Scene" + std::to_string(sceneProject.id);
             }
         }

@@ -34,8 +34,11 @@
 #include "vertexcolor/VertexColorFile.h"
 #include "vertexcolor/VertexColorInspector.h"
 
+#include <array>
+#include <cmath>
 #include <fstream>
 #include <map>
+#include <random>
 #include <set>
 #include <string_view>
 
@@ -70,6 +73,86 @@ namespace vertex_color_output_test {
         return build.glb();
     }
 
+    // 4 x 4 flat quads, each with vertices of its own and its UVs inside its own cell of a 4 x 4
+    // atlas, so the corners the quads share are UV seams; the triangles shuffled and the first one
+    // twice (a duplicate triangle). `height` moves every vertex up.
+    std::vector<uint8_t> atlasQuadModel(float height = 0.0f) {
+        editor::test::GltfBuild build;
+        std::vector<float> positions, normals, uvs;
+        std::vector<std::array<uint32_t, 3>> triangles;
+        for (int j = 0; j < 4; j++) {
+            for (int i = 0; i < 4; i++) {
+                const int cell = 15 - (i + j * 4);
+                const uint32_t base = (uint32_t)(positions.size() / 3);
+                for (int dj = 0; dj < 2; dj++) {
+                    for (int di = 0; di < 2; di++) {
+                        positions.insert(positions.end(), {(float)(i + di) / 4.0f, height, (float)(j + dj) / 4.0f});
+                        normals.insert(normals.end(), {0.0f, 1.0f, 0.0f});
+                        uvs.insert(uvs.end(), {((float)(cell % 4) + 0.25f + 0.5f * (float)di) / 4.0f, ((float)(cell / 4) + 0.25f + 0.5f * (float)dj) / 4.0f});
+                    }
+                }
+                triangles.push_back({base, base + 2, base + 1});
+                triangles.push_back({base + 1, base + 2, base + 3});
+            }
+        }
+        std::mt19937 random(5u);
+        std::shuffle(triangles.begin(), triangles.end(), random);
+        triangles.push_back(triangles.front());
+        std::vector<uint32_t> indices;
+        for (const auto& t : triangles) indices.insert(indices.end(), t.begin(), t.end());
+        nlohmann::ordered_json primitive = {{"attributes", nlohmann::ordered_json::object()}};
+        primitive["attributes"]["POSITION"] = build.addFloats(positions, 3, gltf::ARRAY_BUFFER, true);
+        primitive["attributes"]["NORMAL"] = build.addFloats(normals, 3, gltf::ARRAY_BUFFER);
+        primitive["attributes"]["TEXCOORD_0"] = build.addFloats(uvs, 2, gltf::ARRAY_BUFFER);
+        primitive["indices"] = build.addIndices(indices, gltf::UNSIGNED_SHORT);
+        build.json["meshes"].push_back({{"name", "Tiles"}, {"primitives", nlohmann::ordered_json::array({primitive})}});
+        build.json["nodes"] = nlohmann::ordered_json::array({{{"name", "Tiles"}, {"mesh", 0}}});
+        build.json["scenes"] = nlohmann::ordered_json::array({{{"nodes", {0}}}});
+        build.json["scene"] = 0;
+        return build.glb();
+    }
+
+    // the atlas: a 16-pixel square of its own color per cell
+    Vector4 atlasCellColor(int cell) {
+        return Vector4((float)(cell % 4) / 3.0f, (float)(cell / 4) / 3.0f, cell % 2 ? 1.0f : 0.25f, 1.0f);
+    }
+
+    Vector4 atlasColorAt(float u, float v) {
+        return atlasCellColor((int)std::floor(v * 4.0f) * 4 + (int)std::floor(u * 4.0f));
+    }
+
+    vc::Op atlasOp() {
+        auto image = std::make_shared<vc::Image>();
+        image->width = image->height = 64;
+        image->wrap = false;
+        for (int y = 0; y < 64; y++)
+            for (int x = 0; x < 64; x++) image->pixels.push_back(atlasCellColor((y / 16) * 4 + x / 16));
+        vc::Op op;
+        op.type = vc::OpType::FromTexture;
+        op.image = image;
+        return op;
+    }
+
+    // a vertex by where it is and its UV (the file's and the painted mesh's share these values)
+    using VcCornerKey = std::array<long, 5>;
+    VcCornerKey cornerKey(const Vector3& p, const Vector2& uv) {
+        auto q = [](float x) { return std::lround((double)x * 1e4); };
+        return {q(p.x), q(p.y), q(p.z), q(uv.x), q(uv.y)};
+    }
+
+    // the file primitive's POSITION and TEXCOORD_0 as keys, per vertex
+    std::vector<VcCornerKey> fileKeys(const GltfDocument& doc, const GltfDocument::Json& primitive) {
+        std::vector<float> positions, uvs;
+        int components = 0;
+        std::string error;
+        EXPECT_TRUE(doc.readAccessorFloats(primitive["attributes"]["POSITION"].get<size_t>(), positions, components, error)) << error;
+        EXPECT_TRUE(doc.readAccessorFloats(primitive["attributes"]["TEXCOORD_0"].get<size_t>(), uvs, components, error)) << error;
+        std::vector<VcCornerKey> keys;
+        for (size_t v = 0; v < positions.size() / 3; v++)
+            keys.push_back(cornerKey(Vector3(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]), Vector2(uvs[v * 2], uvs[v * 2 + 1])));
+        return keys;
+    }
+
     class VertexColorOutput : public VertexColorSceneTest {
     protected:
         // a model in the assets (the cook tests' by default), on a Model of the scene
@@ -82,6 +165,30 @@ namespace vertex_color_output_test {
             model.filename.set(file, project->getAssetDatabase().getAssetGuid(path));
             model.mergeStaticMeshes = merged;
             EXPECT_TRUE(scene()->getSystem<MeshSystem>()->loadGLTF(entity, path.string()));
+            return entity;
+        }
+
+        // a model in the assets whose GameObject draws it as the default import made it (Optimize
+        // Mesh Everything, Weld Vertices, Lossless): what the editor shows until a painted model's
+        // cook in the file's order loads. The Model still names the source.
+        Entity addCookedModel(const std::string& file, const std::vector<uint8_t>& bytes) {
+            const fs::path path = project->getAssetsPath() / file;
+            std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), (std::streamsize)bytes.size());
+            project->onAssetFilesChanged(project->getAssetDatabase().importAssets(path));
+            ModelCookRequest request;
+            request.source = path;
+            request.assetPath = file;
+            request.settings.optimizeMesh = OptimizeMesh::Everything;
+            request.settings.meshCompression = MeshCompression::Lossless;
+            std::vector<uint8_t> glb;
+            ModelCookRecord record;
+            std::string error;
+            EXPECT_TRUE(ModelCooker::cookToMemory(request, glb, record, error)) << error;
+            const fs::path cooked = dir.path() / ("cooked " + file);
+            std::ofstream(cooked, std::ios::binary).write(reinterpret_cast<const char*>(glb.data()), (std::streamsize)glb.size());
+            const Entity entity = track(std::make_unique<Model>(scene()), "Tiles");
+            EXPECT_TRUE(scene()->getSystem<MeshSystem>()->loadGLTF(entity, cooked.string()));
+            scene()->getComponent<ModelComponent>(entity).filename.set(file, project->getAssetDatabase().getAssetGuid(path));
             return entity;
         }
 
@@ -411,6 +518,187 @@ TEST_F(VertexColorOutput, ExportAsModelWritesEachMergedSubmeshIntoItsPrimitive) 
     const std::vector<vce::TargetInfo> reloaded = vce::listTargets(project.get(), sceneId, statue);
     ASSERT_EQ(reloaded.size(), 3u);
     for (size_t i = 0; i < 3; i++) EXPECT_EQ(reloaded[i].vertexCount, targets[i].vertexCount) << "the same merged submeshes";
+}
+
+// R9, R61: a model painted as its import made it (Optimize Mesh reorders its triangles and
+// vertices; a painted model is cooked again in the file's order, and a bake can come before that
+// cook loads) is written in the file's own order, each vertex and corner with the value painted
+// at its place, across UV seams and a duplicate triangle
+TEST_F(VertexColorOutput, ExportAsModelMapsAReorderedImportBackToTheFile) {
+    const Entity tiles = addCookedModel("tiles.glb", atlasQuadModel());
+    const vc::TargetKey key = firstKey(tiles);
+    const std::shared_ptr<const vc::MeshView> view = vc::sceneMeshView(scene(), tiles, key);
+    ASSERT_NE(view, nullptr);
+    std::string error;
+    GltfDocument source;
+    ASSERT_TRUE(source.load(project->getAssetsPath() / "tiles.glb", error)) << error;
+    const std::vector<uint32_t> fileOrder = indicesOf(source, 0, 0);
+    ASSERT_NE(view->indices, fileOrder) << "the import reordered the triangles (else this tests nothing)";
+    ASSERT_EQ(view->vertexCount(), positionsOf(source, 0, 0).size() / 3) << "and welded nothing";
+    ASSERT_TRUE(edit(tiles, {atlasOp()}).ok);
+
+    // without the split: one value per file vertex, its atlas cell's
+    vce::ExportModelOptions options;
+    options.path = "tiles plain.glb";
+    options.splitHardEdges = false;
+    ASSERT_TRUE(vce::exportAsModel(project.get(), sceneId, tiles, options, &error)) << error;
+    GltfDocument plain;
+    ASSERT_TRUE(plain.load(project->getAssetsPath() / options.path, error)) << error;
+    {
+        const GltfDocument::Json& primitive = plain.json()["meshes"][0]["primitives"][0];
+        std::vector<float> colors, uvs;
+        std::vector<uint32_t> indices;
+        colorsIn(plain, primitive, colors, indices);
+        EXPECT_EQ(indices, fileOrder) << "the file's own order";
+        int components = 0;
+        ASSERT_TRUE(plain.readAccessorFloats(primitive["attributes"]["TEXCOORD_0"].get<size_t>(), uvs, components, error)) << error;
+        ASSERT_EQ(colors.size() / 4, uvs.size() / 2);
+        for (size_t v = 0; v < uvs.size() / 2; v++) {
+            const Vector4 expected = atlasColorAt(uvs[v * 2], uvs[v * 2 + 1]);
+            EXPECT_NEAR(colors[v * 4], expected.x, 3e-3f) << "vertex " << v;
+            EXPECT_NEAR(colors[v * 4 + 1], expected.y, 3e-3f) << "vertex " << v;
+            EXPECT_NEAR(colors[v * 4 + 2], expected.z, 3e-3f) << "vertex " << v;
+        }
+    }
+
+    // with hard edges split: each corner of the file holds the corner painted at its place (one face
+    // green, not one of the duplicate pair)
+    std::map<std::array<uint32_t, 3>, std::vector<uint32_t>> copies;
+    for (uint32_t t = 0; t < view->triangleCount(); t++) {
+        std::array<uint32_t, 3> corners = {view->indices[t * 3], view->indices[t * 3 + 1], view->indices[t * 3 + 2]};
+        std::sort(corners.begin(), corners.end());
+        copies[corners].push_back(t);
+    }
+    std::vector<uint32_t> twins;
+    uint32_t single = 0;
+    for (const auto& [corners, list] : copies) {
+        if (list.size() == 2) twins = list;
+        if (list.size() == 1) single = list[0];
+    }
+    ASSERT_EQ(twins.size(), 2u) << "the duplicate triangle is in the import";
+    vc::Op faces;
+    faces.type = vc::OpType::Set;
+    faces.target.kind = vc::TargetKind::Faces;
+    faces.target.ids = {single};
+    faces.value = kGreen;
+    const vce::EditResult hard = edit(tiles, {faces});
+    ASSERT_TRUE(hard.ok) << hard.error;
+    ASSERT_GT(hard.targets[0].splitVertices, 0u);
+    const vc::TargetData* data = vce::targetData(project.get(), sceneId, tiles, key);
+    ASSERT_NE(data, nullptr);
+    std::map<std::array<VcCornerKey, 3>, std::map<VcCornerKey, Vector4>> painted;
+    for (uint32_t t = 0; t < view->triangleCount(); t++) {
+        std::array<VcCornerKey, 3> keys;
+        for (uint32_t k = 0; k < 3; k++) keys[k] = cornerKey(view->positions[view->indices[t * 3 + k]], view->uv0[view->indices[t * 3 + k]]);
+        std::map<VcCornerKey, Vector4> values;
+        for (uint32_t k = 0; k < 3; k++) values[keys[k]] = data->cornerValue(t * 3 + k, view->indices);
+        std::sort(keys.begin(), keys.end());
+        painted[keys] = values;
+    }
+    options.path = "tiles split.glb";
+    options.splitHardEdges = true;
+    ASSERT_TRUE(vce::exportAsModel(project.get(), sceneId, tiles, options, &error)) << error;
+    GltfDocument split;
+    ASSERT_TRUE(split.load(project->getAssetsPath() / options.path, error)) << error;
+    const GltfDocument::Json& primitive = split.json()["meshes"][0]["primitives"][0];
+    std::vector<float> colors;
+    std::vector<uint32_t> indices;
+    colorsIn(split, primitive, colors, indices);
+    const std::vector<VcCornerKey> keys = fileKeys(split, primitive);
+    ASSERT_EQ(keys.size(), colors.size() / 4);
+    EXPECT_GT(keys.size(), positionsOf(source, 0, 0).size() / 3) << "hard edges split in the file";
+    ASSERT_EQ(indices.size(), fileOrder.size());
+    size_t green = 0;
+    for (size_t t = 0; t < indices.size() / 3; t++) {
+        std::array<VcCornerKey, 3> triangle = {keys[indices[t * 3]], keys[indices[t * 3 + 1]], keys[indices[t * 3 + 2]]};
+        std::sort(triangle.begin(), triangle.end());
+        const auto found = painted.find(triangle);
+        ASSERT_NE(found, painted.end()) << "triangle " << t << " is a painted triangle";
+        for (uint32_t k = 0; k < 3; k++) {
+            const uint32_t v = indices[t * 3 + k];
+            const Vector4 expected = found->second.at(keys[v]);
+            EXPECT_NEAR(colors[v * 4], expected.x, 3e-3f) << "triangle " << t << " corner " << k;
+            EXPECT_NEAR(colors[v * 4 + 1], expected.y, 3e-3f) << "triangle " << t << " corner " << k;
+            EXPECT_NEAR(colors[v * 4 + 2], expected.z, 3e-3f) << "triangle " << t << " corner " << k;
+            if (expected == kGreen) green++;
+        }
+    }
+    EXPECT_EQ(green, 3u) << "the green face's three corners";
+
+    // the two copies of the duplicate triangle painted apart: which file copy is which cannot be
+    // told, so the bake stops rather than guess
+    faces.target.ids = {twins[0]};
+    ASSERT_TRUE(edit(tiles, {faces}).ok);
+    options.path = "tiles twins.glb";
+    EXPECT_FALSE(vce::exportAsModel(project.get(), sceneId, tiles, options, &error));
+    EXPECT_NE(error.find("match several painted triangles of different colors"), std::string::npos) << error;
+}
+
+// R61: the import welds equal vertices of the file (Weld Vertices): each file vertex takes the value
+// of the vertex it was merged into
+TEST_F(VertexColorOutput, ExportAsModelGivesWeldedVerticesTheirMergedValue) {
+    editor::test::GltfBuild build;
+    editor::test::GridOptions grid;
+    grid.quads = 6;
+    grid.welded = false;
+    // (the primitive first: adding its accessors moves build.json's members)
+    const nlohmann::ordered_json gridPrimitive = editor::test::addGridPrimitive(build, grid);
+    build.json["meshes"].push_back({{"name", "Grid"}, {"primitives", nlohmann::ordered_json::array({gridPrimitive})}});
+    build.json["nodes"] = nlohmann::ordered_json::array({{{"name", "Grid"}, {"mesh", 0}}});
+    build.json["scenes"] = nlohmann::ordered_json::array({{{"nodes", {0}}}});
+    build.json["scene"] = 0;
+    const Entity tiles = addCookedModel("grid.glb", build.glb());
+    const vc::TargetKey key = firstKey(tiles);
+    const std::shared_ptr<const vc::MeshView> view = vc::sceneMeshView(scene(), tiles, key);
+    ASSERT_NE(view, nullptr);
+    std::string error;
+    GltfDocument source;
+    ASSERT_TRUE(source.load(project->getAssetsPath() / "grid.glb", error)) << error;
+    ASSERT_LT(view->vertexCount(), positionsOf(source, 0, 0).size() / 3) << "the import welded the file's vertices";
+    ASSERT_TRUE(edit(tiles, {atlasOp()}).ok);
+    const vc::TargetData* data = vce::targetData(project.get(), sceneId, tiles, key);
+    ASSERT_NE(data, nullptr);
+    std::map<VcCornerKey, Vector4> painted;
+    for (uint32_t v = 0; v < view->vertexCount(); v++) painted[cornerKey(view->positions[v], view->uv0[v])] = data->base[v];
+
+    vce::ExportModelOptions options;
+    options.path = "grid painted.glb";
+    options.splitHardEdges = false;
+    ASSERT_TRUE(vce::exportAsModel(project.get(), sceneId, tiles, options, &error)) << error;
+    GltfDocument doc;
+    ASSERT_TRUE(doc.load(project->getAssetsPath() / options.path, error)) << error;
+    const GltfDocument::Json& primitive = doc.json()["meshes"][0]["primitives"][0];
+    std::vector<float> colors;
+    std::vector<uint32_t> indices;
+    colorsIn(doc, primitive, colors, indices);
+    const std::vector<VcCornerKey> keys = fileKeys(doc, primitive);
+    ASSERT_EQ(keys.size(), positionsOf(source, 0, 0).size() / 3) << "the file's vertices, not the welded ones";
+    ASSERT_EQ(colors.size() / 4, keys.size());
+    for (size_t v = 0; v < keys.size(); v++) {
+        const auto found = painted.find(keys[v]);
+        ASSERT_NE(found, painted.end()) << "vertex " << v;
+        EXPECT_NEAR(colors[v * 4], found->second.x, 3e-3f) << "vertex " << v;
+        EXPECT_NEAR(colors[v * 4 + 1], found->second.y, 3e-3f) << "vertex " << v;
+        EXPECT_NEAR(colors[v * 4 + 2], found->second.z, 3e-3f) << "vertex " << v;
+    }
+}
+
+// R61: a file whose triangles are not the painted ones in another order stops the bake, saying what
+// differs and what to do (never two equal counts as a mismatch)
+TEST_F(VertexColorOutput, ExportAsModelRefusesAFileThatNoLongerMatchesItsPaint) {
+    const Entity tiles = addCookedModel("moved.glb", atlasQuadModel());
+    ASSERT_TRUE(edit(tiles, {atlasOp()}).ok);
+    const std::vector<uint8_t> moved = atlasQuadModel(0.5f);
+    std::ofstream(project->getAssetsPath() / "moved.glb", std::ios::binary).write(reinterpret_cast<const char*>(moved.data()), (std::streamsize)moved.size());
+    vce::ExportModelOptions options;
+    options.path = "moved painted.glb";
+    std::string error;
+    EXPECT_FALSE(vce::exportAsModel(project.get(), sceneId, tiles, options, &error));
+    EXPECT_NE(error.find("does not map back to the file's node 0 primitive 0"), std::string::npos) << error;
+    EXPECT_NE(error.find("match no painted triangle"), std::string::npos) << error;
+    EXPECT_NE(error.find("read_console shows vertex_colors_remapped"), std::string::npos) << error;
+    EXPECT_EQ(error.find("vertices and"), std::string::npos) << "no count pairs: " << error;
+    EXPECT_FALSE(fs::exists(project->getAssetsPath() / options.path));
 }
 
 // ---- Bake to Texture (R62)
