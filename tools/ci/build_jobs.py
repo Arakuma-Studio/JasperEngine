@@ -7,7 +7,9 @@ as the machine's memory holds, never more than its cores. Prints the number.
 A unity unit (UNITY=1: 16 sources a compile) or a sanitizer build's (SANITIZE set) takes about
 UNITY_GB at its peak, another unit about GB. Ninja's default (cores + 2) is for the cores alone: on a
 Namespace 8x16 runner it ran 10 unity compiles and the kernel killed the build at [1241/2310]
-(nightly 46187736762), where GitHub's 4x16 had run 6.
+(nightly 46187736762), where GitHub's 4x16 had run 6. At 2 GB a plain unit, 8 editor compiles on that
+runner were killed from 2026-12-15 13:54Z on (exit 137 mid editor objects: queue runs 49559291095,
+49565878966, 49568899123 and more): a plain unit now counts 2.5 GB, 6 compiles there.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ import ctypes
 import os
 import sys
 
-GB = 2          # a unit's peak memory, GB
+GB = 2.5        # a unit's peak memory, GB
 UNITY_GB = 4    # a unity or sanitizer unit's
 
 
@@ -24,7 +26,7 @@ def build_jobs(cores: int, memory_gb: float, unity: bool = False, sanitize: bool
     """min(cores, memory / a unit's memory), at least 1; memory to the nearest GB (a 16 GB machine
     reports 15.6 GiB to its kernel)."""
     per_job = UNITY_GB if unity or sanitize else GB
-    return max(1, min(cores, int(round(memory_gb)) // per_job))
+    return max(1, min(cores, int(round(memory_gb) // per_job)))
 
 
 def memory_gb() -> float:

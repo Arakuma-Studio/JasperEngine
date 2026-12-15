@@ -10,6 +10,8 @@
 #include "RmlRenderer.h"
 #include "htmlui/HtmlUIInspector.h"
 #include "subsystem/UIDocumentSystem.h"
+#include "object/Camera.h"
+#include "texture/Framebuffer.h"
 
 #include <chrono>
 #include <filesystem>
@@ -432,6 +434,39 @@ TEST_F(ScriptElementTest, RenderStats){
     });
     EXPECT_EQ(luaString("doc:getRenderStats().drawCalls"), std::to_string(stats.drawCalls));
     EXPECT_EQ(luaString("doc:getRenderStats().atlasBytes"), std::to_string(stats.atlasBytes));
+}
+
+// #1078: el:setTexture(framebuffer) shows a camera's target in an <img>, nil gives the src back;
+// anything else than a Framebuffer or nil, an element that is not an <img> and a dead element raise
+TEST_F(ScriptElementTest, SetTextureTakesAFramebufferOrNil){
+    Camera& camera = fixture->add<Camera>();
+    camera.setRenderToTexture(true);
+    camera.setFramebufferSize(32, 16);
+    ASSERT_TRUE(luabridge::push(L, camera.getFramebuffer()));
+    lua_setglobal(L, "fb");
+    EXPECT_LUA(R"lua(
+        el = doc:createElement("img")
+        doc:getElementById("outer"):appendChild(el)
+        el:setTexture(fb)
+    )lua");
+    UIElement image = document->getElementById("outer").getLastElementChild();
+    ASSERT_EQ(image.getTagName(), "img");
+    EXPECT_TRUE(image.hasTexture());
+    EXPECT_LUA("el:setTexture(nil)");
+    EXPECT_FALSE(image.hasTexture());
+    EXPECT_LUA("el:setTexture(fb); el:setTexture()");
+    EXPECT_FALSE(image.hasTexture());
+
+    std::string error = lua("el:setTexture('ui/a.png')");
+    EXPECT_NE(error.find("must be a Framebuffer (camera:getFramebuffer()) or nil"), std::string::npos) << error;
+    error = lua("doc:getElementById('btn'):setTexture(fb)");
+    EXPECT_NE(error.find("UIElement.setTexture: <div> is not an <img>"), std::string::npos) << error;
+    // a dead element: its document is replaced
+    ASSERT_TRUE(document->load("ecs/basic.rml"));
+    setDocumentGlobal();
+    error = lua("el:setTexture(fb)");
+    EXPECT_NE(error.find(kHtmlUIDeadElementMessage), std::string::npos) << error;
+    lua("fb = nil");
 }
 
 // S93 R28 (AC32): a keyword reads back as the first name registered for its value: 'hidden', not its alias 'collapse'

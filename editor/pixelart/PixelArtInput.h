@@ -33,6 +33,14 @@ namespace jasperengine::editor::pixelart {
     // scene and are read from their files by inputFromProject
     std::vector<uint32_t> scopeScenes(Project& project, const Scope& scope, std::vector<PixelProblem>& errors);
 
+    // the scene files of the project's assets that its scene list does not name (the Project
+    // scope reads them; another checkout's out-of-build scenes), project-relative and sorted
+    std::vector<std::string> unlistedSceneFiles(Project& project);
+    // what a check without `scenes` says of them: check_pixel_art's next, and the result's
+    // unlisted_scenes {count, paths (the first 10)} (the CLI's pixel_art carries it too)
+    std::string unlistedScenesNote(size_t count);
+    nlohmann::json unlistedScenesJson(const std::vector<std::string>& files);
+
     // the project-relative path a finding names a scene by
     std::string scenePathOf(const Project& project, const SceneProject& scene);
 

@@ -5,14 +5,18 @@
 // fork P4-1): a page (a document, or an HTML document's <body>) that paints no background is
 // not hit itself, so the pointer goes on to the next document below in z-order, then to the
 // game. Hover, presses, releases, wheel and touches follow it; a press keeps its capture; a
-// press nothing takes releases the focus; the game sees only what no document took.
+// press nothing takes releases the focus; the game sees only what no document took. An input
+// script's target is the element's drawn centre where this routing reaches it (#1074).
 
 #include "InspectorTestCommon.h"
 
 #include "Engine.h"
 #include "HtmlUIContext.h"
 #include "Input.h"
+#include "input/InputReplay.h"
+#include "input/InputScript.h"
 #include "object/ui/UIDataModel.h"
+#include "object/ui/UIElement.h"
 #include "object/ui/UIEvent.h"
 #include "object/ui/UIValue.h"
 #include "htmlui/compat/DiagnosticCodes.h"
@@ -627,4 +631,173 @@ TEST_F(InputPassThroughTest, ADataEventBindingTakesThePointer){
     GpuEnvironment::drawFrames(1);
     EXPECT_EQ(gameDowns, 0);
     EXPECT_EQ(model.get("count").asNumber(), 1.0);
+}
+
+// ---- input script targets (#1074): the runtime's resolver taps the drawn centre of the element, as the
+// pointer routing above reaches it
+
+namespace {
+
+    // the reporter's tray: centred with a translate, the button at its right end
+    const char* kTrayBody =
+        "<div style=\"display:flex;position:absolute;left:50%;bottom:29px;width:380px;transform:translateX(-50%);justify-content:flex-end\">\n"
+        "    <button id=\"menu\" style=\"width:84px;height:80px\">Open</button>\n"
+        "</div>";
+
+    class InputTargetTest : public InputPassThroughTest {
+    protected:
+        // an input script of `events` run frame by frame by the runtime's player (a player's
+        // --input-script, Test.input), no frame drawn in between
+        std::unique_ptr<input::ScriptPlayer> replay(const std::string& events){
+            auto script = std::make_shared<input::ParsedScript>();
+            std::string error;
+            EXPECT_TRUE(input::parseScript(R"({"format": "jasperengine-input", "version": 1, "kind": "script", "events": )" + events + "}",
+                                           *script, error)) << error;
+            auto player = std::make_unique<input::ScriptPlayer>(script, input::runtimePlayerHost(), input::PlayOptions());
+            for (uint64_t frame = 0; frame < 30 && player->beforeFrame(frame); frame++){
+            }
+            EXPECT_TRUE(player->finished());
+            return player;
+        }
+
+        // taps #menu by its selector: the click reaches it, at the reported canvas point
+        void expectTapLands(const UIDocument& document, float x, float y, const std::string& what){
+            Counter& menu = listen(element(document, "menu"), {"click"});
+            const std::unique_ptr<input::ScriptPlayer> player = replay(R"([{"type": "touch", "action": "tap", "target": "#menu", "hold_frames": 3}])");
+            EXPECT_FALSE(player->report().failed) << what << ": " << player->errorText();
+            EXPECT_EQ(menu["click"], 1) << what << ": the button's handler ran";
+            ASSERT_FALSE(player->report().targets.empty()) << what;
+            EXPECT_NEAR(player->report().targets[0].canvas.x, x, 0.5f) << what;
+            EXPECT_NEAR(player->report().targets[0].canvas.y, y, 0.5f) << what;
+            EXPECT_EQ(gameTouches, 0) << what << ": the tap was the document's";
+        }
+
+        // the centre of the element's layout box (no transforms), document px
+        Rml::Vector2f layoutCentre(const UIDocument& document, const char* id){
+            const Rect box = document.getElementById(id).getBoundingBox();
+            const float scale = (float)context()->GetDimensions().x / (float)Engine::getCanvasWidth();
+            return Rml::Vector2f((box.getX() + box.getWidth() / 2.0f) * scale, (box.getY() + box.getHeight() / 2.0f) * scale);
+        }
+
+        // a button in a panel transformed by `transform`; panel centre (600, 300), the button's layout centre (740, 340)
+        void tapUnderTransformedPanel(const char* transform, float x, float y){
+            UIDocument document = add("panel", std::string("html, body { margin: 0; }\n"
+                                      ".panel { position: absolute; left: 400px; top: 200px; width: 400px; height: 200px; background: #334; transform: ") +
+                                      transform + "; }\n#menu { position: absolute; left: 300px; top: 100px; width: 80px; height: 80px; box-sizing: border-box; }\n",
+                                      "<div class=\"panel\"><button id=\"menu\">Open</button></div>", 0);
+            ASSERT_TRUE(fixture->waitUntilLoaded());
+            expectTapLands(document, x, y, transform);
+        }
+
+        // the centre of the element's drawn border box, document px
+        Rml::Vector2f drawnCentre(const UIDocument& document, const char* id){
+            const UIRect rect = document.getElementById(id).getBoundingClientRect();
+            return Rml::Vector2f(rect.x + rect.width / 2.0f, rect.y + rect.height / 2.0f);
+        }
+    };
+
+}
+
+// the issue's markup at 1280x720 after frames were drawn: the tap lands on the button where it is drawn
+// (the layout box, 190 px to the right, is empty: the tap fell through to the game)
+TEST_F(InputTargetTest, TapReachesAButtonUnderATranslatedParent){
+    UIDocument document = add("tray", "html, body { margin: 0; }\n", kTrayBody, 0);
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    const Rml::Vector2f drawn = drawnCentre(document, "menu");
+    ASSERT_NEAR(layoutCentre(document, "menu").x - drawn.x, 190.0f, 0.5f) << "the frames drew the translate";
+    expectTapLands(document, drawn.x, drawn.y, "translateX(-50%)");
+}
+
+// the same centred with flex, no transform: unchanged
+TEST_F(InputTargetTest, TapReachesAFlexCentredButton){
+    UIDocument document = add("flex", "html, body { margin: 0; }\n",
+                              "<div style=\"display:flex;position:absolute;left:0;right:0;bottom:29px;justify-content:center\">"
+                              "<div style=\"display:flex;width:380px;justify-content:flex-end\"><button id=\"menu\" style=\"width:84px;height:80px\">Open</button></div></div>", 0);
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    const Rml::Vector2f drawn = drawnCentre(document, "menu");
+    expectTapLands(document, drawn.x, drawn.y, "flex");
+}
+
+// a scaled and a rotated ancestor: the centre is the transformed box's
+TEST_F(InputTargetTest, TapReachesAButtonUnderAScaledParent){
+    tapUnderTransformedPanel("scale(0.5)", 670.0f, 320.0f);   // 600 + 140 / 2, 300 + 40 / 2
+}
+
+TEST_F(InputTargetTest, TapReachesAButtonUnderARotatedParent){
+    tapUnderTransformedPanel("rotate(90deg)", 560.0f, 440.0f);   // (140, 40) turned clockwise: (-40, 140)
+}
+
+// a document laid out at twice the canvas (a reference size): the drawn centre in canvas px
+TEST_F(InputTargetTest, TapReachesAButtonInAReferenceSizedDocument){
+    UIDocument document = add("tray", "html, body { margin: 0; }\n", kTrayBody, 0);
+    system().setReferenceSize(2560, 1440);
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    ASSERT_EQ(context()->GetDimensions().x, 2560) << "laid out at 2560 px";
+    const Rml::Vector2f drawn = drawnCentre(document, "menu");
+    ASSERT_NEAR(layoutCentre(document, "menu").x - drawn.x, 190.0f, 0.5f) << "the frames drew the translate";
+    expectTapLands(document, drawn.x / 2.0f, drawn.y / 2.0f, "reference size");
+    system().clearReferenceSize();
+}
+
+// before any frame is drawn (the UI's shaders still compiling drop the frames, and the transforms are
+// computed when a frame draws): the target is still the centre the frame will draw
+TEST_F(InputTargetTest, TargetBeforeAnyFrameIsDrawn){
+    UIDocument document = add("tray", "html, body { margin: 0; }\n", kTrayBody, 0);
+    system().update(0);
+    ASSERT_GT(document.getElementById("menu").getBoundingBox().getWidth(), 0.0f) << "laid out";
+    const Rml::Vector2f layout = layoutCentre(document, "menu");
+    expectTapLands(document, layout.x - 190.0f, layout.y, "no frame drawn");
+}
+
+// a covered target fails the step and names the cover; with two matches the first shown one is the
+// target, never another one the pointer could reach
+TEST_F(InputTargetTest, ACoveredTargetFailsTheStep){
+    UIDocument document = add("covered", "html, body { margin: 0; }\n"
+                              "button { position: absolute; width: 120px; height: 40px; box-sizing: border-box; }\n"
+                              "#a { left: 100px; top: 100px; }\n#b { left: 400px; top: 100px; }\n"
+                              "#dim { position: absolute; left: 50px; top: 50px; width: 250px; height: 200px; background: rgba(0, 0, 0, 0.5); }\n",
+                              "<button id=\"a\" class=\"item\">A</button><button id=\"b\" class=\"item\">B</button><div id=\"dim\"></div>", 0);
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    Counter& a = listen(element(document, "a"), {"click"});
+    Counter& b = listen(element(document, "b"), {"click"});
+
+    std::unique_ptr<input::ScriptPlayer> player = replay(R"([{"type": "touch", "action": "tap", "target": "#a"}])");
+    EXPECT_TRUE(player->report().failed);
+    EXPECT_EQ(player->errorText(), "Event 0 (touch tap): target \"#a\": its centre (160, 120) is under #dim, which takes the pointer there: "
+                                   "close or move what covers it first");
+
+    player = replay(R"([{"type": "touch", "action": "tap", "target": ".item"}])");
+    EXPECT_TRUE(player->report().failed);
+    EXPECT_NE(player->errorText().find("is under #dim"), std::string::npos) << player->errorText();
+    EXPECT_NE(player->errorText().find("matched 2 elements and the first shown one is #a"), std::string::npos) << player->errorText();
+    EXPECT_EQ(a["click"], 0);
+    EXPECT_EQ(b["click"], 0) << "the other match is not tapped instead";
+    EXPECT_EQ(gameTouches, 0);
+
+    // uncovered, the first match is tapped
+    document.getElementById("dim").setStyleProperty("display", "none");
+    player = replay(R"([{"type": "touch", "action": "tap", "target": ".item"}])");
+    EXPECT_FALSE(player->report().failed) << player->errorText();
+    EXPECT_EQ(a["click"], 1);
+    EXPECT_EQ(b["click"], 0);
+}
+
+// a page above takes the tap only as the routing above says: a transparent one without a press listener lets
+// the target below be tapped; with a click listener on its document it takes every press, and the target
+// below fails, naming that page
+TEST_F(InputTargetTest, APageAboveCoversOnlyWhenItTakesThePointer){
+    UIDocument lower = add("lower", "html, body { margin: 0; }\n"
+                           "#menu { position: absolute; left: 100px; top: 100px; width: 120px; height: 40px; box-sizing: border-box; }\n",
+                           "<button id=\"menu\">Menu</button>", 0);
+    UIDocument upper = add("upper", "html, body { margin: 0; }\n", "<p>HUD</p>", 1);
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    expectTapLands(lower, 160.0f, 120.0f, "a transparent page above");
+
+    const uint64_t taking = upper.addEventListener("click", [](UIEvent&){});
+    ASSERT_NE(taking, 0u);
+    const std::unique_ptr<input::ScriptPlayer> player = replay(R"([{"type": "touch", "action": "tap", "target": "#menu"}])");
+    EXPECT_TRUE(player->report().failed);
+    EXPECT_EQ(player->errorText(), "Event 0 (touch tap): target \"#menu\": its centre (160, 120) is under the page (<html>) of "
+                                   "ui/upper.html, which takes the pointer there: close or move what covers it first");
+    upper.removeEventListener(taking);
 }

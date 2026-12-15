@@ -15,8 +15,7 @@
 #include "Scene.h"
 #if JASPERENGINE_HTMLUI
 #include "component/UIDocumentComponent.h"
-#include "object/ui/UIDocument.h"
-#include "object/ui/UIElement.h"
+#include "htmlui/HtmlUIInspector.h"
 #endif
 
 #include <algorithm>
@@ -32,7 +31,8 @@ namespace {
 
 #if JASPERENGINE_HTMLUI
     // a selector in the running UI Documents drawn on the screen, the topmost document first (a
-    // higher sortOrder draws on top): the centre of the first match with a size (R8)
+    // higher sortOrder draws on top): the visible centre of its first shown match (R8), which fails
+    // the step when the pointer would not reach it there (HtmlUIInspector::pointerTarget)
     bool resolveDocumentTarget(const std::string& selector, const ScriptJson&, Vector2& point, std::string& error, ScriptJson* found){
         struct Candidate { Scene* scene; Entity entity; int sortOrder; };
         std::vector<Candidate> candidates;
@@ -48,19 +48,30 @@ namespace {
             }
         }
         std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.sortOrder > b.sortOrder; });
+        bool matched = false;
         for (const Candidate& c : candidates) {
-            UIDocument document(c.scene, c.entity);
-            for (const UIElement& element : document.querySelectorAll(selector)) {
-                const Rect box = element.getBoundingBox();
-                if (box.getWidth() <= 0 || box.getHeight() <= 0)
-                    continue;
-                point = Vector2(box.getX() + box.getWidth() / 2.0f, box.getY() + box.getHeight() / 2.0f);
-                if (found)
-                    *found = {{"entity", c.entity}, {"name", c.scene->getEntityName(c.entity)}};
-                return true;
+            htmlui::InspectPointerTarget target;
+            std::string why;
+            if (!htmlui::HtmlUIInspector::pointerTarget(c.scene, c.entity, selector, target, why)) {
+                // an invalid selector is invalid in every document
+                if (why.find("is not valid") != std::string::npos) {
+                    error = why;
+                    return false;
+                }
+                matched = matched || why.find("none shown") != std::string::npos;
+                continue;
             }
+            if (!target.blocked.empty()) {
+                error = target.blocked;
+                return false;
+            }
+            point = Vector2(target.x, target.y);
+            if (found)
+                *found = {{"entity", c.entity}, {"name", c.scene->getEntityName(c.entity)}, {"ref", target.ref}};
+            return true;
         }
-        error = "matched no element of the running UI Documents" + std::string(candidates.empty() ? " (none is drawn on the screen)" : "");
+        error = std::string(matched ? "matched no shown element (display: none, visibility: hidden or zero size)" : "matched no element") +
+                " of the running UI Documents" + std::string(candidates.empty() ? " (none is drawn on the screen)" : "");
         return false;
     }
 #endif

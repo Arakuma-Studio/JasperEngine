@@ -1,4 +1,4 @@
-# Local changes to sokol_gfx.h
+# Local changes to sokol_gfx.h and sokol_app.h
 
 `sokol_gfx.h` is vendored from upstream `master` with local changes. Every changed line carries
 a `// JasperEngine:` comment; the git history has the full diffs. This file lists the changes
@@ -176,6 +176,150 @@ same attachments was complete.
 
 Status: local (works around a driver's state tracking); upstream may still want it, as any sokol
 user mixing MSAA and single-sampled passes on that emulator hits it.
+
+## sokol_app.h: _NET_WM_PID on the X11 window
+
+The editor finds the window of a player it launched (run_build's `input`, Build And Run's
+Screenshot) by the EWMH `_NET_WM_PID` property; upstream sets none, so the editor had to guess
+"a new window", and a guess can be the editor's own window (#989).
+
+- `_sapp_x11_t` gains `NET_WM_PID`, interned in `_sapp_x11_init_extensions`;
+  `_sapp_x11_create_window` sets it to `getpid()` (`XA_CARDINAL`, 32 bits) after
+  `XSetWMProtocols`. The Linux includes gain `<unistd.h>`.
+- X11 only: Wayland, Windows, macOS and the other platforms are unchanged.
+- Marked `JasperEngine: ... (PATCHES.md)`.
+
+Status: to be offered upstream (GLFW and SDL set it too).
+
+## A mid-frame flush (sg_flush) for readbacks
+
+A synchronous readback in the middle of a frame (the Title Art generators' analysis grids,
+`engine/core/titleart/analysis/ReadGrid.cpp`) must see what the frame drew so far. Upstream records a
+frame into one command buffer that `sg_commit` submits, so such a read could not:
+
+- On Metal, `_sg_mtl_begin_pass` enqueues the frame's command buffer at its first pass. The reader's
+  blit command buffer, committed and waited for before `sg_commit`, sits behind it in the queue, and the
+  wait never returns. A Realtime title with an analysing generator froze a macOS/iOS game.
+- On Vulkan, the read copied the target as it was before the frame.
+
+The patch:
+
+- `bool sg_flush(void)` submits what the frame recorded so far, outside a pass, without ending the
+  frame. It returns false inside a pass, and after a swapchain pass of the frame, whose submission
+  presents (Metal's `presentDrawable`, Vulkan's present semaphores). It never presents.
+- Metal: `_sg_mtl_flush` commits `cmd_buffer` and clears it.
+  - The next pass opens another one exactly as the frame's first did: it takes one count of the
+    in-flight semaphore and gives it back from its own completion handler. Every command buffer
+    holds one count, so at most `SG_NUM_INFLIGHT_FRAMES` command buffers are in flight, never more
+    than before.
+  - The queue runs them in order. So when a frame's first command buffer gets its count, every
+    command buffer of the frame two back has completed, its last included. Its uniform buffer
+    (`uniform_buffers[cur_frame_rotate_index]`) and the resources `_sg_mtl_garbage_collect`
+    releases are then free, as without a flush.
+  - The frame's uniform buffer, `cur_ub_offset` and `cur_ub_base_ptr` are not reset: the draws
+    after the flush write past the ones before it. Rotation, garbage collection and `frame_index`
+    still change only in `sg_commit`.
+  - No encoder is open (outside a pass) and the drawable is untouched.
+  - `_sg_mtl_backend_t` gains `cmd_buffer_presents`, set where `_sg_mtl_end_pass` presents and
+    cleared at commit.
+- Vulkan: `_sg_vk_flush` calls `_sg_vk_submit_frame_command_buffers` with the current slot's fence
+  and no present semaphores. The next pass acquires the next frame slot as at a frame start: it
+  waits for that slot's fence, then resets its command buffers, uniform, bind (descriptor) and
+  staging-stream buffers and collects its delete queue. Each submission owns its slot's buffers and
+  fence, so one or N flushes in a frame use slots exactly as one or N frames would; `frame_index`
+  changes only in `sg_commit`.
+- GL, D3D11 and WebGPU submit in order already: `sg_flush` returns true without doing anything there
+  (and false inside a pass, as everywhere).
+- `sg_commit` and frames without a flush are unchanged. With a flush, the GPU timer's Metal frame
+  time covers the frame's last command buffer only (its completion handler is added at the commit).
+- Marked `JasperEngine: mid-frame flush (PATCHES.md)`.
+
+Status: local; upstream may want it (any sokol user reading back before `sg_commit` on Metal
+deadlocks). Every sokol update re-applies it.
+
+## A frame holds an in-flight count on Metal
+
+The hazard:
+
+- On Metal, a frame takes one count of the in-flight semaphore when its first pass opens a command buffer.
+- `sg_commit` rotates the frame's uniform buffer slot and garbage-collects by frame count, whether or not the frame
+  took a count.
+- So after a frame without a pass, the next frame's first pass waits only for the frame two back. It writes the
+  uniform buffer slot, and frees what the frame before it released, while that frame's command buffer may still be
+  reading them on the GPU. Its passes then draw with another frame's uniforms.
+
+On a paravirtual macOS device, a Title Art job blocked for one frame on a shader being created left exactly such a
+frame. Whole renders came out blank or as another render, about a hundred times a run.
+
+The patch:
+
+- Every `sg_commit` holds one count. A frame that opened no command buffer commits an empty one, taking the count
+  through the semaphore and giving it back from its completion handler, as its first pass would have.
+- So the uniform buffer slot and the deferred releases of frame F are never reused while a command buffer of F is in
+  flight.
+- `_sg_mtl_backend_t` gains `frame_holds_count`: set where `_sg_mtl_begin_pass` opens a command buffer, and cleared at
+  the commit.
+
+How it composes with the mid-frame flush (above):
+
+- A frame that flushed already holds a count from each command buffer it opened, so it commits no empty one, even
+  when `sg_flush` left `cmd_buffer` nil and no pass came after.
+- The rotation and the collection still run once per `sg_commit`.
+
+Cost:
+
+- Nothing for a frame with a pass.
+- A frame without a pass pays one empty command buffer. It waits only while two command buffers are in flight,
+  which is the wait the frame needs.
+
+Upstream:
+
+- Upstream asserted that a frame has a command buffer (`_sg_mtl_commit`) until the version vendored on 2026-06-11
+  (376a32706f). That version commits a frame without one, but still rotates and collects. The hazard is upstream's
+  too.
+- The engine guarded only the release half, and only for a hidden window: `Engine::systemUpdate` waits for the GPU
+  (`jasperengine_sg_wait_gpu_idle`, `sokol.cpp`). That wait is now redundant and is left for a follow-up.
+
+Marked `JasperEngine: a frame holds an in-flight count (PATCHES.md)`.
+
+Status: local; upstream may want it (any sokol user that commits a frame without a pass on Metal).
+Every sokol update re-applies it.
+
+## An exit without sg_shutdown on Metal
+
+The hazard:
+
+- `_sg` is a static. Under ARC its destructor, run by `exit()`, releases the Metal objects it holds, the in-flight
+  semaphore among them.
+- A process that exits through `exit()` with command buffers still on the GPU, without `sg_shutdown`, released
+  the semaphore while counts were taken. libdispatch traps on a semaphore disposed below its initial value
+  (EXC_BREAKPOINT in `_dispatch_semaphore_dispose`).
+- The completion handlers that would give those counts back reached the semaphore through `_sg`, which was gone
+  by then.
+
+Reported by an iOS game's XCTest host: it exits through `exit()` after its tests while the game is still rendering.
+`sg_shutdown` was never at fault: `_sg_mtl_discard_backend` takes every count back before it releases anything.
+
+The patch:
+
+- `_sg_mtl_setup_backend` takes one more reference to the semaphore, kept in a plain pointer that no destructor
+  drops. `_sg_mtl_discard_backend` drops it once every count is back.
+- So the semaphore is never disposed with counts taken. Without `sg_shutdown` it is not disposed at all: one object
+  a process, at exit.
+- Every completion handler that signals it (the frame's command buffer; the empty command buffer of "A frame holds
+  an in-flight count on Metal") captures the semaphore itself, so a handler that runs after `_sg`'s destructor
+  signals a live semaphore.
+
+Not changed:
+
+- `exit()` still does not wait for the GPU, and nothing blocks at exit.
+- The device, queue and uniform buffers `_sg`'s destructor releases are not touched by any handler.
+- The frame's command buffers hold the queue they run on.
+
+Marked `JasperEngine: an exit without sg_shutdown (PATCHES.md)`.
+
+Status: local; upstream may want it (any sokol user whose process exits without `sg_shutdown` while
+rendering on Metal). Every sokol update re-applies it.
 
 ## Program binaries (the compiled-shader cache, spec S32 deviation 9)
 

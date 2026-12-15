@@ -117,6 +117,9 @@ namespace jasperengine::editor{
         // a Vertex Colors field (V1 R15): its data reads again when `data` changed and its streams bind
         // again (enabled, format, initial value)
         UpdateFlags_VertexColors        = (uint64_t)1 << 58,
+        // a terrain layer's Physics Material: its heightfield colliders take the layers again
+        // (docs/specs/physics-gameplay-volumes.md R21)
+        UpdateFlags_Terrain_Physics     = (uint64_t)1 << 59,
         // handlers that touch the whole scene, must be masked out when applying all flags
         UpdateFlags_SceneWide = UpdateFlags_Scene_Mesh_Reload | UpdateFlags_Scene_Mesh_Variant | UpdateFlags_Reflection_Probe_Recapture_All
     };
@@ -284,12 +287,27 @@ namespace jasperengine::editor{
         // a box of baked light probes (docs/specs/baked-probes-and-indirect.md R11)
         LightProbeGroupComponent,
         // hair, tails and cloth swinging after the animation (skeleton-sharing-spring-bones-variations.md R17)
-        SpringBonesComponent
+        SpringBonesComponent,
+        // a place whose Sound Events and snapshot play while the listener is in it (docs/specs/ambience-zones.md R7)
+        AmbienceZoneComponent,
+        // a UI element pinned over a world target (indicators-camera-avoidance-stick-response R8)
+        WorldMarkerComponent,
+        // a place with its own post-processing look, blended by the camera's position
+        // (docs/specs/scene-rendering-controls.md R1)
+        PostProcessingVolumeComponent,
+        // Launch Pads and Unity's Area and Surface Effectors, 3D and 2D
+        // (docs/specs/physics-gameplay-volumes.md)
+        LaunchPadComponent,
+        LaunchPad2DComponent,
+        AreaEffectorComponent,
+        AreaEffector2DComponent,
+        SurfaceEffectorComponent,
+        SurfaceEffector2DComponent
     };
 
     // The last ComponentType: loops over every type (MCP lists, name lookups) run to it.
     // Move it with each new type appended above.
-    constexpr ComponentType LastComponentType = ComponentType::SpringBonesComponent;
+    constexpr ComponentType LastComponentType = ComponentType::SurfaceEffector2DComponent;
     constexpr int ComponentTypeCount = static_cast<int>(LastComponentType) + 1;
     // (S12's name for it)
     constexpr ComponentType LAST_COMPONENT_TYPE = LastComponentType;
@@ -599,6 +617,9 @@ namespace jasperengine::editor{
                 if constexpr (std::is_same_v<T, uint32_t>) return 0xFFFFFFFFu;
                 if constexpr (std::is_same_v<T, LitQuality>) return LitQuality::HIGH;
                 if constexpr (std::is_same_v<T, AmbientMode>) return AmbientMode::COLOR;
+                if constexpr (std::is_same_v<T, SSAOMethod>) return SSAOMethod::CLASSIC;
+                if constexpr (std::is_same_v<T, SSAOQuality>) return SSAOQuality::MEDIUM;
+                if constexpr (std::is_same_v<T, SSAOCombine>) return SSAOCombine::MULTIPLY;
                 if constexpr (std::is_same_v<T, TextureFilter>) return TextureFilter::NEAREST;
                 if constexpr (std::is_same_v<T, std::string>) return std::string();
                 if constexpr (std::is_same_v<T, PostProcessingSettings>) return PostProcessingSettings();
@@ -883,6 +904,27 @@ namespace jasperengine::editor{
                     return scene->isSSAOEnabled();
                 }
             }
+            else if (propertyName == "ssao_method") {
+                if constexpr (std::is_same_v<T, SSAOMethod>) return scene->getSSAOMethod();
+            }
+            else if (propertyName == "ssao_quality") {
+                if constexpr (std::is_same_v<T, SSAOQuality>) return scene->getSSAOQuality();
+            }
+            else if (propertyName == "ssao_combine") {
+                if constexpr (std::is_same_v<T, SSAOCombine>) return scene->getSSAOCombine();
+            }
+            else if (propertyName == "ssao_bent_normals") {
+                if constexpr (std::is_same_v<T, bool>) return scene->isSSAOBentNormals();
+            }
+            else if (propertyName == "ssao_temporal") {
+                if constexpr (std::is_same_v<T, bool>) return scene->isSSAOTemporal();
+            }
+            else if (propertyName == "ssao_half_resolution") {
+                if constexpr (std::is_same_v<T, bool>) return scene->isSSAOHalfResolution();
+            }
+            else if (propertyName == "ssao_depth_pyramid") {
+                if constexpr (std::is_same_v<T, bool>) return scene->isSSAODepthPyramid();
+            }
             else if (propertyName == "ssao_radius") {
                 if constexpr (std::is_same_v<T, float>) {
                     return scene->getSSAORadius();
@@ -1012,6 +1054,9 @@ namespace jasperengine::editor{
             if constexpr (std::is_same_v<T, UIRenderMode>) return UIRenderMode::OVERLAY;
             if constexpr (std::is_same_v<T, LitQuality>) return LitQuality::HIGH;
             if constexpr (std::is_same_v<T, AmbientMode>) return AmbientMode::COLOR;
+            if constexpr (std::is_same_v<T, SSAOMethod>) return SSAOMethod::CLASSIC;
+            if constexpr (std::is_same_v<T, SSAOQuality>) return SSAOQuality::MEDIUM;
+            if constexpr (std::is_same_v<T, SSAOCombine>) return SSAOCombine::MULTIPLY;
             if constexpr (std::is_same_v<T, TextureFilter>) return TextureFilter::NEAREST;
             if constexpr (std::is_same_v<T, std::string>) return std::string();
             if constexpr (std::is_same_v<T, std::vector<PostProcessPass>>) return std::vector<PostProcessPass>();
@@ -1237,6 +1282,27 @@ namespace jasperengine::editor{
             }
             else if (propertyName == "ssao_enabled") {
                 if constexpr (std::is_same_v<T, bool>) return d.ssaoEnabled;
+            }
+            else if (propertyName == "ssao_method") {
+                if constexpr (std::is_same_v<T, SSAOMethod>) return d.ssaoMethod;
+            }
+            else if (propertyName == "ssao_quality") {
+                if constexpr (std::is_same_v<T, SSAOQuality>) return d.ssaoQuality;
+            }
+            else if (propertyName == "ssao_combine") {
+                if constexpr (std::is_same_v<T, SSAOCombine>) return d.ssaoCombine;
+            }
+            else if (propertyName == "ssao_bent_normals") {
+                if constexpr (std::is_same_v<T, bool>) return d.ssaoBentNormals;
+            }
+            else if (propertyName == "ssao_temporal") {
+                if constexpr (std::is_same_v<T, bool>) return d.ssaoTemporal;
+            }
+            else if (propertyName == "ssao_half_resolution") {
+                if constexpr (std::is_same_v<T, bool>) return d.ssaoHalfResolution;
+            }
+            else if (propertyName == "ssao_depth_pyramid") {
+                if constexpr (std::is_same_v<T, bool>) return d.ssaoDepthPyramid;
             }
             else if (propertyName == "ssao_radius") {
                 if constexpr (std::is_same_v<T, float>) return d.ssaoRadius;
@@ -1602,6 +1668,27 @@ namespace jasperengine::editor{
                 if constexpr (std::is_same_v<T, bool>) {
                     scene->setSSAOEnabled(value);
                 }
+            }
+            else if (propertyName == "ssao_method") {
+                if constexpr (std::is_same_v<T, SSAOMethod>) scene->setSSAOMethod(value);
+            }
+            else if (propertyName == "ssao_quality") {
+                if constexpr (std::is_same_v<T, SSAOQuality>) scene->setSSAOQuality(value);
+            }
+            else if (propertyName == "ssao_combine") {
+                if constexpr (std::is_same_v<T, SSAOCombine>) scene->setSSAOCombine(value);
+            }
+            else if (propertyName == "ssao_bent_normals") {
+                if constexpr (std::is_same_v<T, bool>) scene->setSSAOBentNormals(value);
+            }
+            else if (propertyName == "ssao_temporal") {
+                if constexpr (std::is_same_v<T, bool>) scene->setSSAOTemporal(value);
+            }
+            else if (propertyName == "ssao_half_resolution") {
+                if constexpr (std::is_same_v<T, bool>) scene->setSSAOHalfResolution(value);
+            }
+            else if (propertyName == "ssao_depth_pyramid") {
+                if constexpr (std::is_same_v<T, bool>) scene->setSSAODepthPyramid(value);
             }
             else if (propertyName == "ssao_radius") {
                 if constexpr (std::is_same_v<T, float>) {

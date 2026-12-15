@@ -290,6 +290,43 @@ TEST_F(MusicPlayerTest, PositionAgreesWithTheGrid) {
     EXPECT_FALSE(Audio::getMusicPosition().has_value()) << "no tempo: no position";
 }
 
+// #1201: on the deterministic driver the mix runs on the main thread in step with the frame, so the smooth
+// position is the mixed one, frame after frame, across a stop and a new track: a capture stays reproducible
+TEST_F(MusicPlayerTest, SmoothPositionIsTheMixedOneOnTheDeterministicDriver) {
+    EXPECT_FALSE(Audio::getMusicSmoothPosition().has_value());
+    EXPECT_EQ(Audio::getMusicSmoothTime(), 0.0);
+    auto expectSame = [](int frameIndex) {
+        EXPECT_EQ(Audio::getMusicSmoothTime(), Audio::getMusicTime()) << "frame " << frameIndex;
+        const std::optional<MusicPosition> exact = Audio::getMusicPosition();
+        const std::optional<MusicPosition> smooth = Audio::getMusicSmoothPosition();
+        ASSERT_EQ(smooth.has_value(), exact.has_value()) << "frame " << frameIndex;
+        if (exact) {
+            EXPECT_EQ(smooth->section, exact->section) << "frame " << frameIndex;
+            EXPECT_EQ(smooth->bar, exact->bar) << "frame " << frameIndex;
+            EXPECT_EQ(smooth->beat, exact->beat) << "frame " << frameIndex;
+            EXPECT_EQ(smooth->beatFraction, exact->beatFraction) << "frame " << frameIndex;
+        }
+    };
+    ASSERT_TRUE(Audio::playMusic("a.wav"));
+    expectSame(0);
+    for (int i = 1; i <= 90; i++) {
+        frame();
+        expectSame(i);
+    }
+    EXPECT_GT(Audio::getMusicSmoothTime(), 1.7);
+    Audio::stopMusic();
+    run(2);
+    EXPECT_FALSE(Audio::getMusicSmoothPosition().has_value());
+    EXPECT_EQ(Audio::getMusicSmoothTime(), 0.0);
+    ASSERT_TRUE(Audio::playMusic("b.wav"));
+    expectSame(100);
+    for (int i = 101; i <= 110; i++) {
+        frame();
+        expectSame(i);
+    }
+    EXPECT_LT(Audio::getMusicSmoothTime(), 0.3) << "the new track's own time";
+}
+
 // #459: the music's own volume and pitch, live, on the playing track and on those after a switch
 TEST_F(MusicPlayerTest, MusicVolumeAndPitchApplyLiveAndAcrossSwitches) {
     ASSERT_TRUE(Audio::playMusic("a.wav"));

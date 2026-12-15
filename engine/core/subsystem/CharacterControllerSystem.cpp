@@ -11,6 +11,9 @@
 #include "Scene.h"
 #include "component/RigidbodyComponent.h"
 #include "component/Transform.h"
+#include "component/CharacterCollision.h"
+#include "physics/ContactTracker.h"
+#include "physics/PhysicsVolumes.h"
 #include "script/LuaBinding.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
@@ -21,6 +24,8 @@
 #include "Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h"
 #include "Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h"
 #include "Jolt/Physics/Collision/CollisionCollectorImpl.h"
+#include "Jolt/Physics/Collision/CollideShape.h"
+#include "Jolt/Physics/Collision/NarrowPhaseQuery.h"
 #include "Jolt/Physics/Collision/ObjectLayer.h"
 #include "Jolt/Physics/Collision/Shape/CapsuleShape.h"
 #include "Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h"
@@ -36,6 +41,9 @@ using namespace jasperengine;
 namespace{
 
     constexpr float DEGREES_TO_RADIANS = 0.017453292519943295f;
+    // the shortest time a move is swept over: Jolt's CharacterVirtual simulates nothing under its
+    // minimum (mMinTimeRemaining, 1e-4 s), and after a contact less than that left is dropped
+    constexpr float CHARACTER_MIN_SWEEP_DT = 1.0e-3f;
 
     JPH::Vec3 toJolt(const Vector3& v){
         return JPH::Vec3(v.x, v.y, v.z);
@@ -356,8 +364,21 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
     // it is no higher than stepOffset, and it ends above it, so a riser taller than stepOffset is
     // neither climbed by sliding the round bottom up its edge nor by perching on it. Stick-to-
     // floor also slides down a nosing too steep to stand on (Jolt's sweeps straight down onto it).
+    // A move is a displacement (Unity's Move). One on a delta under CHARACTER_MIN_SWEEP_DT (a
+    // slow-motion time scale, a Hit-Stop frame) went nowhere in Jolt: it is swept over that time, the
+    // same displacement at a lower speed. A longer delta is swept over itself, as before
+    const float sweepDt = dt >= CHARACTER_MIN_SWEEP_DT ? dt : CHARACTER_MIN_SWEEP_DT;
+    // what Jolt gives other bodies in proportion to the time (the character's weight on a dynamic
+    // ground, mass x g x time; the most a push gives, strength x time) stays that of the real delta
+    const float mass = character.GetMass();
+    const float strength = character.GetMaxStrength();
+    if (sweepDt != dt){
+        const float share = dt > 0.0f ? dt / sweepDt : 0.0f;
+        character.SetMass(mass * share);
+        character.SetMaxStrength(strength * share);
+    }
     const JPH::Vec3 up = JPH::Vec3::sAxisY();
-    const JPH::Vec3 desiredVelocity = toJolt(motion * (1.0f / dt));
+    const JPH::Vec3 desiredVelocity = toJolt(motion * (1.0f / sweepDt));
     character.SetLinearVelocity(kinematic ? desiredVelocity : character.CancelVelocityTowardsSteepSlopes(desiredVelocity));
     InnerBodiesFilter bodyFilter(*this);
     JPH::DefaultBroadPhaseLayerFilter broadPhaseFilter(*physics->object_vs_broadphase_layer_filter, runtime.objectLayer);
@@ -369,19 +390,19 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
     // edge already is, and stick-to-floor would never run there
     bool groundToAir = character.IsSupported() || runtime.supportedByMove;
     listener->mainMove = &character;
-    character.Update(dt, gravity, broadPhaseFilter, objectFilter, bodyFilter, shapeFilter, *physics->temp_allocator);
+    character.Update(sweepDt, gravity, broadPhaseFilter, objectFilter, bodyFilter, shapeFilter, *physics->temp_allocator);
     listener->mainMove = nullptr;
     if (character.IsSupported())
         groundToAir = false;
 
-    if (groundToAir && stepOffset > 0.0f && Vec3Up(character.GetPosition() - before) / dt <= 1.0e-6f){
+    if (groundToAir && stepOffset > 0.0f && Vec3Up(character.GetPosition() - before) / sweepDt <= 1.0e-6f){
         character.StickToFloor(JPH::Vec3(0.0f, -stepOffset, 0.0f), broadPhaseFilter, objectFilter, bodyFilter, shapeFilter, *physics->temp_allocator);
         if (character.GetGroundState() != JPH::CharacterBase::EGroundState::OnGround){
             // off a nosing: down along it, kept only on walkable ground
             const JPH::RVec3 edge = character.GetPosition();
             const JPH::Vec3 velocity = character.GetLinearVelocity();
-            character.SetLinearVelocity(JPH::Vec3(0.0f, -stepOffset / dt, 0.0f));
-            character.Update(dt, JPH::Vec3::sZero(), broadPhaseFilter, objectFilter, bodyFilter, shapeFilter, *physics->temp_allocator);
+            character.SetLinearVelocity(JPH::Vec3(0.0f, -stepOffset / sweepDt, 0.0f));
+            character.Update(sweepDt, JPH::Vec3::sZero(), broadPhaseFilter, objectFilter, bodyFilter, shapeFilter, *physics->temp_allocator);
             if (character.GetGroundState() != JPH::CharacterBase::EGroundState::OnGround){
                 character.SetPosition(edge);
                 character.RefreshContacts(broadPhaseFilter, objectFilter, bodyFilter, shapeFilter, *physics->temp_allocator);
@@ -391,7 +412,7 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
     }
 
     if (stepOffset > 0.0f){
-        JPH::Vec3 desiredStep = desiredVelocity * dt;
+        JPH::Vec3 desiredStep = desiredVelocity * sweepDt;
         desiredStep -= desiredStep.Dot(up) * up;
         const float desiredLength = desiredStep.Length();
         if (desiredLength > 0.0f){
@@ -417,7 +438,7 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
                 stepForwardTest *= std::max(0.15f, radius + 0.05f);
 
                 const JPH::RVec3 blocked = character.GetPosition();
-                if (character.WalkStairs(dt, JPH::Vec3(0.0f, stepOffset, 0.0f), stepForward, stepForwardTest, JPH::Vec3::sZero(),
+                if (character.WalkStairs(sweepDt, JPH::Vec3(0.0f, stepOffset, 0.0f), stepForward, stepForwardTest, JPH::Vec3::sZero(),
                                          broadPhaseFilter, objectFilter, bodyFilter, shapeFilter, *physics->temp_allocator)){
                     const float foot = (float)character.GetPosition().GetY();
                     const float tolerance = character.GetCharacterPadding() + 0.01f;
@@ -433,9 +454,14 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
         }
     }
 
+    if (sweepDt != dt){
+        character.SetMass(mass);
+        character.SetMaxStrength(strength);
+    }
     runtime.supportedByMove = character.IsSupported();
     const JPH::RVec3 after = character.GetPosition();
-    controller.velocity = fromJolt(JPH::Vec3(after - before)) * (1.0f / dt);
+    // over the caller's delta (a delta that never reaches here, 0 or less: over the sweep's)
+    controller.velocity = fromJolt(JPH::Vec3(after - before)) * (1.0f / (dt > 0.0f ? dt : sweepDt));
     readGroundState(runtime, controller);
 
     // the parts of the capsule that touched: below the bottom sphere's centre, above the top one's, else the sides
@@ -596,10 +622,12 @@ bool CharacterControllerSystem::simpleMove(Entity entity, const Vector3& speed){
     if (!runtime)
         return controller->isGrounded;
     const float dt = moveDelta();
-    // its own gravity, from rest on the ground; speed.y is ignored (Unity)
-    if (controller->isGrounded)
+    // its own gravity, from rest on the ground; speed.y is ignored (Unity). A launch's flight
+    // has gravity in externalVelocity already (R17)
+    if (controller->isGrounded || controller->isLaunched)
         runtime->verticalSpeed = 0.0f;
-    runtime->verticalSpeed += physics->getGravity3D().y * dt;
+    if (!controller->isLaunched)
+        runtime->verticalSpeed += physics->getGravity3D().y * dt;
     const Vector3 motion(speed.x * dt, runtime->verticalSpeed * dt, speed.z * dt);
     const int flags = move(entity, motion);
     runtime = find(entity);
@@ -804,7 +832,59 @@ void CharacterControllerSystem::postStep(float dt){
                     writeTransform(again->second, transform->worldPosition, rootYaw);
             }
         }
+
+        // R17: what effectors and launch pads give it, beside the script's moves
+        auto external = runtimes.find(handle);
+        controller = external != runtimes.end() ? scene->findComponent<CharacterControllerComponent>(external->second.entity) : nullptr;
+        if (controller && (controller->isLaunched || controller->effected || controller->externalVelocity.squaredLength() > 0.0f))
+            moveExternal(external->second, *controller, dt);
     }
+}
+
+bool CharacterControllerSystem::overlaps(Entity entity, float grow, std::vector<std::pair<Entity, int>>& out){
+    out.clear();
+    Runtime* runtime = find(entity);
+    if (!runtime || physics->steppingWorld3D)
+        return false;
+    const JPH::CharacterVirtual& character = *runtime->character;
+    JPH::CollideShapeSettings settings;
+    settings.mMaxSeparationDistance = std::max(0.0f, grow);
+    JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
+    InnerBodiesFilter bodyFilter(*this);
+    const JPH::RMat44 transform = character.GetCenterOfMassTransform();
+    physics->getNarrowPhaseQuery3D().CollideShape(character.GetShape(), JPH::Vec3::sReplicate(1.0f), transform, settings,
+                                                  transform.GetTranslation(), collector, {}, {}, bodyFilter);
+    for (const JPH::CollideShapeResult& hit : collector.mHits){
+        JPH::BodyLockRead lock(physics->getBodyLockInterface3D(), hit.mBodyID2);
+        if (!lock.Succeeded())
+            continue;
+        const JPH::Body& body = lock.GetBody();
+        const std::pair<Entity, int> item{PhysicsCallbacks::bodyEntity(body.GetUserData()), (int)body.GetShape()->GetSubShapeUserData(hit.mSubShapeID2)};
+        if (std::find(out.begin(), out.end(), item) == out.end())
+            out.push_back(item);
+    }
+    return true;
+}
+
+void CharacterControllerSystem::moveExternal(Runtime& runtime, CharacterControllerComponent& controller, float dt){
+    // an effector's touch lasts one step: the next pre-step sets it again while one still acts, so a
+    // destroyed, disabled or left effector (the scene's last too) stops pushing
+    const bool effected = controller.effected;
+    controller.effected = false;
+    PhysicsVolumes::stepExternalVelocity(controller.externalVelocity, physics->getGravity3D(), controller.isLaunched, effected,
+                                         controller.isGrounded, dt);
+    const Vector3 motion = controller.externalVelocity * dt;
+    if (!finite(motion) || motion.length() < controller.minMoveDistance)
+        return;
+    // only the push: the script's own velocity and flags stay its moves'
+    const Vector3 velocityBefore = controller.velocity;
+    const int flagsBefore = controller.collisionFlags;
+    const int flags = moveBy(runtime, controller, motion, dt, true);
+    const Vector3 achieved = controller.velocity;
+    controller.velocity = velocityBefore;
+    controller.collisionFlags = flagsBefore;
+    PhysicsVolumes::collideExternalVelocity(controller.externalVelocity, controller.isLaunched, achieved, flags, Vector3(0.0f, 1.0f, 0.0f));
+    deliverHits(runtime.entity, motion);
 }
 
 void CharacterControllerSystem::remove(Entity entity){

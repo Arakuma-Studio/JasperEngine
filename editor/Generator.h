@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "audio/AudioCookSettings.h"
 #include "audio/AudioQaSettings.h"
 #include "render/GpuCreation.h"
 #include "registry/SortingLayers.h"
@@ -197,6 +198,8 @@ namespace jasperengine::editor {
         float truePeakCeilingDbtp = -1.0f;
         std::string outputStage = "roundoff";        // roundoff | linear
         std::string iosSessionCategory = "default";  // default (miniaudio's) | ambient | solo_ambient | playback
+        // Import Defaults: how exports cook a clip that does not say, per platform (AudioCookSettings.h)
+        std::array<AudioCookValues, kAudioPlatformCount> importDefaults{};
 
         bool operator==(const AudioSettings& other) const {
             return mixer == other.mixer && maxRealVoices == other.maxRealVoices && maxVoices == other.maxVoices &&
@@ -205,7 +208,8 @@ namespace jasperengine::editor {
                    truePeakCeilingDbtp == other.truePeakCeilingDbtp && outputStage == other.outputStage &&
                    iosSessionCategory == other.iosSessionCategory && seed == other.seed && creditsFile == other.creditsFile &&
                    unusedClipCacheMb == other.unusedClipCacheMb &&
-                   captureMaxSeconds == other.captureMaxSeconds && captureKeep == other.captureKeep && captureStems == other.captureStems && qa == other.qa;
+                   captureMaxSeconds == other.captureMaxSeconds && captureKeep == other.captureKeep && captureStems == other.captureStems && qa == other.qa &&
+                   importDefaults == other.importDefaults;
         }
         bool operator!=(const AudioSettings& other) const { return !(*this == other); }
     };

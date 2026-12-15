@@ -31,10 +31,11 @@ namespace {
     uint64_t debugDrawFrames = 0;
     bool debugDrawInStep = false;
 
-    // scenes holding a DebugDrawState (main thread)
+    // scenes holding a DebugDrawState (main thread). Leaked: the first shape of a game's global
+    // Scene makes it, and that scene's ~DebugDrawState leaves it in the exit handlers
     std::vector<Scene*>& debugDrawScenes() {
-        static std::vector<Scene*> scenes;
-        return scenes;
+        static auto* scenes = new std::vector<Scene*>();
+        return *scenes;
     }
 
     struct DebugDrawSourceTable {

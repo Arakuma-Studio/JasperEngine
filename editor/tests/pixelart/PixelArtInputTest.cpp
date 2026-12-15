@@ -5,10 +5,12 @@
 // R13, R16, R19): a closed scene's file is decoded once while it is unchanged (the cache, R16); a
 // layer scene without a camera drawn under a Pixel Perfect Camera is a pixel-art scene (R9); a later
 // spec's drawables (S52's Sprite Batch) come in through registerDrawableCollector; the window's
-// Project scope reads scene files the build list does not name; a fix planned before an edit is
+// Project scope reads scene files the build list does not name, `scenes` takes one by its path, and
+// a check without scenes lists the ones it did not read (a fresh clone); a fix planned before an edit is
 // refused as stale rather than overwriting it (R13); a sprite whose quad no frame has built yet still
-// counts as a reference of its texture and as a drawable of the check (#365). Runs a headless project, as
-// SpriteNormalsApplyTest does.
+// counts as a reference of its texture and as a drawable of the check (#365); a Sprite's first image
+// through set_properties makes it native and From Frame (#1006, the S42 R7 assignment). Runs a
+// headless project, as SpriteNormalsApplyTest does. #1020: a first sheet too.
 
 #include <gtest/gtest.h>
 
@@ -21,7 +23,10 @@
 #include "command/type/CreateEntityCmd.h"
 #include "command/type/SetAssetMetaCmd.h"
 #include "component/MeshComponent.h"
+#include "component/SpriteComponent.h"
 #include "Catalog.h"
+#include "command/type/MultiPropertyCmd.h"
+#include "mcp/McpValues.h"
 #include "pixelart/PixelArtAssign.h"
 #include "pixelart/PixelArtCheck.h"
 #include "pixelart/PixelArtFix.h"
@@ -238,7 +243,9 @@ TEST(PixelArtInput, CollectorsAddALaterSpecsDrawables) {
 TEST(PixelArtInput, ProjectScopeReadsUnlistedSceneFiles) {
     ASSERT_TRUE(pixelArtInputHeadless().ready);
     const uint32_t id = pixelArtInputNewScene("Listed");
-    pixelArtInputSprite(id, "Hero", Vector3(4, 4, 0));
+    // a pixel-art scene whose sprite is off whole pixels: an off_grid finding names its scene
+    px::PixelArtMode::setupNewScene(*pixelArtInputProject(), id);
+    pixelArtInputSprite(id, "Hero", Vector3(4.0037f, 4.0f, 0.0f));
     const fs::path listed = saveAndClose(id, "Listed.scene");
     // a scene file the project does not list (copied in by hand)
     const fs::path unlisted = pixelArtInputHeadless().dir / "scenes" / "Unlisted.scene";
@@ -256,6 +263,37 @@ TEST(PixelArtInput, ProjectScopeReadsUnlistedSceneFiles) {
     EXPECT_TRUE(sceneNamed(everything, "scenes/Listed.scene"));
     for (const px::PixelArtDrawable& d : found->drawables)
         EXPECT_EQ(d.scene, "scenes/Unlisted.scene");
+
+    // a call without scenes names what it did not read (another checkout's out-of-build scene, in
+    // a fresh clone); the listed and open ones are not in that list
+    const std::vector<std::string>& skipped = build.unlistedScenes;
+    EXPECT_NE(std::find(skipped.begin(), skipped.end(), "scenes/Unlisted.scene"), skipped.end());
+    EXPECT_EQ(std::find(skipped.begin(), skipped.end(), "scenes/Listed.scene"), skipped.end());
+    EXPECT_TRUE(everything.unlistedScenes.empty()) << "the Project scope reads them all";
+    // ... and `scenes` takes one by its path: read from its file, its findings name it
+    for (const std::string& ref : {std::string("scenes/Unlisted.scene"), std::string("scenes/Unlisted")}){
+        errors.clear();
+        px::Scope named;
+        named.scenes = {ref};
+        const px::PixelArtCheckInput one = px::inputFromProject(*pixelArtInputProject(), named, errors);
+        EXPECT_TRUE(errors.empty()) << ref << ": " << (errors.empty() ? std::string() : errors.front().message);
+        const px::PixelArtScene* read = sceneNamed(one, "scenes/Unlisted.scene");
+        ASSERT_TRUE(read) << ref;
+        ASSERT_FALSE(read->drawables.empty());
+        EXPECT_EQ(read->drawables.front().entity, "/Hero");
+        EXPECT_TRUE(one.unlistedScenes.empty());
+        bool named_finding = false;
+        for (const px::Finding& finding : px::run(one, {"off_grid"}).findings)
+            named_finding = named_finding || finding.target.value("scene", std::string()) == "scenes/Unlisted.scene";
+        EXPECT_TRUE(named_finding) << ref << ": a finding of the unlisted scene carries its path";
+    }
+    // a path that is no scene file stays an error
+    errors.clear();
+    px::Scope missing;
+    missing.scenes = {"scenes/Nope.scene"};
+    px::inputFromProject(*pixelArtInputProject(), missing, errors);
+    ASSERT_EQ(errors.size(), 1u);
+    EXPECT_EQ(errors.front().kind, "not_found");
 }
 
 TEST(PixelArtFix, AFixPlannedBeforeAnEditIsRefused) {
@@ -357,6 +395,87 @@ TEST(PixelArtInput, ASpriteWhoseQuadIsNotBuiltYetIsADrawable) {
     ASSERT_NE(fresh, nullptr) << "the sprite is a drawable before its first frame";
     EXPECT_EQ(fresh->texture, "sprites/fresh.png");
     EXPECT_EQ(fresh->minFilter, TextureFilter::LINEAR);
+}
+
+// #1006, Unity's "assigning a Sprite to a renderer that has none also sets its size": set_properties'
+// first image on a Sprite as Create > Sprite makes it (100 x 100, Bottom Left, no image) makes it
+// native (width and height 0, the image's size) with the From Frame pivot in the same undo step.
+// Values that set its width, height, size or pivot themselves stand; a sprite sized or pivoted
+// before keeps that; a later image changes neither
+TEST(PixelArtAssign, ASpritesFirstImageMakesItNative) {
+    ASSERT_TRUE(pixelArtInputHeadless().ready);
+    Project* project = pixelArtInputProject();
+    for (const char* name : {"first.png", "second.png"}) {
+        const fs::path image = project->getAssetsPath() / "sprites" / name;
+        fs::create_directories(image.parent_path());
+        std::ofstream(image, std::ios::binary) << "png";
+    }
+    const uint32_t id = pixelArtInputNewScene("FirstImage");
+    Scene* scene = project->getScene(id)->scene;
+    auto made = [&](const std::string& name) {
+        auto* cmd = new CreateEntityCmd(project, id, name, EntityCreationType::SPRITE);
+        cmd->setQuiet(true);
+        CommandHandle::get(id)->addCommandNoMerge(cmd);
+        return cmd->getEntity();
+    };
+    // one set_properties call
+    auto setProperties = [&](Entity entity, const mcp::Json& values) {
+        std::vector<mcp::McpValues::Change> changes;
+        std::vector<std::string> warnings;
+        std::string error;
+        auto multi = std::make_unique<MultiPropertyCmd>();
+        const bool ok = mcp::McpValues::parseChanges(values, changes, error) && mcp::McpValues::checkReflectedChanges(changes, warnings, error) &&
+                        mcp::McpValues::appendChangeCommands(project, project->getScene(id), {entity}, changes, *multi, error);
+        EXPECT_TRUE(ok) << error;
+        if (ok) CommandHandle::get(id)->addCommandNoMerge(multi.release());
+    };
+    const mcp::Json first = {{"mesh", {{"submeshes[0].material.baseColorTexture", "sprites/first.png"}}}};
+    auto sprite = [&](Entity e) -> const SpriteComponent& { return scene->getComponent<SpriteComponent>(e); };
+
+    const Entity hero = made("Hero");
+    ASSERT_EQ(sprite(hero).width, 100u);
+    setProperties(hero, first);
+    EXPECT_EQ(sprite(hero).width, 0u);
+    EXPECT_EQ(sprite(hero).height, 0u);
+    EXPECT_EQ(sprite(hero).pivotPreset, PivotPreset::FRAME);
+    // one undo step takes the image, the size and the pivot back
+    ASSERT_TRUE(CommandHandle::get(id)->undo());
+    EXPECT_EQ(sprite(hero).width, 100u);
+    EXPECT_EQ(sprite(hero).pivotPreset, PivotPreset::BOTTOM_LEFT);
+    EXPECT_TRUE(scene->getComponent<MeshComponent>(hero).submeshes[0].material.baseColorTexture.getPath().empty());
+    ASSERT_TRUE(CommandHandle::get(id)->redo());
+    // a later image: still native, the pivot as it is
+    setProperties(hero, {{"mesh", {{"submeshes[0].material.baseColorTexture", "sprites/second.png"}}}, {"sprite", {{"pivotPreset", "center"}}}});
+    setProperties(hero, first);
+    EXPECT_EQ(sprite(hero).width, 0u);
+    EXPECT_EQ(sprite(hero).pivotPreset, PivotPreset::CENTER);
+
+    // the caller's size, or pivot, in the same values: theirs stand, nothing else changes
+    const Entity sized = made("Sized");
+    setProperties(sized, {{"mesh", {{"submeshes[0].material.baseColorTexture", "sprites/first.png"}}}, {"sprite", {{"width", 64}, {"height", 32}}}});
+    EXPECT_EQ(sprite(sized).width, 64u);
+    EXPECT_EQ(sprite(sized).height, 32u);
+    EXPECT_EQ(sprite(sized).pivotPreset, PivotPreset::BOTTOM_LEFT);
+    const Entity pivoted = made("Pivoted");
+    setProperties(pivoted, {{"mesh", {{"submeshes[0].material.baseColorTexture", "sprites/first.png"}}}, {"sprite", {{"pivotPreset", "top_left"}}}});
+    EXPECT_EQ(sprite(pivoted).width, 100u);
+    EXPECT_EQ(sprite(pivoted).pivotPreset, PivotPreset::TOP_LEFT);
+
+    // #1020: a first image given as the sprite's sheet (a plain texture here) does the same
+    const Entity sheeted = made("Sheeted");
+    setProperties(sheeted, {{"sprite", {{"sheet", "sprites/first.png"}, {"pixelsPerUnit", 100}}}});
+    EXPECT_EQ(sprite(sheeted).sheet.path, "sprites/first.png");
+    EXPECT_EQ(sprite(sheeted).width, 0u);
+    EXPECT_EQ(sprite(sheeted).height, 0u);
+    EXPECT_EQ(sprite(sheeted).pivotPreset, PivotPreset::FRAME);
+
+    // sized before (a typed 100 x 100 cannot be told from the placeholder: it goes native too)
+    const Entity resized = made("Resized");
+    setProperties(resized, {{"sprite", {{"width", 50}}}});
+    setProperties(resized, first);
+    EXPECT_EQ(sprite(resized).width, 50u);
+    EXPECT_EQ(sprite(resized).height, 100u);
+    EXPECT_EQ(sprite(resized).pivotPreset, PivotPreset::BOTTOM_LEFT);
 }
 
 }  // namespace PixelArtInputTest_cpp

@@ -15,9 +15,11 @@
 #include "util/Prefab.h"
 #include "util/Util.h"
 #include "audio/AudioImportRegistry.h"
+#include "bundle/BundleKeys.h"
 #include "animation/AnimationClipIO.h"
 #include "component/ActionComponent.h"
 #include "component/AudioSnapshotComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/AudioSourceComponent.h"
 #include "util/LuaApiData.h"
 #include "player/PlayerModules.h"
@@ -28,6 +30,8 @@
 #include "component/CharacterController2DComponent.h"
 #include "component/CharacterControllerComponent.h"
 #include "component/WheelColliderComponent.h"
+#include "component/LaunchPadComponent.h"
+#include "component/EffectorComponents.h"
 #include "component/VehicleDrivetrainComponent.h"
 #include "component/Joint2DComponent.h"
 #include "component/Joint3DComponent.h"
@@ -298,6 +302,8 @@ namespace {
             for (const std::string& clip : scan.cueClips) add("soundlayer", clip, "animation clip with audio cues");
             for (const std::string& file : scan.dialogues) add("dialogue", file, "dialogue graph");
             for (const std::string& file : scan.visualEffects) add("vfx", file, "Visual Effect");
+            if (scan.bundleSigningKey) add("bundles", "Build Settings > Bundles", "the project has a bundle signing key");
+            if (scan.protectContent) add("bundles", "Project Settings > Player > Build", "Protect Content");
             for (const ModuleEvidence& need : scan.visualEffectNeeds) add(need.module, need.where, need.what);
             for (const std::string& source : scan.cppScripts)
                 for (const std::string& module : detectedModules()) add(module, source, "C++ script (it can use any engine code)");
@@ -407,6 +413,8 @@ namespace {
                 }
                 if (registry->findComponent<AudioSnapshotComponent>(entity) && registry->findComponent<ActionComponent>(entity))
                     add("soundlayer", content.label, "Mixer Snapshot action " + object);
+                // docs/specs/ambience-zones.md R17: its events play through the sound layer
+                if (registry->findComponent<AmbienceZoneComponent>(entity)) add("soundlayer", content.label, "Ambience Zone " + object);
                 if (has(registry->findComponent<UIDocumentComponent>(entity))) add("htmlui", content.label, "UI Document on " + object);
                 if (has(registry->findComponent<DialogueRunnerComponent>(entity))) add("dialogue", content.label, "Dialogue Runner on " + object);
                 if (has(registry->findComponent<VisualEffectComponent>(entity))) add("vfx", content.label, "Visual Effect on " + object);
@@ -425,6 +433,10 @@ namespace {
                 if (has(registry->findComponent<WheelColliderComponent>(entity))) add("physics3d", content.label, "Wheel Collider on " + object);
                 if (has(registry->findComponent<VehicleDrivetrainComponent>(entity))) add("physics3d", content.label, "Vehicle Drivetrain on " + object);
                 if (has(registry->findComponent<BuoyancyComponent>(entity))) add("physics3d", content.label, "Buoyancy on " + object);
+                // docs/specs/physics-gameplay-volumes.md
+                if (has(registry->findComponent<LaunchPadComponent>(entity))) add("physics3d", content.label, "Launch Pad on " + object);
+                if (has(registry->findComponent<AreaEffectorComponent>(entity))) add("physics3d", content.label, "Area Effector on " + object);
+                if (has(registry->findComponent<SurfaceEffectorComponent>(entity))) add("physics3d", content.label, "Surface Effector on " + object);
                 if (const TerrainComponent* terrain = registry->findComponent<TerrainComponent>(entity)) {
                     // T1 R54: a terrain a game may edit loads its maps for edits and uploads them
                     if (terrain->allowRuntimeEdits) add("terrainedit", content.label, "Allow Runtime Edits on " + object);
@@ -445,6 +457,9 @@ namespace {
                 if (has(registry->findComponent<Rigidbody2DComponent>(entity))) add("physics2d", content.label, "Rigidbody 2D on " + object);
                 if (has(registry->findComponent<Joint2DComponent>(entity))) add("physics2d", content.label, "Joint 2D on " + object);
                 if (has(registry->findComponent<CharacterController2DComponent>(entity))) add("physics2d", content.label, "Character Controller 2D on " + object);
+                if (has(registry->findComponent<LaunchPad2DComponent>(entity))) add("physics2d", content.label, "Launch Pad 2D on " + object);
+                if (has(registry->findComponent<AreaEffector2DComponent>(entity))) add("physics2d", content.label, "Area Effector 2D on " + object);
+                if (has(registry->findComponent<SurfaceEffector2DComponent>(entity))) add("physics2d", content.label, "Surface Effector 2D on " + object);
                 if (const VoxelVolumeComponent* volume = registry->findComponent<VoxelVolumeComponent>(entity)) {
                     // T6 R48
                     add("voxel", content.label, "Voxel Volume on " + object);
@@ -685,10 +700,17 @@ ModuleUsage ModuleUsageDetector::analyze(const ModuleScan& scan) {
     return Analysis(scan, tables).run();
 }
 
+bool ModuleUsageDetector::isScriptDocument(const std::string& path) {
+    const std::string ext = lower(fs::path(path).extension().string());
+    return ext == ".html" || ext == ".htm" || ext == ".rml" || ext == ".xhtml";
+}
+
 ModuleScan ModuleUsageDetector::collect(Project* project) {
     ModuleScan scan;
     scan.stripEngineCode = project->isStripEngineCode();
     scan.navigationInBuilds = project->getNavigationSettings().includeInBuilds;
+    scan.bundleSigningKey = bundlekeys::hasSigningKey(project->getProjectPath());
+    scan.protectContent = project->isProtectContent();
     std::vector<std::string> importProblems;
     scan.audioImportTable = !AudioImportRegistry::collect(*project, importProblems).empty();
     const DebugSettings::Mode overlay = project->getDebugSettings().overlay;
@@ -743,10 +765,7 @@ ModuleScan ModuleUsageDetector::collect(Project* project) {
     };
     for (const fs::path& path : project->findProjectFiles([](const std::string& p) { return Util::isLuaFile(p); }))
         scan.luaScripts.push_back({path.generic_string(), read(path)});
-    for (const fs::path& path : project->findProjectFiles([](const std::string& p) {
-             const std::string ext = lower(fs::path(p).extension().string());
-             return ext == ".html" || ext == ".htm" || ext == ".rml" || ext == ".xhtml";
-         }))
+    for (const fs::path& path : project->findProjectFiles(isScriptDocument))
         scan.documents.push_back({path.generic_string(), read(path)});
     // clips with audio cues: a cheap text test first, the parser decides (S40 §6.6)
     for (const fs::path& path : project->findProjectFiles([](const std::string& p) { return lower(fs::path(p).extension().string()) == ".anim"; })) {

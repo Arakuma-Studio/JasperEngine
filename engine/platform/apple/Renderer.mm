@@ -89,6 +89,8 @@ static CGSize _screenSize;
 - (void)drawInMTKView:(nonnull MTKView *)view
 {
     jasperengine::Engine::systemDraw();
+    // the frame's drawable is presented with its commit
+    jasperengine::Engine::systemFramePresented();
 }
 
 - (void)mtkView:(nonnull MTKView *)view drawableSizeWillChange:(CGSize)size
@@ -179,13 +181,13 @@ static CGSize _screenSize;
 
 #if TARGET_OS_IPHONE
 + (NSUInteger)supportedInterfaceOrientations {
-    const NSUInteger mask = jasperengine::PlatformRules::iosSupportedMask(jasperengine::Screen::getRequestedOrientation(),
-                                                                          jasperengine::Screen::getAllowedMask());
+    const NSUInteger mask = jasperengine::PlatformRules::iosSupportedMask(jasperengine::Screen::getAppliedOrientation(),
+                                                                          jasperengine::Screen::getAppliedMask());
     return mask ? mask : UIInterfaceOrientationMaskAll;
 }
 
 + (NSInteger)requestedInterfaceOrientation {
-    const jasperengine::ScreenOrientation requested = jasperengine::Screen::getRequestedOrientation();
+    const jasperengine::ScreenOrientation requested = jasperengine::Screen::getAppliedOrientation();
     if (!jasperengine::PlatformRules::isFixedOrientation(requested)) return 0;
     return jasperengine::PlatformRules::iosInterfaceOrientation(requested);
 }

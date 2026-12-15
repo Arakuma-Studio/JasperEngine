@@ -13,6 +13,7 @@
 #include "Input.h"
 #include "Log.h"
 #include "input/InputRecorder.h"
+#include "input/InputReplay.h"
 #include "input/InputScriptRunner.h"
 #include "io/UserDataOverride.h"
 #include "player/PlayerTests.h"
@@ -662,6 +663,175 @@ Test.case("a script is refused", {replay = "Input/script.input.json"}, function(
         EXPECT_FALSE(Input::isKeyPressed(D_KEY_B)) << "the replay's keys are released when it ends";
         input::ScriptRunner::stopAll();
     }
+}
+
+// replay-transport-and-benchmark.md AC9: a replay case's fixed budgets over its frames' wall times (the
+// fake host's clock: 10 ms a frame, 50 ms for replay frame 7). An exceeded budget is a perf_budget
+// failure naming the worst frame; a generous one passes; both report the numbers; the case lasts as
+// long as its replay; perf without replay is an option error
+TEST(TestRunnerCore, PerfBudgetsFailAsTheirOwnKind) {
+    const std::string recording = R"({"format": "jasperengine-input", "version": 1, "kind": "recording", "start": "play", "fixed_fps": 60,
+        "frames": 20, "events": [{"frame": 0, "type": "key", "key": "b", "action": "down"}, {"frame": 5, "type": "key", "key": "b", "action": "up"}]})";
+    const std::string tests = R"(
+Test.case("tight", {replay = "Input/run.input.json", perf = {maxMs = 20, warmupFrames = 2}}, function(t) end)
+Test.case("generous", {replay = "Input/run.input.json", perf = {p95Ms = 1000}}, function(t) end)
+Test.case("no replay", {perf = {p95Ms = 10}}, function(t) end)
+)";
+    FakeHost host;
+    host.files["p.test.lua"] = tests;
+    host.files["Input/run.input.json"] = recording;
+    std::vector<CaseSpec> plan = host.planOf("p.test.lua", {"tight", "generous", "no replay"});
+    plan[0].replay = "Input/run.input.json";
+    plan[1].replay = "Input/run.input.json";
+    TestRunner runner;
+    RunOptions options;
+    runner.start(plan, host, options);
+    for (int i = 0; i < 1000 && runner.frame(); i++) {
+        // the replay frame this game frame runs: frame 7 is slow
+        const std::vector<std::shared_ptr<input::Replay>> replays = input::Replay::running();
+        const int64_t index = replays.empty() ? -1 : replays.front()->frame();
+        input::ScriptRunner::beforeFrame(true);
+        Input::beginFrame();
+        input::ScriptRunner::afterUpdate();
+        host.frames++;
+        host.time += 1.0 / 60.0;
+        host.wall += index == 7 ? 0.050 : 0.010;
+    }
+    EXPECT_FALSE(runner.isRunning());
+    const RunResult& result = runner.result();
+
+    const CaseResult& tight = byName(result, "tight");
+    EXPECT_EQ(tight.status, Status::Failed);
+    ASSERT_EQ(tight.failures.size(), 1u);
+    EXPECT_EQ(tight.failures[0].kind, "perf_budget");
+    EXPECT_EQ(tight.failures[0].frame, 7);
+    EXPECT_NE(tight.failures[0].message.find("frame time max 50.000 ms over the budget 20.000 ms (frames 2-19, worst frame 7: 50.000 ms)"),
+              std::string::npos) << tight.failures[0].message;
+    ASSERT_TRUE(tight.perf.is_object());
+    EXPECT_EQ(tight.perf["frames"], 18) << "the recording's 20 frames minus the 2 of warm-up";
+    EXPECT_EQ(tight.perf["warmup_frames"], 2);
+    EXPECT_EQ(tight.perf["worst_frames"][0]["frame"], 7);
+    EXPECT_EQ(tight.perf["budget"], (Json{{"max_ms", 20.0}}));
+
+    const CaseResult& generous = byName(result, "generous");
+    EXPECT_EQ(generous.status, Status::Passed) << (generous.failures.empty() ? "" : generous.failures[0].message);
+    EXPECT_EQ(generous.perf["frames"], 20);
+    EXPECT_GE(generous.frames, 20) << "a perf case outlives its replay, though its body ended at once";
+    EXPECT_NE(caseJson(generous).dump().find("\"perf\""), std::string::npos) << "the results document carries the numbers";
+    CaseResult readBack;
+    std::string error;
+    ASSERT_TRUE(caseFromJson(caseJson(generous), readBack, error)) << error;
+    EXPECT_EQ(readBack.perf, generous.perf);
+
+    const CaseResult& noReplay = byName(result, "no replay");
+    EXPECT_EQ(noReplay.status, Status::Error);
+    ASSERT_FALSE(noReplay.failures.empty());
+    EXPECT_NE(noReplay.failures[0].message.find("perf budgets need replay"), std::string::npos) << noReplay.failures[0].message;
+    EXPECT_TRUE(noReplay.perf.is_null());
+    input::ScriptRunner::stopAll();
+}
+
+// #979: the static listing reads literals only, and a session starts before its file runs; an option
+// the file computes (a scene in a variable) starts the session once more with it. A case of literals
+// starts one session, as before.
+namespace {
+    struct RestartHost : FakeHost {
+        bool beginSession(const CaseSpec& spec, std::string& error) override {
+            began.push_back(spec.scene);
+            return FakeHost::beginSession(spec, error);
+        }
+        void endSession() override {
+            ends++;
+            endingFor = holdEnd;
+            FakeHost::endSession();
+        }
+        bool sessionEnded() override {
+            if (endingFor > 0) {
+                endingFor--;
+                return false;
+            }
+            return FakeHost::sessionEnded();
+        }
+        std::vector<std::string> began;
+        int ends = 0;
+        int holdEnd = 0;
+        int endingFor = 0;
+    };
+}
+
+TEST(TestRunnerCore, ComputedSessionOptionsStartTheSessionOnceMore) {
+    RestartHost host;
+    host.files["v.test.lua"] = R"(
+local SCENE = "Level" .. 2
+Test.config{scene = SCENE, timeoutFrames = 100 + 20}
+Test.case("in the computed scene", function(t) table.insert(events, "body") end)
+Test.case("literal", {scene = "Menu"}, function(t) table.insert(events, "literal") end)
+)";
+    std::vector<CaseSpec> plan = host.planOf("v.test.lua", {"in the computed scene", "literal"});
+    plan[1].scene = "Menu";
+    const RunResult result = host.run(plan);
+    EXPECT_EQ(host.began, (std::vector<std::string>{"", "Level2", "Menu"})) << "one restart, for the computed scene only";
+    EXPECT_EQ(host.events(), (std::vector<std::string>{"body", "literal"})) << "each body runs once";
+    const CaseResult& computed = byName(result, "in the computed scene");
+    EXPECT_EQ(computed.status, Status::Passed) << (computed.failures.empty() ? "" : computed.failures[0].message);
+    EXPECT_EQ(computed.spec.scene, "Level2");
+    EXPECT_EQ(computed.spec.timeoutFrames, 120) << "a computed timeout is the case's too";
+    EXPECT_EQ(byName(result, "literal").status, Status::Passed);
+}
+
+TEST(TestRunnerCore, LiteralOptionsStartOneSession) {
+    RestartHost host;
+    host.files["l.test.lua"] = "Test.config{scene = \"Level\"}\nTest.case(\"one\", function(t) end)\n";
+    std::vector<CaseSpec> plan = host.planOf("l.test.lua", {"one"});
+    plan[0].scene = "Level";
+    const RunResult result = host.run(plan);
+    EXPECT_EQ(host.began, (std::vector<std::string>{"Level"}));
+    EXPECT_EQ(host.ends, 1);
+    EXPECT_EQ(byName(result, "one").status, Status::Passed);
+}
+
+TEST(TestRunnerCore, ARestartHappensOnceAndCanFail) {
+    RestartHost host;
+    // a different value at each load: the second load does not start a third session
+    host.files["d.test.lua"] = R"(
+loads = (loads or 0) + 1
+Test.config{scene = "S" .. loads}
+Test.case("drifts", function(t) table.insert(events, "drifts") end)
+)";
+    host.files["m.test.lua"] = "Test.config{scene = \"Miss\" .. \"ing\"}\nTest.case(\"missing\", function(t) table.insert(events, \"missing\") end)\n";
+    host.files["e.test.lua"] = "local MODE = \"ed\" .. \"it\"\nTest.case(\"computed mode\", {mode = MODE}, function(t) table.insert(events, \"mode\") end)\n";
+    std::vector<CaseSpec> plan = host.planOf("d.test.lua", {"drifts"});
+    for (const CaseSpec& spec : host.planOf("m.test.lua", {"missing"})) plan.push_back(spec);
+    for (const CaseSpec& spec : host.planOf("e.test.lua", {"computed mode"})) plan.push_back(spec);
+    const RunResult result = host.run(plan);
+    EXPECT_EQ(host.began, (std::vector<std::string>{"", "S1", "", "Missing", ""}));
+    EXPECT_EQ(byName(result, "drifts").status, Status::Passed);
+    const CaseResult& missing = byName(result, "missing");
+    EXPECT_EQ(missing.status, Status::Error) << "a computed scene the build lacks is an error, never the start scene";
+    ASSERT_FALSE(missing.failures.empty());
+    EXPECT_EQ(missing.failures[0].message, "no scene \"Missing\"");
+    const CaseResult& mode = byName(result, "computed mode");
+    EXPECT_EQ(mode.status, Status::Error);
+    ASSERT_FALSE(mode.failures.empty());
+    EXPECT_NE(mode.failures[0].message.find("mode must be a string literal"), std::string::npos) << mode.failures[0].message;
+    EXPECT_EQ(mode.failures[0].line, 2);
+    EXPECT_EQ(host.events(), (std::vector<std::string>{"drifts"}));
+}
+
+TEST(TestRunnerCore, CancelDuringARestart) {
+    RestartHost host;
+    host.holdEnd = 5;
+    host.files["c.test.lua"] = "Test.config{scene = \"A\" .. \"B\"}\nTest.case(\"one\", function(t) table.insert(events, \"one\") end)\n";
+    TestRunner runner;
+    runner.start(host.planOf("c.test.lua", {"one"}), host, RunOptions());
+    for (int i = 0; i < 100 && runner.frame() && host.ends == 0; i++) host.frames++;
+    ASSERT_EQ(host.ends, 1) << "the restart ended the first session";
+    runner.cancel();
+    for (int i = 0; i < 100 && runner.frame(); i++) host.frames++;
+    EXPECT_FALSE(runner.isRunning());
+    EXPECT_EQ(host.began, (std::vector<std::string>{""})) << "no session after the cancel";
+    EXPECT_TRUE(host.events().empty());
+    EXPECT_TRUE(runner.result().cases.empty()) << "a cancelled case is not reported";
 }
 
 // R24, R25: a player's case starts from a new Lua state in a data:// sandbox of its own; nothing the

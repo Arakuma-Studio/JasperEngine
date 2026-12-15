@@ -315,6 +315,7 @@ static void printMainUsage(const std::string& commandName) {
         << "  " << commandName << " export [options]         Export a project.\n"
         << "  " << commandName << " build [options]          Build a game for a platform (a prebuilt player, or from source).\n"
         << "  " << commandName << " players list|install|download|remove  The prebuilt player runtimes.\n"
+        << "  " << commandName << " bundle info|check|create-key  Content bundles: a file's contents and signature, what a set resolves to, the key.\n"
         << "  " << commandName << " toolchains list|install|remove  The toolchains native builds need (Android, emsdk, Linux, Visual Studio, Xcode).\n"
         << "  " << commandName << " publish <action>         Prepare, verify and ship releases (Steam, Steam Deck).\n"
         << "  " << commandName << " reflect --emit-runtime-fields <file>  The cooked scenes' field tables (engine development).\n"
@@ -407,6 +408,12 @@ static void printBenchmarkUsage(const std::string& commandName) {
         << "      --lit-quality <standard|high> Override the scene's Lit Quality.\n"
         << "      --play             Measure the scene playing (Play: scripts, animation, physics run)\n"
         << "                         as the Game view draws it, instead of the Scene view in edit mode.\n"
+        << "      --input <file.input.json>  Replay a recording (implies --play): its scene, seed and fixed\n"
+        << "                         delta, unpaced; --warmup frames draw it held at frame 0, then every\n"
+        << "                         replayed frame is measured: \"frameMs\", \"segments\" (split at its\n"
+        << "                         checkpoints and markers) and \"worstFrames\" by frame. Not with --frames.\n"
+        << "      --compare <result.json>  Add the deltas against an earlier result (\"compare\") and print them\n"
+        << "                         to stderr.\n"
         << "      --name <label>     Label written into the JSON result.\n"
         << "      --out <path>       Write JSON to this file in addition to stdout.\n"
         << "      --ui-stats         Add the scene's HTML UI statistics (draws, merged runs, stencil draws,\n"
@@ -417,8 +424,8 @@ static void printBenchmarkUsage(const std::string& commandName) {
         << "      --profile          Record the measured frames in the profiler (its overhead included).\n"
         << "      --gpu-quirk <name:on|off>  Force a GPU quirk on or off for the run (repeatable).\n"
         << "  -h, --help             Show this help.\n\n"
-        << "--project, --out and --profile-capture are absolute or relative to the current directory.\n"
-        << "Vsync is forced off. The scene camera is used for the capture.\n";
+        << "--project, --out, --compare and --profile-capture are absolute or relative to the current directory;\n"
+        << "--input is too, else relative to the project. Vsync is forced off. The scene camera is used for the capture.\n";
 }
 
 static void printShadersUsage(const std::string& commandName) {
@@ -2205,7 +2212,8 @@ void printCheckUsage(const std::string& commandName) {
         << "  -p, --project <path>     Project directory or project.yaml file (absolute, or relative to the\n"
         << "                           current directory).\n"
         << "      --lua                Lua scripts: syntax, and the top level run in an isolated Lua state\n"
-        << "                           (as the editor reads script properties).\n"
+        << "                           (as the editor reads script properties); a game test file declares\n"
+        << "                           its cases with the Test API, and no case runs.\n"
         << "      --shaders            Shader forks: compiled as the editor compiles them.\n"
         << "      --cpp                C++ scripts: configured and built like Play does (slow the first time).\n"
         << "      --ui                 HTML/CSS UI documents: the compatibility diagnostics (dropped or rewritten\n"
@@ -3445,7 +3453,11 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
                 continue;
             }
             lua_State* L = ProjectChecks::newIsolatedLuaState(luaRoot, engineGlobals);
-            const ProjectChecks::LuaScriptCheck check = ProjectChecks::checkLuaScript(code, ProjectChecks::projectRelative(root, file), L);
+            // a game test file declares its cases with the Test API run_tests binds (#972)
+            const fs::path testRoot = ProjectChecks::gameTestRootOf(root, file);
+            const std::string rel = ProjectChecks::projectRelative(root, file);
+            const ProjectChecks::LuaScriptCheck check = testRoot.empty() ? ProjectChecks::checkLuaScript(code, rel, L)
+                                                                         : ProjectChecks::checkGameTestScript(code, rel, L, testRoot);
             ProjectChecks::closeIsolatedLuaState(L);
             run.findings.insert(run.findings.end(), check.findings.begin(), check.findings.end());
             run.findings.insert(run.findings.end(), check.warnings.begin(), check.warnings.end());
@@ -3633,6 +3645,15 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
         for (const pixelart::PixelProblem& problem : problems)
             run.findings.push_back({"pixel_art", "", 0, 0, "error", problem.message, "PIXELART-" + problem.kind, problem.fix});
         addPixelArtFindings(result, run.findings, run.pixelArtFixable);
+        // a fresh clone does not list another checkout's out-of-build scenes: the run says it skipped them
+        if (!input.unlistedScenes.empty()) {
+            run.pixelArt["unlisted_scenes"] = pixelart::unlistedScenesJson(input.unlistedScenes);
+            std::string names;
+            for (size_t i = 0; i < input.unlistedScenes.size() && i < 10; i++) names += (i ? ", " : "") + input.unlistedScenes[i];
+            run.findings.push_back({"pixel_art", "", 0, 0, "info",
+                                    std::to_string(input.unlistedScenes.size()) + " scene file(s) the project's scene list does not name were not checked: " + names,
+                                    "PIXELART-unlisted_scenes", "check_pixel_art {scenes: [<path>]} checks one"});
+        }
         size_t checked = 0;
         for (const pixelart::RuleResult& rule : result.rules) checked += (size_t)rule.checked;
         run.checked.push_back({"pixel_art", checked});

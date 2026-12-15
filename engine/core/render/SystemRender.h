@@ -192,6 +192,10 @@ namespace jasperengine{
         static std::string getDriverVersion();
         // per-draw records in the pass lists from now (a capture, the Frame Debugger)
         static void setDrawListEnabled(bool enabled);
+        // ... or for `frames` frames from now, whatever the switch above says: each consumer of draw
+        // records (the Frame Debugger, get_gpu_passes and get_render_stats top_objects, the Render
+        // Cost Draw Mode, the Profiler's Objects list) renews its own lease, so none stops another's
+        static void leaseDrawList(uint32_t frames);
 
         // GPU timing (sokol_gpu_timer.h) runs while a consumer holds it or a lease runs;
         // off, no query object is issued
@@ -210,7 +214,10 @@ namespace jasperengine{
         // the Frame Debugger's preview of one attachment of a pass (one-shot: the next frame's
         // matching pass is copied into the preview texture, or refused with a reason)
         static void requestPassPreview(const PassPreviewRequest& request);
+        static bool isPassPreviewRequested();
         static void cancelPassPreview();
+        // A shared preview consumer only cancels its own pending selection.
+        static void cancelPassPreview(const PassPreviewRequest& expected);
         static PassPreviewResult getPassPreview();
         static TextureRender* getPassPreviewTexture();
         static FramebufferRender* getPassPreviewTarget();
@@ -258,6 +265,9 @@ namespace jasperengine{
         static uint32_t getShaderHandleId(ShaderRender* shader);
 
         static void scheduleCleanup(void (*cleanupFunc)(void* cleanupData), void* cleanupData, int32_t numFramesToDefer = 0);
+        // cleanupFunc runs once every command queued so far, from any thread, has run (at once when
+        // none waits): the bytes a creation queued on the loading thread reads stay until then
+        static void scheduleCleanupAfterQueue(void (*cleanupFunc)(void* cleanupData), void* cleanupData);
         static void addQueueCommand(void (*custom_cb)(void* custom_data), void* custom_data);
     };
 }

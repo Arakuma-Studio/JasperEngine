@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "TerrainEdit.h"
+#include "physics/PhysicsSurfaces.h"
 
 #include "Engine.h"
 #include "Scene.h"
@@ -353,6 +354,55 @@ namespace {
 
 }
 
+namespace {
+
+    // R21: blend texels whose squares may have another dominant layer now (one texel of reach:
+    // the weights are read bilinearly)
+    void markLayerMaterials(TerrainComponent& terrain, terraincore::MapId map, terraincore::TexelRect rect) {
+        if (!PhysicsSurfaces::hasLayerMaterials(terrain)) return;
+        const float half = terrain.terrainSize * 0.5f;
+        float minX = -half, minZ = -half, maxX = half, maxZ = half;
+        Texture* texture = terrainMapTexture(terrain, map);
+        if (texture && !texture->empty() && texture->hasData() && texture->getData().getWidth() > 0 && texture->getData().getHeight() > 0) {
+            const float width = static_cast<float>(texture->getData().getWidth());
+            const float height = static_cast<float>(texture->getData().getHeight());
+            minX = static_cast<float>(rect.x - 1) / width * terrain.terrainSize - half;
+            maxX = static_cast<float>(rect.right() + 1) / width * terrain.terrainSize - half;
+            minZ = static_cast<float>(rect.y - 1) / height * terrain.terrainSize - half;
+            maxZ = static_cast<float>(rect.bottom() + 1) / height * terrain.terrainSize - half;
+        }
+        if (!terrain.editState) terrain.editState = std::make_shared<TerrainEditState>();
+        TerrainEditState& state = *terrain.editState;
+        if (!state.materialsDirty) {
+            state.materialsDirty = true;
+            state.materialMinX = minX;
+            state.materialMinZ = minZ;
+            state.materialMaxX = maxX;
+            state.materialMaxZ = maxZ;
+            return;
+        }
+        state.materialMinX = std::min(state.materialMinX, minX);
+        state.materialMinZ = std::min(state.materialMinZ, minZ);
+        state.materialMaxX = std::max(state.materialMaxX, maxX);
+        state.materialMaxZ = std::max(state.materialMaxZ, maxZ);
+    }
+
+}
+
+void jasperengine::markTerrainLayerMaterials(TerrainComponent& terrain) {
+    // the squares' layers come from the blend weights: keep them on the CPU from now on (at
+    // runtime only: the stored releaseDataAfterLoad is the user's and old scenes re-save unchanged)
+    for (Texture& blendMap : terrain.blendMaps) {
+        blendMap.setKeepCpuData(true);
+    }
+    if (!terrain.editState) terrain.editState = std::make_shared<TerrainEditState>();
+    TerrainEditState& state = *terrain.editState;
+    const float half = terrain.terrainSize * 0.5f;
+    state.materialsDirty = true;
+    state.materialMinX = state.materialMinZ = -half;
+    state.materialMaxX = state.materialMaxZ = half;
+}
+
 void jasperengine::noteTerrainMapEdited(const Scene* scene, Entity entity, TerrainComponent& terrain, terraincore::MapId map, terraincore::TexelRect rect) {
     switch (map.kind) {
         case terraincore::MapKind::Height: {
@@ -372,6 +422,7 @@ void jasperengine::noteTerrainMapEdited(const Scene* scene, Entity entity, Terra
             break;
         case terraincore::MapKind::Blend:
             terrain.needUpdateTexture = true;
+            markLayerMaterials(terrain, map, rect);
             break;
         case terraincore::MapKind::Density:
             terrain.needUpdateFoliage = true;

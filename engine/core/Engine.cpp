@@ -31,6 +31,7 @@
 #include "debug/DebugOverlay.h"
 #include "debug/DebugDraw.h"
 #include "debug/RemoteConsole.h"
+#include "render/ObjectRender.h"
 #include "render/SystemRender.h"
 #include "shader/ShaderWarmup.h"
 #include "script/LuaBinding.h"
@@ -125,6 +126,7 @@
 #include "picking/PickCache.h"
 #include "profiler/FrameTimes.h"
 #include "profiler/PerfSampler.h"
+#include "profiler/LoadTiming.h"
 #include "profiler/Profile.h"
 #if JASPERENGINE_PROFILER
 #include "profiler/EngineProfiling.h"
@@ -162,9 +164,20 @@ static unsigned int& getAsyncThreadDepthStorage() {
 }
 
 //-----JasperEngine user config-----
-std::vector<Scene*> Engine::scenes;
-std::unordered_set<Scene*> Engine::oneTimeScenes;
-std::mutex Engine::sceneListMutex;
+std::vector<Scene*>& Engine::sceneList(){
+    static auto* value = new std::vector<Scene*>();
+    return *value;
+}
+
+std::unordered_set<Scene*>& Engine::oneTimeScenes(){
+    static auto* value = new std::unordered_set<Scene*>();
+    return *value;
+}
+
+std::mutex& Engine::sceneListMutex(){
+    static auto* value = new std::mutex();
+    return *value;
+}
 
 Scene* Engine::mainScene = NULL;
 
@@ -227,6 +240,7 @@ int Engine::smoothStartFramesLeft = 0;
 int Engine::maxFixedStepsPerFrame = 0;
 uint64_t Engine::droppedFixedSteps = 0;
 bool Engine::reportedDroppedFixedSteps = false;
+bool Engine::reportedScriptFixedDeltatime = false;
 
 double Engine::updateTime = 1.0 / 60.0; //60Hz
 double Engine::projectUpdateTime = 1.0 / 60.0;
@@ -241,6 +255,8 @@ double Engine::totalGameTime = 0.0;
 std::atomic<uint64_t> Engine::totalGameFrames{0};
 bool Engine::captureFrame = false;
 bool Engine::userCaptureFrame = false;
+std::string Engine::captureDropError;
+bool Engine::compositeUpdated = false;
 double Engine::shaderTime = 0.0;
 bool Engine::shaderTimeFixed = false;
 double Engine::shaderTimeFixedBase = 0.0;
@@ -265,6 +281,8 @@ bool Engine::releasingScenesGpu = false;
 std::atomic<bool> Engine::viewLoaded = false;
 std::atomic<bool> Engine::paused = false;
 bool Engine::gameEventsPaused = false;
+bool Engine::gameFrameCounted = true;
+bool Engine::drawEventsWithoutDraw = false;
 bool Engine::gameTimeHeld = false;
 bool Engine::osPaused = false;
 bool Engine::nativePaused = false;
@@ -342,6 +360,15 @@ FunctionSubscribe<void(const std::string&)> Engine::onPauseRequested;
 
 namespace {
 
+    // A pointer coordinate from one space's size to another's (view and canvas), its origin already
+    // taken off in double. In float, dividing by a size and multiplying by the same size is not an
+    // identity: an integer row came out a hair below itself (407 -> 406.99997 at 720p) and fell
+    // into the pixel above (#1198). In double the product of floats is exact, so equal sizes give
+    // the coordinate back and other sizes the float nearest the exact value
+    float scalePointer(double value, float toSize, float fromSize){
+        return (float)(value * (double)toSize / (double)fromSize);
+    }
+
     // ---- Back and menus (Engine::systemBack, Engine::isMenuShowing)
     BackRoute lastBackRoute = BackRoute::Unconsumed;
     // the Escape a Back button or agent Back pressed: released at the start of the frame after the
@@ -391,19 +418,19 @@ void Engine::setScene(Scene* scene){
 
     bool mainChanged = false;
     {
-        std::lock_guard<std::mutex> lock(sceneListMutex);
+        std::lock_guard<std::mutex> lock(sceneListMutex());
 
         mainChanged = mainScene != scene;
         if (mainScene){
-            scenes.erase(std::remove(scenes.begin(), scenes.end(), mainScene), scenes.end());
+            sceneList().erase(std::remove(sceneList().begin(), sceneList().end(), mainScene), sceneList().end());
         }
 
         if (scene){
             // a scene already registered as a layer would be updated twice per frame
-            scenes.erase(std::remove(scenes.begin(), scenes.end(), scene), scenes.end());
+            sceneList().erase(std::remove(sceneList().begin(), sceneList().end(), scene), sceneList().end());
 
             //main scene is allways first scene
-            scenes.insert(scenes.begin(), scene);
+            sceneList().insert(sceneList().begin(), scene);
             mainScene = scene;
         }
     }
@@ -422,11 +449,11 @@ void Engine::setScene(Scene* scene){
 }
 
 Scene* Engine::getScene(){
-    std::lock_guard<std::mutex> lock(sceneListMutex);
+    std::lock_guard<std::mutex> lock(sceneListMutex());
     // none before the first scene is set (a scene's scripts start before it is); never the
     // persistent scene (DontDestroyOnLoad), first while a load builds its new scenes
     Scene* persistent = SceneManager::getPersistentScene();
-    for (Scene* scene : Engine::scenes) {
+    for (Scene* scene : Engine::sceneList()) {
         if (scene != persistent) {
             return scene;
         }
@@ -435,8 +462,8 @@ Scene* Engine::getScene(){
 }
 
 std::vector<Scene*> Engine::getScenesSnapshot(){
-    std::lock_guard<std::mutex> lock(sceneListMutex);
-    return scenes;
+    std::lock_guard<std::mutex> lock(sceneListMutex());
+    return sceneList();
 }
 
 std::vector<Scene*> Engine::getSceneLayers(){
@@ -450,11 +477,11 @@ void Engine::addSceneLayer(Scene* scene){
     bool linked = false;
 
     {
-        std::lock_guard<std::mutex> lock(sceneListMutex);
+        std::lock_guard<std::mutex> lock(sceneListMutex());
 
-        auto it = std::find(scenes.begin(), scenes.end(), scene);
-        if (scene && (it == scenes.end())) {
-            scenes.push_back(scene);
+        auto it = std::find(sceneList().begin(), sceneList().end(), scene);
+        if (scene && (it == sceneList().end())) {
+            sceneList().push_back(scene);
             linked = true;
         }
     }
@@ -473,14 +500,14 @@ void Engine::executeSceneOnce(Scene* scene) {
     bool linked = false;
 
     {
-        std::lock_guard<std::mutex> lock(sceneListMutex);
+        std::lock_guard<std::mutex> lock(sceneListMutex());
 
         if (scene) {
-            oneTimeScenes.insert(scene);
+            oneTimeScenes().insert(scene);
 
-            auto it = std::find(scenes.begin(), scenes.end(), scene);
-            if (it == scenes.end()) {
-                scenes.push_back(scene);
+            auto it = std::find(sceneList().begin(), sceneList().end(), scene);
+            if (it == sceneList().end()) {
+                sceneList().push_back(scene);
                 linked = true;
             }
         }
@@ -501,13 +528,13 @@ void Engine::removeScene(Scene* scene){
     bool mainRemoved = false;
 
     {
-        std::lock_guard<std::mutex> lock(sceneListMutex);
+        std::lock_guard<std::mutex> lock(sceneListMutex());
 
         if (scene){
-            auto it = std::find(scenes.begin(), scenes.end(), scene);
+            auto it = std::find(sceneList().begin(), sceneList().end(), scene);
 
-            if (it != scenes.end()) {
-                scenes.erase(it);
+            if (it != sceneList().end()) {
+                sceneList().erase(it);
                 unlinked = true;
             }
 
@@ -518,7 +545,7 @@ void Engine::removeScene(Scene* scene){
 
             // A scene removed explicitly must not remain in the one-shot registry.
             // Callers may destroy it immediately after this function returns.
-            oneTimeScenes.erase(scene);
+            oneTimeScenes().erase(scene);
         }
     }
 
@@ -537,31 +564,31 @@ void Engine::removeAllSceneLayers(bool removeOneTimeScenes){
         drawSemaphore.acquire();
 
     {
-        std::lock_guard<std::mutex> lock(sceneListMutex);
+        std::lock_guard<std::mutex> lock(sceneListMutex());
 
-        scenes.erase(
-            std::remove_if(scenes.begin(), scenes.end(),
+        sceneList().erase(
+            std::remove_if(sceneList().begin(), sceneList().end(),
                 [removeOneTimeScenes](Scene* scene) {
                     // Keep main scene
                     if (scene == mainScene)
                         return false;
 
                     // If removeOneTimeScenes is false, keep scenes in oneTimeScenes
-                    if (!removeOneTimeScenes && oneTimeScenes.find(scene) != oneTimeScenes.end())
+                    if (!removeOneTimeScenes && oneTimeScenes().find(scene) != oneTimeScenes().end())
                         return false;
 
                     // Remove all other scenes
                     return true;
                 }),
-            scenes.end()
+            sceneList().end()
         );
 
         if (removeOneTimeScenes){
             // A one-shot dropped from the draw list can never finish loading, so leaving it
             // registered would keep hasScenesToExecuteOnce() true forever.
-            for (auto it = oneTimeScenes.begin(); it != oneTimeScenes.end(); ){
+            for (auto it = oneTimeScenes().begin(); it != oneTimeScenes().end(); ){
                 if (*it != mainScene){
-                    it = oneTimeScenes.erase(it);
+                    it = oneTimeScenes().erase(it);
                 }else{
                     ++it;
                 }
@@ -578,11 +605,11 @@ void Engine::removeAllScenes(){
         drawSemaphore.acquire();
 
     {
-        std::lock_guard<std::mutex> lock(sceneListMutex);
+        std::lock_guard<std::mutex> lock(sceneListMutex());
 
-        scenes.clear();
+        sceneList().clear();
         mainScene = NULL;
-        oneTimeScenes.clear();
+        oneTimeScenes().clear();
     }
 
     if (Engine::isAsyncThread())
@@ -602,14 +629,14 @@ bool Engine::isSceneRunning(Scene* scene){
         return false;
     }
 
-    std::lock_guard<std::mutex> lock(sceneListMutex);
-    auto it = std::find(scenes.begin(), scenes.end(), scene);
-    return it != scenes.end();
+    std::lock_guard<std::mutex> lock(sceneListMutex());
+    auto it = std::find(sceneList().begin(), sceneList().end(), scene);
+    return it != sceneList().end();
 }
 
 bool Engine::hasScenesToExecuteOnce(){
-    std::lock_guard<std::mutex> lock(sceneListMutex);
-    return !oneTimeScenes.empty();
+    std::lock_guard<std::mutex> lock(sceneListMutex());
+    return !oneTimeScenes().empty();
 }
 
 Scene* Engine::getMainScene(){
@@ -621,8 +648,8 @@ Scene* Engine::getBaseScene(){
 }
 
 Scene* Engine::getLastScene(){
-    std::lock_guard<std::mutex> lock(sceneListMutex);
-    return scenes.empty() ? nullptr : scenes.back();
+    std::lock_guard<std::mutex> lock(sceneListMutex());
+    return sceneList().empty() ? nullptr : sceneList().back();
 }
 
 bool Engine::advanceGameClocks(Scheduler& scheduler, double frameTime) {
@@ -632,6 +659,18 @@ bool Engine::advanceGameClocks(Scheduler& scheduler, double frameTime) {
     scheduler.advance(TimeDomain::Unscaled, frameTime);
     scheduler.advance(TimeDomain::Frames, 1.0);
     return true;
+}
+
+bool Engine::isGameFrameCounted() {
+    return gameFrameCounted;
+}
+
+void Engine::setDrawEventsWithoutDraw(bool on) {
+    drawEventsWithoutDraw = on;
+}
+
+bool Engine::getDrawEventsWithoutDraw() {
+    return drawEventsWithoutDraw;
 }
 
 bool Engine::areGameEventsPaused() {
@@ -1086,9 +1125,9 @@ void Engine::systemFocusChanged(bool focused){
     float screenX = viewRect.getX() + viewShift.x;
     float screenY = viewRect.getY() + viewShift.y;
     if (canvasWidth != 0)
-        screenX += (mouse.x / (float)canvasWidth) * viewRect.getWidth();
+        screenX += scalePointer(mouse.x, viewRect.getWidth(), (float)canvasWidth);
     if (canvasHeight != 0)
-        screenY += (mouse.y / (float)canvasHeight) * viewRect.getHeight();
+        screenY += scalePointer(mouse.y, viewRect.getHeight(), (float)canvasHeight);
     for (int button = 0; button <= D_MOUSE_BUTTON_LAST; button++){
         if (Input::getMouseButton(button)){
             systemMouseUp(button, screenX, screenY, 0);
@@ -1125,9 +1164,9 @@ void Engine::setMousePosition(float x, float y){
     float screenX = viewRect.getX() + viewShift.x;
     float screenY = viewRect.getY() + viewShift.y;
     if (canvasWidth != 0)
-        screenX += (x / (float)canvasWidth) * viewRect.getWidth();
+        screenX += scalePointer(x, viewRect.getWidth(), (float)canvasWidth);
     if (canvasHeight != 0)
-        screenY += (y / (float)canvasHeight) * viewRect.getHeight();
+        screenY += scalePointer(y, viewRect.getHeight(), (float)canvasHeight);
 
     System::instance().setMousePosition(screenX, screenY);
 }
@@ -1543,6 +1582,16 @@ double Engine::getFixedDeltatime(){
     return fixedDeltatime;
 }
 
+double Engine::getScriptFixedDeltatime(){
+    if (!reportedScriptFixedDeltatime){
+        reportedScriptFixedDeltatime = true;
+        Log::warn("Engine.fixedDeltatime is the capture frame time (now %g; 0 in a normal game and in an exported one), "
+                  "not the fixed step: read Time.fixedDeltaTime for the fixed step, Time.captureDeltaTime for this value. "
+                  "Logged once per Play", fixedDeltatime);
+    }
+    return fixedDeltatime;
+}
+
 void Engine::setDevelopmentBuild(bool development){
     developmentBuild = development;
 }
@@ -1831,14 +1880,15 @@ void Engine::beginCompositeFramebuffer(){
 // A screenshot's capture frame draws offscreen on every backend, to be read after it.
 #if defined(SOKOL_VULKAN)
     // a screen transition is one more pass over the scenes (S48)
-    const bool stacked = scenes.size() > 1 || (pixelart::ScreenTransition::isEngineDrawEnabled() && pixelart::ScreenTransition::needsDraw());
+    const bool stacked = sceneList().size() > 1 || (pixelart::ScreenTransition::isEngineDrawEnabled() && pixelart::ScreenTransition::needsDraw());
 #else
     const bool stacked = false;
 #endif
-    // a run that writes a screenshot draws offscreen from its first frame, so the capture frame
-    // needs no pipeline the frames before did not (formats of the window and the composite can
-    // differ: a pipeline made on the capture frame would leave it empty). The debug overlay's
-    // Scene is drawn as one more layer (while it draws anything).
+    // a run that captures (a screenshot, an input script's shot, a game test's capture) draws
+    // offscreen from its first frame, so the capture frame needs no pipeline the frames before did
+    // not: formats of the window and the composite can differ, and a held capture frame runs no
+    // update to make them (its objects would draw nothing). The debug overlay's Scene is drawn as
+    // one more layer (while it draws anything).
     const bool screenshotRun = player::RunControl::isActive() && player::RunControl::wantsScreenshot();
     if (framebuffer || !(stacked || DebugOverlay::isDrawn() || captureFrame || userCaptureFrame || screenshotRun))
         return;
@@ -1848,6 +1898,10 @@ void Engine::beginCompositeFramebuffer(){
 }
 
 bool Engine::readCompositeFrame(std::vector<uint8_t>& rgba, int& width, int& height, std::string& error){
+    if (!captureDropError.empty()){
+        error = captureDropError;
+        return false;
+    }
     if (!compositeFramebuffer.isCreated()){
         error = "the frame did not draw offscreen (no view yet)";
         return false;
@@ -1858,6 +1912,10 @@ bool Engine::readCompositeFrame(std::vector<uint8_t>& rgba, int& width, int& hei
 }
 
 bool Engine::readUserReportFrame(std::vector<uint8_t>& rgba, int& width, int& height, std::string& error){
+    if (!captureDropError.empty()){
+        error = captureDropError;
+        return false;
+    }
     // a host drawing the game into its own target (the editor's Game view) keeps it set
     if (framebuffer && framebuffer != &compositeFramebuffer){
         if (!framebuffer->isCreated()){
@@ -2370,6 +2428,12 @@ namespace {
 
 void Engine::systemInit(int argc, char* argv[], System* system, bool startProject){
     jobs::markMainThread();
+#ifndef JASPERENGINE_EDITOR
+    // a player's startup, to the first frame after its first scene loaded (the Load Profiler,
+    // docs/specs/profiler-attribution.md R13; the editor's startup is its Play start)
+    loadtiming::beginLoad(loadtiming::Kind::Startup, std::string());
+    loadtiming::phase("Engine Init");
+#endif
 
     System::setSystemInstance(system);
     // the thread that delivers async results (MainThreadQueue)
@@ -2433,6 +2497,7 @@ void Engine::systemInit(int argc, char* argv[], System* system, bool startProjec
 }
 
 void Engine::systemStartProject(){
+    loadtiming::phase("Project Init");
     #ifndef NO_LUA_INIT
     LuaBinding::init();
     // native plugins' init hooks (Apple +jasperInit) before any script can call them
@@ -2456,6 +2521,8 @@ const ShaderCreationSettings& Engine::getShaderCreationSettings(){
 }
 
 void Engine::systemViewLoaded(){
+    // within a player's startup, whatever phase it was in goes on after
+    const loadtiming::PhaseScope rendererSetup("Renderer Setup");
     SystemRender::setup();
     // which graphics API and context the game really runs on (support, and the checks that a
     // gles3 player runs on an OpenGL ES context)
@@ -2598,26 +2665,33 @@ namespace{
     }
 }
 
+bool Engine::isSettledForCapture(){
+    uint64_t rebound = 0;
+    if (TextureDataPool::getLoadReplacedFrame(rebound) && rebound + 1 >= SystemRender::getFrameCount())
+        return false;
+    return ShaderPool::isCreationIdle() && TextureDataPool::getLoadingCount() == 0 && TextureDataPool::getPendingReplacementCount() == 0;
+}
+
 bool Engine::areScenesLoaded(bool textures){
     // and no shader, pipeline or GL warm draw still being created (spec S32 R9), and no texture
     // still loading: a frame drawn meanwhile shows a stand-in for it
-    bool ready = ShaderPool::getPendingShaderCount() == 0 && SystemRender::isGpuCreationIdle() && !scenes.empty() &&
+    bool ready = ShaderPool::getPendingShaderCount() == 0 && SystemRender::isGpuCreationIdle() && !sceneList().empty() &&
                  (!textures || TextureDataPool::getLoadingCount() == 0) &&
                  // and every queued upload the frame budget left for later has run (spec S56 R8)
                  SystemRender::getDeferredUploadCount() == 0;
     // a game replaying its warm-up list holds its first scene until the list is ready (spec S32 R12)
     if (ready && SystemRender::getShaderCreationSettings().holdFirstSceneForWarmup)
         ready = ShaderWarmup::isDone();
-    for (size_t i = 0; ready && i < scenes.size(); i++){
-        ready = scenes[i]->getSystem<RenderSystem>()->isAllLoaded();
+    for (size_t i = 0; ready && i < sceneList().size(); i++){
+        ready = sceneList()[i]->getSystem<RenderSystem>()->isAllLoaded();
         // and its HTML UI documents loaded (or failed) and drawn once
         if (ready){
-            const auto documents = scenes[i]->getSystem<UIDocumentSystem>();
+            const auto documents = sceneList()[i]->getSystem<UIDocumentSystem>();
             ready = !documents || documents->isAllLoaded();
         }
         // and its Realtime titles showing their images (S81, S86)
         if (ready){
-            const auto titles = scenes[i]->getSystem<TitleArtSystem>();
+            const auto titles = sceneList()[i]->getSystem<TitleArtSystem>();
             ready = !titles || titles->areTitlesReady();
         }
     }
@@ -2627,12 +2701,12 @@ bool Engine::areScenesLoaded(bool textures){
 std::string Engine::describeNotLoaded(){
     std::string out;
     auto add = [&out](const std::string& part){ out += (out.empty() ? "" : "; ") + part; };
-    if (scenes.empty()) add("no scene");
+    if (sceneList().empty()) add("no scene");
     if (const size_t pending = ShaderPool::getPendingShaderCount()) add(std::to_string(pending) + " shader build(s) pending");
     if (const size_t uploads = SystemRender::getDeferredUploadCount())
         add(std::to_string(uploads) + " queued upload(s) waiting for the upload budget (Project Settings > Graphics > Upload Budget)");
     if (const std::string textures = TextureDataPool::describeLoading(8, false); !textures.empty()) add(textures);
-    for (Scene* scene : scenes){
+    for (Scene* scene : sceneList()){
         const std::vector<std::string> waiting = scene->getSystem<RenderSystem>()->describeNotLoaded();
         if (!waiting.empty()){
             std::string list;
@@ -2701,7 +2775,7 @@ void Engine::signalReadyOnce(){
         Log::print("Engine ready: every scene loaded and no shader build pending (frame %llu)", (unsigned long long)frames);
         // --perf-summary starts sampling here unless the game chose already
         player::RunControl::engineReady();
-        for (Scene* scene : scenes){
+        for (Scene* scene : sceneList()){
             scene->getSystem<RenderSystem>()->logRenderObjects();
         }
     }
@@ -2716,6 +2790,8 @@ bool Engine::isReadySignalled(){
 }
 
 void Engine::systemFramePresented(){
+    // the Load Profiler's first frame is the first present after a load's drawn frame
+    loadtiming::onFramePresented();
     if (!readySignalled || presentedSinceReady >= PRESENTED_FRAMES_SIGNAL)
         return;
     if (++presentedSinceReady == PRESENTED_FRAMES_SIGNAL)
@@ -2773,8 +2849,12 @@ void Engine::runFrame(bool draw){
     }
     JE_PROFILE_SCOPE("Frame");
     SystemRender::setViewTag(SystemRender::FRAME_STATS_FRAME);
+    // Screen.orientation / autorotateTo* set between frames (an input callback, the console):
+    // applied before this frame's input sees the platform's state
+    Screen::applyPendingOrientation();
 
     Logger::setFrame(++drawnFrames);
+    gameFrameCounted = false;
     // the game's main-loop heartbeat, and what a hang report says about the frames
     diag::heartbeat();
     diag::watchdog::setFrameInfo(drawnFrames, static_cast<float>(framePeriod * 1000.0));
@@ -2944,17 +3024,26 @@ void Engine::runFrame(bool draw){
     // before the update, which bakes the PIP_RTT pipelines from the target in use
     if (draw)
         beginCompositeFramebuffer();
+    // a frame drawn on the window ends a stretch of offscreen frames
+    if (draw && framebuffer != &compositeFramebuffer)
+        compositeUpdated = false;
 
     // avoid increment updateTimeCount after resume; a held simulation only draws
     if (!paused && !simulationHeld) {
+        // this update loads for the composite: what it draws has its offscreen pipelines and matrices
+        if (framebuffer == &compositeFramebuffer)
+            compositeUpdated = true;
 #if JASPERENGINE_VFX_ENABLED
         // the screen requests are this update's: a frame that only draws (paused, held) keeps
         // the last update's, so it shows the picture it holds (R34, R53)
         vfx::ScreenCollector::instance().clear();
 #endif
         // input scripts apply what is due into the pending window this frame latches, as the
-        // recorded run's events arrived before it
-        if (input::ScriptRunner::isActive())
+        // recorded run's events arrived before it; not while the game's events are paused (the
+        // editor's Play pause, a player held until ready): the game stands still, so a replay
+        // does too, and a Step's frame (its events let go) is one replay frame
+        const bool scriptsRun = input::ScriptRunner::isActive() && !gameEventsPaused;
+        if (scriptsRun)
             input::ScriptRunner::beforeFrame(true);
         // the input of the frame: the events since the last running frame (Input.h), then
         // the actions it drives (their callbacks, onButtonDown / onButtonUp run here, before the
@@ -2976,10 +3065,11 @@ void Engine::runFrame(bool draw){
             gameFrames++;
         totalGameTime += frameDelta;
         totalGameFrames++;
+        gameFrameCounted = true;
         // the scenes' game-time clocks (Scene::getSceneTime), before the fixed steps, so the
         // physics, the update and the draw of the frame see one value; a paused scene holds
-        for (int i = 0; i < scenes.size(); i++)
-            scenes[i]->advanceSceneTime(frameDelta);
+        for (int i = 0; i < sceneList().size(); i++)
+            sceneList()[i]->advanceSceneTime(frameDelta);
         // the scheduler's game clocks: stopped by the editor's Pause too (gameTime is not)
         const bool gameClocks = advanceGameClocks(scheduler, frameTime);
         // the Game Time UI Documents' clock (S93 R35): the scaled delta, while the game clocks run;
@@ -3001,15 +3091,15 @@ void Engine::runFrame(bool draw){
 
         // transform-mode Camera Shakers write their base back before anything of this frame
         // moves their GameObjects (they shake it again in the scene update)
-        for (int i = 0; i < scenes.size(); i++) {
-            if (auto cameras = scenes[i]->findSystem<CameraControlSystem>()) cameras->preUpdate();
+        for (int i = 0; i < sceneList().size(); i++) {
+            if (auto cameras = sceneList()[i]->findSystem<CameraControlSystem>()) cameras->preUpdate();
         }
 
         // Simulation Culling's first evaluation of a scene and the GameObjects made since its last
         // update, before their scripts start and the fixed steps run (culling-group-and-
         // simulation-distance R18)
-        for (int i = 0; i < scenes.size(); i++) {
-            if (auto culling = scenes[i]->findSystem<CullingSystem>()) culling->preUpdate();
+        for (int i = 0; i < sceneList().size(); i++) {
+            if (auto culling = sceneList()[i]->findSystem<CullingSystem>()) culling->preUpdate();
         }
 
         // 0) start of the scripts enabled since the last frame, before their first fixed
@@ -3040,8 +3130,8 @@ void Engine::runFrame(bool draw){
                 DebugDraw::beginFixedStep();
                 ScriptScheduler::beginFixedStep();
                 Engine::onFixedUpdate.call();
-                for (int i = 0; i < scenes.size(); i++) {
-                    scenes[i]->fixedUpdate(updateTime);
+                for (int i = 0; i < sceneList().size(); i++) {
+                    sceneList()[i]->fixedUpdate(updateTime);
                 }
                 if (gameClocks) {
                     scheduler.advance(TimeDomain::FixedSteps, 1.0);
@@ -3076,8 +3166,8 @@ void Engine::runFrame(bool draw){
 
             // bodies drawn between their last two steps, as far as the time left over
             double alpha = getInterpolationAlpha();
-            for (int i = 0; i < scenes.size(); i++) {
-                scenes[i]->getSystem<PhysicsSystem>()->interpolate(alpha);
+            for (int i = 0; i < sceneList().size(); i++) {
+                sceneList()[i]->getSystem<PhysicsSystem>()->interpolate(alpha);
             }
         }
 
@@ -3099,8 +3189,8 @@ void Engine::runFrame(bool draw){
             if (pauseOnFocusLoss && !onPauseRequested.hasSubscribers())
                 Log::warn("Pause On Focus Loss is on but nothing subscribes to Engine.onPauseRequested: the game is never asked to pause");
         }
-        for (int i = 0; i < scenes.size(); i++) {
-            scenes[i]->update(frameDelta);
+        for (int i = 0; i < sceneList().size(); i++) {
+            sceneList()[i]->update(frameDelta);
         }
         // the PixelFX effects (S48 R24): after the scenes' update, before the coroutines, so a
         // Coroutine.waitFor(handle) resumes the frame its effect ends; idle, one empty check
@@ -3120,7 +3210,7 @@ void Engine::runFrame(bool draw){
         }
         ScriptScheduler::updatePhase();
         Engine::onPostUpdate.call();
-        if (input::ScriptRunner::isActive())
+        if (scriptsRun && input::ScriptRunner::isActive())
             input::ScriptRunner::afterUpdate();
         if (input::InputRecorder::isActive())
             input::InputRecorder::afterUpdate();
@@ -3128,8 +3218,8 @@ void Engine::runFrame(bool draw){
         // GameObject::destroy: after the update, before the draw (Unity)
         ObjectManager::update(frameDelta);
         // their holes in the component arrays closed now, not by whatever reads next
-        for (int i = 0; i < scenes.size(); i++) {
-            scenes[i]->compactComponents();
+        for (int i = 0; i < sceneList().size(); i++) {
+            sceneList()[i]->compactComponents();
         }
         // the late transform pass (S95 REQ-5): what onPostUpdate, the timers, the coroutines and
         // the PixelFX and transition callbacks moved since the scenes' update is drawn this frame
@@ -3137,17 +3227,22 @@ void Engine::runFrame(bool draw){
         // they are drawn. Nothing moved: one compare per scene
         bool lateMoved = false;
         bool viewMoved = false;
-        for (int i = 0; i < scenes.size(); i++) {
-            const LateTransformResult late = scenes[i]->getSystem<RenderSystem>()->updateLateTransforms();
+        for (int i = 0; i < sceneList().size(); i++) {
+            const LateTransformResult late = sceneList()[i]->getSystem<RenderSystem>()->updateLateTransforms();
             lateMoved = lateMoved || late.moved;
             viewMoved = viewMoved || late.viewMoved;
         }
         if (lateMoved) {
-            for (int i = 0; i < scenes.size(); i++) {
-                scenes[i]->getSystem<AudioSystem>()->updateLate(viewMoved);
+            for (int i = 0; i < sceneList().size(); i++) {
+                sceneList()[i]->getSystem<AudioSystem>()->updateLate(viewMoved);
                 // the HTML elements pinned over GameObjects (#258) follow them there too
-                scenes[i]->getSystem<UIDocumentSystem>()->updateWorldAnchors(true);
+                sceneList()[i]->getSystem<UIDocumentSystem>()->updateWorldAnchors(true);
             }
+        }
+        // the World Markers (indicators-camera-avoidance-stick-response R10): after every scene's
+        // cameras and the late pass, so a marker of a HUD scene sees this frame's gameplay camera
+        for (int i = 0; i < sceneList().size(); i++) {
+            sceneList()[i]->getSystem<UISystem>()->updateWorldMarkers((float)frameDelta);
         }
         // what was for this frame only (the virtual sources' deltas) goes
         Input::endFrame();
@@ -3179,11 +3274,17 @@ void Engine::runFrame(bool draw){
     // the next frames' creation budget, once the transition has moved
     SystemRender::setGpuCreationCoveredBudget(coveredCreationBudgetForFrame(framePeriod * 1000.0));
 
+    // a frame that does not draw (a replay's Fast Forward) still calls what scripts subscribe to
+    if (!draw && drawEventsWithoutDraw)
+        Engine::onDraw.call();
+
+    bool capturing = false;
+    bool captureReadsComposite = false;
     if (draw){
         Engine::onDraw.call();
 
         // Debug Draw: the live shapes into each scene's lines (a scene never drawn into: one test)
-        for (Scene* drawn : scenes)
+        for (Scene* drawn : sceneList())
             DebugDraw::prepare(drawn);
 
         // again for a scene stack loaded during the update
@@ -3191,21 +3292,26 @@ void Engine::runFrame(bool draw){
 
         beginFrameStats();
         drawStart = stm_now();
+        // a capture frame counts the draws its objects cannot make into the composite (#1091)
+        capturing = captureFrame || userCaptureFrame;
+        captureReadsComposite = framebuffer == &compositeFramebuffer;
+        if (capturing)
+            ObjectRender::watchWindowOnlyDraws(true);
         {
             JE_PROFILE_SCOPE("Draw");
             // the screen transition (S48 R16): over every scene, or with Cover UI off right after
             // the main scene, under its layer scenes; never while idle
             const bool transition = pixelart::ScreenTransition::isEngineDrawEnabled() && pixelart::ScreenTransition::needsDraw();
             bool transitionDrawn = false;
-            for (int i = 0; i < scenes.size(); i++){
-                scenes[i]->draw();
-                if (transition && !pixelart::ScreenTransition::isCoverUI() && scenes[i] == mainScene){
+            for (int i = 0; i < sceneList().size(); i++){
+                sceneList()[i]->draw();
+                if (transition && !pixelart::ScreenTransition::isCoverUI() && sceneList()[i] == mainScene){
                     pixelart::ScreenTransition::draw(framebuffer);
                     transitionDrawn = true;
                 }
             }
             // #571: the documents of scenes in Screen Space - Overlay (Above Layers), over every scene
-            for (Scene* drawn : scenes)
+            for (Scene* drawn : sceneList())
                 drawn->getSystem<RenderSystem>()->drawDocumentsAboveLayers();
             if (transition && !transitionDrawn)
                 pixelart::ScreenTransition::draw(framebuffer);
@@ -3225,6 +3331,23 @@ void Engine::runFrame(bool draw){
         JE_PROFILE_SCOPE("Commit");
         SystemRender::commit();
     }
+    // no update has run since the frames left the window (the game held or the app paused all along):
+    // an object that failed a draw waits for an update to load again, so draws nothing, uncounted
+    const bool composedHeld = capturing && captureReadsComposite && !compositeUpdated;
+    if (capturing){
+        ObjectRender::watchWindowOnlyDraws(false);
+        captureDropError.clear();
+        // (a user report alone waits for such a frame to pass, below: no error)
+        if (const uint32_t dropped = ObjectRender::getWindowOnlyDrawCount(); dropped > 0 && !(composedHeld && !captureFrame)){
+            captureDropError = std::to_string(dropped) + " draws left out of this capture: their pipelines were not made "
+                "for the offscreen target (" + ObjectRender::describeWindowOnlyDraws() + (dropped > 3 ? ", ..." : "") + ")";
+            Log::error("%s", captureDropError.c_str());
+        } else if (composedHeld && captureFrame){
+            captureDropError = "the capture frame is the first drawn offscreen and the game is held: no update made its "
+                "objects' offscreen pipelines, so what loaded for the window is left out (ask for the capture before holding the game)";
+            Log::error("%s", captureDropError.c_str());
+        }
+    }
     frameCpuTime = stm_sec(stm_since(frameStart));
     frameDrawCpuTime = draw ? stm_sec(stm_since(drawStart)) : 0.0;
     FrameTimes::setDrawCalls(currentFrameStats.drawCalls);
@@ -3232,10 +3355,10 @@ void Engine::runFrame(bool draw){
     // a one-shot stays until a frame draws it: loaded means its objects are made or asked for, and
     // one whose program or pipeline was still being made draws nothing (a thumbnail, blank on Vulkan)
     if (draw && gpuCreationIdleForDraw){
-        std::lock_guard<std::mutex> lock(sceneListMutex);
+        std::lock_guard<std::mutex> lock(sceneListMutex());
 
         // Retire one-shots that finished loading: they got the frame they asked for.
-        for (auto it = oneTimeScenes.begin(); it != oneTimeScenes.end(); ) {
+        for (auto it = oneTimeScenes().begin(); it != oneTimeScenes().end(); ) {
             Scene* scene = *it;
 
             if (!scene->getSystem<RenderSystem>()->isAllLoaded()) {
@@ -3245,21 +3368,46 @@ void Engine::runFrame(bool draw){
 
             // The main scene draws every frame regardless, so only drop the registration.
             if (scene != mainScene) {
-                auto sceneIt = std::find(scenes.begin(), scenes.end(), scene);
-                if (sceneIt != scenes.end()) {
-                    scenes.erase(sceneIt);
+                auto sceneIt = std::find(sceneList().begin(), sceneList().end(), scene);
+                if (sceneIt != sceneList().end()) {
+                    sceneList().erase(sceneIt);
                 }
             }
 
-            it = oneTimeScenes.erase(it);
+            it = oneTimeScenes().erase(it);
         }
     }
 
     // Coroutine.waitForEndOfFrame: after the draw (nothing when the update did not run)
     ScriptScheduler::endOfFramePhase();
 
+    // the Load Profiler: the first frame after a load, then the frame its uploads settled (before
+    // updateLoading, so a load marked Loaded below counts its first frame from the next one)
+    // (an undrawn frame, a hidden window's, counts as simulated, never as the first frame: that is
+    // the present of a drawn one, Engine::systemFramePresented)
+    if (loadtiming::isLoadOpen()){
+        loadtiming::PendingWork pending;
+        bool loaded = false;
+        if (draw){
+            const GpuCreationStats creation = SystemRender::getGpuCreationStats();
+            pending.uploads = (uint32_t)SystemRender::getDeferredUploadCount();
+            pending.shaders = (uint32_t)creation.pendingShaders;
+            pending.pipelines = (uint32_t)creation.pendingPipelines;
+            pending.textures = (uint32_t)TextureDataPool::getLoadingCount();
+            loaded = areScenesLoaded(false);
+        }
+        loadtiming::onFrameCommitted(draw, loaded, pending);
+    }else if (loadtiming::recordingFlag.load(std::memory_order_relaxed)){
+        // an MCP lease running out
+        loadtiming::onFrameCommitted(false, false, loadtiming::PendingWork());
+    }
+
     // after the draw, so the new scenes are drawn loaded before the loading scene goes
     SceneManager::updateLoading();
+
+    // Screen.orientation / autorotateTo*: the platform is asked once, with what the frame's scripts
+    // set last (#1103: one request per setter passed through sets it cannot express, or none)
+    Screen::applyPendingOrientation();
 
     // it counts drawn frames
     if (draw)
@@ -3277,7 +3425,10 @@ void Engine::runFrame(bool draw){
     diag::userreport::update();
     if (userCaptureFrame){
         userCaptureFrame = false;
-        diag::userreport::frameDrawn(&Engine::readUserReportFrame);
+        // a report asked for while the game is held or the app paused is read from the first frame
+        // that updated into the composite (the frames until then draw offscreen for it)
+        if (!composedHeld)
+            diag::userreport::frameDrawn(&Engine::readUserReportFrame);
     }
 
 #if JASPERENGINE_PROFILER
@@ -3380,8 +3531,8 @@ void Engine::systemViewDestroyed(){
     // the screen transition's program is made again on its next use
     pixelart::ScreenTransition::releaseGpu();
 
-    for (int i = 0; i < scenes.size(); i++){
-        scenes[i]->releaseGpu();
+    for (int i = 0; i < sceneList().size(); i++){
+        sceneList()[i]->releaseGpu();
     }
     // and every other scene alive (kept by a script, a transition, the editor's Play): one shown
     // after the loss would keep the lost context's handles, which can name other objects then
@@ -3390,8 +3541,8 @@ void Engine::systemViewDestroyed(){
     clampNextDelta = true;
 
     {
-        std::lock_guard<std::mutex> lock(sceneListMutex);
-        oneTimeScenes.clear();
+        std::lock_guard<std::mutex> lock(sceneListMutex());
+        oneTimeScenes().clear();
     }
 
     SystemRender::shutdown();
@@ -3445,6 +3596,7 @@ bool Engine::isReleasingScenesGpu(){
 }
 
 void Engine::systemShutdown(){
+    loadtiming::abandonLoad();
 #ifndef JASPERENGINE_EDITOR
     // teardown is watched on its own window; the job system is not read past here
     if (engineOwnsDiagnostics) diag::watchdog::beginShutdownWatch();
@@ -3491,11 +3643,16 @@ void Engine::systemShutdown(){
     SceneManager::destroyPersistentScene();
     // and the game's own scenes: a relaunch in the same process (Android) starts from nothing
     player::endGame();
+    // and the HTML UI of every scene still alive (a native game's static Scene, which the exit handlers
+    // destroy after statics the HTML UI layer made later): the last context releases RmlUi here (#1072)
+    UIDocumentSystem::destroyAllContexts();
     // what the game's parses released goes with them (a relaunch in the same process starts from nothing)
     ModelCpuData::clear();
     // the recipes of generated pixels (a view loss keeps them; a relaunch in the same process
     // starts from nothing)
     TextureDataPool::clearGenerators();
+    // and the custom shaders' ids (a view loss keeps them)
+    ShaderPool::clearCustomShaders();
     // and what scripts saved in their onDestroy
     savegame::flushForLifecycle("the app quit");
 
@@ -3588,6 +3745,8 @@ void Engine::applyPause(){
     if (!want){
         // the first frame back measured the time in the background: no game clock jumps by it
         clampNextDelta = true;
+        // nor does a scene load's Loading Timeout
+        SceneManager::restartLoadTimeout();
         AudioSystem::setPlatformPaused(false);
         ScriptRuntime::broadcast(ScriptMessage::ApplicationPause, [](lua_State* L) { lua_pushboolean(L, 0); return 1; },
             [](ScriptBase& script) { script.onApplicationPause(false); });
@@ -3762,6 +3921,8 @@ void Engine::resetApplicationState(){
     // the step cap a script set, and the drops of the last Play (S96 WP-E)
     maxFixedStepsPerFrame = 0;
     resetDroppedFixedSteps();
+    // the next Play warns again on its first read of Engine.fixedDeltatime
+    reportedScriptFixedDeltatime = false;
 }
 
 bool Engine::isFocused(){
@@ -3864,8 +4025,8 @@ void Engine::getInputScenesTopFirst(std::vector<Scene*>& out){
     out.clear();
     if (Scene* overlay = DebugOverlay::getScene())
         out.push_back(overlay);
-    std::lock_guard<std::mutex> lock(sceneListMutex);
-    out.insert(out.end(), scenes.rbegin(), scenes.rend());
+    std::lock_guard<std::mutex> lock(sceneListMutex());
+    out.insert(out.end(), sceneList().rbegin(), sceneList().rend());
 }
 
 namespace {
@@ -3892,12 +4053,9 @@ namespace {
 bool Engine::transformCoordPos(float& x, float& y){
 
     // the sub-pixel smoothing's shift of the drawn image (S41 R12)
-    x = (x - viewShift.x - viewRect.getX()) / viewRect.getWidth();
-    y = (y - viewShift.y - viewRect.getY()) / viewRect.getHeight();
-    
     const Vector2 canvas = pointerCanvasSize();
-    x = canvas.x * x;
-    y = canvas.y * y;
+    x = scalePointer((double)x - viewShift.x - viewRect.getX(), canvas.x, viewRect.getWidth());
+    y = scalePointer((double)y - viewShift.y - viewRect.getY(), canvas.y, viewRect.getHeight());
     
     if (allowEventsOutCanvas || mouseMode == MouseMode::CAPTURED)
         return true;
@@ -3905,12 +4063,14 @@ bool Engine::transformCoordPos(float& x, float& y){
     return ((x >= 0) && (x <= canvas.x) && (y >= 0) && (y <= canvas.y));
 }
 
-// ---- input. Order per pointer event (phase-1 spec §3.6.1, §3.15): HTML UI screen documents,
-// top scene layer first (the first scene whose document consumes stops the document walk);
-// then the component UI of every scene, except that a scene whose document took a press does
-// not give it to its component UI; then the documents on meshes (texture mode), which the
-// screen-space UI covers; then the game, unless the UI consumed it and ignoreEventsHandledByUI
-// is set. Keys and text: documents, then the game, then the component UI.
+// ---- input. Order of a press (phase-1 spec §3.6.1 Deviations, #1009): the screen-space UI in
+// the order it is drawn, top first: the documents drawn over every scene (the debug overlay's,
+// Screen Space - Overlay (Above Layers)), then each scene from the top layer down, its screen
+// documents, then its component UI; the first that takes it stops the walk (dispatchPress). Then
+// the documents on meshes (texture mode), which the screen-space UI covers; then the game, unless
+// the UI consumed it and ignoreEventsHandledByUI is set. Moves: documents top first, then the
+// component UI top first, covered under the scene the pointer is over. Keys and text: documents,
+// then the game, then the component UI.
 
 namespace {
 
@@ -3986,6 +4146,50 @@ namespace {
                 return scene;
         }
         return nullptr;
+    }
+
+    // A press, in the order the screen-space UI is drawn, top first (#1009, #1081): the documents
+    // drawn over every scene (the debug overlay's, Screen Space - Overlay (Above Layers)), then each
+    // scene from the top layer down, its screen documents (drawn over its component UI) then its
+    // component UI. The first that takes the press ends the walk: a document's never reaches the
+    // component UI (ui-multitouch); the component UI of the scenes under one that took it hears a
+    // press elsewhere (UISystem::eventOnPointerDownCovered). documentScene: the scene whose
+    // document took it, or null; componentUI: a scene's component UI took it.
+    struct PressRoute {
+        Scene* documentScene = nullptr;
+        bool componentUI = false;
+    };
+
+    PressRoute dispatchPress(const std::vector<Scene*>& scenes, const std::function<bool(UIDocumentSystem*)>& documentEvent,
+                             const std::function<bool(UISystem*)>& componentEvent, const std::function<void(UISystem*)>& coveredEvent){
+        PressRoute route;
+        const auto aboveLayers = [](Scene* scene){
+            return scene == DebugOverlay::getScene() || scene->getHtmlUiRenderMode() == UIRenderMode::OVERLAY_ABOVE_LAYERS;
+        };
+        for (Scene* scene : documentScenesTopFirst(scenes)){
+            if (!aboveLayers(scene))
+                break;
+            if (canSendDocumentEvents(scene) && documentEvent(scene->getSystem<UIDocumentSystem>().get())){
+                route.documentScene = scene;
+                return route;
+            }
+        }
+        for (auto it = scenes.rbegin(); it != scenes.rend(); ++it){
+            Scene* scene = *it;
+            if (!route.componentUI && !aboveLayers(scene) && canSendDocumentEvents(scene) &&
+                    documentEvent(scene->getSystem<UIDocumentSystem>().get())){
+                route.documentScene = scene;
+                return route;
+            }
+            if (!canSendUIEvents(scene))
+                continue;
+            UISystem* ui = scene->getSystem<UISystem>().get();
+            if (route.componentUI)
+                coveredEvent(ui);
+            else if (componentEvent(ui))
+                route.componentUI = true;
+        }
+        return route;
     }
 
     // A release reaches the documents of every scene not turned off, even one a loading scene
@@ -4343,22 +4547,17 @@ void Engine::systemTouchStart(int pointer, float x, float y){
         uiEventReceived = false;
         const std::vector<Scene*> scenes = getInputScenes(false);
 
-        // screen documents are in front of the component UI (one they consume does not reach
-        // it), which is in front of the documents on meshes
-        Scene* documentScene = dispatchToDocuments(scenes, [&](UIDocumentSystem* documents){
+        // the screen-space UI in the order it is drawn, top first, each finger on its own; it is
+        // in front of the documents on meshes
+        const PressRoute route = dispatchPress(scenes, [&](UIDocumentSystem* documents){
             return documents->eventOnPointerDown(pointer, D_MOUSE_BUTTON_1, x, y, Input::getModifiers(), true, false);
+        }, [&](UISystem* ui){
+            return ui->eventOnPointerDown(pointer, D_MOUSE_BUTTON_1, x, y, true);
+        }, [&](UISystem* ui){
+            ui->eventOnPointerDownCovered(pointer, D_MOUSE_BUTTON_1, true);
         });
-        if (documentScene)
+        if (route.documentScene || route.componentUI)
             uiEventReceived = true;
-
-        // per pointer: a finger a document took never reaches the component UI (ui-multitouch)
-        if (!documentScene){
-            for (Scene* scene : scenes){
-                if (canSendUIEvents(scene))
-                    if (scene->getSystem<UISystem>()->eventOnPointerDown(pointer, D_MOUSE_BUTTON_1, x, y, true))
-                        uiEventReceived = true;
-            }
-        }
 
         if (dispatchToWorldDocuments(scenes, uiEventReceived, false, [&](UIDocumentSystem* documents, bool covered){
                 return documents->dispatchWorldPointer(pointer, D_MOUSE_BUTTON_1, x, y, Input::getModifiers(), PointerPhase::DOWN, true, covered);
@@ -4576,23 +4775,20 @@ void Engine::systemMouseDown(int button, float x, float y, int mods){
         uiEventReceived = false;
         const std::vector<Scene*> scenes = getInputScenes(false);
 
-        // screen documents are in front of the component UI (one they consume does not reach
-        // it), which is in front of the documents on meshes
-        Scene* documentScene = dispatchToDocuments(scenes, [&](UIDocumentSystem* documents){
+        // the screen-space UI in the order it is drawn, top first; it is in front of the
+        // documents on meshes. The mouse's buttons are the component UI's pointers -1, -2, -3
+        // (Unity); the built-in widgets take the left one only
+        const bool componentButton = button >= D_MOUSE_BUTTON_LEFT && button <= D_MOUSE_BUTTON_MIDDLE;
+        const PressRoute route = dispatchPress(scenes, [&](UIDocumentSystem* documents){
             return documents->eventOnPointerDown(0, button, x, y, mods, false, false);
+        }, [&](UISystem* ui){
+            return componentButton && ui->eventOnPointerDown(-1 - button, button, x, y, false);
+        }, [&](UISystem* ui){
+            if (componentButton)
+                ui->eventOnPointerDownCovered(-1 - button, button, false);
         });
-        if (documentScene)
+        if (route.documentScene || route.componentUI)
             uiEventReceived = true;
-
-        // the mouse's buttons are pointers -1, -2, -3 (Unity); the built-in widgets take the
-        // left one only. A press a document took never reaches the component UI.
-        if (!documentScene && button >= D_MOUSE_BUTTON_LEFT && button <= D_MOUSE_BUTTON_MIDDLE){
-            for (Scene* scene : scenes){
-                if (canSendUIEvents(scene))
-                    if (scene->getSystem<UISystem>()->eventOnPointerDown(-1 - button, button, x, y, false))
-                        uiEventReceived = true;
-            }
-        }
 
         if (dispatchToWorldDocuments(scenes, uiEventReceived, false, [&](UIDocumentSystem* documents, bool covered){
                 return documents->dispatchWorldPointer(0, button, x, y, mods, PointerPhase::DOWN, false, covered);
@@ -4708,12 +4904,13 @@ void Engine::systemMouseMove(float x, float y, int mods){
             }
         }
 
-        // over a component UI element (hovered, not only pressed) the world is covered
+        // over a component UI element (hovered, not only pressed) the world is covered, and so is
+        // the component UI of the scenes drawn under it (#1009): top layer first
         bool overComponentUI = false;
-        for (Scene* scene : scenes){
-            if (canSendUIEvents(scene)){
-                UISystem* ui = scene->getSystem<UISystem>().get();
-                if (ui->eventOnPointerMove(-1, x, y, false))
+        for (auto it = scenes.rbegin(); it != scenes.rend(); ++it){
+            if (canSendUIEvents(*it)){
+                UISystem* ui = (*it)->getSystem<UISystem>().get();
+                if (ui->eventOnPointerMove(-1, x, y, false, overComponentUI))
                     uiEventReceived = true;
                 if (ui->isPointerOverUI(-1))
                     overComponentUI = true;
@@ -5273,14 +5470,14 @@ namespace {
 }
 
 bool Engine::isMenuShowing(){
-    std::lock_guard<std::mutex> lock(sceneListMutex);
-    refreshDocumentFlags(scenes, DebugOverlay::getScene());
+    std::lock_guard<std::mutex> lock(sceneListMutex());
+    refreshDocumentFlags(sceneList(), DebugOverlay::getScene());
     return menuCacheValue;
 }
 
 bool Engine::isGamepadCursorShown(){
-    std::lock_guard<std::mutex> lock(sceneListMutex);
-    refreshDocumentFlags(scenes, DebugOverlay::getScene());
+    std::lock_guard<std::mutex> lock(sceneListMutex());
+    refreshDocumentFlags(sceneList(), DebugOverlay::getScene());
     return cursorCacheValue;
 }
 
@@ -5291,16 +5488,14 @@ bool Engine::dispatchCursorPointer(CursorPhase phase, float x, float y){
         return dispatchCursorMove(x, y);
     const std::vector<Scene*> scenes = getInputScenes(false);
     if (phase == CURSOR_DOWN){
-        Scene* documentScene = dispatchToDocuments(scenes, [&](UIDocumentSystem* documents){
+        const PressRoute route = dispatchPress(scenes, [&](UIDocumentSystem* documents){
             return documents->eventOnPointerDown(0, button, x, y, 0, false, false);
+        }, [&](UISystem* ui){
+            return ui->eventOnPointerDown(-1 - button, button, x, y, false);
+        }, [&](UISystem* ui){
+            ui->eventOnPointerDownCovered(-1 - button, button, false);
         });
-        consumed = documentScene != nullptr;
-        if (!documentScene){
-            for (Scene* scene : scenes){
-                if (canSendUIEvents(scene) && scene->getSystem<UISystem>()->eventOnPointerDown(-1 - button, button, x, y, false))
-                    consumed = true;
-            }
-        }
+        consumed = route.documentScene || route.componentUI;
         if (dispatchToWorldDocuments(scenes, consumed, false, [&](UIDocumentSystem* documents, bool covered){
                 return documents->dispatchWorldPointer(0, button, x, y, 0, PointerPhase::DOWN, false, covered);
             }))
@@ -5351,11 +5546,12 @@ bool Engine::dispatchCursorMove(float x, float y){
             consumed = true;
         }
     }
+    // top layer first: the component UI of the scenes under the one the cursor is over is covered
     bool overComponentUI = false;
-    for (auto it = topFirst.rbegin(); it != topFirst.rend(); ++it){
-        if (canSendUIEvents(*it)){
-            UISystem* ui = (*it)->getSystem<UISystem>().get();
-            if (ui->eventOnPointerMove(-1, x, y, false))
+    for (Scene* scene : topFirst){
+        if (canSendUIEvents(scene)){
+            UISystem* ui = scene->getSystem<UISystem>().get();
+            if (ui->eventOnPointerMove(-1, x, y, false, overComponentUI))
                 consumed = true;
             overComponentUI = overComponentUI || ui->isPointerOverUI(-1);
         }

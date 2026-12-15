@@ -11,6 +11,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <random>
 #include <set>
@@ -23,7 +24,8 @@ namespace {
     const char* const MAP_KEYS[] = {"name", "priority", "enabled", "consume", "exclusive", "ignoreWhenUIConsumes", "actions"};
     const char* const ACTION_KEYS[] = {"name", "description", "type", "pressPoint", "holdTime", "deadzone", "bindings"};
     const char* const BINDING_KEYS[] = {"id", "path", "scale", "invert", "deadzone", "requiredMods", "forbiddenMods", "groups",
-                                        "gamepad", "smoothing", "composite", "normalize", "parts"};
+                                        "gamepad", "smoothing", "composite", "normalize", "parts", "deadzoneMax", "responseCurve",
+                                        "lookAcceleration"};
 
     template<size_t N>
     std::string passthroughOf(const InputJson& json, const char* const (&known)[N]){
@@ -137,6 +139,100 @@ namespace {
         return json;
     }
 
+    // ---- the processors (indicators-camera-avoidance-stick-response R23, R27): one rule set for
+    // the file and the edit ops
+
+    // "" when the outer deadzone fits the binding's inner one (unset: any below 1)
+    std::string deadzoneMaxProblem(float max, const std::optional<float>& min){
+        if (!std::isfinite(max) || max <= 0.0f || max > 1.0f)
+            return "deadzone_max must be above 0 and at most 1 (1: no outer deadzone)";
+        if (min && *min >= max){
+            char text[160];
+            std::snprintf(text, sizeof(text), "deadzone_max %g must be above the binding's deadzone %g: raise it or lower deadzone", max, *min);
+            return text;
+        }
+        return std::string();
+    }
+
+    bool readResponseCurve(const InputJson& value, InputResponseCurve& out, std::string& error, const std::string& where){
+        if (value.is_string()){
+            if (inputResponseCurveFromName(value.get<std::string>(), out))
+                return true;
+            error = where + ": response curve \"" + value.get<std::string>() + "\" is not linear, quadratic, cubic, smooth or an exponent";
+            return false;
+        }
+        if (value.is_number()){
+            if (inputResponseCurveFromExponent(value.get<float>(), out))
+                return true;
+            char text[96];
+            std::snprintf(text, sizeof(text), "the response curve's exponent must be %g to %g", InputResponseCurve::MIN_EXPONENT,
+                          InputResponseCurve::MAX_EXPONENT);
+            error = where + ": " + text;
+            return false;
+        }
+        error = where + ": a response curve is linear, quadratic, cubic, smooth or an exponent (a number)";
+        return false;
+    }
+
+    // keys: the file's camelCase (threshold, rampTime, maxMultiplier) or the ops' snake_case
+    bool readLookAcceleration(const InputJson& value, InputLookAcceleration& out, std::string& error, const std::string& where, bool snake){
+        const char* rampKey = snake ? "ramp_time" : "rampTime";
+        const char* maxKey = snake ? "max_multiplier" : "maxMultiplier";
+        if (!value.is_object()){
+            error = where + ": look acceleration is an object {threshold, " + rampKey + ", " + maxKey + "}";
+            return false;
+        }
+        out = InputLookAcceleration();
+        for (auto it = value.begin(); it != value.end(); ++it){
+            const std::string& key = it.key();
+            if (key != "threshold" && key != rampKey && key != maxKey){
+                error = where + ": look acceleration has threshold, " + rampKey + " and " + maxKey + ", not \"" + key + "\"";
+                return false;
+            }
+            if (!it.value().is_number()){
+                error = where + ": look acceleration's \"" + key + "\" must be a number";
+                return false;
+            }
+        }
+        if (value.contains("threshold")) out.threshold = value["threshold"].get<float>();
+        if (value.contains(rampKey)) out.rampTime = value[rampKey].get<float>();
+        if (value.contains(maxKey)) out.maxMultiplier = value[maxKey].get<float>();
+        if (!std::isfinite(out.threshold) || out.threshold <= 0.0f || out.threshold > 1.0f){
+            error = where + ": look acceleration's threshold is the stick magnitude it starts at: above 0, at most 1 (0.9 by default)";
+            return false;
+        }
+        if (!std::isfinite(out.rampTime) || out.rampTime < 0.0f){
+            error = where + ": look acceleration's " + std::string(rampKey) + " is in seconds: 0 or more (0.5 by default)";
+            return false;
+        }
+        if (!std::isfinite(out.maxMultiplier) || out.maxMultiplier < 1.0f || out.maxMultiplier > 100.0f){
+            error = where + ": look acceleration's " + std::string(maxKey) + " must be 1 to 100 (2 by default)";
+            return false;
+        }
+        return true;
+    }
+
+    // a float as the file shows it: its shortest decimal (0.9, not 0.8999999761581421)
+    double fileNumber(float value){
+        char text[32];
+        std::snprintf(text, sizeof(text), "%.7g", value);
+        return std::strtod(text, nullptr);
+    }
+
+    InputJson lookAccelerationToJson(const InputLookAcceleration& acceleration){
+        InputJson json = InputJson::object();
+        json["threshold"] = fileNumber(acceleration.threshold);
+        json["rampTime"] = fileNumber(acceleration.rampTime);
+        json["maxMultiplier"] = fileNumber(acceleration.maxMultiplier);
+        return json;
+    }
+
+    InputJson responseCurveToJson(const InputResponseCurve& curve){
+        if (curve.preset == InputResponsePreset::EXPONENT)
+            return InputJson(fileNumber(curve.exponent));
+        return InputJson(inputResponseCurveName(curve));
+    }
+
     bool compositeFromName(const std::string& name, InputCompositeType& type){
         if (name == "axis1d"){ type = InputCompositeType::AXIS_1D; return true; }
         if (name == "dpad2d"){ type = InputCompositeType::DPAD_2D; return true; }
@@ -157,6 +253,26 @@ namespace {
             float deadzone = 0.0f;
             if (!readNumber(json, "deadzone", deadzone, error, where)) return false;
             out.deadzone = deadzone;
+        }
+        if (json.contains("deadzoneMax")){
+            float max = 1.0f;
+            if (!readNumber(json, "deadzoneMax", max, error, where)) return false;
+            const std::string problem = deadzoneMaxProblem(max, out.deadzone);
+            if (!problem.empty()){
+                error = where + ": " + problem;
+                return false;
+            }
+            out.deadzoneMax = max;
+        }
+        if (json.contains("responseCurve")){
+            InputResponseCurve curve;
+            if (!readResponseCurve(json["responseCurve"], curve, error, where)) return false;
+            out.responseCurve = curve;
+        }
+        if (json.contains("lookAcceleration")){
+            InputLookAcceleration acceleration;
+            if (!readLookAcceleration(json["lookAcceleration"], acceleration, error, where, false)) return false;
+            out.lookAcceleration = acceleration;
         }
         if (!readMods(json, "requiredMods", out.requiredMods, error, where)) return false;
         if (!readMods(json, "forbiddenMods", out.forbiddenMods, error, where)) return false;
@@ -228,6 +344,10 @@ namespace {
                 }
             }
         }
+        if (out.isComposite() && out.hasProcessors()){
+            error = where + ": deadzoneMax, responseCurve and lookAcceleration are a control's: set them on the composite's parts";
+            return false;
+        }
         out.passthrough = passthroughOf(json, BINDING_KEYS);
         return true;
     }
@@ -260,6 +380,12 @@ namespace {
             json["invert"] = true;
         if (binding.deadzone)
             json["deadzone"] = *binding.deadzone;
+        if (binding.deadzoneMax)
+            json["deadzoneMax"] = fileNumber(*binding.deadzoneMax);
+        if (binding.responseCurve)
+            json["responseCurve"] = responseCurveToJson(*binding.responseCurve);
+        if (binding.lookAcceleration)
+            json["lookAcceleration"] = lookAccelerationToJson(*binding.lookAcceleration);
         if (binding.requiredMods != 0)
             json["requiredMods"] = inputModifierNames(binding.requiredMods);
         if (binding.forbiddenMods != 0)
@@ -330,6 +456,49 @@ bool jasperengine::inputActionTypeFromName(const std::string& name, InputActionT
     if (upper == "AXIS"){ type = InputActionType::AXIS; return true; }
     if (upper == "VECTOR2"){ type = InputActionType::VECTOR2; return true; }
     return false;
+}
+
+float InputResponseCurve::apply(float magnitude) const{
+    const float m = std::clamp(magnitude, 0.0f, 1.0f);
+    switch (preset){
+        case InputResponsePreset::LINEAR: return m;
+        case InputResponsePreset::QUADRATIC: return m * m;
+        case InputResponsePreset::CUBIC: return m * m * m;
+        case InputResponsePreset::SMOOTH: return m * m * (3.0f - 2.0f * m);
+        case InputResponsePreset::EXPONENT: return std::pow(m, exponent);
+    }
+    return m;
+}
+
+std::string jasperengine::inputResponseCurveName(const InputResponseCurve& curve){
+    switch (curve.preset){
+        case InputResponsePreset::LINEAR: return "linear";
+        case InputResponsePreset::QUADRATIC: return "quadratic";
+        case InputResponsePreset::CUBIC: return "cubic";
+        case InputResponsePreset::SMOOTH: return "smooth";
+        case InputResponsePreset::EXPONENT: break;
+    }
+    char text[32];
+    std::snprintf(text, sizeof(text), "%g", curve.exponent);
+    return text;
+}
+
+bool jasperengine::inputResponseCurveFromName(const std::string& name, InputResponseCurve& curve){
+    std::string lower = name;
+    for (char& c : lower)
+        c = (char)std::tolower(static_cast<unsigned char>(c));
+    if (lower == "linear"){ curve = InputResponseCurve(); return true; }
+    if (lower == "quadratic"){ curve = InputResponseCurve{InputResponsePreset::QUADRATIC, 2.0f}; return true; }
+    if (lower == "cubic"){ curve = InputResponseCurve{InputResponsePreset::CUBIC, 3.0f}; return true; }
+    if (lower == "smooth"){ curve = InputResponseCurve{InputResponsePreset::SMOOTH, 1.0f}; return true; }
+    return false;
+}
+
+bool jasperengine::inputResponseCurveFromExponent(float exponent, InputResponseCurve& curve){
+    if (!std::isfinite(exponent) || exponent < InputResponseCurve::MIN_EXPONENT || exponent > InputResponseCurve::MAX_EXPONENT)
+        return false;
+    curve = InputResponseCurve{InputResponsePreset::EXPONENT, exponent};
+    return true;
 }
 
 const char* jasperengine::inputCompositeName(InputCompositeType type){
@@ -729,6 +898,33 @@ namespace {
         else if (key == "deadzone"){
             if (value.is_null()) binding.deadzone.reset();
             else binding.deadzone = numberValue(value, key);
+            if (binding.deadzoneMax && binding.deadzone && *binding.deadzone >= *binding.deadzoneMax)
+                fail(deadzoneMaxProblem(*binding.deadzoneMax, binding.deadzone));
+        }
+        else if (key == "deadzone_max" || key == "response_curve" || key == "look_acceleration"){
+            if (binding.isComposite())
+                fail("\"" + key + "\" is a control's: set it on the composite's parts (" + binding.id + " is a composite)");
+            if (value.is_null()){
+                if (key == "deadzone_max") binding.deadzoneMax.reset();
+                else if (key == "response_curve") binding.responseCurve.reset();
+                else binding.lookAcceleration.reset();
+                return;
+            }
+            std::string error;
+            if (key == "deadzone_max"){
+                const float max = numberValue(value, key);
+                error = deadzoneMaxProblem(max, binding.deadzone);
+                if (!error.empty()) fail(error);
+                binding.deadzoneMax = max;
+            }else if (key == "response_curve"){
+                InputResponseCurve curve;
+                if (!readResponseCurve(value, curve, error, "response_curve")) fail(error);
+                binding.responseCurve = curve;
+            }else{
+                InputLookAcceleration acceleration;
+                if (!readLookAcceleration(value, acceleration, error, "look_acceleration", true)) fail(error);
+                binding.lookAcceleration = acceleration;
+            }
         }
         else if (key == "required_mods") binding.requiredMods = modsValue(value, key);
         else if (key == "forbidden_mods") binding.forbiddenMods = modsValue(value, key);
@@ -765,7 +961,7 @@ namespace {
             }
             binding.smoothing = smoothing;
         }
-        else fail("a binding has path, scale, invert, deadzone, required_mods, forbidden_mods" +
+        else fail("a binding has path, scale, invert, deadzone, deadzone_max, response_curve, look_acceleration, required_mods, forbidden_mods" +
                   std::string(isPart ? "" : ", groups, gamepad, smoothing (gravity, sensitivity, dead, snap)") +
                   std::string(binding.isComposite() ? ", normalize" : "") + ", not \"" + key + "\"");
     }

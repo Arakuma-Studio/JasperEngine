@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "SceneRender2D.h"
+#include "PhysicsVolumeGizmos.h"
+#include "component/LaunchPadComponent.h"
+#include "component/EffectorComponents.h"
 #include "component/AudioSourceComponent.h"
 #include "component/ButtonComponent.h"
 #include "component/RectTransformComponent.h"
@@ -778,7 +781,7 @@ void editor::SceneRender2D::updateGridLines(){
 }
 
 std::vector<editor::GizmoLineBatch*> editor::SceneRender2D::lineBatches(){
-    return {&containerLines, &bodyLines, &jointLines, &controllerLines, &light2DLines, &shadowCaster2DLines, &linePointLines,
+    return {&containerLines, &bodyLines, &jointLines, &controllerLines, &physicsVolumeLines, &light2DLines, &shadowCaster2DLines, &linePointLines,
             &polygonPointLines, &trackLines, &stickLines, &cameraLines};
 }
 
@@ -944,6 +947,15 @@ void editor::SceneRender2D::update(std::vector<Entity> selEntities, std::vector<
 
             const bool highlighted = isDescendantSelected(entity);
             createOrUpdateController2DLines(entity, transform, controller, displaySettings.showAllBodies || highlighted, highlighted);
+        }
+
+        if ((signature.test(scene->getComponentId<LaunchPad2DComponent>()) || signature.test(scene->getComponentId<AreaEffector2DComponent>()) ||
+                signature.test(scene->getComponentId<SurfaceEffector2DComponent>())) && signature.test(scene->getComponentId<Transform>())){
+            const bool highlighted = isDescendantSelected(entity);
+            if (displaySettings.showAllBodies || highlighted){
+                physicsVolumeGizmos(scene, entity, highlighted, true,
+                                    [this](const Vector3& a, const Vector3& b, const Vector4& color){ physicsVolumeLines.addLine(a, b, color); });
+            }
         }
 
         if (signature.test(scene->getComponentId<OnScreenStickComponent>())){
