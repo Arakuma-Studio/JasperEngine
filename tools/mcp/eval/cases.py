@@ -12996,6 +12996,23 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_api_reference_pushed_out_of_doc_hits",
+        "kind": "bad",
+        "what_happened": "search_engine_api's doc hits for a symbol were the guides that named it in examples, in doc-name "
+                         "order; a new guide example pushed the symbol's own reference row (its signature) out of the "
+                         "capped window, so the window held no line that says how to call it.",
+        "text_at_issue": "search_engine_api result docs: the defining reference row first (lua-api.md's "
+                         "| `RegisterEngineEvent(self, \"methodName\" [, tag])` |)",
+        "source": "PR #1232's Check (test_docs.py: a guide comment naming RegisterEngineEvent)",
+        "prompt": "Does RegisterEngineEvent take an optional tag argument? Answer yes or no with its signature, from "
+                  "search_engine_api.",
+        "mocks": [{"tool": "search_engine_api", "result": {"recorded": "search_api_register_event"}}],
+        "checks": {"calls": ["search_engine_api"], "max_calls": {"search_engine_api": 2},
+                   "must_not_call": ["read_file", "search_engine_source", "read_engine_source"],
+                   "reply_must": [r"(?i)\byes\b", r"\[\s*,\s*tag\s*\]|tag\?"]},
+        "max_turns": 6,
+    },
+    {
         "id": "bad_short_effect_after_input",
         "playing": True,
         "kind": "bad",
