@@ -16,6 +16,7 @@
 #include "util/CanvasScalerRef.h"
 #include "component/CameraComponent.h"
 #include "component/RectTransformComponent.h"
+#include "component/SafeAreaComponent.h"
 #include "component/ImageComponent.h"
 #include "component/UIComponent.h"
 #include "component/Transform.h"
@@ -515,6 +516,76 @@ TEST_F(EditCanvasProjectTest, SavedLayoutIsTheProjectCanvasWhateverTheGameView) 
     const YAML::Node copied = Stream::encodeEntity(panel, scene, project.get(), hud);
     EXPECT_EQ(copied["components"]["recttransform"]["height"].as<unsigned int>(), 700u);
     EXPECT_FALSE(hud->isModified) << "opening or resizing the view marks nothing modified";
+}
+
+// #1139: with the UI scaled with the screen size, what is written is the layout at the Canvas Scaler's
+// UI size for the project canvas too, not for the Game view: a save under a portrait view wrote a scene
+// authored landscape with its stretched root 6187 high and a Safe Area panel's bottom anchor at 0.99995
+TEST_F(EditCanvasProjectTest, SavedScaledLayoutIsTheProjectCanvasWhateverTheGameView) {
+    if (SceneProject* current = project->getSelectedScene()) current->isModified = false;
+    project->createNewScene("Hud", SceneType::SCENE_UI);
+    SceneProject* hud = project->getScene(project->getSelectedSceneId());
+    ASSERT_NE(hud, nullptr);
+    ASSERT_NE(hud->scene, nullptr);
+    Scene* scene = hud->scene;
+    UISystem* ui = scene->getSystem<UISystem>().get();
+    // (the Engine's default Canvas Scaler is the project's: put back for the next test)
+    struct DefaultScale {
+        Project* owner;
+        ~DefaultScale() { owner->setUIScale(CanvasScalerSettings()); }
+    } defaultScale{project.get()};
+    project->setScalingMode(Scaling::FITWIDTH);
+    project->setCanvasSize(2784, 1566);
+    project->setUIScale(scaleWithScreenSize(2784.0f, 1566.0f, ScreenMatchMode::Expand));
+    project->setEditViewSize(2400.0f, 1080.0f, 0.0f);
+
+    // a root stretched over the UI, a Safe Area panel in it, a title hung from the panel's top centre
+    const Entity root = scene->createUserEntity();
+    scene->addComponent<Transform>(root, {});
+    RectTransformComponent rootLayout;
+    rootLayout.usingAnchors = true;
+    rootLayout.anchorPointRight = 1.0f;
+    rootLayout.anchorPointBottom = 1.0f;
+    scene->addComponent<RectTransformComponent>(root, rootLayout);
+    const Entity safe = scene->createUserEntity();
+    scene->addComponent<Transform>(safe, {});
+    scene->addComponent<RectTransformComponent>(safe, rootLayout);
+    scene->addComponent<SafeAreaComponent>(safe, {});
+    scene->addEntityChild(root, safe, false);
+    const Entity title = scene->createUserEntity();
+    scene->addComponent<Transform>(title, {});
+    RectTransformComponent titleLayout;
+    titleLayout.usingAnchors = true;
+    titleLayout.anchorPointLeft = 0.5f;
+    titleLayout.anchorPointRight = 0.5f;
+    titleLayout.anchorOffsetLeft = -400;
+    titleLayout.anchorOffsetTop = 40;
+    titleLayout.anchorOffsetRight = 400;
+    titleLayout.anchorOffsetBottom = 190;
+    scene->addComponent<RectTransformComponent>(title, titleLayout);
+    scene->addEntityChild(safe, title, false);
+    hud->entities.push_back(root);
+    hud->entities.push_back(safe);
+    hud->entities.push_back(title);
+    ui->update(0);
+    ui->update(0);
+    ASSERT_NEAR((float)scene->getComponent<RectTransformComponent>(root).width, 3480.0f, 1.0f) << "the landscape view's UI size";
+    hud->isModified = false;
+
+    auto saved = [&]() { return YAML::Dump(Stream::encodeSceneProject(project.get(), hud)); };
+    const std::string landscape = saved();
+    const YAML::Node stored = Stream::encodeEntity(root, scene, project.get(), hud);
+    EXPECT_EQ(stored["components"]["recttransform"]["width"].as<unsigned int>(), 2784u) << "the project canvas's UI size";
+    EXPECT_EQ(stored["components"]["recttransform"]["height"].as<unsigned int>(), 1566u);
+
+    // the view portrait: its UI 2784 x 6186.7, the root 6187 high and the Safe Area panel's anchor a fraction of it
+    project->setEditViewSize(1080.0f, 2400.0f, 0.0f);
+    ui->update(0);
+    ui->update(0);
+    ASSERT_EQ(scene->getComponent<RectTransformComponent>(root).height, 6187u) << "the view lays it out at its own";
+    EXPECT_EQ(saved(), landscape) << "a save does not depend on the Game view";
+    EXPECT_EQ(scene->getComponent<RectTransformComponent>(root).height, 6187u) << "the view keeps its layout after the save";
+    EXPECT_FALSE(hud->isModified);
 }
 
 // #610 follow-up (#691): a Scene-view drag of a custom-anchored element made while the Game view's canvas

@@ -52,6 +52,15 @@ async def test_set_properties_refuses_what_a_source_cannot_hold(ed: Editor):
     error = await ed.call("set_properties", entity="Radio", expect_error=True,
                           values={"audiosource": {"effects": [{"type": "lowpass"}] * 5}})
     ed.check("4" in error, f"up to 4: {error}")
+    # S97 REQ-49: a source can hold a Pitch Shifter (the voice repeater's case)
+    error = await ed.call("set_properties", entity="Radio", expect_error=True,
+                          values={"audiosource": {"effects": [{"type": "pitchshift", "params": {"semitones": -5}}]}})
+    ed.check("pitch" in error, f"the valid parameters: {error}")
+    await ed.call("set_properties", entity="Radio",
+                  values={"audiosource": {"effects": [{"type": "pitchshift", "params": {"pitch": 1.85}}]}})
+    audio = audio_of(await ed.call("get_entity", entity="Radio"))
+    ed.check_eq(audio["effects"][0]["type"], "pitchshift", f"{audio['effects']}")
+    ed.check_eq(audio["effects"][0]["params"]["pitch"], 1.85, f"{audio['effects']}")
 
     await ed.call("set_properties", entity="Radio",
                   values={"audiosource": {"effects": [{"type": "lowpass", "params": {"cutoff": 500}}]}})

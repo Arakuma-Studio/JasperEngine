@@ -460,6 +460,29 @@ function(jasperengine_enginelib_first_difference out archive_text build_text)
                 set(${out} "the engine file ${path} differs from the archive's" PARENT_SCOPE)
                 return()
             endif()
+            # an Android API level the range above does not take: which side is which, and what fits
+            if(archiveLine MATCHES "^toolchain-target ([^ ]+) android-([0-9]+) (.*)$")
+                set(archiveAbi "${CMAKE_MATCH_1}")
+                set(archiveLevel "${CMAKE_MATCH_2}")
+                set(archiveStl "${CMAKE_MATCH_3}")
+                set(buildAbi "")
+                if(buildLine MATCHES "^toolchain-target ([^ ]+) android-([0-9]+) (.*)$")
+                    set(buildAbi "${CMAKE_MATCH_1}")
+                    set(buildLevel "${CMAKE_MATCH_2}")
+                    set(buildStl "${CMAKE_MATCH_3}")
+                endif()
+                if("${buildAbi}" STREQUAL "${archiveAbi}" AND "${buildStl}" STREQUAL "${archiveStl}")
+                    if(buildLevel LESS archiveLevel)
+                        string(CONCAT message "this game's minSdk is ${buildLevel} and the archive is built for android-${archiveLevel}: it links "
+                            "only into a game whose minSdk is ${archiveLevel} or higher (Project Settings > Android > Min SDK)")
+                    else()
+                        string(CONCAT message "this game's minSdk is ${buildLevel} and the ${archiveAbi} archive is built for android-${archiveLevel}: "
+                            "a 32-bit archive links only into a game of its own level (Project Settings > Android > Min SDK ${archiveLevel})")
+                    endif()
+                    set(${out} "${message}" PARENT_SCOPE)
+                    return()
+                endif()
+            endif()
             if(NOT kind MATCHES "^[a-z]+-define$")
                 set(kind "${buildKind}")
             endif()
@@ -510,11 +533,35 @@ function(jasperengine_enginelib_first_difference out archive_text build_text)
     set(${out} "" PARENT_SCOPE)
 endfunction()
 
-# A universal Apple archive holds every slice a game of one of them links (S102 Deviations (o)): the
-# build's toolchain-arch line becomes the archive's when the SDK is the same and each of the build's
-# architectures is one of the archive's. Any other difference stays, for the mismatch to name.
+# The toolchain lines in which a game's configure may differ from its archive's and still link it; the
+# build's line becomes the archive's, any other difference stays, for the mismatch to name:
+#   - Apple: a universal archive holds every slice a game of one of them links (S102 Deviations (o)):
+#     the same SDK, and each of the build's architectures one of the archive's.
+#   - Android: the NDK runs code built for an API level on every higher one, so an archive of
+#     android-N links into a game whose minSdk is N or higher, with the same ABI and STL (and NDK:
+#     toolchain-ndk, compared exactly). The engine has no __ANDROID_API__ code of its own; the vendored
+#     guards pick, at the archive's level, paths that still exist at the game's (miniaudio's audio
+#     thread scheduling, spirv-cross's radix lookup, tinyxml2's fseeko), and none changes a layout a
+#     per-game unit sees. 64-bit ABIs only: on 32-bit bionic the large-file (off_t) declarations
+#     lua, basisu and tinyxml2 compile against change with the API level below 24, so a 32-bit
+#     archive matches only its own level.
 function(jasperengine_enginelib_fit_architectures out archive_text build_text)
     set(${out} "${build_text}" PARENT_SCOPE)
+    if(archive_text MATCHES "\ntoolchain-target ([^ \n]+) android-([0-9]+) ([^\n]*)\n")
+        set(archiveAbi "${CMAKE_MATCH_1}")
+        set(archiveLevel "${CMAKE_MATCH_2}")
+        set(archiveStl "${CMAKE_MATCH_3}")
+        if(NOT build_text MATCHES "\ntoolchain-target ([^ \n]+) android-([0-9]+) ([^\n]*)\n")
+            return()
+        endif()
+        set(buildLine "toolchain-target ${CMAKE_MATCH_1} android-${CMAKE_MATCH_2} ${CMAKE_MATCH_3}")
+        if("${CMAKE_MATCH_1}" STREQUAL "${archiveAbi}" AND "${CMAKE_MATCH_3}" STREQUAL "${archiveStl}"
+           AND "${archiveAbi}" MATCHES "^(arm64-v8a|x86_64)$" AND NOT "${CMAKE_MATCH_2}" LESS "${archiveLevel}")
+            string(REPLACE "\n${buildLine}\n" "\ntoolchain-target ${archiveAbi} android-${archiveLevel} ${archiveStl}\n" fitted "${build_text}")
+            set(${out} "${fitted}" PARENT_SCOPE)
+        endif()
+        return()
+    endif()
     if(NOT archive_text MATCHES "\ntoolchain-arch ([^ \n]*) ([^\n]*)\n")
         return()
     endif()

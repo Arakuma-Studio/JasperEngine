@@ -1240,9 +1240,10 @@ Place a prefab or variant instance and select it; name and local placement defau
 | `name` | string |  |  |
 | `nest_in_parent_prefab` | boolean |  |  |
 | `parent` | integer or string |  |  |
-| `position` | array[3] of number |  | Local position. |
+| `position` | array[3] of number |  |  |
 | `prefab` | string | yes |  |
 | `rotation` | array or object |  |  |
+| `scale` | array |  |  |
 | `scene` | integer or string |  |  |
 
 

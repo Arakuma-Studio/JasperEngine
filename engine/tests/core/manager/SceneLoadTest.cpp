@@ -20,15 +20,19 @@
 #include "subsystem/RenderSystem.h"
 #include "texture/Texture.h"
 #include "texture/TextureData.h"
+#include "thread/ResourceProgress.h"
 
 #include "LogCapture.h"
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -188,6 +192,73 @@ namespace {
         framesUntilLoaded(seconds);
     }
 
+
+    // images made by generator jobs that start, then wait until the test opens the gate, then take
+    // a decode's length: a stop meets them queued or running as the test arranges
+    struct GatedImages {
+        static constexpr int SIDE = 256;
+        std::mutex mutex;
+        std::condition_variable released;
+        bool open = false;
+        int started = 0;
+        int made = 0;
+        std::vector<std::string> ids;
+
+        ~GatedImages(){
+            release();
+        }
+        void add(const std::string& id){
+            ids.push_back(id);
+            TextureDataPool::setGenerator(id, [this]() -> TextureData {
+                {
+                    std::unique_lock<std::mutex> lock(mutex);
+                    started++;
+                    released.wait(lock, [this](){ return open; });
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    made++;
+                }
+                unsigned char* pixels = static_cast<unsigned char*>(std::malloc((size_t)SIDE * SIDE * 4));
+                if (!pixels)
+                    return TextureData();
+                // not owned: the pool's copy owns the pixels
+                return TextureData(SIDE, SIDE, SIDE * SIDE * 4, ColorFormat::RGBA, 4, pixels);
+            });
+        }
+        void release(){
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                open = true;
+            }
+            released.notify_all();
+        }
+        int startedCount(){
+            std::lock_guard<std::mutex> lock(mutex);
+            return started;
+        }
+        int madeCount(){
+            std::lock_guard<std::mutex> lock(mutex);
+            return made;
+        }
+        bool anyLoading() const{
+            for (const std::string& id : ids)
+                if (TextureDataPool::isLoading(id))
+                    return true;
+            return false;
+        }
+    };
+
+    // the pool's frames: the stopped loads that ended let their pixels go
+    bool poolFramesUntil(const std::function<bool()>& done, double seconds = 30.0){
+        const Clock::time_point deadline = Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(seconds));
+        while (!done() && Clock::now() < deadline){
+            TextureDataPool::update();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return done();
+    }
 }
 
 // #1137: shaders and pipelines being made (a cold start on a phone) keep the load waiting although
@@ -259,18 +330,21 @@ TEST_F(SceneLoad, AStalledLoadOfAnAppPausedOnAndOffGivesUpATimeoutAfterTheResume
     LogCapture log;
     ASSERT_TRUE(SceneManager::loadScene("SceneLoadLeft"));
     loadFrame();
+    // the last resume, on the clock the Loading Timeout counts on (Engine::getSystemTime), read
+    // just before the resume restarts it: the load may give up no earlier than a timeout after it
+    double lastResume = 0.0;
     for (int i = 0; i < 10; i++){
         app.pause();
         framesFor(0.1);
+        lastResume = Engine::getSystemTime();
         app.resume();
         framesFor(0.1);
     }
     EXPECT_TRUE(SceneManager::isLoading()) << "a resume shorter than the timeout ended the load";
     EXPECT_TRUE(stillLoadingLines(log).empty()) << stillLoadingLines(log).front();
 
-    const Clock::time_point lastResume = Clock::now() - std::chrono::milliseconds(100);
     ASSERT_TRUE(framesUntilLoaded(10.0)) << "a stalled load held by its pauses for good";
-    const double after = std::chrono::duration<double>(Clock::now() - lastResume).count();
+    const double after = Engine::getSystemTime() - lastResume;
     EXPECT_GE(after, 0.3) << "gave up before a timeout had passed since the resume";
     EXPECT_EQ(stillLoadingLines(log).size(), 1u);
 }
@@ -350,31 +424,306 @@ TEST(SceneLoadTextures, ADecodeTheLeftSceneStartedServesTheNextScene){
     TextureDataPool::remove(id);
 }
 
-// #1137 (what a switch leaves behind): a decode the left scene started and nobody asks for again
-// runs to its end and is kept, not adopted; the scene loaded again later takes it without a decode
-TEST(SceneLoadTextures, ADecodeNobodyWaitsForIsKeptUntilAskedAgain){
-    const std::string id = "scene-load-1137-parked";
-    HeldTexture held;
-    held.registerAs(id);
+// A scene left while it loads (found with #1137): the textures only it was loading stop once the
+// next scenes have run their first update, each asking for the ones it loads. 24 images of 256 KB
+// the left scene had asked for; the last two the next scene's and the persistent scene's too; the
+// left scene's objects go, but ten of its Textures live on (a script holds one, an inactive object
+// is activated later), asking for nothing in that update. Before (#1137's branch): every image was
+// decoded after the switch and kept, pixels and all, until asked for again. Now the stop does not
+// wait for the decodes running then: they end on their worker and their pixels go with the pool's
+// next frames; the queued ones never run; the shared two load once; each stopped image a Texture
+// asks for later loads again, one decode, reporting "loading" in between
+TEST_F(SceneLoad, ALeftScenesDecodesStopAfterTheNextScenesFirstUpdate){
+    constexpr int LEFT = 24;
+    constexpr int KEPT_ALIVE_FROM = 12;
+    GatedImages images;
+    for (int i = 0; i < LEFT; i++)
+        images.add("scene-load-left-" + std::to_string(i));
+    const std::string shared = images.ids[LEFT - 2];
+    const std::string persistent = images.ids[LEFT - 1];
 
-    {
-        Texture leftTexture;
-        leftTexture.setId(id);
-        ASSERT_EQ(leftTexture.load().state, ResourceLoadState::Loading);
-        leftTexture.destroy();
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadLeft"));
+    loadFrame();
+    // the left scene's objects ask for their images, in order: the workers take the first ones
+    std::vector<Texture> leftTextures(LEFT);
+    for (int i = 0; i < LEFT; i++){
+        leftTextures[(size_t)i].setId(images.ids[(size_t)i]);
+        ASSERT_EQ(leftTextures[(size_t)i].load().state, ResourceLoadState::Loading);
     }
-    held.release();
-    const Clock::time_point deadline = Clock::now() + std::chrono::seconds(30);
-    while (TextureDataPool::isLoading(id) && Clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    ASSERT_FALSE(TextureDataPool::isLoading(id));
-    EXPECT_EQ(held.madeCount(), 1) << "decoded although its scene had gone";
-    EXPECT_EQ(TextureDataPool::get(id), nullptr) << "kept aside, not in the pool";
+    ASSERT_TRUE(poolFramesUntil([&images](){ return images.startedCount() > 0; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const int running = images.startedCount();
+    ASSERT_LT(running, KEPT_ALIVE_FROM) << "the workers took every image: nothing waits in the queue";
+    // the factory deletes the left scene's objects; the others live on
+    for (int i = 0; i < KEPT_ALIVE_FROM; i++)
+        leftTextures[(size_t)i].destroy();
+
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadNext"));
+    SceneManager::applyPendingLoad();
+    // the first update: the next scene and the persistent one ask for theirs
+    Texture nextShared;
+    nextShared.setId(shared);
+    nextShared.load();
+    Texture persistentTexture;
+    persistentTexture.setId(persistent);
+    persistentTexture.load();
+    // the running decodes still wait at the gate: a stop that waited for them would not return
+    // until the watchdog opened it
+    std::thread watchdog([&images](){
+        std::this_thread::sleep_for(std::chrono::seconds(3));
+        images.release();
+    });
+    const Clock::time_point stopStart = Clock::now();
+    SceneManager::updateLoading();
+    const double stopSeconds = std::chrono::duration<double>(Clock::now() - stopStart).count();
+    const size_t stopping = TextureDataPool::getStoppingCount();
+    bool leftLoading = false;
+    for (int i = 0; i < LEFT - 2; i++)
+        leftLoading = leftLoading || TextureDataPool::isLoading(images.ids[(size_t)i]);
+    images.release();
+    watchdog.join();
+    EXPECT_LT(stopSeconds, 1.0) << "the stop waited for the running decodes";
+    EXPECT_EQ(stopping, (size_t)running) << "the running decodes stopped, ending on their workers";
+    EXPECT_FALSE(leftLoading) << "a stopped image still counted as loading";
+
+    // they end on their workers; the pool's next frames let their pixels go, nobody asking
+    EXPECT_TRUE(poolFramesUntil([](){ return TextureDataPool::getStoppingCount() == 0; }));
+    EXPECT_EQ(loadUntilSettled(nextShared), ResourceLoadState::Finished);
+    EXPECT_EQ(loadUntilSettled(persistentTexture), ResourceLoadState::Finished);
+    ASSERT_TRUE(poolFramesUntil([&images](){ return !images.anyLoading(); }));
+    // 120 frames later: what was kept stays kept
+    for (int i = 0; i < 120; i++){
+        TextureDataPool::update();
+        loadFrame();
+    }
+    const int made = images.madeCount();
+
+    // asked for later: a fresh Texture of a gone object's image, and the Textures that lived on
+    std::vector<Texture> fresh((size_t)KEPT_ALIVE_FROM);
+    std::vector<Texture*> late;
+    for (int i = 0; i < KEPT_ALIVE_FROM; i++){
+        fresh[(size_t)i].setId(images.ids[(size_t)i]);
+        late.push_back(&fresh[(size_t)i]);
+    }
+    for (int i = KEPT_ALIVE_FROM; i < LEFT - 2; i++)
+        late.push_back(&leftTextures[(size_t)i]);
+    int kept = 0;
+    for (Texture* texture : late){
+        const ResourceLoadState state = texture->load().state;
+        if (state == ResourceLoadState::Finished)
+            kept++;
+        else
+            EXPECT_EQ(state, ResourceLoadState::Loading) << texture->getId() << ": a stopped image reports loading until it loads";
+    }
+    std::printf("[measure] left scene: %d images asked, %d decoding at the switch, stop took %.1f ms; decoded after it: %d "
+                "(2 of them wanted); kept for nobody after 120 frames: %d (%d KB)\n", LEFT, running, stopSeconds * 1000.0, made, kept,
+                kept * GatedImages::SIDE * GatedImages::SIDE * 4 / 1024);
+    EXPECT_EQ(made, running + 2) << "decoded for nobody: " << made - 2 - running << " of the queued";
+    EXPECT_EQ(kept, 0) << "kept for nobody, pixels and all";
+    for (Texture* texture : late)
+        EXPECT_EQ(loadUntilSettled(*texture), ResourceLoadState::Finished) << texture->getId() << ": a stopped image loads again when asked for";
+    EXPECT_EQ(images.madeCount() - made, LEFT - 2 - kept) << "one decode again for each stopped image asked for";
+
+    for (Texture* texture : late)
+        texture->destroy();
+    nextShared.destroy();
+    persistentTexture.destroy();
+    poolFramesUntil([&images](){ return !images.anyLoading() && TextureDataPool::getStoppingCount() == 0; });
+    for (const std::string& id : images.ids)
+        TextureDataPool::remove(id);
+}
+
+// The stop waits for a frame that updates the scenes: a switch applied while the app is paused
+// (no scene asks for anything then) stops nothing until the first update after the resume, in which
+// the next scene still asks for the image it shares with the left one
+TEST_F(SceneLoad, ALeftScenesDecodesStopOnlyAfterAnUpdatingFrame){
+    const std::string leftOnly = "scene-load-paused-left";
+    const std::string shared = "scene-load-paused-shared";
+    // (a static: the pool keeps its generators)
+    static std::atomic<int> made{0};
+    made = 0;
+    for (const std::string& id : {leftOnly, shared}){
+        TextureDataPool::setGenerator(id, []() -> TextureData {
+            made++;
+            unsigned char* pixels = static_cast<unsigned char*>(std::malloc(4));
+            if (!pixels)
+                return TextureData();
+            pixels[0] = pixels[1] = pixels[2] = pixels[3] = 255;
+            return TextureData(1, 1, 4, ColorFormat::RGBA, 4, pixels);
+        });
+    }
+    AppPause app;
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadLeft"));
+    loadFrame();
+    {
+        Texture leftA;
+        leftA.setId(leftOnly);
+        leftA.load();
+        Texture leftB;
+        leftB.setId(shared);
+        leftB.load();
+        leftA.destroy();
+        leftB.destroy();
+    }
+    ASSERT_TRUE(poolFramesUntil([&](){ return !TextureDataPool::isLoading(leftOnly) && !TextureDataPool::isLoading(shared); }));
+    ASSERT_EQ(made, 2);
+
+    app.pause();
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadNext"));
+    loadFrame();
+    app.resume();
+    // the first update after the resume
+    Texture nextShared;
+    nextShared.setId(shared);
+    EXPECT_EQ(nextShared.load().state, ResourceLoadState::Finished) << "the shared image stopped on a paused frame";
+    EXPECT_EQ(made, 2);
+    SceneManager::updateLoading();
+    // frames on
+    for (int i = 0; i < 3; i++){
+        TextureDataPool::update();
+        loadFrame();
+    }
+
+    Texture late;
+    late.setId(leftOnly);
+    EXPECT_EQ(loadUntilSettled(late), ResourceLoadState::Finished);
+    EXPECT_EQ(made, 3) << "the left scene's own image was let go, and made again when asked for";
+
+    late.destroy();
+    nextShared.destroy();
+    TextureDataPool::remove(leftOnly);
+    TextureDataPool::remove(shared);
+}
+
+// A preload of the next scene (SceneManager.preloadScene) asks for its images every frame
+// (updatePreloads, before the stop): one still decoding at the switch is not stopped, and the next
+// scene uses it without a second decode
+TEST_F(SceneLoad, APreloadOfTheNextSceneSurvivesTheSwitch){
+    GatedImages images;
+    images.add("scene-load-preloaded");
+    const std::string id = images.ids[0];
+    SceneManager::registerScene(57803, "SceneLoadPreloaded", [this](){
+        SceneManager::setScenePtr(57803, &next);
+        Engine::setScene(&next);
+    }, nullptr, {57803}, [id](){
+        SceneResources resources;
+        Texture texture;
+        texture.setId(id);
+        resources.textures.push_back(texture);
+        return resources;
+    });
+
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadLeft"));
+    loadFrame();
+    ASSERT_TRUE(SceneManager::preloadScene("SceneLoadPreloaded"));
+    // the preload starts and its decode runs, held at the gate
+    ASSERT_TRUE(poolFramesUntil([&images](){
+        SceneManager::updateLoading();
+        return images.startedCount() > 0;
+    }, 10.0));
+
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadPreloaded"));
+    SceneManager::applyPendingLoad();
+    SceneManager::updateLoading();
+    EXPECT_TRUE(TextureDataPool::isLoading(id)) << "the preload's decode was stopped";
+    images.release();
+
+    Texture used;
+    used.setId(id);
+    EXPECT_EQ(loadUntilSettled(used), ResourceLoadState::Finished);
+    EXPECT_EQ(images.madeCount(), 1) << "decoded twice";
+
+    used.destroy();
+    SceneManager::cancelPreload("SceneLoadPreloaded");
+    poolFramesUntil([&images](){
+        SceneManager::updateLoading();
+        return !images.anyLoading();
+    });
+    TextureDataPool::remove(id);
+}
+
+// A file's decode a switch stopped, still running when the same image is asked for again: the new
+// build has a progress entry of its own, which the stopped build's end (its join completing, a
+// cancelled read failing) does not take away. Else Engine's "a resource is still building" reads
+// false while the new one runs, and a scene load waiting on it can be given up on early (#1137)
+TEST_F(SceneLoad, ABuildStoppedByASwitchEndsOnlyItsOwnProgress){
+    const std::string path = JASPER_TEST_REPO_DIR "/engine/tests/core/fixtures/particles/textures/spark.png";
+    // the decodes of the file: the first waits for `first`, the next for `second`
+    struct Gates {
+        std::mutex mutex;
+        std::condition_variable changed;
+        int entered = 0;
+        bool first = false;
+        bool second = false;
+    };
+    auto gates = std::make_shared<Gates>();
+    auto open = [gates](bool Gates::*gate){
+        {
+            std::lock_guard<std::mutex> lock(gates->mutex);
+            (*gates).*gate = true;
+        }
+        gates->changed.notify_all();
+    };
+    auto entered = [gates](){
+        std::lock_guard<std::mutex> lock(gates->mutex);
+        return gates->entered;
+    };
+    struct Restore {
+        std::function<void()> openAll;
+        const bool async = Engine::isAsyncLoading();
+        ~Restore(){
+            openAll();
+            TextureDataPool::setDecodeHookForTesting(nullptr);
+            Engine::setAsyncLoading(async);
+        }
+    } restore{[open](){ open(&Gates::first); open(&Gates::second); }};
+    Engine::setAsyncLoading(true);
+    TextureDataPool::setDecodeHookForTesting([gates](const std::string& decoded){
+        if (decoded.find("spark.png") == std::string::npos)
+            return;
+        std::unique_lock<std::mutex> lock(gates->mutex);
+        const int n = ++gates->entered;
+        gates->changed.notify_all();
+        gates->changed.wait(lock, [&gates, n](){ return n == 1 ? gates->first : gates->second; });
+    });
+    auto sparkBuilding = [](){
+        for (const ResourceBuildInfo& build : ResourceProgress::getAllActiveBuilds())
+            if (build.name == "spark.png")
+                return true;
+        return false;
+    };
+
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadLeft"));
+    loadFrame();
+    Texture left;
+    left.setPath(path);
+    const std::string id = left.getId();
+    // (another test may have loaded the file)
+    TextureDataPool::remove(id);
+    ASSERT_EQ(left.load().state, ResourceLoadState::Loading);
+    ASSERT_TRUE(poolFramesUntil([&entered](){ return entered() >= 1; }, 30.0)) << "the decode never started";
+    left.destroy();
+
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadNext"));
+    SceneManager::applyPendingLoad();
+    SceneManager::updateLoading();
+    ASSERT_EQ(TextureDataPool::getStoppingCount(), 1u) << "the running decode was not set aside";
 
     Texture again;
-    again.setId(id);
-    EXPECT_EQ(again.load().state, ResourceLoadState::Finished) << "the kept decode, at once";
-    EXPECT_EQ(held.madeCount(), 1);
+    again.setPath(path);
+    ASSERT_EQ(again.load().state, ResourceLoadState::Loading);
+    EXPECT_TRUE(sparkBuilding());
+
+    // the stopped decode ends first
+    open(&Gates::first);
+    ASSERT_TRUE(poolFramesUntil([](){ return TextureDataPool::getStoppingCount() == 0; }));
+    EXPECT_TRUE(sparkBuilding()) << "the stopped build's end took the new build's progress entry";
+    EXPECT_TRUE(TextureDataPool::isLoading(id));
+    EXPECT_GT(TextureDataPool::getLoadingCount(), 0u);
+
+    open(&Gates::second);
+    EXPECT_EQ(loadUntilSettled(again), ResourceLoadState::Finished);
+    EXPECT_FALSE(sparkBuilding()) << "the new build's entry outlived it";
 
     again.destroy();
     TextureDataPool::remove(id);

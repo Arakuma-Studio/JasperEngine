@@ -26,7 +26,8 @@ namespace jasperengine {
         Lofi,
         BassBoost,
         Duck,
-        Limiter
+        Limiter,
+        PitchShift
     };
 
     // How a parameter moves in a transition (spec A7): dB and plain values linearly, frequencies
@@ -75,6 +76,14 @@ namespace jasperengine {
         static constexpr float lowPassBypassRatio = 0.45f;
         static constexpr float highPassBypassHz = 10.0f;
         static constexpr int maxEffectsPerGroup = 8;
+
+        // The Pitch Shifter (docs/specs/S97-audio-gaps.md REQ-48): at pitch 1 or wet 0 it passes the
+        // signal untouched, with no delay
+        static bool pitchShiftOff(float pitch, float wet);
+        // its average delay while it shifts, s (its taps move), 0 when off
+        static float pitchShiftLatency(float pitch, float wet);
+        // the longest delay it holds while it shifts, s: what it still plays after its input ends
+        static float pitchShiftTail(float pitch, float wet);
 
         // ---- an Audio Source's own effects (docs/specs/S97-audio-gaps.md REQ-1)
         // a type a source can hold, by name as find(name); null for duck, limiter and unknown names

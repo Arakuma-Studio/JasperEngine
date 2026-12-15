@@ -139,6 +139,17 @@ TEST(GeneratorCMake, ClangdFlagsCarryThePhysicsMacros) {
     EXPECT_NE(database.find("-DJPH_OBJECT_LAYER_BITS="), std::string::npos) << database;
 }
 
+// a .luarc.json the project already has gets the engine's Lua API merged in: on Windows the merge
+// was never written while the file it had read stayed open
+TEST(GeneratorCMake, ExistingLuaRcGetsTheEngineLuaApi) {
+    TestTempDir dir("generator-luarc");
+    const fs::path project = dir.path();
+    TestTempDir::write(project / ".luarc.json", "{\"runtime.version\": \"Lua 5.4\"}\n");
+    Generator::writeEditorTooling(project, project / ".jasperengine", 20, {});
+    const std::string luarc = generatorCMakeRead(project / ".luarc.json");
+    EXPECT_NE(luarc.find(".jasperengine/engine-api/lua\""), std::string::npos) << luarc;
+}
+
 // red before platform-build: Visual Studio builds ran MSBuild's /m:<jobs> over projects whose cl
 // each took /MP<jobs>, up to jobs x jobs compilers (build-toolchain spec, deviation 9)
 TEST(GeneratorCMake, VisualStudioBuildsOneProjectAtATime) {

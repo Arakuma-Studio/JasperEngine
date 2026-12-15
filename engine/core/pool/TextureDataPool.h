@@ -22,6 +22,7 @@
 #include <atomic>
 #include <string>
 #include <vector>
+#include <utility>
 
 namespace jasperengine{
 
@@ -111,6 +112,12 @@ namespace jasperengine{
         struct PendingTexture {
             jobs::Task<LoadResult> task;
             jobs::CancelToken cancel;
+            // the request epoch it was last asked for in (cancelUnaskedLoads)
+            uint64_t asked = 0;
+            // a generator's job (loadGenerated): nothing it depends on
+            bool generated = false;
+            // its ResourceProgress entry (a file's load; 0: none)
+            uint64_t buildId = 0;
             // its age in a stalled wait's message
             std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
         };
@@ -134,6 +141,10 @@ namespace jasperengine{
         static std::unordered_map<std::string, std::function<TextureData()>> generators;
         static std::mutex cacheMutex;
         static std::atomic<bool> shutdownRequested;
+        // bumped by markSceneSwitch; a first load asked for stamps it (under cacheMutex)
+        static uint64_t requestEpoch;
+        // the first loads cancelUnaskedLoads stopped that still run on a worker (update() drops them)
+        static std::vector<std::pair<std::string, PendingTexture>> stoppedBuilds;
 
         static size_t getTextureFaces(std::array<TextureData,6>& data);
 
@@ -170,6 +181,15 @@ namespace jasperengine{
         // Frees the pixels of a face (the cleanup after a GPU upload, on the main thread) from under
         // whoever asks an entry for them on another thread
         static void releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face);
+        // A Texture that reads an id's pixels on the CPU (keepCpuData: a spot mask's atlas, a
+        // terrain's blend map) counts itself while it holds the id (holder: the Texture; "" stops
+        // it): while an id has a reader, another Texture of it keeps the pixels after its upload
+        // (releasePixels with the id does nothing), so a GPU-only use loaded first cannot make the
+        // reader load again and again. Under entriesMutex; any thread.
+        static void setCpuReader(const void* holder, const std::string& id);
+        static bool isCpuRead(const std::string& id);
+        // releasePixels, unless a CPU reader holds the id now
+        static void releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face, const std::string& id);
         // Inserts an already-built face array without copying it (used to hand pre-decoded model
         // textures to the pool). No-op if the id is already cached with pixels. Main-thread only.
         static void put(const std::string& id, std::shared_ptr<std::array<TextureData,6>> data);
@@ -184,6 +204,21 @@ namespace jasperengine{
         // them); an empty one fails the load.
         static void setGenerator(const std::string& id, std::function<TextureData()> generator);
         static TextureLoadResult loadGenerated(const std::string& id);
+
+        // A scene switch (SceneManager, before the new scenes are built): the first loads asked for
+        // from now on are wanted.
+        static void markSceneSwitch();
+        // After the new scenes' first update: the first loads nobody asked for since markSceneSwitch
+        // (the textures only the left scenes were loading) stop, without waiting. A queued one never
+        // runs; a running one ends on its worker and the next update() lets its pixels go. None
+        // counts as loading from here. A texture asked for again later loads again (a generated one
+        // still running is taken back). Returns how many stopped.
+        static size_t cancelUnaskedLoads();
+        // the stopped loads still running on a worker
+        static size_t getStoppingCount();
+        // tests: called on the worker at the start of every async file decode, with its path (a test
+        // holds one there); nullptr removes it
+        static void setDecodeHookForTesting(std::function<void(const std::string& path)> hook);
 
         static void requestShutdown();
         // re-allows async loads after a recreated view
