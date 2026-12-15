@@ -571,6 +571,31 @@ TEST_F(TexturePixelsGpu, AGpuOnlyUseReleasesThePixelsOnceNoCpuReaderHoldsThem){
     EXPECT_FALSE(cpuReaderHasPixels(gpu)) << "released after its upload, as without a reader";
 }
 
+// a reader whose image changes or goes (a spot light's mask set to another or to none, with no load
+// after it) stops counting the old one at once
+TEST_F(TexturePixelsGpu, AReaderGivenAnotherImageOrNoneStopsHoldingTheOldOne){
+    TempDir dir;
+    const std::string first = halvesPng(dir, "cpu-reader-old");
+    const std::string second = halvesPng(dir, "cpu-reader-new");
+    Texture reader(first);
+    reader.setKeepCpuData(true);
+    ASSERT_TRUE(cpuReaderLoaded(reader));
+    const std::string oldId = reader.getId();
+    ASSERT_TRUE(TextureDataPool::isCpuRead(oldId));
+    reader.setPath(second);
+    EXPECT_FALSE(TextureDataPool::isCpuRead(oldId)) << "another image: the old one is not held";
+    EXPECT_TRUE(TextureDataPool::isCpuRead(reader.getId()));
+    Texture gpu(first);
+    ASSERT_TRUE(cpuReaderLoaded(gpu));
+    TextureRender fallback;
+    ASSERT_NE(gpu.getRender(&fallback), &fallback);
+    GpuEnvironment::drawFrames(3);
+    EXPECT_FALSE(cpuReaderHasPixels(gpu)) << "the old image's GPU-only use releases again";
+    const std::string newId = reader.getId();
+    reader = Texture();
+    EXPECT_FALSE(TextureDataPool::isCpuRead(newId)) << "none: nothing held";
+}
+
 TEST_F(TexturePixelsGpu, WithoutACpuReaderAGpuOnlyUseReleasesItsPixelsAsBefore){
     TempDir dir;
     const std::string path = halvesPng(dir, "cpu-reader-none");

@@ -252,6 +252,7 @@ void Texture::setPath(const std::string& path){
     this->needLoad = true;
 
     this->id = buildPathTextureId();
+    syncCpuReader();
     // a palette's ramp strip ("hero.palette#ramp:fire", S43 R4a): made from the palette, never
     // read as a file, and sampled as the colour steps it is
     if (pixelart::parsePaletteRampPath(newPath)) {
@@ -270,6 +271,7 @@ void Texture::setData(const std::string& id, TextureData data){
     destroy();
 
     this->id = id;
+    syncCpuReader();
     this->framebuffer = NULL;
     this->framebufferOwner.reset();
     this->type = TextureType::TEXTURE_2D;
@@ -289,6 +291,7 @@ void Texture::setData(const std::string& id, TextureData data){
 
 void Texture::setId(const std::string& id){
     this->id = id;
+    syncCpuReader();
     clearPathGuids(pathGuids);
     if (!id.empty()) {
         this->render = TexturePool::get(getRenderId());
@@ -300,6 +303,7 @@ void Texture::setGenerated(const std::string& id){
     destroy();
 
     this->id = id;
+    syncCpuReader();
     this->framebuffer = NULL;
     this->type = TextureType::TEXTURE_2D;
     this->numFaces = 1;
@@ -338,6 +342,7 @@ void Texture::setCubeMap(const std::string& path){
     this->svgScale = 1.0f;
 
     this->id = "cube|" + path;
+    syncCpuReader();
     this->render = TexturePool::get(getRenderId());
 }
 
@@ -367,6 +372,7 @@ void Texture::setCubePath(size_t index, const std::string& path){
     this->svgScale = 1.0f;
 
     this->id = buildCubeTextureId(paths);
+    syncCpuReader();
     this->render = TexturePool::get(getRenderId());
 }
 
@@ -402,6 +408,7 @@ void Texture::setCubePaths(const std::string& front, const std::string& back,
     this->svgScale = 1.0f;
 
     this->id = buildCubeTextureId(paths);
+    syncCpuReader();
     this->render = TexturePool::get(getRenderId());
 }
 
@@ -409,6 +416,7 @@ void Texture::setCubeDatas(const std::string& id, TextureData front, TextureData
     destroy();
 
     this->id = id;
+    syncCpuReader();
     this->framebuffer = NULL;
     this->framebufferOwner.reset();
     this->type = TextureType::TEXTURE_CUBE;
@@ -919,7 +927,7 @@ void Texture::setKeepCpuData(bool keep){
 }
 
 void Texture::syncCpuReader() const{
-    const std::string wanted = keepCpuData && !framebuffer ? id : std::string();
+    const std::string wanted = keepCpuData ? id : std::string();
     if (wanted == cpuReaderId)
         return;
     if (!cpuReaderId.empty())
@@ -1039,6 +1047,7 @@ void Texture::setSvgScale(float scale){
         destroy();
         svgScale = scale;
         id = buildPathTextureId();
+        syncCpuReader();
         needLoad = true;
         keepShownRender(std::move(previous));
         render = TexturePool::get(getRenderId());
@@ -1080,6 +1089,7 @@ void Texture::reloadAlphaBorder(bool wasFixed){
     std::unique_ptr<ShownRender> previous = takeShownRender();
     destroy();
     id = buildPathTextureId();
+    syncCpuReader();
     needLoad = true;
     keepShownRender(std::move(previous));
     render = TexturePool::get(getRenderId());
