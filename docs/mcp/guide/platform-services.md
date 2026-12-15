@@ -120,7 +120,9 @@ Screen.orientation = ScreenOrientation.AutoRotation
 | script method `onApplicationFocus(focused)` / `onApplicationPause(paused)` | Unity's messages, called on every script of active GameObjects that defines them (Lua, and C++ `ScriptBase` overrides) |
 
 Order, on every platform: leaving, `onFocus(false)` then `onPause`; coming back, `onResume` then
-`onFocus(true)`. Pause and resume are idempotent (no second event, no second audio pause). A game
+`onFocus(true)`; a focus gained while paused (Android: the notification shade going away after a tap
+on another app's notification) resumes nothing and comes after `onResume`. Pause and resume are
+idempotent (no second event, no second audio pause). A game
 covered by a dialog keeps rendering on Android (as Unity); desktops never pause (they keep running
 in the background) but report focus. Web: hiding the tab pauses, `focus`/`blur` of the window is
 focus; CrazyGames ads and a lost WebGL context pause too (resumed once none of them holds).

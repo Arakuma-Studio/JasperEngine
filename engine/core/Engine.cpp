@@ -395,6 +395,10 @@ namespace {
     bool focusLossSeen = false;
     // systemPause's own focus loss: the pause asks instead ("app_paused")
     bool focusLossFromPause = false;
+    // the window got the focus back while the OS held the pause (Android: the notification shade
+    // gone after a tap on one of another app's notifications, before that app covers the game):
+    // no resume, but the focus systemResume brings after onResume
+    bool focusGainWhilePaused = false;
     // the first frame of a Play warns once when nothing subscribes
     bool pauseRequestCheckPending = true;
 
@@ -2464,6 +2468,7 @@ void Engine::systemInit(int argc, char* argv[], System* system, bool startProjec
     viewLoaded = false;
     paused = false;
     osPaused = false;
+    focusGainWhilePaused = false;
     nativePaused = false;
     focused = true;
     visible = true;
@@ -3717,6 +3722,11 @@ void Engine::systemResume(){
     if (input::InputRecorder::isActive()) input::InputRecorder::record(input::RecordedEvent::of(input::RecordKind::Resume));
     osPaused = false;
     applyPause();
+    // coming back: the resume goes first (OnApplicationPause(false), then OnApplicationFocus(true))
+    if (focusGainWhilePaused){
+        focusGainWhilePaused = false;
+        systemFocus(true);
+    }
 }
 
 void Engine::setNativePause(bool held){
@@ -3774,12 +3784,13 @@ void Engine::applyPause(){
 }
 
 void Engine::systemFocus(bool hasFocus){
+    // only the OS's resume ends its pause: a focus that comes and goes meanwhile is kept for it
+    if (osPaused){
+        focusGainWhilePaused = hasFocus;
+        return;
+    }
     if (hasFocus == focused) return;
     if (input::InputRecorder::isActive()) input::InputRecorder::record(input::RecordedEvent::of(hasFocus ? input::RecordKind::FocusGained : input::RecordKind::FocusLost));
-    // coming back: the resume goes first (OnApplicationPause(false), then OnApplicationFocus(true))
-    if (hasFocus && osPaused){
-        systemResume();
-    }
     focused = hasFocus;
     {
         const diag::journal::Field fields[] = {{"focused", hasFocus}};
@@ -3888,6 +3899,7 @@ void Engine::applySimulatedSafeArea(){
 
 void Engine::resetApplicationState(){
     osPaused = false;
+    focusGainWhilePaused = false;
     nativePaused = false;
     if (paused){
         paused = false;

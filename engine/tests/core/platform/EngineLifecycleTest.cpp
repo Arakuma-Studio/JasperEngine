@@ -8,6 +8,7 @@
 #include "Engine.h"
 #include "LogCapture.h"
 #include "Scene.h"
+#include "audio/AudioMixer.h"
 #include "component/ScriptComponent.h"
 #include "log/Logger.h"
 #include "object/ui/Image.h"
@@ -25,6 +26,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace EngineLifecycleTest_cpp {
@@ -151,6 +153,93 @@ TEST(EngineVisibility, ChangeEventsOnceAndResets){
     EXPECT_EQ(events.size(), 3u);
 
     Engine::onVisibilityChanged.remove(engineLifecycleCallbackTag);
+}
+
+namespace {
+
+    // what the game hears of the app's lifecycle, in order
+    struct LifecycleEvents {
+        std::vector<std::string> events;
+        LifecycleEvents(){
+            Engine::resetApplicationState();
+            Engine::onPause.add(engineLifecycleCallbackTag, [this]() { events.push_back("pause"); });
+            Engine::onResume.add(engineLifecycleCallbackTag, [this]() { events.push_back("resume"); });
+            Engine::onFocus.add(engineLifecycleCallbackTag, [this](bool focused) { events.push_back(focused ? "focus" : "blur"); });
+        }
+        ~LifecycleEvents(){
+            Engine::onPause.remove(engineLifecycleCallbackTag);
+            Engine::onResume.remove(engineLifecycleCallbackTag);
+            Engine::onFocus.remove(engineLifecycleCallbackTag);
+            Engine::resetApplicationState();
+        }
+    };
+
+}
+
+// Android, leaving through a notification of another app: the shade takes the focus, the tap
+// pauses, the shade goes and the game's window has the focus back for a moment, then the other
+// app covers it (onStop). That focus is no resume: the game stays paused, its audio too, until
+// onResume, which brings the focus gained meanwhile after it
+TEST(EngineLifecycle, FocusGainWhilePausedWaitsForTheResume){
+    LifecycleEvents lifecycle;
+    Engine::systemFocusChanged(false);
+    Engine::systemFocus(false);
+    Engine::systemPause();
+    EXPECT_EQ(lifecycle.events, (std::vector<std::string>{"blur", "pause"}));
+
+    Engine::systemFocusChanged(true);
+    Engine::systemFocus(true);
+    // onStop: a pause again changes nothing
+    Engine::systemPause();
+    EXPECT_TRUE(Engine::isPaused());
+    EXPECT_TRUE(AudioMixer::isPlatformPaused());
+    EXPECT_FALSE(Engine::isFocused());
+    EXPECT_EQ(lifecycle.events, (std::vector<std::string>{"blur", "pause"}));
+
+    // back: onResume, then the focus the window got while paused; a gain after it adds nothing
+    Engine::systemResume();
+    Engine::systemFocusChanged(true);
+    Engine::systemFocus(true);
+    EXPECT_FALSE(Engine::isPaused());
+    EXPECT_FALSE(AudioMixer::isPlatformPaused());
+    EXPECT_TRUE(Engine::isFocused());
+    EXPECT_EQ(lifecycle.events, (std::vector<std::string>{"blur", "pause", "resume", "focus"}));
+}
+
+// the focus the paused window got for a moment and lost again is not brought by the resume: the
+// next gain is
+TEST(EngineLifecycle, FocusLostAgainWhilePausedIsNotBroughtByTheResume){
+    LifecycleEvents lifecycle;
+    Engine::systemPause();
+    Engine::systemFocus(true);
+    Engine::systemFocus(false);
+    Engine::systemResume();
+    EXPECT_FALSE(Engine::isPaused());
+    EXPECT_FALSE(Engine::isFocused());
+    EXPECT_EQ(lifecycle.events, (std::vector<std::string>{"blur", "pause", "resume"}));
+
+    Engine::systemFocus(true);
+    EXPECT_EQ(lifecycle.events, (std::vector<std::string>{"blur", "pause", "resume", "focus"}));
+}
+
+// the usual return (onResume, then the focus) and a dialog over a running game are as before: one
+// resume, one focus; a focus change alone pauses nothing
+TEST(EngineLifecycle, ResumeThenFocusAndFocusAloneAreUnchanged){
+    LifecycleEvents lifecycle;
+    Engine::systemPause();
+    Engine::systemResume();
+    Engine::systemResume();
+    Engine::systemFocus(true);
+    EXPECT_FALSE(Engine::isPaused());
+    EXPECT_FALSE(AudioMixer::isPlatformPaused());
+    EXPECT_EQ(lifecycle.events, (std::vector<std::string>{"blur", "pause", "resume", "focus"}));
+
+    lifecycle.events.clear();
+    Engine::systemFocus(false);
+    EXPECT_FALSE(Engine::isPaused());
+    Engine::systemFocus(true);
+    EXPECT_FALSE(Engine::isPaused());
+    EXPECT_EQ(lifecycle.events, (std::vector<std::string>{"blur", "focus"}));
 }
 
 // A macOS launch that fails before systemViewLoaded quits through applicationWillTerminate, which
@@ -284,6 +373,7 @@ namespace {
         runScene();
         std::_Exit(initRuns() == 1 ? 0 : 3);
     }
+
 
 }
 

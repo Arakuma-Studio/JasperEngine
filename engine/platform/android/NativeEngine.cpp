@@ -1643,8 +1643,12 @@ void NativeEngine::handleCommand(int32_t cmd) {
             break;
         case APP_CMD_STOP:
             mIsVisible = false;
+            // a stopped game is paused, whatever came between onPause and here (a pause again is
+            // nothing); only APP_CMD_RESUME ends it, never a focus gain (Engine::systemFocus)
+            jasperengine::Engine::systemPause();
             break;
         case APP_CMD_START:
+            // visible again, not resumed: onResume follows
             mIsVisible = true;
             break;
         case APP_CMD_WINDOW_INSETS_CHANGED:
