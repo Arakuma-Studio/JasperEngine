@@ -463,6 +463,9 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             # (another file: without --scene DIR is OUT, and sed would empty what it reads)
             sed "s/{scene}/$SCENE/g" "$OUT/expect-all.txt" > "$DIR/expect.txt"
             adb shell am force-stop "$PACKAGE" >/dev/null 2>&1 || true
+            # a full-screen game on a system image with SystemUI gets the "Viewing full screen" prompt, which takes
+            # the focus: confirmed beforehand, so the notification leave starts from a focused game
+            [[ "$NOTIFY_LEAVE" == 1 ]] && adb shell settings put secure immersive_mode_confirmations confirmed
             adb logcat -c
             adb shell setprop debug.jasperengine.scene "\"$SCENE\""
             log "launching $PACKAGE${SCENE:+ (scene $SCENE)}"
@@ -583,6 +586,10 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 waits="$(grep -c "I/JasperEngine: MainActivity .* it starts once that one is destroyed (no native side until then)" "$DIR/logcat.txt" || true)"
                 # (the ready line comes once a process: a new engine run makes a new view, its Graphics: line)
                 readies="$(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true)"
+                # the runs so far: the system may have relaunched the activity before (a configuration change
+                # it does not handle, e.g. the emulator settling its asset paths after the start), a run each time
+                expected_runs="$(grep -E "I/JasperEngine: engine run (started|ended)" "$DIR/logcat.txt" | sed -E "s/.*engine run (started|ended).*/\1/" | tr "\n" " ")"
+                [[ "$expected_runs" == *"started " ]] || expected_runs+="started "
                 pid="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
                 relaunches=$((relaunches + 1))
                 case "$mode" in
@@ -670,6 +677,18 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 done
                 sleep 3
                 lifecycle_lines() { adb logcat -d -v tag | grep "I/JasperEngine: \[android\] lifecycle " || true; }
+                # the shade as uiautomator sees it; bounds: the notification to tap, ours, else (a shell may not give a
+                # notification an activity to open: "Permission Denial: getIntentSender") the system one that opens
+                # Settings: "Keyboard layout set to ... Tap to change."
+                notification_bounds() {
+                    adb shell uiautomator dump /sdcard/jasper-ui.xml > "$DIR/notify-dump.txt" 2>&1 || true
+                    adb shell cat /sdcard/jasper-ui.xml > "$DIR/notify-ui.xml" 2>/dev/null || true
+                    for title in "text=\"JasperLeave\"" "Tap to change."; do
+                        bounds="$(tr ">" "\n" < "$DIR/notify-ui.xml" | grep -F "$title" | head -1 |
+                            grep -oE "bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" | grep -oE "[0-9]+" | tr "\n" " " || true)"
+                        [[ -n "$bounds" ]] && { log "the notification to tap: $title"; return; }
+                    done
+                }
                 # the other app: Settings where the image has it, else another package with a launcher activity
                 target="$(adb shell cmd package resolve-activity --brief -a android.settings.SETTINGS 2>/dev/null | tail -1 | tr -d "\r ")"
                 if [[ "$target" != */* ]]; then
@@ -687,15 +706,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                     adb shell cmd statusbar expand-notifications
                     for attempt in 1 2 3 4 5; do
                         sleep 2
-                        adb shell uiautomator dump /sdcard/jasper-ui.xml > "$DIR/notify-dump.txt" 2>&1 || true
-                        adb shell cat /sdcard/jasper-ui.xml > "$DIR/notify-ui.xml" 2>/dev/null || true
-                        # ours, else (a shell may not give a notification an activity to open: "Permission Denial:
-                        # getIntentSender") the system one that opens Settings: "Keyboard layout set to ... Tap to change."
-                        for title in "text=\"JasperLeave\"" "Tap to change."; do
-                            bounds="$(tr ">" "\n" < "$DIR/notify-ui.xml" | grep -F "$title" | head -1 |
-                                grep -oE "bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" | grep -oE "[0-9]+" | tr "\n" " " || true)"
-                            [[ -n "$bounds" ]] && { log "tapping the notification with $title"; break; }
-                        done
+                        notification_bounds
                         [[ -n "$bounds" ]] && break
                     done
                 fi
@@ -706,9 +717,18 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 elif [[ -z "$bounds" ]]; then
                     notifyleft="MISSING      a notification in the shade to tap (JasperLeave, or the system one with Tap to change.: notify-post.txt, notify-dump.txt, notify-ui.xml)"
                 else
-                    read -r x1 y1 x2 y2 <<< "$bounds"
-                    log "tapping the notification at $(( (x1 + x2) / 2 )),$(( (y1 + y2) / 2 ))"
-                    adb shell input tap $(( (x1 + x2) / 2 )) $(( (y1 + y2) / 2 ))
+                    # a notification in a collapsed group (the system ones): the first tap opens the group, the
+                    # next opens its activity
+                    for tap in 1 2 3; do
+                        read -r x1 y1 x2 y2 <<< "$bounds"
+                        log "tapping the notification at $(( (x1 + x2) / 2 )),$(( (y1 + y2) / 2 ))"
+                        adb shell input tap $(( (x1 + x2) / 2 )) $(( (y1 + y2) / 2 ))
+                        sleep 3
+                        adb shell dumpsys activity activities 2>/dev/null | grep -m1 -E "topResumedActivity|mResumedActivity" |
+                            grep -q "$PACKAGE/" || break
+                        notification_bounds
+                        [[ -n "$bounds" ]] || break
+                    done
                     # the game stopped (not visible); then what it holds while the other app is in front
                     start=$SECONDS
                     until lifecycle_lines | tail -n +$((before + 1)) | grep -q "lifecycle STOP"; do
