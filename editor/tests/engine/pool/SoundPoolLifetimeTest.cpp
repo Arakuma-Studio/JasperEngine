@@ -447,4 +447,23 @@ TEST_F(SoundPoolLifetime, PlayStopReleasesTheGamesPreloads) {
     EXPECT_TRUE(cached("edit.wav"));
 }
 
+// A preload that reads Loaded is the pool's and its pin's alone: the worker that ran the load lets
+// go of its task a moment after it finished (a second holder seen there failed the macOS merge
+// queue, PlayStopReleasesTheGamesPreloads), and a script's unload right then frees the clip
+TEST_F(SoundPoolLifetime, ALoadedPreloadIsNotHeldByItsLoad) {
+    clip("a.wav", 4410);
+    Engine::setAsyncLoading(true);
+    SoundPool::holdLoads(true);
+    ASSERT_TRUE(AudioSystem::preload("a.wav"));
+    // the worker that has not let go yet: a second handle of the load, finished
+    jobs::TaskRef late = SoundPool::pendingLoadHandle("a.wav");
+    ASSERT_TRUE(late.isValid());
+    late.wait();
+    SoundPool::holdLoads(false);
+    ASSERT_EQ(settled("a.wav"), AudioLoadState::Loaded);
+    EXPECT_EQ(holders("a.wav"), 1) << "the preload's pin alone";
+    EXPECT_EQ(eval("return AudioSystem.unload('a.wav')"), "1") << "a script's unload frees it at once";
+    EXPECT_EQ(AudioSystem::getLoadState("a.wav"), AudioLoadState::Unloaded);
+}
+
 }  // namespace sound_pool_lifetime_test
