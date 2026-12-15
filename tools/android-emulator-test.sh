@@ -648,7 +648,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             done
             # the rotation the engine reports against the one of the system after each turn (--rotation-check)
             rotationchecked=""
-            if [[ "$ROTATION_CHECK" == 1 && -z "$crashes" ]]; then
+            if [[ "$ROTATION_CHECK" == 1 && -z "${crashes:-}" ]]; then
                 start=$SECONDS
                 until adb logcat -d -v tag | grep -q "I/JasperEngine: Engine ready:"; do
                     (( SECONDS - start > TIMEOUT )) && break
