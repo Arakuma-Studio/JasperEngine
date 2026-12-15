@@ -491,8 +491,9 @@ namespace jasperengine::editor {
                             const std::unordered_set<std::string>* presentKeys = nullptr);
         // A new identity for a file that has none (R3), written to disk
         // `seen`: the file's stamp when the walk found it without identity (writeInFileIdentity)
+        // `previous`: the identity the session cache kept for it (its sub-asset GUIDs and former GUIDs)
         Entry identify(const std::string& relative, AssetType type, const std::string& preferredGuid,
-                       std::optional<SeenStamp> seen = std::nullopt);
+                       std::optional<SeenStamp> seen = std::nullopt, const Entry* previous = nullptr);
 
         void queueHash(const std::string& relative);
         void stopHashing();

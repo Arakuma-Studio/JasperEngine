@@ -1699,14 +1699,16 @@ bool editor::AssetDatabase::refreshSubAssets(Entry& entry, const Entry* previous
 }
 
 editor::AssetDatabase::Entry editor::AssetDatabase::identify(const std::string& relative, AssetType type, const std::string& preferredGuid,
-                                                            std::optional<SeenStamp> seen) {
+                                                            std::optional<SeenStamp> seen, const Entry* previous) {
     Entry entry;
     entry.path = relative;
     entry.type = type;
     statFile(relative, entry.writeTime, entry.size);
     // R3: the legacy GUID when nothing uses it, so two machines upgrading the same commit agree
     entry.guid = freshGuid(preferredGuid);
-    refreshSubAssets(entry, nullptr);
+    // the identity the cache kept, when it is that GUID's (open's adoption): the same meta again
+    if (previous && previous->guid == entry.guid) entry.formerGuids = previous->formerGuids;
+    refreshSubAssets(entry, previous && previous->guid == entry.guid ? previous : nullptr);
     bool yielded = false;
     bool written = writeIdentity(entry, true, &yielded, seen);
     if (yielded) {
@@ -2438,20 +2440,27 @@ void editor::AssetDatabase::open(const fs::path& path, const fs::path& assetsDir
         const AssetType type = AssetTypes::find(relative, assetsDir)->type;
         std::string preferred = legacyFiles.count(relative) ? legacyGuid(relative) : std::string();
         // its meta gone since the last session (a crash before it was written again, or deleted while
-        // the editor was closed), the file as the cache knew it: the GUID the cache kept, unless
-        // another file holds it now (a copy that came with the meta, then lost it, gets a new one)
+        // the editor was closed), the file as the cache knew it: the identity the cache kept (GUID,
+        // sub-asset and former GUIDs), unless another file holds any of them now (a copy that came
+        // with the meta, then lost it, gets a new one)
+        const Entry* adopted = nullptr;
         if (AssetTypes::info(type).identity == AssetIdentity::Sidecar) {
             auto cachedIt = cached.find(relativeKeyOf(relative));
             fs::file_time_type time{};
             uint64_t size = 0;
             statFile(relative, time, size);
             if (cachedIt != cached.end() && cachedIt->second.type == type && cachedIt->second.writeTime == time &&
-                cachedIt->second.size == size && !guidInUse(cachedIt->second.guid)) {
+                cachedIt->second.size == size && !guidInUse(cachedIt->second.guid) &&
+                std::none_of(cachedIt->second.subAssets.begin(), cachedIt->second.subAssets.end(),
+                             [&](const SubAsset& sub) { return guidInUse(sub.guid); }) &&
+                std::none_of(cachedIt->second.formerGuids.begin(), cachedIt->second.formerGuids.end(),
+                             [&](const Guid& former) { return guidInUse(former); })) {
                 preferred = cachedIt->second.guid.str();
+                adopted = &cachedIt->second;
             }
         }
         const auto seen = seenStamps.find(relative);
-        Entry entry = identify(relative, type, preferred, seen != seenStamps.end() ? seen->second : std::nullopt);
+        Entry entry = identify(relative, type, preferred, seen != seenStamps.end() ? seen->second : std::nullopt, adopted);
         // the redirect maps change only with sub-assets (the next identity's collision check
         // reads them); rebuilding them per file made a first open quadratic
         const bool redirects = !entry.subAssets.empty() || !entry.formerGuids.empty();

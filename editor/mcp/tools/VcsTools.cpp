@@ -238,8 +238,6 @@ void getVcsStatusTool(const CallPtr& call) {
         call->fail("No project is open.");
         return;
     }
-    // a meta deleted alone is the asset's again before the status lists it as deleted
-    project->getAssetDatabase().writeMissingMetas();
     VcsService& service = project->getVcs();
     const Json& args = call->args();
     const Json paths = args.value("paths", Json());
