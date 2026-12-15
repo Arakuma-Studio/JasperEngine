@@ -114,6 +114,8 @@ namespace jasperengine {
         static size_t loadingCount;
         // getShaderWorkStamp at the last progress
         static uint64_t loadingShaderWork;
+        // a switch whose left scenes' texture decodes stop after the new scenes' first update
+        static bool cancelLeftLoads;
         static double loadingProgressTime;
         static float loadingProgress;
         static int loadingHolds;

@@ -185,6 +185,9 @@ namespace jasperengine{
         static uint64_t getCollectPasses();
         // Test seam: while held, a finished asynchronous load still reads as Loading (a slow load)
         static void holdLoads(bool hold);
+        // Test seam: a second handle of the load on its way for `filename` (empty when none); held,
+        // it is the worker that ran the load and lets go of the task a moment after it finished
+        static jobs::TaskRef pendingLoadHandle(const std::string& filename, AudioLoadType requested = AudioLoadType::Auto);
 
         // The cached sample of `id` ("<file>#<type>"; nullptr when none)
         static std::shared_ptr<SoLoud::AudioSource> get(const std::string& id);

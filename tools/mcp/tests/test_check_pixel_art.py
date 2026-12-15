@@ -225,7 +225,7 @@ def tiny_png(color: tuple[int, int, int]) -> bytes:
 
 
 async def test_cost(ed: Editor):
-    """12 scenes, 600 textures, 6,000 sprites: warm <= 1 s, cold <= 3 s; past a second, a job"""
+    """12 scenes, 600 textures, 6,000 sprites: warm <= 1 s, cold <= 3 s; each call ends in a verdict, inline or as a job"""
     async with Editor(create=True, name="Pixel Art Large") as big:
         await big.call("set_project_settings", values={"pixel_art.enabled": True, "graphics.canvas_width": 320,
                                                         "graphics.canvas_height": 180, "graphics.scaling_mode": "integer",
@@ -257,18 +257,30 @@ async def test_cost(ed: Editor):
     try:
         async with Editor(project=saved, name="Pixel Art Large") as big:
             await big.call("get_project_summary")
+
+            # the tool answers inline or with a job by its own rule (PixelArtTools.cpp), not by the
+            # call's wall-clock: a project's first check by the size of its input, a later one by how
+            # long the last check's rules took. Neither is in the result, so each call is asserted to
+            # end in a verdict, inline or as its job's result; its time goes to over_budget below.
+            async def verdict_of(r, label: str) -> None:
+                data = r.structured or {}
+                big.check(not r.is_error, f"{label}: {r.text[:300]}")
+                for _ in range(2000):
+                    if data.get("status") != "running":
+                        break
+                    await big.call("wait", frames=5)
+                    job = await big.call("get_job", job_id=data["job_id"], log_lines=0)
+                    data = job.get("result") if job.get("status") == "succeeded" else job
+                big.check(data.get("verdict") is not None and "counts" in data, f"{label}: a verdict, inline or as the job's result ({list(data)[:8]})")
+
             start = time.perf_counter()
             cold = await big.call_raw("check_pixel_art", {}, timeout=600)
             cold_s = time.perf_counter() - start
+            await verdict_of(cold, "cold")
             start = time.perf_counter()
             warm = await big.call_raw("check_pixel_art", {}, timeout=600)
             warm_s = time.perf_counter() - start
-            for r, label in ((cold, "cold"), (warm, "warm")):
-                data = r.structured or {}
-                seconds = cold_s if label == "cold" else warm_s
-                big.check(not r.is_error, f"{label}: {r.text[:300]}")
-                if seconds > 1.0:
-                    big.check("job_id" in data, f"{label} took {seconds:.2f} s: it answered with a job ({list(data)[:8]})")
+            await verdict_of(warm, "warm")
             print(f"[S42] check_pixel_art on 12 scenes, 600 textures, 6000 sprites: cold {cold_s:.3f} s, warm {warm_s:.3f} s")
             over = harness.over_budget("check_pixel_art on 12 scenes, 600 textures, 6000 sprites", {"warm": warm_s}, 1.0)
             over.update(harness.over_budget("check_pixel_art cold", {"cold": cold_s}, 3.0))

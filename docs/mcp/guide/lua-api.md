@@ -4303,7 +4303,7 @@ fog.profile = mine                 -- runtime only
 - `Light`: also rw `volumetricIntensity` (point and spot lights in the volumetric fog: 1, 2 or 4 by quality).
 - `Skybox`: `setTextures(positiveX, negativeX, positiveY, negativeY, positiveZ, negativeZ)` (six
   images in the Inspector's slot order Positive X ... Negative Z; `+Z` is the front, `+X` the right,
-  `+Y` up: not the front-first order of `Texture:setCubePaths` and MCP's `cube` array),
+  `+Y` up: not the front-first order of `Texture:setCubePaths` and `setShaderCubeTexture`),
   `setTexture(path)` (one image holding the six faces),
   `setTexturePositiveX(path)` ... `setTextureNegativeZ(path)` (one face), rw `color`, `alpha`, `rotation`,
   `visible` (false: no sky drawn nor captured by reflection probes, its lighting kept; also

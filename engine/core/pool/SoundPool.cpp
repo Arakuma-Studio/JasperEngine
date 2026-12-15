@@ -203,6 +203,13 @@ void SoundPool::holdLoads(bool hold){
     loadsHeld = hold;
 }
 
+jobs::TaskRef SoundPool::pendingLoadHandle(const std::string& filename, AudioLoadType requested){
+    const std::string id = key(filename, resolveLoadType(filename, requested));
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    auto it = pendingBuilds.find(id);
+    return it == pendingBuilds.end() ? jobs::TaskRef() : jobs::TaskRef(it->second);
+}
+
 AudioLoadState SoundPool::getLoadState(const std::string& filename, AudioLoadType requested){
     const std::string id = key(filename, resolveLoadType(filename, requested));
     if (get(id)) return AudioLoadState::Loaded;
@@ -483,7 +490,10 @@ bool SoundPool::collect(PendingBuilds::iterator it, std::string& error){
     const std::string id = it->first;
     std::shared_ptr<SoLoud::AudioSource> sample;
     try {
-        sample = it->second.get();
+        // taken out of the task, not copied: the worker that ran it lets go of the task a moment
+        // after it reads finished, and a copy left in it would be a second holder of a Loaded clip
+        // (unload() would keep it, the budget would pass it over)
+        sample = std::move(it->second.get());
     } catch (const std::exception& e) {
         error = e.what();
     }
