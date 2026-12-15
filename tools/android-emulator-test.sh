@@ -499,8 +499,9 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             # turns the line really reports on the plain cold start first (a game whose orientation is
             # fixed allows none; then the survivor check would prove nothing): from rotation 0, turns
             # until one is reported, then back to 0. The survivor replays the same turns and must report
-            # a rotation too: not as many lines, since a rotation read one turn late (a lag of its own)
-            # may report the return or not
+            # at least one rotation too. This checks only that rotations REACH the survivor: not their
+            # values, not their count (a rotation read one turn late reports the return or not); the
+            # values against the system rotation are --rotation-check (fx-rotationlate)
             turns_seen=""
             cold_lines=0
             rotation_lines() { adb logcat -d -v tag | grep -c "I/JasperEngine: \[android\] display rotation" || true; }
