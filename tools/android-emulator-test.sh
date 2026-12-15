@@ -602,8 +602,8 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 adb logcat -d -v threadtime > "$DIR/logcat-full.txt"
                 crashes="$(grep -E "FATAL EXCEPTION|Fatal signal|>>> $PACKAGE <<<" "$DIR/logcat-full.txt" | head -10 || true)"
                 after="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
-                # (a record is listed in its task and again elsewhere: counted once by its id)
-                instances="$(grep -oE "ActivityRecord\{[0-9a-f]+ u[0-9]+ $PACKAGE/[^ ]*MainActivity" "$DIR/activities-$mode.txt" | sort -u | wc -l | tr -d " ")"
+                # the histories of the tasks (other lines name records too: an orientation request, a finished one)
+                instances="$(grep -E "^ *\* Hist +#[0-9]+: ActivityRecord\{[0-9a-f]+ u[0-9]+ $PACKAGE/[^ ]*MainActivity " "$DIR/activities-$mode.txt" | wc -l | tr -d " ")"
                 runs="$(grep -E "I/JasperEngine: engine run (started|ended)" "$DIR/logcat.txt" | sed -E "s/.*engine run (started|ended).*/\1/" | tr "\n" " ")"
                 if [[ -n "$crashes" ]]; then
                     taskrelaunched="CRASH        after the $mode relaunch"
