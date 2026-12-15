@@ -257,6 +257,10 @@ static bool hasTextOutlineOrShadow(const TextComponent& text){
 }
 
 STBTextOptions UISystem::getTextOptions(const TextComponent& text) const{
+    return getTextOptions(text, getTextRasterScale());
+}
+
+STBTextOptions UISystem::getTextOptions(const TextComponent& text, float canvasScale) const{
     STBTextOptions options;
     // a bitmap font's scale is in its quads and its outline in its pixels (S51 D3, R10)
     if (text.loaded ? (bool)text.bitmapText : pixelart::isBitmapFontPath(text.font[0]))
@@ -265,7 +269,7 @@ STBTextOptions UISystem::getTextOptions(const TextComponent& text) const{
     options.emSize = text.fontSizeUnit == TextFontSizeUnit::EM;
 
     // whole raster pixels, so a resize reuses an atlas once the size settles
-    const float scale = getTextRasterScale();
+    const float scale = canvasScale;
     float rasterSize = fontSize;
     if (scale != 1.0f)
         rasterSize = std::max(1.0f, std::round(fontSize * scale));
@@ -2081,10 +2085,14 @@ bool UISystem::fitTextAutoSize(TextComponent& text, const RectTransformComponent
         text.autoFontSize = 0;
         return changed && text.loaded && effectiveFontSize(text) != text.atlasFontSize;
     }
+    // the text createOrUpdateText draws (Edit mode's localized message, D-15)
+    const std::string& drawn = text.localizedPreview.empty() ? text.text : text.localizedPreview;
     const unsigned int fitted = TextAlignment::fitSize(text.fontSizeMin, text.fontSizeMax, [&](unsigned int size){
         float width = 0.0f, height = 0.0f;
-        text.stbtext->measure(text.text, size, layout.width, text.fixedWidth, text.multiline, width, height);
-        return (!text.fixedWidth || width <= (float)layout.width) && (!text.fixedHeight || height <= (float)layout.height);
+        bool brokeWord = false;
+        text.stbtext->measure(drawn, size, layout.width, text.fixedWidth, text.multiline, width, height, &brokeWord);
+        // TMP Auto Size: a word broken between its letters does not fit (only Min's size breaks it)
+        return !brokeWord && (!text.fixedWidth || width <= (float)layout.width) && (!text.fixedHeight || height <= (float)layout.height);
     });
     text.autoFontSize = fitted;
     return fitted != text.atlasFontSize;
@@ -2097,13 +2105,15 @@ unsigned int UISystem::fitBitmapTextAutoSize(const TextComponent& text, const Re
     const unsigned int maxScale = std::max(text.fontSizeMax / native, 1u);
     const unsigned int minScale = std::clamp((std::max(text.fontSizeMin, 1u) + native - 1) / native, 1u, maxScale);
     const bool wrap = text.fixedWidth && text.multiline;
+    const std::string& drawn = text.localizedPreview.empty() ? text.text : text.localizedPreview;
     const unsigned int k = TextAlignment::fitSize(minScale, maxScale, [&](unsigned int scale){
         const float unit = getBitmapTextUnit((int)scale);
         // as BitmapText::createText lays it out
         const int widthPx = (int)std::floor((float)layout.width / unit + 1e-4f);
         int width = 0, height = 0;
-        pixelart::BitmapText::measure(font, text.text, wrap, widthPx, width, height);
-        return (!text.fixedWidth || std::ceil((float)width * unit - 1e-4f) <= (float)layout.width) &&
+        bool brokeWord = false;
+        pixelart::BitmapText::measure(font, drawn, wrap, widthPx, width, height, &brokeWord);
+        return !brokeWord && (!text.fixedWidth || std::ceil((float)width * unit - 1e-4f) <= (float)layout.width) &&
                (!text.fixedHeight || std::ceil((float)height * unit - 1e-4f) <= (float)layout.height);
     });
     return k * native;
@@ -2350,7 +2360,8 @@ void UISystem::applySafeArea(SafeAreaComponent& safeArea, RectTransformComponent
     const float screenHeight = Screen::getSafeAreaCanvasHeight();
     const float sx = screenWidth > 0.0f ? canvasWidth / screenWidth : 1.0f;
     const float sy = screenHeight > 0.0f ? canvasHeight / screenHeight : 1.0f;
-    const Rect safe = safeArea.includeExtraInsets ? Screen::getSafeArea() : Screen::getDeviceSafeArea();
+    const Rect safe = neutralSafeArea ? Rect(0.0f, 0.0f, screenWidth, screenHeight)
+                                      : (safeArea.includeExtraInsets ? Screen::getSafeArea() : Screen::getDeviceSafeArea());
     const float safeLeft = safe.getX() * sx;
     const float safeRight = (safe.getX() + safe.getWidth()) * sx;
     // Screen's rectangle is top-left; a 2D (y-up) camera puts layout's "top" at the screen's
@@ -2370,8 +2381,17 @@ void UISystem::applySafeArea(SafeAreaComponent& safeArea, RectTransformComponent
     };
     const float anchorLeft = safeArea.left ? fraction(safeLeft, reference.getX(), reference.getWidth()) : 0.0f;
     const float anchorTop = followTop ? fraction(safeTop, reference.getY(), reference.getHeight()) : 0.0f;
-    const float anchorRight = safeArea.right ? fraction(safeRight, reference.getX(), reference.getWidth()) : 1.0f;
-    const float anchorBottom = followBottom ? fraction(safeBottom, reference.getY(), reference.getHeight()) : 1.0f;
+    // a far edge the safe area does not inset is the reference's own when the reference ends at the
+    // canvas's: a UI size with a fraction (6186.67) over its parent's whole-unit rect (6187) gave
+    // 0.99995, not 1 (#1139)
+    auto farFraction = [&](float value, float origin, float size, float canvasEdge){
+        const float end = origin + size;
+        if (value >= canvasEdge - 0.01f && end >= canvasEdge && end - canvasEdge < 1.0f)
+            return 1.0f;
+        return fraction(value, origin, size);
+    };
+    const float anchorRight = safeArea.right ? farFraction(safeRight, reference.getX(), reference.getWidth(), canvasWidth) : 1.0f;
+    const float anchorBottom = followBottom ? farFraction(safeBottom, reference.getY(), reference.getHeight(), canvasHeight) : 1.0f;
 
     layout.usingAnchors = true;
     layout.anchorPreset = AnchorPreset::NONE;
@@ -2403,13 +2423,15 @@ void UISystem::clearAnchorReferenceSize(){
     viewReferenceHeight = 0;
     storedReferenceWidth = 0;
     storedReferenceHeight = 0;
+    storedTextScale = 0.0f;
     this->anchorReferenceWidth = 0;
     this->anchorReferenceHeight = 0;
 }
 
-void UISystem::setStoredReferenceSize(float width, float height){
+void UISystem::setStoredReferenceSize(float width, float height, float textScale){
     storedReferenceWidth = width;
     storedReferenceHeight = height;
+    storedTextScale = textScale;
     if (storedLayoutDepth > 0){
         anchorReferenceWidth = hasViewOnlyLayout() && width > 0.0f ? width : viewReferenceWidth;
         anchorReferenceHeight = hasViewOnlyLayout() && height > 0.0f ? height : viewReferenceHeight;
@@ -2429,25 +2451,102 @@ void UISystem::relayoutForReference(){
     update(0);
 }
 
+bool UISystem::hasInsetSafeAreaPanel(){
+    if (scene->getComponentArray<SafeAreaComponent>()->size() == 0)
+        return false;
+    const Rect safe = Screen::getSafeArea();
+    return safe.getX() != 0.0f || safe.getY() != 0.0f || safe.getWidth() != Screen::getSafeAreaCanvasWidth() ||
+           safe.getHeight() != Screen::getSafeAreaCanvasHeight();
+}
+
+// A Text sized to its content (no anchors) is as wide as its glyphs laid out at its raster size, the
+// font size times the Canvas Scaler factor in whole pixels: a raster pixel is 2.6 UI units at a
+// portrait view's 0.39, so its width and the offsets that follow from it changed with the view (400
+// to 403, #1139). The stored layout measures it at the stored factor without drawing it again.
+bool UISystem::applyStoredTextSizes(){
+    viewTextSizes.clear();
+    if (!(storedTextScale > 0.0f) || !scene->isUIScaled())
+        return false;
+    auto texts = scene->getComponentArray<TextComponent>();
+    for (size_t i = 0; i < texts->size(); i++){
+        TextComponent& text = texts->getComponentFromIndex(i);
+        const Entity entity = texts->getEntity(i);
+        RectTransformComponent* layout = scene->findComponent<RectTransformComponent>(entity);
+        if (!layout || layout->usingAnchors || (text.fixedWidth && text.fixedHeight) || !text.loaded || !text.stbtext || text.bitmapText)
+            continue;
+        const STBTextOptions stored = getTextOptions(text, storedTextScale);
+        if (stored.rasterScale == text.rasterScale && stored.sdfPadding == text.sdfPadding)
+            continue;
+        // what createOrUpdateText draws: an Input Field's placeholder or mask, Edit mode's message
+        std::string drawn = text.text;
+        if (InputFieldComponent* inputfield = findInputFieldForTextChild(entity)){
+            const Entity field = scene->getComponent<Transform>(entity).parent;
+            const UIComponent* fieldUi = scene->findComponent<UIComponent>(field);
+            if (drawn.empty() && !inputfield->placeholder.empty() && !(fieldUi && fieldUi->focused))
+                drawn = inputfield->placeholder;
+            else if (inputfield->password && !drawn.empty())
+                drawn = inputFieldMaskText(drawn, inputfield->passwordChar);
+        }
+        if (!text.localizedPreview.empty())
+            drawn = text.localizedPreview;
+        unsigned int width = layout->width;
+        unsigned int height = layout->height;
+        text.stbtext->measureBox(drawn, effectiveFontSize(text), stored.rasterScale, stored.sdfPadding, width, height,
+                                 text.fixedWidth, text.fixedHeight, text.multiline);
+        if (width == layout->width && height == layout->height)
+            continue;
+        viewTextSizes.push_back({entity, layout->width, layout->height, text.buildCount});
+        layout->width = width;
+        layout->height = height;
+    }
+    return !viewTextSizes.empty();
+}
+
+void UISystem::restoreViewTextSizes(){
+    for (const ViewTextSize& size : viewTextSizes){
+        TextComponent* text = scene->findComponent<TextComponent>(size.entity);
+        RectTransformComponent* layout = scene->findComponent<RectTransformComponent>(size.entity);
+        // (drawn again meanwhile: its size is the new one)
+        if (!text || !layout || text->buildCount != size.buildCount)
+            continue;
+        layout->width = size.width;
+        layout->height = size.height;
+    }
+    viewTextSizes.clear();
+}
+
 void UISystem::pushStoredLayout(){
-    if (storedLayoutDepth++ > 0 || !hasViewOnlyLayout())
+    if (storedLayoutDepth++ > 0)
         return;
-    anchorReferenceWidth = storedReferenceWidth > 0.0f ? storedReferenceWidth : viewReferenceWidth;
-    anchorReferenceHeight = storedReferenceHeight > 0.0f ? storedReferenceHeight : viewReferenceHeight;
+    neutralSafeArea = true;
+    const bool textsMoved = applyStoredTextSizes();
+    storedLayoutMoved = storedLayoutDiffers() || textsMoved;
+    if (!storedLayoutMoved)
+        return;
+    if (hasViewOnlyLayout()){
+        anchorReferenceWidth = storedReferenceWidth > 0.0f ? storedReferenceWidth : viewReferenceWidth;
+        anchorReferenceHeight = storedReferenceHeight > 0.0f ? storedReferenceHeight : viewReferenceHeight;
+    }
     relayoutForReference();
 }
 
 void UISystem::popStoredLayout(){
     if (storedLayoutDepth == 0 || --storedLayoutDepth > 0)
         return;
-    if (anchorReferenceWidth == viewReferenceWidth && anchorReferenceHeight == viewReferenceHeight)
+    const bool moved = storedLayoutMoved;
+    storedLayoutMoved = false;
+    if (!moved && anchorReferenceWidth == viewReferenceWidth && anchorReferenceHeight == viewReferenceHeight){
+        neutralSafeArea = false;
         return;
+    }
     // an edit made meanwhile (an Inspector or MCP value) turns into anchor offsets in the layout
     // it was made in, before the view's moves it
     {
         JE_PROFILE_SCOPE("UI Stored Layout");
         update(0);
     }
+    neutralSafeArea = false;
+    restoreViewTextSizes();
     anchorReferenceWidth = viewReferenceWidth;
     anchorReferenceHeight = viewReferenceHeight;
     relayoutForReference();

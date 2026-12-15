@@ -14,6 +14,7 @@
 #include "subsystem/MeshSystem.h"
 
 #include "TempDir.h"
+#include "TestPack.h"
 #include "TestSystem.h"
 
 #include <gtest/gtest.h>
@@ -199,6 +200,24 @@ namespace {
             {"bufferView": 2, "componentType": 5123, "count": 3, "type": "SCALAR"}]
     })";
 
+    // FILTERLESS_SAMPLER_GLTF's image, as a file of its own
+    const unsigned char ONE_PIXEL_PNG[] = {
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41,
+        0x54, 0x78, 0x9c, 0x63, 0x38, 0x91, 0x62, 0xf4, 0x1f, 0x00, 0x05, 0xb4, 0x02, 0x5e, 0x1f, 0x3a, 0xfb, 0xcb, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
+
+    // FILTERLESS_SAMPLER_GLTF with its image in "external.png" beside it
+    std::string externalImageGltf(){
+        std::string gltf = FILTERLESS_SAMPLER_GLTF;
+        const std::string dataUri = "\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGM4kWL0HwAFtAJeHzr7ywAAAABJRU5ErkJggg==\"";
+        const size_t at = gltf.find(dataUri);
+        EXPECT_NE(at, std::string::npos);
+        if (at != std::string::npos)
+            gltf.replace(at, dataUri.size(), "\"external.png\"");
+        return gltf;
+    }
+
     // the base colour textures of the scene's submeshes, in primitive order
     std::vector<Texture> baseColorsOfSubmeshes(Scene& scene){
         std::vector<Texture> textures;
@@ -246,18 +265,8 @@ TEST(GltfTexturePixels, ASamplerWithoutFiltersKeepsTheDefaultFilter){
 // provider, as the editor's answers before the cook is done.
 TEST(GltfTexturePixels, AnExternalImageIsItsPathCookedOrNot){
     test::TempDir dir;
-    static const unsigned char PNG[] = {
-        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01,
-        0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41,
-        0x54, 0x78, 0x9c, 0x63, 0x38, 0x91, 0x62, 0xf4, 0x1f, 0x00, 0x05, 0xb4, 0x02, 0x5e, 0x1f, 0x3a, 0xfb, 0xcb, 0x00, 0x00,
-        0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
-    dir.write("models/external.png", std::string(reinterpret_cast<const char*>(PNG), sizeof(PNG)));
-    std::string gltf = FILTERLESS_SAMPLER_GLTF;
-    const std::string dataUri = "\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGM4kWL0HwAFtAJeHzr7ywAAAABJRU5ErkJggg==\"";
-    const size_t at = gltf.find(dataUri);
-    ASSERT_NE(at, std::string::npos);
-    gltf.replace(at, dataUri.size(), "\"external.png\"");
-    const std::string path = dir.write("models/external.gltf", gltf).string();
+    dir.write("models/external.png", std::string(reinterpret_cast<const char*>(ONE_PIXEL_PNG), sizeof(ONE_PIXEL_PNG)));
+    const std::string path = dir.write("models/external.gltf", externalImageGltf()).string();
     test::TestSystem::get().setAssetPath(dir.str());
 
     auto load = [&](bool cooked) {
@@ -287,6 +296,26 @@ TEST(GltfTexturePixels, AnExternalImageIsItsPathCookedOrNot){
         EXPECT_TRUE(pending[i] == cooked[i]) << "the same texture either way: submesh " << i << ": '" << pending[i].getId() << "' vs '"
                                              << cooked[i].getId() << "'";
     }
+}
+
+// A model and its external image a mounted pack alone holds (a content bundle's, content bundles
+// AC9): the image is the model's texture by its path, as a loose one is, not the decoded copy
+// (MeshSystem looked for the image on disk only)
+TEST(GltfTexturePixels, AnExternalImageOfAMountedPackIsItsPath){
+    testsupport::ScopedContentPack pack(testsupport::ScopedContentPack::Files{
+        {"assets/packonly/models/external.png", std::string(reinterpret_cast<const char*>(ONE_PIXEL_PNG), sizeof(ONE_PIXEL_PNG))},
+        {"assets/packonly/models/external.gltf", externalImageGltf()}});
+    std::vector<Texture> textures;
+    {
+        Scene scene;
+        Model model(&scene);
+        std::shared_ptr<MeshSystem> meshSystem = scene.getSystem<MeshSystem>();
+        ASSERT_TRUE(meshSystem->loadGLTF(model.getEntity(), "packonly/models/external.gltf", false, false, false));
+        textures = baseColorsOfSubmeshes(scene);
+    }
+    ASSERT_EQ(textures.size(), 2u);
+    for (size_t i = 0; i < textures.size(); i++)
+        EXPECT_EQ(textures[i].getPath(0), "packonly/models/external.png") << "submesh " << i << ": '" << textures[i].getId() << "'";
 }
 
 }  // namespace GltfTexturePixelsTest_cpp

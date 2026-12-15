@@ -175,7 +175,6 @@ async def test_an_image_imported_first_switches_to_the_sprite_import(ed: Editor)
     wall = (await ed.call("create_entity", scene=scene, type="box", name="Wall"))["entity_id"]
     await ed.call("set_properties", scene=scene, entity=wall, values={"mesh": {"submeshes[0].material.baseColorTexture": image}})
     await ed.call("save_scene", scene=scene)
-    await ed.call("reimport_textures", paths=[image])
     # the dependency index names the scene's use once it has read the saved file
     deadline = time.monotonic() + 60
     while True:
@@ -184,6 +183,9 @@ async def test_an_image_imported_first_switches_to_the_sprite_import(ed: Editor)
             break
         await asyncio.sleep(0.5)
     ed.check_in("Walls", before["inferred"]["reason"], "the scene's use is indexed")
+    # its first cook with a use writes the inference down (S14 R2: from the first use)
+    await ed.call("reimport_textures", paths=[image])
+    before = await ed.call("get_texture_import_settings", path=image)
     ed.check_eq((before["stored"] or {}).get("type"), "default", f"its first cook wrote the default type down: {before['stored']}")
     ed.check(before["resolved"]["desktop"]["mipmaps"], f"with mips before: {before['resolved']['desktop']}")
 

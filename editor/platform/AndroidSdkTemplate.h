@@ -92,9 +92,11 @@ namespace jasperengine::editor::platform::androidtemplate {
         std::map<std::string, std::string> configFiles;
         // the package's application id, as the build names it (the debug package suffix included)
         std::string applicationId;
-        // the <uses-permission> names the template's manifest declares (the ticked ones and the extra ones)
+        // the <uses-permission> names the template's manifest declares (the ticked ones, what the code and settings
+        // need, and the extra ones)
         std::vector<std::string> permissions;
         bool astc = true;                              // <supports-gl-texture> ASTC (no ETC2 fallback)
+        bool allowInsecureHttp = false;                // Player > Allow Insecure HTTP: the network security config
         bool development = false;                      // the build type: D8 and debuggable, or R8
         ToolVersions tools;
         std::string playerVersion;                     // the editor's version
@@ -111,10 +113,12 @@ namespace jasperengine::editor::platform::androidtemplate {
     bool templateTools(const fs::path& engineDir, unsigned int targetSdk, ToolVersions& versions, GradleTools* where, std::string& error);
 
     // R7's inputs of a build of `project` (`settings`: its Project Settings, a Build Profile's snapshot or the project):
-    // the effective native settings (NativePluginMerge), the package's id as the build names it, the permissions and
-    // features. False with the merge's refusal (a conflict, a missing plugin value) in error.
+    // the effective native settings (NativePluginMerge), the package's id as the build names it, the permissions (every
+    // one a Gradle project of the game declares: Exporter::androidManifestPermissions over the project's Lua, HTML UI and
+    // C++ scripts, each addition logged with `report`) and features. False with the merge's refusal (a conflict, a
+    // missing plugin value) in error.
     bool projectInputs(const Project& project, const Project& settings, bool development, const ToolVersions& tools, Inputs& inputs,
-                       std::string& error);
+                       std::string& error, bool report = false);
 
     // A repack-applied setting's value as the build writes it (R10: once a sentinel moved it into the fingerprint)
     std::string movedSettingValue(const Project& settings, const std::string& setting);
@@ -200,8 +204,38 @@ namespace jasperengine::editor::platform::androidtemplate {
     // merger's and aapt2's), or a dependency that could not be resolved, with the repositories searched; "" otherwise
     std::string gradleDiagnostic(const std::string& line);
 
-    // Runs Gradle headless (--no-daemon, GRADLE_USER_HOME, the build's cancel through runner), each line to onLine.
-    // False with an error holding Gradle's diagnostics (file and line) and its "What went wrong".
+    // What a Gradle line says about a JVM of the build running out of memory: "heap" (Java heap space, GC overhead,
+    // the daemon stopped as its heap is exhausted or its collector thrashes), "metaspace", "kotlin" (the Kotlin
+    // compiler's own daemon), "killed" (the build daemon disappeared, as the system's out-of-memory killer leaves it);
+    // "" for any other line
+    std::string gradleMemoryFailure(const std::string& line);
+
+    // The line a build that ran out of memory leads its error with: the cause, the value the build used
+    // (jvmArgs: org.gradle.jvmargs, "" when unknown), the setting that changes it (Project Settings > Native Plugins >
+    // Android > Gradle Properties, android.gradle_properties) with an example line, and this machine's memory
+    // (systemMiB, 0 when unknown), which bounds it
+    std::string gradleMemoryAdvice(const std::string& cause, const std::string& jvmArgs, int systemMiB);
+
+    // The memory the editor's own Gradle runs (a template, its full build) get from this machine (physicalMiB and
+    // cores: 0 when unknown): a heap of a quarter of the memory within 2 and 8 GiB (the Android documentation's
+    // metaspace and encoding with it), the Kotlin daemon's own heap at most 2 GiB, and about one parallel worker per GiB
+    // of heap within 2 and the cores. Unknown memory: the exported project's constant 4 GiB line and no workers cap
+    struct GradleMemory {
+        std::string jvmArgs;          // org.gradle.jvmargs
+        std::string kotlinJvmArgs;    // kotlin.daemon.jvmargs
+        unsigned workersMax = 0;      // org.gradle.workers.max; 0: Gradle's own default (the cores)
+    };
+    GradleMemory gradleMemoryFor(int physicalMiB, unsigned cores);
+
+    // Its gradle.properties lines, but for the keys the project's own lines set (android.gradle_properties), key by
+    // key; with the project's org.gradle.jvmargs none at all: the workers and the Kotlin heap derive from our heap
+    std::vector<std::string> gradleMemoryLines(const GradleMemory& memory, const std::vector<std::string>& projectLines);
+
+    // Runs Gradle headless (--no-daemon, GRADLE_USER_HOME, the build's cancel through runner), each line to onLine,
+    // with this machine's gradleMemoryLines written into the project's gradle.properties first (after the
+    // fingerprint: a template does not depend on the machine that built it).
+    // False with an error holding Gradle's diagnostics (file and line) and its "What went wrong", led by the
+    // memory advice when a JVM of the build ran out of memory (gradleMemoryAdvice).
     bool runGradle(const GradleBuild& build, CommandRunner& runner, const std::function<void(const std::string&)>& onLine,
                    std::string& error);
 

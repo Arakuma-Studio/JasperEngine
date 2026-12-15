@@ -4,7 +4,9 @@
 // S41 AC12 (R6): Pixels Per Unit. A sprite's and a tilemap's quads are their pixel sizes over
 // their Pixels Per Unit (0: the project's); at PPU 0 and 1 the vertices are the pixel sizes, as
 // before S41, and spriteWorldSize is what world-size readers use. A sheet Sprite (S44) takes its
-// sheet's Pixels Per Unit unless it has its own.
+// sheet's Pixels Per Unit unless it has its own. #1006: the drawn size of a native sprite is read
+// before any build too (the editor's collider fits, bounds and rect tool), and Sprite.nativeSize
+// turns it on and off.
 
 #include "Engine.h"
 #include "Scene.h"
@@ -197,6 +199,98 @@ TEST(SpritePpuTest, SheetSpriteTakesItsOwnOverTheSheets){
     EXPECT_FLOAT_EQ(box.getMaximum().y, 0.5f);
     EXPECT_FLOAT_EQ(sliceWidth, 0.5f);
     SpriteSheetPool::invalidate(path);
+}
+
+// #1006: the size a sprite draws at, read before any build (a new sprite, an image just given): an
+// explicit size as it is, a native one from its texture's frame or its sheet frame, over the right
+// Pixels Per Unit; nothing to measure, no size
+TEST(SpritePpuTest, DrawnSizeWithoutABuild){
+    Scene scene;
+    Camera camera(&scene);
+    camera.setType(CameraType::CAMERA_ORTHO);
+    camera.activate();
+    {
+        SCOPED_TRACE("legacy native");
+        Sprite sprite(&scene);
+        sprite.setTexture("pixelart|ppu|white", ppuTestTexture());
+        sprite.setPivotPreset(PivotPreset::CENTER);
+        const SpriteComponent& comp = scene.getComponent<SpriteComponent>(sprite.getEntity());
+        const MeshComponent* mesh = scene.findComponent<MeshComponent>(sprite.getEntity());
+        EXPECT_EQ(MeshSystem::spriteDrawnPixels(comp, mesh), Vector2(16.0f, 16.0f));
+        Vector2 lo, hi;
+        ASSERT_TRUE(MeshSystem::spriteLocalBounds(comp, mesh, lo, hi));
+        EXPECT_EQ(lo, Vector2(-8.0f, -8.0f));
+        EXPECT_EQ(hi, Vector2(8.0f, 8.0f));
+        // a frame chosen: its size, built or not
+        sprite.addFrame("strip", 0.0f, 0.0f, 8.0f, 2.0f);
+        sprite.setFrame(0);
+        EXPECT_EQ(MeshSystem::spriteDrawnPixels(comp, mesh), Vector2(8.0f, 2.0f));
+        scene.getSystem<MeshSystem>()->update(0);
+        EXPECT_EQ(MeshSystem::spriteDrawnPixels(comp, mesh), Vector2(8.0f, 2.0f));
+        EXPECT_EQ(spriteWorldSize(comp), Vector2(8.0f, 2.0f));
+        // set by hand: as it is
+        sprite.setSize(5, 6);
+        EXPECT_EQ(MeshSystem::spriteDrawnPixels(comp, mesh), Vector2(5.0f, 6.0f));
+    }
+    {
+        SCOPED_TRACE("sheet native");
+        const std::string path = "pixelart-test://drawn-sheet";
+        SpriteSheetData data;
+        data.pixelsPerUnit = 16.0f;
+        data.pages.push_back({"pixelart|ppu|drawn-page", 16, 8});
+        SpriteFrame frame;
+        frame.name = "f0";
+        frame.rect = Rect(0.0f, 0.0f, 16.0f, 8.0f);
+        frame.sourceSize = Vector2(16.0f, 8.0f);
+        data.frames.push_back(frame);
+        auto sheet = std::make_shared<const SpriteSheetData>(data);
+        SpriteSheetPool::registerSource([path](const std::string& p){ return p == path; }, [sheet](const std::string&){ return sheet; });
+        Sprite sprite(&scene);
+        sprite.setSheet(path);
+        sprite.setFrame(0);
+        sprite.setPivotPreset(PivotPreset::BOTTOM_LEFT);
+        const SpriteComponent& comp = scene.getComponent<SpriteComponent>(sprite.getEntity());
+        const MeshComponent* mesh = scene.findComponent<MeshComponent>(sprite.getEntity());
+        // 16 x 8 pixels at the sheet's 16 per unit
+        EXPECT_EQ(MeshSystem::spriteDrawnPixels(comp, mesh), Vector2(16.0f, 8.0f));
+        EXPECT_EQ(MeshSystem::spriteDrawnWorldSize(comp, mesh), Vector2(1.0f, 0.5f));
+        scene.getSystem<MeshSystem>()->update(0);
+        EXPECT_FLOAT_EQ(mesh->aabb.getMaximum().x, 1.0f);
+        EXPECT_FLOAT_EQ(mesh->aabb.getMaximum().y, 0.5f);
+        EXPECT_EQ(spriteWorldSize(comp), Vector2(1.0f, 0.5f));
+        Vector2 lo, hi;
+        ASSERT_TRUE(MeshSystem::spriteLocalBounds(comp, mesh, lo, hi));
+        EXPECT_EQ(lo, Vector2(0.0f, 0.0f));
+        EXPECT_EQ(hi, Vector2(1.0f, 0.5f));
+        SpriteSheetPool::invalidate(path);
+    }
+    Sprite empty(&scene);
+    const SpriteComponent& comp = scene.getComponent<SpriteComponent>(empty.getEntity());
+    const MeshComponent* mesh = scene.findComponent<MeshComponent>(empty.getEntity());
+    Vector2 lo, hi;
+    EXPECT_EQ(MeshSystem::spriteDrawnPixels(comp, mesh), Vector2(0.0f, 0.0f));
+    EXPECT_FALSE(MeshSystem::spriteLocalBounds(comp, mesh, lo, hi));
+}
+
+// #1006: Sprite.nativeSize (Lua's too): true is width and height 0, following each texture; false
+// keeps the size drawn now as the sprite's own, though it equals the native size
+TEST(SpritePpuTest, NativeSizeTurnsOnAndOff){
+    Scene scene;
+    Camera camera(&scene);
+    camera.setType(CameraType::CAMERA_ORTHO);
+    camera.activate();
+    Sprite sprite(&scene);
+    sprite.setTexture("pixelart|ppu|white", ppuTestTexture());
+    scene.getSystem<MeshSystem>()->update(0);
+    EXPECT_TRUE(sprite.isNativeSize());
+    sprite.setNativeSize(false);
+    EXPECT_FALSE(sprite.isNativeSize());
+    EXPECT_EQ(scene.getComponent<SpriteComponent>(sprite.getEntity()).width, 16u);
+    EXPECT_EQ(scene.getComponent<SpriteComponent>(sprite.getEntity()).height, 16u);
+    sprite.setNativeSize(true);
+    EXPECT_TRUE(sprite.isNativeSize());
+    EXPECT_EQ(scene.getComponent<SpriteComponent>(sprite.getEntity()).width, 0u);
+    EXPECT_EQ(sprite.getWidth(), 16u);
 }
 
 }  // namespace SpritePpuTest_cpp

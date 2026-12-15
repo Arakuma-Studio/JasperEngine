@@ -73,6 +73,7 @@ void DocumentFiles::recordVersionIssues(DocumentKind kind, const MigrationResult
         return;
     }
     if (result.migrated()) {
+        report->repaired = result.versionRead == result.versionCurrent;
         LoadIssue issue;
         issue.kind = LoadIssueKind::Migrated;
         issue.fate = LoadIssueFate::Info;

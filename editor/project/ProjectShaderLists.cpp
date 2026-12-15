@@ -12,6 +12,7 @@
 #include "LoadReport.h"
 #include "Out.h"
 #include "System.h"
+#include "players/ModuleUsage.h"
 #include "players/PlayerRuntimes.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderVariantCollector.h"
@@ -43,7 +44,7 @@ namespace {
     // no key depends on, nor what a save writes next to a scene
     bool readsIntoShaderKeys(const std::string& path) {
         return editor::Util::isPrefabFile(path) || editor::Util::isModelFile(path) || editor::Util::isMaterialFile(path) ||
-               editor::Util::isScriptFile(path) || editor::Util::isShaderFile(path) || editor::Util::isHtmlFile(path) ||
+               editor::Util::isScriptFile(path) || editor::Util::isShaderFile(path) || editor::ModuleUsageDetector::isScriptDocument(path) ||
                editor::Util::isCssFile(path) || editor::Util::isVertexAnimationFile(path) ||
                // a Visual Effect's variants (Project::collectRequiredShaderKeys), and its bake's index,
                // which decides whether the Baked quad's variant ships (a bake leaves the .vfx as it was)
@@ -149,6 +150,9 @@ std::string editor::Project::shaderListContext() const {
     text += PlayerRuntimes::editorVersion() + '\n';
     addFileStamp(text, FileUtils::pathToGenericUtf8(FileUtils::getExecutablePath()), FileUtils::getExecutablePath());
     text += std::to_string(static_cast<int>(getMobilePbrTier())) + '\n';
+    // Closed scenes must be reconsidered when the project's tier caps, effect switches
+    // or thermal response change, even if neither the scene nor a script was edited.
+    text += getDeviceSettings().toJson() + '\n';
 
     // the prefabs every scene can spawn start from these (collectAllPrefabs, which reads their files)
     std::vector<std::string> prefabs;
@@ -395,6 +399,7 @@ editor::ShaderListStatus editor::Project::refreshClosedSceneShaderKeys(const Sha
             std::string error;
             status.scenesRead++;
             if (!prefabs) prefabs = gatherShaderKeyPrefabs();
+            ShaderVariantCollector::takeModelsAwaitingImport();   // (what earlier reads met)
             if (!readClosedSceneShaderKeys(*item.scene, fresh, prefabsChanged, error, prefabs.get())) {
                 shaderListFailures[item.key] = {item.writeTime, item.size, error};
                 failed.insert(item.key);
@@ -407,12 +412,33 @@ editor::ShaderListStatus editor::Project::refreshClosedSceneShaderKeys(const Sha
                 checkAgain = true;
                 prefabs.reset();
             }
+            // a model of it whose first import has not landed (a fresh clone): its variants are not
+            // known yet, so the scene is read again once the import is there (the context stamps
+            // the imports); one whose import failed is left out, and said so
+            std::vector<std::string> notImported;
+            const size_t awaiting = ShaderVariantCollector::takeModelsAwaitingImport(&notImported);
             item.sha1 = fresh.sha1;
+            item.scene->shaderKeys = fresh.keys;
+            if (awaiting > 0) {
+                status.pendingScenes.push_back(item.scene->name);
+                continue;
+            }
+            for (const std::string& model : notImported) {
+                status.unreadableScenes.push_back({item.scene->name, item.key, model + " could not be imported (the Console says why): "
+                                                   "its shaders are not in the list"});
+            }
             fresh.writeTime = item.writeTime;
             fresh.size = item.size;
             fresh.context = context;
-            item.scene->shaderKeys = fresh.keys;
             shaderListCache.store(item.key, std::move(fresh));
+        }
+    }
+
+    // an open scene of the build whose FBX models' first imports have not landed: its keys are read
+    // live, without those models' variants until they do
+    for (SceneProject& sceneProject : scenes) {
+        if (sceneProject.scene && sceneProject.inBuild && ShaderVariantCollector::waitsForModelImports(sceneProject.scene)) {
+            status.pendingScenes.push_back(sceneProject.name);
         }
     }
 
@@ -430,13 +456,14 @@ editor::ShaderListStatus editor::Project::refreshClosedSceneShaderKeys(const Sha
     return status;
 }
 
-void editor::Project::collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set<std::string>* deadForks) const {
+void editor::Project::collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set<std::string>* deadForks,
+                                             const std::set<uint32_t>* onlyScenes) const {
     // the generated main.cpp registers every scene stack, so any of them can be loaded; the
     // prefabs every scene's keys read are gathered once
     std::unique_ptr<ShaderKeyPrefabs, void (*)(ShaderKeyPrefabs*)> prefabs(nullptr, [](ShaderKeyPrefabs*) {});
     for (const SceneProject& sceneProject : scenes) {
         // a scene opened without being listed is in no build (S98 REQ-28)
-        if (!sceneProject.inBuild) {
+        if (!sceneProject.inBuild || (onlyScenes && !onlyScenes->count(sceneProject.id))) {
             continue;
         }
         std::set<ShaderKey> sceneKeys = sceneProject.shaderKeys;

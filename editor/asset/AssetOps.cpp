@@ -552,6 +552,43 @@ namespace {
 
 }
 
+namespace {
+
+    // Unity writes "fileFormatVersion: 2" at the top of its .meta files; its guid line is read as the
+    // asset's GUID (AssetMeta)
+    bool isUnityMeta(const fs::path& meta) {
+        std::string text;
+        if (!assetio::readFile(meta, text)) return false;
+        return text.rfind("fileFormatVersion:", 0) == 0 || text.find("\nfileFormatVersion:") != std::string::npos;
+    }
+
+    // A copy from outside the project (#1019): a .meta goes only with its asset, so the metas of the
+    // copy whose asset is not a file in it (a Unity folder's, an orphan) are left out
+    void sortImportedMetas(Project& project, const fs::path& target, AssetOps::Result& result) {
+        std::error_code ec;
+        std::vector<fs::path> metas;
+        if (fs::is_directory(target, ec)) {
+            for (fs::recursive_directory_iterator it(target, ec), end; !ec && it != end; it.increment(ec)) {
+                if (it->is_regular_file(ec) && AssetTypes::isMetaFile(it->path())) metas.push_back(it->path());
+            }
+        } else if (AssetTypes::isMetaFile(target)) {
+            metas.push_back(target);
+        }
+        for (const fs::path& meta : metas) {
+            fs::path asset = meta;
+            asset.replace_extension();
+            if (fs::is_regular_file(asset, ec) || (fs::is_directory(asset, ec) && AssetTypes::isFolderAsset(FileUtils::pathToUtf8(asset.filename())))) {
+                if (isUnityMeta(meta)) result.unityMetas++;
+                continue;
+            }
+            if (FileUtils::removePath(meta, ec)) {
+                result.metasSkipped.push_back(project.normalizeToProjectRelative(meta).generic_string());
+            }
+        }
+    }
+
+}
+
 Result AssetOps::copy(Project& project, const fs::path& from, const fs::path& to, std::map<std::string, std::string>* copyGuids,
                       std::map<std::string, SceneCopy>* copyScenes) {
     Result result;
@@ -568,6 +605,8 @@ Result AssetOps::copy(Project& project, const fs::path& from, const fs::path& to
         result.error = to.string() + " already exists";
         return result;
     }
+    const fs::path fromRelative = project.normalizeToProjectRelative(from);
+    const bool imported = fromRelative.empty() || fromRelative.is_absolute() || *fromRelative.begin() == "..";
     // the metas go along (their import settings and labels); the copies get new GUIDs below
     for (const auto& [source, target] : withMeta(from, to, false)) {
         // in a write scope (util/SafeWrite.h) beneath its root, never through a planted link
@@ -580,6 +619,7 @@ Result AssetOps::copy(Project& project, const fs::path& from, const fs::path& to
             FileUtils::removePath(AssetTypes::metaPathFor(to), ignored);
             return result;
         }
+        if (imported) sortImportedMetas(project, target, result);
         // the editor's own copy: the file watcher does not report it back (S05 R10)
         FileUtils::reportWritten(target);
         addWrittenTree(result, project, target);

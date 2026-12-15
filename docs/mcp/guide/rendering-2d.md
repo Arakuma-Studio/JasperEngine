@@ -8,9 +8,10 @@ User docs: `docs/rendering/2d-sorting.md` and `docs/rendering/sprite-batch.md`.
 - A 2D scene draws its sprites through a Camera of its own: without one it draws no world ("No
   cameras rendering", `jasper://docs/camera`). `create_entity {type: "camera"}` makes an orthographic
   one in canvas pixels from the bottom-left, y up.
-- Sprite pivots: `create_entity {type: "sprite"}` makes a Bottom Left one (the Sprite's default),
-  `set_sprite_frames {sheet}` the frame's own (From Frame), a Fluid Simulation Center. Set
-  `sprite.pivotPreset` for another.
+- Sprite pivots: `create_entity {type: "sprite"}` without an image makes a Bottom Left one; its
+  first image, or a sheet, makes it the frame's own (From Frame: a texture's centre, Unity's
+  default) unless that call sets the pivot or size; a Fluid Simulation is Center; a Lua
+  `Sprite(scene)` stays Bottom Left. Set `sprite.pivotPreset` for another.
 
 ## Draw order
 
@@ -22,6 +23,11 @@ A 2D camera (no depth test) draws renderers by, in this order:
    point)` first (axis `[0, 1, 0]`: higher sprites first, so lower ones cover them). The point is
    a Sprite's bounds' centre (`spriteSortPoint: center`) or its pivot (`pivot`).
 4. The Hierarchy.
+
+So a mesh drawn later covers a nearer one, even under a perspective camera. When a 2D scene's
+meshes need depth (3D models, a perspective camera): turn the camera's Depth Test on,
+`set_properties {entity: <camera>, values: {camera: {depthTest: true}}}` (Inspector: Camera > Depth
+Test; Lua `cam.depthTest = true`).
 
 UI (RectTransform subtrees) keeps its place and Hierarchy order. A 3D camera's transparent queue
 compares Sorting Layer and Order in Layer before `sortPriority` and the distance.

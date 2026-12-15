@@ -6,6 +6,7 @@
 // mode switches, removal) and pointer events reaching a document through a mesh.
 
 #include "TestGoldenCommon.h"
+#include "TestCameraImageCommon.h"
 #include "component/CameraComponent.h"
 
 #include "HtmlUIClock.h"
@@ -24,6 +25,12 @@
 #include "object/ui/UIItemsView.h"
 #include "subsystem/UIDocumentSystem.h"
 #include "texture/Framebuffer.h"
+#include "htmlui/compat/runtime/HtmlImageElement.h"
+#include "object/Sprite.h"
+#include "object/ui/UIElement.h"
+#include "render/CameraRender.h"
+#include "render/SystemRender.h"
+#include "subsystem/RenderSystem.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/DataModelHandle.h>
@@ -31,7 +38,10 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/EventListener.h>
 
+#include <algorithm>
 #include <cmath>
+#include <string>
+#include <vector>
 
 using namespace jasperengine;
 using namespace jasperengine::test;
@@ -834,4 +844,476 @@ TEST_F(TextureModeTest, WidgetsThroughWorldPointer){
     GpuEnvironment::drawFrames(1);
     EXPECT_EQ(drops, 1);
     HtmlUIClock::reset();
+}
+
+// ---------------------------------------------------------------------------------------------
+// #1078: an <img> showing a camera's target live (UIElement::setTexture). p1/camera_image.rml lays
+// the images out at document px = screen px; TestCameraImageCommon.h draws the camera's pattern.
+
+namespace {
+
+    using CameraQuadrant = CameraImageRig::Quadrant;
+
+    // the screen pixels of #card's quadrant centres (its img: 128 x 64 CSS px, moved by
+    // translate(20px, 10px) and scaled 2x from its top-left corner at (40, 40))
+    const int kCardProbe[4][2] = {{124, 82}, {252, 82}, {124, 146}, {252, 146}};
+    // #half's img (opacity 0.5) on its yellow card at (360, 40)
+    const int kHalfProbe[4][2] = {{392, 56}, {456, 56}, {392, 88}, {456, 88}};
+    const int kYellow[3] = {255, 255, 0};
+
+    class CameraImageTest : public FullPathGoldenTest {
+    protected:
+        std::unique_ptr<SceneFixture> fixture;
+        bool batching = true;
+        bool frameReuse = true;
+
+        void SetUp() override{
+            FullPathGoldenTest::SetUp();
+            batching = RmlRenderer::isBatching();
+            frameReuse = RmlRenderer::isFrameReuse();
+            fixture.reset(new SceneFixture());
+        }
+
+        void TearDown() override{
+            fixture.reset();
+            RmlRenderer::setBatchingForTesting(batching);
+            RmlRenderer::setFrameReuseForTesting(frameReuse);
+            FullPathGoldenTest::TearDown();
+        }
+
+        static htmlui::compat::HtmlImageElement* image(UIDocumentSystem& system, Entity document, const std::string& id){
+            Rml::ElementDocument* rml = system.getDocument(document);
+            return rml ? rmlui_dynamic_cast<htmlui::compat::HtmlImageElement*>(rml->GetElementById(id)) : nullptr;
+        }
+
+        // the pixel shows texel (premultiplied) at opacity over an opaque colour
+        static ::testing::AssertionResult shows(const Screen& screen, const int probe[2], const uint8_t* texel, float opacity,
+                                                const int under[3], int tolerance = 4){
+            int expected[3];
+            CameraImageRig::over(texel, opacity, under, expected);
+            return screen.is(probe[0], probe[1], expected[0], expected[1], expected[2], tolerance);
+        }
+    };
+
+}
+
+// The image upright (the asymmetric pattern's quadrants where the camera drew them), premultiplied
+// (the empty quadrant shows the card, the 50% one composites over it), inside the card's rounded
+// clip and its transform, at an opacity, with object-fit, and sized by the target alone (no src):
+// on the batched replay (analytic clip) and the unbatched one (stencil clip)
+TEST_F(CameraImageTest, ShowsTheCameraUprightClippedAndTransformed){
+    CameraImageRig rig(&fixture->getScene());
+    UIDocument document = fixture->addDocument("p1/camera_image.rml");
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    Framebuffer* target = rig.framebuffer();
+    ASSERT_NE(target, nullptr);
+    for (const char* id : {"preview", "preview2", "fit", "natural"}){
+        EXPECT_TRUE(document.getElementById(id).setTexture(target)) << id;
+    }
+    EXPECT_TRUE(document.getElementById("preview").hasTexture());
+    EXPECT_FALSE(document.getElementById("withsrc").hasTexture());
+
+    for (bool batched : {true, false}){
+        SCOPED_TRACE(batched ? "batched (analytic clip)" : "unbatched (stencil clip)");
+        RmlRenderer::setBatchingForTesting(batched);
+        Screen screen;
+        ASSERT_TRUE(capture(screen, 3));
+        std::vector<uint8_t> texels;
+        ASSERT_TRUE(rig.read(texels));
+        // the camera's image is upright: its top row holds what is at the top of its view
+        const uint8_t* tl = CameraImageRig::texel(texels, CameraImageRig::TOP_LEFT);
+        const uint8_t* tr = CameraImageRig::texel(texels, CameraImageRig::TOP_RIGHT);
+        const uint8_t* bl = CameraImageRig::texel(texels, CameraImageRig::BOTTOM_LEFT);
+        const uint8_t* br = CameraImageRig::texel(texels, CameraImageRig::BOTTOM_RIGHT);
+        EXPECT_TRUE(tl[0] > 200 && tl[1] < 60 && tl[2] < 60 && tl[3] == 255) << "top left " << int(tl[0]) << "," << int(tl[1]) << "," << int(tl[2]) << "," << int(tl[3]);
+        EXPECT_TRUE(tr[0] < 60 && tr[1] > 200 && tr[2] < 60 && tr[3] == 255) << "top right";
+        // 50% blue over the opaque background: blue blended, opaque
+        EXPECT_TRUE(bl[2] > bl[0] + 40) << "bottom left " << int(bl[0]) << "," << int(bl[1]) << "," << int(bl[2]) << "," << int(bl[3]);
+        EXPECT_EQ(br[3], 255) << "the scene's opaque background";
+
+        for (int q = 0; q < 4; q++){
+            const uint8_t* texel = CameraImageRig::texel(texels, (CameraQuadrant)q);
+            EXPECT_TRUE(shows(screen, kCardProbe[q], texel, 1.0f, kYellow)) << "card quadrant " << q;
+            EXPECT_TRUE(shows(screen, kHalfProbe[q], texel, 0.5f, kYellow)) << "half quadrant " << q;
+        }
+        // the card's rounded corner (24 CSS px, 48 screen px) clips the image: the page shows
+        EXPECT_TRUE(screen.isBackground(64, 54));
+        EXPECT_TRUE(screen.isBackground(312, 174));
+        // object-fit: contain: the 2:1 image in the middle of the 128 x 128 box, its background above and below
+        const int fitProbe[2] = {392, 208};
+        EXPECT_TRUE(shows(screen, fitProbe, tl, 1.0f, kYellow));
+        EXPECT_TRUE(screen.is(424, 176, 0, 255, 255, 2));
+        EXPECT_TRUE(screen.is(424, 276, 0, 255, 255, 2));
+    }
+    // no src and no size: the target's size
+    EXPECT_FLOAT_EQ(document.getElementById("natural").getOffsetWidth(), (float)CameraImageRig::kWidth);
+    EXPECT_FLOAT_EQ(document.getElementById("natural").getOffsetHeight(), (float)CameraImageRig::kHeight);
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
+}
+
+// Over a transparent clear the camera's pixels are premultiplied: a 50% sprite composites over the
+// card as premultiplied, the empty quadrant shows the card. The camera is in a scene layer of its
+// own (transparent background) drawn before the document's scene: this frame's image; one drawn
+// after: the last frame's. Then the camera's scene goes while the document stays
+TEST_F(CameraImageTest, CameraOfAnotherSceneLayer){
+    for (bool cameraBelow : {true, false}){
+        SCOPED_TRACE(cameraBelow ? "camera's scene below the document's" : "camera's scene above the document's");
+        std::unique_ptr<Scene> preview(new Scene());
+        preview->setBackgroundColor(0.0f, 0.0f, 0.0f, 0.0f);
+        std::unique_ptr<CameraImageRig> rig(new CameraImageRig(preview.get()));
+        std::unique_ptr<Scene> documents;
+        std::unique_ptr<UIDocument> owner;
+        Scene* documentScene = nullptr;
+        if (cameraBelow){
+            // the main scene is drawn first: the camera's, then a layer with the document
+            fixture.reset();
+            Engine::setScene(preview.get());
+            documents.reset(new Scene());
+            documentScene = documents.get();
+            owner.reset(new UIDocument(documentScene));
+            owner->setFilename("p1/camera_image.rml");
+            Engine::addSceneLayer(documentScene);
+        }else{
+            documentScene = &fixture->getScene();
+            owner.reset(new UIDocument(documentScene));
+            owner->setFilename("p1/camera_image.rml");
+            Engine::addSceneLayer(preview.get());
+        }
+        UIDocumentSystem& system = *documentScene->getSystem<UIDocumentSystem>();
+        Scene* previewScene = preview.get();
+        ASSERT_TRUE(GpuEnvironment::runFrames([&](){
+            return previewScene->getSystem<RenderSystem>()->isAllLoaded() && documentScene->getSystem<RenderSystem>()->isAllLoaded() &&
+                   system.isAllLoaded();
+        }));
+        UIDocument document(documentScene, owner->getEntity());
+        ASSERT_TRUE(document.getElementById("preview").setTexture(rig->framebuffer()));
+        Screen screen;
+        ASSERT_TRUE(capture(screen, 3));
+        std::vector<uint8_t> texels;
+        ASSERT_TRUE(rig->read(texels));
+        const uint8_t* bl = CameraImageRig::texel(texels, CameraImageRig::BOTTOM_LEFT);
+        const uint8_t* br = CameraImageRig::texel(texels, CameraImageRig::BOTTOM_RIGHT);
+        // premultiplied: half coverage, colour at most its alpha; the empty quadrant transparent black
+        EXPECT_NEAR(bl[3], 128, 3);
+        EXPECT_LE(bl[2], bl[3] + 2);
+        EXPECT_EQ(br[3], 0);
+        EXPECT_LE(std::max(br[0], std::max(br[1], br[2])), 1);
+        for (int q = 0; q < 4; q++){
+            const uint8_t* texel = CameraImageRig::texel(texels, (CameraQuadrant)q);
+            EXPECT_TRUE(shows(screen, kCardProbe[q], texel, 1.0f, kYellow)) << "quadrant " << q;
+        }
+        // the 50% blue over yellow as premultiplied: (0 + 0.5 * 255, 0.5 * 255, 128)
+        EXPECT_TRUE(screen.is(kCardProbe[2][0], kCardProbe[2][1], 127, 127, 128, 6));
+
+        // the frame order: the top-left sprite turns white
+        rig->sprite(CameraImageRig::TOP_LEFT).setColor(1.0f, 1.0f, 1.0f, 1.0f);
+        ASSERT_TRUE(capture(screen, 1));
+        ASSERT_TRUE(rig->read(texels));
+        EXPECT_TRUE(CameraImageRig::texel(texels, CameraImageRig::TOP_LEFT)[1] > 200) << "the camera drew it this frame";
+        if (cameraBelow){
+            EXPECT_TRUE(screen.is(kCardProbe[0][0], kCardProbe[0][1], 255, 255, 255, 4)) << "this frame's image";
+        }else{
+            EXPECT_TRUE(screen.is(kCardProbe[0][0], kCardProbe[0][1], 255, 0, 0, 4)) << "the last frame's image";
+            ASSERT_TRUE(capture(screen, 1));
+            EXPECT_TRUE(screen.is(kCardProbe[0][0], kCardProbe[0][1], 255, 255, 255, 4)) << "then this one";
+        }
+
+        // the camera's scene goes, the document stays: the image shows nothing (the card)
+        htmlui::compat::HtmlImageElement* element = image(system, owner->getEntity(), "preview");
+        ASSERT_NE(element, nullptr);
+        EXPECT_EQ(element->getBoundState(), htmlui::compat::HtmlImageElement::BoundState::LIVE);
+        Engine::removeScene(previewScene);
+        preview.reset();
+        rig.reset();
+        EXPECT_EQ(element->getBoundState(), htmlui::compat::HtmlImageElement::BoundState::DESTROYED);
+        ASSERT_TRUE(capture(screen, 2));
+        for (int q = 0; q < 4; q++){
+            EXPECT_TRUE(screen.is(kCardProbe[q][0], kCardProbe[q][1], 255, 255, 0, 2)) << "quadrant " << q;
+        }
+        EXPECT_TRUE(document.getElementById("preview").hasTexture());
+
+        if (cameraBelow){
+            Engine::removeScene(documentScene);
+            owner.reset();
+            documents.reset();
+            fixture.reset(new SceneFixture());
+        }else{
+            owner.reset();
+        }
+    }
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
+}
+
+// The screen document draws after the cameras that render into targets: this frame's image, and
+// a texture-mode document showing the same camera, which that camera sees, the last frame's (the
+// loop guard: no pass reads what it writes)
+TEST_F(CameraImageTest, ThisFramesImageAndTheTextureDocumentLoop){
+    CameraImageRig rig(&fixture->getScene());
+    UIDocument document = fixture->addDocument("p1/camera_image.rml");
+    UIDocument texture = fixture->addDocument("p1/camera_image.rml", 1);
+    UIDocumentComponent& component = texture.getComponent<UIDocumentComponent>();
+    component.renderMode = UIDocumentRenderMode::TEXTURE;
+    component.textureWidth = 512;
+    component.textureHeight = 256;
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    UIDocumentSystem& system = *fixture->getScene().getSystem<UIDocumentSystem>();
+    Framebuffer* documentTarget = system.getTargetTexture(texture.getEntity());
+    ASSERT_NE(documentTarget, nullptr);
+    // the camera sees the texture document: its bottom-right quadrant shows it
+    Sprite shown(&fixture->getScene());
+    shown.setTexture(documentTarget);
+    shown.setPivotPreset(PivotPreset::CENTER);
+    shown.setSize(32, 16);
+    shown.setPosition(CameraImageRig::kOffsetX + 48.0f, 8.0f, 0.0f);
+    ASSERT_TRUE(document.getElementById("preview").setTexture(rig.framebuffer()));
+    ASSERT_TRUE(texture.getElementById("preview").setTexture(rig.framebuffer()));
+    const uint64_t nested = SystemRender::getNestedPassCount();
+    Screen screen;
+    ASSERT_TRUE(capture(screen, 3));
+    EXPECT_TRUE(screen.is(kCardProbe[0][0], kCardProbe[0][1], 255, 0, 0, 4));
+
+    rig.sprite(CameraImageRig::TOP_LEFT).setColor(0.0f, 0.0f, 0.0f, 1.0f);
+    ASSERT_TRUE(capture(screen, 1));
+    EXPECT_TRUE(screen.is(kCardProbe[0][0], kCardProbe[0][1], 0, 0, 0, 4)) << "the screen document: this frame's image";
+    // (the texture document's card at document px (124, 82); its target is 512 texels wide)
+    std::vector<uint8_t> documentTexels;
+    const size_t cardTexel = ((size_t)82 * 512 + 124) * 4;
+    ASSERT_TRUE(readTexture(documentTarget->getRender().getColorTexture(), 512, 256, documentTexels));
+    EXPECT_GT(documentTexels[cardTexel], 200) << "the texture document: the last frame's (red)";
+    GpuEnvironment::drawFrames(1);
+    ASSERT_TRUE(readTexture(documentTarget->getRender().getColorTexture(), 512, 256, documentTexels));
+    EXPECT_LT(documentTexels[cardTexel], 8) << "then this one (black)";
+    EXPECT_EQ(documentTexels[cardTexel + 3], 255);
+    EXPECT_EQ(SystemRender::getNestedPassCount(), nested);
+    EXPECT_FALSE(system.isScreenRenderDeferred());
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
+}
+
+// When the screen documents draw: with no bound <img> renderOffscreen draws them at once, before
+// every camera, as before #1078 (the htmlui binary has no pass recorder, JASPERENGINE_PROFILER is
+// off there: the renderer's frame says it); with one, they wait for renderDeferred, which
+// RenderSystem calls after the render-to-texture cameras
+TEST_F(CameraImageTest, UnboundDrawsAtOnceBoundWaitsForTheCameras){
+    RmlRenderer::setFrameReuseForTesting(false);
+    CameraImageRig rig(&fixture->getScene());
+    UIDocument document = fixture->addDocument("p1/camera_image.rml");
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    UIDocumentSystem& system = *fixture->getScene().getSystem<UIDocumentSystem>();
+    HtmlUIContext* screen = system.getContext();
+    ASSERT_NE(screen, nullptr);
+    const Rect view(0.0f, 0.0f, 640.0f, 360.0f);
+
+    // (a frame not committed yet: what renderOffscreen draws is its frame's)
+    GpuEnvironment::drawFrames(1);
+    uint64_t frame = SystemRender::getFrameCount();
+    system.renderOffscreen(view, true);
+    EXPECT_FALSE(system.isScreenRenderDeferred());
+    EXPECT_TRUE(screen->getRenderer().hasFrame(frame)) << "unbound: drawn at once";
+    GpuEnvironment::drawFrames(1);
+
+    ASSERT_TRUE(document.getElementById("preview").setTexture(rig.framebuffer()));
+    GpuEnvironment::drawFrames(1);
+    frame = SystemRender::getFrameCount();
+    system.renderOffscreen(view, true);
+    EXPECT_TRUE(system.isScreenRenderDeferred());
+    EXPECT_FALSE(screen->getRenderer().hasFrame(frame)) << "bound: waits";
+    // a second call in the frame keeps waiting (the editor's views ask again)
+    system.renderOffscreen(view, true);
+    EXPECT_TRUE(system.isScreenRenderDeferred());
+    system.renderDeferred();
+    EXPECT_FALSE(system.isScreenRenderDeferred());
+    EXPECT_TRUE(screen->getRenderer().hasFrame(frame)) << "drawn by renderDeferred";
+    // without deferScreen (a caller with no camera round after it) it draws at once
+    GpuEnvironment::drawFrames(1);
+    frame = SystemRender::getFrameCount();
+    system.renderOffscreen(view, false);
+    EXPECT_FALSE(system.isScreenRenderDeferred());
+    EXPECT_TRUE(screen->getRenderer().hasFrame(frame));
+    GpuEnvironment::drawFrames(1);
+
+    // unbound again: at once
+    ASSERT_TRUE(document.getElementById("preview").setTexture(nullptr));
+    GpuEnvironment::drawFrames(1);
+    frame = SystemRender::getFrameCount();
+    system.renderOffscreen(view, true);
+    EXPECT_FALSE(system.isScreenRenderDeferred());
+    EXPECT_TRUE(screen->getRenderer().hasFrame(frame));
+    GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
+}
+
+// The deferral never costs the document a frame: with no camera enabled, and bound to a destroyed
+// target, a change of the document shows in the next frame
+TEST_F(CameraImageTest, NeverCostsAFrame){
+    CameraImageRig rig(&fixture->getScene());
+    UIDocument document = fixture->addDocument("p1/camera_image.rml");
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    ASSERT_TRUE(document.getElementById("preview").setTexture(rig.framebuffer()));
+    Screen screen;
+    ASSERT_TRUE(capture(screen, 2));
+    EXPECT_TRUE(screen.is(56, 316, 255, 0, 0, 2));
+
+    // no camera renders: the scene's is disabled, the render-to-texture one too
+    fixture->getCamera().setEnabled(false);
+    rig.getCamera().setEnabled(false);
+    document.getElementById("marker").setStyle("background-color", "#00ff00");
+    ASSERT_TRUE(capture(screen, 1));
+    EXPECT_TRUE(screen.is(56, 316, 0, 255, 0, 2)) << "no camera enabled";
+    // the disabled render-to-texture camera keeps its last image, still shown
+    EXPECT_TRUE(screen.is(kCardProbe[1][0], kCardProbe[1][1], 0, 255, 0, 4));
+    fixture->getCamera().setEnabled(true);
+
+    // the target goes
+    rig.destroyCamera();
+    document.getElementById("marker").setStyle("background-color", "#0000ff");
+    ASSERT_TRUE(capture(screen, 1));
+    EXPECT_TRUE(screen.is(56, 316, 0, 0, 255, 2)) << "bound to a destroyed target";
+    EXPECT_TRUE(screen.is(kCardProbe[1][0], kCardProbe[1][1], 255, 255, 0, 2)) << "the image shows nothing";
+    EXPECT_FALSE(fixture->getScene().getSystem<UIDocumentSystem>()->isScreenRenderDeferred());
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
+}
+
+// Each order of destruction: the element, then the camera; the document, then the camera; the
+// camera, then the element (which shows nothing, then its src again when unbound)
+TEST_F(CameraImageTest, LifetimeInAnyOrder){
+    UIDocument document = fixture->addDocument("p1/camera_image.rml");
+    std::unique_ptr<UIDocument> second(new UIDocument(&fixture->getScene()));
+    second->setSortOrder(1);
+    second->setFilename("p1/camera_image.rml");
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    UIDocumentSystem& system = *fixture->getScene().getSystem<UIDocumentSystem>();
+
+    // the element goes first
+    {
+        CameraImageRig rig(&fixture->getScene());
+        UIElement preview = document.getElementById("preview2");
+        ASSERT_TRUE(preview.setTexture(rig.framebuffer()));
+        GpuEnvironment::drawFrames(2);
+        preview.remove();
+        GpuEnvironment::drawFrames(2);
+    }
+    GpuEnvironment::drawFrames(2);
+
+    // the document goes first
+    {
+        CameraImageRig rig(&fixture->getScene());
+        ASSERT_TRUE(second->getElementById("preview").setTexture(rig.framebuffer()));
+        GpuEnvironment::drawFrames(2);
+        // (its GameObject goes, and the document with it)
+        second.reset();
+        GpuEnvironment::drawFrames(2);
+    }
+    GpuEnvironment::drawFrames(2);
+
+    // the camera goes first: the image shows nothing, then src again once unbound
+    UIElement withsrc = document.getElementById("withsrc");
+    const float srcWidth = withsrc.getOffsetWidth();
+    {
+        CameraImageRig rig(&fixture->getScene());
+        ASSERT_TRUE(withsrc.setTexture(rig.framebuffer()));
+        GpuEnvironment::drawFrames(2);
+        EXPECT_FLOAT_EQ(withsrc.getOffsetWidth(), (float)CameraImageRig::kWidth);
+        htmlui::compat::HtmlImageElement* element = image(system, document.getEntity(), "withsrc");
+        ASSERT_NE(element, nullptr);
+        EXPECT_EQ(element->getBoundState(), htmlui::compat::HtmlImageElement::BoundState::LIVE);
+        rig.destroyCamera();
+        EXPECT_EQ(element->getBoundState(), htmlui::compat::HtmlImageElement::BoundState::DESTROYED);
+        GpuEnvironment::drawFrames(2);
+    }
+    EXPECT_TRUE(withsrc.hasTexture());
+    ASSERT_TRUE(withsrc.setTexture(nullptr));
+    GpuEnvironment::drawFrames(2);
+    EXPECT_FALSE(withsrc.hasTexture());
+    EXPECT_FLOAT_EQ(withsrc.getOffsetWidth(), srcWidth) << "its src again";
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
+}
+
+// A target made again at another size: nothing is shown until the camera has drawn into the new
+// image (a texture-mode document, drawn before the camera, would read its uninitialised texels),
+// then it shows at its new natural size
+TEST_F(CameraImageTest, ResizedTargetShowsOnceDrawn){
+    CameraImageRig rig(&fixture->getScene());
+    UIDocument document = fixture->addDocument("p1/camera_image.rml");
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    UIDocumentSystem& system = *fixture->getScene().getSystem<UIDocumentSystem>();
+    ASSERT_TRUE(document.getElementById("natural").setTexture(rig.framebuffer()));
+    GpuEnvironment::drawFrames(2);
+    htmlui::compat::HtmlImageElement* element = image(system, document.getEntity(), "natural");
+    ASSERT_NE(element, nullptr);
+    EXPECT_EQ(element->getBoundState(), htmlui::compat::HtmlImageElement::BoundState::LIVE);
+
+    rig.getCamera().setFramebufferSize(128, 32);
+    // made again, nothing drawn into it yet
+    EXPECT_EQ(element->getBoundState(), htmlui::compat::HtmlImageElement::BoundState::NOT_DRAWN);
+    Screen screen;
+    ASSERT_TRUE(capture(screen, 2));
+    EXPECT_EQ(element->getBoundState(), htmlui::compat::HtmlImageElement::BoundState::LIVE);
+    EXPECT_FLOAT_EQ(document.getElementById("natural").getOffsetWidth(), 128.0f);
+    std::vector<uint8_t> texels;
+    Framebuffer* target = rig.framebuffer();
+    ASSERT_TRUE(readTexture(target->getRender().getColorTexture(), 128, 32, texels));
+    // the view is the same 64 x 32 units over 128 texels: the top-left quadrant is red, at (544, 48)
+    EXPECT_TRUE(screen.is(520 + 16, 40 + 8, texels[(8 * 128 + 16) * 4], texels[(8 * 128 + 16) * 4 + 1], texels[(8 * 128 + 16) * 4 + 2], 4));
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
+}
+
+// A multisampled target shows its resolve image; one with no colour image is refused, naming the fix
+TEST_F(CameraImageTest, MultisampledAndDepthOnlyTargets){
+    UIDocument document = fixture->addDocument("p1/camera_image.rml");
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    Framebuffer msaa;
+    FramebufferDesc desc;
+    desc.width = 64;
+    desc.height = 32;
+    desc.sampleCount = std::max(FramebufferRender::getMaxMsaaSamples(4), 1);
+    desc.label = "camera-image-msaa";
+    ASSERT_TRUE(msaa.create(desc));
+    CameraRender clear;
+    clear.setClearColor(Vector4(0.0f, 0.0f, 1.0f, 1.0f));
+    clear.startRenderPass(&msaa.getRender());
+    clear.endRenderPass();
+    EXPECT_TRUE(msaa.getRender().isDrawn());
+    ASSERT_TRUE(document.getElementById("preview").setTexture(&msaa));
+    Screen screen;
+    ASSERT_TRUE(capture(screen, 2));
+    EXPECT_TRUE(screen.is(kCardProbe[3][0], kCardProbe[3][1], 0, 0, 255, 2)) << desc.sampleCount << " samples";
+
+    Framebuffer depthOnly;
+    ASSERT_TRUE(depthOnly.getRender().createDepthOnlyFramebuffer(16, 16, TextureFilter::NEAREST, TextureFilter::NEAREST,
+                                                                 TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE, false));
+    std::string error;
+    EXPECT_FALSE(document.getElementById("preview2").setTexture(&depthOnly, &error));
+    EXPECT_NE(error.find("no colour image"), std::string::npos) << error;
+    EXPECT_NE(error.find("camera:getFramebuffer()"), std::string::npos) << error;
+    EXPECT_FALSE(document.getElementById("marker").setTexture(&msaa, &error));
+    EXPECT_NE(error.find("is not an <img>"), std::string::npos) << error;
+    // the image goes before the targets
+    ASSERT_TRUE(document.getElementById("preview").setTexture(nullptr));
+    GpuEnvironment::drawFrames(1);
+    msaa.destroy();
+    depthOnly.getRender().destroyFramebuffer();
+}
+
+// A target no camera writes: a texture-mode document's (its straight-alpha copy is the UI's own
+// pass). The "drawn" bit is set by any engine pass into a framebuffer, so it shows
+TEST_F(CameraImageTest, TargetWrittenByAnotherPass){
+    UIDocument document = fixture->addDocument("p1/camera_image.rml");
+    UIDocument texture = fixture->addDocument("p1/texture_mode.rml", 1);
+    UIDocumentComponent& component = texture.getComponent<UIDocumentComponent>();
+    component.renderMode = UIDocumentRenderMode::TEXTURE;
+    component.textureWidth = 128;
+    component.textureHeight = 128;
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    UIDocumentSystem& system = *fixture->getScene().getSystem<UIDocumentSystem>();
+    Framebuffer* target = system.getTargetTexture(texture.getEntity());
+    ASSERT_NE(target, nullptr);
+    ASSERT_TRUE(document.getElementById("natural").setTexture(target));
+    Screen screen;
+    ASSERT_TRUE(capture(screen, 3));
+    htmlui::compat::HtmlImageElement* element = image(system, document.getEntity(), "natural");
+    ASSERT_NE(element, nullptr);
+    EXPECT_EQ(element->getBoundState(), htmlui::compat::HtmlImageElement::BoundState::LIVE);
+    // its opaque red square (document px 0..64) at the image's top left
+    EXPECT_TRUE(screen.is(520 + 16, 40 + 16, 255, 0, 0, 4));
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
 }

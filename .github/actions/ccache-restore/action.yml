@@ -186,3 +186,46 @@ runs:
         else
             echo "ccache-restore: restored $size, saved by no run on record"
         fi
+
+    # Namespace shared remote build cache (L2 behind the local cache volume): eliminates per-node
+    # volume staleness and shares objects across PRs, merge_group and compatible lanes. Fail-open:
+    # if nsc is unavailable or cannot set up the cache, the build continues on local cache alone.
+    - name: Connect Namespace remote build cache
+      if: env.JASPER_CCACHE_VOLUME == '1' && env.JASPER_CCACHE_LOCAL != '1'
+      shell: bash
+      run: |
+        if ! command -v nsc > /dev/null 2>&1; then
+            echo "ccache-restore: nsc not on PATH; using local volume cache only"
+            exit 0
+        fi
+        py=python3
+        command -v python3 > /dev/null 2>&1 && python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2> /dev/null || py=python
+        if ! command -v "$py" > /dev/null 2>&1; then
+            echo "ccache-restore: no python3 for remote cache proxy; using local volume cache only"
+            exit 0
+        fi
+        ready="$RUNNER_TEMP/ccache-remote-proxy.json"
+        log="$RUNNER_TEMP/ccache-remote-proxy.log"
+        rm -f "$ready"
+        extra=()
+        [[ "${JASPER_CCACHE_READONLY:-}" == 1 ]] && extra+=(--read-only)
+        nohup "$py" -I tools/ci/ccache_remote_proxy.py --cache-name jasperengine-ci \
+            --ready-file "$ready" ${extra[@]+"${extra[@]}"} > "$log" 2>&1 < /dev/null &
+        pid=$!
+        for _ in $(seq 1 60); do
+            [[ -f "$ready" ]] && break
+            kill -0 "$pid" 2> /dev/null || break
+            sleep 0.25
+        done
+        if [[ -f "$ready" ]]; then
+            url="$("$py" -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["url"])' "$ready")"
+            site="$("$py" -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("site", ""))' "$ready")"
+            {
+                echo "CCACHE_REMOTE_STORAGE=$url"
+                echo "JASPER_CCACHE_PROXY_PID=$pid"
+            } >> "$GITHUB_ENV"
+            echo "ccache-restore: Namespace remote L2 cache connected (site=${site:-auto}, pid=$pid)"
+        else
+            echo "ccache-restore: Namespace remote L2 cache unavailable; continuing with local volume only"
+            kill "$pid" 2> /dev/null || true
+        fi

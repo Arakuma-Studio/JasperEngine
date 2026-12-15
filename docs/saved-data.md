@@ -139,10 +139,21 @@ written before the app paused (2 s)*).
 | Where | Folder |
 |---|---|
 | Editor (Play) | `<project>/.jasperengine/user/rundata/saves/` |
-| Desktop exports | `saves/` in the user data folder (`data://`: `%APPDATA%\<id>`, `~/.local/share/<id>`, `~/Library/Application Support/<id>`) |
+| Desktop, Compile builds | `saves/` in the user data folder (`data://`: `%APPDATA%\<id>`, `$XDG_DATA_HOME/<id>` or `~/.local/share/<id>`, `~/Library/Application Support/<id>`; `<id>` is the Application Identifier, else the project's name) |
+| Desktop, prebuilt players | `saves/` in the working directory the player is started in (`data://` is `.`: the runtime is the same for every game, so it has no identifier to name a folder after). Explorer, `run_build` and Build And Run start it in the build's folder; macOS's Finder starts a bare executable in the home folder |
 | Android | the app's internal files, `saves/` |
 | iOS | Documents/`saves/` (backed up by iOS) |
 | Web | `/datafs/<storageId>/saves/` in IndexedDB, so two games of one site never see each other's slots |
+
+Downloaded [content bundles](content-bundles.md) go to `data://bundles/` of the same folder
+([specs/content-bundles.md](specs/content-bundles.md) R15): on Android the app's internal files
+(`files/bundles/`), on iOS `Documents/bundles/`, on the web `/datafs/bundles/` (IndexedDB: every
+file there is held in memory while the game runs, as the IndexedDB mount restores it at start). A
+game that ships bundles keeps that folder out of the device's backups: iOS and macOS mark it
+excluded from backup when the game starts (Apple's storage guidelines: content the app can download
+again is not backed up), and Android's manifest names backup rules that leave out `files/bundles/`
+(Auto Backup's 25 MB would otherwise be exceeded, and then nothing of the app is backed up). Saves
+stay in the backups.
 
 Nothing else in that folder is touched; a demo and its full game share it on purpose (progress
 carries over); prefix slot names to keep them apart. Two copies of a desktop game writing one

@@ -4,7 +4,8 @@
 #include "ImportedAssets.h"
 
 #include "Log.h"
-#include "io/Data.h"
+#include "io/ContentFiles.h"
+#include "sprite/SpriteSheetPool.h"
 #include "texture/CookedTextures.h"
 
 #include "json.hpp"
@@ -21,6 +22,8 @@ namespace {
         ImportedAssets::Provider provider;
         ImportedAssets::Provider sheetProvider;
         bool loaded = false;
+        // the content generation the index was read at: a mount reads it again
+        uint64_t generation = 0;
         std::unordered_map<std::string, std::string> files;
     };
 
@@ -29,15 +32,8 @@ namespace {
         return *s;
     }
 
-    void ensureIndex(ImportedState& s){
-        if (s.loaded)
-            return;
-        s.loaded = true;
-        const std::string dir = std::string(ImportedAssets::kImportedDir) + "/";
-        Data file;
-        if (file.open((dir + "index.json").c_str()) != FileErrors::FILEDATA_OK)
-            return;   // a game without imported assets
-        const std::string text = file.readString();
+    // one copy of the index into the files, over those of the copies before it
+    void parseImportedIndex(ImportedState& s, const std::string& dir, const std::string& text){
         const nlohmann::json index = nlohmann::json::parse(text, nullptr, false);
         if (index.is_discarded() || !index.is_object() || index.value("format", std::string()) != ImportedAssets::kIndexFormat ||
             !index.contains("files") || !index["files"].is_object()){
@@ -53,6 +49,17 @@ namespace {
             if (value.is_string())
                 s.files[ref] = value.get<std::string>();
         }
+    }
+
+    void ensureIndex(ImportedState& s){
+        if (s.loaded && s.generation == ContentFiles::generation())
+            return;
+        s.loaded = true;
+        s.generation = ContentFiles::generation();
+        s.files.clear();
+        const std::string dir = std::string(ImportedAssets::kImportedDir) + "/";
+        // none: a game without imported assets
+        ContentFiles::readIndex(dir + "index.json", [&](const std::string& text){ parseImportedIndex(s, dir, text); });
     }
 
 }
@@ -102,14 +109,22 @@ bool ImportedAssets::find(const std::string& sourceRef, std::string& fileOut){
 
 void ImportedAssets::setProvider(Provider provider){
     ImportedState& s = importedState();
-    std::lock_guard<std::mutex> lock(s.mutex);
-    s.provider = std::move(provider);
+    {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        s.provider = std::move(provider);
+    }
+    // what the pool loaded through the previous answers (a texture's single frame, a failure it
+    // remembers) is not what this provider answers: loaded again on its next use (#1015)
+    SpriteSheetPool::clear();
 }
 
 void ImportedAssets::setSheetProvider(Provider provider){
     ImportedState& s = importedState();
-    std::lock_guard<std::mutex> lock(s.mutex);
-    s.sheetProvider = std::move(provider);
+    {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        s.sheetProvider = std::move(provider);
+    }
+    SpriteSheetPool::clear();
 }
 
 bool ImportedAssets::hasProvider(){

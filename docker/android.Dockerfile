@@ -68,3 +68,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN apt-get update && apt-get install -y --no-install-recommends qemu-user-static gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
         gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf \
     && rm -rf /var/lib/apt/lists/*
+
+# ccache 4.14.3 (matching docker/linux.Dockerfile and tools/ci/ccache_windows.sh) for remote HTTP storage.
+ARG CCACHE_VERSION=4.14.3
+ARG CCACHE_SHA256=e4583fd653b794a480b9915358679a75cdd7a7010dd865eaf4cbdc61e665a3f0
+RUN wget --tries=5 --waitretry=10 --timeout=60 --retry-connrefused --retry-on-http-error=429,500,502,503,504 -q \
+        -O /tmp/ccache.tar.gz \
+        "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/ccache-${CCACHE_VERSION}-linux-x86_64-musl-static.tar.gz" \
+    && echo "${CCACHE_SHA256}  /tmp/ccache.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/ccache.tar.gz -C /tmp \
+    && install -m 0755 "/tmp/ccache-${CCACHE_VERSION}-linux-x86_64-musl-static/ccache" /usr/local/bin/ccache \
+    && rm -rf /tmp/ccache.tar.gz "/tmp/ccache-${CCACHE_VERSION}-linux-x86_64-musl-static" \
+    && ccache --version | grep -q "ccache version ${CCACHE_VERSION}"

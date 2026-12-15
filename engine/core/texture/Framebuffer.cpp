@@ -6,6 +6,9 @@
 #include "Engine.h"
 #include "Log.h"
 #include "shader/ShaderGlobals.h"
+#if JASPERENGINE_HTMLUI
+#include "htmlui/compat/runtime/HtmlImageElement.h"
+#endif
 
 using namespace jasperengine;
 
@@ -28,6 +31,10 @@ Framebuffer::Framebuffer(){
 Framebuffer::~Framebuffer(){
     // a global shader texture (Shader.setGlobalTexture) holding this render target lets go of it
     ShaderGlobals::forgetFramebuffer(this);
+#if JASPERENGINE_HTMLUI
+    // an HTML UI <img> showing it (UIElement::setTexture) shows nothing from now on
+    htmlui::compat::HtmlImageElement::forgetFramebuffer(this);
+#endif
     destroy();
 }
 

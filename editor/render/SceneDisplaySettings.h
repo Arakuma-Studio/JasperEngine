@@ -5,6 +5,7 @@
 
 #include "navigation/NavigationOverlay.h"
 #include "terrain/TerrainOverlay.h"
+#include "render/RenderCost.h"
 #include "render/ViewDrawMode.h"
 
 namespace jasperengine::editor{
@@ -60,6 +61,8 @@ namespace jasperengine::editor{
         // the Vertex Color mode shows (V1 R102)
         ViewDrawMode drawMode = ViewDrawMode::SHADED;
         ViewVertexColorChannel vertexColorChannel = ViewVertexColorChannel::RGB;
+        // what the Render Cost mode shows (docs/specs/profiler-attribution.md R21)
+        RenderCostMetric renderCostMetric = RenderCostMetric::Draws;
         bool showStats = false;
         // Frame Checks (S99 R9): the view's findings listed at its corner, refreshed twice a second
         bool frameChecks = false;

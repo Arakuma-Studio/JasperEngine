@@ -610,6 +610,9 @@ does not fix audio; checks report changed thresholds."
 
 ## Deviations
 
+- **`silence` also measures ambience, from `ambience-zones.md` R24**: without music it WARNs on a gap after the first
+  ambience or scattered start (it SKIPped before); with music R21's rule is unchanged. `voice_start` lines of a scattered
+  fire add `scatter: true` within v1.
 - **What a Recorder movie decodes to changes, on purpose, in its first 1,600 frames only.** S62 pinned `408859a6...`; the pin is now `821d2802...`.
   The cause was not the voice but the Master bus: `playBus` set the bus's unity pan on a running voice, which ramped from the centre's 0.707
   over the first mix call of the audio, so the output depended on that call's length (red: `DeterministicDriverTest.AStartDoesNotDependOnTheChunks`,

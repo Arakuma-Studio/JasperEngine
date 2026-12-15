@@ -30,6 +30,10 @@ namespace jasperengine {
         constexpr uint16_t TRIGGER_2D = 0xE00;     // TriggerEnter2D, Stay2D, Exit2D
         constexpr uint16_t ALL_3D = COLLISION_3D | TRIGGER_3D;
         constexpr uint16_t ALL_2D = COLLISION_2D | TRIGGER_2D;
+        // not a script message: an enabled Launch Pad or effector on the body's GameObject (or
+        // attached to it) wants its pairs, solid and trigger (docs/specs/physics-gameplay-volumes.md R15)
+        constexpr uint16_t VOLUME_3D = 0x1000;
+        constexpr uint16_t VOLUME_2D = 0x2000;
 
         inline uint16_t fromReceivers(uint32_t receivers) {
             return (uint16_t)(receivers & (ALL_3D | ALL_2D));

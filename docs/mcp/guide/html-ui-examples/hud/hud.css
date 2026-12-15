@@ -376,3 +376,61 @@ body {
   .score { font-size: 1.5rem; }
   .ammo { font-size: 2rem; }
 }
+
+/* ---- The objective marker (HudUI:setObjective): pinned over a world target by doc:setWorldAnchor.
+   The engine writes left and top (the point; the safe area's edge when off screen), data-offscreen,
+   data-occluded, data-in-range and --anchor-angle (degrees clockwise from up, toward the target). */
+.objective-marker {
+  --anchor-angle: 0deg;
+  display: none;
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.objective-marker.active {
+  display: block;
+}
+
+.objective-marker .icon {
+  position: absolute;
+  left: -14px;
+  top: -14px;
+  width: 28px;
+  height: 28px;
+  color: var(--accent);
+  filter: drop-shadow(0 0 6px var(--accent));
+}
+
+/* the arrow shows on the screen's edge and points at the target */
+.objective-marker .arrow {
+  display: none;
+  position: absolute;
+  left: -12px;
+  top: -12px;
+  width: 24px;
+  height: 24px;
+  color: var(--accent);
+  transform: rotate(var(--anchor-angle, 0deg)) translateY(-30px);
+}
+
+.objective-marker[data-offscreen] .arrow {
+  display: block;
+}
+
+.objective-marker .distance {
+  position: absolute;
+  left: -40px;
+  top: 18px;
+  width: 80px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: center;
+  color: var(--accent);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+/* a wall in the way: dimmer */
+.objective-marker[data-occluded] {
+  opacity: 0.55;
+}

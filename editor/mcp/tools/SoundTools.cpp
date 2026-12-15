@@ -1128,6 +1128,8 @@ struct ClipEdit {
 struct ImportWork {
     std::vector<ClipEdit> clips;
     fs::path cacheDirectory;
+    // Project Settings > Audio > Import Defaults, read on the main thread: what each platform's export cooks with
+    std::array<AudioCookValues, kAudioPlatformCount> importDefaults{};
     std::string error;
     Json items = Json::array();
 };
@@ -1164,7 +1166,14 @@ void summarize(ImportWork& work) {
             continue;
         }
         Json analysis = AudioAnalysis::fileItem(cached, n, clip.rel, AudioAnalysis::labelsOf(clip.file), false, SoundTypes::HEAD_SILENCE_MAX_MS);
-        Json item = {{"n", n}, {"path", clip.rel}, {"settings", clip.settings.toJson()}, {"resolved", clip.resolved},
+        // how each platform's export ships it: "original", or the Vorbis cook's values
+        Json resolvedItem = clip.resolved;
+        for (size_t p = 0; p < kAudioPlatformCount; p++) {
+            const ResolvedAudioCook cook = clip.settings.resolveCook((AudioPlatform)p, work.importDefaults[p]);
+            resolvedItem["cook"][audioPlatformName((AudioPlatform)p)] =
+                cook.compression == AudioCompression::Original ? std::string("original") : cook.canonical();
+        }
+        Json item = {{"n", n}, {"path", clip.rel}, {"settings", clip.settings.toJson()}, {"resolved", resolvedItem},
                      {"analysis", {{"duration_s", analysis.contains("played") ? analysis["played"]["duration_s"] : analysis["format"]["duration_s"]},
                                    {"momentary_max", analysis["loudness"]["momentary_max"]},
                                    {"integrated_lufs", analysis["loudness"]["integrated_lufs"]},
@@ -1250,6 +1259,7 @@ void setAudioImportSettingsTool(const CallPtr& call) {
     }
     auto work = std::make_shared<ImportWork>();
     work->cacheDirectory = AudioAnalysis::cacheDirectory(project->getProjectPath());
+    work->importDefaults = project->getAudioSettings().importDefaults;
     for (const Json& value : args["paths"]) {
         ClipEdit clip;
         clip.rel = value.get<std::string>();
@@ -1450,15 +1460,15 @@ void registerSoundTools(McpRegistry& registry) {
         set.name = "set_audio_import_settings";
         set.title = "Set Audio Import Settings";
         set.description =
-            "Sets how clips play and where they came from, in their .meta: gain, trims, click-safe fades, loop region, "
-            "load type (streaming...), type, licence and labels (jasper://docs/sound lists the keys). A null key resets it. All paths or none, one "
-            "undo step. Replies with the settings resolved to frames and a fresh analysis, as the clip now plays.";
+            "Sets how clips play, ship and where they came from, in their .meta: gain, trims, click-safe fades, loop region, "
+            "load type, export compression, type, licence and labels (jasper://docs/sound). A null key resets it. All paths or none, one "
+            "undo step.";
         Json clips = array(assetPath(""), "Sound files inside the assets folder.");
         clips["minItems"] = 1;
         clips["maxItems"] = 64;
         set.inputSchema = object({
             {"paths", clips},
-            {"settings", anyObject("Import settings keys: type, gain_db, trim_head_ms, trim_tail_ms, fade_in_ms, fade_out_ms, loop_start_ms, loop_end_ms, force_to_mono, music, load_type.")},
+            {"settings", anyObject("Keys: type, gain_db, trim_head_ms, trim_tail_ms, fade_in_ms, fade_out_ms, loop_start_ms, loop_end_ms, force_to_mono, music, load_type, compression_format, quality, sample_rate_setting, sample_rate, platforms.")},
             {"provenance", anyObject("Provenance keys: licence, licence_url, author, attribution, source, url.")},
             {"labels", array(Json{{"type", "string"}}, "S25 labels to set: replaces the clips' labels.")}
         }, {"paths"});

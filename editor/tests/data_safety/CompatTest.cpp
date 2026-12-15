@@ -208,6 +208,19 @@ namespace {
         return out;
     }
 
+    // An older file's lines without a cube texture's hasEmptyFaces, derived from its faces and no
+    // longer written (#1018); only the original's side: a save writing it again still differs
+    std::string withoutCubeEmptyFacesFlag(const std::string& text) {
+        static const std::string key = "hasEmptyFaces:";
+        std::istringstream in(text);
+        std::string line, out;
+        while (std::getline(in, line)) {
+            const size_t start = line.find_first_not_of(' ');
+            if (start == std::string::npos || line.compare(start, key.size(), key) != 0) out += line + "\n";
+        }
+        return out;
+    }
+
     // a submesh as a save writes one its generator has not made yet
     std::string unbuiltSubmesh() {
         const auto mesh = std::make_unique<MeshComponent>();
@@ -391,7 +404,7 @@ TEST(Compat, CorpusRoundTrip) {
             const std::string difference =
                 compatFirstDifference(withoutComputedValues(withoutDerivedTransform(withoutShadowMigration(withoutShaderKeys(
                                           withoutHtmlUiRenderModeMigration(withoutMain2DCameraMigration(withoutVersionLine(first), original), original))))),
-                                withoutComputedValues(withoutDerivedTransform(withoutShadowMigration(withoutShaderKeys(withNamedRotations(withoutVersionLine(original)))))));
+                                withoutComputedValues(withoutDerivedTransform(withoutShadowMigration(withoutShaderKeys(withNamedRotations(withoutCubeEmptyFacesFlag(withoutVersionLine(original))))))));
             EXPECT_TRUE(difference.empty()) << "the save changed more than the version line, at " << difference;
             // an older scene keeps the camera pass its screen documents drew in
             if (StreamMigrations::readVersion(DocumentKind::Scene, YAML::Load(original)) < 10 && original.find("htmlUiRenderMode:") == std::string::npos){

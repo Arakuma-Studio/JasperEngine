@@ -4,8 +4,8 @@
 // What a texture is, from what references it (spec S14 R2, R3): the S04 dependency edges into
 // it, read once when a texture first gets import settings (written then, never silently
 // re-inferred), and at every cook for the CPU-readable slots. A normal slot (a material's or a
-// glTF's normalTexture, a manifest `@texture ... normal`) gives normal; sprites, tilemaps and
-// particles sprite; UI images and HTML UI images ui; occlusion slots single_channel; .hdr and
+// glTF's normalTexture, a manifest `@texture ... normal`) gives normal; the image a sprite, tilemap
+// or particle entity draws sprite; UI images and HTML UI images ui; occlusion slots single_channel; .hdr and
 // .exr hdr; otherwise default. Metallic, roughness and height slots are linear data.
 
 #pragma once
@@ -65,8 +65,9 @@ namespace jasperengine::editor {
         // What the references of `projectRelative` (and its file name) say
         // (main thread: the index's overlay of unsaved documents)
         static TextureInference infer(Project& project, const std::string& projectRelative);
-        // the same in two steps: the edges into it (main thread), then their reading (any
-        // thread: it reads referrer files and shader manifests)
+        // the same in two steps: the edges into it, and into a title that bakes it (what shows the
+        // title shows its bake; main thread), then their reading (any thread: it reads referrer
+        // files and shader manifests)
         static std::vector<DepEdge> referenceEdges(Project& project, const std::string& projectRelative);
         static TextureInference fromEdges(const Project& project, const std::string& projectRelative, const std::vector<DepEdge>& edges);
 
@@ -75,6 +76,18 @@ namespace jasperengine::editor {
         // what a cook of a texture without settings stores: the inferred type and its reason (R2),
         // sRGB off for data, the shape, and a lookup's lossless unmipmapped cook
         static TextureImportSettings inferredSettings(const TextureInference& inference);
+        // Whether an inference is worth writing down (R2, Deviations 30): one with no reference
+        // behind it stays in memory, so the texture's first use decides its type, and opening a
+        // project leaves the metas of unused textures as they are
+        static bool hasEvidence(const TextureInference& inference);
+        // A stored block that is the inference of no reference and nothing else (what builds before
+        // Deviations 30 wrote on open): the first use infers it again. Any key an edit adds, or an
+        // explicit type (which drops inferredFrom), makes it the user's.
+        static bool isProvisional(const TextureImportSettings& stored);
+        // A stored block that is an inference and nothing else, whose reason names a reference the
+        // current rule reads otherwise (another type, or sRGB): what an earlier rule wrote (#1127),
+        // so its texture's uses infer it again. Decided on that reference alone.
+        static bool isSuperseded(const TextureImportSettings& stored, const TextureInference& current, const std::string& fileName);
 
         // One edge, classified. `componentsOf` gives the component names of an entity of a
         // referrer file (its sprites); `shaderTextureKind` the slots of the manifest's `@texture`

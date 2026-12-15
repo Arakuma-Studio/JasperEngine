@@ -35,7 +35,7 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
     at::GradleTools tools;
     at::Inputs inputs;
     const bool development = config.buildType == "Debug" || config.developmentBuild;
-    if (!at::templateTools(engineDir, own.targetSdk, versions, &tools, error) || !at::projectInputs(*project, *settings, development, versions, inputs, error)) {
+    if (!at::templateTools(engineDir, own.targetSdk, versions, &tools, error) || !at::projectInputs(*project, *settings, development, versions, inputs, error, true)) {
         setError(error);
         return false;
     }
@@ -163,7 +163,7 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
         fs::remove_all(unstripped, ec);
         for (const std::string& abi : abis) {
             fs::create_directories(unstripped / abi, ec);
-            fs::copy_file(config.targetDir / "build" / "symbols" / abi / androidnative::LIBRARY, unstripped / abi / androidnative::LIBRARY, ec);
+            fs::copy_file(androidSymbolsDir() / abi / androidnative::LIBRARY, unstripped / abi / androidnative::LIBRARY, ec);
             if (!ec) fs::copy_file(androidnative::cxxShared(*androidTools, abi), unstripped / abi / "libc++_shared.so", ec);
             if (ec) {
                 setError("the full Gradle build's libraries: " + ec.message());

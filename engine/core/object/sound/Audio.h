@@ -119,6 +119,12 @@ namespace jasperengine {
         static double getMusicTime();
         // nothing without music or without a tempo (the clip's import settings music.bpm)
         static std::optional<MusicPosition> getMusicPosition();
+        // The same, moving smoothly between the device's mix callbacks: for visuals only, never to
+        // schedule from (the two above are what the mix played; on some devices they step 120 ms at a
+        // time). It trails the mixed position by up to one device block and is not compensated for the
+        // output latency (AudioSystem::getOutputLatency); on the deterministic and null drivers it equals it.
+        static double getMusicSmoothTime();
+        static std::optional<MusicPosition> getMusicSmoothPosition();
         // (bar, beat) and (section, clip), on the main thread in the frame whose mix holds the beat or
         // the section's start: frame-accurate, not sample-accurate
         static FunctionSubscribe<void(int, int)> onMusicBeat;

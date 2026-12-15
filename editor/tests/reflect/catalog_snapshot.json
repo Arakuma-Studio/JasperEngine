@@ -3157,7 +3157,7 @@
     ],
     "surfaceLayers": [
      15,
-     67108864,
+     576460752370532352,
      true
     ],
     "terrainSize": [
@@ -3514,7 +3514,7 @@
     ],
     "surfaceLayers": [
      15,
-     67108864,
+     576460752370532352,
      true
     ],
     "surfaceLayers[].cliffProjection": [
@@ -3580,6 +3580,11 @@
     "surfaceLayers[].pbr": [
      0,
      67108864,
+     true
+    ],
+    "surfaceLayers[].physicsMaterial": [
+     1,
+     576460752303423488,
      true
     ],
     "surfaceLayers[].roughnessFactor": [
@@ -6573,6 +6578,11 @@
      262144,
      true
     ],
+    "constraints": [
+     9,
+     4503599627370496,
+     true
+    ],
     "enabled": [
      0,
      0,
@@ -6765,6 +6775,11 @@
      262144,
      true
     ],
+    "colliders[].physicsMaterials": [
+     15,
+     262144,
+     true
+    ],
     "colliders[].position": [
      5,
      262144,
@@ -6818,6 +6833,11 @@
     "colliders[].width": [
      2,
      262144,
+     true
+    ],
+    "constraints": [
+     9,
+     4503599627370496,
      true
     ],
     "enabled": [
@@ -7421,6 +7441,28 @@
       "perspective",
       "Perspective"
      ]
+    ],
+    "updateMode": [
+     [
+      0,
+      "every_frame",
+      "Every Frame"
+     ],
+     [
+      1,
+      "when_visible",
+      "When Visible"
+     ],
+     [
+      2,
+      "interval",
+      "Interval"
+     ],
+     [
+      3,
+      "via_scripting",
+      "Via Scripting"
+     ]
     ]
    },
    "has_enabled": true,
@@ -7441,6 +7483,7 @@
     "nearClip",
     "oitWeightScale",
     "orthographicSize",
+    "renderShadows",
     "renderToTexture",
     "rightClip",
     "target",
@@ -7449,6 +7492,8 @@
     "transparentSort",
     "type",
     "up",
+    "updateInterval",
+    "updateMode",
     "useTarget",
     "yfov"
    ],
@@ -7524,6 +7569,11 @@
      2,
      true
     ],
+    "renderShadows": [
+     0,
+     0,
+     true
+    ],
     "renderToTexture": [
      0,
      2,
@@ -7562,6 +7612,16 @@
     "up": [
      5,
      2,
+     true
+    ],
+    "updateInterval": [
+     2,
+     0,
+     true
+    ],
+    "updateMode": [
+     13,
+     0,
      true
     ],
     "useTarget": [
@@ -7646,6 +7706,11 @@
      2,
      true
     ],
+    "renderShadows": [
+     0,
+     0,
+     true
+    ],
     "renderToTexture": [
      0,
      2,
@@ -7684,6 +7749,16 @@
     "up": [
      5,
      2,
+     true
+    ],
+    "updateInterval": [
+     2,
+     0,
+     true
+    ],
+    "updateMode": [
+     13,
+     0,
      true
     ],
     "useTarget": [
@@ -15860,11 +15935,13 @@
    "icon": "ef9594",
    "key": "charactercontroller2d",
    "known_keys": [
+    "affectedByEffectors",
     "categoryBits",
     "center",
     "enabled",
     "height",
     "maskBits",
+    "mass",
     "minMoveDistance",
     "movingPlatforms",
     "pushBodies",
@@ -15876,6 +15953,11 @@
    ],
    "name": "CharacterController2DComponent",
    "properties_of_default": {
+    "affectedByEffectors": [
+     0,
+     0,
+     true
+    ],
     "center": [
      4,
      0,
@@ -15887,6 +15969,11 @@
      true
     ],
     "height": [
+     2,
+     0,
+     true
+    ],
+    "mass": [
      2,
      0,
      true
@@ -15933,6 +16020,11 @@
     ]
    },
    "properties_without_component": {
+    "affectedByEffectors": [
+     0,
+     0,
+     true
+    ],
     "center": [
      4,
      0,
@@ -15944,6 +16036,11 @@
      true
     ],
     "height": [
+     2,
+     0,
+     true
+    ],
+    "mass": [
      2,
      0,
      true
@@ -16001,6 +16098,7 @@
    "icon": "ef9594",
    "key": "charactercontroller",
    "known_keys": [
+    "affectedByEffectors",
     "categoryBits",
     "center",
     "characterCollisions",
@@ -16023,6 +16121,11 @@
    ],
    "name": "CharacterControllerComponent",
    "properties_of_default": {
+    "affectedByEffectors": [
+     0,
+     0,
+     true
+    ],
     "center": [
      5,
      0,
@@ -16110,6 +16213,11 @@
     ]
    },
    "properties_without_component": {
+    "affectedByEffectors": [
+     0,
+     0,
+     true
+    ],
     "center": [
      5,
      0,
@@ -21704,6 +21812,7 @@
    "icon": "ef9881",
    "key": "camerafollow",
    "known_keys": [
+    "avoidObstacles",
     "boundsMax",
     "boundsMin",
     "damping",
@@ -21712,6 +21821,10 @@
     "lookAt",
     "lookAtOffset",
     "maxSpeed",
+    "obstacleLayers",
+    "obstacleMinDistance",
+    "obstacleRadius",
+    "obstacleRecoverTime",
     "offset",
     "offsetSpace",
     "rotationDamping",
@@ -21721,6 +21834,11 @@
    ],
    "name": "CameraFollowComponent",
    "properties_of_default": {
+    "avoidObstacles": [
+     0,
+     0,
+     true
+    ],
     "boundsMax": [
      5,
      0,
@@ -21757,6 +21875,26 @@
      true
     ],
     "maxSpeed": [
+     2,
+     0,
+     true
+    ],
+    "obstacleLayers": [
+     9,
+     0,
+     true
+    ],
+    "obstacleMinDistance": [
+     2,
+     0,
+     true
+    ],
+    "obstacleRadius": [
+     2,
+     0,
+     true
+    ],
+    "obstacleRecoverTime": [
      2,
      0,
      true
@@ -21793,6 +21931,11 @@
     ]
    },
    "properties_without_component": {
+    "avoidObstacles": [
+     0,
+     0,
+     true
+    ],
     "boundsMax": [
      5,
      0,
@@ -21829,6 +21972,26 @@
      true
     ],
     "maxSpeed": [
+     2,
+     0,
+     true
+    ],
+    "obstacleLayers": [
+     9,
+     0,
+     true
+    ],
+    "obstacleMinDistance": [
+     2,
+     0,
+     true
+    ],
+    "obstacleRadius": [
+     2,
+     0,
+     true
+    ],
+    "obstacleRecoverTime": [
      2,
      0,
      true
@@ -24246,6 +24409,11 @@
     "materialSlots[].layer.pbr": [
      0,
      67108864,
+     true
+    ],
+    "materialSlots[].layer.physicsMaterial": [
+     1,
+     576460752303423488,
      true
     ],
     "materialSlots[].layer.roughnessFactor": [
@@ -28127,6 +28295,1115 @@
    "type": 121,
    "type_of_key": 121,
    "type_of_name": 121
+  },
+  {
+   "display_name": "Ambience Zone",
+   "enum_options": {
+    "shape": [
+     [
+      0,
+      "sphere",
+      "Sphere"
+     ],
+     [
+      1,
+      "box",
+      "Box"
+     ]
+    ]
+   },
+   "has_enabled": true,
+   "icon": "ef86bb",
+   "key": "ambiencezone",
+   "known_keys": [
+    "enabled",
+    "events",
+    "fadeTime",
+    "priority",
+    "radius",
+    "requireLineOfSight",
+    "shape",
+    "size",
+    "snapshot"
+   ],
+   "name": "AmbienceZoneComponent",
+   "properties_of_default": {
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "events": [
+     15,
+     0,
+     true
+    ],
+    "fadeTime": [
+     2,
+     0,
+     true
+    ],
+    "priority": [
+     8,
+     0,
+     true
+    ],
+    "radius": [
+     2,
+     0,
+     true
+    ],
+    "requireLineOfSight": [
+     0,
+     0,
+     true
+    ],
+    "shape": [
+     13,
+     0,
+     true
+    ],
+    "size": [
+     5,
+     0,
+     true
+    ],
+    "snapshot": [
+     1,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "events": [
+     15,
+     0,
+     true
+    ],
+    "fadeTime": [
+     2,
+     0,
+     true
+    ],
+    "priority": [
+     8,
+     0,
+     true
+    ],
+    "radius": [
+     2,
+     0,
+     true
+    ],
+    "requireLineOfSight": [
+     0,
+     0,
+     true
+    ],
+    "shape": [
+     13,
+     0,
+     true
+    ],
+    "size": [
+     5,
+     0,
+     true
+    ],
+    "snapshot": [
+     1,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 122,
+   "type_of_key": 122,
+   "type_of_name": 122
+  },
+  {
+   "display_name": "World Marker",
+   "enum_options": {
+    "offscreen": [
+     [
+      0,
+      "hide",
+      "Hide"
+     ],
+     [
+      1,
+      "clamp_to_edge",
+      "Clamp to Edge"
+     ],
+     [
+      2,
+      "clamp_to_ellipse",
+      "Clamp to Ellipse"
+     ]
+    ]
+   },
+   "has_enabled": true,
+   "icon": "ef84a4",
+   "key": "worldmarker",
+   "known_keys": [
+    "arrow",
+    "camera",
+    "enabled",
+    "fadeByDistance",
+    "fadeEnd",
+    "fadeStart",
+    "lifetime",
+    "offscreen",
+    "padding",
+    "target",
+    "targetPoint",
+    "worldOffset"
+   ],
+   "name": "WorldMarkerComponent",
+   "properties_of_default": {
+    "arrow": [
+     16,
+     0,
+     true
+    ],
+    "camera": [
+     16,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "fadeByDistance": [
+     0,
+     0,
+     true
+    ],
+    "fadeEnd": [
+     2,
+     0,
+     true
+    ],
+    "fadeStart": [
+     2,
+     0,
+     true
+    ],
+    "lifetime": [
+     2,
+     0,
+     true
+    ],
+    "offscreen": [
+     13,
+     0,
+     true
+    ],
+    "padding": [
+     2,
+     0,
+     true
+    ],
+    "target": [
+     16,
+     0,
+     true
+    ],
+    "targetPoint": [
+     5,
+     0,
+     true
+    ],
+    "worldOffset": [
+     5,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "arrow": [
+     16,
+     0,
+     true
+    ],
+    "camera": [
+     16,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "fadeByDistance": [
+     0,
+     0,
+     true
+    ],
+    "fadeEnd": [
+     2,
+     0,
+     true
+    ],
+    "fadeStart": [
+     2,
+     0,
+     true
+    ],
+    "lifetime": [
+     2,
+     0,
+     true
+    ],
+    "offscreen": [
+     13,
+     0,
+     true
+    ],
+    "padding": [
+     2,
+     0,
+     true
+    ],
+    "target": [
+     16,
+     0,
+     true
+    ],
+    "targetPoint": [
+     5,
+     0,
+     true
+    ],
+    "worldOffset": [
+     5,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 123,
+   "type_of_key": 123,
+   "type_of_name": 123
+  },
+  {
+   "display_name": "Post-processing Volume",
+   "enum_options": {
+    "shape": [
+     [
+      0,
+      "global",
+      "Global"
+     ],
+     [
+      1,
+      "box",
+      "Box"
+     ],
+     [
+      2,
+      "sphere",
+      "Sphere"
+     ]
+    ]
+   },
+   "has_enabled": false,
+   "icon": "ef8088",
+   "key": "postprocessingvolume",
+   "known_keys": [
+    "blendDistance",
+    "priority",
+    "profile",
+    "shape",
+    "size",
+    "weight"
+   ],
+   "name": "PostProcessingVolumeComponent",
+   "properties_of_default": {
+    "blendDistance": [
+     2,
+     0,
+     true
+    ],
+    "priority": [
+     8,
+     0,
+     true
+    ],
+    "profile": [
+     18,
+     0,
+     true
+    ],
+    "shape": [
+     13,
+     0,
+     true
+    ],
+    "size": [
+     5,
+     0,
+     true
+    ],
+    "weight": [
+     2,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "blendDistance": [
+     2,
+     0,
+     true
+    ],
+    "priority": [
+     8,
+     0,
+     true
+    ],
+    "profile": [
+     18,
+     0,
+     true
+    ],
+    "shape": [
+     13,
+     0,
+     true
+    ],
+    "size": [
+     5,
+     0,
+     true
+    ],
+    "weight": [
+     2,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 124,
+   "type_of_key": 124,
+   "type_of_name": 124
+  },
+  {
+   "display_name": "Launch Pad",
+   "enum_options": {
+    "mode": [
+     [
+      0,
+      "fixed_flight_time",
+      "Fixed Flight Time"
+     ],
+     [
+      1,
+      "fixed_speed_low_arc",
+      "Fixed Speed (Low Arc)"
+     ],
+     [
+      2,
+      "fixed_speed_high_arc",
+      "Fixed Speed (High Arc)"
+     ]
+    ]
+   },
+   "has_enabled": true,
+   "icon": "ef84b5",
+   "key": "launchpad",
+   "known_keys": [
+    "enabled",
+    "flightTime",
+    "layers",
+    "mode",
+    "refireDelay",
+    "speed",
+    "target",
+    "targetOffset"
+   ],
+   "name": "LaunchPadComponent",
+   "properties_of_default": {
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "flightTime": [
+     2,
+     0,
+     true
+    ],
+    "layers": [
+     9,
+     0,
+     true
+    ],
+    "mode": [
+     13,
+     0,
+     true
+    ],
+    "refireDelay": [
+     2,
+     0,
+     true
+    ],
+    "speed": [
+     2,
+     0,
+     true
+    ],
+    "target": [
+     16,
+     0,
+     true
+    ],
+    "targetOffset": [
+     5,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "flightTime": [
+     2,
+     0,
+     true
+    ],
+    "layers": [
+     9,
+     0,
+     true
+    ],
+    "mode": [
+     13,
+     0,
+     true
+    ],
+    "refireDelay": [
+     2,
+     0,
+     true
+    ],
+    "speed": [
+     2,
+     0,
+     true
+    ],
+    "target": [
+     16,
+     0,
+     true
+    ],
+    "targetOffset": [
+     5,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 125,
+   "type_of_key": 125,
+   "type_of_name": 125
+  },
+  {
+   "display_name": "Launch Pad 2D",
+   "enum_options": {
+    "mode": [
+     [
+      0,
+      "fixed_flight_time",
+      "Fixed Flight Time"
+     ],
+     [
+      1,
+      "fixed_speed_low_arc",
+      "Fixed Speed (Low Arc)"
+     ],
+     [
+      2,
+      "fixed_speed_high_arc",
+      "Fixed Speed (High Arc)"
+     ]
+    ]
+   },
+   "has_enabled": true,
+   "icon": "ef84b5",
+   "key": "launchpad2d",
+   "known_keys": [
+    "enabled",
+    "flightTime",
+    "layers",
+    "mode",
+    "refireDelay",
+    "speed",
+    "target",
+    "targetOffset"
+   ],
+   "name": "LaunchPad2DComponent",
+   "properties_of_default": {
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "flightTime": [
+     2,
+     0,
+     true
+    ],
+    "layers": [
+     9,
+     0,
+     true
+    ],
+    "mode": [
+     13,
+     0,
+     true
+    ],
+    "refireDelay": [
+     2,
+     0,
+     true
+    ],
+    "speed": [
+     2,
+     0,
+     true
+    ],
+    "target": [
+     16,
+     0,
+     true
+    ],
+    "targetOffset": [
+     4,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "flightTime": [
+     2,
+     0,
+     true
+    ],
+    "layers": [
+     9,
+     0,
+     true
+    ],
+    "mode": [
+     13,
+     0,
+     true
+    ],
+    "refireDelay": [
+     2,
+     0,
+     true
+    ],
+    "speed": [
+     2,
+     0,
+     true
+    ],
+    "target": [
+     16,
+     0,
+     true
+    ],
+    "targetOffset": [
+     4,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 126,
+   "type_of_key": 126,
+   "type_of_name": 126
+  },
+  {
+   "display_name": "Area Effector",
+   "enum_options": {
+    "forceTarget": [
+     [
+      0,
+      "rigidbody",
+      "Rigidbody"
+     ],
+     [
+      1,
+      "collider",
+      "Collider"
+     ]
+    ]
+   },
+   "has_enabled": true,
+   "icon": "ef9cae",
+   "key": "areaeffector",
+   "known_keys": [
+    "angularDrag",
+    "colliderMask",
+    "drag",
+    "enabled",
+    "forceDirection",
+    "forceMagnitude",
+    "forceTarget",
+    "forceVariation",
+    "useColliderMask",
+    "useGlobalDirection"
+   ],
+   "name": "AreaEffectorComponent",
+   "properties_of_default": {
+    "angularDrag": [
+     2,
+     0,
+     true
+    ],
+    "colliderMask": [
+     9,
+     0,
+     true
+    ],
+    "drag": [
+     2,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "forceDirection": [
+     5,
+     0,
+     true
+    ],
+    "forceMagnitude": [
+     2,
+     0,
+     true
+    ],
+    "forceTarget": [
+     13,
+     0,
+     true
+    ],
+    "forceVariation": [
+     2,
+     0,
+     true
+    ],
+    "useColliderMask": [
+     0,
+     0,
+     true
+    ],
+    "useGlobalDirection": [
+     0,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "angularDrag": [
+     2,
+     0,
+     true
+    ],
+    "colliderMask": [
+     9,
+     0,
+     true
+    ],
+    "drag": [
+     2,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "forceDirection": [
+     5,
+     0,
+     true
+    ],
+    "forceMagnitude": [
+     2,
+     0,
+     true
+    ],
+    "forceTarget": [
+     13,
+     0,
+     true
+    ],
+    "forceVariation": [
+     2,
+     0,
+     true
+    ],
+    "useColliderMask": [
+     0,
+     0,
+     true
+    ],
+    "useGlobalDirection": [
+     0,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 127,
+   "type_of_key": 127,
+   "type_of_name": 127
+  },
+  {
+   "display_name": "Area Effector 2D",
+   "enum_options": {
+    "forceTarget": [
+     [
+      0,
+      "rigidbody",
+      "Rigidbody"
+     ],
+     [
+      1,
+      "collider",
+      "Collider"
+     ]
+    ]
+   },
+   "has_enabled": true,
+   "icon": "ef9cae",
+   "key": "areaeffector2d",
+   "known_keys": [
+    "angularDrag",
+    "colliderMask",
+    "drag",
+    "enabled",
+    "forceAngle",
+    "forceMagnitude",
+    "forceTarget",
+    "forceVariation",
+    "useColliderMask",
+    "useGlobalAngle"
+   ],
+   "name": "AreaEffector2DComponent",
+   "properties_of_default": {
+    "angularDrag": [
+     2,
+     0,
+     true
+    ],
+    "colliderMask": [
+     9,
+     0,
+     true
+    ],
+    "drag": [
+     2,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "forceAngle": [
+     2,
+     0,
+     true
+    ],
+    "forceMagnitude": [
+     2,
+     0,
+     true
+    ],
+    "forceTarget": [
+     13,
+     0,
+     true
+    ],
+    "forceVariation": [
+     2,
+     0,
+     true
+    ],
+    "useColliderMask": [
+     0,
+     0,
+     true
+    ],
+    "useGlobalAngle": [
+     0,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "angularDrag": [
+     2,
+     0,
+     true
+    ],
+    "colliderMask": [
+     9,
+     0,
+     true
+    ],
+    "drag": [
+     2,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "forceAngle": [
+     2,
+     0,
+     true
+    ],
+    "forceMagnitude": [
+     2,
+     0,
+     true
+    ],
+    "forceTarget": [
+     13,
+     0,
+     true
+    ],
+    "forceVariation": [
+     2,
+     0,
+     true
+    ],
+    "useColliderMask": [
+     0,
+     0,
+     true
+    ],
+    "useGlobalAngle": [
+     0,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 128,
+   "type_of_key": 128,
+   "type_of_name": 128
+  },
+  {
+   "display_name": "Surface Effector",
+   "enum_options": {},
+   "has_enabled": true,
+   "icon": "ef8481",
+   "key": "surfaceeffector",
+   "known_keys": [
+    "colliderMask",
+    "direction",
+    "enabled",
+    "forceScale",
+    "speed",
+    "speedVariation",
+    "useColliderMask"
+   ],
+   "name": "SurfaceEffectorComponent",
+   "properties_of_default": {
+    "colliderMask": [
+     9,
+     0,
+     true
+    ],
+    "direction": [
+     5,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "forceScale": [
+     2,
+     0,
+     true
+    ],
+    "speed": [
+     2,
+     0,
+     true
+    ],
+    "speedVariation": [
+     2,
+     0,
+     true
+    ],
+    "useColliderMask": [
+     0,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "colliderMask": [
+     9,
+     0,
+     true
+    ],
+    "direction": [
+     5,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "forceScale": [
+     2,
+     0,
+     true
+    ],
+    "speed": [
+     2,
+     0,
+     true
+    ],
+    "speedVariation": [
+     2,
+     0,
+     true
+    ],
+    "useColliderMask": [
+     0,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 129,
+   "type_of_key": 129,
+   "type_of_name": 129
+  },
+  {
+   "display_name": "Surface Effector 2D",
+   "enum_options": {},
+   "has_enabled": true,
+   "icon": "ef8481",
+   "key": "surfaceeffector2d",
+   "known_keys": [
+    "colliderMask",
+    "enabled",
+    "forceScale",
+    "speed",
+    "speedVariation",
+    "useColliderMask"
+   ],
+   "name": "SurfaceEffector2DComponent",
+   "properties_of_default": {
+    "colliderMask": [
+     9,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "forceScale": [
+     2,
+     0,
+     true
+    ],
+    "speed": [
+     2,
+     0,
+     true
+    ],
+    "speedVariation": [
+     2,
+     0,
+     true
+    ],
+    "useColliderMask": [
+     0,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "colliderMask": [
+     9,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "forceScale": [
+     2,
+     0,
+     true
+    ],
+    "speed": [
+     2,
+     0,
+     true
+    ],
+    "speedVariation": [
+     2,
+     0,
+     true
+    ],
+    "useColliderMask": [
+     0,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 130,
+   "type_of_key": 130,
+   "type_of_name": 130
   }
  ],
  "ease_options": [
@@ -28344,6 +29621,53 @@
     2,
     0,
     false
+   ]
+  },
+  "AmbienceZoneComponent": {
+   "enabled": [
+    0,
+    0,
+    true
+   ],
+   "events": [
+    15,
+    0,
+    true
+   ],
+   "fadeTime": [
+    2,
+    0,
+    true
+   ],
+   "priority": [
+    8,
+    0,
+    true
+   ],
+   "radius": [
+    2,
+    0,
+    true
+   ],
+   "requireLineOfSight": [
+    0,
+    0,
+    true
+   ],
+   "shape": [
+    13,
+    0,
+    true
+   ],
+   "size": [
+    5,
+    0,
+    true
+   ],
+   "snapshot": [
+    1,
+    0,
+    true
    ]
   },
   "AnimationComponent": {
@@ -28709,6 +30033,110 @@
    "writeBones": [
     13,
     35184372088832,
+    true
+   ]
+  },
+  "AreaEffector2DComponent": {
+   "angularDrag": [
+    2,
+    0,
+    true
+   ],
+   "colliderMask": [
+    9,
+    0,
+    true
+   ],
+   "drag": [
+    2,
+    0,
+    true
+   ],
+   "enabled": [
+    0,
+    0,
+    true
+   ],
+   "forceAngle": [
+    2,
+    0,
+    true
+   ],
+   "forceMagnitude": [
+    2,
+    0,
+    true
+   ],
+   "forceTarget": [
+    13,
+    0,
+    true
+   ],
+   "forceVariation": [
+    2,
+    0,
+    true
+   ],
+   "useColliderMask": [
+    0,
+    0,
+    true
+   ],
+   "useGlobalAngle": [
+    0,
+    0,
+    true
+   ]
+  },
+  "AreaEffectorComponent": {
+   "angularDrag": [
+    2,
+    0,
+    true
+   ],
+   "colliderMask": [
+    9,
+    0,
+    true
+   ],
+   "drag": [
+    2,
+    0,
+    true
+   ],
+   "enabled": [
+    0,
+    0,
+    true
+   ],
+   "forceDirection": [
+    5,
+    0,
+    true
+   ],
+   "forceMagnitude": [
+    2,
+    0,
+    true
+   ],
+   "forceTarget": [
+    13,
+    0,
+    true
+   ],
+   "forceVariation": [
+    2,
+    0,
+    true
+   ],
+   "useColliderMask": [
+    0,
+    0,
+    true
+   ],
+   "useGlobalDirection": [
+    0,
+    0,
     true
    ]
   },
@@ -29217,6 +30645,11 @@
     2,
     true
    ],
+   "renderShadows": [
+    0,
+    0,
+    true
+   ],
    "renderToTexture": [
     0,
     2,
@@ -29257,6 +30690,16 @@
     2,
     true
    ],
+   "updateInterval": [
+    2,
+    0,
+    true
+   ],
+   "updateMode": [
+    13,
+    0,
+    true
+   ],
    "useTarget": [
     0,
     2,
@@ -29269,6 +30712,11 @@
    ]
   },
   "CameraFollowComponent": {
+   "avoidObstacles": [
+    0,
+    0,
+    true
+   ],
    "boundsMax": [
     5,
     0,
@@ -29305,6 +30753,26 @@
     true
    ],
    "maxSpeed": [
+    2,
+    0,
+    true
+   ],
+   "obstacleLayers": [
+    9,
+    0,
+    true
+   ],
+   "obstacleMinDistance": [
+    2,
+    0,
+    true
+   ],
+   "obstacleRadius": [
+    2,
+    0,
+    true
+   ],
+   "obstacleRecoverTime": [
     2,
     0,
     true
@@ -29487,6 +30955,11 @@
    ]
   },
   "CharacterController2DComponent": {
+   "affectedByEffectors": [
+    0,
+    0,
+    true
+   ],
    "center": [
     4,
     0,
@@ -29498,6 +30971,11 @@
     true
    ],
    "height": [
+    2,
+    0,
+    true
+   ],
+   "mass": [
     2,
     0,
     true
@@ -29544,6 +31022,11 @@
    ]
   },
   "CharacterControllerComponent": {
+   "affectedByEffectors": [
+    0,
+    0,
+    true
+   ],
    "center": [
     5,
     0,
@@ -31149,6 +32632,90 @@
    ],
    "values": [
     15,
+    0,
+    true
+   ]
+  },
+  "LaunchPad2DComponent": {
+   "enabled": [
+    0,
+    0,
+    true
+   ],
+   "flightTime": [
+    2,
+    0,
+    true
+   ],
+   "layers": [
+    9,
+    0,
+    true
+   ],
+   "mode": [
+    13,
+    0,
+    true
+   ],
+   "refireDelay": [
+    2,
+    0,
+    true
+   ],
+   "speed": [
+    2,
+    0,
+    true
+   ],
+   "target": [
+    16,
+    0,
+    true
+   ],
+   "targetOffset": [
+    4,
+    0,
+    true
+   ]
+  },
+  "LaunchPadComponent": {
+   "enabled": [
+    0,
+    0,
+    true
+   ],
+   "flightTime": [
+    2,
+    0,
+    true
+   ],
+   "layers": [
+    9,
+    0,
+    true
+   ],
+   "mode": [
+    13,
+    0,
+    true
+   ],
+   "refireDelay": [
+    2,
+    0,
+    true
+   ],
+   "speed": [
+    2,
+    0,
+    true
+   ],
+   "target": [
+    16,
+    0,
+    true
+   ],
+   "targetOffset": [
+    5,
     0,
     true
    ]
@@ -34280,6 +35847,38 @@
     false
    ]
   },
+  "PostProcessingVolumeComponent": {
+   "blendDistance": [
+    2,
+    0,
+    true
+   ],
+   "priority": [
+    8,
+    0,
+    true
+   ],
+   "profile": [
+    18,
+    0,
+    true
+   ],
+   "shape": [
+    13,
+    0,
+    true
+   ],
+   "size": [
+    5,
+    0,
+    true
+   ],
+   "weight": [
+    2,
+    0,
+    true
+   ]
+  },
   "PrefabComponent": {
    "guid": [
     1,
@@ -34761,6 +36360,11 @@
    "colliders": [
     15,
     262144,
+    true
+   ],
+   "constraints": [
+    9,
+    4503599627370496,
     true
    ],
    "enabled": [
@@ -36094,6 +37698,75 @@
     true
    ]
   },
+  "SurfaceEffector2DComponent": {
+   "colliderMask": [
+    9,
+    0,
+    true
+   ],
+   "enabled": [
+    0,
+    0,
+    true
+   ],
+   "forceScale": [
+    2,
+    0,
+    true
+   ],
+   "speed": [
+    2,
+    0,
+    true
+   ],
+   "speedVariation": [
+    2,
+    0,
+    true
+   ],
+   "useColliderMask": [
+    0,
+    0,
+    true
+   ]
+  },
+  "SurfaceEffectorComponent": {
+   "colliderMask": [
+    9,
+    0,
+    true
+   ],
+   "direction": [
+    5,
+    0,
+    true
+   ],
+   "enabled": [
+    0,
+    0,
+    true
+   ],
+   "forceScale": [
+    2,
+    0,
+    true
+   ],
+   "speed": [
+    2,
+    0,
+    true
+   ],
+   "speedVariation": [
+    2,
+    0,
+    true
+   ],
+   "useColliderMask": [
+    0,
+    0,
+    true
+   ]
+  },
   "TerrainComponent": {
    "allowRuntimeEdits": [
     0,
@@ -36272,7 +37945,7 @@
    ],
    "surfaceLayers": [
     15,
-    67108864,
+    576460752370532352,
     true
    ],
    "surfaceLayers[N].cliffProjection": [
@@ -36338,6 +38011,11 @@
    "surfaceLayers[N].pbr": [
     0,
     67108864,
+    true
+   ],
+   "surfaceLayers[N].physicsMaterial": [
+    1,
+    576460752303423488,
     true
    ],
    "surfaceLayers[N].roughnessFactor": [
@@ -38577,6 +40255,68 @@
    ],
    "wheelDampingRate": [
     2,
+    0,
+    true
+   ]
+  },
+  "WorldMarkerComponent": {
+   "arrow": [
+    16,
+    0,
+    true
+   ],
+   "camera": [
+    16,
+    0,
+    true
+   ],
+   "enabled": [
+    0,
+    0,
+    true
+   ],
+   "fadeByDistance": [
+    0,
+    0,
+    true
+   ],
+   "fadeEnd": [
+    2,
+    0,
+    true
+   ],
+   "fadeStart": [
+    2,
+    0,
+    true
+   ],
+   "lifetime": [
+    2,
+    0,
+    true
+   ],
+   "offscreen": [
+    13,
+    0,
+    true
+   ],
+   "padding": [
+    2,
+    0,
+    true
+   ],
+   "target": [
+    16,
+    0,
+    true
+   ],
+   "targetPoint": [
+    5,
+    0,
+    true
+   ],
+   "worldOffset": [
+    5,
     0,
     true
    ]

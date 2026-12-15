@@ -137,6 +137,18 @@ namespace jasperengine{
         float storedReferenceWidth = 0.0f;
         float storedReferenceHeight = 0.0f;
         int storedLayoutDepth = 0;
+        // a pushed stored layout lays the Safe Area panels out without the screen's insets: they
+        // are the device's, not data (the panel drives those fields at run time)
+        bool neutralSafeArea = false;
+        bool storedLayoutMoved = false;
+        // the Canvas Scaler factor the stored layout's Texts are measured at (0 = the view's), and the
+        // view's sizes of the Texts sized to their content a pushed stored layout measured again
+        float storedTextScale = 0.0f;
+        struct ViewTextSize { Entity entity; unsigned int width; unsigned int height; unsigned long buildCount; };
+        std::vector<ViewTextSize> viewTextSizes;
+        bool applyStoredTextSizes();
+        void restoreViewTextSizes();
+        bool hasInsetSafeAreaPanel();
         void relayoutForReference();
 
         bool pendingImages; // an image waited for its texture in the last update
@@ -334,6 +346,8 @@ namespace jasperengine{
         void validatePointers();
         // the end of a press: release (true) or cancel; then the touch's exit and its state
         void endPress(int pointerId, bool released);
+        // a primary press not on a focused element takes its keyboard focus (hit: the pressed one)
+        void pressElsewhereTakesFocus(Entity hit);
         void legacyPointerDown(UIPointerState& state);
         void legacyPointerMove(UIPointerState& state, CursorType& cursor);
         void legacyPointerUp(UIPointerState& state, bool released, bool overWidget);
@@ -390,6 +404,8 @@ namespace jasperengine{
         // the atlas a text needs now: its raster scale (Canvas Scaler) and, with an outline or a
         // shadow, an SDF padding
         STBTextOptions getTextOptions(const TextComponent& text) const;
+        // the same at another Canvas Scaler factor
+        STBTextOptions getTextOptions(const TextComponent& text, float canvasScale) const;
         std::string getFontId(const TextComponent& text) const;
         std::string getFontId(const TextComponent& text, const STBTextOptions& options) const;
         // An anchored element's offset is measured in its nearest layout parent's space,
@@ -413,12 +429,17 @@ namespace jasperengine{
         // canvas), when the view lays it out at another (the Game view's game canvas); 0 = the
         // view's. While a stored layout is pushed (nested pushes count once) the scene is laid
         // out at it, so what is written, copied or read as the scene's values does not depend
-        // on the view; the pop lays it out at the view's again. Main thread only.
-        void setStoredReferenceSize(float width, float height);
+        // on the view; the pop lays it out at the view's again. textScale: the Canvas Scaler
+        // factor there, which a Text sized to its content (no anchors) is measured at while the
+        // stored layout is pushed (#1139; 0 = the view's). Main thread only.
+        void setStoredReferenceSize(float width, float height, float textScale = 0.0f);
         void pushStoredLayout();
         void popStoredLayout();
         // the stored reference differs from the view's: a pushed stored layout moves things
         bool hasViewOnlyLayout() const;
+        // that, or a Safe Area panel the screen's insets move: a pushed stored layout lays it out
+        // without them
+        bool storedLayoutDiffers(){ return hasViewOnlyLayout() || hasInsetSafeAreaPanel(); }
         Vector2 getStoredReferenceSize() const { return Vector2(storedReferenceWidth, storedReferenceHeight); }
         Vector2 getViewReferenceSize() const { return Vector2(viewReferenceWidth, viewReferenceHeight); }
         // The anchor offsets that place a custom-anchored element (usingAnchors, no preset) with its
@@ -488,6 +509,19 @@ namespace jasperengine{
         // pointer selection wait, scale transitions do not apply
         void setEditMode(bool editMode);
 
+        // The World Markers (UISystemWorldMarker.cpp; indicators-camera-avoidance-stick-response
+        // R10): each enabled one of Play placed over its target as its camera sees it now, clamped
+        // or hidden off screen, its Arrow turned, its alpha and Lifetime stepped by dt (game
+        // seconds). Engine::runFrame calls it after every scene's update and the late transform
+        // pass; without markers it is one empty check
+        void updateWorldMarkers(float dt);
+    private:
+        // the World Markers' hides (root -> what it hid) and their same-frame matrices
+        std::unordered_map<Entity, std::vector<Entity>> markerHidden;
+        void setMarkerBranchVisible(Entity root, bool visible);
+        void propagateMarkerBranch(Entity root);
+    public:
+
         // ---- Selectables (ui-components spec 6.4): Unity's EventSystem.currentSelectedGameObject
         Entity getSelected() const;
         // any selectable Button (interactable or not, any navigation mode, as Unity's Select());
@@ -551,9 +585,15 @@ namespace jasperengine{
         // right and middle button), a finger its fingerId; positions in canvas px. Each returns
         // whether the UI consumed the event (the pointer pressed a UI element).
         bool eventOnPointerDown(int pointerId, int button, float x, float y, bool touch);
+        // a press the UI of a scene drawn above took (Engine's press walk, #1009): for this
+        // scene's UI a press elsewhere (the focus and a selection go), no element pressed
+        void eventOnPointerDownCovered(int pointerId, int button, bool touch);
         bool eventOnPointerUp(int pointerId, int button, float x, float y, bool touch);
         // the mouse moves -1 (and its other held buttons); a finger its own state
-        bool eventOnPointerMove(int pointerId, float x, float y, bool touch);
+        bool eventOnPointerMove(int pointerId, float x, float y, bool touch) { return eventOnPointerMove(pointerId, x, y, touch, false); }
+        // covered: the pointer is over the UI of a scene drawn above (Engine's move walk), so it is
+        // over nothing here: hover leaves, a held press goes on (drags), the cursor is not set
+        bool eventOnPointerMove(int pointerId, float x, float y, bool touch, bool covered);
         // a touch cancelled, focus loss: the press ends without a click (D6)
         bool eventOnPointerCancel(int pointerId);
         // the mouse left the window: its hover goes (the press stays)

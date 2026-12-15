@@ -95,6 +95,9 @@ namespace jasperengine::editor {
         std::string documentPath;
         int versionRead = 0;
         int versionCurrent = 0;
+        // read at the current version but changed by a repair of the migrations (StreamMigrations):
+        // written again by save_scene migrated, as a file of an older version is
+        bool repaired = false;
         std::vector<LoadIssue> issues;
 
         size_t dropped() const;

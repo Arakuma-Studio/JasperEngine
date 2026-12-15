@@ -37,6 +37,12 @@ def git(ed: Editor, *args: str) -> str:
 async def setup(ed: Editor) -> None:
     if S:
         return
+    # The editor answers the handshake before its main thread has made the --create project: a call
+    # waits for it. Earlier, this file's .gitignore would be the test's alone, without the editor's
+    # *.je-tmp, and "git add -A" would stat project.yaml's atomic-write temp as it is renamed away.
+    await ed.call("editor_status")
+    ignore = ed.project / ".gitignore"
+    ed.check("*.je-tmp" in ignore.read_text().splitlines(), "the new project's .gitignore ignores the editor's temps")
     script = ed.project / SCRIPT
     script.parent.mkdir(parents=True, exist_ok=True)
     script.write_text(BASE)
@@ -44,7 +50,7 @@ async def setup(ed: Editor) -> None:
     git(ed, "config", "user.name", "Agent")
     git(ed, "config", "user.email", "agent@example.com")
     git(ed, "config", "commit.gpgsign", "false")
-    with (ed.project / ".gitignore").open("a") as f:
+    with ignore.open("a") as f:
         f.write("\n.jasperengine/\n")
     git(ed, "add", "-A")
     git(ed, "commit", "-q", "-m", "initial")

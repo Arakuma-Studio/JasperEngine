@@ -29,6 +29,9 @@
 // a dynamic access. Navigation follows Project Settings > Navigation > Include in Builds; the sound
 // layer, a clip whose import settings change what it plays. Dialogue: a .dialogue in the project, a
 // Dialogue Runner, or a script naming Dialogue or DialogueRunner (their names stay as stubs without it).
+// Bundles: a bundle signing key (the build has bundles: content-bundles R7) or Protect Content (the
+// build's content pack is one only the module reads); the Bundles Lua names stay as stubs without it,
+// so a script naming them does not count.
 
 #include "mcp/McpJson.h"
 #include "ecs/Entity.h"
@@ -100,6 +103,8 @@ namespace jasperengine::editor {
         bool navigationInBuilds = true;         // Project Settings > Navigation > Include in Builds
         bool audioImportTable = false;          // the export writes je-audio-imports.json (a clip with import settings)
         bool stripEngineCode = true;            // Project Settings > Player > Strip Engine Code
+        bool bundleSigningKey = false;          // a bundle signing key: the build has bundles (content-bundles R7)
+        bool protectContent = false;            // Protect Content: the content pack only the bundles module reads
         // what this scan made to read prefabs (their files' registries, instance previews)
         std::vector<std::shared_ptr<void>> owned;
     };
@@ -109,6 +114,9 @@ namespace jasperengine::editor {
         // what a project ships: its scenes and prefabs as the export loaded them, every .lua of
         // the project, every HTML UI document, its C++ scripts and settings
         static ModuleScan collect(Project* project);
+        // Documents that can run Lua in script tags or event attributes. The shader
+        // collector and the module scan must both see their switches.
+        static bool isScriptDocument(const std::string& path);
         static ModuleUsage analyze(const ModuleScan& scan);
         // the same with another Lua API description (tests)
         static ModuleUsage analyze(const ModuleScan& scan, const mcp::Json& luaApi);

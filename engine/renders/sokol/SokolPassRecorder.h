@@ -44,10 +44,15 @@ namespace jasperengine{
         static const PassRecord* lastEndedPass();
         // the draw list (R11) of the passes from now (a capture, the Frame Debugger)
         static void setDrawListEnabled(bool enabled);
+        // records draws for `frames` frames from now too (SystemRender::leaseDrawList)
+        static void leaseDrawList(uint32_t frames);
+        // draws are being recorded (the switch or a lease, as of the current pass)
         static bool isDrawListEnabled();
         // the next draw is a batch of `items` objects whose first did not join the draw before
         // it for `reason` (DrawRecord::batchItems, batchBreak); only kept with the draw list
         static void annotateNextDraw(uint16_t items, uint8_t reason);
+        // the next draw is automatic GPU instancing of `items` objects (DrawRecord::instanceItems)
+        static void annotateNextInstances(uint16_t items);
 
         // trace hooks (SokolTraceHub)
         static void onMakePipeline(uint32_t pipeline, const sg_pipeline_desc* desc);
