@@ -401,8 +401,6 @@ async def test_screenshot_after_input_says_the_game_ran_on(ed: Editor):
     try:
         async def drift_frames(shot) -> int | None:
             match = DRIFT.search((shot.structured or {}).get("next", ""))
-            if match:
-                ed.check("auto_pause: true" in shot.structured["next"], shot.structured["next"])
             return int(match.group(1)) if match else None
 
         await ed.call("send_input", events=TAP)
@@ -416,7 +414,15 @@ async def test_screenshot_after_input_says_the_game_ran_on(ed: Editor):
         now = (await clock(ed))["frames"]
         ed.check(first is not None and 1 <= first <= now - ended,
                  f"the hint counts the frames since the latest input ended: {first} of {now - ended}: {shot.structured}")
+        ed.check("auto_pause: true, fixed_fps: 60" in shot.structured["next"], f"the first hint gives the route: {shot.structured}")
         ed.check(await drift_frames(await shoot(ed)) is None, "said once per input")
+
+        # the route once a session; a later input gets only the measure
+        await ed.call("send_input", events=TAP)
+        await asyncio.sleep(0.2)
+        again = await shoot(ed)
+        ed.check(await drift_frames(again) is not None and "auto_pause" not in again.structured["next"],
+                 f"the second hint of a session is the measure alone: {again.structured}")
 
         await ed.call("send_input", events=TAP)
         await ed.call("wait", frames=2)
