@@ -21,11 +21,18 @@ autotools/CMake files.
 
 ## Patches
 
-None: every vendored file is byte for byte the release's. A change to one goes here, numbered, and the changed
+Every other vendored file is byte for byte the release's. A change to one goes here, numbered, and the changed
 place carries a `JasperEngine patch` comment.
 
+1. `lib/psy.c` (`_vp_psy_init`, `p->bark[i]`) and `lib/floor1.c` (`floor1_encode`, `val=-1-(val*2)`): a left shift
+   of a negative int, undefined in C, done as a multiply. UBSan stopped the editor's ASan/UBSan unit tests at the
+   first Vorbis encode (`psy.c:319: left shift of negative value -11`). Upstream's own fix, xiph/vorbis
+   `2d79800b6751dddd4b8b4ad50832faa5ae2a00d9` (after 1.3.7), taken as is: the same values on every two's-complement
+   compiler, so the same bytes (`AudioCook.TheSameInputGivesTheSameBytes`' golden hash is unchanged). Drop it when
+   a release that holds that commit is vendored.
+
 ## Ours
-- No source changes.
+- No source changes beyond patch 1 above.
 - `CMakeLists.txt` (root): the static library `vorbis_encoder` with libogg (`libs/ogg/`),
   `HAVE_ALLOCA_H` off Windows (what upstream's configure finds), external warnings off, and
   `JASPERENGINE_NO_FMA_FLAGS`, so a build does not contract a*b+c differently from another: the

@@ -817,7 +817,8 @@ int floor1_encode(oggpack_buffer *opb,vorbis_block *vb,
           if(val<-headroom)
             val=headroom-val-1;
           else
-            val=-1-(val<<1);
+            /* JasperEngine patch 1 (upstream 2d79800b67): val is negative here */
+            val=-1-(val*2);
         else
           if(val>=headroom)
             val= val+headroom;

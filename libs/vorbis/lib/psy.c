@@ -316,7 +316,8 @@ void _vp_psy_init(vorbis_look_psy *p,vorbis_info_psy *vi,
     for(;hi<=n && (hi<i+vi->noisewindowhimin ||
           toBARK(rate/(2*n)*hi)<(bark+vi->noisewindowhi));hi++);
 
-    p->bark[i]=((lo-1)<<16)+(hi-1);
+    /* JasperEngine patch 1 (upstream 2d79800b67): lo starts at -99, a left shift of a negative value is undefined in C */
+    p->bark[i]=((lo-1)*(1<<16))+(hi-1);
 
   }
 
