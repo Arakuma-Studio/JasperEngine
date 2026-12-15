@@ -34,7 +34,8 @@
 #                       finished, the new one is created before its onDestroy), stack is
 #                       `am start -W -f 0x18000000` (NEW_TASK | MULTIPLE_TASK: a second instance in a
 #                       task of its own while the first one is NOT finishing, as standard launchMode
-#                       allows). The run then needs one engine run at a time ('engine run started',
+#                       allows). Repeatable: the modes run in turn in one launch. Each then needs one
+#                       engine run at a time ('engine run started',
 #                       'engine run ended', 'engine run started' in that order, AndroidMain.cpp), a new
 #                       ready line, one MainActivity left (dumpsys), the process still running, a
 #                       rotation reaching it ('[android] display rotation') and a screenshot that is
@@ -136,7 +137,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
-    sed -n '2,118p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,119p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -209,7 +210,7 @@ while [[ $# -gt 0 ]]; do
         --relaunch) RELAUNCH=1; shift ;;
         --task-relaunch)
             [[ "$2" == clear-task || "$2" == stack ]] || { echo "android-emulator-test: --task-relaunch takes clear-task or stack (got $2)" >&2; exit 2; }
-            TASK_RELAUNCH="$2"; shift 2 ;;
+            TASK_RELAUNCH="${TASK_RELAUNCH:+$TASK_RELAUNCH }$2"; shift 2 ;;
         --task-relaunch-after)
             [[ "$2" =~ ^[0-9]+$ ]] || { echo "android-emulator-test: --task-relaunch-after takes seconds (got $2)" >&2; exit 2; }
             TASK_RELAUNCH_AFTER="$2"; shift 2 ;;
@@ -433,7 +434,12 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             # the activity started again while it lives (--task-relaunch): before the taps and the
             # keyboard, which then act on the instance that survives
             taskrelaunched=""
-            if [[ -n "$TASK_RELAUNCH" ]]; then
+            # each mode in turn on the instance the previous one left; the run lines must alternate
+            # (started, ended, started...): one more started a mode
+            relaunches=0
+            expected_runs="started "
+            for mode in $TASK_RELAUNCH; do
+                [[ -n "$taskrelaunched" && "$taskrelaunched" != found* ]] && break
                 start=$SECONDS
                 until adb logcat -d -v tag | grep -q "I/JasperEngine: Engine ready:"; do
                     (( SECONDS - start > TIMEOUT )) && break
@@ -444,9 +450,11 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 readies="$(grep -c "I/JasperEngine: Engine ready:" "$DIR/logcat.txt" || true)"
                 pid="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
                 activity="$(adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$PACKAGE" | tail -1 | tr -d "\r")"
-                if [[ "$TASK_RELAUNCH" == clear-task ]]; then flags=0x10008000; else flags=0x18000000; fi
-                log "starting $activity again while it lives ($TASK_RELAUNCH: am start -W -f $flags)"
-                adb shell am start -W -f "$flags" -n "$activity" > "$DIR/task-relaunch.txt" 2>&1 || true
+                if [[ "$mode" == clear-task ]]; then flags=0x10008000; else flags=0x18000000; fi
+                log "starting $activity again while it lives ($mode: am start -W -f $flags)"
+                adb shell am start -W -f "$flags" -n "$activity" > "$DIR/task-relaunch-$mode.txt" 2>&1 || true
+                relaunches=$((relaunches + 1))
+                expected_runs+="ended started "
                 start=$SECONDS
                 while true; do
                     sleep 2
@@ -470,28 +478,29 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 done
                 adb shell settings put system user_rotation 0
                 sleep 3
-                adb shell dumpsys activity activities > "$DIR/activities.txt" 2>&1 || true
+                adb shell dumpsys activity activities > "$DIR/activities-$mode.txt" 2>&1 || true
                 adb logcat -d -v tag > "$DIR/logcat.txt"
                 adb logcat -d -v threadtime > "$DIR/logcat-full.txt"
+                crashes="$(grep -E "FATAL EXCEPTION|Fatal signal|>>> $PACKAGE <<<" "$DIR/logcat-full.txt" | head -10 || true)"
                 after="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
-                instances="$(grep -E "^ *\* (Hist|ActivityRecord)|Hist #" "$DIR/activities.txt" | grep -c "$PACKAGE/" || true)"
+                instances="$(grep -E "^ *\* (Hist|ActivityRecord)|Hist #" "$DIR/activities-$mode.txt" | grep -c "$PACKAGE/" || true)"
                 runs="$(grep -E "I/JasperEngine: engine run (started|ended)" "$DIR/logcat.txt" | sed -E "s/.*engine run (started|ended).*/\1/" | tr "\n" " ")"
                 if [[ -n "$crashes" ]]; then
-                    taskrelaunched="CRASH        after the $TASK_RELAUNCH relaunch"
+                    taskrelaunched="CRASH        after the $mode relaunch"
                 elif [[ -z "$after" || "$after" != "$pid" ]]; then
-                    taskrelaunched="NOT RUNNING  $PACKAGE in process $pid after the $TASK_RELAUNCH relaunch (now: ${after:-none})"
-                elif [[ "$runs" != "started ended started " ]]; then
-                    taskrelaunched="MISSING      one engine run at a time (started, ended, started; got: ${runs:-no run lines})"
+                    taskrelaunched="NOT RUNNING  $PACKAGE in process $pid after the $mode relaunch (now: ${after:-none})"
+                elif [[ "$runs" != "$expected_runs" ]]; then
+                    taskrelaunched="MISSING      one engine run at a time after the $mode relaunch (wanted: $expected_runs; got: ${runs:-no run lines})"
                 elif (( $(grep -c "I/JasperEngine: Engine ready:" "$DIR/logcat.txt" || true) <= readies )); then
-                    taskrelaunched="MISSING      a ready line of the survivor after the $TASK_RELAUNCH relaunch"
+                    taskrelaunched="MISSING      a ready line of the survivor after the $mode relaunch"
                 elif [[ "$instances" != 1 ]]; then
-                    taskrelaunched="MISSING      one MainActivity after the $TASK_RELAUNCH relaunch ($instances in activities.txt)"
+                    taskrelaunched="MISSING      one MainActivity after the $mode relaunch ($instances in activities-$mode.txt)"
                 elif (( $(grep -c "I/JasperEngine: \[android\] display rotation" "$DIR/logcat.txt" || true) <= rotations )); then
-                    taskrelaunched="MISSING      a rotation reaching the survivor ([android] display rotation)"
+                    taskrelaunched="MISSING      a rotation reaching the survivor after the $mode relaunch ([android] display rotation)"
                 else
-                    taskrelaunched="found        $TASK_RELAUNCH relaunch: one engine run at a time, one MainActivity, a rotation reached it"
+                    taskrelaunched="found        $TASK_RELAUNCH relaunch: one engine run at a time ($runs), one MainActivity, a rotation reached it"
                 fi
-            fi
+            done
             if [[ "$TWO_FINGER_TAP" == 1 ]]; then
                 ( sleep "$TAP_AFTER"; bash /src/tools/android-two-finger-tap.sh > "$DIR/tap.log" 2>&1 ) &
             fi

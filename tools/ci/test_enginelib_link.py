@@ -328,6 +328,9 @@ class Routes(unittest.TestCase):
                     mock.patch.object(Path, "exists", lambda p, *a, **k: str(p) == "/dev/kvm" or exists(p, *a, **k)):
                 el.run_game(build)
             self.assertTrue(seen["args"][0].endswith("tools/android-emulator-test.sh"))
+            # a relaunch with CLEAR_TASK and a stacked instance: one engine run at a time
+            self.assertIn("clear-task", seen["args"])
+            self.assertIn("stack", seen["args"])
             self.assertIsNotNone(seen["env"])
             self.assertNotIn("JASPER_DOCKER_IMAGE", seen["env"])
             self.assertEqual(seen["env"]["PATH"], el.os.environ["PATH"])

@@ -386,6 +386,12 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   fails on a second line containing TEXT. `tools/test-projects/app-lifecycle` uses both (S95 AC-17:
   an HTML UI document keeps its DOM through the loss); its `main.cpp` says how to lose and restore
   the WebGL context of its web build by hand.
+- `--task-relaunch clear-task|stack` (repeatable) starts the activity again while it lives, once it
+  is ready: `am start -W -f 0x10008000` (NEW_TASK | CLEAR_TASK, a launcher's relaunch) or
+  `-f 0x18000000` (NEW_TASK | MULTIPLE_TASK, a second instance while the first is not finishing). The
+  run needs one engine run at a time (AndroidMain.cpp's `engine run started` / `ended` lines
+  alternate), one MainActivity left, a rotation reaching it and a screen that is not blank; the
+  nightly's Android emulator check (tools/ci/enginelib_link.py) runs both.
 - `--expect` matches a `logcat -v tag` line: `W/JasperEngine: [render] text` checks the priority,
   the tag and the text. `--ordered` requires the order given, `--forbid` fails on a line,
   `--expect-file` reads expectations one per line. A `FATAL EXCEPTION`, a native crash of the
