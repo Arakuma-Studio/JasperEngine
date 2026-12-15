@@ -5,6 +5,7 @@
 
 #include "Exporter.h"
 #include "Out.h"
+#include "export/AndroidNativeBuild.h"
 #include "players/PlayerRuntimes.h"
 #include "toolchains/Toolchains.h"
 #include "util/CppIdentifier.h"
@@ -172,6 +173,10 @@ bool depsDocument(const Inputs& inputs, nlohmann::json& document, std::string& e
     build["allow_backup"] = s.allowBackup;
     build["cleartext"] = inputs.allowInsecureHttp ? "any" : "localhost";
     build["build_type"] = inputs.development ? "development" : "release";
+    // Debug Symbols acts inside Gradle on a release build's metadata (the SDKs' libraries'); at its default the
+    // fingerprint is the one a project had before the setting
+    if (!inputs.development && androidnative::gradleDebugSymbolLevel(s.debugSymbols) != "FULL")
+        build["debug_symbol_level"] = androidnative::gradleDebugSymbolLevel(s.debugSymbols);
     json moved = json::object();
     for (const auto& [setting, value] : inputs.moved) moved[setting] = value;
     build["moved"] = moved;
@@ -730,7 +735,7 @@ bool writeGradleProject(const GradleBuild& build, std::string& error) {
     }
     gradle.erase(std::remove(gradle.begin(), gradle.end(), '\r'), gradle.end());
     for (const char* marker : {"compileSdk 36", "applicationId \"com.yourcompany.project\"", "minSdkVersion 21", "targetSdkVersion 36", "versionCode 1",
-                               "versionName \"1.0\""}) {
+                               "versionName \"1.0\"", androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE}) {
         if (gradle.find(marker) == std::string::npos) {
             error = std::string("Incompatible Android Gradle template: app/build.gradle has no ") + marker;
             return false;
@@ -740,6 +745,8 @@ bool writeGradleProject(const GradleBuild& build, std::string& error) {
     templateReplaceAll(gradle, "applicationId \"com.yourcompany.project\"", "applicationId \"" + templateGradleString(inputs.applicationId) + "\"");
     templateReplaceAll(gradle, "minSdkVersion 21", "minSdkVersion " + std::to_string(s.minSdk));
     templateReplaceAll(gradle, "targetSdkVersion 36", "targetSdkVersion " + std::to_string(s.targetSdk));
+    // the native debug metadata the release bundle carries (the SDKs' libraries' in a template, every library's in a full build)
+    templateReplaceAll(gradle, androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE, androidnative::gradleDebugSymbolLevelLine(s.debugSymbols));
     // the version is a repack-applied value (aapt2 link --version-code/--version-name); a full build sets the build's
     templateReplaceAll(gradle, "versionCode 1", "versionCode " + std::to_string(build.full ? build.versionCode : 1u));
     templateReplaceAll(gradle, "versionName \"1.0\"", "versionName \"" + templateGradleString(build.full ? build.versionName : "1.0") + "\"");

@@ -407,7 +407,16 @@ Steam Deck.
       - prepare copies it into `symbols/<target>/game`. A build without one gets
         `W-BUILD-SYMBOLS`.
       - Android's Gradle strips the libraries it packages itself. A release bundle carries their
-        symbols for Play (`debugSymbolLevel 'FULL'`).
+        symbols for Play at Project Settings > Android > Debug Symbols (`android.debugSymbols`):
+        Debugging (`full`, the default: function names, files and lines), Public (`symbol_table`:
+        function names) or Disabled (`none`). The editor's own native build makes them as the Android
+        Gradle plugin does (`llvm-objcopy --only-keep-debug` into `.dbg`, `--strip-debug` into
+        `.sym`); the template and Export-as-project builds get the level in `build.gradle`. A
+        level other than Full enters a release template's fingerprint. A prebuilt player's bundle
+        carries no symbols at any level.
+      - `W-ANDROID-SYMBOLS-SIZE` (a warning) when a bundle's native debug symbols are over 800 MB
+        compressed in it or 1.6 GB uncompressed: Play Console Help documents 800 MB, and
+        developer.android.com/build/include-native-symbols 1.6 GB, neither saying which size.
       - An Android Compile build copies each ABI's unstripped library into `build/symbols/<abi>/`
         and keeps that folder the same way, whichever engine library it links.
   - Re-validates, writes `release.json` (D11), and renames the staging dir to `<releasesDir>/<name>`.
