@@ -181,6 +181,16 @@ namespace jasperengine{
         // Frees the pixels of a face (the cleanup after a GPU upload, on the main thread) from under
         // whoever asks an entry for them on another thread
         static void releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face);
+        // A Texture that reads an id's pixels on the CPU (keepCpuData: a spot mask's atlas, a
+        // terrain's blend map) counts itself while it holds the id: until its count is back to 0,
+        // another Texture of the id keeps them after its upload (releasePixels with the id does
+        // nothing), so a GPU-only use loaded first cannot make the reader load again and again.
+        // Under entriesMutex; any thread.
+        static void addCpuReader(const std::string& id);
+        static void removeCpuReader(const std::string& id);
+        static bool isCpuRead(const std::string& id);
+        // releasePixels, unless a CPU reader holds the id now
+        static void releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face, const std::string& id);
         // Inserts an already-built face array without copying it (used to hand pre-decoded model
         // textures to the pool). No-op if the id is already cached with pixels. Main-thread only.
         static void put(const std::string& id, std::shared_ptr<std::array<TextureData,6>> data);

@@ -7,7 +7,8 @@
 // after apply(), whose upload keeps the texture's sampler, holds level 0 only (a file's mip chain
 // is not sampled stale), and happens only when something was written since the last one. A file
 // texture imported with Read/Write keeps its pixels after its first draw. Driven through Lua: the
-// view loss case is GpuContextGpu.AWrittenTextureKeepsItsPixelsAcrossAViewLoss.
+// view loss case is GpuContextGpu.AWrittenTextureKeepsItsPixelsAcrossAViewLoss. A Texture that reads an
+// image on the CPU (keepCpuData) keeps its pixels against another Texture's release after upload.
 
 #include "Engine.h"
 #include "Scene.h"
@@ -36,6 +37,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -455,6 +457,130 @@ TEST_F(TexturePixelsGpu, ASpriteLoadingAFileAScriptWroteIsWarnedAboutOnce){
     ASSERT_EQ(run("pixelsGpuFile:setPixel(1, 0, 0, 1, 0, 1) pixelsGpuFile:apply()"), "");
     GpuEnvironment::drawFrames(2);
     EXPECT_EQ(warnings(), 1u) << "once per texture, whichever order came first";
+}
+
+// Two Textures of one image: a GPU-only one that releases its pixels after its upload (a material's,
+// releaseDataAfterLoad) and one that reads them on the CPU (keepCpuData, what the spot-mask atlas
+// sets). The reader keeps them whichever comes first, so it does not load again (the ao.png reload
+// loop of merge-queue run 49506357554 and PR run 49520287617); once the reader is gone, a GPU-only
+// use releases them as before.
+namespace {
+
+    struct CpuReaderDecodes {
+        std::shared_ptr<std::atomic<int>> count = std::make_shared<std::atomic<int>>(0);
+        bool wasAsync = Engine::isAsyncLoading();
+        explicit CpuReaderDecodes(const std::string& name){
+            Engine::setAsyncLoading(true);
+            std::shared_ptr<std::atomic<int>> counter = count;
+            TextureDataPool::setDecodeHookForTesting([counter, name](const std::string& path){
+                if (path.find(name) != std::string::npos)
+                    (*counter)++;
+            });
+        }
+        ~CpuReaderDecodes(){
+            TextureDataPool::setDecodeHookForTesting(nullptr);
+            Engine::setAsyncLoading(wasAsync);
+        }
+        int decodes() const{ return count->load(); }
+    };
+
+    bool cpuReaderLoaded(Texture& texture){
+        return GpuEnvironment::runFrames([&texture](){ return texture.load().state == ResourceLoadState::Finished; }, 300);
+    }
+
+    bool cpuReaderHasPixels(const Texture& texture){
+        return texture.hasData() && (texture.getData().hasPixels() || texture.getData().hasLevels());
+    }
+
+    // the reader asks for its pixels every frame, as the atlas does
+    void cpuReaderFrames(Texture& reader, int frames){
+        for (int frame = 0; frame < frames; frame++){
+            reader.load();
+            GpuEnvironment::drawFrames(1);
+        }
+    }
+
+}
+
+TEST_F(TexturePixelsGpu, ACpuReaderKeepsThePixelsAGpuOnlyUseReleasesAfterItsUpload){
+    TempDir dir;
+    const std::string path = halvesPng(dir, "cpu-reader-after");
+    CpuReaderDecodes decodes("cpu-reader-after");
+    Texture gpu(path);
+    ASSERT_TRUE(gpu.isReleaseDataAfterLoad()) << "a file's default";
+    ASSERT_TRUE(cpuReaderLoaded(gpu));
+    TextureRender fallback;
+    ASSERT_NE(gpu.getRender(&fallback), &fallback) << "its upload, which schedules the release of its pixels";
+    // the reader takes the image before the render queue runs that release
+    Texture reader(path);
+    reader.setKeepCpuData(true);
+    ASSERT_TRUE(cpuReaderLoaded(reader));
+    cpuReaderFrames(reader, 30);
+    EXPECT_TRUE(cpuReaderHasPixels(reader)) << "the reader keeps the pixels";
+    EXPECT_EQ(decodes.decodes(), 1) << "one load: the GPU-only use's release did not make the reader load again";
+    EXPECT_EQ(TextureDataPool::describeLoading(8, false), "");
+}
+
+TEST_F(TexturePixelsGpu, AGpuOnlyUseLoadedAfterACpuReaderLeavesItThePixels){
+    TempDir dir;
+    const std::string path = halvesPng(dir, "cpu-reader-first");
+    CpuReaderDecodes decodes("cpu-reader-first");
+    Texture reader(path);
+    reader.setKeepCpuData(true);
+    ASSERT_TRUE(cpuReaderLoaded(reader));
+    Texture gpu(path);
+    ASSERT_TRUE(cpuReaderLoaded(gpu));
+    TextureRender fallback;
+    ASSERT_NE(gpu.getRender(&fallback), &fallback);
+    cpuReaderFrames(reader, 30);
+    EXPECT_TRUE(cpuReaderHasPixels(reader));
+    EXPECT_EQ(decodes.decodes(), 1);
+    EXPECT_EQ(TextureDataPool::describeLoading(8, false), "");
+}
+
+TEST_F(TexturePixelsGpu, ACpuReaderAloneKeepsItsPixels){
+    TempDir dir;
+    const std::string path = halvesPng(dir, "cpu-reader-alone");
+    CpuReaderDecodes decodes("cpu-reader-alone");
+    Texture reader(path);
+    reader.setKeepCpuData(true);
+    ASSERT_TRUE(cpuReaderLoaded(reader));
+    cpuReaderFrames(reader, 10);
+    EXPECT_TRUE(cpuReaderHasPixels(reader));
+    EXPECT_EQ(decodes.decodes(), 1);
+    EXPECT_TRUE(TextureDataPool::isCpuRead(reader.getId()));
+}
+
+TEST_F(TexturePixelsGpu, AGpuOnlyUseReleasesThePixelsOnceNoCpuReaderHoldsThem){
+    TempDir dir;
+    const std::string path = halvesPng(dir, "cpu-reader-gone");
+    std::string id;
+    {
+        Texture reader(path);
+        reader.setKeepCpuData(true);
+        ASSERT_TRUE(cpuReaderLoaded(reader));
+        id = reader.getId();
+        EXPECT_TRUE(TextureDataPool::isCpuRead(id));
+    }
+    EXPECT_FALSE(TextureDataPool::isCpuRead(id)) << "the count goes with its reader";
+    Texture gpu(path);
+    ASSERT_TRUE(cpuReaderLoaded(gpu));
+    TextureRender fallback;
+    ASSERT_NE(gpu.getRender(&fallback), &fallback);
+    GpuEnvironment::drawFrames(3);
+    EXPECT_FALSE(cpuReaderHasPixels(gpu)) << "released after its upload, as without a reader";
+}
+
+TEST_F(TexturePixelsGpu, WithoutACpuReaderAGpuOnlyUseReleasesItsPixelsAsBefore){
+    TempDir dir;
+    const std::string path = halvesPng(dir, "cpu-reader-none");
+    Texture gpu(path);
+    ASSERT_TRUE(cpuReaderLoaded(gpu));
+    EXPECT_FALSE(TextureDataPool::isCpuRead(gpu.getId()));
+    TextureRender fallback;
+    ASSERT_NE(gpu.getRender(&fallback), &fallback);
+    GpuEnvironment::drawFrames(3);
+    EXPECT_FALSE(cpuReaderHasPixels(gpu));
 }
 
 }  // namespace TexturePixelsGpuTest_cpp

@@ -27,11 +27,12 @@ namespace {
     struct TextureFaceCleanup{
         std::shared_ptr<std::array<TextureData,6>> data;
         size_t face;
+        std::string id;     // a CPU reader that came since (TextureDataPool::addCpuReader) keeps them
     };
 
     void cleanupTextureFace(void* cleanupData){
         TextureFaceCleanup* cleanup = static_cast<TextureFaceCleanup*>(cleanupData);
-        TextureDataPool::releasePixels(cleanup->data, cleanup->face);
+        TextureDataPool::releasePixels(cleanup->data, cleanup->face, cleanup->id);
         delete cleanup;
     }
 
@@ -155,6 +156,7 @@ Texture::Texture(const Texture& rhs){
     svgScale = rhs.svgScale;
     alphaBorder = rhs.alphaBorder;
     alphaBorderAuto = rhs.alphaBorderAuto;
+    syncCpuReader();
 }
 
 Texture& Texture::operator=(const Texture& rhs){
@@ -185,6 +187,7 @@ Texture& Texture::operator=(const Texture& rhs){
         svgScale = rhs.svgScale;
         alphaBorder = rhs.alphaBorder;
         alphaBorderAuto = rhs.alphaBorderAuto;
+        syncCpuReader();
     }
 
     return *this;
@@ -221,7 +224,8 @@ bool Texture::operator != ( const Texture& rhs ) const{
 }
 
 Texture::~Texture(){
-
+    if (!cpuReaderId.empty())
+        TextureDataPool::removeCpuReader(cpuReaderId);
 }
 
 void Texture::setPath(const std::string& path){
@@ -516,6 +520,8 @@ TextureLoadResult Texture::load() {
         return result;
     }
 
+    // a CPU reader counts itself for the id it loads (an id set since is caught here)
+    syncCpuReader();
     refreshFromPool();
 
     // Refresh from the data pool if we don't have a local reference yet, skipping
@@ -741,10 +747,13 @@ TextureRender* Texture::findRender(TextureRender* fallBackTexture){
     }
 
     // a runtime reader keeps the pixels (keepCpuData), and Read/Write does (Lua getData, the pixel
-    // calls), as Unity's does
-    if (render && releaseDataAfterLoad && !keepCpuData && data && !(data->at(0).getFlags() & TEXTURE_FLAG_CPU_READABLE)){
+    // calls), as Unity's does; and another Texture of the id that reads them on the CPU does (a
+    // spot mask's atlas behind a material's GPU-only use): one release here would make it load
+    // again, and that load's replacement would be uploaded and released here again
+    if (render && releaseDataAfterLoad && !keepCpuData && data && !(data->at(0).getFlags() & TEXTURE_FLAG_CPU_READABLE) &&
+            !TextureDataPool::isCpuRead(id)){
         for (int f = 0; f < numFaces; f++){
-            SystemRender::scheduleCleanup(cleanupTextureFace, new TextureFaceCleanup{data, (size_t)f});
+            SystemRender::scheduleCleanup(cleanupTextureFace, new TextureFaceCleanup{data, (size_t)f, id});
         }
     }
 
@@ -906,6 +915,18 @@ bool Texture::isReleaseDataAfterLoad() const{
 
 void Texture::setKeepCpuData(bool keep){
     this->keepCpuData = keep;
+    syncCpuReader();
+}
+
+void Texture::syncCpuReader() const{
+    const std::string wanted = keepCpuData && !framebuffer ? id : std::string();
+    if (wanted == cpuReaderId)
+        return;
+    if (!cpuReaderId.empty())
+        TextureDataPool::removeCpuReader(cpuReaderId);
+    cpuReaderId = wanted;
+    if (!cpuReaderId.empty())
+        TextureDataPool::addCpuReader(cpuReaderId);
 }
 
 bool Texture::isKeepCpuData() const{

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "TextureDataPool.h"
+
+#include <unordered_map>
 #include "io/StrippedAssets.h"
 
 #include "Engine.h"
@@ -391,6 +393,38 @@ bool TextureDataPool::hasPixelsOfSize(const std::string& id, size_t size){
 
 void TextureDataPool::releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face){
     std::lock_guard<std::mutex> lock(entriesMutex());
+    TextureData::cleanupTexture(&data->at(face));
+}
+
+namespace {
+    // CPU readers per pool id (TextureDataPool::addCpuReader); under entriesMutex
+    std::unordered_map<std::string, int>& cpuReaders(){
+        static auto* readers = new std::unordered_map<std::string, int>();
+        return *readers;
+    }
+}
+
+void TextureDataPool::addCpuReader(const std::string& id){
+    std::lock_guard<std::mutex> lock(entriesMutex());
+    cpuReaders()[id]++;
+}
+
+void TextureDataPool::removeCpuReader(const std::string& id){
+    std::lock_guard<std::mutex> lock(entriesMutex());
+    auto it = cpuReaders().find(id);
+    if (it != cpuReaders().end() && --it->second <= 0)
+        cpuReaders().erase(it);
+}
+
+bool TextureDataPool::isCpuRead(const std::string& id){
+    std::lock_guard<std::mutex> lock(entriesMutex());
+    return cpuReaders().count(id) > 0;
+}
+
+void TextureDataPool::releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face, const std::string& id){
+    std::lock_guard<std::mutex> lock(entriesMutex());
+    if (cpuReaders().count(id))
+        return;
     TextureData::cleanupTexture(&data->at(face));
 }
 

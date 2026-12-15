@@ -1887,6 +1887,12 @@ void RenderSystem::updateSpotMaskAtlas(int numLights){
             return true;
         };
 
+        // the atlas reads the mask's pixels on the CPU: no other Texture of the image (a
+        // material's GPU-only use) releases them from under it while it holds the mask
+        if (!light.spotMask.isKeepCpuData()){
+            light.spotMask.setKeepCpuData(true);
+        }
+
         std::shared_ptr<std::array<TextureData, 6>> pooledSource = TextureDataPool::get(sourceId);
         bool hasSource = acceptSource(pooledSource);
 

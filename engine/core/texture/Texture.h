@@ -53,6 +53,9 @@ namespace jasperengine{
             // a runtime reader of the pixels needs them (never stored: releaseDataAfterLoad is the
             // project's setting)
             bool keepCpuData = false;
+            // the pool id this instance counts itself a CPU reader of (TextureDataPool::addCpuReader),
+            // "" when none: never copied, each instance counts once
+            mutable std::string cpuReaderId;
             bool needLoad;
 
             //render properties
@@ -194,6 +197,8 @@ namespace jasperengine{
             // runtime reader (a terrain's layer physics materials read its blend maps); not saved
             void setKeepCpuData(bool keep);
             bool isKeepCpuData() const;
+            // counts this instance a CPU reader of its id while keepCpuData holds and it has one
+            void syncCpuReader() const;
 
             void releaseData();
 
