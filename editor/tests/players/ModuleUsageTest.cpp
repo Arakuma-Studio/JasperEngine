@@ -490,6 +490,8 @@ TEST(ModuleUsage, LooseWordsAreNoEvidence) {
     EXPECT_TRUE(mock.needs("htmlui"));
     EXPECT_FALSE(mock.needs("video")) << mock.firstEvidence("video");
     EXPECT_FALSE(mock.needs("runtimeshaders")) << mock.firstEvidence("runtimeshaders");
+    // pinned: the string "event" keeps SoundLayer (a size cost, never a broken game)
+    EXPECT_EQ(mock.firstEvidence("soundlayer"), "plugins/native/Wortise/mocks/Wortise.lua:2: event");
 }
 
 // The scan reads what the export ships (Exporter::shipsProjectFile): a native plugin's mocks/
@@ -521,11 +523,12 @@ TEST(ModuleUsage, TheScanReadsWhatTheExportShips) {
         EXPECT_TRUE(paths.count("hud.lua"));
         EXPECT_FALSE(paths.count("Editor/Tools.lua")) << "an editor script never ships";
         const ModuleUsage usage = ModuleUsageDetector::analyze(scan);
+        // of the mock, only SoundLayer's "event" by the whole-string rule (deliberately unchanged)
         for (const ModuleEvidence& evidence : usage.evidence) {
-            if (evidence.module == "video" || evidence.module == "runtimeshaders") {
-                EXPECT_NE(evidence.where.rfind("plugins/native/", 0), 0u) << evidence.module << ": " << evidence.where << ": " << evidence.what;
-            }
+            if (evidence.where.rfind("plugins/native/", 0) != 0) continue;
+            EXPECT_EQ(evidence.module + ": " + evidence.where + ": " + evidence.what, "soundlayer: plugins/native/Wortise/mocks/Wortise.lua:3: event");
         }
+        EXPECT_TRUE(usage.needs("soundlayer"));
         for (SceneProject& scene : project.getScenes()) CommandHandle::remove(scene.id);
         project.releaseScenes();
     }
