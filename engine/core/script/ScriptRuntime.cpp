@@ -32,15 +32,28 @@ using namespace jasperengine;
 
 namespace {
 
+    // Never destroyed (as the live-scene registry): a game's global Scene, made before this
+    // file's statics, is destroyed by the exit handlers after they would have been, and its
+    // destructor forgets it here (forgetScene)
+
     // every instance the runtime knows, by its instance (Lua ref or C++ object)
-    std::unordered_map<const void*, ScriptState> states;
+    std::unordered_map<const void*, ScriptState>& runtimeStates() {
+        static auto* value = new std::unordered_map<const void*, ScriptState>();
+        return *value;
+    }
 
     // scripts waiting for their start, in the order they were enabled: found again by instance
     // (scripts can be reordered, GameObjects destroyed meanwhile)
-    std::vector<const void*> startQueue;
+    std::vector<const void*>& runtimeStartQueue() {
+        static auto* value = new std::vector<const void*>();
+        return *value;
+    }
 
     // awakened and not unloaded, in start order
-    std::vector<Scene*> startedScenes;
+    std::vector<Scene*>& runtimeStartedScenes() {
+        static auto* value = new std::vector<Scene*>();
+        return *value;
+    }
 
     // scenes awakening now (a script's init can start another scene)
     int awakeningScenes = 0;
@@ -59,7 +72,7 @@ namespace {
     std::set<std::string> unregisteredWarned;
 
     bool isStarted(Scene* scene) {
-        return scene && std::find(startedScenes.begin(), startedScenes.end(), scene) != startedScenes.end();
+        return scene && std::find(runtimeStartedScenes().begin(), runtimeStartedScenes().end(), scene) != runtimeStartedScenes().end();
     }
 
     ScriptComponent* scriptsOf(Scene* scene, Entity entity) {
@@ -76,7 +89,7 @@ namespace {
         if (!entry.instance) {
             return nullptr;
         }
-        ScriptState& state = states[entry.instance];
+        ScriptState& state = runtimeStates()[entry.instance];
         state.scene = scene;
         state.entity = entity;
         return &state;
@@ -187,7 +200,7 @@ namespace {
             return;
         }
         state.startQueued = true;
-        startQueue.push_back(instance);
+        runtimeStartQueue().push_back(instance);
     }
 
     bool wantsEnabled(Scene* scene, Entity entity, const ScriptEntry& entry, const ScriptState& state) {
@@ -375,8 +388,8 @@ namespace {
         std::vector<EventCheck> due;
         due.swap(eventChecks);
         for (const EventCheck& check : due) {
-            auto found = states.find(check.instance);
-            if (found == states.end() || found->second.destroyed) {
+            auto found = runtimeStates().find(check.instance);
+            if (found == runtimeStates().end() || found->second.destroyed) {
                 continue;
             }
             if (check.start != 0 && !ScriptCoroutine(check.start).isDone()) {
@@ -410,29 +423,29 @@ namespace {
     }
 
     void dropQueuedStarts(Scene* scene) {
-        startQueue.erase(std::remove_if(startQueue.begin(), startQueue.end(), [scene](const void* instance) {
-            auto state = states.find(instance);
-            if (state == states.end() || state->second.scene != scene) {
+        runtimeStartQueue().erase(std::remove_if(runtimeStartQueue().begin(), runtimeStartQueue().end(), [scene](const void* instance) {
+            auto state = runtimeStates().find(instance);
+            if (state == runtimeStates().end() || state->second.scene != scene) {
                 return false;
             }
             state->second.startQueued = false;
             return true;
-        }), startQueue.end());
+        }), runtimeStartQueue().end());
     }
 
 }
 
 const ScriptState* ScriptRuntime::getState(const void* instance) {
-    auto state = instance ? states.find(instance) : states.end();
-    return state != states.end() ? &state->second : nullptr;
+    auto state = instance ? runtimeStates().find(instance) : runtimeStates().end();
+    return state != runtimeStates().end() ? &state->second : nullptr;
 }
 
 void ScriptRuntime::forgetInstance(const void* instance) {
     if (!instance) {
         return;
     }
-    states.erase(instance);
-    startQueue.erase(std::remove(startQueue.begin(), startQueue.end(), instance), startQueue.end());
+    runtimeStates().erase(instance);
+    runtimeStartQueue().erase(std::remove(runtimeStartQueue().begin(), runtimeStartQueue().end(), instance), runtimeStartQueue().end());
     eventChecks.erase(std::remove_if(eventChecks.begin(), eventChecks.end(),
                                      [instance](const EventCheck& check) { return check.instance == instance; }), eventChecks.end());
 }
@@ -459,7 +472,7 @@ void ScriptRuntime::awakeScene(Scene* scene) {
     if (!scene || isStarted(scene)) {
         return;
     }
-    startedScenes.push_back(scene);
+    runtimeStartedScenes().push_back(scene);
     // its colliders in the physics world before its scripts' init can query them (#437): a game
     // shows the scene after this, and the editor plays a scene whose models may still be loading
     scene->getSystem<PhysicsSystem>()->loadForScripts();
@@ -529,26 +542,26 @@ void ScriptRuntime::flushStarts(Scene* onlyScene) {
     if (!onlyScene) {
         runEventChecks();
     }
-    if (startQueue.empty()) {
+    if (runtimeStartQueue().empty()) {
         return;
     }
     // what is queued meanwhile waits for the next frame
     std::vector<const void*> due;
     if (!onlyScene) {
-        due.swap(startQueue);
+        due.swap(runtimeStartQueue());
     } else {
         std::vector<const void*> pending;
-        pending.reserve(startQueue.size());
-        for (const void* instance : startQueue) {
-            auto found = states.find(instance);
-            if (found == states.end() || found->second.scene == onlyScene) due.push_back(instance);
+        pending.reserve(runtimeStartQueue().size());
+        for (const void* instance : runtimeStartQueue()) {
+            auto found = runtimeStates().find(instance);
+            if (found == runtimeStates().end() || found->second.scene == onlyScene) due.push_back(instance);
             else pending.push_back(instance);
         }
-        startQueue.swap(pending);
+        runtimeStartQueue().swap(pending);
     }
     for (const void* instance : due) {
-        auto found = states.find(instance);
-        if (found == states.end() || !found->second.startQueued) {
+        auto found = runtimeStates().find(instance);
+        if (found == runtimeStates().end() || !found->second.startQueued) {
             continue;
         }
         ScriptState& state = found->second;
@@ -606,7 +619,7 @@ void ScriptRuntime::unloadScenes(const std::vector<Scene*>& scenes) {
             continue;
         }
         // not started from here on: what the callbacks activate or instantiate in it stays asleep
-        startedScenes.erase(std::remove(startedScenes.begin(), startedScenes.end(), scene), startedScenes.end());
+        runtimeStartedScenes().erase(std::remove(runtimeStartedScenes().begin(), runtimeStartedScenes().end(), scene), runtimeStartedScenes().end());
         dropQueuedStarts(scene);
         unloading.push_back({scene, scriptedOrder(scene)});
     }
@@ -701,7 +714,7 @@ std::vector<Scene*> ScriptRuntime::getStartedScenes() {
             scenes.push_back(scene);
         }
     }
-    for (Scene* scene : startedScenes) {
+    for (Scene* scene : runtimeStartedScenes()) {
         if (std::find(scenes.begin(), scenes.end(), scene) == scenes.end()) {
             scenes.push_back(scene);
         }
@@ -710,16 +723,16 @@ std::vector<Scene*> ScriptRuntime::getStartedScenes() {
 }
 
 void ScriptRuntime::forgetScene(Scene* scene) {
-    startedScenes.erase(std::remove(startedScenes.begin(), startedScenes.end(), scene), startedScenes.end());
+    runtimeStartedScenes().erase(std::remove(runtimeStartedScenes().begin(), runtimeStartedScenes().end(), scene), runtimeStartedScenes().end());
     dropQueuedStarts(scene);
-    for (auto it = states.begin(); it != states.end();) {
-        it = it->second.scene == scene ? states.erase(it) : std::next(it);
+    for (auto it = runtimeStates().begin(); it != runtimeStates().end();) {
+        it = it->second.scene == scene ? runtimeStates().erase(it) : std::next(it);
     }
     ScriptMessages::forgetScene(scene);
 }
 
 void ScriptRuntime::remap(Scene* from, Scene* to, const std::unordered_map<Entity, Entity>& entities) {
-    for (auto& [instance, state] : states) {
+    for (auto& [instance, state] : runtimeStates()) {
         if (state.scene != from) {
             continue;
         }

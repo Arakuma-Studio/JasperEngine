@@ -1103,35 +1103,38 @@ namespace jasperengine{
 		static uint32_t pixelsWhite[64];
 		static uint32_t pixelsBlack[64];
 
-		static TextureRender emptyWhite;
-		static TextureRender emptyArrayWhite;
-		static TextureRender emptyBlack;
-		static TextureRender emptyTransparent;
+		// The static textures (and the zero vertex buffers below) are never destroyed: a game's
+		// global Scene, made before this class's statics, is destroyed by the exit handlers after
+		// them, and its destroy() releases them (destroyEmptyTextures)
+		static TextureRender& emptyWhite;
+		static TextureRender& emptyArrayWhite;
+		static TextureRender& emptyBlack;
+		static TextureRender& emptyTransparent;
 		static uint32_t pixelsTransparent[64];
-		static TextureRender emptyCubeBlack;
-		static TextureRender emptyCubeWhite;
-		static TextureRender emptyNormal;
-		static TextureRender emptyShadowDepth;
+		static TextureRender& emptyCubeBlack;
+		static TextureRender& emptyCubeWhite;
+		static TextureRender& emptyNormal;
+		static TextureRender& emptyShadowDepth;
 		// shader library @texture defaults besides white and black
 		static uint32_t pixelsGray[64];
 		static uint32_t pixelsFlatNormal[64];
-		static TextureRender emptyGray;
-		static TextureRender emptyFlatNormal;
+		static TextureRender& emptyGray;
+		static TextureRender& emptyFlatNormal;
 		// shader library @texture defaults "ripples" and "noise" (Water::makeRipplesTexture,
 		// makeNoiseTexture)
 		static constexpr int DEFAULT_PATTERN_SIZE = 128;
 		static uint32_t pixelsRipples[DEFAULT_PATTERN_SIZE * DEFAULT_PATTERN_SIZE];
 		static uint32_t pixelsNoise[DEFAULT_PATTERN_SIZE * DEFAULT_PATTERN_SIZE];
-		static TextureRender defaultRipples;
-		static TextureRender defaultNoise;
+		static TextureRender& defaultRipples;
+		static TextureRender& defaultNoise;
 		// @texture default "particle" (Particle Systems' default quad): a soft white disc
 		static constexpr int DEFAULT_PARTICLE_SIZE = 64;
 		static uint32_t pixelsParticle[DEFAULT_PARTICLE_SIZE * DEFAULT_PARTICLE_SIZE];
-		static TextureRender defaultParticle;
+		static TextureRender& defaultParticle;
 		// @texture default "ramp_grey" (S48 R9, a Pixel FX ramp left unset): 8 steps black to
 		// white, Nearest; made the first time a draw binds it
-		static TextureRender defaultRampGrey;
-		static TextureRender emptyCubeGray;
+		static TextureRender& defaultRampGrey;
+		static TextureRender& emptyCubeGray;
 		// zeros for the morph inputs a mesh's shader declares and the mesh has none of
 		// (bindUnfedMorphInputs): one vertex buffer per size asked for, shared by every
 		// RenderSystem (a scene may load on another thread: under the mutex) and released
@@ -1140,8 +1143,8 @@ namespace jasperengine{
 			unsigned int size = 0;
 			BufferRender render;
 		};
-		static std::vector<ZeroVertexBuffer> zeroVertexBuffers;
-		static std::mutex zeroVertexBuffersMutex;
+		static std::vector<ZeroVertexBuffer>& zeroVertexBuffers();
+		static std::mutex& zeroVertexBuffersMutex();
 		// a buffer of at least `size` zero bytes into `buffer`, made when missing; false when
 		// it cannot be
 		static bool getZeroVertexBuffer(unsigned int size, BufferRender& buffer);
@@ -1992,7 +1995,7 @@ namespace jasperengine{
 		int shadowRestoreSlotParams = -1;
 		std::pair<int, int> shadowRestoreSourceSlot = {-1, -1};
 		bool shadowRestoreLoaded = false;
-		static TextureRender emptyShadowDepthRaw;
+		static TextureRender& emptyShadowDepthRaw;
 
 	public:
 		// set_shadow_debug (editor, transient): moves only the camera the frame's cascades are
