@@ -2040,6 +2040,11 @@ bool McpValues::entityReferenceFromJson(Project* project, SceneProject* scene, c
 }
 
 
+// A six-face cube map's faces by name, in the engine's face order (Texture::setCubePath's index)
+const char* const McpValues::cubeFaceNames[6] = {"px", "nx", "py", "ny", "pz", "nz"};
+const char* const McpValues::cubeFacesHint =
+    "cube is one cube map image path or the six faces by name: {\"px\": +X, \"nx\": -X, \"py\": +Y, \"ny\": -Y, \"pz\": +Z, \"nz\": -Z}.";
+
 Json McpValues::textureToJson(Project* project, SceneProject* scene, const Texture& texture) {
     const Entity camera = CameraTextureLink::parse(texture.getId());
     if (camera != NULL_ENTITY) {
@@ -2053,7 +2058,13 @@ Json McpValues::textureToJson(Project* project, SceneProject* scene, const Textu
     if (video != NULL_ENTITY) {
         return Json{{"video", entityToJson(scene, video)}};
     }
-    if (texture.empty() || texture.isFramebuffer()) return nullptr;
+    // a cube with an empty face is no cube map yet (Texture::setCubePath) and loads nothing: its faces
+    // are shown all the same, as the scene file keeps them
+    bool anyOtherFace = false;
+    for (size_t face = 1; face < 6; face++) {
+        if (!texture.getPath(face).empty()) anyOtherFace = true;
+    }
+    if ((texture.empty() && !anyOtherFace) || texture.isFramebuffer()) return nullptr;
 
     static const Texture defaults = Stream::savedTexture();
     const bool defaultSampler = texture.getMinFilter() == defaults.getMinFilter() &&
@@ -2061,7 +2072,7 @@ Json McpValues::textureToJson(Project* project, SceneProject* scene, const Textu
                                 texture.getWrapU() == defaults.getWrapU() &&
                                 texture.getWrapV() == defaults.getWrapV() &&
                                 texture.getAlphaBorder() == defaults.getAlphaBorder();
-    const bool cube = texture.isCubeMap() || texture.getNumFaces() == 6;
+    const bool cube = texture.isCubeMap() || texture.getNumFaces() == 6 || anyOtherFace;
 
     Json out = Json::object();
     if (!cube) {
@@ -2075,16 +2086,13 @@ Json McpValues::textureToJson(Project* project, SceneProject* scene, const Textu
             if (texture.getSvgScale() != 1.0f) out["svg_scale"] = number(texture.getSvgScale());
         }
     } else {
-        bool anyOtherFace = false;
-        for (size_t face = 1; face < 6; face++) {
-            if (!texture.getPath(face).empty()) anyOtherFace = true;
-        }
         if (!anyOtherFace && !texture.getPath(0).empty()) {
             out["cube"] = assetPathToJson(project, texture.getPath(0));
         } else {
-            // front, back, left, right, up, down: the order a write takes (setCubePaths)
-            Json faces = Json::array();
-            for (size_t face : {4, 5, 1, 0, 2, 3}) faces.push_back(assetPathToJson(project, texture.getPath(face)));
+            // named, in the engine's face order (the scene file's, the Inspector's): a list read in
+            // another order turned skies (#1021)
+            Json faces = Json::object();
+            for (size_t face = 0; face < 6; face++) faces[cubeFaceNames[face]] = assetPathToJson(project, texture.getPath(face));
             out["cube"] = faces;
         }
     }
@@ -2163,7 +2171,7 @@ bool McpValues::textureFromJson(Project* project, SceneProject* scene, const Jso
     }
     if (!value.is_object()) {
         error = "a texture is null, a project-relative path, {\"path\": ..., \"min_filter\": ...}, "
-                "{\"cube\": [front +Z, back -Z, left -X, right +X, up +Y, down -Y] or \"path\"}, {\"camera\": <entity>}, {\"fluid\": <entity>} or {\"video\": <entity>}.";
+                "{\"cube\": {px, nx, py, ny, pz, nz} or \"path\"}, {\"camera\": <entity>}, {\"fluid\": <entity>} or {\"video\": <entity>}.";
         return false;
     }
     // a texture node copied from a .material or scene file: its camelCase keys are the tool's
@@ -2275,14 +2283,16 @@ bool McpValues::textureFromJson(Project* project, SceneProject* scene, const Jso
             std::string stored;
             if (!storedPath(cube, stored)) return false;
             out.setCubeMap(stored);
-        } else if (cube.is_array() && cube.size() == 6) {
+        } else if (cube.is_object() && cube.size() == 6 &&
+                   std::all_of(std::begin(cubeFaceNames), std::end(cubeFaceNames), [&](const char* name) { return cube.contains(name); })) {
             std::string faces[6];
             for (size_t face = 0; face < 6; face++) {
-                if (!storedPath(cube[face], faces[face])) return false;
+                if (!storedPath(cube[cubeFaceNames[face]], faces[face])) return false;
             }
-            out.setCubePaths(faces[0], faces[1], faces[2], faces[3], faces[4], faces[5]);
+            // front, back, left, right, up, down
+            out.setCubePaths(faces[4], faces[5], faces[1], faces[0], faces[2], faces[3]);
         } else {
-            error = "cube must be one cube map image path or 6 face paths in the order front (+Z), back (-Z), left (-X), right (+X), up (+Y), down (-Y).";
+            error = std::string(cubeFacesHint) + (cube.is_array() ? " A list is refused (it was front-first)." : "");
             return false;
         }
     } else if (value.contains("id")) {

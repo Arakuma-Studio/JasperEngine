@@ -254,10 +254,14 @@ namespace jasperengine::editor::pixelart {
         // what a later spec adds (S46's cleanup outputs, S50's Tilemap Layers): its rule reads
         // its own part by name
         nlohmann::json extensions = nlohmann::json::object();
+        // a scope without scenes: the project's scene files it did not read (unlistedSceneFiles)
+        std::vector<std::string> unlistedScenes;
     };
 
     struct Scope {
-        std::vector<std::string> scenes;       // project-relative scene paths or names; empty: build list + open scenes
+        // project-relative scene paths or names (a scene file the project does not list, by path);
+        // empty: the project's scene list and the open scenes
+        std::vector<std::string> scenes;
         std::vector<std::string> paths;        // textures and fonts; empty: every pixel-art texture
         bool selectionOnly = false;            // the window's Selection scope
         // the window's Project scope: every scene file of the project (listed in the build or not)

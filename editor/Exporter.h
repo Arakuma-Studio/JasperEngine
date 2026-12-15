@@ -594,14 +594,15 @@ namespace jasperengine::editor {
         bool stagePlayer();
         bool packContent();
         bool stageNotices();
-        bool writeContentManifest(bool prebuilt);
+        // `progress`: where the bar stands while it is written (after a finalizer: past the finalizer's)
+        bool writeContentManifest(bool prebuilt, float progress = 0.88f);
         bool finalizeLinux();
         bool finalizeWindows();
         // Build Settings > Windows > Code Signing: what stops it before anything is built ("" none or
         // off), and the signing of every .exe and .dll below `root` once nothing changes them any more
-        // (a prebuilt build's content manifest takes their signed hashes); a no-op when it is off
+        // (the content manifest, written after it, lists their signed hashes); a no-op when it is off
         std::string windowsSigningBlocker() const;
-        bool signWindowsBuild(const fs::path& root, bool prebuilt);
+        bool signWindowsBuild(const fs::path& root);
         bool finalizeMacOS();
         bool finalizeWeb();
         bool finalizeAndroid();
