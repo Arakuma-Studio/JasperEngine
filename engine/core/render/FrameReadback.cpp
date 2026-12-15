@@ -3,6 +3,7 @@
 
 #include "FrameReadback.h"
 
+#include "Log.h"
 #include "System.h"
 #include "texture/Framebuffer.h"
 #include "texture/TexturePrepare.h"
@@ -311,6 +312,13 @@ bool FrameReadback::readTexture(TextureRender& texture, int width, int height, i
     pixels.clear();
     if (width <= 0 || height <= 0 || (bytesPerPixel != 4 && bytesPerPixel != 1 && bytesPerPixel != 8 && bytesPerPixel != 16)) {
         setError(error, "bad readback size");
+        return false;
+    }
+    // what the frame drew so far reaches the GPU before the read (the frame stays open)
+    if (!sg_flush()) {
+        const char* message = "a readback inside a pass, or after the frame's swapchain pass: read outside the pass, before the swapchain pass or after the commit";
+        Log::error("FrameReadback: %s", message);
+        setError(error, message);
         return false;
     }
     if (platformReader)

@@ -558,8 +558,16 @@ void SystemRender::requestPassPreview(const PassPreviewRequest& request){
     SokolPassPreview::request(request);
 }
 
+bool SystemRender::isPassPreviewRequested(){
+    return SokolPassPreview::isRequested();
+}
+
 void SystemRender::cancelPassPreview(){
     SokolPassPreview::cancel();
+}
+
+void SystemRender::cancelPassPreview(const PassPreviewRequest& expected){
+    SokolPassPreview::cancel(&expected);
 }
 
 PassPreviewResult SystemRender::getPassPreview(){

@@ -356,8 +356,10 @@ namespace jasperengine {
         friend struct EngineTestAccess;
 
         //-----JasperEngine config-----
-        static std::vector<Scene*> scenes;
-        static std::unordered_set<Scene*> oneTimeScenes;
+        // The scene lists and their mutex are never destroyed: a game's global Scene, made before
+        // this class's statics, leaves them in the exit handlers (Scene::~Scene)
+        static std::vector<Scene*>& sceneList();
+        static std::unordered_set<Scene*>& oneTimeScenes();
 
         static Scene* mainScene;
         
@@ -520,7 +522,7 @@ namespace jasperengine {
         // it, so it can still touch scenes/oneTimeScenes while a worker thread is inside
         // executeSceneOnce(). This mutex is what actually guards those two containers.
         // Never block on drawSemaphore while holding it.
-        static std::mutex sceneListMutex;
+        static std::mutex& sceneListMutex();
 
         static Framebuffer* framebuffer;
         // stacked scenes draw here so the frame keeps a single swapchain pass, and so does the
@@ -743,6 +745,14 @@ namespace jasperengine {
         // no texture is still loading (textures false: whatever the texture loads, as the texture
         // pool's own frame budget asks)
         static bool areScenesLoaded(bool textures = true);
+        // What a capture of loaded content waits for (a screenshot, a game test's capture, a
+        // recording's frame): no shader or pipeline being made, no texture loading, and no shown
+        // texture with a replacement pending (TextureDataPool::getPendingReplacementCount: the
+        // editor's texture cooks, #1001), and no shown image replaced by a load in this frame or
+        // the one before (TextureDataPool::getLoadReplacedFrame: the frame may still draw its old
+        // pixels). Not the
+        // game's own readiness (areScenesLoaded), which starts on the images shown now.
+        static bool isSettledForCapture();
         // what keeps areScenesLoaded() false, for a person: the shaders still building, each
         // scene's objects not loaded yet (a few, then how many more), its HTML UI documents
         static std::string describeNotLoaded();

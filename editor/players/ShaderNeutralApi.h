@@ -19,7 +19,7 @@
 //   bound later until it is reviewed and listed.
 //
 // The export's collectors already cook what the scenes, the prefabs a script can spawn into them,
-// and the scripts' light-capacity, shadow-quality and lit-quality switches reach
+// and the scripts' light-capacity, shadow-quality, lit-quality and AO switches reach
 // (ShaderVariantCollector), so those Scene members are neutral too.
 
 #include <cstdint>

@@ -474,6 +474,7 @@ TEST(ShaderKeyNames, ExistingVariantsKeepTheirNames) {
         {ShaderType::SKYBOX, 0, "sky"},
         {ShaderType::SKYBOX, 1, "sky_Pcl"},
         {ShaderType::SSAO, 0, "ssao"},
+        {ShaderType::SSAO_BLUR, 0, "ssaoblur"},
         {ShaderType::SHADOW2D, 0, "shadow2d"},
         {ShaderType::BLIT, 0, "blit"},
         {ShaderType::BLIT, 0x1FFF, "blit_FxaCabPixCrtEdgGrnShpLutVigDthBlmBlrScl"},
@@ -498,6 +499,45 @@ TEST(ShaderKeyNames, ExistingVariantsKeepTheirNames) {
     EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::UI_EFFECT, 1, effect), "uieffect_fx_stripes_Flt");
     EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::UI_EFFECT, 0, effect), "uieffect_fx_stripes");
     EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::UI_EFFECT, 3, effect), "uieffect_fx_stripes_FltStp");
+}
+
+// The build can contain Classic and CORTAO together. Only the renderer can switch the whole
+// chain to Classic because its resource layout differs, so a file cannot stand in for another.
+TEST(ShaderKey, CortaoVariantsKeepDistinctFilesAndRoundTrip) {
+    auto check = [](ShaderType type, uint64_t properties, const std::string& name) {
+        SCOPED_TRACE(name);
+        const ShaderKey key = ShaderPool::getShaderKey(type, properties);
+        EXPECT_EQ(ShaderPool::getShaderStr(type, properties), name);
+        EXPECT_EQ(ShaderPool::normalizeKey(key), key);
+        EXPECT_TRUE(ShaderPool::getFallbackProperties(type, properties).empty());
+        ShaderKey parsed;
+        ASSERT_TRUE(ShaderPool::parseShaderStr(name, parsed));
+        EXPECT_EQ(parsed, key);
+    };
+    const char* counts[] = {"C08", "C12", "C16"};
+    for (int quality = 0; quality < 3; ++quality) {
+        for (uint64_t options : {0u, 8u, 16u, 24u}) {
+            const std::string name = std::string("ssao_") + counts[quality] + (options & 8 ? "Pyr" : "") + (options & 16 ? "Bnt" : "");
+            check(ShaderType::SSAO, shaderPropertyBit(quality) | options, name);
+        }
+    }
+    const char* passes[] = {"Flt", "Rdc", "Tmp", "Pub", "His"};
+    for (int bit = 0; bit < 5; ++bit)
+        check(ShaderType::SSAO_BLUR, shaderPropertyBit(bit), std::string("ssaoblur_") + passes[bit]);
+}
+
+TEST(ShaderKey, GBufferKeepsVertexOcclusionWithoutALattice) {
+    const uint64_t occlusion = shaderPropertyBit(29);
+    for (bool rgba : {false, true}) {
+        const uint64_t properties = ShaderPool::getGBufferMeshProperties(
+            false, true, false, false, false, false, false, false, false, false, false, false, !rgba, rgba);
+        EXPECT_EQ(properties, shaderPropertyBit(1) | shaderPropertyBit(rgba ? 13 : 12));
+        const ShaderKey key = ShaderPool::getShaderKey(ShaderType::GBUFFER, properties | occlusion);
+        EXPECT_EQ(ShaderPool::normalizeKey(key), key);
+        EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::GBUFFER, key.properties), rgba ? "gbuffer_NorVc4Vao" : "gbuffer_NorVc3Vao");
+        for (uint64_t fallback : ShaderPool::getFallbackProperties(ShaderType::GBUFFER, key.properties | shaderPropertyBit(16)))
+            EXPECT_EQ(fallback & key.properties, key.properties);
+    }
 }
 
 // T5 AC44: appended bits; a shader file on disk names these, so nothing may renumber them

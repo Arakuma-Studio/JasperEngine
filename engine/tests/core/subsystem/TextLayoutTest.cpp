@@ -4,8 +4,9 @@
 // S94 F24-F26 (AC24-AC26): a Text's Anchor places its box against its origin by the font's
 // metrics (Top, Middle, Bottom on the box; Baseline, Capline, Midline on the first line) and
 // leaves its lines where they are inside the box; its size is known right after setText (Text:width
-// lays it out on demand, once); and the em font size scales by the em square as CSS does. No GPU:
-// UISystem lays the glyphs out on the CPU (the built-in Roboto).
+// lays it out on demand, once); and the em font size scales by the em square as CSS does; Auto Size
+// keeps a line inside its fixed box in either unit and shrinks a long word before breaking it (#1135).
+// No GPU: UISystem lays the glyphs out on the CPU (the built-in Roboto and pixel font).
 
 #include "Scene.h"
 #include "component/RectTransformComponent.h"
@@ -13,6 +14,8 @@
 #include "component/UIComponent.h"
 #include "object/Camera.h"
 #include "object/ui/Text.h"
+#include "pixelart/BitmapFont.h"
+#include "pixelart/BitmapText.h"
 #include "subsystem/UISystem.h"
 #include "util/FontFace.h"
 #include "util/FontRegistry.h"
@@ -22,6 +25,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <vector>
@@ -202,6 +206,154 @@ TEST(TextLayoutTest, EmSizeMatchesCss){
     EXPECT_NEAR(ratio, upem / span, upem / span * 0.01f);
     // two scales, two atlases
     EXPECT_NE(emText.stbtext, pixel.component().stbtext);
+}
+
+namespace {
+
+    // a fixed box Text with Auto Size as the Inspector sets it (#1135's title: Dou-Port's MainMenu
+    // prefab, GameName)
+    struct AutoSizeCase {
+        const char* name;
+        std::string text;
+        unsigned int width, height;
+        bool multiline;
+        TextFontSizeUnit unit;
+        unsigned int min, max;
+        std::string font = "";
+    };
+
+    void setUpBox(TextLayoutScene& t, const AutoSizeCase& c, bool autoSize, unsigned int fontSize){
+        t.text->setFont(c.font);
+        t.text->setSize(c.width, c.height);
+        t.text->setFixedSize(true);
+        t.text->setMultiline(c.multiline);
+        t.text->setFontSizeUnit(c.unit);
+        t.text->setHorizontalAlignment(TextHorizontalAlignment::CENTER);
+        t.text->setVerticalAlignment(TextVerticalAlignment::MIDDLE);
+        t.text->setFontSizeMin(c.min);
+        t.text->setFontSizeMax(c.max);
+        t.text->setFontSize(fontSize);
+        t.text->setAutoSize(autoSize);
+    }
+
+    // what the layout really made (not the measure Auto Size fits by): its widest line's
+    // advances, its lines, and whether a wrap broke a word between two of its letters
+    struct Laid {
+        float width = 0.0f;
+        unsigned int lines = 0;
+        float lineHeight = 0.0f;
+        bool brokenWord = false;
+    };
+
+    Laid laidOut(TextLayoutScene& t){
+        TextComponent& text = t.component();
+        Laid out;
+        const std::vector<TextGlyphInfo>& glyphs = text.glyphInfo;
+        float lineLeft = 0.0f;
+        for (size_t g = 0; g < glyphs.size(); g++){
+            if (glyphs[g].back)
+                continue;
+            if (g == 0 || glyphs[g].line != glyphs[g - 1].line)
+                lineLeft = glyphs[g].penLeft;
+            out.width = std::max(out.width, glyphs[g].penRight - lineLeft);
+            out.lines = std::max(out.lines, glyphs[g].line + 1);
+            // the next line starts at the next character: no space or newline was swallowed there
+            if (g > 0 && glyphs[g].line != glyphs[g - 1].line && glyphs[g].cluster == glyphs[g - 1].cluster + 1 &&
+                !glyphs[g].space && !glyphs[g - 1].space)
+                out.brokenWord = true;
+        }
+        out.lineHeight = text.bitmapText ? (float)text.bitmapText->getFont()->getLineHeight() * text.pixelUnit
+                                         : (float)text.stbtext->getLineHeight();
+        return out;
+    }
+
+    // (slack: the measure rounds a line's height in text pixels, the layout in raster pixels)
+    bool fitsBox(const Laid& laid, const AutoSizeCase& c, float slack){
+        return !laid.brokenWord && laid.width <= (float)c.width + slack && (float)laid.lines * laid.lineHeight <= (float)c.height + slack;
+    }
+
+    // the same Text without Auto Size at a size
+    Laid laidOutAt(const AutoSizeCase& c, unsigned int size){
+        TextLayoutScene t(CameraType::CAMERA_UI, c.text);
+        setUpBox(t, c, false, size);
+        EXPECT_TRUE(t.text->updateLayout());
+        return laidOut(t);
+    }
+
+}
+
+// #1135: Auto Size takes the largest size whose layout fits the fixed box across and down. A
+// single line wider than the box shrinks, in em as in pixel height (the fit measured an em size as
+// a pixel height, 1.17 x too small with Roboto (1.143 x with the reporter's Lilita One), and kept
+// "LAUTI BARBER" too wide: clipped to "AUTI BARBEI"); with wrapping on, a word wider than the box
+// shrinks to one line before it is broken (TMP); at Min what does not fit is clipped at the box
+TEST(TextLayoutTest, AutoSizeFitsTheBoxAcrossAndDown){
+    const std::vector<AutoSizeCase> cases = {
+        // the reporter's exact Text: one line, no wrap, 648 x 190, em, Center / Middle, 50..122
+        {"title em", "LAUTI BARBER", 648, 190, false, TextFontSizeUnit::EM, 50, 122},
+        {"title pixel height", "LAUTI BARBER", 648, 190, false, TextFontSizeUnit::PIXEL_HEIGHT, 50, 122},
+        // the same prefab's description (wrapped, em, 40..96), its box 300 high instead of 340 (Roboto
+        // fits it there at Max)
+        {"description em", "AFEITALE EL CABELLO A LAUTI ANTES DE QUE ACABE EL TIEMPO!", 1080, 300, true, TextFontSizeUnit::EM, 40, 96},
+        // the widest of several lines decides
+        {"lines em", "GO\nLAUTI BARBER\nGO", 400, 600, false, TextFontSizeUnit::EM, 10, 200},
+        // wrapping on, one word wider than the box: one line, smaller
+        {"long word wrapped", "SUPERCALIFRAGILISTIC", 300, 300, true, TextFontSizeUnit::PIXEL_HEIGHT, 10, 120},
+        {"long word wrapped em", "SUPERCALIFRAGILISTIC", 300, 300, true, TextFontSizeUnit::EM, 10, 120},
+        {"long word among words", "a SUPERCALIFRAGILISTIC b", 300, 300, true, TextFontSizeUnit::EM, 10, 120},
+        // a bitmap font (whole multiples of its native size) with the same rule
+        {"pixel font long word", "SUPERCALIFRAGILISTIC", 300, 200, true, TextFontSizeUnit::PIXEL_HEIGHT, 9, 90,
+         pixelart::kBuiltinPixelFont},
+    };
+    for (const AutoSizeCase& c : cases){
+        SCOPED_TRACE(c.name);
+        TextLayoutScene t(CameraType::CAMERA_UI, c.text);
+        setUpBox(t, c, true, c.max);
+        ASSERT_TRUE(t.text->updateLayout());
+        TextComponent& text = t.component();
+        const unsigned int fitted = effectiveFontSize(text);
+        ASSERT_GE(fitted, c.min);
+        ASSERT_LT(fitted, c.max) << "every case is held below its maximum";
+        const Laid laid = laidOut(t);
+        std::printf("[autosize] %s: %u (line %.1f of %u, %u lines)\n", c.name, fitted, laid.width, c.width, laid.lines);
+        EXPECT_GT(fitted, c.min) << "every case fits above its minimum";
+        EXPECT_FALSE(laid.brokenWord);
+        EXPECT_LE(laid.width, (float)c.width) << "the widest line inside the box";
+        EXPECT_LE((float)laid.lines * laid.lineHeight, (float)c.height + (float)laid.lines) << "the lines inside it (a pixel a line of rounding)";
+        EXPECT_EQ(t.layout().width, c.width) << "the box stays";
+        // the largest: the next size (the next whole multiple for a bitmap font) does not fit
+        const unsigned int step = text.bitmapText ? (unsigned int)text.bitmapText->getFont()->getNativeSize() : 1u;
+        EXPECT_FALSE(fitsBox(laidOutAt(c, fitted + step), c, -1.0f)) << "at " << fitted + step;
+    }
+}
+
+// #1135: at Min what still does not fit keeps Min and is clipped at the box (the native Text has
+// no overflow mode: its fixed box clips, as TMP's Truncate); an empty text takes Max; a box of
+// no width with a height fits nothing and stops at Min without a hang
+TEST(TextLayoutTest, AutoSizeAtItsLimits){
+    struct Limit { AutoSizeCase box; unsigned int expected; };
+    const std::vector<Limit> limits = {
+        {{"min reached", "LAUTI BARBER LAUTI BARBER LAUTI BARBER", 300, 190, false, TextFontSizeUnit::EM, 50, 122}, 50},
+        {{"min breaks the word", "SUPERCALIFRAGILISTIC", 100, 300, true, TextFontSizeUnit::EM, 40, 122}, 40},
+        {{"empty", "", 648, 190, false, TextFontSizeUnit::EM, 50, 122}, 122},
+        {{"zero width", "LAUTI BARBER", 0, 190, true, TextFontSizeUnit::EM, 50, 122}, 50},
+    };
+    for (const Limit& l : limits){
+        const AutoSizeCase& c = l.box;
+        SCOPED_TRACE(c.name);
+        TextLayoutScene t(CameraType::CAMERA_UI, c.text);
+        setUpBox(t, c, true, c.max);
+        ASSERT_TRUE(t.text->updateLayout());
+        EXPECT_EQ(effectiveFontSize(t.component()), l.expected);
+        if (c.width == 0)
+            continue;
+        // the glyphs are clipped to the box (its left edge is boxMin)
+        const float left = t.component().boxMin.x;
+        for (const Vector3& v : t.vertices()){
+            EXPECT_GE(v.x, left - 0.01f);
+            EXPECT_LE(v.x, left + (float)c.width + 0.01f);
+        }
+    }
 }
 
 }  // namespace subsystem_TextLayoutTest_cpp

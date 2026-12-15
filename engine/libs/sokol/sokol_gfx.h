@@ -5164,6 +5164,9 @@ SOKOL_GFX_API_DECL void sg_draw_ex(int base_element, int num_elements, int num_i
 SOKOL_GFX_API_DECL void sg_dispatch(int num_groups_x, int num_groups_y, int num_groups_z);
 SOKOL_GFX_API_DECL void sg_end_pass(void);
 SOKOL_GFX_API_DECL void sg_commit(void);
+// JasperEngine: mid-frame flush (PATCHES.md): submit what the frame recorded so far, outside a pass, without
+// presenting or ending the frame; false inside a pass or after a swapchain pass of the frame
+SOKOL_GFX_API_DECL bool sg_flush(void);
 
 // getting information
 SOKOL_GFX_API_DECL sg_desc sg_query_desc(void);
@@ -6916,6 +6919,8 @@ typedef struct {
     id<MTLRenderCommandEncoder> render_cmd_encoder;
     id<MTLComputeCommandEncoder> compute_cmd_encoder;
     id<CAMetalDrawable> cur_drawable;
+    bool cmd_buffer_presents;   // JasperEngine: mid-frame flush (PATCHES.md): a swapchain pass presents in cmd_buffer
+    bool frame_holds_count;     // JasperEngine: a frame holds an in-flight count (PATCHES.md): a command buffer of this frame took one
     id<MTLBuffer> uniform_buffers[SG_NUM_INFLIGHT_FRAMES];
 } _sg_mtl_backend_t;
 
@@ -16537,6 +16542,7 @@ _SOKOL_PRIVATE void _sg_mtl_begin_pass(const sg_pass* pass, const _sg_attachment
             _SOKOL_UNUSED(cmd_buf);
             dispatch_semaphore_signal(_sg.mtl.sem);
         }];
+        _sg.mtl.frame_holds_count = true;  // JasperEngine: a frame holds an in-flight count (PATCHES.md)
     }
 
     // if this is first pass in frame, get uniform buffer base pointer
@@ -16572,6 +16578,7 @@ _SOKOL_PRIVATE void _sg_mtl_end_pass(const _sg_attachments_ptrs_t* atts) {
     if (nil != _sg.mtl.cur_drawable) {
         [_sg.mtl.cmd_buffer presentDrawable:_sg.mtl.cur_drawable];
         _sg.mtl.cur_drawable = nil;
+        _sg.mtl.cmd_buffer_presents = true;  // JasperEngine: mid-frame flush (PATCHES.md)
     }
 }
 
@@ -16583,6 +16590,21 @@ _SOKOL_PRIVATE void _sg_mtl_commit(void) {
     if (_sg.mtl.cmd_buffer) {
         [_sg.mtl.cmd_buffer commit];
     }
+    // JasperEngine: a frame holds an in-flight count (PATCHES.md): the uniform buffer slot rotates and the
+    // garbage collection frees by frame count, both assuming every frame took one count of the in-flight
+    // semaphore. A frame without a pass took none, so the frame two commits on could write this slot's
+    // uniforms, or free what it released, while a command buffer of the frame before still reads them.
+    // Such a frame takes its count through an empty command buffer, as its first pass would have
+    if (!_sg.mtl.frame_holds_count) {
+        dispatch_semaphore_wait(_sg.mtl.sem, DISPATCH_TIME_FOREVER);
+        id<MTLCommandBuffer> empty_cmd_buffer = [_sg.mtl.cmd_queue commandBufferWithUnretainedReferences];
+        [empty_cmd_buffer addCompletedHandler:^(id<MTLCommandBuffer> cmd_buf) {
+            _SOKOL_UNUSED(cmd_buf);
+            dispatch_semaphore_signal(_sg.mtl.sem);
+        }];
+        [empty_cmd_buffer commit];
+    }
+    _sg.mtl.frame_holds_count = false;
 
     // garbage-collect resources pending for release
     _sg_mtl_garbage_collect(_sg.frame_index);
@@ -16595,6 +16617,23 @@ _SOKOL_PRIVATE void _sg_mtl_commit(void) {
     _sg.mtl.cur_ub_base_ptr = 0;
     // NOTE: MTLCommandBuffer is autoreleased
     _sg.mtl.cmd_buffer = nil;
+    _sg.mtl.cmd_buffer_presents = false;  // JasperEngine: mid-frame flush (PATCHES.md)
+}
+
+// JasperEngine: mid-frame flush (PATCHES.md): the frame's command buffer is enqueued at its first pass,
+// so a command buffer committed and waited for before the frame's commit (a readback) would wait
+// forever behind it. Commit it now; the next pass of the frame opens another one (through the
+// in-flight semaphore, as any command buffer). The frame stays open: the uniform buffer, its offset
+// and the frame index go on, and the garbage collection and rotation wait for sg_commit.
+_SOKOL_PRIVATE bool _sg_mtl_flush(void) {
+    if (_sg.mtl.cmd_buffer_presents) {
+        return false;
+    }
+    if (nil != _sg.mtl.cmd_buffer) {
+        [_sg.mtl.cmd_buffer commit];
+        _sg.mtl.cmd_buffer = nil;
+    }
+    return true;
 }
 
 _SOKOL_PRIVATE void _sg_mtl_apply_viewport(int x, int y, int w, int h, bool origin_top_left) {
@@ -22097,6 +22136,22 @@ _SOKOL_PRIVATE void _sg_vk_commit(void) {
     _sg.vk.render_finished_sem = 0;
 }
 
+// JasperEngine: mid-frame flush (PATCHES.md): the frame's passes are recorded into one command
+// buffer submitted at sg_commit, so a readback before it read what the target held before the
+// frame. Submit what is recorded now (no present semaphores: refused after a swapchain pass); the
+// next pass acquires the next frame slot's command buffers, uniform and staging buffers as at a
+// frame start, after waiting for that slot's fence.
+_SOKOL_PRIVATE bool _sg_vk_flush(void) {
+    SOKOL_ASSERT(_sg.vk.queue);
+    if (_sg.vk.present_complete_sem || _sg.vk.render_finished_sem) {
+        return false;
+    }
+    if (_sg.vk.frame.cmd_buf) {
+        _sg_vk_submit_frame_command_buffers();
+    }
+    return true;
+}
+
 _SOKOL_PRIVATE void _sg_vk_apply_pipeline(_sg_pipeline_t* pip) {
     SOKOL_ASSERT(pip);
     SOKOL_ASSERT(pip->vk.pip);
@@ -22679,6 +22734,17 @@ static inline void _sg_dispatch(int num_groups_x, int num_groups_y, int num_grou
     _sg_dummy_dispatch(num_groups_x, num_groups_y, num_groups_z);
     #else
     #error("INVALID BACKEND");
+    #endif
+}
+
+// JasperEngine: mid-frame flush (PATCHES.md): GL, D3D11 and WebGPU submit in order already
+static inline bool _sg_flush(void) {
+    #if defined(SOKOL_METAL)
+    return _sg_mtl_flush();
+    #elif defined(SOKOL_VULKAN)
+    return _sg_vk_flush();
+    #else
+    return true;
     #endif
 }
 
@@ -26093,6 +26159,15 @@ SOKOL_API_IMPL void sg_commit(void) {
     _sg_notify_commit_listeners();
     _SG_TRACE_NOARGS(commit);
     _sg.frame_index++;
+}
+
+// JasperEngine: mid-frame flush (PATCHES.md)
+SOKOL_API_IMPL bool sg_flush(void) {
+    SOKOL_ASSERT(_sg.valid);
+    if (_sg.cur_pass.in_pass) {
+        return false;
+    }
+    return _sg_flush();
 }
 
 SOKOL_API_IMPL void sg_reset_state_cache(void) {

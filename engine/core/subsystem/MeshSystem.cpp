@@ -2753,6 +2753,7 @@ void MeshSystem::adoptModelReload(const std::shared_ptr<ModelReload>& reload){
             if (prebuilt.second){
                 TextureDataPool::replace(prebuilt.first, prebuilt.second);
                 TexturePool::invalidate(prebuilt.first);
+                TextureDataPool::noteLoadReplacedImage();
             }
         }
     }

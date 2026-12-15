@@ -89,7 +89,9 @@ namespace jasperengine {
         static std::vector<SceneEntry> entries;
         static uint32_t currentId;
         static std::optional<uint32_t> pendingId;
-        static std::map<uint32_t, Scene*> scenePtrs;
+        // never destroyed, as pendingMoves(): a game's global Scene, made before SceneManager's
+        // statics, forgets itself here in the exit handlers (Scene::~Scene)
+        static std::map<uint32_t, Scene*>& scenePtrs();
         // a load factory is building its scenes (and running their scripts' init)
         static bool factoryRunning;
         // the scenes the running load replaced (getUnloadingScenes)
@@ -110,6 +112,10 @@ namespace jasperengine {
         static void logNotLoaded(const char* when, size_t loaded, size_t total);
 #endif
         static size_t loadingCount;
+        // getShaderWorkStamp at the last progress
+        static uint64_t loadingShaderWork;
+        // a switch whose left scenes' texture decodes stop after the new scenes' first update
+        static bool cancelLeftLoads;
         static double loadingProgressTime;
         static float loadingProgress;
         static int loadingHolds;
@@ -129,7 +135,7 @@ namespace jasperengine {
         static Scene* persistentScene;
         static std::function<Scene*()> persistentCreate;
         static std::function<void(Scene*)> persistentDestroy;
-        static std::vector<PendingMove> pendingMoves;
+        static std::vector<PendingMove>& pendingMoves();
         static bool flushingMoves;
         static int startingScenes;
 
@@ -150,7 +156,11 @@ namespace jasperengine {
         static void raiseLoadingScene();
         static void startLoading(uint32_t id);
         static void resetLoadProgress();
+        // moves when a shader, pipeline or warm draw is made or the number waiting changes
+        static uint64_t getShaderWorkStamp();
         static bool isLoadProgressing(size_t loaded, double now);
+        // the first objects of the current stack still loading, by name
+        static std::string describeStillLoading(size_t notLoaded);
         static void getLoadCount(uint32_t id, size_t& loaded, size_t& total);
 
         static Preload* findPreload(uint32_t id);
@@ -208,9 +218,14 @@ namespace jasperengine {
         static void setLoadingDelay(float seconds);
         static float getLoadingDelay();
 
-        // Seconds without load progress before a load stops waiting.
+        // Seconds without load progress (no object finishing, no shader or pipeline made, no texture
+        // decoding; the app's paused frames do not count) before a load stops waiting: the scenes are
+        // shown, what is left goes on loading.
         static void setLoadingTimeout(float seconds);
         static float getLoadingTimeout();
+        // The app is back from a pause (Engine): the timeout counts from now, not from the last frame
+        // before the pause (a backgrounded app may run none).
+        static void restartLoadTimeout();
 
         // True from loadScene() until the new stack has loaded and every hold is released.
         static bool isLoading();

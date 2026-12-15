@@ -1004,7 +1004,7 @@ namespace {
     // ---------------------------------------------------------------- rotations by name (#579)
 
     // Where a scene of format 12 and a prefab of version 11 hold a rotation: a component's key and
-    // its key in that component, or in each element of one of its lists
+    // its key in that component, or in each element of one of its lists (no key: each element is one)
     struct StoredRotation {
         const char* component;
         const char* list;
@@ -1024,54 +1024,89 @@ namespace {
         {"joint3d", nullptr, "targetRotation"},
         {"rotationtween", nullptr, "startRotation"},
         {"rotationtween", nullptr, "endRotation"},
+        {"rotatetracks", "values", nullptr},
+        {"rotatetracks", "inTangents", nullptr},
+        {"rotatetracks", "outTangents", nullptr},
     };
 
-    void nameRotation(YAML::Node owner, const char* key){
-        if (!owner.IsMap())
-            return;
-        YAML::Node value = owner[key];
+    // anything but four numbers is left for the decoder to report (= writes into the node value holds)
+    int nameRotation(YAML::Node value){
         Quaternion rotation;
-        // anything but four numbers is left for the decoder to report
-        if (value && editor::Stream::decodeQuaternionWXYZ(value, rotation))
-            owner[key] = editor::Stream::encodeQuaternion(rotation);
+        if (!value || !editor::Stream::decodeQuaternionWXYZ(value, rotation))
+            return 0;
+        value = editor::Stream::encodeQuaternion(rotation);
+        return 1;
     }
 
-    void nameComponentRotations(const std::string& component, YAML::Node value){
+    int nameRotation(YAML::Node owner, const char* key){
+        return owner.IsMap() && owner[key] ? nameRotation(owner[key]) : 0;
+    }
+
+    // tracksOnly: the lists of rotations only (the repair of scene 13 / prefab 12 below)
+    int nameComponentRotations(const std::string& component, YAML::Node value, bool tracksOnly = false){
         if (!value.IsMap())
-            return;
+            return 0;
+        int named = 0;
         for (const StoredRotation& stored : kStoredRotations){
-            if (component != stored.component)
+            if (component != stored.component || (tracksOnly && stored.key))
                 continue;
             if (!stored.list){
-                nameRotation(value, stored.key);
+                named += nameRotation(value, stored.key);
                 continue;
             }
             YAML::Node list = value[stored.list];
             if (list && list.IsSequence()){
                 for (YAML::Node element : list)
-                    nameRotation(element, stored.key);
+                    named += stored.key ? nameRotation(element, stored.key) : nameRotation(element);
             }
         }
+        return named;
     }
 
     // Every component map below node: a GameObject's, a prefab member's, a prefab instance's
     // overrides, a clipboard's
-    void nameRotationsBelow(YAML::Node node){
+    int nameRotationsBelow(YAML::Node node, bool tracksOnly = false){
+        int named = 0;
         if (node.IsMap()){
             for (auto it = node.begin(); it != node.end(); ++it){
                 if (it->first.IsScalar() && it->first.Scalar() == "components" && it->second.IsMap()){
                     for (auto component = it->second.begin(); component != it->second.end(); ++component){
                         if (component->first.IsScalar())
-                            nameComponentRotations(component->first.Scalar(), component->second);
+                            named += nameComponentRotations(component->first.Scalar(), component->second, tracksOnly);
                     }
                 }else{
-                    nameRotationsBelow(it->second);
+                    named += nameRotationsBelow(it->second, tracksOnly);
                 }
             }
         }else if (node.IsSequence()){
             for (YAML::Node child : node)
-                nameRotationsBelow(child);
+                named += nameRotationsBelow(child, tracksOnly);
         }
+        return named;
+    }
+
+    // The 12 -> 13 / 11 -> 12 step of nightlies 20261211 to 20261213 had no entry for a list of
+    // rotations, so it stamped a Rotate Tracks' values and tangents as the [w, x, y, z] they were, and
+    // the paths that write a migrated document without decoding it (merge-scene, Convert to Sprite
+    // Sheet) wrote them so in files of scene 13 / prefab 12. Four numbers there mean nothing else, and
+    // the decoder refuses them (every key an identity), so a file read at exactly that version has
+    // them named. Keyed on the version read, not the current one: a later step runs after it, and a
+    // file of a later version stays strict
+    const char* const kRotationTracksRepair = "Rotate Tracks values by name {x, y, z, w} (left [w, x, y, z] by nightlies 20261211-13)";
+
+    int rotationTracksRepairVersion(DocumentKind kind){
+        return kind == DocumentKind::Scene ? 13 : (kind == DocumentKind::Prefab ? 12 : -1);
+    }
+
+    void repairRotationTracks(DocumentKind kind, YAML::Node& root, MigrationResult& result){
+        if (result.versionRead != rotationTracksRepairVersion(kind))
+            return;
+        const int named = nameRotationsBelow(root[kind == DocumentKind::Prefab ? "members" : "entities"], true);
+        if (named == 0)
+            return;
+        result.applied.push_back(kRotationTracksRepair);
+        result.log.info("Rotate Tracks: " + std::to_string(named) + (named == 1 ? " key value" : " key values") +
+                        " written as [w, x, y, z] by a nightly of 20261211-13 read in that order");
     }
 
     // ---------------------------------------------------------------- unclipped stick knobs (#570)
@@ -1258,7 +1293,7 @@ MigrationResult StreamMigrations::migrate(DocumentKind kind, YAML::Node& root){
     MigrationResult result;
     result.versionRead = readVersion(kind, root);
     result.versionCurrent = currentVersion(kind);
-    if (!root || !root.IsMap() || result.newer() || result.versionRead == result.versionCurrent)
+    if (!root || !root.IsMap() || result.newer())
         return result;
     // A prefab of version 1 or 2 runs no step: Prefab::loadRegistry converts its layout, which it
     // tells by that version, so the file keeps it. Its rotations are [w, x, y, z] all the same, and
@@ -1269,6 +1304,7 @@ MigrationResult StreamMigrations::migrate(DocumentKind kind, YAML::Node& root){
     }
 
     int version = result.versionRead;
+    repairRotationTracks(kind, root, result);
     for (const Migration& migration : table(kind)){
         if (migration.from != version)
             continue;

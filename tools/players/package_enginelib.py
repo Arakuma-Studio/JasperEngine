@@ -21,6 +21,7 @@ except that Android has one per ABI (arch arm64, armv7, x64):
                             game's configure (-DJASPERENGINE_PREBUILT_ENGINE=<archive>) reads.
                             iOS: JasperEngine.xcframework (device and simulator), the libraries merged
     lib-mt/                 web: the pthreads build (--build-mt), in the same shape
+    licenses/               CORTAO-LICENSE.txt for the renderer's embedded lookup table
     android/prefab/         GameActivity's and Swappy's static libraries and headers (S103 R4)
     android/stub/           a minimal libjasperengine-android.so (S103 R8's template build)
 
@@ -833,6 +834,10 @@ def package(args) -> Path:
             info["prefab"] = prefab
         if configurations:
             info["configurations"] = configurations
+        # Both copies of the renderer (stripped and unstripped) include the mask table.
+        package_player.copy_file(package_player.CORTAO_LICENSE, temp / "licenses" / package_player.CORTAO_LICENSE_NAME)
+        if symbols:
+            package_player.copy_file(package_player.CORTAO_LICENSE, symbols / "licenses" / package_player.CORTAO_LICENSE_NAME)
         files = {}
         for path in sorted(temp.rglob("*")):
             relative = path.relative_to(temp)
