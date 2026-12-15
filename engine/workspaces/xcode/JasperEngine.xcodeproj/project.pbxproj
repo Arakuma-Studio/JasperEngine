@@ -5584,6 +5584,7 @@
 		4A534E47868FAC88E48F174F /* SSAOVariants.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4724A7466E456E017C /* SSAOVariants.h */; };
 		4A534E47D2CA12CAD34C70CC /* PitchShiftFilter.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E470D26905394DB9725 /* PitchShiftFilter.cpp */; settings = {COMPILER_FLAGS = "-ffp-contract=off"; }; };
 		4A534E47D5D476186B82020D /* PitchShiftFilter.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E470D26905394DB9725 /* PitchShiftFilter.cpp */; settings = {COMPILER_FLAGS = "-ffp-contract=off"; }; };
+		4A534E473F54284881A17136 /* EngineRunGuard.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47F9B2CF8BCF9403A6 /* EngineRunGuard.h */; };
 		4A534E4749E6652A47735C64 /* CoreMotion.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4A534E47FBA62C767A0736CC /* CoreMotion.framework */; };
 /* End PBXBuildFile section */
 
@@ -10587,6 +10588,7 @@
 		4A534E479D8008E25DD594A9 /* SSAOFrameStats.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SSAOFrameStats.h; sourceTree = "<group>"; };
 		4A534E4724A7466E456E017C /* SSAOVariants.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SSAOVariants.h; sourceTree = "<group>"; };
 		4A534E470D26905394DB9725 /* PitchShiftFilter.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = PitchShiftFilter.cpp; sourceTree = "<group>"; };
+		4A534E47F9B2CF8BCF9403A6 /* EngineRunGuard.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = EngineRunGuard.h; sourceTree = "<group>"; };
 		4A534E47FBA62C767A0736CC /* CoreMotion.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreMotion.framework; path = System/Library/Frameworks/CoreMotion.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
@@ -13055,6 +13057,7 @@
 				4A534E4786A2C526F4E5A5F7 /* DecalGeometry.h */,
 				4A534E47212FB4A74DF6EE3B /* OffscreenIndicator.cpp */,
 				4A534E470E1030FCAAD74665 /* OffscreenIndicator.h */,
+				4A534E47F9B2CF8BCF9403A6 /* EngineRunGuard.h */,
 			);
 			path = util;
 			sourceTree = "<group>";
@@ -18647,6 +18650,7 @@
 				4A534E47AAA35BD9C68F09AA /* CortaoRenderer.h in Headers */,
 				4A534E47C664B4A029A8456B /* SSAOFrameStats.h in Headers */,
 				4A534E47868FAC88E48F174F /* SSAOVariants.h in Headers */,
+				4A534E473F54284881A17136 /* EngineRunGuard.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
