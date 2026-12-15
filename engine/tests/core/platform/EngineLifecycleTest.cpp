@@ -187,6 +187,10 @@ TEST(EngineLifecycle, LoadingThreadScopeOnTheMainThreadNeverWaits){
         });
         std::_Exit(mainThreadAllAlong && !Engine::isViewLoaded() ? 0 : 1);
     }, ::testing::ExitedWithCode(0), "");
+}
+
+namespace {
+
     // A Lua instance is a registry ref of the run's state; the next run's state numbers its instances
     // again. The run ends (Engine::systemShutdown): the runtime forgets the run's Lua instances (a
     // kept one made the next run skip the init of a new instance with the same ref: Android's second
