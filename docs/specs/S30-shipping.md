@@ -408,6 +408,8 @@ Steam Deck.
         `W-BUILD-SYMBOLS`.
       - Android's Gradle strips the libraries it packages itself. A release bundle carries their
         symbols for Play (`debugSymbolLevel 'FULL'`).
+      - An Android Compile build copies each ABI's unstripped library into `build/symbols/<abi>/`
+        and keeps that folder the same way, whichever engine library it links.
   - Re-validates, writes `release.json` (D11), and renames the staging dir to `<releasesDir>/<name>`.
   - Refuses an existing release name, and release storage that overlaps a build dir.
 - **R24. `publish verify <release>`.** Re-runs R30 on `content/<target>` and compares
