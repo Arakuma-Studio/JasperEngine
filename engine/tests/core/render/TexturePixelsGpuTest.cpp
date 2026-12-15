@@ -7,7 +7,8 @@
 // after apply(), whose upload keeps the texture's sampler, holds level 0 only (a file's mip chain
 // is not sampled stale), and happens only when something was written since the last one. A file
 // texture imported with Read/Write keeps its pixels after its first draw. Driven through Lua: the
-// view loss case is GpuContextGpu.AWrittenTextureKeepsItsPixelsAcrossAViewLoss.
+// view loss case is GpuContextGpu.AWrittenTextureKeepsItsPixelsAcrossAViewLoss. A Texture that reads an
+// image on the CPU (keepCpuData) keeps its pixels against another Texture's release after upload.
 
 #include "Engine.h"
 #include "Scene.h"
@@ -16,9 +17,11 @@
 #include "object/Mesh.h"
 #include "object/Sprite.h"
 #include "pool/TextureDataPool.h"
+#include "pool/TexturePool.h"
 #include "render/TextureRender.h"
 #include "script/LuaBinding.h"
 #include "subsystem/RenderSystem.h"
+#include "texture/Framebuffer.h"
 #include "texture/Texture.h"
 #include "texture/TextureData.h"
 #include "texture/TexturePrepare.h"
@@ -36,6 +39,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -455,6 +459,188 @@ TEST_F(TexturePixelsGpu, ASpriteLoadingAFileAScriptWroteIsWarnedAboutOnce){
     ASSERT_EQ(run("pixelsGpuFile:setPixel(1, 0, 0, 1, 0, 1) pixelsGpuFile:apply()"), "");
     GpuEnvironment::drawFrames(2);
     EXPECT_EQ(warnings(), 1u) << "once per texture, whichever order came first";
+}
+
+// Two Textures of one image: a GPU-only one that releases its pixels after its upload (a material's,
+// releaseDataAfterLoad) and one that reads them on the CPU (keepCpuData, what the spot-mask atlas
+// sets). The reader keeps them whichever comes first, so it does not load again (the ao.png reload
+// loop of merge-queue run 49506357554 and PR run 49520287617); once the reader is gone, a GPU-only
+// use releases them as before.
+namespace {
+
+    struct CpuReaderDecodes {
+        std::shared_ptr<std::atomic<int>> count = std::make_shared<std::atomic<int>>(0);
+        bool wasAsync = Engine::isAsyncLoading();
+        explicit CpuReaderDecodes(const std::string& name){
+            Engine::setAsyncLoading(true);
+            std::shared_ptr<std::atomic<int>> counter = count;
+            TextureDataPool::setDecodeHookForTesting([counter, name](const std::string& path){
+                if (path.find(name) != std::string::npos)
+                    (*counter)++;
+            });
+        }
+        ~CpuReaderDecodes(){
+            TextureDataPool::setDecodeHookForTesting(nullptr);
+            Engine::setAsyncLoading(wasAsync);
+        }
+        int decodes() const{ return count->load(); }
+    };
+
+    bool cpuReaderLoaded(Texture& texture){
+        return GpuEnvironment::runFrames([&texture](){ return texture.load().state == ResourceLoadState::Finished; }, 300);
+    }
+
+    bool cpuReaderHasPixels(const Texture& texture){
+        return texture.hasData() && (texture.getData().hasPixels() || texture.getData().hasLevels());
+    }
+
+    // the reader asks for its pixels every frame, as the atlas does
+    void cpuReaderFrames(Texture& reader, int frames){
+        for (int frame = 0; frame < frames; frame++){
+            reader.load();
+            GpuEnvironment::drawFrames(1);
+        }
+    }
+
+}
+
+// the editor's cycle: the GPU-only use uploads and releases first (on the main thread its release
+// runs at once), the reader loads the image again; then each swap of the entry (the cook queue's
+// replace + invalidate, a progressive load's rest) makes the GPU-only use upload the new copy, and
+// that upload released the reader's pixels: one more load of the reader per swap
+TEST_F(TexturePixelsGpu, ACpuReaderKeepsThePixelsAGpuOnlyUseReleasesAfterItsUpload){
+    TempDir dir;
+    const std::string path = halvesPng(dir, "cpu-reader-after");
+    CpuReaderDecodes decodes("cpu-reader-after");
+    Texture gpu(path);
+    ASSERT_TRUE(gpu.isReleaseDataAfterLoad()) << "a file's default";
+    ASSERT_TRUE(cpuReaderLoaded(gpu));
+    TextureRender fallback;
+    ASSERT_NE(gpu.getRender(&fallback), &fallback) << "its upload, which released its pixels";
+    Texture reader(path);
+    reader.setKeepCpuData(true);
+    ASSERT_TRUE(cpuReaderLoaded(reader));
+    const int afterReader = decodes.decodes();
+    EXPECT_LE(afterReader, 2) << "at most one load more: the release that came before the reader";
+    const std::string id = reader.getId();
+    for (int swap = 0; swap < 3; swap++){
+        TextureSource source;
+        ASSERT_TRUE(TextureDataPool::getSource(id, source));
+        TextureDataPool::replace(id, TextureDataPool::shareDecoded(TextureDataPool::decode(id, source)));
+        TexturePool::invalidate(id);
+        ASSERT_NE(gpu.getRender(&fallback), &fallback) << "swap " << swap << ": the GPU-only use uploads the new copy";
+        cpuReaderFrames(reader, 3);
+        EXPECT_TRUE(cpuReaderHasPixels(reader)) << "swap " << swap << ": the reader keeps the pixels";
+    }
+    EXPECT_EQ(decodes.decodes(), afterReader) << "no load of the reader per swap";
+    EXPECT_EQ(TextureDataPool::describeLoading(8, false), "");
+}
+
+TEST_F(TexturePixelsGpu, AGpuOnlyUseLoadedAfterACpuReaderLeavesItThePixels){
+    TempDir dir;
+    const std::string path = halvesPng(dir, "cpu-reader-first");
+    CpuReaderDecodes decodes("cpu-reader-first");
+    Texture reader(path);
+    reader.setKeepCpuData(true);
+    ASSERT_TRUE(cpuReaderLoaded(reader));
+    Texture gpu(path);
+    ASSERT_TRUE(cpuReaderLoaded(gpu));
+    TextureRender fallback;
+    ASSERT_NE(gpu.getRender(&fallback), &fallback);
+    cpuReaderFrames(reader, 30);
+    EXPECT_TRUE(cpuReaderHasPixels(reader));
+    EXPECT_EQ(decodes.decodes(), 1);
+    EXPECT_EQ(TextureDataPool::describeLoading(8, false), "");
+}
+
+TEST_F(TexturePixelsGpu, ACpuReaderAloneKeepsItsPixels){
+    TempDir dir;
+    const std::string path = halvesPng(dir, "cpu-reader-alone");
+    CpuReaderDecodes decodes("cpu-reader-alone");
+    Texture reader(path);
+    reader.setKeepCpuData(true);
+    ASSERT_TRUE(cpuReaderLoaded(reader));
+    cpuReaderFrames(reader, 10);
+    EXPECT_TRUE(cpuReaderHasPixels(reader));
+    EXPECT_EQ(decodes.decodes(), 1);
+    EXPECT_TRUE(TextureDataPool::isCpuRead(reader.getId()));
+}
+
+TEST_F(TexturePixelsGpu, AGpuOnlyUseReleasesThePixelsOnceNoCpuReaderHoldsThem){
+    TempDir dir;
+    const std::string path = halvesPng(dir, "cpu-reader-gone");
+    std::string id;
+    {
+        Texture reader(path);
+        reader.setKeepCpuData(true);
+        ASSERT_TRUE(cpuReaderLoaded(reader));
+        id = reader.getId();
+        EXPECT_TRUE(TextureDataPool::isCpuRead(id));
+    }
+    EXPECT_FALSE(TextureDataPool::isCpuRead(id)) << "the count goes with its reader";
+    Texture gpu(path);
+    ASSERT_TRUE(cpuReaderLoaded(gpu));
+    TextureRender fallback;
+    ASSERT_NE(gpu.getRender(&fallback), &fallback);
+    GpuEnvironment::drawFrames(3);
+    EXPECT_FALSE(cpuReaderHasPixels(gpu)) << "released after its upload, as without a reader";
+}
+
+// a reader whose image changes or goes (a spot light's mask set to another or to none, with no load
+// after it) stops counting the old one at once
+TEST_F(TexturePixelsGpu, AReaderGivenAnotherImageOrNoneStopsHoldingTheOldOne){
+    TempDir dir;
+    const std::string first = halvesPng(dir, "cpu-reader-old");
+    const std::string second = halvesPng(dir, "cpu-reader-new");
+    Texture reader(first);
+    reader.setKeepCpuData(true);
+    ASSERT_TRUE(cpuReaderLoaded(reader));
+    const std::string oldId = reader.getId();
+    ASSERT_TRUE(TextureDataPool::isCpuRead(oldId));
+    reader.setPath(second);
+    EXPECT_FALSE(TextureDataPool::isCpuRead(oldId)) << "another image: the old one is not held";
+    EXPECT_TRUE(TextureDataPool::isCpuRead(reader.getId()));
+    Texture gpu(first);
+    ASSERT_TRUE(cpuReaderLoaded(gpu));
+    TextureRender fallback;
+    ASSERT_NE(gpu.getRender(&fallback), &fallback);
+    GpuEnvironment::drawFrames(3);
+    EXPECT_FALSE(cpuReaderHasPixels(gpu)) << "the old image's GPU-only use releases again";
+    const std::string newId = reader.getId();
+    reader = Texture();
+    EXPECT_FALSE(TextureDataPool::isCpuRead(newId)) << "none: nothing held";
+}
+
+// a reader switched to a framebuffer (setFramebuffer) no longer holds the image it read
+TEST_F(TexturePixelsGpu, AReaderSwitchedToAFramebufferStopsHoldingItsImage){
+    TempDir dir;
+    const std::string path = halvesPng(dir, "cpu-reader-to-target");
+    Framebuffer target;
+    Texture reader(path);
+    reader.setKeepCpuData(true);
+    ASSERT_TRUE(cpuReaderLoaded(reader));
+    const std::string oldId = reader.getId();
+    ASSERT_TRUE(TextureDataPool::isCpuRead(oldId));
+    reader.setFramebuffer(&target);
+    EXPECT_FALSE(TextureDataPool::isCpuRead(oldId)) << "a framebuffer: the image is not held";
+    Texture gpu(path);
+    ASSERT_TRUE(cpuReaderLoaded(gpu));
+    TextureRender fallback;
+    ASSERT_NE(gpu.getRender(&fallback), &fallback);
+    GpuEnvironment::drawFrames(3);
+    EXPECT_FALSE(cpuReaderHasPixels(gpu)) << "the image's GPU-only use releases again";
+}
+
+TEST_F(TexturePixelsGpu, WithoutACpuReaderAGpuOnlyUseReleasesItsPixelsAsBefore){
+    TempDir dir;
+    const std::string path = halvesPng(dir, "cpu-reader-none");
+    Texture gpu(path);
+    ASSERT_TRUE(cpuReaderLoaded(gpu));
+    EXPECT_FALSE(TextureDataPool::isCpuRead(gpu.getId()));
+    TextureRender fallback;
+    ASSERT_NE(gpu.getRender(&fallback), &fallback);
+    GpuEnvironment::drawFrames(3);
+    EXPECT_FALSE(cpuReaderHasPixels(gpu));
 }
 
 }  // namespace TexturePixelsGpuTest_cpp

@@ -443,6 +443,11 @@ bool editor::Exporter::buildAndroidLibraries() {
                 return false;
             }
             Out::warning("Engine library %s: %s; building the engine in the shared compile tree", chosen.id.c_str(), reason.c_str());
+            {
+                // the refused configure's errors are not the build's
+                std::lock_guard<std::mutex> lock(progressMutex);
+                progress.abandonedLogId = Out::lastLogId();
+            }
             chosen.prebuilt = false;
             chosen.reason = reason;
         }

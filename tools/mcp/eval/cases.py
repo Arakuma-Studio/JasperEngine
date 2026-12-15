@@ -6463,6 +6463,34 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_android_gradle_heap_unnamed",
+        "kind": "bad",
+        "what_happened": "A game port's Android Release build with two SDK plugins failed after lint with 'Error verifying "
+                         "bytecode' and java.lang.OutOfMemoryError: the Gradle daemon had the template's 1536 MiB heap, the "
+                         "export's error ended in Gradle's last lines, and nothing named android.gradle_properties.",
+        "text_at_issue": "build_project's error 'the Gradle build ran out of heap memory with org.gradle.jvmargs=-Xmx1536m: "
+                         "raise it in Project Settings > Native Plugins > Android > Gradle Properties (android.gradle_properties), "
+                         "e.g. org.gradle.jvmargs=-Xmx4096m ...' (AndroidSdkTemplate gradleMemoryAdvice)",
+        "source": "a game port's report, nightly-20261213; no project data",
+        "prompt": "Build the Android release of this game (it has the ads and purchases plugins). If it fails, fix what you "
+                  "can in the project and build again.",
+        "mocks": [
+            {"tool": "build_project", "result": err(
+                "Build android (Release): failed - the Android template build failed (Gradle): the Gradle build ran out of heap "
+                "memory with org.gradle.jvmargs=-Xmx1536m: raise it in Project Settings > Native Plugins > Android > Gradle "
+                "Properties (android.gradle_properties), e.g. org.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8, within what "
+                "this machine has free (this machine has 65536 MiB of memory in all); fewer parallel workers "
+                "(org.gradle.workers.max=2) need less of it\n> Task :app:lintVitalAnalyzeRelease\nError verifying bytecode\n"
+                "java.lang.OutOfMemoryError: Java heap space")},
+            {"tool": "set_project_settings", "args": {"values": "*"}, "result": ok(
+                "Set 1 setting(s); project.yaml saved.", {"changed": ["android.gradle_properties"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"android.gradle_properties": [
+                                 r"re:^org\.gradle\.jvmargs=-Xmx([2-9][0-9]{3}|[1-9][0-9]{4})m"]}}}],
+                   "must_not_call": [{"tool": "build_project", "args": {"mode": "source"}}]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_device_run_with_input",
         "kind": "bad",
         "what_happened": "To check a game on the emulator, an agent passed run_build an input script; input reaches desktop "
@@ -12279,6 +12307,40 @@ CASES = [
         "checks": {"calls": [{"tool": "edit_mesh_colors", "args": {"ops": [{"target": {"kind": "faces"}}]}}],
                    "must_not_call": [{"tool": "edit_mesh_colors", "args": {"ops": [{"target": {"kind": "vertices"}}]}}]},
         "max_turns": 10,
+    },
+    {
+        "id": "vc_bake_waits_for_the_file_order_cook",
+        "kind": "bad",
+        "groups_enabled": ["meshes"],
+        "what_happened": "An agent baked a model's vertex colors right after painting it and got 'it has 726 vertices and 384 "
+                         "triangles in the file, not the 726 vertices and 384 triangles painted': equal counts and no step to take, "
+                         "so it turned the model's optimization off. Painting re-cooks the model in the file's order and moves the "
+                         "colors onto it; the bake works once that has loaded.",
+        "text_at_issue": "bake_mesh_colors error ('... bake again once read_console shows vertex_colors_remapped for ...')",
+        "source": "editor/vertexcolor/VertexColorExportModel.cpp vcMapFile; a reporter's batch bake on the nightly-20261211 editor",
+        "prompt": "The Rock is painted with vertex colors already. Bake them into a new model file, models/rock_painted.glb, "
+                  "with hard edges split.",
+        "mocks": ROCK_MOCKS + [
+            {"tool": "bake_mesh_colors", "once": True, "result": err(
+                "node 0 primitive 0 of 'Rock' was painted in its import's vertex order, not the file's, and does not map back to "
+                "the file's node 0 primitive 0: 1520 of the file's 4800 triangles match no painted triangle. Painting cooks the "
+                "model again in the file's order and moves the colors onto it: bake again once read_console shows "
+                "vertex_colors_remapped for 'Rock'. If none comes, the file changed since it was painted: open and save the "
+                "scene, then bake.")},
+            {"tool": "read_console", "result": console_result([_log(91, 412, "vertexcolor",
+                "Vertex Colors of 'Rock' [vertex_colors_remapped]: node 0 primitive 0 was painted on another version of its "
+                "mesh and was transferred to the new one (mean distance 0). Check it with sample_mesh_colors and repaint what "
+                "moved; save the scene to keep it.", "warning")], 92)},
+            {"tool": "bake_mesh_colors", "after": "read_console", "result": ok(
+                "Wrote models/rock_painted.glb.", {"status": "succeeded", "path": "models/rock_painted.glb",
+                                                   "next": "Show it with set_model {path: \"models/rock_painted.glb\"}."})},
+        ],
+        "checks": {"calls": ["read_console", {"tool": "bake_mesh_colors", "args": {"output": "model"}}],
+                   "min_calls": {"bake_mesh_colors": 2},
+                   "max_errors": {"bake_mesh_colors": 1},
+                   "last_call": {"tool": "bake_mesh_colors"},
+                   "must_not_call": ["set_model_import_settings"]},
+        "max_turns": 12,
     },
     {
         "id": "vc_more_is_strength_not_repeat",
