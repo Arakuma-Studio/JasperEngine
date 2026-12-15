@@ -8,6 +8,7 @@
 #include "asset/AssetIndex.h"
 #include "asset/AssetFileWrite.h"
 #include "shader/ShaderManifest.h"
+#include "util/Util.h"
 
 #include "json.hpp"
 #include "yaml-cpp/yaml.h"
@@ -491,35 +492,46 @@ TextureInference TextureTypeInference::fromEdges(const Project& project, const s
             }
             return {};
         };
-        // the shader of the same material or component: its edge shares the field's prefix
+        // the shader of the same material or component, as its value names it (the reference the
+        // manifest registry takes: a library shader, a fork's base, "vert|frag" or a .frag)
         const std::string prefix = edge.field.substr(0, edge.field.rfind("shaderTextures"));
-        for (const DepEdge& sibling : index.fileEdgesOf(edge.referrer)){
-            if (sibling.kind != DepEdgeKind::MaterialShader && sibling.field != prefix + "customShader" && sibling.field != prefix + "shader")
-                continue;
-            if (sibling.field.compare(0, prefix.size(), prefix) != 0)
-                continue;
-            const std::vector<TextureSlot> slots = slotsOf(ShaderManifests::get(sibling.targetPath));
-            if (!slots.empty())
-                return slots;
-        }
-        // a library shader is no file, so no edge: the material's own shader value names it (a
-        // fork's too, when the index has no edge for it yet)
-        const FieldLocatorParts parts = parseFieldLocator(prefix + "shader");
         const ReferrerFile& file = referrerFile(edge.referrer);
         std::string shader;
-        if (parts.hasEntity && !parts.component.empty()){
-            auto components = file.componentNodes.find(parts.entity);
-            std::string key;
-            try{
-                key = Catalog::getComponentName(Catalog::getComponentType(parts.component), true);
-            }catch (const std::exception&){
-                key.clear();
+        for (const char* key : {"shader", "customShader"}){
+            const FieldLocatorParts parts = parseFieldLocator(prefix + key);
+            if (parts.hasEntity && !parts.component.empty()){
+                auto components = file.componentNodes.find(parts.entity);
+                std::string component;
+                try{
+                    component = Catalog::getComponentName(Catalog::getComponentType(parts.component), true);
+                }catch (const std::exception&){
+                    component.clear();
+                }
+                if (components != file.componentNodes.end() && !component.empty())
+                    shader = scalarAtPath(components->second[component], parts.field);
+            }else if (parts.scope == "material"){
+                // a .material file: the material is the document
+                shader = scalarAtPath(file.root, parts.field);
             }
-            if (components != file.componentNodes.end() && !key.empty())
-                shader = scalarAtPath(components->second[key], parts.field);
-        }else if (parts.scope == "material"){
-            // a .material file: the material is the document
-            shader = scalarAtPath(file.root, parts.field);
+            if (!shader.empty())
+                break;
+        }
+        // else its two file edges (a value the index read before the file changed): one reference
+        // of the pair, never a lone .vert, which no manifest is named by
+        if (shader.empty()){
+            std::string vert, frag;
+            for (const DepEdge& sibling : index.fileEdgesOf(edge.referrer)){
+                if (sibling.kind != DepEdgeKind::MaterialShader && sibling.field != prefix + "customShader" && sibling.field != prefix + "shader")
+                    continue;
+                if (sibling.field.compare(0, prefix.size(), prefix) != 0)
+                    continue;
+                const std::string extension = lowerExtensionOf(sibling.targetPath);
+                if (extension == ".vert" && vert.empty())
+                    vert = sibling.targetPath;
+                else if (extension == ".frag" && frag.empty())
+                    frag = sibling.targetPath;
+            }
+            shader = !vert.empty() && !frag.empty() ? Util::makeCustomShader(vert, frag) : frag;
         }
         if (!shader.empty()){
             const std::vector<TextureSlot> slots = slotsOf(ShaderManifests::get(shader));
@@ -572,17 +584,43 @@ TextureInference TextureTypeInference::fromEdges(const Project& project, const s
 }
 
 std::vector<std::string> TextureTypeInference::conflicts(TextureImportType type, const TextureInference& references){
-    std::vector<std::string> out;
+    // one line per kind of conflict, not per reference (a texture forty materials bind is one
+    // decision): its first reference, how many more, and the type that ends it
+    struct Kind {
+        std::string what;       // "a normal slot binds this default texture"
+        std::string fix;        // "" when no type ends it
+        std::string first;
+        size_t count = 0;
+    };
+    std::vector<Kind> kinds;
+    auto add = [&](const std::string& what, const std::string& fix, const std::string& where){
+        for (Kind& kind : kinds){
+            if (kind.what == what){
+                kind.count++;
+                return;
+            }
+        }
+        kinds.push_back({what, fix, where, 1});
+    };
     for (const TextureReferenceUse& use : references.uses){
         const bool colourSlot = use.slot == TextureSlot::Color;
         if (type == TextureImportType::Normal && colourSlot)
-            out.push_back("a colour slot binds this normal map: " + use.where);
+            add("a colour slot binds this normal map", "default", use.where);
         else if (type != TextureImportType::Normal && use.slot == TextureSlot::Normal)
-            out.push_back(std::string("a normal slot binds this ") + textureImportTypeName(type) + " texture: " + use.where);
+            add(std::string("a normal slot binds this ") + textureImportTypeName(type) + " texture", "normal", use.where);
         else if (type == TextureImportType::SingleChannel && (colourSlot || use.slot == TextureSlot::Sprite || use.slot == TextureSlot::UI))
-            out.push_back("a colour slot binds this single-channel texture: " + use.where);
+            add("a colour slot binds this single-channel texture", "default", use.where);
         else if (type == TextureImportType::HDR && (use.slot == TextureSlot::UI || use.slot == TextureSlot::Sprite))
-            out.push_back("an HDR texture is used as a sprite or UI image: " + use.where);
+            add("an HDR texture is used as a sprite or UI image", "", use.where);
+    }
+    std::vector<std::string> out;
+    for (const Kind& kind : kinds){
+        std::string line = kind.what + ": " + kind.first;
+        if (kind.count > 1)
+            line += " (and " + std::to_string(kind.count - 1) + " more reference(s))";
+        if (!kind.fix.empty())
+            line += "; its type " + kind.fix + " ends it, the other import settings stay";
+        out.push_back(line);
     }
     return out;
 }
