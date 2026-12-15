@@ -182,7 +182,52 @@ std::string lower(std::string text) {
     return text;
 }
 
-// Lines of the reference docs matching every word of the query, with their section heading
+bool isIdentChar(char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+}
+
+// The identifier a line defines, lower-case, or "": a heading's first word ("### Sprite"), or the
+// last name of the identifier chain that opens a table row or list item ("| `Input.getKey(key)` |"
+// -> getkey, "- **TransitionKind**" -> transitionkind), as the API references write their entries
+std::string definedName(const std::string& line) {
+    size_t at = std::string::npos;
+    if (line.rfind("#", 0) == 0) {
+        at = line.find_first_not_of("# ");
+    } else {
+        for (const char* opener : {"| `", "- `", "- **"}) {
+            if (line.rfind(opener, 0) == 0) at = std::string(opener).size();
+        }
+    }
+    if (at == std::string::npos || at >= line.size()) return "";
+    std::string last;
+    size_t i = at;
+    while (i < line.size()) {
+        const size_t start = i;
+        while (i < line.size() && isIdentChar(line[i])) i++;
+        if (i == start) break;
+        last = line.substr(start, i - start);
+        if (i < line.size() && (line[i] == '.' || line[i] == ':')) {
+            while (i < line.size() && (line[i] == '.' || line[i] == ':')) i++;
+            continue;
+        }
+        break;
+    }
+    return lower(last);
+}
+
+// word (lower-case) found in l (lower-case) as a whole identifier, not inside a longer one
+bool wholeIdentifier(const std::string& l, const std::string& word) {
+    for (size_t at = l.find(word); at != std::string::npos; at = l.find(word, at + 1)) {
+        const size_t end = at + word.size();
+        if ((at == 0 || !isIdentChar(l[at - 1])) && (end >= l.size() || !isIdentChar(l[end]))) return true;
+    }
+    return false;
+}
+
+// Lines of the reference docs matching every word of the query, with their section heading. The
+// line that defines a query word comes first, an API reference's before a guide's (a guide that
+// names the symbol in passing must not push its reference out of a capped window), then the
+// match quality, then the docs' order
 Json searchDocs(const std::string& query, size_t maxResults) {
     std::vector<std::string> words;
     {
@@ -193,6 +238,7 @@ Json searchDocs(const std::string& query, size_t maxResults) {
     Json hits = Json::array();
     if (words.empty()) return hits;
     struct Hit {
+        int tier;   // 2: defines a query word in an API reference, 1: defines it elsewhere, 0: mentions it
         int score;
         Json data;
     };
@@ -200,15 +246,19 @@ Json searchDocs(const std::string& query, size_t maxResults) {
     struct Piece {
         std::string uri;
         const std::string* text;
+        bool reference;
     };
     std::vector<Piece> pieces;
     for (const Doc& doc : docs()) {
+        const bool reference = doc.name == "lua-api" || doc.name == "lua-api-reference" || doc.name == "cpp-scripting";
         if (doc.sections.empty()) {
-            pieces.push_back({"jasper://docs/" + doc.name, &doc.text});
+            pieces.push_back({"jasper://docs/" + doc.name, &doc.text, reference});
             continue;
         }
-        pieces.push_back({"jasper://docs/" + doc.name, &doc.intro});
-        for (const DocSection& section : doc.sections) pieces.push_back({"jasper://docs/" + doc.name + "/" + section.slug, &section.text});
+        pieces.push_back({"jasper://docs/" + doc.name, &doc.intro, reference});
+        for (const DocSection& section : doc.sections) {
+            pieces.push_back({"jasper://docs/" + doc.name + "/" + section.slug, &section.text, reference});
+        }
     }
     for (const Piece& piece : pieces) {
         std::istringstream in(*piece.text);
@@ -225,17 +275,22 @@ Json searchDocs(const std::string& query, size_t maxResults) {
             int score = 0;
             bool all = true;
             for (const std::string& word : words) {
-                if (l.find(word) != std::string::npos) score += 10;
+                if (l.find(word) != std::string::npos) score += 10 + (wholeIdentifier(l, word) ? 2 : 0);
                 else if (lower(heading).find(word) != std::string::npos) score += 4;
                 else all = false;
             }
             if (!all || score == 0) continue;
+            const std::string defined = definedName(line);
+            const bool defines = !defined.empty() && std::find(words.begin(), words.end(), defined) != words.end();
             std::string text = line;
             if (text.size() > 300) text = text.substr(0, 300) + " ...";
-            scored.push_back({score, Json{{"doc", piece.uri}, {"section", heading}, {"line", number}, {"text", text}}});
+            scored.push_back({defines ? (piece.reference ? 2 : 1) : 0, score,
+                              Json{{"doc", piece.uri}, {"section", heading}, {"line", number}, {"text", text}}});
         }
     }
-    std::stable_sort(scored.begin(), scored.end(), [](const Hit& a, const Hit& b) { return a.score > b.score; });
+    std::stable_sort(scored.begin(), scored.end(), [](const Hit& a, const Hit& b) {
+        return a.tier != b.tier ? a.tier > b.tier : a.score > b.score;
+    });
     for (const Hit& hit : scored) {
         if (hits.size() >= maxResults) break;
         hits.push_back(hit.data);

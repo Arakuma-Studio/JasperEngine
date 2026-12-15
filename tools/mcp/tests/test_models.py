@@ -19,6 +19,8 @@
   its scene leaves the file as it was.
 - A reimport of an FBX keeps the Transform a scene set on a part of a placed model and leaves the saved
   scene saved (the arcade port's report: no issue).
+- #1061: model.removedParts leaves parts out of one instance (no GameObject), kept through a reopen,
+  listed by get_model_info; a prefab instance refuses it.
 - OBJ materials: set_model keeps a submesh's .material link (its values, reported truthfully) when
   the file changes, and needs a Mesh (#567); a value written into a linked material says it unlinked
   it and how to keep the link (#568); create_entity's material values survive the async OBJ load
@@ -560,6 +562,62 @@ async def test_reimport_keeps_a_placed_part(ed: Editor):
     position = await part_position()
     ed.check(abs(position[0] - 4.8) < 1e-3, f"the x the scene set stays after the reimport: {position!r}")
     ed.check(not await modified(), "nothing the scene stores changed: it stays saved")
+    await ed.call("close_scene", scene=sid, unsaved="discard")
+
+
+async def test_model_removed_parts(ed: Editor):
+    """#1061: a model's Removed Parts (model.removedParts) leave a part out of one instance: no GameObject, the file
+    unchanged, kept through a save and reopen; get_model_info lists them, a path the file lacks is kept and said,
+    [] brings the part back; delete_entities on a part names the route; a prefab instance refuses with the way on."""
+    models = ed.project / "assets" / "models"
+    models.mkdir(parents=True, exist_ok=True)   # (run alone, without test_setup)
+    (models / "parts.fbx").write_text(arcade_fbx("parts"))
+    await ed.call("sync_files", paths=["assets/models/parts.fbx"])
+    sid = (await ed.call("create_scene", name="Parts", type="3D", path="scenes/RemovedParts"))["scene"]["id"]
+    model = (await ed.call("create_entity", scene=sid, type="model", name="Arcade", model="assets/models/parts.fbx",
+                           values={"model": {"preserveHierarchy": False}}))["entity_id"]
+    await model_info(ed, model, scene=sid)
+
+    async def part_names():
+        children = (await ed.call("get_entity", scene=sid, entity=model, detail="summary"))["children"]
+        return {c["name"]: c["id"] for c in children}
+
+    parts = await part_names()
+    ed.check("Plane" in parts and "Arcades" in parts, f"both parts: {parts!r}")
+    msg = await ed.check_error("delete_entities", scene=sid, entities=[parts["Plane"]], contains="removedParts")
+    ed.check_in("set_entity_state", msg, "the old routes stay named")
+
+    info = await model_info(ed, model, scene=sid)
+    plane = next(n for n in info["mesh_nodes"] if n["name"] == "Plane")
+    path = plane["path"]
+    ed.check(path.endswith("Plane"), f"mesh_nodes[].path names the node: {plane!r}")
+    await ed.call("set_properties", scene=sid, entity=model, values={"model": {"removedParts": [path]}})
+    ed.check("Plane" not in await part_names(), "the part has no GameObject")
+    info = await model_info(ed, model, scene=sid)
+    ed.check_eq(info.get("removed_parts"), [{"path": path, "in_file": True}], f"{info!r}")
+    ed.check(next(n for n in info["mesh_nodes"] if n["name"] == "Plane").get("removed") is True, f"{info['mesh_nodes']!r}")
+
+    await ed.call("save_scene", scene=sid)
+    await ed.call("close_scene", scene=sid, unsaved="discard")
+    sid = (await ed.call("open_scene", scene="scenes/RemovedParts.scene"))["scene"]["id"]
+    await model_info(ed, model, scene=sid)
+    ed.check("Plane" not in await part_names(), "still out after a reopen")
+    ed.check("Arcades" in await part_names(), "the other part is there")
+
+    got = await ed.call("set_properties", scene=sid, entity=model, values={"model": {"removedParts": [path, "Nope"]}})
+    ed.check(any("\"Nope\"" in w for w in got.get("warnings", [])), f"a path the file lacks is said: {got!r}")
+    info = await model_info(ed, model, scene=sid)
+    ed.check_eq(info.get("removed_parts"), [{"path": path, "in_file": True}, {"path": "Nope", "in_file": False}], "and kept")
+
+    await ed.call("set_properties", scene=sid, entity=model, values={"model": {"removedParts": []}})
+    ed.check("Plane" in await part_names(), "[] brings the part back")
+    await ed.call("undo")
+    ed.check("Plane" not in await part_names(), "one undo")
+
+    await ed.call("create_prefab", scene=sid, entity=model, path="prefabs/PartsArcade.prefab")
+    msg = await ed.check_error("set_properties", scene=sid, entity=model, values={"model": {"removedParts": []}},
+                               contains="prefab_mode")
+    ed.check_in("instance of the prefab", msg)
     await ed.call("close_scene", scene=sid, unsaved="discard")
 
 

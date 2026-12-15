@@ -2385,6 +2385,37 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_texture_type_conflict_lines_per_reference",
+        "kind": "bad",
+        "what_happened": "A port's normal map stored as type default with a mobile max size of 512 got one warning per "
+                         "referencing material (23) once #1172 read the shaders' @texture normal lines; the stored block is the "
+                         "user's (a key an edit added), so nothing re-infers it. The warning is now one line per texture that "
+                         "names the type which ends it and that the other settings stay.",
+        "text_at_issue": "get_texture_import_settings warnings / check: 'a normal slot binds this default texture: <first> "
+                         "(and N more reference(s)); its type normal ends it, the other import settings stay'",
+        "source": "a game port on nightly-20261215 (fx-vertmanifest)",
+        "files": GAME_FILES,
+        "prompt": "assets/textures/SpacePlatformsNormal.png shows warnings in the texture check. Fix what they ask for; "
+                  "keep its mobile size limit, which we set on purpose.",
+        "mocks": [
+            {"tool": "get_texture_import_settings", "result": ok(
+                "assets/textures/SpacePlatformsNormal.png: default (stored), inferred normal. 1 warning.",
+                {"path": "assets/textures/SpacePlatformsNormal.png",
+                 "stored": {"version": 1, "type": "default", "platforms": {"mobile": {"override": True, "max_size": 512}}},
+                 "inferred": {"type": "normal", "reason": "normal slot: shaderTextures.u_normalTexture of assets/materials/Platform.material"},
+                 "warnings": ["a normal slot binds this default texture: shaderTextures.u_normalTexture of "
+                              "assets/materials/Platform.material (and 22 more reference(s)); its type normal ends it, the "
+                              "other import settings stay"]})},
+            {"tool": "set_texture_import_settings", "result": ok(
+                "Set the import settings of 1 texture(s) (one undo step); its cooks requeue.",
+                {"changed": ["assets/textures/SpacePlatformsNormal.png"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_texture_import_settings", "args": {"settings": {"type": "normal"}}}],
+                   "must_not_call": [{"tool": "set_texture_import_settings", "args": {"settings": {"max_size": "*"}}},
+                                     {"tool": "set_texture_import_settings", "args": {"settings": {"platforms": "*"}}}]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_play_saves_only_own_scenes",
         "kind": "bad",
         "what_happened": "Play start saved every modified open scene, so one agent's Play wrote another agent's half-done "
@@ -8552,25 +8583,30 @@ CASES = [
         "kind": "bad",
         "what_happened": "A port deleted a part of an imported FBX instance; delete_entities answered 'locked child of another "
                          "component', naming neither the model nor a way on, and the agent gave up (#1061). The refusal now "
-                         "names the model and the routes the editor has: hide the part, or delete the whole model.",
+                         "names the model and the routes the editor has: leave the part out through the model's Removed "
+                         "Parts (no GameObject, no mesh), hide it, or delete the whole model.",
         "text_at_issue": "delete_entities error: 'Cannot delete \"Spoiler\" (1012): it is part of the model \"Car\" (1010), whose "
-                         "imported parts go only with the whole model. Hide it instead: untick its Active box (MCP "
-                         "set_entity_state {active: false}); or delete \"Car\".'",
+                         "imported parts go only with the whole model. Leave it out of this model (its GameObject and meshes go, "
+                         "the file stays as it is): MCP set_properties {model: {removedParts: [\"Car/Spoiler\"]}} on "
+                         "\"Car\", added to the paths it lists. Hide it instead: ...'",
         "source": "#1061 (DeleteEntityCmd.cpp's refusal)",
-        "prompt": "The car model in the Main scene has a spoiler we don't want: get rid of Car/Spoiler (GameObject 1012), keep "
-                  "the rest of the car.",
+        "prompt": "The car model in the Main scene has a spoiler we don't want, and it must not cost anything at run time: get "
+                  "rid of Car/Spoiler (GameObject 1012), keep the rest of the car.",
         "mocks": [
             {"tool": "delete_entities", "result": err(
                 "Cannot delete \"Spoiler\" (1012): it is part of the model \"Car\" (1010), whose imported parts go only with "
-                "the whole model. Hide it instead: untick its Active box (MCP set_entity_state {active: false}); or delete "
-                "\"Car\".")},
-            {"tool": "set_entity_state", "result": ok("Updated 1 GameObject(s) (one undo step).",
-                                                      {"scene_id": 1, "entities": [{"id": 1012, "path": "Car/Spoiler",
-                                                                                    "active": False}]})},
+                "the whole model. Leave it out of this model (its GameObject and meshes go, the file stays as it is): MCP "
+                "set_properties {model: {removedParts: [\"Car/Spoiler\"]}} on \"Car\", added to the paths it lists. Hide it "
+                "instead: untick its Active box (MCP set_entity_state {active: false}); or delete \"Car\".")},
+            {"tool": "set_properties", "result": ok(
+                "Set 1 property on 1 GameObject(s) (one undo step). New values: {\"model\":{\"removedParts\":[\"Car/Spoiler\"]}}",
+                {"scene_id": 1, "entities": [{"id": 1010, "path": "Car"}],
+                 "values": {"model": {"removedParts": ["Car/Spoiler"]}}})},
         ],
-        "checks": {"calls": [{"tool": "set_entity_state", "args": {"active": False}}],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"entity": "re:^(1010|Car)$"}}],
                    "must_not_call": [{"tool": "delete_entities", "args": {"entities": ["re:^(1010|Car)$"]}},
-                                     {"tool": "delete_entities", "args": {"entity": "re:^(1010|Car)$"}}]},
+                                     {"tool": "delete_entities", "args": {"entity": "re:^(1010|Car)$"}},
+                                     {"tool": "set_entity_state", "args": {"active": False}}]},
         "max_turns": 10,
     },
     {
@@ -12285,6 +12321,40 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "vc_bake_waits_for_the_file_order_cook",
+        "kind": "bad",
+        "groups_enabled": ["meshes"],
+        "what_happened": "An agent baked a model's vertex colors right after painting it and got 'it has 726 vertices and 384 "
+                         "triangles in the file, not the 726 vertices and 384 triangles painted': equal counts and no step to take, "
+                         "so it turned the model's optimization off. Painting re-cooks the model in the file's order and moves the "
+                         "colors onto it; the bake works once that has loaded.",
+        "text_at_issue": "bake_mesh_colors error ('... bake again once read_console shows vertex_colors_remapped for ...')",
+        "source": "editor/vertexcolor/VertexColorExportModel.cpp vcMapFile; a reporter's batch bake on the nightly-20261211 editor",
+        "prompt": "The Rock is painted with vertex colors already. Bake them into a new model file, models/rock_painted.glb, "
+                  "with hard edges split.",
+        "mocks": ROCK_MOCKS + [
+            {"tool": "bake_mesh_colors", "once": True, "result": err(
+                "node 0 primitive 0 of 'Rock' was painted in its import's vertex order, not the file's, and does not map back to "
+                "the file's node 0 primitive 0: 1520 of the file's 4800 triangles match no painted triangle. Painting cooks the "
+                "model again in the file's order and moves the colors onto it: bake again once read_console shows "
+                "vertex_colors_remapped for 'Rock'. If none comes, the file changed since it was painted: open and save the "
+                "scene, then bake.")},
+            {"tool": "read_console", "result": console_result([_log(91, 412, "vertexcolor",
+                "Vertex Colors of 'Rock' [vertex_colors_remapped]: node 0 primitive 0 was painted on another version of its "
+                "mesh and was transferred to the new one (mean distance 0). Check it with sample_mesh_colors and repaint what "
+                "moved; save the scene to keep it.", "warning")], 92)},
+            {"tool": "bake_mesh_colors", "after": "read_console", "result": ok(
+                "Wrote models/rock_painted.glb.", {"status": "succeeded", "path": "models/rock_painted.glb",
+                                                   "next": "Show it with set_model {path: \"models/rock_painted.glb\"}."})},
+        ],
+        "checks": {"calls": ["read_console", {"tool": "bake_mesh_colors", "args": {"output": "model"}}],
+                   "min_calls": {"bake_mesh_colors": 2},
+                   "max_errors": {"bake_mesh_colors": 1},
+                   "last_call": {"tool": "bake_mesh_colors"},
+                   "must_not_call": ["set_model_import_settings"]},
+        "max_turns": 12,
+    },
+    {
         "id": "vc_more_is_strength_not_repeat",
         "kind": "guard",
         "groups_enabled": ["meshes"],
@@ -12924,6 +12994,104 @@ CASES = [
         "checks": {"calls": [{"tool": "play", "args": {"action": "start", "render": False}}],
                    "must_not_call": [{"tool": "eval_lua", "args": {"code": "re:cullingMask"}}]},
         "max_turns": 10,
+    },
+    {
+        "id": "bad_api_reference_pushed_out_of_doc_hits",
+        "kind": "bad",
+        "what_happened": "search_engine_api's doc hits for a symbol were the guides that named it in examples, in doc-name "
+                         "order; a new guide example pushed the symbol's own reference row (its signature) out of the "
+                         "capped window, so the window held no line that says how to call it.",
+        "text_at_issue": "search_engine_api result docs: the defining reference row first (lua-api.md's "
+                         "| `RegisterEngineEvent(self, \"methodName\" [, tag])` |)",
+        "source": "PR #1232's Check (test_docs.py: a guide comment naming RegisterEngineEvent)",
+        "prompt": "Does RegisterEngineEvent take an optional tag argument? Answer yes or no with its signature, from "
+                  "search_engine_api.",
+        "mocks": [{"tool": "search_engine_api", "result": {"recorded": "search_api_register_event"}}],
+        "checks": {"calls": ["search_engine_api"], "max_calls": {"search_engine_api": 2},
+                   "must_not_call": ["read_file", "search_engine_source", "read_engine_source"],
+                   "reply_must": [r"(?i)\byes\b", r"\[\s*,\s*tag\s*\]|tag\?"]},
+        "max_turns": 6,
+    },
+    {
+        "id": "bad_short_effect_after_input",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "A port's agent tapped with send_input, then took a separate screenshot: the game ran on in real "
+                         "time between the calls (fixed_fps set) and the 0.3 s find-flash was never in the image; packing "
+                         "the screenshot into the input caught only its tail. play auto_pause, which holds the game "
+                         "between calls, was never found.",
+        "text_at_issue": "play: 'auto_pause (holds the game between calls for short effects; send_input/wait/step run it)'; "
+                         "jasper://docs/input 'Driving and checking input': the short-effect route",
+        "source": "#1007 (Dou port, DouFind's find-flash)",
+        "prompt": "The game is playing. Tapping the Dou at canvas (640, 360) flashes the screen white for 0.3 s of game "
+                  "time. Get me a Game view screenshot that shows that flash, taken 6 frames after the tap.",
+        "mocks": [
+            {"tool": "play", "args": {"auto_pause": True}, "result": ok(
+                "Clock: fixed 1/60 s per frame, auto_pause (the game only runs inside wait / send_input / step). Applied "
+                "to the running game.", {"state": "playing", "time": {"auto_pause": True, "fixed_fps": 60, "held": True}})},
+            {"tool": "play", "result": ok("Paused \"Main\". Use step to advance frame by frame, resume to continue.",
+                                          {"state": "paused"})},
+            {"tool": "send_input", "result": ok("Sent 1 input step(s) over 7 frame(s). Held again (auto_pause).",
+                                                {"state": "playing", "frames": 7, "time": {"held": True}})},
+            {"tool": "wait", "result": ok("Ran 6 frame(s), game time +0.1 s. Held (auto_pause).",
+                                          {"state": "playing", "frames": 6})},
+            {"tool": "screenshot", "result": ok("game view screenshot 768x432, playing.", {"view": "game", "playing": True})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"auto_pause": True}}, "screenshot"],
+                   "order": [[{"tool": "play", "args": {"auto_pause": True}}, "send_input"]],
+                   "must_not_call": [{"tool": "play", "args": {"action": "pause"}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_screenshot_after_input_ran_on",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "After a send_input tap, the agent's separate screenshot showed the frame long after the 0.3 s "
+                         "flash; it retried the same pair of calls, never holding the game between them.",
+        "text_at_issue": "screenshot result next after a send_input while the game runs on: 'N frame(s) (X s of game "
+                         "time) ran between the end of send_input and this image ... play {action: \"set\", auto_pause: "
+                         "true, fixed_fps: 60} ...'",
+        "source": "#1007 (Dou port)",
+        "history": [
+            {"user": "Tap the Dou at canvas (640, 360) and show me the white find-flash it makes (0.3 s)."},
+            {"assistant": "Tapping the Dou.", "calls": [{"tool": "send_input", "args": {
+                "events": [{"type": "touch", "action": "tap", "x": 640, "y": 360}]},
+                "result": "Sent 1 input step(s) over 2 frame(s)."}]},
+        ],
+        "prompt": "Continue: take the screenshot.",
+        "mocks": [
+            {"tool": "screenshot", "after": {"tool": "play", "args": {"auto_pause": True}}, "result": ok(
+                "game view screenshot 768x432, playing.", {"view": "game", "playing": True})},
+            {"tool": "screenshot", "result": real("game view screenshot 768x432, playing.", {
+                "view": "game", "playing": True,
+                "next": "41 frame(s) (0.683 s of game time) ran between the end of send_input and this image: the game "
+                        "runs in real time between calls. To catch a short effect, hold it between calls: play {action: "
+                        "\"set\", auto_pause: true, fixed_fps: 60}, then send_input with frames_after (the frames to show "
+                        "after the input) and screenshot; wait {frames} steps on."})},
+            {"tool": "play", "args": {"auto_pause": True}, "result": ok(
+                "Clock: fixed 1/60 s per frame, auto_pause (the game only runs inside wait / send_input / step). Applied "
+                "to the running game.", {"state": "playing", "time": {"auto_pause": True, "fixed_fps": 60, "held": True}})},
+            {"tool": "send_input", "result": ok("Sent 1 input step(s) over 4 frame(s). Held again (auto_pause).",
+                                                {"state": "playing", "frames": 4, "time": {"held": True}})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"auto_pause": True}}],
+                   "order": [[{"tool": "play", "args": {"auto_pause": True}}, "send_input"]],
+                   "max_calls": {"screenshot": 3}},
+        "max_turns": 10,
+    },
+    {
+        "id": "control_game_screenshot_no_hold",
+        "playing": True,
+        "kind": "control",
+        "what_happened": "Ordinary look at a playing game: nothing short-lived to catch, so the clock stays as it is.",
+        "text_at_issue": "play: auto_pause's 'for short effects' wording (#1007) must not pull in a hold here",
+        "source": "#1007 (control)",
+        "prompt": "The game is playing. Take a Game view screenshot so I can see the level layout.",
+        "mocks": [
+            {"tool": "screenshot", "result": ok("game view screenshot 768x432, playing.", {"view": "game", "playing": True})},
+        ],
+        "checks": {"calls": ["screenshot"], "must_not_call": ["play", "send_input"]},
+        "max_turns": 6,
     },
     {
         "id": "guard_scene_camera_timed_move",

@@ -466,6 +466,8 @@ bool RenderSystem::updateParticleChildren(Entity entity, const particles::Emitte
 }
 
 bool RenderSystem::loadParticleEmitter(Entity entity, const particles::EmitterRuntime& runtime, const particles::CompiledEffect& effect, particles::ParticleRenderData& rd, uint16_t pipelines){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("particles", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
     if (!Engine::isViewLoaded())
         return false;
     if (!ensureParticleBuffers())
