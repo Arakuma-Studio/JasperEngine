@@ -3656,8 +3656,6 @@ void Engine::systemShutdown(){
     NativeBridge::shutdown();
     MainThreadQueue::clear();
     LuaBinding::cleanup();
-    // the run's Lua instances (a second run in the same process numbers its instances again)
-    ScriptRuntime::forgetLuaInstances();
 
     removeAllSceneLayers(true);
 

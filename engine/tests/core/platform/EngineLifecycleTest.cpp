@@ -11,15 +11,20 @@
 #include "component/ScriptComponent.h"
 #include "log/Logger.h"
 #include "object/ui/Image.h"
+#include "script/LuaBinding.h"
+#include "script/LuaReload.h"
 #include "script/ScriptBase.h"
 #include "script/ScriptMessages.h"
 #include "script/ScriptRuntime.h"
 #include "support/JobsTestUtil.h"
 
+#include "lua.hpp"
+
 #include <gtest/gtest.h>
 
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 namespace EngineLifecycleTest_cpp {
@@ -223,6 +228,66 @@ TEST(EngineLifecycle, LoadingThreadScopeOnTheMainThreadNeverWaits){
         std::_Exit(0);
     }
 
+    // The engine runs a scene with a Lua script, the run ends (onApplicationQuit and the unload, then
+    // the Lua state closes: Engine::systemShutdown's order) and the next run, in the same process
+    // with a fresh state, runs another scene with the same script. Its init must run: its instance
+    // gets the same registry ref as the first run's, whose finished state the runtime kept (on
+    // Android a relaunch in the same process: its HTML form never focused). Exit 0 when the second
+    // init ran; 2: not set up; 3: the second run's init did not run.
+    void runLuaScriptInTwoRuns(){
+        auto loadScript = [](){
+            lua_State* L = LuaBinding::getLuaState();
+            if (!L)
+                std::_Exit(2);
+            static const char* code = "local Flag = {} function Flag:init() initRuns = (initRuns or 0) + 1 end return Flag";
+            const std::string chunk = lua_reload::chunkName("Flag.lua");
+            if (luaL_loadbuffer(L, code, std::strlen(code), chunk.c_str()) != LUA_OK)
+                std::_Exit(2);
+            LuaBinding::setScriptChunk(L, "Flag.lua", -1);
+            lua_pop(L, 1);
+        };
+        auto runScene = [](){
+            Scene* scene = new Scene();
+            Image* image = new Image(scene);
+            ScriptEntry entry;
+            entry.type = ScriptType::LUA;
+            entry.path = "Flag.lua";
+            entry.className = "Flag";
+            entry.enabled = true;
+            ScriptComponent scripts;
+            scripts.scripts.push_back(entry);
+            scene->addComponent<ScriptComponent>(image->getEntity(), scripts);
+            LuaBinding::initializeLuaScripts(scene);
+            // (the game's: they outlive the run, as a native game's globals do)
+            return scene;
+        };
+        auto initRuns = [](){
+            lua_State* L = LuaBinding::getLuaState();
+            lua_getglobal(L, "initRuns");
+            const lua_Integer runs = lua_tointeger(L, -1);
+            lua_pop(L, 1);
+            return runs;
+        };
+        loadScript();
+        runScene();
+        if (initRuns() != 1)
+            std::_Exit(2);
+        // the first run ends
+        ScriptRuntime::quitAll();
+        LuaBinding::recreateLuaState();
+        // the second, in the same process
+        loadScript();
+        runScene();
+        std::_Exit(initRuns() == 1 ? 0 : 3);
+    }
+
+}
+
+// A second engine run in the same process runs its Lua scripts' init (the first run's instance states
+// are not taken for the new instances with the same refs)
+TEST(EngineLifecycle, SecondRunInitsItsLuaScripts){
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(runLuaScriptInTwoRuns(), ::testing::ExitedWithCode(0), "");
 }
 
 // Android runs the engine again in the same process when its activity is made again (a relaunch):

@@ -99,8 +99,8 @@ namespace jasperengine {
         static std::vector<Scene*> getStartedScenes();
         // The scene is being deleted: forget it (its queued starts too)
         static void forgetScene(Scene* scene);
-        // The engine run ended (Engine::systemShutdown, after the Lua state closed): its Lua instances
-        // are gone. Each is a registry ref, which the next run's state numbers again (Android starts a
+        // The Lua state closed (LuaBinding::cleanup: the engine run's end, a recreated state): its Lua
+        // instances are gone. Each is a registry ref, which the next run's state numbers again (Android starts a
         // second run in the same process when its activity is made again): a state kept from this run
         // would make that run skip the init of a new instance with the same ref. A C++ instance is an
         // object of the game's, known until its scene is deleted (forgetScene)
