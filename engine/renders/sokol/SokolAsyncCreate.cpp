@@ -229,9 +229,13 @@ namespace {
         Clock::time_point vkCacheSaved;
     };
 
+    // never destroyed: a process that exits through exit() without the engine's shutdown (a test host, a
+    // game calling exit()) would destroy `wake` under the worker waiting on it (glibc's condition variable
+    // waits for its waiters: the exit hung), and a joinable `worker` (std::terminate). SokolAsyncCreate::
+    // shutdown still stops and joins the worker; at such an exit it stays parked until the process ends
     State& state(){
-        static State s;
-        return s;
+        static State* s = new State();
+        return *s;
     }
 
     // the render thread's creation work, counted into the frame's total
