@@ -995,9 +995,9 @@ bool editor::Exporter::protectCompiledContent(const fs::path& packPath, bool pac
 
 bool editor::Exporter::keepBuildSymbols(const fs::path& executable) {
     // a release build's link split them off (JASPERENGINE_SPLIT_SYMBOLS); a Debug build keeps
-    // its own in the binary
+    // its own in the binary. An Android Compile build's native build copied them per ABI
     buildSymbolsDir.clear();
-    const fs::path built = buildTreeDir() / "symbols";
+    const fs::path built = androidLibraries.empty() ? buildTreeDir() / "symbols" : androidSymbolsDir();
     std::error_code ec;
     if (!fs::is_directory(built, ec) || !fs::is_regular_file(executable, ec)) return true;
     // under the executable's hash: a later build cannot replace the symbols a release of this one

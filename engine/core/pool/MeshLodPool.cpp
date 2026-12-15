@@ -357,9 +357,12 @@ std::shared_ptr<MeshLodData> MeshLodPool::get(uint64_t key){
     }
     MeshLodEntry& entry = it->second;
     if (!entry.data){
+        // taken out of the job, not copied: the worker lets go of the task a moment after it reads
+        // finished, and a copy left in it would hold the levels past clearUnused
+        std::shared_ptr<MeshLodData> built;
+        if (entry.task.status() == jobs::TaskStatus::Completed) built = std::move(entry.task.get());
         // a build that failed or was cancelled settles to no levels: nothing waits for it forever
-        entry.data = (entry.task.status() == jobs::TaskStatus::Completed && entry.task.get())
-            ? entry.task.get() : std::make_shared<MeshLodData>();
+        entry.data = built ? std::move(built) : std::make_shared<MeshLodData>();
         entry.task.reset();
     }
     return entry.data;
@@ -411,6 +414,12 @@ void MeshLodPool::prefill(uint64_t key, std::shared_ptr<MeshLodData> data){
     }
     entry.task.reset();
     entry.data = data ? std::move(data) : std::make_shared<MeshLodData>();
+}
+
+jobs::TaskRef MeshLodPool::pendingBuildHandle(uint64_t key){
+    std::lock_guard<std::mutex> lock(getMutex());
+    auto it = getMap().find(key);
+    return it == getMap().end() ? jobs::TaskRef() : jobs::TaskRef(it->second.task);
 }
 
 uint64_t MeshLodPool::getBuildCount(){
