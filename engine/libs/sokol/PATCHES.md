@@ -284,3 +284,39 @@ Marked `JasperEngine: a frame holds an in-flight count (PATCHES.md)`.
 
 Status: local; upstream may want it (any sokol user that commits a frame without a pass on Metal).
 Every sokol update re-applies it.
+
+## An exit without sg_shutdown on Metal
+
+The hazard:
+
+- `_sg` is a static. Under ARC its destructor, run by `exit()`, releases the Metal objects it holds, the in-flight
+  semaphore among them.
+- A process that exits through `exit()` with command buffers still on the GPU, without `sg_shutdown`, released
+  the semaphore while counts were taken. libdispatch traps on a semaphore disposed below its initial value
+  (EXC_BREAKPOINT in `_dispatch_semaphore_dispose`).
+- The completion handlers that would give those counts back reached the semaphore through `_sg`, which was gone
+  by then.
+
+Reported by an iOS game's XCTest host: it exits through `exit()` after its tests while the game is still rendering.
+`sg_shutdown` was never at fault: `_sg_mtl_discard_backend` takes every count back before it releases anything.
+
+The patch:
+
+- `_sg_mtl_setup_backend` takes one more reference to the semaphore, kept in a plain pointer that no destructor
+  drops. `_sg_mtl_discard_backend` drops it once every count is back.
+- So the semaphore is never disposed with counts taken. Without `sg_shutdown` it is not disposed at all: one object
+  a process, at exit.
+- Every completion handler that signals it (the frame's command buffer; the empty command buffer of "A frame holds
+  an in-flight count on Metal") captures the semaphore itself, so a handler that runs after `_sg`'s destructor
+  signals a live semaphore.
+
+Not changed:
+
+- `exit()` still does not wait for the GPU, and nothing blocks at exit.
+- The device, queue and uniform buffers `_sg`'s destructor releases are not touched by any handler.
+- The frame's command buffers hold the queue they run on.
+
+Marked `JasperEngine: an exit without sg_shutdown (PATCHES.md)`.
+
+Status: local; upstream may want it (any sokol user whose process exits without `sg_shutdown` while
+rendering on Metal). Every sokol update re-applies it.
