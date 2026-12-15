@@ -68,8 +68,9 @@
 #                       process only (SaveGame's slot survives: tools/test-projects/savegame)
 #   --notify-leave      once the engine is ready (after --task-relaunch, on the survivor), leave the
 #                       game as a tap on another app's notification does: post one (`cmd notification
-#                       post`) that opens Settings (else another package's launcher activity), pull the
-#                       shade, tap it at its bounds (`uiautomator dump`). Once the game is stopped it
+#                       post`) that opens Settings (else another package's launcher activity; where the
+#                       shell may not post one with an activity, the system's keyboard-layout notification,
+#                       which opens Settings), pull the shade, tap it at its bounds (`uiautomator dump`). Once the game is stopped it
 #                       must be paused with its audio (the engine's '[android] lifecycle' lines) and its
 #                       scripts must not hear a resume; back through the launcher it must resume once.
 #                       The lifecycle lines of the round trip go in notify-leave.txt
@@ -157,7 +158,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
-    sed -n '2,139p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,140p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -688,8 +689,13 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                         sleep 2
                         adb shell uiautomator dump /sdcard/jasper-ui.xml > "$DIR/notify-dump.txt" 2>&1 || true
                         adb shell cat /sdcard/jasper-ui.xml > "$DIR/notify-ui.xml" 2>/dev/null || true
-                        bounds="$(tr ">" "\n" < "$DIR/notify-ui.xml" | grep -F "text=\"JasperLeave\"" | head -1 |
-                            grep -oE "bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" | grep -oE "[0-9]+" | tr "\n" " " || true)"
+                        # ours, else (a shell may not give a notification an activity to open: "Permission Denial:
+                        # getIntentSender") the system one that opens Settings: "Keyboard layout set to ... Tap to change."
+                        for title in "text=\"JasperLeave\"" "Tap to change."; do
+                            bounds="$(tr ">" "\n" < "$DIR/notify-ui.xml" | grep -F "$title" | head -1 |
+                                grep -oE "bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" | grep -oE "[0-9]+" | tr "\n" " " || true)"
+                            [[ -n "$bounds" ]] && { log "tapping the notification with $title"; break; }
+                        done
                         [[ -n "$bounds" ]] && break
                     done
                 fi
@@ -698,7 +704,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 elif [[ "$target" != */* ]]; then
                     notifyleft="MISSING      another app for the notification to open (no Settings, no launcher activity of another package)"
                 elif [[ -z "$bounds" ]]; then
-                    notifyleft="MISSING      the notification in the shade (title JasperLeave: notify-post.txt, notify-dump.txt, notify-ui.xml)"
+                    notifyleft="MISSING      a notification in the shade to tap (JasperLeave, or the system one with Tap to change.: notify-post.txt, notify-dump.txt, notify-ui.xml)"
                 else
                     read -r x1 y1 x2 y2 <<< "$bounds"
                     log "tapping the notification at $(( (x1 + x2) / 2 )),$(( (y1 + y2) / 2 ))"
