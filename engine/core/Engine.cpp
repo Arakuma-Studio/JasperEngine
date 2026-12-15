@@ -145,6 +145,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -172,6 +173,46 @@ std::vector<Scene*>& Engine::sceneList(){
 std::unordered_set<Scene*>& Engine::oneTimeScenes(){
     static auto* value = new std::unordered_set<Scene*>();
     return *value;
+}
+
+std::vector<Scene*>& Engine::parkedScenes(){
+    static auto* value = new std::vector<Scene*>();
+    return *value;
+}
+
+namespace {
+    // whether parkedScenes() holds any: the frame looks at the list only then
+    std::atomic<bool> engineHasParkedScenes{false};
+}
+
+void Engine::parkSceneLocked(Scene* scene){
+    if (!scene || std::find(parkedScenes().begin(), parkedScenes().end(), scene) != parkedScenes().end())
+        return;
+    parkedScenes().push_back(scene);
+    engineHasParkedScenes.store(true, std::memory_order_relaxed);
+}
+
+void Engine::unparkSceneLocked(Scene* scene){
+    parkedScenes().erase(std::remove(parkedScenes().begin(), parkedScenes().end(), scene), parkedScenes().end());
+    engineHasParkedScenes.store(!parkedScenes().empty(), std::memory_order_relaxed);
+}
+
+void Engine::forgetParkedScene(Scene* scene){
+    std::lock_guard<std::mutex> lock(sceneListMutex());
+    unparkSceneLocked(scene);
+}
+
+// A drawn frame's tick of the scenes out of the draw list: one that stays undrawn long enough
+// gives back its render targets, then leaves the list (RenderSystem::tickUndrawn)
+void Engine::tickParkedScenes(){
+    if (!engineHasParkedScenes.load(std::memory_order_relaxed))
+        return;
+    std::lock_guard<std::mutex> lock(sceneListMutex());
+    std::vector<Scene*>& parked = parkedScenes();
+    parked.erase(std::remove_if(parked.begin(), parked.end(), [](Scene* scene){
+        return scene->getSystem<RenderSystem>()->tickUndrawn();
+    }), parked.end());
+    engineHasParkedScenes.store(!parked.empty(), std::memory_order_relaxed);
 }
 
 std::mutex& Engine::sceneListMutex(){
@@ -414,6 +455,8 @@ void Engine::setScene(Scene* scene){
         mainChanged = mainScene != scene;
         if (mainScene){
             sceneList().erase(std::remove(sceneList().begin(), sceneList().end(), mainScene), sceneList().end());
+            if (mainScene != scene)
+                parkSceneLocked(mainScene);
         }
 
         if (scene){
@@ -423,6 +466,7 @@ void Engine::setScene(Scene* scene){
             //main scene is allways first scene
             sceneList().insert(sceneList().begin(), scene);
             mainScene = scene;
+            unparkSceneLocked(scene);
         }
     }
 
@@ -474,6 +518,7 @@ void Engine::addSceneLayer(Scene* scene){
         if (scene && (it == sceneList().end())) {
             sceneList().push_back(scene);
             linked = true;
+            unparkSceneLocked(scene);
         }
     }
 
@@ -500,6 +545,7 @@ void Engine::executeSceneOnce(Scene* scene) {
             if (it == sceneList().end()) {
                 sceneList().push_back(scene);
                 linked = true;
+                unparkSceneLocked(scene);
             }
         }
     }
@@ -527,6 +573,7 @@ void Engine::removeScene(Scene* scene){
             if (it != sceneList().end()) {
                 sceneList().erase(it);
                 unlinked = true;
+                parkSceneLocked(scene);
             }
 
             if (mainScene == scene){
@@ -569,6 +616,7 @@ void Engine::removeAllSceneLayers(bool removeOneTimeScenes){
                         return false;
 
                     // Remove all other scenes
+                    parkSceneLocked(scene);
                     return true;
                 }),
             sceneList().end()
@@ -598,6 +646,8 @@ void Engine::removeAllScenes(){
     {
         std::lock_guard<std::mutex> lock(sceneListMutex());
 
+        for (Scene* scene : sceneList())
+            parkSceneLocked(scene);
         sceneList().clear();
         mainScene = NULL;
         oneTimeScenes().clear();
@@ -3318,6 +3368,10 @@ void Engine::runFrame(bool draw){
         }
     }
 
+    // the scenes out of the draw list age by drawn frames; nothing to do while there are none
+    if (draw)
+        tickParkedScenes();
+
     {
         JE_PROFILE_SCOPE("Commit");
         SystemRender::commit();
@@ -3362,6 +3416,7 @@ void Engine::runFrame(bool draw){
                 auto sceneIt = std::find(sceneList().begin(), sceneList().end(), scene);
                 if (sceneIt != sceneList().end()) {
                     sceneList().erase(sceneIt);
+                    parkSceneLocked(scene);
                 }
             }
 
