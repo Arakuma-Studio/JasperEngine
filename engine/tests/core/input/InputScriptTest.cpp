@@ -402,6 +402,34 @@ TEST_F(InputScriptPlayerTest, SpacesLandOnTheCanvas){
     EXPECT_NEAR(Input::getMousePosition().y, 36.0f, 1e-2f);
 }
 
+// #1198: an agent's touch and mouse at canvas (1104, 407) on a 1280 x 720 screen and canvas arrive
+// at (1104, 407), not a hair above the row (main: 406.99997, the HTML UI's row 406)
+TEST_F(InputScriptPlayerTest, CanvasPointsArriveExactlyOnAnIdentityView){
+    test::TestSystem::get().setScreenSize(1280, 720);
+    Engine::setCanvasSize(1280, 720);
+    Engine::systemViewChanged();
+    auto script = parsed(scriptFile(R"([
+        {"type": "touch", "action": "start", "pointer": 2, "x": 1086, "y": 418, "space": "canvas"},
+        {"type": "touch", "action": "move", "pointer": 2, "x": 1104, "y": 407, "space": "canvas"},
+        {"type": "touch", "action": "end", "pointer": 2, "x": 1104, "y": 407, "space": "canvas"},
+        {"type": "mouse", "action": "move", "x": 1104, "y": 407, "space": "canvas"}
+    ])", R"(, "gap_frames": 1)"));
+    ScriptPlayer player(script, PlayerHost(), PlayOptions());
+    runFrame(player, 0);
+    EXPECT_EQ(Input::getTouchPosition(2).x, 1086.0f);
+    EXPECT_EQ(Input::getTouchPosition(2).y, 418.0f);
+    runFrame(player, 1);
+    EXPECT_EQ(Input::getTouchPosition(2).x, 1104.0f);
+    EXPECT_EQ(Input::getTouchPosition(2).y, 407.0f);
+    runFrame(player, 2);
+    runFrame(player, 3);
+    EXPECT_EQ(Input::getMousePosition().x, 1104.0f);
+    EXPECT_EQ(Input::getMousePosition().y, 407.0f);
+    test::TestSystem::get().setScreenSize(640, 360);
+    Engine::setCanvasSize(640, 360);
+    Engine::systemViewChanged();
+}
+
 TEST_F(InputScriptPlayerTest, WaitUntilChecksOncePerFrameAndTimesOut){
     int checks = 0;
     PlayerHost host;
