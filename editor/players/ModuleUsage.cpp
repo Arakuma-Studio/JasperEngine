@@ -557,8 +557,6 @@ namespace {
                     // a member by its name (obj["getRigidbody"]): the whole string is the name (a word in
                     // a sentence, "Game paused", reaches nothing); a class or an enum is not reached so
                     if (words.size() == 1 && words[0] == token.text && !tables.typeOnlyNames.count(token.text)) lookUp(token.text, where(token.line));
-                    for (const std::string& word : words)
-                        if (word == "_G" || word == "_ENV") escape("\"" + word + "\" in a string", where(token.line));
                     if (isVideoString(token.text)) addVideo(where(token.line), "\"" + token.text.substr(0, 40) + "\"");
                     // markup a script builds (innerHTML): its tags and inline handlers, as a document's
                     if (token.text.find('<') != std::string::npos) scanDocument({path, token.text}, firstLine + token.line - 1);
@@ -586,10 +584,15 @@ namespace {
             const std::string& name = tokens[i].text;
             if (name == "require") {
                 // require "x", require("x"): a project module, scanned as a file of its own
-                const bool literal = (i + 1 < tokens.size() && tokens[i + 1].kind == LuaToken::String) ||
-                                     (i + 3 < tokens.size() && tokens[i + 1].text == "(" && tokens[i + 2].kind == LuaToken::String &&
-                                      tokens[i + 3].text == ")");
+                const LuaToken* literal = nullptr;
+                if (i + 1 < tokens.size() && tokens[i + 1].kind == LuaToken::String) {
+                    literal = &tokens[i + 1];
+                } else if (i + 3 < tokens.size() && tokens[i + 1].text == "(" && tokens[i + 2].kind == LuaToken::String && tokens[i + 3].text == ")") {
+                    literal = &tokens[i + 2];
+                }
                 if (!literal) escape("require with a computed name", where);
+                // the global table by its name (a string elsewhere, child("_G"), reaches nothing)
+                else if (literal->text == "_G" || literal->text == "_ENV") escape("require(\"" + literal->text + "\")", where);
                 return;
             }
             if (!ModuleUsageDetector::dynamicAccessNames().count(name)) return;

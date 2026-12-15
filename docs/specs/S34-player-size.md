@@ -609,5 +609,6 @@ sample, not this scene on E's Mesa 23.
   document's. The media names also bound, always built, on other classes (`paused`, `load`,
   `volume` ...) are no evidence of video; a `<video>` is found by its tag, a `"video"` string, a video
   MIME type or a file `<video>` plays, or a Video Player's API names. `Native` and `NativeCall` are
-  reviewed shader-neutral (D5). A player without the video module logs once per document that its
+  reviewed shader-neutral (D5). `"_G"` in a string is no dynamic access (D4's list): `_G` and `_ENV`
+  count as identifiers, and as a string only as `require("_G")`. A player without the video module logs once per document that its
   `<video>` draws nothing and names the remedy (Strip Engine Code off keeps every module).

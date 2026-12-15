@@ -582,8 +582,14 @@ TEST(ModuleUsage, DynamicAccessNeedsEveryModule) {
                              "local load = 1", "local function load() end", "function load() end"}) {
         EXPECT_EQ(modules(withLua(code)), "") << code;
     }
+    // the identifier _G, not the letters: a string or a comment holding them reaches nothing (a game
+    // port's child("_G"), the suffix of an entity's name, kept seven modules)
+    for (const char* code : {"local e = self.go:child(\"_G\")", "local s = \"x_G\"", "local t = '_ENV'", "-- uses _G for nothing\nlocal x = 1"}) {
+        EXPECT_EQ(modules(withLua(code)), "") << code;
+    }
     // while a value, a comparison and an assignment's right side still reach anything
-    for (const char* code : {"local t = { a = load }", "local t = { x, load == f }", "local t = { load }", "local f = debug"}) {
+    for (const char* code : {"local t = { a = load }", "local t = { x, load == f }", "local t = { load }", "local f = debug",
+                             "local v = rawget(_G, name)", "local g = _G", "local g = require \"_ENV\""}) {
         EXPECT_EQ(modules(withLua(code)), every) << code;
     }
 }
