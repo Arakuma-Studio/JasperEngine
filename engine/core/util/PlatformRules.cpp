@@ -360,6 +360,31 @@ int PlatformRules::androidRequestedOrientation(ScreenOrientation requested, uint
     return ANDROID_FULL_USER;
 }
 
+std::string PlatformRules::androidOrientationWarning(ScreenOrientation requested, uint8_t allowedMask){
+    bool unsupported = false;
+    androidRequestedOrientation(requested, allowedMask, &unsupported);
+    if (!unsupported) return std::string();
+    return "Android cannot auto-rotate within exactly " + orientationSetText(effectiveMask(requested, allowedMask)) +
+           " (Screen.autorotateTo*): it allows all four orientations (fullUser)";
+}
+
+std::string PlatformRules::orientationSetText(uint8_t mask){
+    static const std::pair<ScreenOrientation, const char*> names[] = {
+        {ScreenOrientation::Portrait, "Portrait"}, {ScreenOrientation::PortraitUpsideDown, "PortraitUpsideDown"},
+        {ScreenOrientation::LandscapeLeft, "LandscapeLeft"}, {ScreenOrientation::LandscapeRight, "LandscapeRight"}};
+    std::vector<const char*> listed;
+    for (const auto& entry : names){
+        if (mask & orientationBit(entry.first)) listed.push_back(entry.second);
+    }
+    if (listed.empty()) return "no orientation";
+    std::string text = listed[0];
+    for (size_t i = 1; i < listed.size(); i++){
+        text += (i + 1 == listed.size()) ? " and " : ", ";
+        text += listed[i];
+    }
+    return text;
+}
+
 const char* PlatformRules::androidManifestOrientation(int activityInfoOrientation){
     switch (activityInfoOrientation){
         case ANDROID_LANDSCAPE: return "landscape";

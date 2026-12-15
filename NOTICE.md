@@ -34,6 +34,7 @@ Libraries of the engine, the editor and the tools:
 | [Android Frame Pacing (Swappy)](https://developer.android.com/games/sdk/frame-pacing) (`androidx.games:games-frame-pacing`, AGDK) | 2.0.0 (pinned as above, SHA-256 `41f6af8ce94e14062e3d7bee5ff368e9fc226629765316d2f66a678c459a0df3`) | not vendored: downloaded like GameActivity; its static library `swappy_static` is in every Android player | Apache-2.0 (the AAR's POM) | frame pacing of Android players (`SwappyGL`) |
 | [Android Frame Pacing (Swappy)](https://android.googlesource.com/platform/frameworks/opt/gamesdk) `SwappyDisplayManager.java` | gamesdk `main` at `044fd03c4a7d`, the class `androidx.games:games-frame-pacing:2.0.0` embeds | `engine/platform/android/java/com/google/androidgamesdk/` (`LICENSE`, `README.jasper.md`) | Apache-2.0 | Android players: Swappy's display-mode listener, from the app's own dex (no `E SwappyDisplayManager` line at launch) |
 | [Tracy](https://github.com/wolfpld/tracy) | 0.11.1 (the client, `public/`) | `engine/libs/tracy/` (`LICENSE`) | BSD-3-Clause | optional remote profiling of development games (`JASPERENGINE_TRACY`, off by default; never in the editor or release games) |
+| [Monocypher](https://monocypher.org) (Loup Vaillant, Michael Savage, Fabio Scotoni) | 4.0.3 (release tarball; `monocypher.c` and the optional Ed25519 file, unchanged) | `engine/libs/monocypher/` (`LICENCE.md`, `PATCHES.md`) | BSD-2-Clause or CC0-1.0 | content bundles: Ed25519 signatures (verification in games, signing in the editor), the XChaCha20 content cipher and keyed BLAKE2b derivations |
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) | 1.3 | `engine/libs/meshoptimizer/` (`LICENSE.md`) | MIT | mesh LODs and optimisation |
 | [msdfgen](https://github.com/Chlumsky/msdfgen) | 1.13.0 (`master` at `1c106ed81178`), `core/` only; local change: `core/base.h` includes the hand-written `msdfgen-config.h` | `engine/libs/msdfgen/` (`LICENSE.txt`) | MIT | the HTML UI's MTSDF glyph atlas (scaling text, GPU text effects) |
 | [recastnavigation](https://github.com/recastnavigation/recastnavigation) (Recast, Detour, DetourCrowd, DetourTileCache, DebugUtils) | 1.6.0 (`v1.6.0`, `6dc1667f5803`) | `engine/libs/recastnavigation/` (`License.txt`, `README.jasper.md`; five local patches (`PATCHES.md`): the crowd's avoidance priority, upstream fixes `9147d09`, `599fd0f`, `9f4ce64`, and the proximity grid's unsigned hash) | zlib | navigation meshes, path queries, crowds and carving obstacles (`engine/core/navigation/`); games built with `JASPERENGINE_NAVIGATION` off leave it out |
@@ -186,6 +187,13 @@ Texture compression (cooked KTX2 textures, spec S14, `docs/textures.md`). Games 
 | [Basis Universal](https://github.com/BinomialLLC/basis_universal) | 2.50 (`v2_50`) | `engine/libs/basisu/` (`LICENSE`, `NOTICE`, `LICENSES/`, `README.jasper.md`; local change: `zstd/zstd.h` forwards to the engine's Zstandard) | Apache-2.0; its encoder's bundled tinyexr BSD-3-Clause, qoi and tinydds MIT, miniz MIT, jpgd public domain (`LICENSES/`) | ETC1S / UASTC / UASTC HDR encoding of web textures, UASTC to ETC2/EAC, `.exr` reading (editor); the transcoder of web textures (web games, editor) |
 | [astc-encoder](https://github.com/ARM-software/astc-encoder) | 5.7.0 | `engine/libs/astcenc/` (`LICENSE.txt`, `README.jasper.md`) | Apache-2.0 | ASTC 4x4-12x12 encoding and decoding of mobile textures (editor only) |
 | [bc7enc_rdo](https://github.com/richgel999/bc7enc_rdo) | `master` at `b9438627eef7` | `engine/libs/bc7enc_rdo/` (`LICENSE`, `README.jasper.md`) | MIT or Unlicense | BC1/BC3/BC4/BC5/BC7 encoding with rate-distortion optimisation of desktop textures (editor only) |
+
+Audio export cook of the editor (editor-only: games decode the Ogg Vorbis it writes with SoLoud's stb_vorbis, never link these):
+
+| Library | Version | Location | License | Used for |
+|---|---|---|---|---|
+| [libvorbis](https://xiph.org/vorbis/) | 1.3.7 (`libvorbis-1.3.7.tar.xz`), the `vorbis` and `vorbisenc` sources (no `vorbisfile`, tools or tests), unchanged | `libs/vorbis/` (`COPYING`, `AUTHORS`, `README.jasper.md`) | BSD-3-Clause | encoding clips as Ogg Vorbis when their Compression Format is Vorbis (`editor/audio/AudioCook`) |
+| [libogg](https://xiph.org/ogg/) | 1.3.6 (`libogg-1.3.6.tar.xz`), `bitwise.c`, `framing.c` and their headers; local file: a hand-written `config_types.h` | `libs/ogg/` (`COPYING`, `AUTHORS`, `README.jasper.md`) | BSD-3-Clause | the Ogg pages of those files |
 
 Shipping of the editor (S30, `docs/shipping.md`; editor-only: never part of a game):
 
@@ -603,6 +611,21 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## Screen Space Ambient Occlusion
+
+[CORTAO 1.0.3](https://github.com/theagentd/CORTAO/tree/420b168d88dd6f9276077ba62f3711cac9d7b46c),
+MIT, Copyright (c) 2026 Daniel Isheden. The full notice is in
+[`engine/shaderlib/LICENSE.CORTAO.txt`](engine/shaderlib/LICENSE.CORTAO.txt).
+Every player links the occluder table, including builds that omit the CORTAO shaders.
+Games and downloadable player and engine library archives carry `licenses/CORTAO-LICENSE.txt`.
+
+- `engine/shaderlib/cortao.frag` adapts the sampling spiral, projection and radius calculations,
+  slope correction, circular occluder masks and bent directions from `src/CORTAOParameters.h`
+  and `src/shaders/CORTAOMainPass.h` to a fragment shader with JasperEngine's depth and normal inputs.
+- `tools/gen_cortao_lut.py` converts `tables/occluder/24x24x16x16_R16_UINT.bin` from that
+  revision to `engine/core/render/CortaoLut.h`. It preserves all 9,216 little-endian 16-ray
+  masks in table order. The GPU texture stores each mask's low byte in red and high byte in green.
 
 ## Visual Effects
 

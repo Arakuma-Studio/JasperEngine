@@ -250,25 +250,28 @@ void UIOnScreenControl::press(Rml::Event& event, int pointerId){
                 InputActions::setSourceValue(owner(), action, value);
         }
     }else{
-        lastX = px;
-        lastY = py;
+        const Rml::Vector2f onDocument = event.GetUnprojectedMouseScreenPos();
+        lastX = onDocument.x;
+        lastY = onDocument.y;
     }
 }
 
 void UIOnScreenControl::move(Rml::Event& event, int pointerId){
     if (pointers.empty() || pointers.front() != pointerId || kind == Kind::BUTTON)
         return;
-    const float px = event.GetParameter<float>("mouse_x", 0.0f);
-    const float py = event.GetParameter<float>("mouse_y", 0.0f);
     if (kind == Kind::STICK){
-        updateStick(px, py, false);
+        // in the stick's own space, where its base is drawn: mouse_x/mouse_y projected into it
+        updateStick(event.GetParameter<float>("mouse_x", 0.0f), event.GetParameter<float>("mouse_y", 0.0f), false);
         dispatchControlEvent("stickmove", valueX, valueY);
         return;
     }
-    const float dx = px - lastX;
-    const float dy = py - lastY;
-    lastX = px;
-    lastY = py;
+    // an area's deltas are the document px the finger moved: in its own space a transform of it
+    // or of a parent would scale them, and one changing under a still finger would move (#1092)
+    const Rml::Vector2f onDocument = event.GetUnprojectedMouseScreenPos();
+    const float dx = onDocument.x - lastX;
+    const float dy = onDocument.y - lastY;
+    lastX = onDocument.x;
+    lastY = onDocument.y;
     if (dx == 0.0f && dy == 0.0f)
         return;
     const float sensitivity = attributeFloat("sensitivity", 0.1f);

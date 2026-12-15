@@ -15,7 +15,7 @@ Notation used in the tables:
 | `Class.fn(args)` | `addStaticFunction` | `Class.fn(args)` (dot!) |
 | `Class.NAME` | static property / namespace constant | `Class.NAME` (no parentheses) |
 
-Lua 5.4, LuaBridge3. All standard libs are open (`math`, `string`, `table`, `os`, `io`, ...).
+Lua 5.4, LuaBridge3. Integers are 64-bit and floats are doubles on every platform. All standard libs are open (`math`, `string`, `table`, `os`, `io`, ...). In a release player `load`, `loadfile` and `dofile` take Lua text only: a binary chunk fails with "binary chunks are loaded only from the game's content" (the editor and Development Builds take both).
 
 ---
 
@@ -97,7 +97,7 @@ an exported build's shutdown): `onApplicationQuit` to every script, then `onDisa
 
 | Step | What happens |
 |---|---|
-| Instance creation | Every Script component entry has an instance, enabled or not (Unity components exist when disabled), also on inactive GameObjects. The file's chunk is executed once **per instance** (compiled once, run per attached script); the instance gets its methods from the returned module table. So file-level `local` variables are per instance; `require`d modules are shared. `require` of an attached script's own file runs it once more as a module of its own: what it returns, and its file-level locals, are not any attached instance's (a `local instance` singleton read through `require` is another, empty one). Project setting `scripting.shared_script_modules` = true (1.1.1) runs each file once instead. |
+| Instance creation | Every Script component entry has an instance, enabled or not (Unity components exist when disabled), also on inactive GameObjects. The file's chunk is executed once **per instance** (compiled once, run per attached script); the instance gets its methods from the returned module table. So file-level `local` variables are per instance; a `require`d module that no GameObject has attached is one table for the running game (scene scripts, `*.test.lua` cases and `eval_lua` share it; Stop drops it). `require` of an attached script's own file runs it once more as a module of its own: what it returns, and its file-level locals, are not any attached instance's (a `local instance` singleton read through `require` is another, empty one); the Console warns once per Play. Project setting `scripting.shared_script_modules` = true (1.1.1) runs each file once instead. |
 | Fields set | `self.__name` (class name), `self.scene` (Scene userdata), `self.entity` (integer Entity id), then every property `self.<name>` = Inspector value (so a property hides a method of the same name: `check_script` and `check --lua` warn). |
 | References | After all instances of the scene exist, entity-reference properties are resolved (second pass). So in `init()` all references are valid, but the referenced script's own `init()` may not have run yet. |
 | Lifecycle | `init`, `onEnable`, `start`, ... as above. Register events in `init` (or `onEnable`, unregistering in `onDisable`). |
@@ -137,7 +137,7 @@ of these names is an error (the script does not run until it is renamed).
 Update methods (`onUpdate`, `onFixedUpdate`, `onPostUpdate`, input events) are called **only if
 registered** with `RegisterEngineEvent`, and are skipped while the script's GameObject is
 inactive or the script disabled. A function named like an Engine event that is still not
-registered when the script's `start` has ended is logged at Info level, once per script and Play. `RegisterEvent` (component/physics events) is not guarded.
+registered when the script's `start` has ended is logged at Info level, once per script and Play (not `onBack`: see 1.3). `RegisterEvent` (component/physics events) is not guarded.
 Disabling a script does not stop what it started (tweens, sounds); deactivating its GameObject
 pauses its updates. Unity names (`Awake`, `Start`, `Update`, `OnEnable`, ...) are never called:
 `check_script` warns about them.
@@ -177,6 +177,7 @@ project turns it on; a Play or a game started after the change uses it):
 | The class table (`M.x = ...`, `M.cache`) | per instance | one table, shared |
 | `require` of an attached script's file | a copy of its own | the same class table, whatever spelling (`"a.b"`, `"a/b"`) |
 | `self.x = v` | per instance | per instance |
+| Hot reload | each instance takes the new code; the `require` copy is patched in place | the one table patched in place, its data kept |
 
 ```lua
 local hp = 100          -- on: ONE hp for every enemy; keep per-instance state in self.hp
@@ -188,7 +189,7 @@ end
 return Enemy
 ```
 
-A hot reload patches the one table in place (functions replaced, data kept). A Play's stop clears it.
+A Play's stop clears the shared modules.
 
 ### 1.2 `properties` entries
 
@@ -225,7 +226,7 @@ Wrapper class names accepted as `type` (case-insensitive): `GameObject`, `Camera
 `Light2D`, `ShadowCaster2D`, `CapsuleShadowCaster`, `Mesh`, `Primitive`, `Mirror`, `Terrain`, `Tilemap`, `Model`,
 `MeshPolygon`, `Points`, `LineRenderer`, `TrailRenderer`, `Sprite`, `AudioSource`, `RectTransform`,
 `LayoutGroup`, `Polygon`, `Text`, `Image`, `Button`, `Panel`, `Scrollbar`, `Progressbar`,
-`InputField`, `Bone`, `Fog`, `FogZone`, `LocalVolumetricFog`, `VolumetricClouds`, `Skybox`, `ReflectionProbe`, `FluidSimulation`, `Rigidbody2D`, `Joint2D`, `CharacterController2D`,
+`InputField`, `Bone`, `Fog`, `FogZone`, `PostProcessingVolume`, `LocalVolumetricFog`, `VolumetricClouds`, `Skybox`, `ReflectionProbe`, `FluidSimulation`, `Rigidbody2D`, `Joint2D`, `CharacterController2D`,
 `Rigidbody`, `Joint3D`, `CharacterController`, `Action`, `Tween`, `AlphaTween`, `ColorTween`, `PositionTween`,
 `RotationTween`, `ScaleTween`, `Animation`, `ParticleSystem`, `SpriteAnimation`,
 `KeyframeTracks`, `MorphTracks`, `LatticeTracks`, `RotateTracks`, `ScaleTracks`, `TranslateTracks`, `Spline`, `SplineExtrude`,
@@ -332,6 +333,7 @@ Engine events (names valid for `RegisterEngineEvent`; handler arguments in order
 | `onViewDestroyed` | none | view destroyed: the GPU context went (Android in the background, a lost WebGL context). Scenes, scripts and HTML UI documents stay; their GPU objects are made again after `onViewLoaded` |
 | `onPause`, `onResume`, `onShutdown` | none | application lifecycle (pause = to the background; idempotent). The first frame after a resume or a view restore gets a delta of at most `Engine.updateTime`: no clock jumps by the time away |
 | `onFocus` | `hasFocus` | the app gained or lost focus (a dialog, the notification shade, another window); `onFocus(false)` comes before `onPause`, `onFocus(true)` after `onResume` |
+| `onBack` | `source` | Back that no menu document took ([html-ui.md](html-ui.md) "Back and menus"); one subscriber takes it. The engine never calls a script's `onBack` by name: the game's one handler subscribes through `Engine.onBack` and calls what it routes to |
 | `onVisibilityChanged` | `visible` | the window was hidden or shown again (minimized, unmapped, fully covered on macOS; a hidden web page): a hidden desktop game updates without drawing ([platform-services.md](platform-services.md)) |
 | `onOrientationChanged` | `orientation` (`ScreenOrientation`) | the interface rotated, after `onCanvasChanged` |
 | `onSafeAreaChanged` | none | `Screen.safeArea` changed (rotation, platform insets, `Screen.setExtraInsets`), after `onCanvasChanged` / `onOrientationChanged` |
@@ -533,8 +535,9 @@ the pointer, else its first ancestor whose script defines the method (ExecuteHie
 
 `PointerEventData` (read-only unless noted): `pointerId` (-1 / -2 / -3 the mouse's left / right /
 middle button, a finger's `Touch.fingerId`), `button` (`Input.MOUSE_BUTTON_*`), `isTouch`,
-`position`, `delta`, `pressPosition` (canvas px, y down, as `Input.getMousePosition`),
-`localPosition` (the receiving element's own), `uiPosition`, `uiDelta`, `scrollDelta`,
+`position`, `delta`, `pressPosition` (canvas px, y down, as `Input.getMousePosition` and
+`Engine.canvasWidth`), `uiPosition`, `uiDelta` (the scene's UI units, as element positions; they
+differ from canvas px under a Canvas Scaler), `localPosition` (the receiving element's own), `scrollDelta`,
 `clickCount`, `clickTime`, `dragging`, `eligibleForClick`, `canceled`, `useDragThreshold` (rw),
 `used`, `use()` (a used down is not handled by the built-in Button, Panel, Scrollbar and
 InputField), and the GameObjects (or nil) `pointerEnter`, `pointerPress`, `rawPointerPress`,
@@ -544,7 +547,7 @@ InputField), and the GameObjects (or nil) `pointerEnter`, `pointerPress`, `rawPo
 ---@class Slot : ScriptInstance
 local Slot = {}
 function Slot:onBeginDrag(e) self.start = self.gameObject.position end
-function Slot:onDrag(e) local p = self.gameObject.position; self.gameObject.position = Vector3(p.x + e.delta.x, p.y + e.delta.y, p.z) end
+function Slot:onDrag(e) local p = self.gameObject.position; self.gameObject.position = Vector3(p.x + e.uiDelta.x, p.y + e.uiDelta.y, p.z) end
 function Slot:onDrop(e) Log.print(e.pointerDrag.name .. " dropped on " .. self.gameObject.name) end
 return Slot
 ```
@@ -585,7 +588,7 @@ parents to the first script that defines it (otherwise the game gets Escape or B
 | `maxDeltatime` | rw | cap of a frame's delta (default 0.25 s; values <= 0 are ignored with a warning): `Time.maximumDeltaTime` |
 | `updateTime` | rw | fixed step in seconds (default 1/60), Unity's `Time.fixedDeltaTime`. Also `Engine.setUpdateTimeMS(ms)` |
 | `timeScale` | rw | game speed (Unity's `Time.timeScale`): scales the frame delta, physics steps, actions, animations, tweens, particles. 1 = real time, 0 = frozen (frames still draw, `onUpdate` runs with delta 0). Clamped to [0, 100] |
-| `fixedDeltatime` | rw | when > 0, every frame advances exactly this many seconds (before `timeScale`) whatever the wall clock measured: reproducible runs. 0 (default) = measured frame time. NOT the fixed step (that is `updateTime`): Unity's `Time.captureDeltaTime` |
+| `fixedDeltatime` | rw | the capture frame time, `Time.captureDeltaTime` (prefer that name); 0 (default, and in an exported game) = measured frames; when > 0 every frame advances exactly this many seconds (before `timeScale`): captures, reproducible runs. NOT the fixed step: `Time.fixedDeltaTime`. Reading this name logs one warning per Play |
 | `gameTime` | ro | scaled seconds the update loop has run since the game started (not while paused or held); 0 when the editor's Play starts, before the scripts' `init` |
 | `frameCount` | ro | frames the update loop has run since the game started (not while paused or held); 0 when the editor's Play starts |
 | `interpolationAlpha` | ro | fixed-step interpolation factor: how far the frame is between the last fixed step and the next (bodies are drawn this far from their pose before the last step) |
@@ -815,7 +818,7 @@ Graphy), details in `jasper://docs/debugging`:
 | `consoleVisible` | ro | |
 | `statsMode` | rw | `DebugOverlay.STATS_OFF`, `STATS_FPS`, `STATS_FULL` (another value raises an error) |
 | `consoleTab` | rw | `"console"` or `"variables"` (the Variables tab; another value raises an error) |
-| `getStats()` | fn | `{fps, frameMs, frameMsAvg, frameMsMin, frameMsMax, frameMs1PercentLow, drawCalls, instances, triangles, processMemoryBytes, luaMemoryBytes, audioVoices, audioVoicesMax, bodies2D, bodies3D, entities, scenes, coroutines, timers, htmlUiDrawCalls}`; works while not enabled |
+| `getStats()` | fn | `{fps, frameMs, frameMsAvg, frameMsMin, frameMsMax, frameMs1PercentLow, drawCalls, instances, triangles, processMemoryBytes, luaMemoryBytes, audioVoices, audioVoicesMax, audioVoiceTails, bodies2D, bodies3D, entities, scenes, coroutines, timers, htmlUiDrawCalls}`; works while not enabled |
 | `addCommand{name, description, aliases, args, cheat, run, complete, owner}` | fn | a typed console command: `args` `{name, type, optional, default, min, max, choices}` (`string`, `int`, `float`, `bool`, `enum`, `vector3`, `gameobject`, `rest`); `run(args, call)` gets them by name and position, `call:print(...)`, `call:fail(msg)`, its return is the result's `value`; `true` or `false, reason` |
 | `addCommand(name, description, fn [, owner])` | fn | the old form: `fn(args)` gets a list of strings; names `[a-z0-9_.-]`; removed with its script (`owner`, default the calling method's `self`) |
 | `executeCommand(line)` | fn | `{ok, status, command, lines, log, value, error, usage, cheat}`; the game's call, never gated |
@@ -953,7 +956,7 @@ local none, why = Base64.decode("aWQ9 Nyxj")    -- nil, "invalid character ' ' a
 | `File.exists(path)` | boolean (files and folders) |
 | `File.remove(path)` | `true` (also when nothing was there), or `nil, message`; files only |
 | `File.makeDirs(path)` | `true`, or `nil, message` |
-| `File.list(dir)` | sorted names of the files and folders of a `data://` folder, or `nil, message` |
+| `File.list(dir)` | sorted names of the files and folders of a `data://`, `asset://` or `lua://` folder (packed or loose), or `nil, message` |
 | `Json.readFile(path [, opts])` | the decoded value, or `nil, "not found: data://save.json"` / `nil, "data://save.json: syntax error at ..."` |
 | `Json.writeFile(path, value [, opts])` | `true`, or `nil, message` (encode error or write error) |
 
@@ -972,8 +975,9 @@ if not ok then Log.warn("save failed: " .. err) end
 local state = Json.readFile("data://garden.json") or {coins = 0, plots = {}}
 ```
 
-Where `data://` is: the editor's Play mode `<project>/.jasperengine/user/rundata`; desktop
-exports a per-user folder named after Project Settings `application.identifier` (the project
+Where `data://` is: the editor's Play mode `<project>/.jasperengine/user/rundata`; a prebuilt
+desktop player its working directory (`run_build`'s: the build's folder); desktop Compile
+builds a per-user folder named after Project Settings `application.identifier` (the project
 name when it is the default): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`), Windows
 `%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (older builds saved in the
 working directory: `UserSettings.xml` is copied over once; other files they wrote there are
@@ -1120,8 +1124,9 @@ Platform services ([platform-services.md](platform-services.md) has the per-plat
 | Name | Kind | Notes |
 |---|---|---|
 | `Screen.orientation` | rw | `ScreenOrientation.*`: get = how the interface is shown now (never `AutoRotation`); set = a fixed orientation or `AutoRotation` |
-| `Screen.autorotateToPortrait`, `autorotateToPortraitUpsideDown`, `autorotateToLandscapeLeft`, `autorotateToLandscapeRight` | rw | bools: where `AutoRotation` may turn (the last one cannot be turned off) |
+| `Screen.autorotateToPortrait`, `autorotateToPortraitUpsideDown`, `autorotateToLandscapeLeft`, `autorotateToLandscapeRight` | rw | bools: where `AutoRotation` may turn; applied once at the frame's end (any order); all four off keeps the last set |
 | `Screen.sleepTimeout` | rw | `SleepTimeout.NeverSleep` (-1, keeps the screen on) or `SleepTimeout.SystemSetting` (-2) |
+| `Screen.width`, `Screen.height` | ro | the view's size in pixels (Unity's), read now: they change after a resize or a rotation; 0 before the view exists. Canvas units: `Engine.canvasWidth` / `canvasHeight` |
 | `Screen.dpi`, `Screen.refreshRate` | ro | dots per inch (0 unknown), Hz |
 | `Screen.safeArea` | ro `Rect` | the part no notch, rounded corner or home indicator covers: canvas units, top-left origin, extra insets included |
 | `Screen.safeAreaInsets` | ro `EdgeInsets` | canvas units from each canvas edge |
@@ -1135,8 +1140,8 @@ Platform services ([platform-services.md](platform-services.md) has the per-plat
 Safe areas: the Safe Area component, HTML `env(safe-area-inset-*)`, editor device simulation:
 jasper://docs/safe-area.
 
-The pixel size is `System.getScreenWidth()` / `getScreenHeight()`; the canvas `Engine.canvasWidth` /
-`canvasHeight`. `LandscapeLeft` = the device turned counter-clockwise from portrait.
+The pixel size is `Screen.width` / `Screen.height` (also `System.getScreenWidth()` / `getScreenHeight()`);
+the canvas `Engine.canvasWidth` / `canvasHeight`. `LandscapeLeft` = the device turned counter-clockwise from portrait.
 
 Files (for saves prefer `File.readText` / `File.writeText` / `Json.readFile`, 2.4.2):
 `File()` / `File(path, write)` with `:open`, `:flush`, `:close`, `:readString()`,
@@ -1219,6 +1224,16 @@ component (`"Camera"`, `"AudioSource"`, `"Rigidbody"`, `"Sprite"`, ...; `"GameOb
 error). Without `includeInactive`, only active GameObjects (and, for scripts, enabled ones)
 count. A tag the project does not define logs "Tag: X is not defined." and finds nothing.
 
+By name, three lookups differ (a path is names joined by `/`; a leading `/` starts at a root):
+
+| Lookup | Searches | Inactive | `"A/B"` |
+|---|---|---|---|
+| `GameObject.find(path)` | every running scene | skipped | a B whose parent is an A, at any depth |
+| `scene:findEntity(path [, parent])` | one scene (below `parent`) | found | the same; a GameObject's own name with `/` first |
+| `go:findChild(path)` | `go`'s direct children, per name | found | B, a child of A, a child of `go` |
+
+Repeated names (one `SafeArea` per UI prefab): `scene:findEntity("MainMenu/SafeArea")`.
+
 ### 2.7 PrefabAsset / PrefabManager
 
 | Name | Kind |
@@ -1290,7 +1305,7 @@ end
 | `GameObject.isPersistent(obj)` | in the persistent scene, or marked to move there (true from the call on) |
 | `GameObject.persistSingleton(self)` | the instance of `self`'s class that survives: another one already on a persistent GameObject (or marked earlier, also in the same start pass) is returned and `self`'s GameObject is destroyed (at the end of the frame); else `self` is made persistent and returned |
 | `SceneManager.persistentScene` | the persistent `Scene` (named "DontDestroyOnLoad"), or nil before the first `DontDestroyOnLoad`; `GameObject.instantiate(prefab, SceneManager.persistentScene)` instantiates straight into it (check for nil) |
-| `SceneManager.moveGameObjectToScene(obj, scene)` | moves a root GameObject to a running scene (`Engine.scene`, a layer) or to the persistent scene; out of the persistent scene it stops persisting (the next load destroys it). Error logged, false: not a root, "the target scene is not loaded" |
+| `SceneManager.moveGameObjectToScene(obj, scene)` | moves a root GameObject to a running scene (`Engine.scene`, a layer) or to the persistent scene; out of the persistent scene it stops persisting (the next load destroys it). Every wrapper of it and its children made before the move follows it (Rules, Wrappers). Error logged, false: not a root, "the target scene is not loaded" |
 
 Rules:
 - **The move is a real move**: the same script instance tables (fields, other scripts' references
@@ -1307,10 +1322,12 @@ Rules:
   this frame's update. Between frames (input callbacks, tools): at the start of the next frame.
   Always before a scene load tears the scenes down. `self.scene` and `self.entity` change when
   it moves; `self.gameObject` follows.
-- **Wrappers** a script made before the move for its own GameObjects (in its fields:
-  `self.body = Rigidbody2D(self.scene, self.entity)`) follow the move; wrappers kept elsewhere
-  (locals, other tables, other scripts) still name the old scene: use `self.gameObject` or wrap
-  again.
+- **Wrappers** made before the move follow the moved GameObject and its children wherever they
+  are kept (fields, nested tables, locals, closures, other scripts, component wrappers such as
+  `Rigidbody2D(self.scene, self.entity)`), also after the old scene unloads: `.scene` and
+  `.entity` give the new ones. One of a GameObject destroyed later says "it was destroyed".
+  `==` and table keys compare wrappers by identity, as always: two wrappers of one GameObject
+  (one kept from before the move, one made after) are two keys; compare `.entity` and `.scene`.
 - **Drawing**: the persistent scene is a scene layer above the loaded scenes (and their layers
   and child scenes) and below the loading scene: persistent UI covers the game, the loading
   screen covers everything. It draws with a default UI camera, or the first Camera a persistent
@@ -1394,7 +1411,7 @@ Entities are plain integers (`0` = none).
 | Method / property | Notes |
 |---|---|
 | `exists` | ro: false once the scene was unloaded or deleted (a Scene kept across a scene load); never raises |
-| `findEntity(name)` / `findEntity(name, parent)` | -> Entity (0 if not found) |
+| `findEntity(name)` / `findEntity(name, parent)` | -> Entity (0 if not found); the lowest id; a path `"A/B"` as in 2.6 (finding objects) |
 | `findByTag(tag)` / `findEntityByTag(tag)` | -> Entity |
 | `findAllByTag(tag)` / `findEntitiesByTag(tag)` | -> table of Entity |
 | `getEntityName(e)`, `setEntityName(e, name)` | |
@@ -1418,7 +1435,8 @@ Entities are plain integers (`0` = none).
 | `physics2DPointsPerMeter`, `physics2DMaxRotation` (number, rw) | canvas points in a 2D metre (64; a change rebuilds the bodies where they are) and a 2D body's rotation per fixed step at most (45 degrees); `jasper://docs/physics` "World settings" |
 | `physics2DContactHertz`, `physics2DContactDampingRatio`, `physics2DContactPushSpeed`, `physics2DContactOffset`, `physics2DJointHertz`, `physics2DJointDampingRatio`, `physics2DBounceThreshold`, `physics2DMaxLinearSpeed` (number, rw); `physics2DWarmStarting`, `physics2DContinuous`, `physics2DSleep`, `physics2DContinuousChains`, `physics2DContinuousPairs` (bool, rw) | the 2D solver's tuning (Box2D's defaults) |
 | `physics3DVelocityIterations`, `physics3DPositionIterations`, `physics3DCollisionSteps` (integer, rw); `physics3DBounceThreshold`, `physics3DSleepThreshold`, `physics3DSpeculativeDistance` (number, rw) | the 3D solver's settings (Jolt's defaults); out of range values are clamped |
-| `ambientLight2DColor`, `ambientLight2DIntensity`, `ambientLight2DWithoutLights` (bool: the 2D ambient tints unlit 2D objects with no Light 2D in the scene too; on in new scenes, off in scenes saved before it), `light2DSteps` (0-16: each Light 2D's light in this many hard bands, 0 off), `globalIlluminationColor`, `globalIlluminationIntensity`, `ambientMode` (`AmbientMode.COLOR` / `GRADIENT`: Environment Lighting's source), `ambientSkyColor`, `ambientEquatorColor`, `ambientGroundColor` (the Gradient's colours, sRGB), `maxLightsPerObject` (1-16; the other lights reaching an object go into its ambient), `litQuality` (`LitQuality.STANDARD` / `HIGH`: the built-in Lit's specular anti-aliasing and direct-light energy compensation; new scenes are High, scenes saved before it Standard), `physicalLightEV100` (the exposure, -6..24, lights in lux, candela or lumen are drawn at: Sunny 15, Overcast 12, Interior 7, Night 2), `shadowQuality` (`ShadowQuality` AUTO/NONE (hard only)/LOW/MEDIUM/HIGH/ULTRA, the shadow quality tier), `shadowDistance` (metres, 0: the tier's), `shadowFadeFraction`, `shadowCascadeBlend`, `capsuleShadowsEnabled`, `capsuleShadowIntensity` (0..1), `capsuleShadowSoftness` (0..2; `jasper://docs/lighting`), `effectiveShadowTier` (read-only `ShadowTier` LOW/MEDIUM/HIGH/ULTRA; `jasper://docs/shadows`), `lightState`, `shadow2DQuality`, `sceneColorScale` (`SceneColorScale`: resolution of the scene-colour copy that shaders requiring scenecolor sample; `HALF` default), `htmlUiRenderMode` (`UIRenderMode.OVERLAY`, the default: the screen HTML UI documents composite after post-processing at the output resolution; `CAMERA`: in the camera pass, render scale and post apply; `OVERLAY_ABOVE_LAYERS`: as OVERLAY, once every scene has drawn, over the scene layers added after it), `htmlUiMsaaSamples` (their MSAA samples: 0 = the project's, 1, 2, 4, 8; the next frame makes the target again), `postProcessing` (a `PostProcessingSettings` copy: edit its fields, then assign it back, `local p = scene.postProcessing; p.tonemap = TonemapMode.ACES; p.fxaaEnabled = true; scene.postProcessing = p`; enums `TonemapMode` NONE/ACES/NEUTRAL/REINHARD/AGX, `MonochromeMode` GRAYSCALE/SEPIA, `CavityType` SCREEN/WORLD/BOTH (`cavityEnabled`, `cavityType`, ...: Blender-style edge highlights on 3D meshes), `depthOfFieldEnabled`, `depthOfFieldFocusDistance`, `depthOfFieldFocusRange`, `depthOfFieldFalloff`, `depthOfFieldRadius`, `depthOfFieldNearBlur` (depth of field), `VignetteFalloff` SMOOTHNESS/RADII (`vignetteStart`, `vignetteEnd`); fields as `get_scene_settings` `post_processing.<field>` in camelCase; `scene.postProcessing = PostProcessingSettings()` turns everything off; costs and presets: `jasper://docs/post-processing`), `postProcessPasses` (a list of `PostProcessPass`: `shader`, `enabled`, `scale` 0.1-1, `setUniform`/`getUniform`, `setTexture(uniform, path)`/`getTexture`; assign the list back; `jasper://docs/post-processing`), `enableUIEvents` | rw properties (partial list; also ssao*/ssr*/fixedResolution*/postProcess* rendering options) |
+| `ambientLight2DColor`, `ambientLight2DIntensity`, `ambientLight2DWithoutLights` (bool: the 2D ambient tints unlit 2D objects with no Light 2D in the scene too; on in new scenes, off in scenes saved before it), `light2DSteps` (0-16: each Light 2D's light in this many hard bands, 0 off), `globalIlluminationColor`, `globalIlluminationIntensity`, `ambientMode` (`AmbientMode.COLOR` / `GRADIENT`: Environment Lighting's source), `ambientSkyColor`, `ambientEquatorColor`, `ambientGroundColor` (the Gradient's colours, sRGB), `maxLightsPerObject` (1-16; the other lights reaching an object go into its ambient), `litQuality` (`LitQuality.STANDARD` / `HIGH`: the built-in Lit's specular anti-aliasing and direct-light energy compensation; new scenes are High, scenes saved before it Standard), `physicalLightEV100` (the exposure, -6..24, lights in lux, candela or lumen are drawn at: Sunny 15, Overcast 12, Interior 7, Night 2), `shadowQuality` (`ShadowQuality` AUTO/NONE (hard only)/LOW/MEDIUM/HIGH/ULTRA, the shadow quality tier), `shadowDistance` (metres, 0: the tier's), `shadowFadeFraction`, `shadowCascadeBlend`, `capsuleShadowsEnabled`, `capsuleShadowIntensity` (0..1), `capsuleShadowSoftness` (0..2; `jasper://docs/lighting`), `effectiveShadowTier` (read-only `ShadowTier` LOW/MEDIUM/HIGH/ULTRA; `jasper://docs/shadows`), `lightState`, `shadow2DQuality`, `sceneColorScale` (`SceneColorScale`: resolution of the scene-colour copy that shaders requiring scenecolor sample; `HALF` default), `htmlUiRenderMode` (`UIRenderMode.OVERLAY`, the default: the screen HTML UI documents composite after post-processing at the output resolution; `CAMERA`: in the camera pass, render scale and post apply; `OVERLAY_ABOVE_LAYERS`: as OVERLAY, once every scene has drawn, over the scene layers added after it), `htmlUiMsaaSamples` (their MSAA samples: 0 = the project's, 1, 2, 4, 8; the next frame makes the target again), `postProcessing` (a `PostProcessingSettings` copy: edit its fields, then assign it back, `local p = scene.postProcessing; p.tonemap = TonemapMode.ACES; p.fxaaEnabled = true; scene.postProcessing = p`; enums `TonemapMode` NONE/ACES/NEUTRAL/REINHARD/AGX, `MonochromeMode` GRAYSCALE/SEPIA, `CavityType` SCREEN/WORLD/BOTH (`cavityEnabled`, `cavityType`, ...: Blender-style edge highlights on 3D meshes), `depthOfFieldEnabled`, `depthOfFieldFocusDistance`, `depthOfFieldFocusRange`, `depthOfFieldFalloff`, `depthOfFieldRadius`, `depthOfFieldNearBlur` (depth of field), `VignetteFalloff` SMOOTHNESS/RADII (`vignetteStart`, `vignetteEnd`); fields as `get_scene_settings` `post_processing.<field>` in camelCase; `scene.postProcessing = PostProcessingSettings()` turns everything off; costs and presets: `jasper://docs/post-processing`), `resolvedPostProcessing` (read-only `PostProcessingSettings` copy: what the renderer's last frame used, the Post-processing Volumes resolved at the main camera, with the effects their ticked switches and strengths turn on switched on, at their neutral where none weighs anything; the scene's own without a volume with a profile), `postProcessPasses` (a list of `PostProcessPass`: `shader`, `enabled`, `scale` 0.1-1, `setUniform`/`getUniform`, `setTexture(uniform, path)`/`getTexture`; assign the list back; `jasper://docs/post-processing`), `enableUIEvents` | rw properties (partial list; also ssao*/ssr*/fixedResolution*/postProcess* rendering options) |
+| `ssaoEnabled`, `ssaoMethod` (`SSAOMethod.CLASSIC`, `CORTAO`), `ssaoRadius`, `ssaoIntensity`, `ssaoCombine` (`SSAOCombine.MULTIPLY`, `MINIMUM`), `ssaoDebug` | rw screen AO settings (`jasper://docs/lighting`). Classic uses `ssaoBias`. CORTAO uses `ssaoQuality` (`SSAOQuality.LOW`, `MEDIUM`, `HIGH`), `ssaoBentNormals`, `ssaoTemporal`, `ssaoHalfResolution`, `ssaoDepthPyramid` |
 | `defaultMeshShader`, `defaultUIShader`, `defaultSkyShader`, `defaultPointsShader`, `defaultLinesShader` (string, rw) | the scene's default shader of each type ("" built-in) |
 | `setDefaultShaderUniform(ShaderType.MESH, name, float/Vector2/3/4)`, `getDefaultShaderUniform(type, name)` (-> Vector4), `hasDefaultShaderUniform(type, name)`, `removeDefaultShaderUniform(type, name)` (-> bool) | a property value of that default shader, inherited by every object without a shader of its own (an object's own value wins; `ShaderType.MESH`/`UI`/`SKYBOX`/`POINTS`/`LINES`; other types log an error). A value changed every frame belongs in `Shader.setGlobal*` |
 | `getPhysicsSystem()`, `getAudioSystem()`, `getActionSystem()`, `getMeshSystem()`, `getRenderSystem()`, `getUISystem()` | subsystem objects (below) |
@@ -1637,6 +1655,43 @@ local hit = Physics.sphereCast(self.scene, self.gameObject.position, 0.3, Vector
 if hit then Log.print(hit.gameObject.name .. " at " .. hit.distance) end
 ```
 
+A hit's `physicsMaterial` (a `PhysicsMaterial`, nil without one) is the material where it landed: a
+Mesh Collider slot's or a terrain layer's (`part` the slot or layer, -1 the collider's own), else the
+collider's, else the body's. Contacts: `ContactPoint.thisMaterial` / `otherMaterial` /
+`thisPart` / `otherPart`, `Collision.otherMaterial` (and the 2D twins), `Contact3D:getMaterial1()`.
+
+```lua
+-- footsteps: what is under the player
+local ground = Physics.raycast(self.scene, self.gameObject.position, Vector3(0, -1, 0), 2)
+if ground and ground.physicsMaterial then Log.print("on " .. ground.physicsMaterial.path) end
+```
+
+### 2.10.4 Launches and trajectories (Physics, Physics2D)
+
+| Name | Notes |
+|---|---|
+| `Physics.solveLaunch([scene,] from, to, options)` | options `{flightTime = s}` (always reaches) or `{speed = n, arc = "low" \| "high"}`; `gravity`, `drag`, `timeStep`, `rigidbody` (its gravity, damping and the fixed step: lands exactly). -> `velocity, flightTime`, or `nil, minSpeed` out of reach |
+| `Physics.predictTrajectory([scene,] position, velocity [, options])` | options `radius` (0: a ray), `gravity`, `drag`, `timeStep`, `maxTime` (10), `maxPoints` (1024), `layerMask`, the query options (triggers ignored by default) -> `points, hit, time` |
+| `Physics2D.solveLaunch`, `Physics2D.predictTrajectory` | the same in points (`Vector2`) |
+| `Physics.debugDrawColor` | `PhysicsDebugColor.BODY_TYPE` (default) or `PHYSICS_MATERIAL` (a colour per material in the debug lines) |
+
+```lua
+-- throw a grenade onto the target with the body's own gravity and damping
+local body = self.gameObject:getRigidbody()
+local velocity, flight = Physics.solveLaunch(self.gameObject.position, target, {speed = 14, arc = "high", rigidbody = body})
+if velocity then body.linearVelocity = velocity end
+local points, hit = Physics.predictTrajectory(self.scene, self.gameObject.position, Vector3(6, 8, 0), {radius = 0.2})
+```
+
+The components (`GameObject:getLaunchPad()`, `addLaunchPad()`, `removeLaunchPad()`, and
+`AreaEffector`, `SurfaceEffector`, `LaunchPad2D`, `AreaEffector2D`, `SurfaceEffector2D` alike; nil
+without one) have the Inspector fields as properties (`pad.mode = LaunchMode.FIXED_SPEED_HIGH_ARC`,
+`area.forceTarget = EffectorForceTarget.COLLIDER`), the pad `onLaunched` (`function(entity, velocity)`)
+and the read-only `reachable`, `minSpeed`, `targetPoint`, `launches`, `lastLaunched`, an effector's
+`bodies` (what it acted on in the last step). `CharacterController.affectedByEffectors`,
+`externalVelocity` (rw: what effectors and pads give it, moved by after each step) and `isLaunched`;
+the 2D controller has them too, with `mass`.
+
 ### 2.10.1 Water (static)
 
 The water surfaces of a scene are its meshes drawn with `library:water` or a fork of it (a
@@ -1796,6 +1851,7 @@ local path = InputRecording.stop("data://recordings/run.input.json")   -- writte
 local replay = InputRecording.play("asset://demo/attract.input.json",
     { loop = true, stopOnRealInput = true, onFinished = function(r) self:showMenu() end })
 InputRecording.checkpoint("score", self.score)            -- a value checkpoints compare
+InputRecording.marker("boss_start")                       -- names this moment (nil, err when nothing records)
 local _ = replay:isDone(), replay.frame, replay.diverged, InputRecording.frame
 replay:stop(); InputRecording.stopReplay()
 ```
@@ -1808,6 +1864,9 @@ replay:stop(); InputRecording.stopReplay()
   `stopOnRealInput` the first real key, button or touch ends it and reaches the game (attract mode).
 - `replay.diverged` is nil or `{frame, differences}` (recordings with checkpoints, on the platform
   that recorded them). `Coroutine.waitFor(replay)` waits for it.
+- `marker(name)` while a recording records (Record Input's or `start()`'s) adds `{frame, name}` to
+  its `markers` (1 to 64 characters, at most 1000): the editor's replay runs to it (`play {pause_at:
+  "boss_start"}`, the replay bar's Run To) and `benchmark --input` splits its numbers there.
 
 ### 2.14 Profiler (static): samples, counters, frame statistics
 
@@ -1821,6 +1880,8 @@ Profiler.enabled = true                      -- start recording (read it to know
 local s = Profiler.frameStats()              -- {drawCalls, instances, triangles, cpuMs, fps, gpuMs?, gpuPasses?}
 Profiler.gpuTiming = true                    -- time every render pass on the GPU (false again: the timers stop)
 for _, pass in ipairs(Profiler.frameStats().gpuPasses or {}) do Log.info(pass.name .. " " .. pass.ms) end
+local garbage = Profiler.frameStats().gcAllocBytes -- while recording: the Lua memory the last frame allocated
+local load = Profiler.lastLoadTiming()       -- {kind, scene, firstFrameMs, totalMs?, mainStallMs?, settledMs?, phases?} or nil
 local r = scene:getRenderStats()             -- by pass: mainDrawCalls, shadowDrawCalls, mainTriangles, instancedDraws...
 ```
 
@@ -1834,8 +1895,15 @@ local r = scene:getRenderStats()             -- by pass: mainDrawCalls, shadowDr
 - `Profiler.gpuTiming = true` keeps GPU timing on until it is set false or the game stops; while it
   is on, `frameStats().gpuPasses` lists `{name, ms}` per pass of the newest timed frame (the names
   `get_gpu_passes` gives). Where the backend has no GPU timer it stays false, with one warning.
+- `frameStats().gcAllocBytes` and `gcAllocCalls` are there only while the profiler records: the
+  Lua memory the last recorded frame allocated and its new allocations (GC Alloc).
+- `Profiler.lastLoadTiming()` is the last scene load (from `SceneManager.loadScene`) or startup
+  (`kind` `"startup"`: the game's launch, Play's start in the editor) that reached its first
+  frame: `firstFrameMs` from the request to the end of the first frame drawn after it, `totalMs`
+  to loaded, `settledMs` to nothing left uploading, `mainStallMs`, and `phases` `{name, startMs,
+  ms}`; nil before any.
 - In a release game (no profiler) the functions do nothing, `enabled` and `gpuTiming` stay false,
-  and `frameStats()` still works.
+  `frameStats()` still works, and `lastLoadTiming()` has `kind`, `scene` and `firstFrameMs` only.
 
 ### 2.14.1 Performance (static): gameplay frame times in every build
 
@@ -1954,9 +2022,8 @@ Dialogue.variables.save("slot1")                                 -- values and v
   `run_dialogue` (jasper://docs/dialogue).
 ### 2.16 Time (static, Unity's Time)
 
-The game clocks under their Unity names. `Engine.deltatime` and the other `Engine` names stay;
-prefer `Time` in new code: its names are Unity's and they avoid the `Engine.updateTime` /
-`Engine.fixedDeltatime` trap.
+The game clocks under their Unity names. The old `Engine` names stay (the table below maps
+them); prefer `Time` in new code.
 
 | Name | Kind | Notes |
 |---|---|---|
@@ -1975,7 +2042,7 @@ prefer `Time` in new code: its names are Unity's and they avoid the `Engine.upda
 | `smoothStartFrames` | rw | frames after a scene load whose delta is capped at `fixedDeltaTime`: a slow frame (shaders being made, first draws) becomes slow motion instead of a jump. Starts at Project Settings > Time > Smooth Start Frames (`time.smooth_start_frames`, default 0: off); read at each load, so a script may set it before `SceneManager.loadScene` |
 | `maximumFixedStepsPerFrame` | rw | fixed steps a frame may run; 0 (default) automatic: as many as `maximumDeltaTime` lets through, whatever the time scale (none dropped at time scale 1), also the most a higher value gives. A lower cap drops the rest of a long frame (one warning per Play) |
 | `droppedFixedSteps` | ro | fixed steps the cap dropped since Play (or the game) started |
-| `captureDeltaTime` | rw | when > 0 every frame advances exactly this many seconds (before `timeScale`); 0 = measured frames |
+| `captureDeltaTime` | rw | when > 0 every frame advances exactly this many seconds (before `timeScale`); 0 (default, and in an exported game) = measured frames. Not the fixed step (`fixedDeltaTime`) |
 | `smoothDeltaTime` | ro | exponential average of `deltaTime` |
 | `inFixedTimeStep` | ro | true inside `onFixedUpdate`, the physics step and the coroutines waiting for it |
 
@@ -2171,6 +2238,50 @@ Http.get("https://backend.example.com/Now", {responseType = "json", timeout = 10
 end)
 ```
 
+### 2.18.1 Bundles (static, content bundles)
+
+Content bundles: scenes and what they use, exported apart (`build_project {bundle}`) as
+`.jbundle` files the game downloads into `Bundles.directory` (`"data://bundles/"`) and mounts.
+Guide: `docs/content-bundles.md`. A failing call returns `nil, err` (`err.code`, `err.message`:
+the message names the fix). A game built without a bundle signing key, or a player without the
+`bundles` module (the `lite2d` and `lite3d` players), answers `not_available`, and
+`Bundles.list()` is empty.
+
+| Call | Meaning |
+|---|---|
+| `Bundles.list()` | every bundle the game knows, the newest build of a name first: `{name, stamp, version, source ("embedded"/"file"), path, status, data, scenes, privateModules, reason}` |
+| `Bundles.get(name)` | the one in use, else the newest known; `nil` when none |
+| `Bundles.info(path)` | a `data://` file read without mounting: `{name, stamp, version, platform, shaderLanguage, data, scenes, downloadSize, unpackedSize, locked, compatible, reason}` |
+| `Bundles.compare(catalog)` | the `.jcatalog` bytes (`Http.get` with `responseType = "binary"`, `res.body`) or a `data://` path: one row per bundle, `{name, file, path, version, downloadSize, unpackedSize, sha256, data, installedStamp, installedStatus, catalogStamp, ownKey, status, code?, reason?}`; download `file` (beside the catalog) to `path` |
+| `Bundles.mount(path [, options] [, callback])` | a `.jbundle` directly in `Bundles.directory`, verified off the main thread; `callback(result, err)` on the main thread. `options`: `apply` (`"next_start"`/`"when_mounted"`, default Project Settings > Player > Bundles > Apply Updates), `key`, `remember`. `result`: `{name, stamp, status, activated, scenes, waitingForRestart, reloaded, failedToReload, settingsWaitingForRestart, stopped, kept, replaced}` |
+| `Bundles.unlock(name, key [, {remember, apply}] [, callback])` | a `locked` bundle's own key (64 hex digits) from the game's server: `result` or `nil, err`; its own files are readable at once. Under When Mounted the rest applies at the next safe point (`result.applies == "next_frame"`) and `callback(result, err)` gets that result |
+| `Bundles.forget(name)`, `Bundles.remove(name)`, `Bundles.enable(name)` | drop a remembered key; delete that name's files (a mounted one stays in use until the game ends); put a disabled bundle back on probation (next start). `true` or `nil, err` |
+| `Bundles.markHealthy()` | this start is healthy: the bundles on probation leave it; `false` when none was |
+
+Statuses: `active`, `superseded`, `pending_restart`, `disabled`, `locked`, `needs_update`,
+`needs_app_update`, `wrong_platform`, `bad_signature`, `bad_key`, `corrupt`; errors add
+`restart_required`, `not_in_bundle_directory`, `not_available`. Compare rows: `not_installed`,
+`update_available`, `up_to_date` (also a build here waiting for its key), `installed_newer`,
+`disabled`, `incompatible` (`code` `needs_app_update` or `wrong_platform`) and `installed_unusable`
+(that build is here and refused: `code` is its status; do not download it again). At Next Start, a
+newer build of an active bundle is `pending_restart` (in `waitingForRestart`); a new name is active
+at once and its scenes load with `SceneManager.loadScene`. When Mounted waits for a safe point
+between frames (no load in flight), up to 20 s, else it mounts At Next Start and answers
+`restart_required`.
+
+```lua
+Http.download(serverFolder .. row.file, row.path, {owner = self}, function(res)
+    if not res.ok then Log.warn(res.error) return end
+    Bundles.mount(row.path, {}, function(result, err)
+        if err then Log.warn(err.code .. ": " .. err.message) return end
+        SceneManager.loadScene(result.scenes[1])
+    end)
+end)
+```
+
+A Lua module that keeps game-wide state and is shared by bundles gets a line `---@single_copy`;
+`---@compat <n>` marks a change of behaviour under the same names. Both are read at export.
+
 ### 2.14 Native (static, native code of the platform)
 
 Full reference, every platform's conventions, mocks and SDK settings: `jasper://docs/native-bridge`.
@@ -2313,7 +2424,7 @@ Class hierarchy (methods/properties are inherited):
 EntityHandle
  |- GameObject
  |   |- Camera, Light, Light2D, ShadowCaster2D, ReflectionProbe, LocalVolumetricFog, FogZone, Bone, Points, LineRenderer, Lattice,
- |   |  FluidSimulation, ParticleSystem, TrailRenderer
+ |   |  FluidSimulation, ParticleSystem, TrailRenderer, PostProcessingVolume
  |   |- Mesh
  |   |   |- Primitive -> Mirror
  |   |   |- Sprite, Tilemap, Model, MeshPolygon, Terrain
@@ -2446,7 +2557,7 @@ sprites) sorted by their distance to the camera position, not by Z.
 | `setColor(r, g, b)`, `setColor(r, g, b, a)`, `setColor(Vector4)` | method |
 | `alpha` | rw |
 | `enabled` | rw (a model made of parts: every part) |
-| `setTexture(path)`, `setTexture(id, TextureData)`, `setTexture(framebuffer)` | method: submesh 0's main texture: the shader's `@texture ... main` (else its first `@texture`) for a custom or library shader, `baseColorTexture` for the built-in Lit |
+| `setTexture(path)`, `setTexture(id, TextureData)`, `setTexture(framebuffer)`, `setTexture(texture)`, `getTexture()` | method: submesh 0's main texture: the shader's `@texture ... main` (else its first `@texture`) for a custom or library shader, `baseColorTexture` for the built-in Lit |
 | `setShaderTexture(uniform, path or framebuffer [, submesh])`, `getShaderTexture(uniform [, submesh])` | methods: a `@texture` of the submesh's shader in its material (`""` back to the default; submesh 0 when not given; a `Framebuffer` is runtime only, never saved) |
 | `setPropertyBlock(block [, submesh])`, `getPropertyBlock([submesh])` | methods: the Mesh's `MaterialPropertyBlock` (or one submesh's, which wins); `getPropertyBlock` gives a copy; an empty block removes them |
 | `normalTexture` | rw path of submesh 0's normal map (`""` none; assigning `""` removes it) |
@@ -2613,13 +2724,14 @@ capsule's `h` is between its two half-sphere centres); `createTorus` lies in XZ 
 
 | Member | Kind |
 |---|---|
-| `width`, `height` | rw (points); both 0: the size of the frame shown, following each frame |
+| `width`, `height` | rw (points); an axis set to 0 is the native size: the frame shown, following each texture and frame. Reads give the size drawn |
+| `nativeSize` | rw: true = `width` and `height` 0 (Unity's Simple sprite); false keeps the size drawn now |
 | `setSize(w, h)` | method |
 | `flipX`, `flipY` | rw: Flip X mirrors the quad about the pivot; Flip Y draws the image upside down (Unity's, whatever the camera) |
 | `size` | rw `Vector2`: the quad in world units (Unity's `SpriteRenderer.size`, Sliced corners keep theirs); an axis at 0 is `width`/`height` over `pixelsPerUnit` |
 | `textureRect` | rw `Rect`; `setTextureRect(x, y, w, h)` |
 | `textureScaleFactor` | rw |
-| `pivotPreset` | rw `PivotPreset.*` |
+| `pivotPreset` | rw `PivotPreset.*`; a `Sprite(scene)` starts at `BOTTOM_LEFT`: set `FRAME` (the frame's pivot, a texture's centre) for Unity's placement |
 | `pixelsPerUnit` | rw: texels per world unit, 0 = the project's (`Engine.getPixelsPerUnit()`); `width`/`height` stay pixels |
 | `pixelRotation` | rw `PixelRotation.*`: under a Pixel Perfect Camera, `CAMERA` (its policy), `STEPS_90` or `ON_GRID` |
 | `sortingLayerId`, `sortingLayerName`, `sortingOrder` | rw: 2D draw order (4.9.3) |
@@ -3042,17 +3154,23 @@ rw: `type` (`CameraType.*`), `enabled`, `nearClip`, `farClip`, `leftClip`, `righ
 height, the width follows the aspect; 0 off),
 `renderToTexture`, `transparentSort`, `depthTest`, `cullingMask`, `transparencyMode`
 (`TransparencyMode.SORTED` / `ORDER_INDEPENDENT`: weighted blended OIT for alpha-blended materials),
-`oitWeightScale` (`jasper://docs/lighting`).
+`oitWeightScale` (`jasper://docs/lighting`), and for a render-to-texture camera `updateMode`
+(`CameraUpdateMode.EVERY_FRAME`, `WHEN_VISIBLE`, `INTERVAL`, `VIA_SCRIPTING`), `updateInterval` (unscaled
+seconds, Interval) and `renderShadows`; `render()` renders it next frame whatever its mode (several calls
+before it: one render), the way to drive a Via Scripting camera (`jasper://docs/camera`).
 `enabled` false (or the GameObject inactive) renders nothing, as in Unity: the scene's camera then
 gives the display its UI only, and the Game view says No cameras rendering. `scene.camera` still names
 it, so a script turns it on again; read-only `rendering` says whether it renders this frame.
 Methods: `activate()`, `setOrtho(l, r, b, t, near, far)`, `setPerspective(yfovDegrees, aspect, near,
 far)`, `setType(t)`, `setTarget(x, y, z)`, `disableTarget()`, `isUsingTarget()`, `setUp(x,y,z)`,
-`getDirection()`, `getRight()`, `getUp()`, `getWorldDirection()`, `getWorldTarget()`,
+`getDirection()`, `getRight()`, `getUp()`, `getWorldDirection()`, `getWorldForward()`, `getWorldTarget()`,
 `getWorldUp()`, `getWorldRight()`, `screenToRay(x, y)`, `rotateView(a)`,
 `rotatePosition(a)`, `elevateView(a)`, `elevatePosition(a)`, `walkForward(d)`, `zoom(d)`,
 `slide(d)`, `slideForward(d)`, `slideUp(d)`, `getViewMatrix()`, `getProjectionMatrix()`,
-`getViewProjectionMatrix()`, `getDistanceFromTarget()`, `updateCamera()`.
+`getViewProjectionMatrix()`, `getDistanceFromTarget()`, `updateCamera()`, `render()`.
+`getWorldForward()` is the way the camera looks (Unity's `transform.forward`). `getWorldDirection()`
+and `getDirection()` are the camera's +Z axis (world, local), as in OpenGL: they point back, out of
+the view, so `getWorldDirection()` is `-getWorldForward()`.
 `worldToScreenPoint(v3)` (Unity's `WorldToScreenPoint`) -> Vector3: x, y in canvas pixels from the
 top-left (as `screenToRay` and `Input` take them), z the distance in front of the camera in world
 units (below 0: behind it, x and y then mean nothing); `screenToWorldPoint(Vector3(x, y, distance))`
@@ -3203,6 +3321,35 @@ springs:addImpulse(Vector3(0, 0, 2))
 springs:reset()
 springs.enabled = false
 assert(not springs.enabled)
+```
+
+### 4.9.7 Decals (static): runtime decals
+
+Impacts, footprints and splats spawned while the game runs (`jasper://docs/materials`, Runtime
+decals); never saved.
+
+- `Decals.spawn(material, point, normal, size, options)`: a decal box centred on `point`, projecting
+  along `-normal`; `size` a number (square, as deep as wide) or a `Vector3` (width, height, depth).
+  `material`: a texture path (drawn alpha-blended in the built-in Lit) or a `.material` used by a
+  mesh of the scene. options (all optional): `rotation` (degrees about the normal, 0), `lifetime`
+  (seconds of scene time, 0 = until recycled), `fade` (its last seconds, vertex alpha falling to 0:
+  seen on a blending material, as a texture path's; an opaque `.material` stays whole until the
+  end), `permanent` (never recycled or replaced), `maxAngle` (80), `scene` (default `Engine.scene`).
+  Returns an integer handle, or nil (the reason logged) when nothing in the box receives it: only
+  opaque unskinned meshes and Terrain do. Drawn from the next frame, when it joins the pool (a
+  decal dropped then recycled nothing); a malformed argument raises.
+- `Decals.remove(handle)` (false when not alive), `Decals.clear(scene?)`, `Decals.count(scene?)`,
+  `Decals.max()` (Max Decals under the Device Tier's cap), `Decals.isAlive(handle)`.
+- A full pool recycles the oldest non-permanent decal; a decal whose surface moves, turns off or
+  goes, whose terrain area is edited, or whose Terrain World tile leaves memory, is removed.
+
+```lua
+local hit = Physics.raycast(scene, Vector3(0, 5, 0), Vector3(0, -1, 0), 10)
+if hit.hit then
+    local id = Decals.spawn("Decals/hole.png", hit.point, hit.normal, 0.2, {lifetime = 20, fade = 2})
+    if id and Decals.isAlive(id) then Decals.remove(id) end
+end
+print(Decals.count(), Decals.max())
 ```
 
 ### 4.9.1 CameraShake, CameraShaker, ShakeInstance, CameraFollow
@@ -4125,6 +4272,14 @@ makes a GameObject with one.
   the Transform's scale; also `setSize(x, y, z)`), `blendDistance` (0: a hard switch), `priority`,
   `weight`, `profile` (as Fog's); ro `currentWeight` (at the main camera). Its profile's fields
   blend over the scene's fog as the camera comes in.
+- `PostProcessingVolume` (GameObject, `PostProcessingVolume(scene)`, `jasper://docs/post-processing`):
+  rw `shape` (`PostProcessingVolumeShape.GLOBAL` everywhere, `BOX`, `SPHERE`), `size` (Vector3,
+  before the Transform's scale; also `setSize(x, y, z)`), `blendDistance` (metres, 0: a hard
+  switch), `priority`, `weight` (0..1: tween it to fade a volume), `profile` (a `.postprofile` path,
+  nil for none); ro `currentWeight` (at the main camera, 0 without a readable profile). The
+  profile's ticked fields blend over `scene.postProcessing` (a ticked effect switch or strength turns
+  the effect on in the scene, at its neutral outside the volume); `scene.resolvedPostProcessing` is what the renderer's
+  last frame used (read-only copy).
 
 ```lua
 local night = FogProfile.builtin("night")
@@ -4148,7 +4303,7 @@ fog.profile = mine                 -- runtime only
 - `Light`: also rw `volumetricIntensity` (point and spot lights in the volumetric fog: 1, 2 or 4 by quality).
 - `Skybox`: `setTextures(positiveX, negativeX, positiveY, negativeY, positiveZ, negativeZ)` (six
   images in the Inspector's slot order Positive X ... Negative Z; `+Z` is the front, `+X` the right,
-  `+Y` up: not the front-first order of `Texture:setCubePaths` and MCP's `cube` array),
+  `+Y` up: not the front-first order of `Texture:setCubePaths` and `setShaderCubeTexture`),
   `setTexture(path)` (one image holding the six faces),
   `setTexturePositiveX(path)` ... `setTextureNegativeZ(path)` (one face), rw `color`, `alpha`, `rotation`,
   `visible` (false: no sky drawn nor captured by reflection probes, its lighting kept; also
@@ -4164,6 +4319,24 @@ fog.profile = mine                 -- runtime only
   given a texture keeps drawing its old one until the new one is ready. To swap without that
   frame, preload: keep `local t = Texture(path); t:load()` for the scene, and swap once
   `t.ready` (the first draw of it, or `t:getRender()`, makes the GPU texture).
+- Texture pixels (Unity's `new Texture2D(w, h)`, `SetPixel(s)`, `GetPixel(s)`, `Apply`):
+  `Texture.create(width, height [, id])` (RGBA8, transparent black; an id already in use errors),
+  `setPixel(x, y, color)` or `(x, y, r, g, b [, a])`, `getPixel(x, y)` -> `Vector4`,
+  `getPixelRGBA(x, y)` -> 4 numbers (no garbage), `setPixels(x, y, w, h, values)` and
+  `getPixels(x, y, w, h [, out])` (flat r, g, b, a a texel, rows bottom-up; the rectangle must be
+  inside), `fillRect(x, y, w, h, color)` (clipped), `apply()`, ro `writable`. (0, 0) is the
+  bottom-left texel; a single pixel outside wraps or clamps by `wrapU`/`wrapV`. Values 0..1 are the
+  stored bytes, no colour conversion: on a colour texture 0.5 shows as a PNG's 128 does (sRGB);
+  `Color.sRGBToLinear` converts. Writes stay on the CPU until `apply()`, which uploads the whole
+  image once before the next draw; a written texture has no mips. A file texture needs Read/Write
+  and an uncompressed RGBA8 import; the errors name the fix. Show one with `sprite:setTexture(t)`,
+  `image:setTexture(t)` or a material field; a file texture keeps its identity there only when its
+  pixels are loaded Read/Write first (`t:load()`), else the Sprite shows the file's
+  alpha-border-fixed copy and `apply()` warns. To write what a Sprite or Image already shows (a
+  file set in the editor), take it with `sprite:getTexture()` / `image:getTexture()`: that copy is
+  shared by every Sprite showing the file (a write shows on all of them), and its reads give the
+  border-fixed colours (RGB under alpha 0 changed). Memory: w*h*4 bytes on the CPU while it is held,
+  twice that on the GPU after the first `apply()`.
 - `Terrain`, `ReflectionProbe`, `Mirror`, `Bone`: editor-configured; see bindings. A Terrain's painted layers (`TerrainSurfaceLayer`) also have `hexTiling` (anti-repetition of the flat projection) and `hexRotation` (0..1).
 - `Terrain` queries the surface at world X, Z (`getHeightAt`, `getNormalAt`, `isHoleAt`, `contains`, `raycast`) and, with Allow Runtime Edits on, edits it (`applyOps` with `edit_terrain`'s op tables, `getHeights`, `setHeights`): `docs/scripting/terrain.md`.
 - `ObjectRender.getLivePipelineCount()` (static, diagnostics): the render pipelines objects
@@ -4245,6 +4418,8 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
   `setSegment(from, to)`, `setMarker(name)`, `isPlaying()`, `getCurrentFrame()`,
   `getTotalFrames()`, `getDuration()` (events `load`, `error`, `play`, `pause`, `loop`,
   `complete`).
+  `<img>` elements also: `setTexture(framebuffer|nil)` (a camera's target shown live in place of
+  `src`, e.g. `img:setTexture(camera:getFramebuffer())`; nil: `src` again; `jasper://docs/html-ui`).
   Every element: `setMarkdown(text)`, `setTooltip(textOrElementOrFunction[, {placement, delay,
   arrow, interactive}])`, `clearTooltip()`; ro `itemsView` (a `<list-view>`, `<grid-view>`,
   `<tree-view>` or `<table-view>`'s `UIItemsView`, else nil).
@@ -4432,7 +4607,9 @@ file's own environment: a game script never sees it, and a game global named `Te
 `Test.waitGameSeconds(s)`, `Test.waitUntil(pred, {frames, gameSeconds, message})`. Also
 `Test.capture(name)`, `Test.expectError(pattern)`, `Test.skip(reason)`, `Test.log(...)`,
 `Test.target` (`platform`, `backend`, `editor`, `resolution`); the case `t` has `name`, `id`,
-`frame`, `gameTime`. The workflow: `jasper://docs/testing`.
+`frame`, `gameTime`. A replay case may fix frame-time budgets: `{replay = "Input/boss.input.json",
+perf = {p95Ms = 16.6, warmupFrames = 60}}` (`p50Ms`, `p95Ms`, `p99Ms`, `maxMs`, `meanMs`), failed as
+`perf_budget`. The workflow: `jasper://docs/testing`.
 
 ## 5. Enums (exact Lua spelling; values are integers)
 
@@ -4489,6 +4666,7 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `FogColorMode` | `COLOR`, `SKY`, `LIT` |
 | `FogVolumeShape` | `BOX`, `SPHERE` |
 | `FogZoneShape` | `BOX`, `SPHERE` |
+| `PostProcessingVolumeShape` | `GLOBAL`, `BOX`, `SPHERE` |
 | `FogVolumeFalloff` | `LINEAR`, `EXPONENTIAL` |
 | `CloudsPreset` | `CUSTOM`, `SPARSE`, `CLOUDY`, `OVERCAST`, `STORMY` |
 | `CloudsRendering` | `AUTO`, `SKY_MAP`, `SCREEN` |
@@ -4543,6 +4721,7 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `MaterialColorWrite` | `AUTO` (-1), `NONE` (0), `R` (1), `G` (2), `B` (4), `A` (8), `RGB` (7), `ALL` (15); any sum of `R`, `G`, `B`, `A` |
 | `ShadowCaster2DShape` | `AUTO_QUAD`, `POLYGON` |
 | `TransparencyMode` | `SORTED`, `ORDER_INDEPENDENT` |
+| `CameraUpdateMode` | `EVERY_FRAME`, `WHEN_VISIBLE`, `INTERVAL`, `VIA_SCRIPTING` (`Camera.updateMode`) |
 | `ShadingModel` | `STANDARD`, `HAIR` |
 | `VertexColorUse` | `TINT`, `MASKS`, `OFF` (`Material.vertexColorUse`) |
 | `VertexColorTarget` | `NONE`, `OCCLUSION`, `ROUGHNESS_MULTIPLY`, `ROUGHNESS_REPLACE`, `METALLIC`, `EMISSION`, `OPACITY`, `ALBEDO_TINT` |

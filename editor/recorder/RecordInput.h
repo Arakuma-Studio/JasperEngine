@@ -82,7 +82,11 @@ namespace jasperengine::editor::recordinput {
         bool truncated = false;
         bool hasSeed = false;
         uint32_t seed = 0;
+        std::vector<input::Marker> markers;   // the first MAX_LISTED_MARKERS (replay-transport-and-benchmark.md R27)
+        size_t markerCount = 0;
     };
+    // the markers a summary, get_play_state and an error list at most
+    inline constexpr size_t MAX_LISTED_MARKERS = 50;
     FileSummary summarize(std::string_view text);
 
     // "1290x2796" or a Game view resolution's name -> its size; false with error naming the fix
@@ -110,6 +114,48 @@ namespace jasperengine::editor::recordinput {
         int width = 0;
         int height = 0;
     };
+
+    // The replay transport's Speed (replay-transport-and-benchmark.md R9, R10): game frames per editor
+    // frame at the recording's fixed delta; Fast Forward updates without drawing, unpaced
+    enum class ReplaySpeed : uint8_t { Quarter, Half, Normal, Double, Quadruple, FastForward };
+    const char* speedName(ReplaySpeed speed);       // "0.25x" ... "4x", "Fast Forward"
+    const char* speedKey(ReplaySpeed speed);        // "0.25", ... "4", "fast_forward" (get_play_state)
+    double speedFactor(ReplaySpeed speed);          // frames per editor frame (Fast Forward: 1)
+
+    // How a replay is driven (R5, R6, R10, R11)
+    struct TransportOptions {
+        bool pauseOnDivergence = false;
+        std::optional<uint32_t> pauseAt;    // frames run
+        std::string pauseMarker;            // the marker pauseAt came from ("" for a frame)
+        bool fastForward = false;           // the run to pauseAt updates without drawing
+    };
+
+    // Where and why a replay paused (R7)
+    struct PauseReport {
+        uint32_t frame = 0;
+        std::string reason;                 // frame | marker | divergence
+        std::string marker;
+        Json differences = Json::array();   // the checkpoint's (divergence)
+        Json divergedProbes = Json::array();
+        Json toJson() const;
+        // what to do next: inspect, then resume (R30)
+        std::string next() const;
+    };
+
+    // A pause point given as text: a frame number, else a marker of `script` (the first after
+    // `afterFrame`, else the first). False + error naming the fix: an unknown marker lists the
+    // file's, a frame past the end names the last one
+    bool resolvePausePoint(const input::ParsedScript& script, const std::string& file, const std::string& text, int64_t afterFrame,
+                           uint32_t& frame, std::string& marker, std::string& error);
+
+    // The pause a replay frame's end asks for (R5, R6): the first checkpoint that differs (with the
+    // option on), else the point reached; a point reached is consumed from `transport`
+    std::optional<PauseReport> transportPause(TransportOptions& transport, uint64_t framesRun, const input::ReplayReport& report);
+    // Speed's pacing (R9): the game frames this editor frame runs (0: held), from the credit carried
+    // over; Fast Forward is not paced here (1)
+    int pacedFrames(ReplaySpeed speed, double& credit);
+    // a Run To at `target` while the replay is at `current`: a restart (behind, or the replay ended)
+    inline bool runToRestarts(int64_t current, bool ended, uint32_t target) { return ended || static_cast<int64_t>(target) <= current; }
 
     class RecordInput {
     public:
@@ -157,7 +203,7 @@ namespace jasperengine::editor::recordinput {
         // seed, frame rate and hold apply when Play starts (playStarting); shots go to `shotFolder`
         // (default Recordings/Input/<file stem>/), or are skipped when `shots` is false.
         void prepareReplay(std::shared_ptr<input::ParsedScript> script, const std::string& file, const fs::path& shotFolder = {},
-                           bool shots = true);
+                           bool shots = true, TransportOptions transport = {});
         // Play did not start after prepareReplay
         void cancelPrepared();
         // Replay Input... and the Inspector's Replay: starts Play on the recording's scene (else
@@ -165,7 +211,10 @@ namespace jasperengine::editor::recordinput {
         bool replayFile(const std::string& file, std::string& error);
         // the same with a parsed file, its shots into `shotFolder` (skipped when `shots` is false)
         bool startSession(std::shared_ptr<input::ParsedScript> script, const std::string& file, const fs::path& shotFolder, bool shots,
-                          std::string& error);
+                          std::string& error, TransportOptions transport = {});
+        // the benchmark's warm-up: the replay waits (the game held at its frame 0, drawing) until
+        // this says go; null: it starts with the scene
+        void setStartGate(std::function<bool()> gate) { startGate = std::move(gate); }
         bool isReplaying() const { return pendingScript != nullptr || replayRunning() || shotPending(); }
         bool replayRunning() const;
         bool replayStarted() const { return replay != nullptr; }
@@ -180,6 +229,40 @@ namespace jasperengine::editor::recordinput {
         // the Game view's banner: "Replaying menu.input.json · frame 120/600" ("" when none)
         std::string bannerText() const;
         std::string divergenceText() const;
+
+        // ---- the transport (replay-transport-and-benchmark.md R5-R11): recordings only
+        // a recording replays (the Game view's replay bar shows)
+        bool transportShown() const;
+        // the frames the replay ran (its frame; the last one once it ended); -1 before it starts
+        int64_t replayFrame() const;
+        // the replay sessions prepared so far: a restart (a Run To behind) is a new one
+        uint64_t replaySerial() const { return serial; }
+        // a Run To behind waits for Play to stop to replay again
+        bool restartPending() const { return restart.has_value(); }
+        // a pause point ahead of the replay: it pauses there (fastForward: running to it without drawing)
+        void setPausePoint(uint32_t frame, const std::string& marker, bool fastForward);
+        const std::optional<uint32_t>& pausePoint() const { return transport.pauseAt; }
+        // Run To a frame or a marker: ahead, the point is set and the replay fast-forwards to it;
+        // behind or ended, the session restarts and runs to it. False + error
+        bool runTo(const std::string& frameOrMarker, std::string& error);
+        void setSpeed(ReplaySpeed speed);
+        ReplaySpeed speed() const { return replaySpeed; }
+        void setPauseOnDivergence(bool on);
+        bool pauseOnDivergence() const { return transport.pauseOnDivergence; }
+        // the bar's Pause, Resume and Step: the editor's own
+        bool replayPaused() const;
+        void pauseReplay();
+        void resumeReplay();
+        void stepReplay();
+        // App: frames update without drawing, unpaced, now (Fast Forward, a Run To)
+        bool fastForwarding() const;
+        // App: update-only frames before this editor frame's drawn one (Speed above 1)
+        int extraUpdates() const { return pendingExtraUpdates; }
+        // the last pause (kept until the session ends) and how many happened
+        const std::optional<PauseReport>& lastPause() const { return lastPauseReport; }
+        uint64_t pauseCount() const { return pauses; }
+        // paused where the last pause put it (not resumed or stepped since)
+        bool pausedAtLastPause() const;
 
         // ---- the session (App, PlayTools)
         // App::playStarting, before Project::start runs the scene
@@ -222,6 +305,32 @@ namespace jasperengine::editor::recordinput {
         bool writing = false;
         fs::path lastWrittenFile;
 
+        // the transport
+        TransportOptions transport;
+        TransportOptions nextTransport;     // the prepared replay's
+        ReplaySpeed replaySpeed = ReplaySpeed::Normal;
+        bool pauseOnDivergenceSetting = true;   // the bar's checkbox: Replay Input's and the Inspector's default
+        bool pausePending = false;          // a pause point was reached: held until the editor's Pause
+        std::optional<PauseReport> pendingPause;
+        std::optional<PauseReport> lastPauseReport;
+        uint64_t pauses = 0;
+        bool paceHold = false;              // Speed below 1: this frame is held
+        double paceCredit = 0.0;
+        int pendingExtraUpdates = 0;
+        int64_t endedAtFrame = -1;          // the replay's frames once it ended
+        std::function<bool()> startGate;
+        struct Restart {
+            std::shared_ptr<input::ParsedScript> script;
+            std::string file;
+            fs::path shotFolder;
+            bool shots = true;
+            TransportOptions transport;
+            ReplaySpeed speed = ReplaySpeed::Normal;
+            std::string playData;           // the session's Play Data profile: the replay starts from the same data
+        };
+        std::optional<Restart> restart;
+        uint64_t serial = 0;     // a Run To behind: replays again once Play stopped
+
         // replay
         std::shared_ptr<input::ParsedScript> pendingScript;
         std::shared_ptr<input::Replay> replay;
@@ -248,6 +357,11 @@ namespace jasperengine::editor::recordinput {
         void endSession();
         void pollShot();
         void startWrite();
+        // the transport: each replay frame's end (inside the frame), its pause, its pacing
+        void onReplayFrame(uint64_t framesRun);
+        void requestPause(PauseReport report);
+        void tickTransport();
+        void updateHold();
     };
 
 }

@@ -169,13 +169,26 @@ bool UIDocumentSystem::ensureContext(){
 }
 
 std::unordered_map<const Rml::Context*, Scene*>& UIDocumentSystem::contextScenes(){
-    static std::unordered_map<const Rml::Context*, Scene*> scenes;
-    return scenes;
+    // leaked (#1072): a scene destroyed by the exit handlers, after this would have been, still finds it
+    static auto* scenes = new std::unordered_map<const Rml::Context*, Scene*>();
+    return *scenes;
 }
 
 Scene* UIDocumentSystem::sceneOfContext(const Rml::Context* context){
     auto it = contextScenes().find(context);
     return it != contextScenes().end() ? it->second : nullptr;
+}
+
+void UIDocumentSystem::destroyAllContexts(){
+    // a copy: destroy() erases the scene's contexts (its texture documents' too) from the map
+    std::vector<Scene*> scenes;
+    for (const auto& pair : contextScenes()){
+        if (std::find(scenes.begin(), scenes.end(), pair.second) == scenes.end())
+            scenes.push_back(pair.second);
+    }
+    for (Scene* owner : scenes){
+        owner->getSystem<UIDocumentSystem>()->destroy();
+    }
 }
 
 void UIDocumentSystem::addRuntimeEntity(Entity entity){
@@ -470,10 +483,11 @@ void UIDocumentSystem::toContext(float& x, float& y) const{
     const Rml::Vector2i dimensions = context->getDimensions();
     const int canvasWidth = Engine::getCanvasWidth();
     const int canvasHeight = Engine::getCanvasHeight();
+    // in double: a document as large as the canvas gets the pointer's float back unchanged (#1198)
     if (canvasWidth > 0)
-        x = x * (float)dimensions.x / (float)canvasWidth;
+        x = (float)((double)x * dimensions.x / canvasWidth);
     if (canvasHeight > 0)
-        y = y * (float)dimensions.y / (float)canvasHeight;
+        y = (float)((double)y * dimensions.y / canvasHeight);
 }
 
 bool UIDocumentSystem::setWorldAnchor(Entity entity, const UIElement& element, Scene* targetScene, Entity target, Vector3 offset,
@@ -781,9 +795,9 @@ void UIDocumentSystem::updateWorldAnchors(bool late){
 void UIDocumentSystem::toCanvas(float& x, float& y) const{
     const Rml::Vector2i dimensions = context->getDimensions();
     if (dimensions.x > 0)
-        x = x * (float)Engine::getCanvasWidth() / (float)dimensions.x;
+        x = (float)((double)x * Engine::getCanvasWidth() / dimensions.x);
     if (dimensions.y > 0)
-        y = y * (float)Engine::getCanvasHeight() / (float)dimensions.y;
+        y = (float)((double)y * Engine::getCanvasHeight() / dimensions.y);
 }
 
 // phase-0 entry points: the mouse (touch = false), phase-1 methods in UIDocumentSystemInput.cpp

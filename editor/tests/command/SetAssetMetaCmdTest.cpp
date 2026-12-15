@@ -329,4 +329,113 @@ TEST(TextureMetaOnOpen, OnlyAFirstUseWritesAndAReopenWritesNothing){
     EXPECT_EQ(metaOnOpenImporter(edited)["maxSize"].as<int>(0), 256) << edited;
 }
 
+// #1127: a sprite's own image infers sprite; the other textures its material's shader samples
+// infer what their @texture lines say (a library shader's too), so they keep their mips. A meta an
+// earlier rule wrote (the Dou port's gold, sprite) is inferred again once, said file by file; one
+// the user edited, one whose reference is gone, and one whose reason still holds stay as they are.
+TEST(TextureMetaOnOpen, SpriteShaderTexturesInferByTheirManifest){
+    if (!Out::memorySinkId()) Out::startLogging();
+    jasperengine::test::TestTempDir dir{"meta-sprite-shader"};
+    fs::copy(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/textures", dir.path(), fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    metaOnOpenWrite(dir.path() / "project.yaml", metaOnOpenRead(dir.path() / "project.yaml") + "  - filepath: Sprites.scene\n");
+    metaOnOpenWrite(dir.path() / "assets" / "shaders" / "fx.vert", "// a fork of the sprite shader\n");
+    metaOnOpenWrite(dir.path() / "assets" / "shaders" / "fx.frag",
+                    "// @texture u_douGoldTexture white \"Gold\"\n"
+                    "// @texture u_douNoiseTexture noise \"Noise\" linear\n");
+    const std::string field = "MeshComponent.submeshes[0].material.";
+    auto sprite = [](const std::string& where){ return "    version: 1\n    type: sprite\n    inferredFrom: \"sprite: " + where + "\"\n"; };
+    const fs::path ui = dir.path() / "assets" / "ui";
+    const std::map<std::string, std::string> metas = {
+        // what nightly-20261213 wrote: inferred again
+        {"gold.png", engineMeta("2a2b3c4d5e6f40718293a4b5c6d7e801", sprite(field + "shaderTextures.u_douGoldTexture of Sprites.scene"))},
+        {"noise.png", engineMeta("2a2b3c4d5e6f40718293a4b5c6d7e802",
+                                 "    version: 1\n    type: default\n    inferredFrom: \"colour: " + field + "shaderTextures.u_douNoiseTexture of Sprites.scene\"\n")},
+        // the user's (a key an edit added): kept
+        {"edited.png", engineMeta("2a2b3c4d5e6f40718293a4b5c6d7e803",
+                                  sprite(field + "shaderTextures.u_douGoldTexture of Sprites.scene") + "    maxSize: 256\n")},
+        // its reason's reference is gone (another scene's): kept
+        {"gone.png", engineMeta("2a2b3c4d5e6f40718293a4b5c6d7e804", sprite(field + "baseColorTexture of Old.scene"))},
+        // the image a sprite draws: its reason holds, kept
+        {"sheet.png", engineMeta("2a2b3c4d5e6f40718293a4b5c6d7e805", sprite(field + "baseColorTexture of Sprites.scene"))},
+        // first uses
+        {"ramp.png", engineMeta("2a2b3c4d5e6f40718293a4b5c6d7e806")},
+        {"glow.png", engineMeta("2a2b3c4d5e6f40718293a4b5c6d7e807")},
+    };
+    for (const auto& [name, text] : metas){
+        metaOnOpenPng(ui / name);
+        metaOnOpenWrite(ui / (name + ".meta"), text);
+    }
+    auto texture = [](const std::string& name){
+        return "{textureType: 2D, source: path, path: ui/" + name + ", minFilter: linear, magFilter: linear, wrapU: repeat, wrapV: repeat, releaseDataAfterLoad: true}";
+    };
+    auto entity = [&](int id, const std::string& material, bool isSprite){
+        return "  - type: Entity\n    entity: " + std::to_string(id) + "\n    name: E" + std::to_string(id) + "\n    components:\n"
+               "      transform:\n        position: [0, 0, 0]\n        rotation: [1, 0, 0, 0]\n        scale: [1, 1, 1]\n"
+               "      mesh:\n        submeshes:\n          - material:\n" + material +
+               (isSprite ? std::string("      sprite:\n        width: 16\n        height: 16\n") : std::string());
+    };
+    metaOnOpenWrite(dir.path() / "Sprites.scene",
+                    "id: 2\nname: Sprites\nscene:\n  backgroundColor: [0, 0, 0, 1]\nsceneType: scene_3d\nmainCamera: 0\nentities:\n" +
+                    entity(1001, "              baseColorTexture: " + texture("sheet.png") + "\n"
+                                 "              shader: assets/shaders/fx\n"
+                                 "              shaderTextures:\n"
+                                 "                u_douGoldTexture: " + texture("gold.png") + "\n"
+                                 "                u_douNoiseTexture: " + texture("noise.png") + "\n", true) +
+                    entity(1002, "              baseColorTexture: " + texture("sheet.png") + "\n"
+                                 "              shader: assets/shaders/fx\n"
+                                 "              shaderTextures:\n"
+                                 "                u_douGoldTexture: " + texture("edited.png") + "\n", true) +
+                    // a Pixel FX ramp on the library sprite shader (S48 R9): exact texels, a sprite
+                    entity(1003, "              baseColorTexture: " + texture("sheet.png") + "\n"
+                                 "              shader: library:sprite#DISSOLVE\n"
+                                 "              shaderTextures:\n"
+                                 "                u_fxRampTexture: " + texture("ramp.png") + "\n"
+                                 "                u_overlayTexture: " + texture("glow.png") + "\n", true) +
+                    entity(1004, "              baseColorTexture: " + texture("gone.png") + "\n", false));
+
+    const std::map<std::string, std::string> before = metaOnOpenFiles(dir.path());
+    uint64_t since = Out::lastLogId();
+    std::unique_ptr<Project> project = metaOnOpenOpen(dir.path());
+    ASSERT_TRUE(project);
+    ASSERT_FALSE(TextureCookQueue::get().isBusy()) << "the texture cooks settled";
+    metaOnOpenClose(project);
+    const std::map<std::string, std::string> first = metaOnOpenFiles(dir.path());
+    auto importer = [&](const char* name){ return metaOnOpenImporter(first.at(std::string("assets/ui/") + name + ".meta")); };
+
+    const YAML::Node gold = importer("gold.png");
+    EXPECT_EQ(gold["type"].as<std::string>(""), "default") << YAML::Dump(gold);
+    EXPECT_NE(gold["inferredFrom"].as<std::string>("").find("u_douGoldTexture"), std::string::npos) << YAML::Dump(gold);
+    // its cook keeps its mips
+    TextureImportSettings goldSettings;
+    ASSERT_TRUE(TextureImportSettings::parse(gold, goldSettings));
+    EXPECT_TRUE(goldSettings.resolve(TextureFamily::Desktop, TextureProjectSettings()).mipmaps) << YAML::Dump(gold);
+    const YAML::Node noise = importer("noise.png");
+    EXPECT_EQ(noise["type"].as<std::string>(""), "default") << YAML::Dump(noise);
+    EXPECT_FALSE(noise["srgb"].as<bool>(true)) << "@texture ... linear: " << YAML::Dump(noise);
+    EXPECT_EQ(importer("ramp.png")["type"].as<std::string>(""), "sprite") << YAML::Dump(importer("ramp.png"));
+    EXPECT_EQ(importer("glow.png")["type"].as<std::string>(""), "default") << YAML::Dump(importer("glow.png"));
+    for (const char* kept : {"edited.png", "gone.png", "sheet.png"}){
+        const std::string meta = std::string("assets/ui/") + kept + ".meta";
+        EXPECT_EQ(first.at(meta), before.at(meta)) << meta << " is byte-identical";
+    }
+    // said once, file by file, old type -> new type
+    bool said = false;
+    for (const std::string& line : metaOnOpenLines(since)){
+        if (line.find("inferred again") == std::string::npos) continue;
+        said = true;
+        EXPECT_NE(line.find("assets/ui/gold.png: sprite -> default"), std::string::npos) << line;
+        EXPECT_NE(line.find("assets/ui/noise.png: default -> default (linear)"), std::string::npos) << line;
+        EXPECT_EQ(line.find("edited.png"), std::string::npos) << line;
+    }
+    EXPECT_TRUE(said) << "a Console line names the metas inferred again";
+
+    // the reopen: nothing written, nothing said
+    since = Out::lastLogId();
+    project = metaOnOpenOpen(dir.path());
+    ASSERT_TRUE(project);
+    metaOnOpenClose(project);
+    EXPECT_EQ(metaOnOpenChanged(first, metaOnOpenFiles(dir.path())), std::vector<std::string>()) << "files the reopen wrote";
+    EXPECT_EQ(metaOnOpenLines(since), std::vector<std::string>());
+}
+
 }  // namespace SetAssetMetaCmdTest_cpp

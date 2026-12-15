@@ -247,6 +247,56 @@ TEST(LuaHierarchy, FindEntityUnderParent){
     )lua"), "");
 }
 
+// #1025: scene:findEntity takes GameObject.find's paths (inactive objects too, exact names
+// first); GameObject.find's own forms are pinned here as they were (one path rule for both)
+TEST(LuaHierarchy, FindByPath){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+
+    Scene scene;
+    const Entity menu = named(scene, "MainMenu");
+    const Entity hud = named(scene, "GameplayHUD");
+    const Entity menuSafe = named(scene, "SafeArea", menu);
+    const Entity hudSafe = named(scene, "SafeArea", hud);
+    const Entity hudScore = named(scene, "Score", hudSafe);
+    const Entity off = named(scene, "Off");
+    const Entity offScore = named(scene, "Score", off);
+    scene.setEntityActive(off, false);
+    const Entity slashed = named(scene, "Menu/Item");
+    Engine::setScene(&scene);
+
+    luabridge::setGlobal(L, &scene, "pathScene");
+    lua_pushinteger(L, hud); lua_setglobal(L, "HUD");
+    lua_pushinteger(L, menuSafe); lua_setglobal(L, "MENU_SAFE");
+    lua_pushinteger(L, hudSafe); lua_setglobal(L, "HUD_SAFE");
+    lua_pushinteger(L, hudScore); lua_setglobal(L, "HUD_SCORE");
+    lua_pushinteger(L, offScore); lua_setglobal(L, "OFF_SCORE");
+    lua_pushinteger(L, slashed); lua_setglobal(L, "SLASHED");
+    const std::string result = runHierarchyLua(L, R"lua(
+        local s = pathScene
+        assert(s:findEntity("SafeArea") == MENU_SAFE, "a bare name: the first, as before")
+        assert(s:findEntity("GameplayHUD/SafeArea") == HUD_SAFE, "Parent/Child")
+        assert(s:findEntity("/GameplayHUD/SafeArea/Score") == HUD_SCORE, "from a root, three levels")
+        assert(s:findEntity("SafeArea/Score") == HUD_SCORE, "from any depth")
+        assert(s:findEntity("Off/Score") == OFF_SCORE, "inactive objects too")
+        assert(s:findEntity("Menu/Item") == SLASHED, "an entity's own name first")
+        assert(s:findEntity("MainMenu/Score") == 0, "a miss is 0")
+        assert(s:findEntity("SafeArea/Score", HUD) == HUD_SCORE, "below a parent")
+        assert(s:findEntity("/Score", HUD) == 0, "a leading '/': a direct child of the parent")
+
+        -- GameObject.find, unchanged: active objects only, a path from any depth or from a root
+        assert(GameObject.find("SafeArea").entity == MENU_SAFE, "find: bare name")
+        assert(GameObject.find("GameplayHUD/SafeArea").entity == HUD_SAFE, "find: Parent/Child")
+        assert(GameObject.find("SafeArea/Score").entity == HUD_SCORE, "find: from any depth")
+        assert(GameObject.find("/GameplayHUD/SafeArea/Score").entity == HUD_SCORE, "find: from a root")
+        assert(GameObject.find("/SafeArea/Score") == nil, "find: SafeArea is not a root")
+        assert(GameObject.find("Off/Score") == nil, "find: inactive skipped")
+        assert(GameObject.find("Nope") == nil and GameObject.find("SafeArea/") == nil, "find: misses")
+    )lua");
+    Engine::setScene(nullptr);
+    EXPECT_EQ(result, "");
+}
+
 namespace {
 
     // the world values a frame's transform pass computes, its flags cleared after (as
@@ -384,6 +434,48 @@ TEST(LuaHierarchy, CameraUseTargetSwitchesToRotation){
     )"), "");
     camera.updateCamera();
     EXPECT_EQ(camera.getViewMatrix(), Matrix4::lookAtMatrix(transform.worldPosition, Vector3(1, 2, 3), Vector3(0, 1, 0)));
+}
+
+// #1062: getWorldDirection is the view's +Z axis, pointing back at the eye (editor code and games
+// rely on it); getWorldForward is the way the camera looks, Unity's transform.forward
+TEST(LuaHierarchy, CameraWorldForwardIsTheViewDirection){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+
+    Scene scene;
+    Camera camera(&scene);
+    camera.setUseTarget(false);
+    camera.setPosition(0.0f, 0.0f, 5.0f);
+    camera.updateTransform();
+    camera.updateCamera();
+    luabridge::setGlobal(L, &scene, "forwardScene");
+    lua_pushinteger(L, camera.getEntity()); lua_setglobal(L, "FORWARD_CAMERA");
+    // not turned: it looks down -Z
+    ASSERT_EQ(runHierarchyLua(L, R"(
+        local camera = Camera(forwardScene, FORWARD_CAMERA)
+        local f = camera:getWorldForward()
+        local d = camera:getWorldDirection()
+        assert(math.abs(f.x) < 1e-5 and math.abs(f.y) < 1e-5 and math.abs(f.z + 1) < 1e-5, "forward " .. f.x .. " " .. f.y .. " " .. f.z)
+        assert(math.abs(d.x) < 1e-5 and math.abs(d.y) < 1e-5 and math.abs(d.z - 1) < 1e-5, "direction " .. d.x .. " " .. d.y .. " " .. d.z)
+        camera.rotation = Quaternion(90, Vector3(0, 1, 0))
+    )"), "");
+
+    // turned a quarter round Y: forward is where a point ahead of the eye lies, rotation * -Z
+    camera.updateTransform();
+    camera.updateCamera();
+    const Transform& transform = scene.getComponent<Transform>(camera.getEntity());
+    const Vector3 ahead = transform.worldRotation * Vector3(0, 0, -1);
+    EXPECT_NEAR(std::fabs(ahead.x), 1.0f, 1e-4f) << "the turn puts the view along X";
+    lua_pushnumber(L, ahead.x); lua_setglobal(L, "AHEAD_X");
+    lua_pushnumber(L, ahead.z); lua_setglobal(L, "AHEAD_Z");
+    EXPECT_EQ(runHierarchyLua(L, R"(
+        local camera = Camera(forwardScene, FORWARD_CAMERA)
+        local f = camera:getWorldForward()
+        local d = camera:getWorldDirection()
+        assert(math.abs(f.x - AHEAD_X) < 1e-4 and math.abs(f.z - AHEAD_Z) < 1e-4, "forward " .. f.x .. " " .. f.z)
+        assert(math.abs(d.x + AHEAD_X) < 1e-4 and math.abs(d.z + AHEAD_Z) < 1e-4, "direction " .. d.x .. " " .. d.z)
+        forwardScene = nil; FORWARD_CAMERA = nil; AHEAD_X = nil; AHEAD_Z = nil
+    )"), "");
 }
 
 // #400, #411: Unity's WorldToScreenPoint / ScreenToWorldPoint from the camera's pose now: after

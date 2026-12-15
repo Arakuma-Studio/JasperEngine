@@ -31,6 +31,7 @@
 #include "component/LightComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/DecalProjectorComponent.h"
 #include "object/DecalProjector.h"
 #include "component/LevelComponent.h"
@@ -611,8 +612,8 @@ bool editor::CreateEntityCmd::execute(){
         scene->getComponent<MeshComponent>(entity).receiveLights = false;
 
         SpriteComponent& sprite = scene->getComponent<SpriteComponent>(entity);
-        sprite.width = 100;
-        sprite.height = 100;
+        sprite.width = NEW_SPRITE_SIZE;
+        sprite.height = NEW_SPRITE_SIZE;
         if (type == EntityCreationType::SPRITE_BATCH)
             scene->addComponent<SpriteBatchComponent>(entity, {});
 
@@ -774,6 +775,11 @@ bool editor::CreateEntityCmd::execute(){
 
         scene->addComponent<Transform>(entity, {});
         scene->addComponent<FogZoneComponent>(entity, {});
+
+    }else if (type == EntityCreationType::POST_PROCESSING_VOLUME){
+
+        scene->addComponent<Transform>(entity, {});
+        scene->addComponent<PostProcessingVolumeComponent>(entity, {});
 
     }else if (type == EntityCreationType::LEVEL){
 

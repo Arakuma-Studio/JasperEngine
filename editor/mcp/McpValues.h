@@ -245,6 +245,9 @@ namespace jasperengine::editor::mcp {
         // when none has a mesh with bounds yet (a model still loading). World transforms as of the
         // last refreshTransforms.
         static Json meshBoundsJson(Scene* scene, Entity entity);
+        // A Model GameObject whose meshes are being built: its load is in flight, or its file's
+        // import is queued, converting or waiting for the scenes' reload (Project::isModelReloadPending)
+        static bool isModelLoading(Project* project, uint32_t sceneId, Entity entity);
 
         // A Canvas Scaler as {mode, scale_factor, reference, match_mode, match, physical_unit,
         // fallback_dpi} (enums by snake name). FromJson changes the fields the object names on
@@ -259,6 +262,10 @@ namespace jasperengine::editor::mcp {
         static bool entityReferenceFromJson(Project* project, SceneProject* scene, const Json& value, EntityReference& out, std::string& error);
 
 
+        // A six-face cube map: {"cube": {"px": ..., "nx": ..., "py": ..., "ny": ..., "pz": ..., "nz": ...}}
+        // (cubeFaceNames, the face index order); cubeFacesHint says so in an error
+        static const char* const cubeFaceNames[6];
+        static const char* const cubeFacesHint;
         static Json textureToJson(Project* project, SceneProject* scene, const Texture& texture);
         // `camera` gets the camera entity of a {"camera": ...} value (NULL_ENTITY otherwise; a
         // {"fluid": ...} value is a plain texture bound to the fluid's output)

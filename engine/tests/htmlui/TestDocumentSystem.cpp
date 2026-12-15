@@ -36,6 +36,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 
 using namespace jasperengine;
@@ -463,6 +464,47 @@ TEST_F(UIDocumentSystemTest, SceneDestroyReleasesHtmlUI){
     EXPECT_FALSE(box.isValid());
     EXPECT_EQ(box.getTagName(), "");
     EXPECT_EQ(errors(), 0u);
+}
+
+// #1072: a native game's static Scene, Camera and UIDocument outlive Engine::systemShutdown; the exit
+// handlers destroy the document (an EntityHandle: its document unloads, the tooltip session of its context
+// is looked up) and then the scene (its context goes), after the statics the HTML UI layer made since they
+// were built. In a child process, in the player's order: the view, the engine, then the exit handlers.
+// The engine lets go of the scene's HTML UI first, so RmlUi is shut down and nothing of it is left to them.
+TEST_F(UIDocumentSystemTest, StaticSceneOutlivesTheEngineShutdown){
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT({
+        static Scene scene;
+        static Camera camera(&scene);
+        static UIDocument document(&scene);
+        document.setFilename("ecs/basic.rml");
+        scene.setCamera(&camera);
+        updateDocuments(scene);
+        updateDocuments(scene);
+        if (!document.isLoaded() || !HtmlUI::isInitialized())
+            std::exit(2);
+        GpuEnvironment::shutdown();
+        const bool released = !HtmlUI::isInitialized() && HtmlUI::getContextCount() == 0 &&
+                              documentSystem(scene).getContext() == nullptr;
+        std::exit(released ? 0 : 3);
+    }, ::testing::ExitedWithCode(0), "");
+}
+
+// A context still alive when RmlUi shuts down (HtmlUI::release logs it) went with it: destroying it then
+// touches nothing of the released RmlUi. In a child process: that teardown reached the freed context and
+// RmlUi's released core.
+TEST_F(UIDocumentSystemTest, ContextDestroyedAfterRmlUiShutDown){
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT({
+        if (!HtmlUI::acquire())
+            std::exit(2);
+        HtmlUIContext* context = new HtmlUIContext("outlives-rmlui");
+        if (!context->create(Rml::Vector2i(64, 64)))
+            std::exit(2);
+        HtmlUI::release();
+        delete context;
+        std::exit(HtmlUI::getContextCount() == 0 && !HtmlUI::isInitialized() ? 0 : 3);
+    }, ::testing::ExitedWithCode(0), "");
 }
 
 TEST_F(UIDocumentSystemTest, ViewDestroyedAndReloaded){
@@ -1113,13 +1155,13 @@ TEST_F(UIDocumentTest, WorldAnchorOrthographicSafeAreaAndHide){
         updateDocuments(scene);
         ASSERT_TRUE(document.getWorldAnchorState(box, state));
         EXPECT_TRUE(state.clamped);
-        if (c.angle >= 0.0f) EXPECT_NEAR(state.angle, c.angle, 0.5f) << "y up in the world is up on the screen";
+        if (c.angle >= 0.0f) { EXPECT_NEAR(state.angle, c.angle, 0.5f) << "y up in the world is up on the screen"; }
         // a diagonal meets whichever edge it reaches first: only the axis cases name theirs
         if (c.d.x != 0.0f && c.d.y != 0.0f) continue;
-        if (c.d.x > 0) EXPECT_NEAR(state.x, (float)dimensions.x - insets.right * sx - 10.0f, 0.5f);
-        if (c.d.x < 0) EXPECT_NEAR(state.x, insets.left * sx + 10.0f, 0.5f);
-        if (c.d.y > 0) EXPECT_NEAR(state.y, insets.top * sy + 10.0f, 0.5f);
-        if (c.d.y < 0) EXPECT_NEAR(state.y, (float)dimensions.y - insets.bottom * sy - 10.0f, 0.5f);
+        if (c.d.x > 0) { EXPECT_NEAR(state.x, (float)dimensions.x - insets.right * sx - 10.0f, 0.5f); }
+        if (c.d.x < 0) { EXPECT_NEAR(state.x, insets.left * sx + 10.0f, 0.5f); }
+        if (c.d.y > 0) { EXPECT_NEAR(state.y, insets.top * sy + 10.0f, 0.5f); }
+        if (c.d.y < 0) { EXPECT_NEAR(state.y, (float)dimensions.y - insets.bottom * sy - 10.0f, 0.5f); }
     }
 
     // Hide with a margin: a point inside the safe area but within the margin is on screen

@@ -14,6 +14,7 @@
 
 #include "zstd.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -74,9 +75,11 @@ namespace terrainworldtest {
     }
 
     // A player's world folder (world.bin, overview.jtile, tiles/x_z.jtile) of tiles low..high a side,
-    // sample (sx, sz) of the world holding height(sx, sz); false when a file could not be made
+    // sample (sx, sz) of the world holding height(sx, sz), each tile given its other maps by
+    // `decorate` when set; false when a file could not be made
     inline bool writePlayerWorld(const std::filesystem::path& folder, const WorldLattice& lattice, float maxHeight, int low, int high,
-                                 const std::function<uint16_t(int, int)>& height) {
+                                 const std::function<uint16_t(int, int)>& height,
+                                 const std::function<void(WorldTile&)>& decorate = nullptr) {
         WorldManifest manifest;
         manifest.guid = "77771111222233334444555566667777";
         manifest.lattice = lattice;
@@ -100,6 +103,8 @@ namespace terrainworldtest {
                 buildMinMax(tile, lattice);
                 buildOverviewHeight(tile, lattice);
                 buildSkirtDepth(tile, lattice);
+                if (decorate) decorate(tile);
+                manifest.maps.blendMaps = std::max(manifest.maps.blendMaps, static_cast<int>(tile.blend.size()));
                 const float colours[] = {0.5f, 0.5f, 0.5f, 1.0f};
                 buildOverviewColour(tile, lattice, colours, 0);
                 std::vector<uint8_t> bytes;

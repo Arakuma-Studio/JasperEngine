@@ -189,7 +189,6 @@ entities:
           cubeMode: faces
           source: paths
           paths: ["", "", "", "", "", ""]
-          hasEmptyFaces: true
           minFilter: linear
           magFilter: linear
           wrapU: repeat

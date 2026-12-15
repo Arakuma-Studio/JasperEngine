@@ -201,7 +201,13 @@ namespace{
 // GameObject's destruction makes each call log an engine error (or throw after logging): all are
 // refused here, before the call, with an error a pcall catches and nothing logged
 bool jasperengine::luabridgeRefuseSelf(lua_State* L, const EntityHandle* handle){
-    if (handle->existsInLoadedScene() || runningEntityHandleProbe(L))
+    if (handle->existsInLoadedScene())
+        return false;
+    // its GameObject moved to another scene (moveGameObjectToScene, DontDestroyOnLoad): the handle
+    // follows it. The handle is Lua's object, never a const one (LuaBridge's const is Lua-side)
+    if (EntityHandle::hasMoveRecords() && const_cast<EntityHandle*>(handle)->followMove() && handle->existsInLoadedScene())
+        return false;
+    if (runningEntityHandleProbe(L))
         return false;
     const lua_Integer entity = static_cast<lua_Integer>(handle->getEntity());
     if (!handle->hasLoadedScene())
@@ -522,7 +528,8 @@ namespace {
             if (result) scene = result.value();
         }
         if (!scene) return luaL_error(L, "AudioSource.playClipAtPoint: argument 1 must be a Scene");
-        const std::string path = luaL_checkstring(L, 2);
+        // (a const char*: the checks below raise, and luaL_error longjmps over a std::string)
+        const char* path = luaL_checkstring(L, 2);
         auto position = luabridge::get<Vector3>(L, 3);
         if (!position) return luaL_error(L, "AudioSource.playClipAtPoint: argument 3 must be a Vector3");
         const float volume = (float)luaL_optnumber(L, 4, 1.0);
@@ -562,7 +569,8 @@ namespace {
     // AudioSourceEffect:setParameter(name, value [, seconds [, opts]]) -> boolean
     int luaSourceEffectSetParameter(lua_State* L){
         AudioSourceEffect* self = luabridge::detail::Userdata::get<AudioSourceEffect>(L, 1, false);
-        const std::string name = luaL_checkstring(L, 2);
+        // (a const char*: the checks below raise, and luaL_error longjmps over a std::string)
+        const char* name = luaL_checkstring(L, 2);
         const float value = (float)luaL_checknumber(L, 3);
         const float seconds = (float)luaL_optnumber(L, 4, 0.0);
         lua_pushboolean(L, self && self->setParameter(name, value, seconds, luaAudioOpt(L, 5, "unscaled")));
@@ -840,7 +848,11 @@ int luaLineGetPosition(lua_State* L){ return luaRendererGetPosition<LineRenderer
 int luaTrailSetPosition(lua_State* L){ return luaRendererSetPosition<TrailRenderer>(L, "TrailRenderer"); }
 int luaTrailGetPosition(lua_State* L){ return luaRendererGetPosition<TrailRenderer>(L, "TrailRenderer"); }
 
-int luaInstantiate(lua_State* L){
+// luaInstantiateBody's refusal: its message pushed, raised by luaInstantiate once the body's
+// PrefabAsset and script class name are gone (luaL_error longjmps over C++ destructors)
+constexpr int INSTANTIATE_RAISE = -1;
+
+int luaInstantiateBody(lua_State* L){
     const int argc = lua_gettop(L);
 
     PrefabAsset prefab;
@@ -858,7 +870,8 @@ int luaInstantiate(lua_State* L){
         prefab = PrefabAsset::load((uint32_t)lua_tointeger(L, 1));
         fromPrefab = true;
     }else if (!luaObjectArg(L, 1, originalScene, original, &scriptClass)){
-        return luaL_error(L, "GameObject.instantiate: argument 1 must be a PrefabAsset, a prefab path, a GameObject or a script");
+        lua_pushfstring(L, "GameObject.instantiate: argument 1 must be a PrefabAsset, a prefab path, a GameObject or a script");
+        return INSTANTIATE_RAISE;
     }
     if (fromPrefab && prefab.getId() == 0){
         lua_pushnil(L);
@@ -876,20 +889,23 @@ int luaInstantiate(lua_State* L){
     int next = 2;
     if (argc >= next && luaValueArg<Scene*>(L, next, scene)){
         if (!fromPrefab){
-            return luaL_error(L, "GameObject.instantiate: a scene is given with a prefab only; a copy goes to its parent's scene");
+            lua_pushfstring(L, "GameObject.instantiate: a scene is given with a prefab only; a copy goes to its parent's scene");
+            return INSTANTIATE_RAISE;
         }
         next++;
     }
     if (argc >= next && luabridge::isInstance<Vector3>(L, next)){
         if (!luaValueArg<Vector3>(L, next, position) || !luaValueArg<Quaternion>(L, next + 1, rotation)){
-            return luaL_error(L, "GameObject.instantiate: a position goes with a rotation (Quaternion)");
+            lua_pushfstring(L, "GameObject.instantiate: a position goes with a rotation (Quaternion)");
+            return INSTANTIATE_RAISE;
         }
         placed = true;
         next += 2;
     }
     if (argc >= next && !lua_isnil(L, next)){
         if (!luaObjectArg(L, next, parentScene, parent)){
-            return luaL_error(L, "GameObject.instantiate: argument %d must be the parent GameObject", next);
+            lua_pushfstring(L, "GameObject.instantiate: argument %d must be the parent GameObject", next);
+            return INSTANTIATE_RAISE;
         }
         if (!placed && argc >= next + 1){
             worldSpace = lua_toboolean(L, next + 1) != 0;
@@ -919,6 +935,11 @@ int luaInstantiate(lua_State* L){
         lua_pushnil(L);
     }
     return 1;
+}
+
+int luaInstantiate(lua_State* L){
+    const int results = luaInstantiateBody(L);
+    return results == INSTANTIATE_RAISE ? lua_error(L) : results;
 }
 
 // GameObject.destroy(object [, delay]) and GameObject.destroyImmediate(object): a
@@ -2532,10 +2553,14 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("up",  &Camera::getUp, (void(Camera::*)(Vector3))&Camera::setUp)
         .addFunction("setUp", (void(Camera::*)(const float, const float, const float))&Camera::setUp)
         .addFunction("getUp", &Camera::getUp)
+        // the local +Z axis: it points BACK, out of the view
         .addFunction("getDirection", &Camera::getDirection)
         .addFunction("getRight", &Camera::getRight)
         .addFunction("getWorldTarget", &Camera::getWorldTarget)
+        // the view's +Z axis in the world: it points BACK, towards the eye; the view direction is getWorldForward()
         .addFunction("getWorldDirection", &Camera::getWorldDirection)
+        // the way the camera looks (Unity's transform.forward): -getWorldDirection()
+        .addFunction("getWorldForward", &Camera::getWorldForward)
         .addFunction("getWorldUp", &Camera::getWorldUp)
         .addFunction("getWorldRight", &Camera::getWorldRight)
         .addFunction("getViewMatrix", &Camera::getViewMatrix)
@@ -2551,6 +2576,12 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("slideForward", &Camera::slideForward)
         .addFunction("slideUp", &Camera::slideUp)
         .addProperty("renderToTexture", &Camera::isRenderToTexture, &Camera::setRenderToTexture)
+        // a render-to-texture camera's Update Mode (CameraUpdateMode.*), its Interval in seconds,
+        // Render Shadows, and render(): renders it next frame whatever the mode
+        .addProperty("updateMode", &Camera::getUpdateMode, &Camera::setUpdateMode)
+        .addProperty("updateInterval", &Camera::getUpdateInterval, &Camera::setUpdateInterval)
+        .addProperty("renderShadows", &Camera::isRenderShadows, &Camera::setRenderShadows)
+        .addFunction("render", &Camera::render)
         .addFunction("getFramebuffer", &Camera::getFramebuffer)
         .addFunction("setFramebufferSize", &Camera::setFramebufferSize)
         .addFunction("setFramebufferFilter", &Camera::setFramebufferFilter)
@@ -2565,6 +2596,14 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("getDistanceFromTarget", &Camera::getDistanceFromTarget)
         .addFunction("updateCamera", &Camera::updateCamera)
         .endClass();
+
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("CameraUpdateMode")
+        .addVariable("EVERY_FRAME", CameraUpdateMode::EVERY_FRAME)
+        .addVariable("WHEN_VISIBLE", CameraUpdateMode::WHEN_VISIBLE)
+        .addVariable("INTERVAL", CameraUpdateMode::INTERVAL)
+        .addVariable("VIA_SCRIPTING", CameraUpdateMode::VIA_SCRIPTING)
+        .endNamespace();
 
 
     luabridge::getGlobalNamespace(L)
@@ -2880,7 +2919,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("setTexture", 
             luabridge::overload<const std::string&>(&Mesh::setTexture),
             luabridge::overload<const std::string&,TextureData>(&Mesh::setTexture),
-            luabridge::overload<Framebuffer*>(&Mesh::setTexture))
+            luabridge::overload<Framebuffer*>(&Mesh::setTexture),
+            luabridge::overload<const Texture&>(&Mesh::setTexture))
+        .addFunction("getTexture", &Mesh::getTexture)
         // the normal map (tangent-space, OpenGL green up; answers Light 2Ds with height > 0) of
         // submesh 0 or of a submesh; "" removes it
         .addFunction("setNormalTexture",
@@ -3312,17 +3353,18 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
                 if (source == NULL_ENTITY || !self->getScene()->isEntityCreated(source)) return luabridge::LuaRef(L);
                 return luabridge::LuaRef(L, GameObject(self->getScene(), source));
             },
-            +[](Model* self, luabridge::LuaRef value, lua_State* L) {
+            +[](Model* self, lua_State* L) {
+                // the assigned value is on the top of the stack, read without a LuaRef: luaL_error
+                // longjmps over its destructor (Lua is built as C) and its registry slot stayed taken
+                const int index = lua_gettop(L);
                 Entity source = NULL_ENTITY;
-                if (value.isNumber()){
-                    source = (Entity)value.unsafe_cast<lua_Integer>();
-                }else if (!value.isNil()){
-                    value.push(L);
-                    if (luabridge::isInstance<EntityHandle>(L, -1)){
-                        auto handle = luabridge::get<EntityHandle*>(L, -1);
+                if (lua_type(L, index) == LUA_TNUMBER){
+                    source = (Entity)lua_tointeger(L, index);
+                }else if (!lua_isnil(L, index)){
+                    if (luabridge::isInstance<EntityHandle>(L, index)){
+                        auto handle = luabridge::get<EntityHandle*>(L, index);
                         if (handle && handle.value()) source = handle.value()->getEntity();
                     }
-                    lua_pop(L, 1);
                     if (source == NULL_ENTITY){
                         luaL_error(L, "Model.rootBoneSource: a GameObject, its id or nil");
                         return;
@@ -3902,6 +3944,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("setSize", &Sprite::setSize)
         .addProperty("width", &Sprite::getWidth, &Sprite::setWidth)
         .addProperty("height", &Sprite::getHeight, &Sprite::setHeight)
+        // #1006: width and height 0, following each texture and frame (Unity's Simple sprite)
+        .addProperty("nativeSize", &Sprite::isNativeSize, &Sprite::setNativeSize)
         // Unity's Flip Y (the image upside down, whatever the camera), Flip X and SpriteRenderer.size
         // (world units; an axis at 0 follows width/height)
         .addProperty("flipY", &Sprite::isFlipY, &Sprite::setFlipY)
@@ -4067,34 +4111,41 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
 
     // Unity's CanvasGroup: fades, disables or makes click-through a UI subtree. The fade options
     // table: {ease = EaseType.*, unscaled = false, deactivate = false, onComplete = function}
-    static auto fadeOptions = +[](const std::optional<luabridge::LuaRef>& optionsArg, lua_State* L) -> CanvasGroupFadeOptions {
-        CanvasGroupFadeOptions result;
-        if (!optionsArg || optionsArg->isNil()){
-            return result;
+    // (read off the stack, no LuaRef: luaL_error longjmps over C++ destructors, Lua being built as C,
+    // and a LuaRef alive at the raise kept its registry slot; both checks come first)
+    static auto fadeOptions = +[](lua_State* L, int index) -> CanvasGroupFadeOptions {
+        if (lua_isnoneornil(L, index)){
+            return CanvasGroupFadeOptions();
         }
-        const luabridge::LuaRef& options = *optionsArg;
-        if (!options.isTable()){
+        if (!lua_istable(L, index)){
             luaL_error(L, "CanvasGroup fade options must be a table {ease, unscaled, deactivate, onComplete}");
-            return result;
+            return CanvasGroupFadeOptions();
         }
-        const luabridge::LuaRef ease = options["ease"];
-        if (ease.isNumber()){
-            result.ease = static_cast<EaseType>(ease.unsafe_cast<int>());
-        }
-        const luabridge::LuaRef unscaled = options["unscaled"];
-        if (!unscaled.isNil()){
-            result.unscaled = unscaled.unsafe_cast<bool>();
-        }
-        const luabridge::LuaRef deactivate = options["deactivate"];
-        if (!deactivate.isNil()){
-            result.deactivate = deactivate.unsafe_cast<bool>();
-        }
-        const luabridge::LuaRef onComplete = options["onComplete"];
-        if (onComplete.isFunction()){
-            onComplete.push(L);
-            result.onComplete = LuaFunction<void>(L);
-        }else if (!onComplete.isNil()){
+        lua_getfield(L, index, "onComplete");
+        const int onCompleteType = lua_type(L, -1);
+        lua_pop(L, 1);
+        if (onCompleteType != LUA_TFUNCTION && onCompleteType != LUA_TNIL){
             luaL_error(L, "CanvasGroup fade option onComplete must be a function");
+        }
+        CanvasGroupFadeOptions result;
+        lua_getfield(L, index, "ease");
+        if (lua_type(L, -1) == LUA_TNUMBER){
+            result.ease = static_cast<EaseType>((int)lua_tointeger(L, -1));
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, index, "unscaled");
+        if (!lua_isnil(L, -1)){
+            result.unscaled = lua_toboolean(L, -1) != 0;
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, index, "deactivate");
+        if (!lua_isnil(L, -1)){
+            result.deactivate = lua_toboolean(L, -1) != 0;
+        }
+        lua_pop(L, 1);
+        if (onCompleteType == LUA_TFUNCTION){
+            lua_getfield(L, index, "onComplete");
+            result.onComplete = LuaFunction<void>(L);
         }
         return result;
     };
@@ -4108,14 +4159,14 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("blocksRaycasts", &CanvasGroup::isBlocksRaycasts, &CanvasGroup::setBlocksRaycasts)
         .addProperty("ignoreParentGroups", &CanvasGroup::isIgnoreParentGroups, &CanvasGroup::setIgnoreParentGroups)
         .addProperty("renderMode", &CanvasGroup::getRenderMode, &CanvasGroup::setRenderMode)
-        .addFunction("fadeTo", +[](CanvasGroup* self, float alpha, float duration, std::optional<luabridge::LuaRef> options, lua_State* L) -> AlphaTween {
-            return self->fadeTo(alpha, duration, fadeOptions(options, L));
+        .addFunction("fadeTo", +[](CanvasGroup* self, float alpha, float duration, lua_State* L) -> AlphaTween {
+            return self->fadeTo(alpha, duration, fadeOptions(L, 4));
         })
-        .addFunction("fadeIn", +[](CanvasGroup* self, float duration, std::optional<luabridge::LuaRef> options, lua_State* L) -> AlphaTween {
-            return self->fadeIn(duration, fadeOptions(options, L));
+        .addFunction("fadeIn", +[](CanvasGroup* self, float duration, lua_State* L) -> AlphaTween {
+            return self->fadeIn(duration, fadeOptions(L, 3));
         })
-        .addFunction("fadeOut", +[](CanvasGroup* self, float duration, std::optional<luabridge::LuaRef> options, lua_State* L) -> AlphaTween {
-            return self->fadeOut(duration, fadeOptions(options, L));
+        .addFunction("fadeOut", +[](CanvasGroup* self, float duration, lua_State* L) -> AlphaTween {
+            return self->fadeOut(duration, fadeOptions(L, 3));
         })
         .addFunction("stopFade", +[](CanvasGroup* self, std::optional<bool> jumpToEnd) {
             self->stopFade(jumpToEnd.value_or(false));
@@ -4512,7 +4563,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("setTexture", 
             luabridge::overload<const std::string&>(&Image::setTexture),
             luabridge::overload<const std::string&,TextureData>(&Image::setTexture),
-            luabridge::overload<Framebuffer*>(&Image::setTexture))
+            luabridge::overload<Framebuffer*>(&Image::setTexture),
+            luabridge::overload<const Texture&>(&Image::setTexture))
+        .addFunction("getTexture", &Image::getTexture)
         .addProperty("textureScaleFactor", &Image::getTextureScaleFactor, &Image::setTextureScaleFactor)
         .addProperty("color", &Image::getColor, (void(Image::*)(Vector4))&Image::setColor)
         .addFunction("setColor", 
@@ -5569,9 +5622,15 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
                 if (lua_type(L, index) != LUA_TNUMBER)
                     luaL_error(L, "CameraFollow.obstacleMinDistance: a number (world units)");
                 const float distance = (float)lua_tonumber(L, index);
-                const std::string problem = self->obstacleMinDistanceProblem(distance);
-                if (!problem.empty())
-                    luaL_error(L, "CameraFollow.obstacleMinDistance: %s", problem.c_str());
+                // the message leaves its std::string before the raise: luaL_error longjmps over
+                // this frame (Lua is built as C), and a live string's buffer would be lost
+                char problem[256] = {};
+                {
+                    const std::string text = self->obstacleMinDistanceProblem(distance);
+                    std::snprintf(problem, sizeof(problem), "%s", text.c_str());
+                }
+                if (problem[0] != '\0')
+                    luaL_error(L, "CameraFollow.obstacleMinDistance: %s", problem);
                 self->setObstacleMinDistance(distance);
             })
         // Seconds to go back out (99%) once clear
@@ -6310,6 +6369,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("relativeVelocity", &ContactPoint2D::getRelativeVelocity)
         .addProperty("thisCollider", &ContactPoint2D::getThisCollider)
         .addProperty("otherCollider", &ContactPoint2D::getOtherCollider)
+        // docs/specs/physics-gameplay-volumes.md R24: nil without one
+        .addProperty("thisMaterial", [] (const ContactPoint2D* self) -> std::optional<PhysicsMaterial> { return luaMaterialResult(self->getThisMaterial()); })
+        .addProperty("otherMaterial", [] (const ContactPoint2D* self) -> std::optional<PhysicsMaterial> { return luaMaterialResult(self->getOtherMaterial()); })
         .endClass();
 
     luabridge::getGlobalNamespace(L)
@@ -6323,6 +6385,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("thisRigidbody", [] (const Collision2D* self) -> std::optional<Rigidbody2D> { return self->thisCollider.hasRigidbody() ? std::optional<Rigidbody2D>(self->getThisRigidbody()) : std::nullopt; })
         .addProperty("relativeVelocity", &Collision2D::getRelativeVelocity)
         .addProperty("enabled", &Collision2D::isEnabled)
+        .addProperty("otherMaterial", [] (const Collision2D* self) -> std::optional<PhysicsMaterial> { return luaMaterialResult(self->getOtherMaterial()); })
         .addProperty("contactCount", &Collision2D::getContactCount)
         .addFunction("getContact", &luaGetContact<Collision2D>)
         .addProperty("contacts", [] (const Collision2D* self, lua_State* L) -> luabridge::LuaRef { return luaContactsTable(self, L); })
@@ -6695,6 +6758,11 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("numContactPoints", &Contact3D::getNumContactPoints)
         // delivered after the step (setters do nothing then)
         .addProperty("snapshot", &Contact3D::isSnapshot)
+        // docs/specs/physics-gameplay-volumes.md R24: each side's part and physics material there
+        .addFunction("getPart1", &Contact3D::getPart1)
+        .addFunction("getPart2", &Contact3D::getPart2)
+        .addFunction("getMaterial1", [] (const Contact3D* self) -> std::optional<PhysicsMaterial> { return luaMaterialResult(self->getMaterial1()); })
+        .addFunction("getMaterial2", [] (const Contact3D* self) -> std::optional<PhysicsMaterial> { return luaMaterialResult(self->getMaterial2()); })
         .endClass();
 
     // physics-contacts: what onCollisionEnter / onTriggerEnter... get
@@ -6721,6 +6789,11 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("impulse", &ContactPoint::getImpulse)
         .addProperty("thisCollider", &ContactPoint::getThisCollider)
         .addProperty("otherCollider", &ContactPoint::getOtherCollider)
+        // docs/specs/physics-gameplay-volumes.md R24: the parts touching here and their materials
+        .addProperty("thisPart", [] (const ContactPoint* self) { return self->thisPart; })
+        .addProperty("otherPart", [] (const ContactPoint* self) { return self->otherPart; })
+        .addProperty("thisMaterial", [] (const ContactPoint* self) -> std::optional<PhysicsMaterial> { return luaMaterialResult(self->getThisMaterial()); })
+        .addProperty("otherMaterial", [] (const ContactPoint* self) -> std::optional<PhysicsMaterial> { return luaMaterialResult(self->getOtherMaterial()); })
         .endClass();
 
     luabridge::getGlobalNamespace(L)
@@ -6732,6 +6805,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("thisRigidbody", [] (const Collision* self) -> std::optional<Rigidbody> { return self->thisCollider.hasRigidbody() ? std::optional<Rigidbody>(self->getThisRigidbody()) : std::nullopt; })
         .addProperty("impulse", &Collision::getImpulse)
         .addProperty("relativeVelocity", &Collision::getRelativeVelocity)
+        .addProperty("otherPart", [] (const Collision* self) { return self->otherPart; })
+        .addProperty("otherMaterial", [] (const Collision* self) -> std::optional<PhysicsMaterial> { return luaMaterialResult(self->getOtherMaterial()); })
         .addProperty("contactCount", &Collision::getContactCount)
         .addFunction("getContact", &luaGetContact<Collision>)
         .addProperty("contacts", [] (const Collision* self, lua_State* L) -> luabridge::LuaRef { return luaContactsTable(self, L); })

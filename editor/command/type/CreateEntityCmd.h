@@ -168,12 +168,20 @@ namespace jasperengine::editor{
         // GameObject > Effects > Visual Effect, or a .vfx dropped in the Scene view or the Hierarchy
         // (VFX R24): a Transform and a Visual Effect (setVisualEffect: the effect it plays)
         VISUAL_EFFECT,
+        // GameObject > Effects > Post-processing Volume (docs/specs/scene-rendering-controls.md R9): a
+        // Transform and a Global Post-processing Volume
+        POST_PROCESSING_VOLUME,
         // not a kind: the number of them, kept last so a loop over every kind reaches a new one
         // (CreateEntityCmdTest holds each kind's Mesh to the submesh count it loads with)
         COUNT
     };
 
     class CreateEntityCmd: public Command{
+
+    public:
+        // the placeholder size of a Sprite created without an image (pixels each way): what
+        // pixelart::firstSpriteImage reads as "never sized"
+        static constexpr unsigned int NEW_SPRITE_SIZE = 100;
 
     private:
         struct ChildEntityData{

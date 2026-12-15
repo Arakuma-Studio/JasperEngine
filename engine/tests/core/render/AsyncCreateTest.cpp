@@ -9,8 +9,10 @@
 #include "Engine.h"
 #include "device/GpuQuirks.h"
 #include "Scene.h"
+#include "component/MeshComponent.h"
 #include "object/Camera.h"
 #include "object/Light.h"
+#include "object/Mesh.h"
 #include "object/Primitive.h"
 #include "object/environment/Fog.h"
 #include "player/RunControl.h"
@@ -594,6 +596,16 @@ TEST_F(AsyncCreateGpu, ASlowCreationLogsItsProgressAndReadyOnce){
     std::string error;
     ASSERT_TRUE(compileFlat("tests/async_progress.frag", data, error)) << error;
     restartCreation("deferred");
+    // what the tests before this one in the process left compiling or unpublished (a variant a
+    // scene's last frame settled, a creation still running) is settled by frames first: the run
+    // this test counts is its own
+    const auto settleBy = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (!ShaderPool::isCreationIdle() && std::chrono::steady_clock::now() < settleBy)
+        Engine::systemDraw();
+    ASSERT_TRUE(ShaderPool::isCreationIdle()) << "left by earlier tests after 60 s of frames: "
+        << ShaderPool::getPendingShaderCount() << " shaders compiling or being created ("
+        << RuntimeShaderCompiler::getPendingCount() << " compiling), "
+        << ShaderPool::getPendingPipelineCount() << " pipelines, GPU creation idle: " << SystemRender::isGpuCreationIdle();
     // the frames before this test fed the clock; whatever run they saw ends here
     const double t0 = Engine::getSystemTime() + 1000.0;
     ShaderPool::updateCreationProgress(t0);
@@ -1155,6 +1167,311 @@ TEST_F(AsyncCreateGpu, AVariantSwitchLeavesNoFrameEmpty){
     EXPECT_GT(asyncMeanDifference(readAsyncCreateTarget(), unfogged), 4.0) << "the fogged variant draws in the end";
     EXPECT_NO_ENGINE_ERRORS();
 }
+
+#if defined(SOKOL_GLCORE) || defined(SOKOL_GLES3)
+// #1199: a visible mesh whose variant changes never misses a frame. On GL with warm draws (a
+// hardware GL's worker context) the reload's first draw waits for the warm draw of its pipeline
+// with its own bindings; the switch warms that draw ahead, while the loaded variant draws, with
+// the bindings the load will make (SokolObject::bindingsFor, RenderSystem::bindSubmeshTextures).
+// llvmpipe runs no warm draw, so the warm draws are held (SokolAsyncCreate::setWarmDrawsHeld) and
+// released once a frame before it draws: a first draw that asks for a warm draw nobody made ahead
+// draws nothing in that frame. ObjectRender::getWarmBackstopDrawCount counts the first draws that
+// did not wait because their bindings could not be known ahead (spec S32 deviation 9)
+namespace {
+
+    struct VariantSwitchRun {
+        int frames = 0;
+        int emptyFrames = 0;
+        uint32_t backstopDraws = 0;
+        bool settled = false;
+    };
+
+    class VariantSwitchGpu : public AsyncCreateGpu {
+    protected:
+        Light sun{&scene};
+        std::vector<std::unique_ptr<Mesh>> quads;
+        std::vector<uint8_t> background;
+
+        void SetUp() override{
+            AsyncCreateGpu::SetUp();
+            scene.setBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
+            scene.setShadowQuality(ShadowQuality::LOW);
+            camera.setPerspective(50.0f, 16.0f / 9.0f, 0.1f, 50.0f);
+            camera.setPosition(0.0f, 0.0f, 14.0f);
+            camera.setTarget(0.0f, 0.0f, 0.0f);
+            sun.setType(LightType::DIRECTIONAL);
+            sun.setDirection(-0.3f, -0.5f, -1.0f);
+            sun.setIntensity(3.0f);
+            sun.setShadows(true);
+            // the variants of an earlier test (or row) are made again, and their warm draws asked again
+            GpuEnvironment::drawFrames(1);
+            ShaderPool::clearUnused();
+            SokolAsyncCreate::forgetWarmDraws();
+        }
+
+        void TearDown() override{
+            SokolAsyncCreate::setWarmDrawsHeld(false);
+            quads.clear();
+            AsyncCreateGpu::TearDown();
+        }
+
+        // count quads of the issue's shape (texture, UVs, vertex colours, custom block) in a grid
+        // over the view; customShader empty: the built-in Lit
+        void addQuads(int count, const std::string& customShader){
+            const int columns = count == 1 ? 1 : 8;
+            const float size = count == 1 ? 10.0f : 1.2f;
+            for (int q = 0; q < count; q++){
+                auto quad = std::make_unique<Mesh>(&scene);
+                std::string error;
+                const std::vector<Vector3> positions = {{-0.42f, -0.42f, 0.0f}, {0.42f, -0.42f, 0.0f}, {0.42f, 0.42f, 0.0f}, {-0.42f, 0.42f, 0.0f}};
+                const std::vector<Vector3> normals(4, Vector3(0.0f, 0.0f, 1.0f));
+                const std::vector<Vector2> uvs = {{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}};
+                const std::vector<Vector4> colors(4, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
+                EXPECT_TRUE(quad->setGeometry(positions, normals, uvs, colors, {0, 1, 2, 2, 3, 0}, false, error)) << error;
+                quad->setScale(size, size, size);
+                if (count > 1)
+                    quad->setPosition(-5.6f + 1.6f * (float)(q % columns), -3.6f + 1.6f * (float)(q / columns), 0.0f);
+                quad->setAllowGpuInstancing(false);
+                if (!customShader.empty())
+                    quad->setCustomShader(customShader);
+                quad->setReceiveIBL(false);
+                quad->setReceiveLights(true);
+                quad->setCastShadows(true);
+                quad->setReceiveShadows(true);
+                quads.push_back(std::move(quad));
+            }
+        }
+
+        MeshComponent& meshOf(size_t index){
+            return scene.getComponent<MeshComponent>(quads[index]->getEntity());
+        }
+
+        size_t covered(const std::vector<uint8_t>& frame) const{
+            size_t count = 0;
+            for (size_t i = 0; i + 3 < frame.size(); i += 4)
+                count += std::max({frame[i], frame[i + 1], frame[i + 2]}) > 32 ? 1 : 0;
+            return count;
+        }
+
+        bool settled(){
+            RenderSystem* system = scene.getSystem<RenderSystem>().get();
+            return system->isAllLoaded() && SystemRender::isGpuCreationIdle();
+        }
+
+        // one frame as a held run draws it: last frame's warm draws done, then the frame
+        void heldFrame(){
+            SokolAsyncCreate::releaseWarmDraws();
+            GpuEnvironment::drawFrames(1);
+        }
+
+        // loaded and drawn; the pixels the quads cover
+        size_t loadAndMeasure(){
+            for (int frame = 0; frame < 3000 && !(frame > 2 && settled()); frame++)
+                heldFrame();
+            EXPECT_TRUE(settled()) << "the scene never finished loading";
+            heldFrame();
+            return covered(readAsyncCreateTarget());
+        }
+
+        // the frames from the change until the new variants are drawn, and a few after: those that
+        // drew less than half the quads' pixels
+        VariantSwitchRun runSwitch(size_t quadPixels){
+            VariantSwitchRun run;
+            const uint32_t backstopBefore = ObjectRender::getWarmBackstopDrawCount();
+            int settledFrames = 0;
+            for (; run.frames < 3000 && settledFrames < 4; run.frames++){
+                heldFrame();
+                if (covered(readAsyncCreateTarget()) < quadPixels / 2)
+                    run.emptyFrames++;
+                settledFrames = (run.frames > 2 && settled()) ? settledFrames + 1 : 0;
+            }
+            run.settled = settledFrames >= 4;
+            run.backstopDraws = ObjectRender::getWarmBackstopDrawCount() - backstopBefore;
+            return run;
+        }
+    };
+
+}
+
+// The reported case: shadows turned off under one textured quad. The shadow-less variant's
+// u_baseTexture sits at another slot, so warmed with the loaded variant's bindings (as before
+// #1199) its warm draw was not the one the reload's first draw asks for: frames with no quad
+TEST_F(VariantSwitchGpu, ShadowsOffKeepsATexturedMeshDrawn){
+    JASPER_REQUIRE_GPU();
+    for (const char* mode : {(const char*)nullptr, "sync"}){
+        SCOPED_TRACE(mode ? mode : "default");
+        // the variants of the mode before are made again, and their warm draws asked again; what
+        // the scene makes meanwhile (the shadow atlases' programs) is made before the creation is
+        // set up again in the mode
+        for (int frame = 0; frame < 3000 && !(settled() && ShaderPool::isCreationIdle()); frame++)
+            GpuEnvironment::drawFrames(1);
+        ShaderPool::clearUnused();
+        SokolAsyncCreate::forgetWarmDraws();
+        restartCreation(mode);
+        SokolAsyncCreate::setWarmDrawsHeld(true);
+        sun.setShadows(true);
+        addQuads(1, "variant_switch/probe");
+        const size_t quadPixels = loadAndMeasure();
+        ASSERT_GT(quadPixels, readAsyncCreateTarget().size() / 4 / 10) << "the quad covers part of the view";
+        const std::pair<int, int> shadowedSlot = meshOf(0).submeshes[0].shader->shaderData.getTextureIndexByName("u_baseTexture");
+
+        sun.setShadows(false);
+        const VariantSwitchRun run = runSwitch(quadPixels);
+        ASSERT_TRUE(run.settled) << "the shadow-less variant never came";
+        const std::pair<int, int> plainSlot = meshOf(0).submeshes[0].shader->shaderData.getTextureIndexByName("u_baseTexture");
+        EXPECT_NE(shadowedSlot, plainSlot) << "the case of #1199: the base texture moves to another slot";
+        EXPECT_EQ(run.emptyFrames, 0) << "of " << run.frames << " frames, some drew no quad";
+        EXPECT_EQ(run.backstopDraws, 0u) << "its warm draw was made ahead with the load's bindings";
+        quads.clear();
+        SokolAsyncCreate::setWarmDrawsHeld(false);
+        GpuEnvironment::drawFrames(1);
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// many quads of that shader, and each change of the rows after: every frame draws them, and no
+// first draw needs the backstop (the load's bindings were predicted), or exactly the ones expected
+TEST_F(VariantSwitchGpu, ManyMeshesKeepDrawingThroughShadowsOff){
+    JASPER_REQUIRE_GPU();
+    SokolAsyncCreate::setWarmDrawsHeld(true);
+    addQuads(64, "variant_switch/probe");
+    const size_t quadPixels = loadAndMeasure();
+    ASSERT_GT(quadPixels, 0u);
+    sun.setShadows(false);
+    const VariantSwitchRun run = runSwitch(quadPixels);
+    ASSERT_TRUE(run.settled);
+    EXPECT_EQ(run.emptyFrames, 0) << "of " << run.frames << " frames, some drew no quads";
+    EXPECT_EQ(run.backstopDraws, 0u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// shadows on again: the new variant adds the shadow atlases, which the loaded one never bound;
+// the load binds them (loadShadowTextures), so the prediction has them
+TEST_F(VariantSwitchGpu, ShadowsOnKeepsATexturedMeshDrawn){
+    JASPER_REQUIRE_GPU();
+    sun.setShadows(false);
+    SokolAsyncCreate::setWarmDrawsHeld(true);
+    addQuads(1, "variant_switch/probe");
+    const size_t quadPixels = loadAndMeasure();
+    ASSERT_GT(quadPixels, 0u);
+    sun.setShadows(true);
+    const VariantSwitchRun run = runSwitch(quadPixels);
+    ASSERT_TRUE(run.settled);
+    EXPECT_EQ(run.emptyFrames, 0) << "of " << run.frames << " frames, some drew no quad";
+    EXPECT_EQ(run.backstopDraws, 0u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// SSAO turned on adds its texture to the variant (Scene::setSSAOEnabled, needReloadMeshVariants)
+TEST_F(VariantSwitchGpu, SsaoOnKeepsATexturedMeshDrawn){
+    JASPER_REQUIRE_GPU();
+    SokolAsyncCreate::setWarmDrawsHeld(true);
+    addQuads(1, "variant_switch/probe");
+    const size_t quadPixels = loadAndMeasure();
+    ASSERT_GT(quadPixels, 0u);
+    scene.setSSAOEnabled(true);
+    const VariantSwitchRun run = runSwitch(quadPixels);
+    scene.setSSAOEnabled(false);
+    ASSERT_TRUE(run.settled);
+    EXPECT_EQ(run.emptyFrames, 0) << "of " << run.frames << " frames, some drew no quad";
+    EXPECT_EQ(run.backstopDraws, 0u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// a material texture that flips the built-in Lit's variant (a normal map over its base colour
+// texture: the same vertex inputs): the image loads while the loaded variant draws (the prediction
+// waits for it as the load would), then the switch, its warm draw made ahead
+TEST_F(VariantSwitchGpu, ANormalMapAddedKeepsTheMeshDrawn){
+    JASPER_REQUIRE_GPU();
+    SokolAsyncCreate::setWarmDrawsHeld(true);
+    addQuads(1, "");
+    quads[0]->setTexture("picking/tiles.png");
+    const size_t quadPixels = loadAndMeasure();
+    ASSERT_GT(quadPixels, 0u);
+    const uint64_t before = meshOf(0).submeshes[0].shaderProperties;
+    quads[0]->setNormalTexture("picking/tiles.png");
+    const VariantSwitchRun run = runSwitch(quadPixels);
+    ASSERT_TRUE(run.settled);
+    EXPECT_NE(meshOf(0).submeshes[0].shaderProperties, before) << "the normal map is a variant of its own";
+    EXPECT_EQ(run.emptyFrames, 0) << "of " << run.frames << " frames, some drew no quad";
+    EXPECT_EQ(run.backstopDraws, 0u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// a base colour texture on a mesh that had none: its variant reads the UVs (a vertex input the
+// loaded one has not), so its pipelines are made by the reload and its warm draw cannot be made
+// ahead (prewarmWith: another layout). The colour pass's first draw is the one backstop draw
+TEST_F(VariantSwitchGpu, ATextureThatAddsUvsUsesTheBackstopOnce){
+    JASPER_REQUIRE_GPU();
+    SokolAsyncCreate::setWarmDrawsHeld(true);
+    addQuads(1, "");
+    const size_t quadPixels = loadAndMeasure();
+    ASSERT_GT(quadPixels, 0u);
+    const uint64_t before = meshOf(0).submeshes[0].shaderProperties;
+    quads[0]->setTexture("picking/tiles.png");
+    const VariantSwitchRun run = runSwitch(quadPixels);
+    ASSERT_TRUE(run.settled);
+    EXPECT_NE(meshOf(0).submeshes[0].shaderProperties, before) << "the textured variant reads the UVs";
+    EXPECT_EQ(run.emptyFrames, 0) << "of " << run.frames << " frames, some drew no quad";
+    EXPECT_EQ(run.backstopDraws, 1u) << "the colour pass's first draw on the new layout";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// an image that does not exist: its failed load binds the fallback, nothing waits past it, and the
+// mesh draws in every frame
+TEST_F(VariantSwitchGpu, AMissingTextureNeverHoldsTheMesh){
+    JASPER_REQUIRE_GPU();
+    SokolAsyncCreate::setWarmDrawsHeld(true);
+    addQuads(1, "");
+    quads[0]->setTexture("picking/tiles.png");
+    const size_t quadPixels = loadAndMeasure();
+    ASSERT_GT(quadPixels, 0u);
+    LogCapture missing;
+    quads[0]->setNormalTexture("variant_switch/missing.png");
+    const VariantSwitchRun run = runSwitch(quadPixels);
+    ASSERT_TRUE(run.settled) << "the mesh waited past the failed load";
+    EXPECT_EQ(run.emptyFrames, 0) << "of " << run.frames << " frames, some drew no quad";
+    EXPECT_LT(run.frames, 120) << "nothing waits past the load's failure";
+    EXPECT_GE(missing.count(D_LOG_ERROR, "missing.png"), 1u) << "the load failed (and said so)";
+}
+
+// a first appearance keeps S32 R4: a mesh never drawn waits for its warm draw
+TEST_F(VariantSwitchGpu, AFirstAppearanceWaitsForItsWarmDraw){
+    JASPER_REQUIRE_GPU();
+    SokolAsyncCreate::setWarmDrawsHeld(true);
+    addQuads(1, "variant_switch/probe");
+    const uint32_t backstopBefore = ObjectRender::getWarmBackstopDrawCount();
+    // never released: loaded, then waiting for its warm draws (a pending warm draw is not loaded
+    // for isAllLoaded, R9)
+    // (GpuEnvironment::runFrames waits for the creation to be idle, which a held warm draw is not)
+    MeshComponent& loading = meshOf(0);
+    for (int frame = 0; frame < 3000 && !(loading.loaded && SystemRender::getGpuCreationStats().pendingWarmDraws > 0); frame++)
+        GpuEnvironment::drawFrames(1);
+    ASSERT_TRUE(loading.loaded && SystemRender::getGpuCreationStats().pendingWarmDraws > 0) << "loaded, its warm draws asked for";
+    GpuEnvironment::drawFrames(2);
+    EXPECT_EQ(covered(readAsyncCreateTarget()), 0u) << "drawn before its warm draw";
+    heldFrame();
+    heldFrame();
+    EXPECT_GT(covered(readAsyncCreateTarget()), 0u) << "drawn once its warm draw is done";
+    EXPECT_EQ(ObjectRender::getWarmBackstopDrawCount(), backstopBefore);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// without held warm draws (no warm draw on llvmpipe), with a slow creation: the switch of the
+// reported case leaves no frame empty either
+TEST_F(VariantSwitchGpu, ShadowsOffWithASlowCreationLeavesNoFrameEmpty){
+    JASPER_REQUIRE_GPU();
+    addQuads(1, "variant_switch/probe");
+    const size_t quadPixels = loadAndMeasure();
+    ASSERT_GT(quadPixels, 0u);
+    restartCreation(nullptr, "300");
+    sun.setShadows(false);
+    const VariantSwitchRun run = runSwitch(quadPixels);
+    ASSERT_TRUE(run.settled);
+    EXPECT_EQ(run.emptyFrames, 0) << "of " << run.frames << " frames, some drew no quad";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+#endif
 
 #if defined(SOKOL_VULKAN)
 // the device's pipeline cache is saved, read back when intact, and ignored (then replaced) when it

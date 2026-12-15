@@ -1556,6 +1556,35 @@ transforms, clipping and filters apply to them as to `<img>`.
   the drawing). `.svg` textures outside HTML UI (`Image`, `Sprite`, materials;
   `path.svg?svgScale=2`) use the same rasterizer.
 
+### A camera in an `<img>` (live render target)
+
+A 3D preview inside a card: a camera renders into its texture and an `<img>` shows it live, inside
+the card's rounded `overflow: hidden`, transforms, opacity, `object-fit` and stacking (no pixels
+read back).
+
+```lua
+local preview = Camera(scene)                    -- or the Camera of a preview GameObject
+preview.renderToTexture = true
+preview:setFramebufferSize(320, 180)
+local img = doc:querySelector("#preview")       -- <img id="preview"> (src optional: shown again by nil)
+img:setTexture(preview:getFramebuffer())        -- img:setTexture(nil) goes back to src
+```
+
+- The image is the camera's target at its size (the natural size; `width`/`height` and CSS size it
+  as any image). Clear the camera to transparent black (0, 0, 0, 0) for a see-through background:
+  its pixels are read as premultiplied. It shows the camera's final image: the Post Processing of
+  the scene's own camera when that camera renders to its texture; another render-to-texture camera
+  gets none.
+- Frame: this frame's image when the camera draws before the document (its own scene for a screen
+  document, or a scene layer below the document's), else the previous frame's (a scene layer above;
+  a texture-mode or World Space document of the camera's own scene).
+- Only `<img>` takes it; a Framebuffer with no colour image (depth only) is refused. A target
+  resized or made again shows nothing until the camera has drawn into it, then keeps showing; a
+  destroyed camera (or its scene) leaves the image empty until `setTexture` again.
+- `inspect_ui` lists the element with `texture:<w>x<h>` and `"texture": {"width", "height",
+  "state"}` (`live`, `not-drawn`, `no-color`, `destroyed`). While it is on screen the document is
+  drawn every frame.
+
 ### Lottie
 
 ```html
@@ -1815,10 +1844,12 @@ downloads each once into `assets/htmlui-imports/` and records it in
 ### Pointer input and pass-through
 
 Documents get the mouse (buttons, move, wheel), multi-touch, the keyboard, gamepads, text with
-IME and the clipboard, in play mode, in exported games and through `send_input`. A pointer event
-goes to the screen documents first (top scene layer first, then higher `sortOrder`), then to the
-component UI, then to documents on meshes, then to the game. Keys, gamepad buttons and text go to
-the focused document before the game.
+IME and the clipboard, in play mode, in exported games and through `send_input`. A press goes to
+the UI in the order it is drawn, top first: documents in Screen Space - Overlay (Above Layers),
+then each scene from the top layer down (its screen documents, higher `sortOrder` first, then its
+component UI); then to documents on meshes, then to the game. The first that takes it stops it:
+a component button of an upper scene takes the press over a document of a lower one. Keys,
+gamepad buttons and text go to the focused document before the game.
 
 **An event a document handles does not reach the game**: not the component UI under it, nor,
 while `Engine.ignoreEventsHandledByUI` is on (the default), the game's `onMouseDown`,
@@ -1830,8 +1861,8 @@ page or the document.**
 
 - The pointer is taken where it is over an element of the document, or over a page (`html` /
   `body`) that paints a background (any colour with alpha, gradient or image).
-- Where a page has neither, the pointer goes on to the next document below (lower
-  `sortOrder` or scene layer), then to the game. A HUD under a transparent menu document still
+- Where a page has neither, the pointer goes on to what is drawn below (a lower `sortOrder`,
+  the scene's component UI, a lower scene layer), then to the game. A HUD under a transparent menu document still
   gets clicks where the menu has nothing, and the game gets the rest.
 - To make a transparent page take every press (a modal, "click outside closes the menu"),
   give it a background (`rgba(0, 0, 0, 0.01)` is enough) or add a press listener (`click`,
@@ -1961,7 +1992,8 @@ and the HUD's fingers are cancelled (on-screen sticks let go), nothing is replay
    `back` event at its focused element, else its root. `event:preventDefault()` takes it;
    otherwise it closes an open select, else the topmost open modal `<dialog>`.
 3. Not taken: `Engine.onBack(source)` (`"back_button"`, `"escape"`, `"gamepad"`, `"agent"`);
-   one subscriber takes it.
+   one subscriber takes it. The engine never calls a script's `onBack` by name: the game's one
+   handler subscribes through `Engine.onBack`.
 4. Not taken: Escape and B go on as keys; Android's Back presses Escape, as before.
 
 A taken Escape or B reaches no `keydown` and not the game.
@@ -2098,7 +2130,8 @@ without its key (the Android soft backspace) acts as that key.
 For the game itself: `Engine.mouseCursor = CursorType.GRAB`.
 
 **Testing input with `send_input`** (play mode): mouse and touch events take
-`"target": "<selector>"` (the center of the first visible match; `to_target` for drags and
+`"target": "<selector>"` (the drawn center of the first visible match; the event fails when another element covers
+that point or it is off-screen; `to_target` for drags and
 swipes; `document` picks the UI Document) instead of `x`/`y`, resolved when the event runs, so
 a panel opened by the previous click can be targeted. Without `document` the topmost document
 with a visible match wins (texture-mode documents are skipped); the result lists each resolved
@@ -2526,7 +2559,7 @@ shop.onChange("gold", [](const UIValue& value){ });
 
 - `UIElement` also has `setClass(name, bool)`, `hasClass`, `setStyleProperty` (false and a
   warning when RmlUi rejects the value), `removeStyleProperty`, `getBoundingBox()` (canvas
-  pixels), `isPseudoClassSet("hover")` and the Lottie methods. A call on an element that no
+  pixels, the layout box without CSS transforms; `getBoundingClientRect()` is the drawn one), `isPseudoClassSet("hover")` and the Lottie methods. A call on an element that no
   longer exists logs once per method and returns a default.
 - `UIDocumentSystem` (the scene's system): `reloadChangedFiles`, `getDiagnostics(entity)`,
   `getLoadCount(entity)`, `getDocumentFiles(entity)`, `setPreferredSampleCount` (MSAA),

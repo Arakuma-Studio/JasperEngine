@@ -10,6 +10,7 @@
 
 #include "TestGoldenCommon.h"
 #include "TestScriptCommon.h"
+#include "TestCameraImageCommon.h"
 
 #include "Input.h"
 #include "component/UIDocumentComponent.h"
@@ -19,6 +20,7 @@
 
 #include <cstdlib>
 #include <functional>
+#include <memory>
 #include <vector>
 
 using namespace jasperengine;
@@ -195,5 +197,36 @@ TEST_F(ViewLossTest, TextureDocumentTargetComesBack){
     std::vector<uint8_t> after;
     ASSERT_TRUE(readTexture(target->getRender().getColorTexture(), 128, 64, after));
     EXPECT_EQ(before, after);
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
+}
+
+// #1078: an <img> showing a camera's target shows it again after the view comes back (the camera
+// makes its target again, RmlUi its texture)
+TEST_F(ViewLossTest, BoundImageShowsTheCameraAgain){
+    std::unique_ptr<CameraImageRig> rig(new CameraImageRig(&scene()));
+    UIElement image = document->createElement("img");
+    image.setStyle("position", "absolute");
+    image.setStyle("left", "400px");
+    image.setStyle("top", "200px");
+    image.setStyle("width", "128px");
+    image.setStyle("height", "64px");
+    document->getBody().appendChild(image);
+    ASSERT_TRUE(image.setTexture(rig->framebuffer()));
+    ASSERT_TRUE(drawn());
+    Screen before;
+    ASSERT_TRUE(capture(before));
+    // the top-left quadrant (red) and the top-right one (green)
+    EXPECT_TRUE(before.is(432, 216, 255, 0, 0, 4));
+    EXPECT_TRUE(before.is(496, 216, 0, 255, 0, 4));
+
+    Engine::systemViewDestroyed();
+    Engine::systemViewLoaded();
+    Engine::systemViewChanged();
+    ASSERT_TRUE(drawn());
+    Screen after;
+    ASSERT_TRUE(capture(after, 3));
+    EXPECT_TRUE(after.is(432, 216, 255, 0, 0, 4));
+    EXPECT_TRUE(after.is(496, 216, 0, 255, 0, 4));
+    EXPECT_TRUE(image.hasTexture());
     EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
 }

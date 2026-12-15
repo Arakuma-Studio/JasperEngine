@@ -322,6 +322,9 @@ namespace jasperengine::editor{
         YAML::Node legacyMaxValues;
         std::set<ShaderKey> shaderKeys;
         std::vector<ChildSceneRef> childScenes;
+        // Scene Settings > String Tables (content-bundles R48): the .stringtable assets the scene's
+        // texts come from, project-relative; a bundle carries its scenes' tables and no others
+        std::vector<AssetRef> stringTables;
         std::vector<SceneScriptSource> cppScripts;
         // While the scene is closed: the write time and size of the file cppScripts were read
         // from (Project::collectClosedSceneCppScripts), so an unchanged file is not read again.
@@ -939,6 +942,9 @@ namespace jasperengine::editor{
         std::vector<std::string> extraPermissions;     // full names: "com.google.android.gms.permission.AD_ID"
         std::string manifestXml;               // raw XML inside <manifest>, before <application>
         std::string manifestApplicationXml;    // raw XML inside <application>
+        // Allowed Signing Certificates (content-bundles R61): the SHA-256 digests (64 hex characters)
+        // of the certificates a protected build may be installed with
+        std::vector<std::string> allowedSigningCertificates;
 
         bool operator==(const AndroidProjectSettings&) const = default;
     };
@@ -1047,6 +1053,7 @@ namespace jasperengine::editor{
     class Project{
         friend struct PlaySessionTestAccess;
         friend struct PrefabMaterialsTestAccess;
+        friend struct ModelReloadTestAccess;
     private:
 
         Conector conector;
@@ -1198,6 +1205,11 @@ namespace jasperengine::editor{
         // Project Settings > Player > Strip Engine Code (docs/specs/S34-player-size.md R7): builds leave
         // out the engine modules the project cannot reach (export: stripEngineCode, default on)
         bool stripEngineCode = true;
+        // content-bundles R50, R55, R19 (export: protectContent, stripLuaLineNumbers, bundles.applyUpdates;
+        // each written only away from its default)
+        bool protectContent = false;
+        bool stripLuaLineNumbers = false;
+        std::string bundleApplyUpdates = "next_start";
         std::vector<SizeBudgetRow> sizeBudgets;
         bool sizeBudgetFail = false;
         AssetStrippingSettings assetStripping;
@@ -1235,6 +1247,7 @@ namespace jasperengine::editor{
         LoadingSettings loadingSettings;
         ThreadingProjectSettings threadingSettings;
         uint32_t particleWorldBudget = 0;
+        uint32_t maxDecals = defaultMaxDecals;
         ParticleQaSettings particleQa;
         procmat::ProcMatQaSettings procMatQa;
         vfxedit::VfxQaSettings vfxQa;
@@ -1694,6 +1707,8 @@ namespace jasperengine::editor{
         void copyEngineApiToProject();
 
         void registerSceneManager();
+        // one scene of the project, as Play's SceneManager knows it (registerSceneManager)
+        void registerPlayScene(SceneProject& sceneProject);
         SceneResources collectPlaySceneResources(uint32_t sceneId);
         void registerPrefabManager();
 
@@ -2023,7 +2038,9 @@ namespace jasperengine::editor{
         // What the scenes need, normalized: each one's keys, and what an open one has loaded and
         // needs now. Any thread an export runs on. Keys of project forks whose sources are gone
         // are left out (the build could only fail on them), their names added to deadForks.
-        void collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set<std::string>* deadForks = nullptr) const;
+        // `onlyScenes`: those scenes alone (a content bundle's, content-bundles.md R4)
+        void collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set<std::string>* deadForks = nullptr,
+                                    const std::set<uint32_t>* onlyScenes = nullptr) const;
         // The list of a build from what the scenes need: what every build ships, the additions and
         // the warm-up list in (a deleted fork's left out, named in deadForks), the exclusions out
         std::set<ShaderKey> finishBuildShaderKeys(const std::set<ShaderKey>& sceneKeys, const std::set<ShaderKey>& additions,
@@ -2508,6 +2525,16 @@ namespace jasperengine::editor{
         void setPackContent(bool enabled) { packContent = enabled; }
         bool isStripEngineCode() const { return stripEngineCode; }
         void setStripEngineCode(bool enabled) { stripEngineCode = enabled; }
+        // Player > Build > Protect Content and Strip Lua Line Numbers (content-bundles R50, R55), off
+        // by default; a Build Profile may override them (player.* overrides)
+        bool isProtectContent() const { return protectContent; }
+        void setProtectContent(bool enabled) { protectContent = enabled; }
+        bool isStripLuaLineNumbers() const { return stripLuaLineNumbers; }
+        void setStripLuaLineNumbers(bool enabled) { stripLuaLineNumbers = enabled; }
+        // Player > Bundles > Apply Updates (content-bundles R19): "next_start" (the default) or
+        // "when_mounted", what a mounted bundle does to the content a running game already has
+        const std::string& getBundleApplyUpdates() const { return bundleApplyUpdates; }
+        void setBundleApplyUpdates(const std::string& mode) { bundleApplyUpdates = mode; }
         // Publishing Settings > Size Budgets (build-size-tools R12): the rows, and When Over Budget (false: warn)
         const std::vector<SizeBudgetRow>& getSizeBudgets() const { return sizeBudgets; }
         void setSizeBudgets(const std::vector<SizeBudgetRow>& rows) { sizeBudgets = rows; }
@@ -2595,6 +2622,13 @@ namespace jasperengine::editor{
         static constexpr unsigned int maxParticleWorldBudget = 1u << 24;
         uint32_t getParticleWorldBudget() const;
         void setParticleWorldBudget(uint32_t budget);
+        // Project Settings > Graphics > Decals > Max Decals: the runtime decals' pool (RuntimeDecals),
+        // under the Device Tier's max_decals
+        static constexpr unsigned int defaultMaxDecals = 256;
+        static constexpr unsigned int minMaxDecals = 1;
+        static constexpr unsigned int maxMaxDecals = 4096;
+        uint32_t getMaxDecals() const;
+        void setMaxDecals(uint32_t max);
         // Project Settings > Graphics > Particle Checks (S91 R28)
         const ParticleQaSettings& getParticleQaSettings() const { return particleQa; }
         void setParticleQaSettings(const ParticleQaSettings& settings) { particleQa = settings; }
@@ -2864,6 +2898,10 @@ namespace jasperengine::editor{
         ModelImport requestModelImport(const std::filesystem::path& fbxPath, bool force = false);
         // Queued or converting
         bool isModelImportPending(const std::filesystem::path& fbxPath) const;
+        // A model file whose GameObjects are not the file as it is yet: its FBX import is queued or
+        // converting, or the reload of the scenes' models from a new import has not run (the reload
+        // runs on a later frame, refreshFbxImports). get_model_info says loading until it is over.
+        bool isModelReloadPending(const std::string& filename);
         // Imports an FBX into its .glb when that is missing or stale, or always when forced, on the
         // calling thread; false when there is nothing to load. Never waits on the main thread, where
         // it only queues (requestModelImport).
@@ -3179,6 +3217,9 @@ namespace jasperengine::editor{
 
         SceneProject* getScene(uint32_t sceneId);
         const SceneProject* getScene(uint32_t sceneId) const;
+        // the open or playing scene whose engine Scene this is, by address alone (a profiler
+        // record's key may outlive its scene: it is never dereferenced); null when none
+        SceneProject* findSceneProjectOfAddress(const void* scene);
         SceneProject* getSelectedScene();
         const SceneProject* getSelectedScene() const;
 
@@ -4030,6 +4071,9 @@ namespace jasperengine::editor{
 
         // Main scene of the active play session, or NULL_PROJECT_SCENE
         uint32_t getPlaySessionSceneId() const;
+        // While Play runs: these scenes become loadable by the game (a bundle the game mounted,
+        // content bundles R40)
+        void registerPlayScenes(const std::vector<uint32_t>& sceneIds);
         // Camera the game draws the display through: the main camera, else a 2D or UI scene's
         // default camera, else the scene's default UI camera (Scene::resolveDisplayCamera)
         Entity getGameCamera(uint32_t sceneId) const;

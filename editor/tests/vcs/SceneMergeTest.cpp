@@ -187,6 +187,22 @@ TEST(SceneMerge, MergedOutputRoundTripsThroughLoadAndSave) {
     EXPECT_EQ(editor::test::encodeSceneText(reloaded), result.text);
 }
 
+// E1211: the merge driver writes what it migrated without decoding it, so a side of format 12 (and
+// a file a nightly of 20261211-13 stamped 13 with them) gives Rotate Tracks values by name, which
+// load with nothing dropped
+TEST(SceneMerge, MergedRotationTracksAreNamed) {
+    for (const char* name : {"migrations/scene-v12-rotation-tracks.scene", "migrations/scene-v13-rotation-tracks.scene"}) {
+        SCOPED_TRACE(name);
+        const std::string text = editor::test::readText(editor::test::fixture(name));
+        const MergeResult result = mergeSceneTexts(text, text, text);
+        ASSERT_TRUE(result.ok) << result.error;
+        EXPECT_EQ(result.text.find("[0.4823573, 0.1215465"), std::string::npos) << result.text;
+        EXPECT_NE(result.text.find("{x: 0.1215465, y: -0.8648481, z: -0.0677909, w: 0.4823573}"), std::string::npos) << result.text;
+        const auto reloaded = editor::test::decodeSceneText(result.text, "merged.scene");
+        EXPECT_EQ(reloaded.report.dropped(), 0u);
+    }
+}
+
 TEST(SceneMerge, ConflictsFile) {
     const MergeResult result = merge(scene(entity(10, "A")), scene(entity(10, "A", "[1, 0, 0]")), scene(entity(10, "A", "[2, 0, 0]")));
     const YAML::Node file = YAML::Load(conflictsText("Main.scene", result.conflicts));
