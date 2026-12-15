@@ -51,6 +51,10 @@ namespace jasperengine::editor {
             // false (Material Creation Mode None): no material and no texture is made or looked for,
             // every primitive draws with the default material
             bool createMaterials = true;
+            // Collapse Single Root (spec S94 F51, Unity's Preserve Hierarchy off): the FBX root is not
+            // written, the file's top nodes are the scene's roots, and a single one is marked as
+            // the model's own GameObject (MeshSystem::GLTF_COLLAPSED_ROOT_KEY)
+            bool collapseSingleRoot = false;
         };
 
         // The custom vertex attribute that numbers the corners that share a smoothed normal
@@ -69,6 +73,8 @@ namespace jasperengine::editor {
         // Every texture file the FBX names and where it was found
         std::vector<TextureLookup> getTextureLookups() const;
         const std::vector<std::string>& getWarnings() const;
+        // What the Console tells without a warning: why Collapse Single Root kept a level
+        const std::vector<std::string>& getNotes() const;
 
         // Prefers a copy inside the assets, then one found by name near the FBX; empty when there is none
         static std::filesystem::path findTextureFile(const TextureRef& texture, const std::filesystem::path& fbxPath,
@@ -94,6 +100,11 @@ namespace jasperengine::editor {
         bool createMaterials = true;
         std::vector<std::string> warnings;
         std::set<std::string> warned;
+        std::vector<std::string> notes;
+        // Collapse Single Root: the FBX root is left out (every node index after it moves down one),
+        // and the one top node that is the model's GameObject (null when none is)
+        bool dropRoot = false;
+        const ufbx_node* collapsedNode = nullptr;
 
         tinygltf::Model model;
         std::set<std::filesystem::path> dependencies;
@@ -134,6 +145,11 @@ namespace jasperengine::editor {
         // The baked take's first key of every animated node, written over its node values
         void applyRestPose(const ufbx_baked_anim* baked);
         int meshFor(const ufbx_node* node);
+        // decides dropRoot and collapsedNode before the skins are built
+        void planRoot();
+        // the glTF index of a node (dropRoot: the FBX root has none, -1)
+        int nodeIndex(const ufbx_node* node) const;
+        int nodeIndex(uint32_t typedId) const;
         void buildNodes();
         void buildAnimations();
 

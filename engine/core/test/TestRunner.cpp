@@ -3,6 +3,7 @@
 
 #include "test/TestRunner.h"
 
+#include "test/ReplayTimings.h"
 #include "test/TestOptions.h"
 #include "test/TestResults.h"
 
@@ -358,11 +359,19 @@ namespace jasperengine::gametest {
         bool runnerError = false;        // R17: the runner could not run it
         bool bodyFailed = false;         // setup ended the case: the body does not run
         bool hung = false;
+        bool restarted = false;          // its session started again with the file's computed options
         double interruptSeconds = 10.0;
         Logger::SinkId sink = 0;
         // R9: the recording a replay case feeds its session from frame 0
         std::shared_ptr<input::ParsedScript> replayScript;
         std::shared_ptr<input::Replay> replay;
+        // a perf case (replay-transport-and-benchmark.md R15-R17): its budgets, and each replay frame's
+        // wall time, measured between the runner's frames (one game frame each)
+        bool perfCase = false;
+        PerfBudget budget;
+        std::vector<FrameTime> frameTimes;
+        int64_t timedFrames = 0;         // replay frames run at the last look
+        double timedWall = 0.0;          // the host's wall clock then
 
         void fail(const std::string& kind, const std::string& message, const std::string& file, int line) {
             result.failures.push_back({kind, message, file.empty() ? result.spec.file : file, line, frame});
@@ -916,7 +925,7 @@ TestRunner::~TestRunner() {
 }
 
 std::string TestRunner::currentCase() const {
-    return (phase == Phase::Starting || phase == Phase::Running || phase == Phase::Ending) && index < plan.size() ? plan[index].id
+    return (phase == Phase::Starting || phase == Phase::Restarting || phase == Phase::Running || phase == Phase::Ending) && index < plan.size() ? plan[index].id
                                                                                                                  : std::string();
 }
 
@@ -957,7 +966,19 @@ void TestRunner::cancel() {
         }
         host->endSession();
         phase = Phase::Ending;
+    } else if (phase == Phase::Restarting) {
+        phase = Phase::Ending;
     }
+}
+
+namespace {
+
+    // what a session starts with: a difference needs a new session
+    bool sessionOptionsDiffer(const CaseSpec& a, const CaseSpec& b) {
+        return a.scene != b.scene || a.data != b.data || a.replay != b.replay || a.fixedFps != b.fixedFps || a.width != b.width ||
+               a.height != b.height || a.seed != b.seed;
+    }
+
 }
 
 bool TestRunner::frame() {
@@ -1029,14 +1050,44 @@ bool TestRunner::frame() {
                 finishCase();
                 break;
             }
+            // #979: the static listing reads literals only; what the file computed (a variable, a
+            // shared module) is the case's
+            const CaseSpec& planned = plan[index];
+            if (reg->spec.mode != planned.mode) {
+                s.runnerError = true;
+                s.fail("error", "mode must be a string literal in Test.config or Test.case: the runner sorts Edit and Play cases before the file runs",
+                       "", reg->spec.line);
+                finishCase();
+                break;
+            }
+            if (!s.restarted && sessionOptionsDiffer(planned, reg->spec)) {
+                restartCase();
+                break;
+            }
             s.result.spec.tags = reg->spec.tags;
             s.result.spec.expectErrors = reg->spec.expectErrors;
             s.result.spec.line = reg->spec.line;
+            s.result.spec.timeoutFrames = reg->spec.timeoutFrames;
+            s.result.spec.platforms = reg->spec.platforms;
+            // budgets are a table the static listing does not read: the registration's
+            s.result.spec.perf = reg->spec.perf;
             if (!reg->spec.skip.empty()) {
                 s.skipped = true;
                 s.result.skipReason = reg->spec.skip;
                 finishCase();
                 break;
+            }
+            {
+                const std::string targetName = options.target.editor ? "editor" : options.target.platform;
+                const std::vector<std::string>& platforms = reg->spec.platforms;
+                if (!platforms.empty() && std::find(platforms.begin(), platforms.end(), targetName) == platforms.end()) {
+                    s.skipped = true;
+                    std::string list;
+                    for (const std::string& name : platforms) list += (list.empty() ? "" : ", ") + name;
+                    s.result.skipReason = "not on " + targetName + " (platforms: " + list + ")";
+                    finishCase();
+                    break;
+                }
             }
             s.frameBase = host->gameFrames();
             s.timeBase = host->gameTime();
@@ -1045,6 +1096,13 @@ bool TestRunner::frame() {
                 replayOptions.host = input::runtimePlayerHost();
                 replayOptions.play.simulateTouch = s.replayScript->header.simulateTouch;
                 s.replay = input::Replay::start(s.replayScript, std::move(replayOptions));
+                std::string budgetError;
+                s.perfCase = !s.result.spec.perf.is_null() && parseBudget(s.result.spec.perf, s.budget, budgetError);
+                if (s.perfCase) {
+                    s.frameTimes.reserve(std::max<size_t>(s.replayScript->lastFrame(), 1));
+                    s.timedFrames = 0;
+                    s.timedWall = host->wallSeconds();
+                }
             }
             s.chunk->active = &s;
             lua_newtable(L);
@@ -1063,6 +1121,23 @@ bool TestRunner::frame() {
             s.step = CaseRunState::Step::Setup;
             phase = Phase::Running;
             runCaseFrame();
+            break;
+        }
+        case Phase::Restarting: {
+            if (!host->sessionEnded()) break;
+            CaseRunState& s = *current;
+            std::string error;
+            const bool replayLoaded = s.result.spec.replay.empty() || loadReplay(s, error);
+            if (replayLoaded && host->beginSession(s.result.spec, error)) {
+                phase = Phase::Starting;
+                break;
+            }
+            // the session is over: the case ends without one
+            s.runnerError = true;
+            s.fail("error", error, "", s.result.spec.line);
+            s.result.status = Status::Error;
+            s.result.wallMs = (host->wallSeconds() - s.wallStart) * 1000.0;
+            phase = Phase::Ending;
             break;
         }
         case Phase::Running:
@@ -1145,6 +1220,25 @@ void TestRunner::beginCase() {
         return;
     }
     phase = Phase::Starting;
+}
+
+void TestRunner::restartCase() {
+    CaseRunState& s = *current;
+    bool duplicate = false;
+    const TestChunk::Registered* reg = s.chunk->find(s.result.spec.name, duplicate);
+    CaseSpec& spec = s.result.spec;
+    spec.scene = reg->spec.scene;
+    spec.data = reg->spec.data;
+    spec.replay = reg->spec.replay;
+    spec.fixedFps = reg->spec.fixedFps;
+    spec.width = reg->spec.width;
+    spec.height = reg->spec.height;
+    spec.seed = reg->spec.seed;
+    s.restarted = true;
+    s.replayScript.reset();
+    s.chunk.reset();
+    host->endSession();
+    phase = Phase::Restarting;
 }
 
 bool TestRunner::loadReplay(CaseRunState& s, std::string& error) {
@@ -1240,9 +1334,33 @@ namespace {
 
 }
 
+namespace {
+
+    // the frames a replay ran (it keeps the count once it ended)
+    int64_t replayFramesRun(const input::Replay& replay) {
+        const int64_t frame = replay.frame();
+        return frame >= 0 ? frame : static_cast<int64_t>(replay.report().frames);
+    }
+
+    // the wall time since the last look, shared by the replay frames that ran meanwhile (one, as a
+    // case runs a game frame per host frame), from warmupFrames on (R16)
+    void timeReplayFrames(CaseRunState& s, double wall) {
+        if (!s.perfCase || !s.replay) return;
+        const int64_t ran = replayFramesRun(*s.replay);
+        if (ran <= s.timedFrames) return;
+        const double each = (wall - s.timedWall) * 1000.0 / static_cast<double>(ran - s.timedFrames);
+        for (int64_t frame = s.timedFrames; frame < ran; frame++)
+            if (frame >= s.budget.warmupFrames) s.frameTimes.push_back({static_cast<uint32_t>(frame), each});
+        s.timedFrames = ran;
+        s.timedWall = wall;
+    }
+
+}
+
 void TestRunner::runCaseFrame() {
     CaseRunState& s = *current;
     lua_State* L = host->luaState();
+    timeReplayFrames(s, host->wallSeconds());
     if (host->wallSeconds() - s.wallStart > options.settings.hangSeconds) {
         s.hung = true;
         s.fail("hung", "still running after hang_seconds (" + std::to_string(static_cast<int>(options.settings.hangSeconds)) +
@@ -1380,6 +1498,12 @@ void TestRunner::runCaseFrame() {
             s.step = CaseRunState::Step::Done;
         }
     }
+    // a perf case times the whole recording: its case ends no sooner than its replay
+    if (s.step == CaseRunState::Step::Done && s.perfCase && s.replay && !s.replay->isDone()) {
+        if (s.frame < s.result.spec.timeoutFrames) return;
+        s.fail("timeout", "the replay " + s.result.spec.replay + " did not end within the case's " +
+                              std::to_string(s.result.spec.timeoutFrames) + " frames", s.result.spec.replay, 0);
+    }
     if (s.step == CaseRunState::Step::Done) finishCase();
 }
 
@@ -1422,6 +1546,7 @@ void TestRunner::finishCase() {
     }
     for (size_t i = 0; i < used.size(); i++)
         if (!used[i]) s.fail("expected_error_missing", "no error line matched the expected pattern \"" + s.result.spec.expectErrors[i] + "\"", "", s.result.spec.line);
+    if (s.perfCase) reportPerf(s);
     if (s.replay) reportReplay(s);
 
     s.result.frames = s.frame;
@@ -1435,6 +1560,28 @@ void TestRunner::finishCase() {
     s.chunk.reset();
     host->endSession();
     phase = Phase::Ending;
+}
+
+void TestRunner::reportPerf(CaseRunState& s) {
+    const std::string& path = s.result.spec.replay;
+    const TimeStats stats = timeStats(s.frameTimes);
+    const std::vector<FrameTime> worst = worstFrames(s.frameTimes, 5);
+    s.result.perf = {{"frames", stats.frames}, {"warmup_frames", s.budget.warmupFrames}, {"frame_ms", statsJson(stats)},
+                     {"budget", budgetJson(s.budget)}, {"worst_frames", framesJson(worst)}};
+    if (s.frameTimes.empty()) {
+        s.fail("perf_budget", "no frame was timed: warmupFrames " + std::to_string(s.budget.warmupFrames) + " is not below the " +
+                                  std::to_string(s.timedFrames) + " frames the replay ran", path, 0);
+        return;
+    }
+    const uint32_t first = s.frameTimes.front().frame;
+    const uint32_t last = s.frameTimes.back().frame;
+    for (const BudgetMiss& miss : overBudget(stats, s.budget)) {
+        char text[256];
+        std::snprintf(text, sizeof(text), "frame time %s %.3f ms over the budget %.3f ms (frames %u-%u, worst frame %u: %.3f ms)",
+                      miss.name.c_str(), miss.measured, miss.budget, first, last, worst.front().frame, worst.front().ms);
+        s.fail("perf_budget", text, path, 0);
+        s.result.failures.back().frame = worst.front().frame;
+    }
 }
 
 void TestRunner::reportReplay(CaseRunState& s) {

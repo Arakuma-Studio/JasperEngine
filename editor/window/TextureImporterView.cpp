@@ -436,7 +436,8 @@ void TextureImporterView::drawGeneral(const ResolvedTextureSettings& r){
 
 void TextureImporterView::drawAdvanced(const ResolvedTextureSettings& r){
     boolField("Read/Write", "readable", r.readable,
-              "Keeps the pixels readable on the CPU (Lua getData): stored uncompressed. Terrain height and density "
+              "Keeps the pixels readable on the CPU (Lua getData, getPixel, setPixel): stored uncompressed, and kept in "
+              "memory in the game. Terrain height and density "
               "maps, LUTs and spot masks are readable without it.");
     boolField("Streamable", "streamable", r.streamable,
               "The texture quality setting and the memory budget may drop its top mips.");

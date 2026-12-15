@@ -131,6 +131,11 @@ namespace jasperengine{
         float storedReferenceWidth = 0.0f;
         float storedReferenceHeight = 0.0f;
         int storedLayoutDepth = 0;
+        // a pushed stored layout lays the Safe Area panels out without the screen's insets: they
+        // are the device's, not data (the panel drives those fields at run time)
+        bool neutralSafeArea = false;
+        bool storedLayoutMoved = false;
+        bool hasInsetSafeAreaPanel();
         void relayoutForReference();
 
         bool pendingImages; // an image waited for its texture in the last update
@@ -328,6 +333,8 @@ namespace jasperengine{
         void validatePointers();
         // the end of a press: release (true) or cancel; then the touch's exit and its state
         void endPress(int pointerId, bool released);
+        // a primary press not on a focused element takes its keyboard focus (hit: the pressed one)
+        void pressElsewhereTakesFocus(Entity hit);
         void legacyPointerDown(UIPointerState& state);
         void legacyPointerMove(UIPointerState& state, CursorType& cursor);
         void legacyPointerUp(UIPointerState& state, bool released, bool overWidget);
@@ -413,6 +420,9 @@ namespace jasperengine{
         void popStoredLayout();
         // the stored reference differs from the view's: a pushed stored layout moves things
         bool hasViewOnlyLayout() const;
+        // that, or a Safe Area panel the screen's insets move: a pushed stored layout lays it out
+        // without them
+        bool storedLayoutDiffers(){ return hasViewOnlyLayout() || hasInsetSafeAreaPanel(); }
         Vector2 getStoredReferenceSize() const { return Vector2(storedReferenceWidth, storedReferenceHeight); }
         Vector2 getViewReferenceSize() const { return Vector2(viewReferenceWidth, viewReferenceHeight); }
         // The anchor offsets that place a custom-anchored element (usingAnchors, no preset) with its
@@ -472,6 +482,19 @@ namespace jasperengine{
         // the editor's edit mode and Play pause (Project::pauseEngineScene): Select On Enable and
         // pointer selection wait, scale transitions do not apply
         void setEditMode(bool editMode);
+
+        // The World Markers (UISystemWorldMarker.cpp; indicators-camera-avoidance-stick-response
+        // R10): each enabled one of Play placed over its target as its camera sees it now, clamped
+        // or hidden off screen, its Arrow turned, its alpha and Lifetime stepped by dt (game
+        // seconds). Engine::runFrame calls it after every scene's update and the late transform
+        // pass; without markers it is one empty check
+        void updateWorldMarkers(float dt);
+    private:
+        // the World Markers' hides (root -> what it hid) and their same-frame matrices
+        std::unordered_map<Entity, std::vector<Entity>> markerHidden;
+        void setMarkerBranchVisible(Entity root, bool visible);
+        void propagateMarkerBranch(Entity root);
+    public:
 
         // ---- Selectables (ui-components spec 6.4): Unity's EventSystem.currentSelectedGameObject
         Entity getSelected() const;
@@ -536,9 +559,15 @@ namespace jasperengine{
         // right and middle button), a finger its fingerId; positions in canvas px. Each returns
         // whether the UI consumed the event (the pointer pressed a UI element).
         bool eventOnPointerDown(int pointerId, int button, float x, float y, bool touch);
+        // a press the UI of a scene drawn above took (Engine's press walk, #1009): for this
+        // scene's UI a press elsewhere (the focus and a selection go), no element pressed
+        void eventOnPointerDownCovered(int pointerId, int button, bool touch);
         bool eventOnPointerUp(int pointerId, int button, float x, float y, bool touch);
         // the mouse moves -1 (and its other held buttons); a finger its own state
-        bool eventOnPointerMove(int pointerId, float x, float y, bool touch);
+        bool eventOnPointerMove(int pointerId, float x, float y, bool touch) { return eventOnPointerMove(pointerId, x, y, touch, false); }
+        // covered: the pointer is over the UI of a scene drawn above (Engine's move walk), so it is
+        // over nothing here: hover leaves, a held press goes on (drags), the cursor is not set
+        bool eventOnPointerMove(int pointerId, float x, float y, bool touch, bool covered);
         // a touch cancelled, focus loss: the press ends without a click (D6)
         bool eventOnPointerCancel(int pointerId);
         // the mouse left the window: its hover goes (the press stays)

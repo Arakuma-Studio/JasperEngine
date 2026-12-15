@@ -382,6 +382,20 @@ template<> struct Codec<VisualEffectOverride> {
 template<> struct TextureVisit<VisualEffectOverride> {
     static void visit(VisualEffectOverride& value, const TextureVisitor& f);
 };
+template<> struct Codec<SpringBoneChain> {
+    static void write(Writer& w, const SpringBoneChain& value);
+    static void read(Reader& r, SpringBoneChain& value);
+};
+template<> struct TextureVisit<SpringBoneChain> {
+    static void visit(SpringBoneChain& value, const TextureVisitor& f);
+};
+template<> struct Codec<SpringBoneCollider> {
+    static void write(Writer& w, const SpringBoneCollider& value);
+    static void read(Reader& r, SpringBoneCollider& value);
+};
+template<> struct TextureVisit<SpringBoneCollider> {
+    static void visit(SpringBoneCollider& value, const TextureVisitor& f);
+};
 
 }
 
@@ -697,6 +711,7 @@ const FieldEntry kStruct_TerrainSurfaceLayer_fields[] = {
     JE_RF(TerrainSurfaceLayer, hexTiling, 0x840d02b2u, Bool),
     JE_RF(TerrainSurfaceLayer, hexRotation, 0xb8ea9777u, Float),
     JE_RF(TerrainSurfaceLayer, cliffProjection, 0x7ed8c3dbu, Enum),
+    JE_RF(TerrainSurfaceLayer, physicsMaterial, 0x62f633fcu, String),
 };
 const StructTable kStruct_TerrainSurfaceLayer{"TerrainSurfaceLayer", kStruct_TerrainSurfaceLayer_fields, std::size(kStruct_TerrainSurfaceLayer_fields)};
 void Codec<TerrainSurfaceLayer>::write(Writer& w, const TerrainSurfaceLayer& value) { writeStruct(w, kStruct_TerrainSurfaceLayer, &value); }
@@ -848,6 +863,7 @@ const FieldEntry kStruct_Collider3D_fields[] = {
     JE_RF(Collider3D, vertices, 0x2f676f0bu, Array),
     JE_RF(Collider3D, isTrigger, 0x89640968u, Bool),
     JE_RF(Collider3D, material, 0x0dad7be5u, String),
+    JE_RF(Collider3D, physicsMaterials, 0x3c0fcac9u, Array),
     JE_RF_ENTITY(Collider3D, receiver, 0xe2057509u, Entity),
 };
 const StructTable kStruct_Collider3D{"Collider3D", kStruct_Collider3D_fields, std::size(kStruct_Collider3D_fields)};
@@ -1184,6 +1200,35 @@ void Codec<VisualEffectOverride>::write(Writer& w, const VisualEffectOverride& v
 void Codec<VisualEffectOverride>::read(Reader& r, VisualEffectOverride& value) { readStruct(r, kStruct_VisualEffectOverride, &value); }
 void TextureVisit<VisualEffectOverride>::visit(VisualEffectOverride& value, const TextureVisitor& f) { visitStructTextures(kStruct_VisualEffectOverride, &value, f); }
 
+const FieldEntry kStruct_SpringBoneChain_fields[] = {
+    JE_RF(SpringBoneChain, name, 0x25d76558u, String),
+    JE_RF(SpringBoneChain, rootBone, 0xe37120d5u, String),
+    JE_RF(SpringBoneChain, enabled, 0x0be03028u, Bool),
+    JE_RF(SpringBoneChain, stiffness, 0xafd37dc8u, Float),
+    JE_RF(SpringBoneChain, damping, 0x66866af7u, Float),
+    JE_RF(SpringBoneChain, gravity, 0x1d642dabu, Vector3),
+    JE_RF(SpringBoneChain, drag, 0x425525b1u, Float),
+    JE_RF(SpringBoneChain, angleLimit, 0xabd54c51u, Float),
+    JE_RF(SpringBoneChain, radius, 0xebff1941u, Float),
+};
+const StructTable kStruct_SpringBoneChain{"SpringBoneChain", kStruct_SpringBoneChain_fields, std::size(kStruct_SpringBoneChain_fields)};
+void Codec<SpringBoneChain>::write(Writer& w, const SpringBoneChain& value) { writeStruct(w, kStruct_SpringBoneChain, &value); }
+void Codec<SpringBoneChain>::read(Reader& r, SpringBoneChain& value) { readStruct(r, kStruct_SpringBoneChain, &value); }
+void TextureVisit<SpringBoneChain>::visit(SpringBoneChain& value, const TextureVisitor& f) { visitStructTextures(kStruct_SpringBoneChain, &value, f); }
+
+const FieldEntry kStruct_SpringBoneCollider_fields[] = {
+    JE_RF(SpringBoneCollider, shape, 0x4f014741u, Enum),
+    JE_RF(SpringBoneCollider, bone, 0x4e100e52u, String),
+    JE_RF(SpringBoneCollider, offset, 0x1b5d77f7u, Vector3),
+    JE_RF(SpringBoneCollider, radius, 0x1ad50db2u, Float),
+    JE_RF(SpringBoneCollider, length, 0x4c825fa0u, Float),
+    JE_RF(SpringBoneCollider, direction, 0xacc850ddu, Enum),
+};
+const StructTable kStruct_SpringBoneCollider{"SpringBoneCollider", kStruct_SpringBoneCollider_fields, std::size(kStruct_SpringBoneCollider_fields)};
+void Codec<SpringBoneCollider>::write(Writer& w, const SpringBoneCollider& value) { writeStruct(w, kStruct_SpringBoneCollider, &value); }
+void Codec<SpringBoneCollider>::read(Reader& r, SpringBoneCollider& value) { readStruct(r, kStruct_SpringBoneCollider, &value); }
+void TextureVisit<SpringBoneCollider>::visit(SpringBoneCollider& value, const TextureVisitor& f) { visitStructTextures(kStruct_SpringBoneCollider, &value, f); }
+
 const FieldEntry kBody_Transform_fields[] = {
     JE_RF(Transform, position, 0x89d4084cu, Vector3),
     JE_RF(Transform, rotation, 0x9ad00671u, Quat),
@@ -1420,6 +1465,7 @@ const FieldEntry kBody_ModelComponent_fields[] = {
     JE_RF(ModelComponent, animationEntities, 0x062d0905u, Bool),
     JE_RF(ModelComponent, preserveHierarchy, 0xfc594a07u, Bool),
     JE_RF_ENTITY(ModelComponent, skeleton, 0x423c5073u, Entity),
+    JE_RF_ENTITY(ModelComponent, rootBoneSource, 0x1670062fu, Entity),
     JE_RF_ENTITIES(ModelComponent, animations, 0x44efadebu, Array),
 };
 const StructTable kBody_ModelComponent{"model", kBody_ModelComponent_fields, std::size(kBody_ModelComponent_fields)};
@@ -1665,6 +1711,9 @@ const FieldEntry kBody_CameraComponent_fields[] = {
     JE_RF(CameraComponent, framebufferWidth, 0xd5ea99f5u, UInt),
     JE_RF(CameraComponent, framebufferHeight, 0xb5849a0cu, UInt),
     JE_RF(CameraComponent, framebufferFilter, 0xfb40220du, Enum),
+    JE_RF(CameraComponent, updateMode, 0xa2095cfeu, Enum),
+    JE_RF(CameraComponent, updateInterval, 0x609507acu, Float),
+    JE_RF(CameraComponent, renderShadows, 0xd274b585u, Bool),
     JE_RF(CameraComponent, transparencyMode, 0xf9256005u, Enum),
     JE_RF(CameraComponent, oitWeightScale, 0x73966c5au, Float),
 };
@@ -2320,6 +2369,8 @@ const FieldEntry kBody_CharacterController2DComponent_fields[] = {
     JE_RF(CharacterController2DComponent, pushStrength, 0x0eb8b68du, Float),
     JE_RF(CharacterController2DComponent, pushBodies, 0xaf8c6fb4u, Bool),
     JE_RF(CharacterController2DComponent, movingPlatforms, 0xfc368e42u, Bool),
+    JE_RF(CharacterController2DComponent, affectedByEffectors, 0x88e18242u, Bool),
+    JE_RF(CharacterController2DComponent, mass, 0xcca07450u, Float),
     JE_RF(CharacterController2DComponent, categoryBits, 0xc3d03950u, UInt),
     JE_RF(CharacterController2DComponent, maskBits, 0x5ad77850u, UInt),
 };
@@ -2345,6 +2396,7 @@ const FieldEntry kBody_CharacterControllerComponent_fields[] = {
     JE_RF(CharacterControllerComponent, detectCollisions, 0x157454b4u, Bool),
     JE_RF(CharacterControllerComponent, characterCollisions, 0x3f2d6684u, Bool),
     JE_RF(CharacterControllerComponent, enhancedEdgeRemoval, 0xd94665e7u, Bool),
+    JE_RF(CharacterControllerComponent, affectedByEffectors, 0xd74e39d8u, Bool),
     JE_RF(CharacterControllerComponent, categoryBits, 0xdf551822u, UInt),
     JE_RF(CharacterControllerComponent, maskBits, 0x6f17bff2u, UInt),
 };
@@ -2775,6 +2827,11 @@ const FieldEntry kBody_CameraFollowComponent_fields[] = {
     JE_RF(CameraFollowComponent, boundsMin, 0x87bf6d7eu, Vector3),
     JE_RF(CameraFollowComponent, boundsMax, 0x99ac021cu, Vector3),
     JE_RF(CameraFollowComponent, unscaledTime, 0x9618f0d3u, Bool),
+    JE_RF(CameraFollowComponent, avoidObstacles, 0x98f89e32u, Bool),
+    JE_RF(CameraFollowComponent, obstacleRadius, 0x17c4844cu, Float),
+    JE_RF(CameraFollowComponent, obstacleLayers, 0xcdb8ecc0u, LayerMask),
+    JE_RF(CameraFollowComponent, obstacleMinDistance, 0x40af4211u, Float),
+    JE_RF(CameraFollowComponent, obstacleRecoverTime, 0x2c10adbbu, Float),
 };
 const StructTable kBody_CameraFollowComponent{"camerafollow", kBody_CameraFollowComponent_fields, std::size(kBody_CameraFollowComponent_fields)};
 
@@ -3228,6 +3285,126 @@ const FieldEntry kBody_LightProbeGroupComponent_fields[] = {
 };
 const StructTable kBody_LightProbeGroupComponent{"lightprobegroup", kBody_LightProbeGroupComponent_fields, std::size(kBody_LightProbeGroupComponent_fields)};
 
+const FieldEntry kBody_SpringBonesComponent_fields[] = {
+    JE_RF(SpringBonesComponent, enabled, 0x70d2389cu, Bool),
+    JE_RF(SpringBonesComponent, chains, 0xa8fdc49du, Array),
+    JE_RF(SpringBonesComponent, colliders, 0xccc76728u, Array),
+    JE_RF(SpringBonesComponent, teleportDistance, 0x3bc9213bu, Float),
+};
+const StructTable kBody_SpringBonesComponent{"springbones", kBody_SpringBonesComponent_fields, std::size(kBody_SpringBonesComponent_fields)};
+
+const FieldEntry kBody_AmbienceZoneComponent_fields[] = {
+    JE_RF(AmbienceZoneComponent, enabled, 0x5f100598u, Bool),
+    JE_RF(AmbienceZoneComponent, shape, 0x689dfb0cu, Enum),
+    JE_RF(AmbienceZoneComponent, radius, 0x34349531u, Float),
+    JE_RF(AmbienceZoneComponent, size, 0x3548b7a2u, Vector3),
+    JE_RF(AmbienceZoneComponent, priority, 0x048bb04bu, Int),
+    JE_RF(AmbienceZoneComponent, requireLineOfSight, 0x96bcec6eu, Bool),
+    JE_RF(AmbienceZoneComponent, events, 0x03a33946u, Array),
+    JE_RF(AmbienceZoneComponent, snapshot, 0xd58ec443u, String),
+    JE_RF(AmbienceZoneComponent, fadeTime, 0x6ced538cu, Float),
+};
+const StructTable kBody_AmbienceZoneComponent{"ambiencezone", kBody_AmbienceZoneComponent_fields, std::size(kBody_AmbienceZoneComponent_fields)};
+
+const FieldEntry kBody_WorldMarkerComponent_fields[] = {
+    JE_RF(WorldMarkerComponent, enabled, 0x7b4774f6u, Bool),
+    JE_RF_ENTITY(WorldMarkerComponent, target, 0xea267730u, Entity),
+    JE_RF(WorldMarkerComponent, targetPoint, 0x9acd68e6u, Vector3),
+    JE_RF(WorldMarkerComponent, worldOffset, 0x51ee8cc8u, Vector3),
+    JE_RF_ENTITY(WorldMarkerComponent, camera, 0x7c276386u, Entity),
+    JE_RF(WorldMarkerComponent, offscreen, 0x77eb584eu, Enum),
+    JE_RF(WorldMarkerComponent, padding, 0x8dd0962eu, Float),
+    JE_RF_ENTITY(WorldMarkerComponent, arrow, 0x43c21d4eu, Entity),
+    JE_RF(WorldMarkerComponent, fadeByDistance, 0xb13dabedu, Bool),
+    JE_RF(WorldMarkerComponent, fadeStart, 0x0f31f519u, Float),
+    JE_RF(WorldMarkerComponent, fadeEnd, 0x0e5a9ae8u, Float),
+    JE_RF(WorldMarkerComponent, lifetime, 0x1bb09a76u, Float),
+};
+const StructTable kBody_WorldMarkerComponent{"worldmarker", kBody_WorldMarkerComponent_fields, std::size(kBody_WorldMarkerComponent_fields)};
+
+const FieldEntry kBody_PostProcessingVolumeComponent_fields[] = {
+    JE_RF(PostProcessingVolumeComponent, shape, 0x84bca83du, Enum),
+    JE_RF(PostProcessingVolumeComponent, size, 0x119a6619u, Vector3),
+    JE_RF(PostProcessingVolumeComponent, blendDistance, 0x64f38a4cu, Float),
+    JE_RF(PostProcessingVolumeComponent, priority, 0x0b7ed360u, Int),
+    JE_RF(PostProcessingVolumeComponent, weight, 0x52eb87c8u, Float),
+    JE_RF(PostProcessingVolumeComponent, profile, 0x8e40480du, AssetPath),
+};
+const StructTable kBody_PostProcessingVolumeComponent{"postprocessingvolume", kBody_PostProcessingVolumeComponent_fields, std::size(kBody_PostProcessingVolumeComponent_fields)};
+
+const FieldEntry kBody_LaunchPadComponent_fields[] = {
+    JE_RF(LaunchPadComponent, enabled, 0xeae27c70u, Bool),
+    JE_RF_ENTITY(LaunchPadComponent, target, 0x0d91162eu, Entity),
+    JE_RF(LaunchPadComponent, targetOffset, 0x65e9a3b9u, Vector3),
+    JE_RF(LaunchPadComponent, mode, 0xdbda0554u, Enum),
+    JE_RF(LaunchPadComponent, flightTime, 0x809aa648u, Float),
+    JE_RF(LaunchPadComponent, speed, 0xe0b17bb6u, Float),
+    JE_RF(LaunchPadComponent, refireDelay, 0xe305e731u, Float),
+    JE_RF(LaunchPadComponent, layers, 0x178931d5u, LayerMask),
+};
+const StructTable kBody_LaunchPadComponent{"launchpad", kBody_LaunchPadComponent_fields, std::size(kBody_LaunchPadComponent_fields)};
+
+const FieldEntry kBody_LaunchPad2DComponent_fields[] = {
+    JE_RF(LaunchPad2DComponent, enabled, 0xf9685b96u, Bool),
+    JE_RF_ENTITY(LaunchPad2DComponent, target, 0x9803e150u, Entity),
+    JE_RF(LaunchPad2DComponent, targetOffset, 0xa4b686d3u, Vector2),
+    JE_RF(LaunchPad2DComponent, mode, 0x52aeecfau, Enum),
+    JE_RF(LaunchPad2DComponent, flightTime, 0x78e69eb2u, Float),
+    JE_RF(LaunchPad2DComponent, speed, 0xb8cef8b8u, Float),
+    JE_RF(LaunchPad2DComponent, refireDelay, 0xc0e40c2bu, Float),
+    JE_RF(LaunchPad2DComponent, layers, 0x590434c7u, LayerMask),
+};
+const StructTable kBody_LaunchPad2DComponent{"launchpad2d", kBody_LaunchPad2DComponent_fields, std::size(kBody_LaunchPad2DComponent_fields)};
+
+const FieldEntry kBody_AreaEffectorComponent_fields[] = {
+    JE_RF(AreaEffectorComponent, enabled, 0xc5c4bfa3u, Bool),
+    JE_RF(AreaEffectorComponent, useColliderMask, 0xae5174cdu, Bool),
+    JE_RF(AreaEffectorComponent, colliderMask, 0xf72c7a66u, LayerMask),
+    JE_RF(AreaEffectorComponent, useGlobalDirection, 0xad20cf2fu, Bool),
+    JE_RF(AreaEffectorComponent, forceDirection, 0x974819f2u, Vector3),
+    JE_RF(AreaEffectorComponent, forceMagnitude, 0x1a4ad88du, Float),
+    JE_RF(AreaEffectorComponent, forceVariation, 0x92f5fb26u, Float),
+    JE_RF(AreaEffectorComponent, drag, 0x02170bf0u, Float),
+    JE_RF(AreaEffectorComponent, angularDrag, 0xf6acb476u, Float),
+    JE_RF(AreaEffectorComponent, forceTarget, 0x77b3f180u, Enum),
+};
+const StructTable kBody_AreaEffectorComponent{"areaeffector", kBody_AreaEffectorComponent_fields, std::size(kBody_AreaEffectorComponent_fields)};
+
+const FieldEntry kBody_AreaEffector2DComponent_fields[] = {
+    JE_RF(AreaEffector2DComponent, enabled, 0x91849c7du, Bool),
+    JE_RF(AreaEffector2DComponent, useColliderMask, 0xd1fcdc3fu, Bool),
+    JE_RF(AreaEffector2DComponent, colliderMask, 0x87743490u, LayerMask),
+    JE_RF(AreaEffector2DComponent, useGlobalAngle, 0xce72d3e7u, Bool),
+    JE_RF(AreaEffector2DComponent, forceAngle, 0x20d9e996u, Float),
+    JE_RF(AreaEffector2DComponent, forceMagnitude, 0x1ef1851bu, Float),
+    JE_RF(AreaEffector2DComponent, forceVariation, 0xa45e6e7cu, Float),
+    JE_RF(AreaEffector2DComponent, drag, 0xa2185e7eu, Float),
+    JE_RF(AreaEffector2DComponent, angularDrag, 0xf2e1845cu, Float),
+    JE_RF(AreaEffector2DComponent, forceTarget, 0x0cd14cc2u, Enum),
+};
+const StructTable kBody_AreaEffector2DComponent{"areaeffector2d", kBody_AreaEffector2DComponent_fields, std::size(kBody_AreaEffector2DComponent_fields)};
+
+const FieldEntry kBody_SurfaceEffectorComponent_fields[] = {
+    JE_RF(SurfaceEffectorComponent, enabled, 0x4ced8d3bu, Bool),
+    JE_RF(SurfaceEffectorComponent, useColliderMask, 0xb5f97025u, Bool),
+    JE_RF(SurfaceEffectorComponent, colliderMask, 0x6190428eu, LayerMask),
+    JE_RF(SurfaceEffectorComponent, speed, 0xb3726c21u, Float),
+    JE_RF(SurfaceEffectorComponent, speedVariation, 0x404999c2u, Float),
+    JE_RF(SurfaceEffectorComponent, forceScale, 0x7cc579d1u, Float),
+    JE_RF(SurfaceEffectorComponent, direction, 0xa5ee9223u, Vector3),
+};
+const StructTable kBody_SurfaceEffectorComponent{"surfaceeffector", kBody_SurfaceEffectorComponent_fields, std::size(kBody_SurfaceEffectorComponent_fields)};
+
+const FieldEntry kBody_SurfaceEffector2DComponent_fields[] = {
+    JE_RF(SurfaceEffector2DComponent, enabled, 0xcf89abf5u, Bool),
+    JE_RF(SurfaceEffector2DComponent, useColliderMask, 0xfb69d257u, Bool),
+    JE_RF(SurfaceEffector2DComponent, colliderMask, 0x22401a38u, LayerMask),
+    JE_RF(SurfaceEffector2DComponent, speed, 0x472d645fu, Float),
+    JE_RF(SurfaceEffector2DComponent, speedVariation, 0xd139b41cu, Float),
+    JE_RF(SurfaceEffector2DComponent, forceScale, 0x6a6a78c7u, Float),
+};
+const StructTable kBody_SurfaceEffector2DComponent{"surfaceeffector2d", kBody_SurfaceEffector2DComponent_fields, std::size(kBody_SurfaceEffector2DComponent_fields)};
+
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
     JE_RF_COMPONENT(ScriptComponent, "script", 0x203e6faau),
@@ -3368,6 +3545,16 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(MapImportComponent, "mapimport", 0x76851128u),
     JE_RF_COMPONENT(VisualEffectComponent, "visualeffect", 0x0a70f310u),
     JE_RF_COMPONENT(LightProbeGroupComponent, "lightprobegroup", 0x93217782u),
+    JE_RF_COMPONENT(SpringBonesComponent, "springbones", 0x2155fb73u),
+    JE_RF_COMPONENT(AmbienceZoneComponent, "ambiencezone", 0xe25b361fu),
+    JE_RF_COMPONENT(WorldMarkerComponent, "worldmarker", 0x3e48d6d1u),
+    JE_RF_COMPONENT(PostProcessingVolumeComponent, "postprocessingvolume", 0xf9d0b8b6u),
+    JE_RF_COMPONENT(LaunchPadComponent, "launchpad", 0xe2450727u),
+    JE_RF_COMPONENT(LaunchPad2DComponent, "launchpad2d", 0x3bda7a71u),
+    JE_RF_COMPONENT(AreaEffectorComponent, "areaeffector", 0x95987adcu),
+    JE_RF_COMPONENT(AreaEffector2DComponent, "areaeffector2d", 0x73fc104au),
+    JE_RF_COMPONENT(SurfaceEffectorComponent, "surfaceeffector", 0x01986d64u),
+    JE_RF_COMPONENT(SurfaceEffector2DComponent, "surfaceeffector2d", 0x8e4b4372u),
     JE_RF_COMPONENTS_END
 };
 

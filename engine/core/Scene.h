@@ -49,6 +49,10 @@ namespace jasperengine{
         // the Scene view's shadow debug view: editor state, not a setting (never saved)
         ShadowDebugView shadowDebugView = ShadowDebugView::NONE;
 
+        // which bones Animators must write and which skins they own changed (an outfit put on or
+        // taken off, a Spring Bones chain bound): never saved (skeleton-sharing-spring-bones-variations D2)
+        uint64_t rigInputsRevision = 1;
+
         // the scene clock (getSceneTime), never saved
         double sceneTime = 0.0;
         bool sceneTimePaused = false;
@@ -151,6 +155,10 @@ namespace jasperengine{
         void destroyHierarchyNow(Entity entity) override;
 
     public:
+        // the scene's rig inputs revision (AnimatorRig compares it to bind again)
+        uint64_t getRigInputsRevision() const { return rigInputsRevision; }
+        void bumpRigInputsRevision() { rigInputsRevision++; }
+
 
         Scene();
         Scene(EntityPool defaultPool);
@@ -419,6 +427,27 @@ namespace jasperengine{
 
         void setSSAOEnabled(bool ssaoEnabled);
         bool isSSAOEnabled() const;
+
+        void setSSAOMethod(SSAOMethod method);
+        SSAOMethod getSSAOMethod() const;
+
+        void setSSAOQuality(SSAOQuality quality);
+        SSAOQuality getSSAOQuality() const;
+
+        void setSSAOCombine(SSAOCombine combine);
+        SSAOCombine getSSAOCombine() const;
+
+        void setSSAOBentNormals(bool enabled);
+        bool isSSAOBentNormals() const;
+
+        void setSSAOTemporal(bool enabled);
+        bool isSSAOTemporal() const;
+
+        void setSSAOHalfResolution(bool enabled);
+        bool isSSAOHalfResolution() const;
+
+        void setSSAODepthPyramid(bool enabled);
+        bool isSSAODepthPyramid() const;
 
         void setSSAORadius(float radius);
         float getSSAORadius() const;

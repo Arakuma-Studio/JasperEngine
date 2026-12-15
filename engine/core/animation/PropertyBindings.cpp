@@ -9,6 +9,7 @@
 #include "component/AudioSourceComponent.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/AnimatorComponent.h"
 #include "component/BuoyancyComponent.h"
 #include "component/CharacterController2DComponent.h"
@@ -24,6 +25,8 @@
 #include "component/SortingGroupComponent.h"
 #include "component/OutlineComponent.h"
 #include "component/DecalProjectorComponent.h"
+#include "component/LaunchPadComponent.h"
+#include "component/EffectorComponents.h"
 #include "component/SpriteBatchComponent.h"
 #include "component/SpriteSkinComponent.h"
 #include "component/HitStopExemptComponent.h"
@@ -34,6 +37,7 @@
 #include "component/SplineComponent.h"
 #include "component/SplineExtrudeComponent.h"
 #include "component/SplineInstantiateComponent.h"
+#include "component/SpringBonesComponent.h"
 #include "component/WaterExcluderComponent.h"
 #include "component/WaterVolumeComponent.h"
 #include "component/WaterWakeComponent.h"
@@ -76,6 +80,7 @@
 #include "component/TextEffectComponent.h"
 #include "component/TitleArtRendererComponent.h"
 #include "component/VisualEffectComponent.h"
+#include "component/WorldMarkerComponent.h"
 #include "subsystem/TitleArtSystem.h"
 #include "component/TilemapComponent.h"
 #include "component/TrailRendererComponent.h"
@@ -458,6 +463,12 @@ namespace {
             // before the sheet loads any index is kept (the sprite clamps it once it knows the count)
             if (id < 0 || (sprite->sheetData && id >= (long)sprite->sheetData->frames.size())) return false;
             sprite->frame = (int)id;
+            // (it replaces a frame a script chose before the sheet loaded, or one it lacks: #1016)
+            if (sprite->frameRequested || sprite->frameUnresolved){
+                sprite->frameRequested = false;
+                sprite->frameUnresolved = false;
+                sprite->frameName.clear();
+            }
             return true;
         }
         if (id < 0 || (unsigned long)id >= sprite->numFramesRect) return false;
@@ -698,6 +709,7 @@ namespace {
         // S104: the Audio Listener's and Audio Reverb Zone's checkboxes
         rows.push_back(enabledRow<AudioListenerComponent>("audiolistener"));
         rows.push_back(enabledRow<AudioReverbZoneComponent>("audioreverbzone"));
+        rows.push_back(enabledRow<AmbienceZoneComponent>("ambiencezone"));
 
         rows.push_back(fogRow<FogField::Color>("color", "Color", "m_FogColor", C3, SRGB));
         rows.push_back(fogRow<FogField::Density>("density", "Density", "m_FogDensity", F));
@@ -747,6 +759,7 @@ namespace {
         rows.push_back(enabledRow<TextEffectComponent>("texteffect"));
         rows.push_back(enabledRow<VideoPlayerComponent>("videoplayer"));
         rows.push_back(enabledRow<SafeAreaComponent>("safearea"));
+        rows.push_back(enabledRow<WorldMarkerComponent>("worldmarker"));
         rows.push_back(enabledRow<CapsuleShadowCasterComponent>("capsuleshadowcaster"));
         rows.push_back(enabledRow<PixelPerfectCameraComponent>("pixelperfectcamera"));
         rows.push_back(enabledRow<SortingGroupComponent>("sortinggroup"));
@@ -771,6 +784,13 @@ namespace {
         rows.push_back(enabledRow<WaterExcluderComponent>("waterexcluder"));
         rows.push_back(enabledRow<WaterWakeComponent>("waterwake"));
         rows.push_back(enabledRow<BuoyancyComponent>("buoyancy"));
+        // docs/specs/physics-gameplay-volumes.md: their switches, as every component's with one
+        rows.push_back(enabledRow<LaunchPadComponent>("launchpad"));
+        rows.push_back(enabledRow<LaunchPad2DComponent>("launchpad2d"));
+        rows.push_back(enabledRow<AreaEffectorComponent>("areaeffector"));
+        rows.push_back(enabledRow<AreaEffector2DComponent>("areaeffector2d"));
+        rows.push_back(enabledRow<SurfaceEffectorComponent>("surfaceeffector"));
+        rows.push_back(enabledRow<SurfaceEffector2DComponent>("surfaceeffector2d"));
         rows.push_back(enabledRow<NavMeshSurfaceComponent>("navmeshsurface"));
         rows.push_back(enabledRow<NavMeshAgentComponent>("navmeshagent"));
         rows.push_back(enabledRow<NavMeshObstacleComponent>("navmeshobstacle"));
@@ -783,6 +803,7 @@ namespace {
         rows.push_back(enabledRow<SplineAnimateComponent>("splineanimate"));
         rows.push_back(enabledRow<AnimatorComponent>("animator"));
         rows.push_back(enabledRow<SimulationCullingComponent>("simulationculling"));
+        rows.push_back(enabledRow<SpringBonesComponent>("springbones"));
 
         // the Title Art Renderer (S81 R40): its live layers' values and its numeric Exposed
         // parameters; S85's titleart.animationTime and animationSpeed

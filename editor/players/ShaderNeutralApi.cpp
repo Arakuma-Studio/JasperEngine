@@ -21,10 +21,10 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"Plane", 0xdc3127fcu},
         {"AABB", 0xd4223d35u},
         {"OBB", 0xbf5e79a2u},
-        {"RayReturn", 0xa1f1ddc8u},
+        {"RayReturn", 0xf23b0ea9u},
         {"Ray", 0x3727652du},
         {"Angle", 0x213e3b03u},
-        {"Base64", 0x811c9dc5u},
+        {"Base64", 0xb1bee96du},
         {"Color", 0xc47156c1u},
         {"Keyframe", 0x73fa28f4u},
         {"AnimationCurve", 0xdac0a235u},
@@ -40,7 +40,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"InputBinding", 0xca780f92u},
         {"InputAction", 0x82b8c81bu},
         {"InputActionMap", 0xcddbff0bu},
-        {"InputActions", 0xcd452d01u},
+        {"InputActions", 0x8db61bfcu},
         {"Log", 0xeeef4a57u},
         {"LogCategory", 0xe96f7290u},
         {"System", 0x83950f95u},
@@ -56,7 +56,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"ControllerStateInfo", 0x4c569349u},
         // (spatial-queries' overlap*NonAlloc reviewed: GameObject ids into a table, nothing drawn;
         // raycastXY: numbers into a table)
-        {"Physics2D", 0x8b36388bu},
+        {"Physics2D", 0x0cb83107u},
         {"PhysicsSystem", 0x20f6cb78u},
         // S96: movePosition / moveRotation, attachToParentBody / attachedRigidbody, a joint's
         // gameObject and destroy (bodies and joints draw nothing); the numeric getters, setters and
@@ -67,11 +67,11 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"Joint2D", 0x85abe0c4u},
         {"Joint3D", 0x8c95c8b0u},
         {"Contact2D", 0x9896e5eau},
-        {"Contact3D", 0x1ed07a59u},
+        {"Contact3D", 0x1f37020du},
         {"Manifold2D", 0x44d54ffau},
         {"CollideShapeResult3D", 0x5fa5c569u},
-        {"CharacterController", 0x2db0f562u},
-        {"CharacterController2D", 0x1552b032u},
+        {"CharacterController", 0xf75ba330u},
+        {"CharacterController2D", 0xb6eb9cf4u},
         {"ControllerColliderHit", 0x8de113a0u},
         // S96: what the queries return (a collider's GameObject, body, index, tag and trigger flag)
         {"Collider", 0x0940b3f2u},
@@ -83,7 +83,8 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"MeshRaycast", 0x6b033ad7u},
         {"MeshOverlapHit", 0xc182acc9u},
         {"MeshRaycastHit", 0x79d628f8u},
-        {"Audio", 0xac3bc887u},
+        // (ambience-zones.md's setAmbience and getAmbience reviewed: which Sound Events play, nothing drawn)
+        {"Audio", 0x1cfd746fu},
         {"SoundHandle", 0x3606cf71u},
         // (S97's effects, Audio Source slots, load state and Load Type, Spatial Blend, AudioSystem.unload
         // reviewed: what a voice plays and how it is held; a slot is a child with a Transform and an
@@ -107,7 +108,9 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         // setLayerMeshSpaceRotation, getLayerMeshSpaceRotation reviewed: a layer's rotation space
         // where its mask starts or stops, bones only; S94's legacyRootDrift reviewed: where the root goes;
         // hasState reviewed: a controller query, setTrigger's max age a parameter's lifetime)
-        {"Animator", 0x334b5f8du},
+        // (skeleton-sharing-spring-bones-variations' setRandomSeed reviewed: which clip a state's
+        // Variations pick, clips of the controller only)
+        {"Animator", 0x549a6c21u},
         // (S94 applyRootMotion and legacyRootDrift reviewed: where the root goes, never what it draws with;
         // mesh-space-rotation's setLayerMeshSpaceRotation, getLayerMeshSpaceRotation reviewed: a
         // layer's rotation space where its mask starts or stops, bones only)
@@ -116,7 +119,8 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"AnimationEvent", 0x3191cc4eu},
         // (trackCount, boundTracks reviewed: read-only binding counts)
         {"AnimationState", 0x8918b0b4u},
-        {"AnimatorStateInfo", 0x6a5a657eu},
+        // (variation, variationClip reviewed: what a state plays, read only)
+        {"AnimatorStateInfo", 0xe885c188u},
         {"SceneManager", 0x0261a82cu},
         {"PrefabManager", 0x49a7b220u},
         {"PrefabAsset", 0xd4cce93du},
@@ -206,8 +210,7 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "onKeyDown", "onKeyUp", "onCharInput", "onGamepadConnect", "onGamepadDisconnect",
             "onGamepadButtonDown", "onGamepadButtonUp", "onGamepadAxisMove"}},
         // loading, the camera, background colour, gravity, systems without drawing, ECS queries,
-        // and the switches the collector cooks every state of (light capacity, shadow and lit
-        // quality)
+        // and the switches the collector cooks every state of
         {"Scene", {
             "load", "destroy", "draw", "update", "updateCameraSize", "setCamera", "setBackgroundColor",
             "getGlobalIlluminationColorLinear", "getAmbientLight2DColorLinear", "setGravity2D",
@@ -217,6 +220,10 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "setPositions", "setRotations", "setScales", "getPositions", "camera", "backgroundColor",
             "gravity2D", "gravity3D", "physicsInterpolation", "rebuildPhysics", "fixedTimestep", "enableUIEvents", "maxLightsPerObject",
             "shadowQuality", "litQuality", "effectiveShadowTier",
+            // ShaderVariantCollector includes AO's passes, depth variants and Lit receivers.
+            // The remaining controls change uniforms or render targets only.
+            "ssaoEnabled", "ssaoMethod", "ssaoQuality", "ssaoCombine", "ssaoBentNormals", "ssaoDepthPyramid",
+            "ssaoTemporal", "ssaoHalfResolution", "ssaoRadius", "ssaoIntensity", "ssaoBias", "ssaoDebug",
             // (Environment Lighting's source and gradient bind other textures and SH, never another variant)
             "ambientMode", "ambientSkyColor", "ambientEquatorColor", "ambientGroundColor",
             // the game-time clock shaders read (a value, never a variant) and a component lookup
@@ -234,11 +241,30 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "getWaterVolume", "getSplineAnimate", "getRay", "getAnimationPlayer", "hasAnimationPlayer",
             "hasVertexAnimator", "getAnimator", "hasAnimator", "getTitleArt", "position", "rotation", "scale", "visible",
             "localMatrix", "modelMatrix", "normalMatrix"}},
+        // HTTP (NetClassesLua.cpp; content-bundles.md, Deviations: a game's bundle download flow is
+        // Http.get + Http.download + Bundles.compare/mount). Requests, their bytes, files, headers,
+        // JSON and progress are values and files, never something drawn. Not the texture from a URL:
+        // Http.getTexture decodes an image and HttpResponse.textureData hands it to the script to put
+        // on an Image or a material, and a texture slot that gets filled can select another variant
+        // (RenderSystem: a material's normalTexture present sets the variant's Nmp bit, HAS_NORMAL_MAP in
+        // ShaderVariantCompiler), so those two stay relevant. Bundles and SaveGame are no Lua API
+        // classes (luaL_newlib tables, which the scan never counts): Bundles.mount registers scenes
+        // whose variants their bundle ships, cooked by the same collector as a build's scenes
+        // (BundleClosure, R33; one nobody shipped takes the nearest shipped variant with a warning on a
+        // player without the compiler), and SaveGame keeps Lua values in files
+        {"Http", {
+            "get", "head", "delete", "post", "put", "patch", "request", "download", "cancelAll", "isAvailable",
+            "encodeUrl", "decodeUrl", "maxConcurrentRequests", "userAgent", "timeout", "logFailures"}},
+        {"HttpRequest", {
+            "id", "url", "method", "state", "progress", "bytesReceived", "bytesTotal", "response", "isDone", "cancel"}},
+        {"HttpResponse", {
+            "ok", "status", "errorCode", "error", "url", "method", "redirected", "file", "elapsed", "bytesReceived",
+            "headers", "body", "data", "json", "header"}},
         // its projection, transform and culling (not its render target, sorting or depth test)
         {"Camera", {
             "activate", "setOrtho", "setPerspective", "setType", "setTarget", "disableTarget",
             "isUsingTarget", "useTarget", "setUp", "getUp", "getDirection", "getRight", "getWorldTarget",
-            "getWorldDirection", "getWorldUp", "getWorldRight", "getViewMatrix", "getProjectionMatrix",
+            "getWorldDirection", "getWorldForward", "getWorldUp", "getWorldRight", "getViewMatrix", "getProjectionMatrix",
             "getViewProjectionMatrix", "rotateView", "rotatePosition", "elevateView", "elevatePosition",
             "walkForward", "zoom", "slide", "slideForward", "slideUp", "screenToRay", "worldToScreenPoint", "screenToWorldPoint",
             "getDistanceFromTarget", "updateCamera", "autoResize", "nearClip", "farClip", "leftClip",

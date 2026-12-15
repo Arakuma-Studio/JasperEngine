@@ -333,8 +333,43 @@ namespace SoLoud
 				lowest_play_index = i;
 			}
 		}
+		// JasperEngine local patch: every voice is taken; a voice playing an effect tail goes before the
+		// oldest (this pass runs only then)
+		for (i = 0; i < VOICE_COUNT; i++)
+		{
+			if (mVoice[i]->mTailOf != 0 && (mVoice[i]->mFlags & AudioSourceInstance::PROTECTED) == 0)
+			{
+				lowest_play_index = i;
+				break;
+			}
+		}
 		stopVoice_internal(lowest_play_index);
 		return lowest_play_index;
+	}
+
+	handle Soloud::getVoiceTail(handle aEndedHandle)
+	{
+		// the tail keeps its voice: the slot is the ended handle's
+		const int ch = (int)(aEndedHandle & 0xfff) - 1;
+		if (aEndedHandle == 0 || ch < 0 || ch >= VOICE_COUNT)
+			return 0;
+		lockAudioMutex_internal();
+		const handle tail = mVoice[ch] && mVoice[ch]->mTailOf == aEndedHandle ? getHandleFromVoice_internal(ch) : 0;
+		unlockAudioMutex_internal();
+		return tail;
+	}
+
+	unsigned int Soloud::getTailVoiceCount()
+	{
+		lockAudioMutex_internal();
+		unsigned int count = 0;
+		for (unsigned int i = 0; i < mHighestVoice; i++)
+		{
+			if (mVoice[i] && mVoice[i]->mTailOf != 0)
+				count++;
+		}
+		unlockAudioMutex_internal();
+		return count;
 	}
 
 	unsigned int Soloud::getLoopCount(handle aVoiceHandle)

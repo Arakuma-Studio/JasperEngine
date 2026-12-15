@@ -33,6 +33,7 @@
 #include "component/LightComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/MirrorComponent.h"
 #include "component/MorphTracksComponent.h"
 #include "component/NavGridComponent.h"
@@ -58,10 +59,15 @@
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
 #include "component/LightProbeGroupComponent.h"
+#include "component/AmbienceZoneComponent.h"
+#include "component/LaunchPadComponent.h"
+#include "component/EffectorComponents.h"
 #include "component/VisualEffectComponent.h"
+#include "component/WorldMarkerComponent.h"
 #include "component/PixelPerfectCameraComponent.h"
 #include "component/SortingGroupComponent.h"
 #include "component/OutlineComponent.h"
+#include "component/SpringBonesComponent.h"
 #include "component/DecalProjectorComponent.h"
 #include "component/SpriteBatchComponent.h"
 #include "component/HitStopExemptComponent.h"
@@ -708,6 +714,14 @@ void prepare<ModelComponent>(ModelComponent& model, Entity, CloneContext& ctx) {
     for (ModelSkinBinding& binding : model.skinBindings) {
         binding.mesh = ctx.remap(binding.mesh);
         for (Entity& joint : binding.joints) joint = ctx.remap(joint);
+        for (Entity& joint : binding.ownJoints) joint = ctx.remap(joint);
+    }
+    // Wear on Skeleton: a character cloned with its outfit is worn by the outfit's copy
+    model.rootBoneSource = ctx.remap(model.rootBoneSource);
+    model.wornSource = ctx.remap(model.wornSource);
+    for (auto& [own, followed] : model.wornFollow){
+        own = ctx.remap(own);
+        followed = ctx.remap(followed);
     }
 }
 
@@ -967,6 +981,18 @@ void prepare<SafeAreaComponent>(SafeAreaComponent& safeArea, Entity, CloneContex
 }
 
 template<>
+void prepare<WorldMarkerComponent>(WorldMarkerComponent& marker, Entity, CloneContext& ctx) {
+    // the Arrow is a child of the copied tree; a target of another scene (Lua's) stays
+    marker.arrow = ctx.remap(marker.arrow);
+    if (!marker.targetScene) marker.target = ctx.remap(marker.target);
+    if (!marker.cameraScene) marker.camera = ctx.remap(marker.camera);
+    // the copy starts its own life (a ping spawned from a template)
+    marker.age = 0.0f;
+    marker.expired = false;
+    marker.warnedPerspective = false;
+}
+
+template<>
 void prepare<TitleArtRendererComponent>(TitleArtRendererComponent& title, Entity, CloneContext&) {
     // the authored fields are copied; the copy gets its own state (events, live render, what it
     // drives of its own companion) at its first update
@@ -1106,6 +1132,18 @@ void prepare<RectTransformComponent>(RectTransformComponent& layout, Entity, Clo
 }
 
 template<>
+void prepare<SpringBonesComponent>(SpringBonesComponent& springs, Entity, CloneContext& ctx) {
+    if (ctx.move) {
+        // its swing goes on
+        return;
+    }
+    // the copy binds its own bones and starts from their animated pose
+    springs.runtime.reset();
+    springs.resetRequested = false;
+    springs.pendingImpulse = Vector3(0.0f, 0.0f, 0.0f);
+}
+
+template<>
 void prepare<LatticeComponent>(LatticeComponent& lattice, Entity, CloneContext& ctx) {
     if (ctx.move) {
         // its jiggle goes on
@@ -1197,6 +1235,42 @@ void prepare<TilemapComponent>(TilemapComponent& tilemap, Entity, CloneContext&)
     tilemap.needUpdateTilemap = true;
 }
 
+// docs/specs/physics-gameplay-volumes.md: a copy aims at the copy of its target, starts with no
+// launches, events or bodies of its own
+template<>
+void prepare<LaunchPadComponent>(LaunchPadComponent& pad, Entity, CloneContext& ctx) {
+    pad.target = ctx.remap(pad.target);
+    pad.onLaunched.clear();
+    pad.runtime = LaunchPadRuntime();
+}
+
+template<>
+void prepare<LaunchPad2DComponent>(LaunchPad2DComponent& pad, Entity, CloneContext& ctx) {
+    pad.target = ctx.remap(pad.target);
+    pad.onLaunched.clear();
+    pad.runtime = LaunchPadRuntime();
+}
+
+template<>
+void prepare<AreaEffectorComponent>(AreaEffectorComponent& effector, Entity, CloneContext&) {
+    effector.runtime = EffectorRuntime();
+}
+
+template<>
+void prepare<AreaEffector2DComponent>(AreaEffector2DComponent& effector, Entity, CloneContext&) {
+    effector.runtime = EffectorRuntime();
+}
+
+template<>
+void prepare<SurfaceEffectorComponent>(SurfaceEffectorComponent& effector, Entity, CloneContext&) {
+    effector.runtime = EffectorRuntime();
+}
+
+template<>
+void prepare<SurfaceEffector2DComponent>(SurfaceEffector2DComponent& effector, Entity, CloneContext&) {
+    effector.runtime = EffectorRuntime();
+}
+
 #ifdef JASPERENGINE_PHYSICS_2D
 template<>
 void prepare<Rigidbody2DComponent>(Rigidbody2DComponent& body, Entity, CloneContext& ctx) {
@@ -1263,6 +1337,9 @@ void prepare<CharacterController2DComponent>(CharacterController2DComponent& con
     controller.groundEntity = defaults.groundEntity;
     controller.groundVelocity = defaults.groundVelocity;
     controller.refusedWithRigidbody = defaults.refusedWithRigidbody;
+    controller.externalVelocity = defaults.externalVelocity;
+    controller.isLaunched = defaults.isLaunched;
+    controller.effected = defaults.effected;
 }
 #endif
 
@@ -1281,6 +1358,9 @@ void prepare<CharacterControllerComponent>(CharacterControllerComponent& control
     controller.groundEntity = defaults.groundEntity;
     controller.groundVelocity = defaults.groundVelocity;
     controller.refusedWithRigidbody = defaults.refusedWithRigidbody;
+    controller.externalVelocity = defaults.externalVelocity;
+    controller.isLaunched = defaults.isLaunched;
+    controller.effected = defaults.effected;
 }
 
 // S96 WP-A: the copy is a wheel of the copied body's vehicle (made at its next step), with the
@@ -1336,6 +1416,7 @@ void prepare<RigidbodyComponent>(RigidbodyComponent& body, Entity, CloneContext&
     for (Collider3D& collider : body.colliders) {
         collider.shape = nullptr;
         collider.surface = nullptr;
+        collider.partSurfaces.clear();
         collider.dirty = true;
         collider.sourceEntity = ctx.remap(collider.sourceEntity);
         collider.receiver = ctx.remap(collider.receiver);
@@ -1550,20 +1631,30 @@ void copyComponents(EntityRegistry* source, Entity sourceEntity, Scene* target, 
     copyComponent<FogComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<LocalVolumetricFogComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<FogZoneComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<PostProcessingVolumeComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<ForceFieldComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<VolumetricCloudsComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<MirrorComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<LayoutGroupComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<CanvasGroupComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<SafeAreaComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<WorldMarkerComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<AudioSnapshotComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<AudioListenerComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<AudioReverbZoneComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<LightProbeGroupComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<AmbienceZoneComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<VisualEffectComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<LaunchPadComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<LaunchPad2DComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<AreaEffectorComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<AreaEffector2DComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<SurfaceEffectorComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<SurfaceEffector2DComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<TitleArtRendererComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<SpriteComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<SpriteSkinComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<SpringBonesComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<SpriteAnimationComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<CameraComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<PixelPerfectCameraComponent>(source, sourceEntity, signature, target, targetEntity, ctx);

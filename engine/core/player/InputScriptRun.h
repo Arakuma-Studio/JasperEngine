@@ -24,6 +24,9 @@ namespace jasperengine::player::InputScriptRun {
     void ready();
     // a shot waits for the frame drawn now
     bool wantsOffscreenFrame();
+    // the loaded script has a shot step and has not ended: its shot frames are held (no update), so
+    // the run draws offscreen from its first frame (RunControl::wantsScreenshot)
+    bool wantsShots();
     void frameDrawn(const FrameReader& reader);
     void reset();
 

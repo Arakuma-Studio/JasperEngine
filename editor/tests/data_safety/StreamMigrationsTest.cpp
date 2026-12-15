@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace StreamMigrationsTest_cpp {
@@ -588,6 +589,11 @@ namespace {
     // (w, x, y, z) of the rotations the fixtures hold as [w, x, y, z]
     const Quaternion kStreamMigrationsTurn(0.4823573f, 0.1215465f, -0.8648481f, -0.0677909f);
     const Quaternion kStreamMigrationsYaw(0.9238795f, 0.0f, 0.3826834f, 0.0f);
+    // the Rotate Tracks fixtures' other keys: a non-unit value, tangents zero and non-unit
+    const Quaternion kStreamMigrationsDoubleYaw(1.847759f, 0.0f, 0.7653668f, 0.0f);
+    const Quaternion kStreamMigrationsZero(0.0f, 0.0f, 0.0f, 0.0f);
+    const Quaternion kStreamMigrationsTangent(2.5f, -1.25f, 0.5f, 3.0f);
+    const Quaternion kStreamMigrationsOtherTangent(-0.75f, 0.125f, 4.0f, -2.0f);
 
     // a rotation the migration wrote: a map of exactly x, y, z and w
     Quaternion streamMigrationsNamed(const YAML::Node& node){
@@ -657,8 +663,8 @@ TEST(StreamMigrations, PrefabV11To12NamesRotations){
 
 namespace {
     // Every rotation a component's file text can hold (its reflected Quaternion fields that a file is
-    // read for, at its top level, in a struct of it or in each element of a list of structs), by
-    // its keys below the component's value
+    // read for, at its top level, in a struct of it, in each element of a list of structs, or each
+    // element of a list of rotations: key "[]" last), by its keys below the component's value
     struct StreamMigrationsStoredQuat {
         std::string path;
         std::string component;
@@ -674,6 +680,9 @@ namespace {
             below.push_back(key);
             if (field.kind == reflect::Kind::Quat){
                 out.push_back({prefix + key, component, below});
+            }else if (field.kind == reflect::Kind::Array && !field.structDesc && field.elementOps && field.elementOps->kind == reflect::Kind::Quat){
+                below.push_back("[]");
+                out.push_back({prefix + key + "[]", component, below});
             }else if ((field.kind == reflect::Kind::Struct || field.kind == reflect::Kind::Array) && field.structDesc){
                 if (field.kind == reflect::Kind::Array) below.push_back("[]");
                 streamMigrationsStoredQuats(*field.structDesc, component, prefix + key + (field.kind == reflect::Kind::Array ? "[]." : "."), below, out);
@@ -696,27 +705,144 @@ namespace {
         }
         return value;
     }
+
+    // a component value holding [w, x, y, z] of kStreamMigrationsYaw where quat names a rotation
+    YAML::Node streamMigrationsValueAt(const StreamMigrationsStoredQuat& quat){
+        YAML::Node value(YAML::NodeType::Map);
+        YAML::Node owner = streamMigrationsAt(value, quat.keys, quat.keys.size() - 1);
+        const YAML::Node wxyz = YAML::Load("[0.9238795, 0, 0.3826834, 0]");
+        if (quat.keys.back() == "[]") owner.push_back(wxyz);
+        else owner[quat.keys.back()] = wxyz;
+        return value;
+    }
+
+    bool streamMigrationsNamedAt(YAML::Node value, const StreamMigrationsStoredQuat& quat){
+        const YAML::Node named = streamMigrationsAt(value, quat.keys, quat.keys.size());
+        return named.IsMap() && named.size() == 4 && streamMigrationsNamed(named) == kStreamMigrationsYaw;
+    }
 }
 
 // #579: the migration names every rotation a file can hold, not a list that a new Quaternion field
-// leaves behind (the decoder refuses four numbers in a file of the current format)
+// leaves behind (the decoder refuses four numbers in a file of the current format). The walk is the
+// reflection's own: a field the encoder writes as a rotation, or as a list of them, is found here
+// (Rotate Tracks' values and tangents were missed by a walk of structs only, E1211)
 TEST(StreamMigrations, EveryStoredRotationIsNamed){
     std::vector<StreamMigrationsStoredQuat> quats;
     for (const reflect::ComponentDesc* desc : reflect::all()){
         streamMigrationsStoredQuats(desc->body, desc->key, std::string(desc->key) + ".", {}, quats);
     }
-    ASSERT_GE(quats.size(), 11u) << "the walk found the rotations of Transform, Rigidbody, Joint 3D, Bone, Rotation Tween and Mesh Instancing";
+    ASSERT_GE(quats.size(), 14u) << "the walk found the rotations of Transform, Rigidbody, Joint 3D, Bone, Rotation Tween, Mesh Instancing and Rotate Tracks";
     std::vector<std::string> unnamed;
+    std::vector<std::string> unrepaired;
     for (const StreamMigrationsStoredQuat& quat : quats){
-        YAML::Node value(YAML::NodeType::Map);
-        streamMigrationsAt(value, quat.keys, quat.keys.size() - 1)[quat.keys.back()] = YAML::Load("[0.9238795, 0, 0.3826834, 0]");
+        YAML::Node value = streamMigrationsValueAt(quat);
         StreamMigrations::nameRotations(quat.component, value);
-        const YAML::Node named = streamMigrationsAt(value, quat.keys, quat.keys.size());
-        if (!named.IsMap() || named.size() != 4 || streamMigrationsNamed(named) != kStreamMigrationsYaw){
+        if (!streamMigrationsNamedAt(value, quat)){
             unnamed.push_back(quat.path);
+        }
+        // a list of rotations: the ones a shipped step stamped scene 13 / prefab 12 as four numbers
+        // are named when a file of that version is read
+        if (quat.keys.back() == "[]"){
+            const std::pair<DocumentKind, const char*> documents[] = {
+                {DocumentKind::Scene, "{formatVersion: 13, entities: [{type: Entity, entity: 1, components: {}}]}"},
+                {DocumentKind::Prefab, "{type: Prefab, version: 12, root: 1, members: [{type: Entity, entity: 1, components: {}}]}"}};
+            for (const auto& [kind, text] : documents){
+                YAML::Node root = YAML::Load(text);
+                YAML::Node components = root[kind == DocumentKind::Prefab ? "members" : "entities"][0]["components"];
+                components[quat.component] = streamMigrationsValueAt(quat);
+                StreamMigrations::migrate(kind, root);
+                if (!streamMigrationsNamedAt(components[quat.component], quat)){
+                    unrepaired.push_back(std::string(StreamMigrations::kindName(kind)) + " " + quat.path);
+                }
+            }
         }
     }
     EXPECT_TRUE(unnamed.empty()) << "left as four numbers: " << ::testing::PrintToString(unnamed);
+    EXPECT_TRUE(unrepaired.empty()) << "left as four numbers at scene 13 / prefab 12: " << ::testing::PrintToString(unrepaired);
+}
+
+// E1211: scene 12 -> 13 / prefab 11 -> 12 name the [w, x, y, z] of a Rotate Tracks' values and
+// tangents (lists of rotations, which the first table had no entry for), in GameObjects, prefab
+// instance overrides and an older editor's clipboard text
+TEST(StreamMigrations, SceneV12To13NamesRotationTracks){
+    YAML::Node root = YAML::Load(jasperengine::editor::test::readText(jasperengine::editor::test::fixture("migrations/scene-v12-rotation-tracks.scene")));
+    const MigrationResult result = StreamMigrations::migrate(DocumentKind::Scene, root);
+    ASSERT_TRUE(result.migrated());
+    EXPECT_EQ(result.versionRead, 12);
+    const YAML::Node tracks = root["entities"][0]["components"]["rotatetracks"];
+    for (const char* list : {"values", "inTangents", "outTangents"}){
+        SCOPED_TRACE(list);
+        ASSERT_EQ(tracks[list].size(), 2u);
+    }
+    // each component carried over as written: no normalising of a non-unit value, nor of a zero or
+    // non-unit tangent (a derivative, not a rotation)
+    EXPECT_EQ(streamMigrationsNamed(tracks["values"][0]), kStreamMigrationsTurn);
+    EXPECT_EQ(streamMigrationsNamed(tracks["values"][1]), kStreamMigrationsDoubleYaw);
+    EXPECT_EQ(streamMigrationsNamed(tracks["inTangents"][0]), kStreamMigrationsZero);
+    EXPECT_EQ(streamMigrationsNamed(tracks["inTangents"][1]), kStreamMigrationsTangent);
+    EXPECT_EQ(streamMigrationsNamed(tracks["outTangents"][0]), kStreamMigrationsOtherTangent);
+    EXPECT_EQ(streamMigrationsNamed(tracks["outTangents"][1]), kStreamMigrationsZero);
+    EXPECT_EQ(YAML::Dump(tracks["inTangents"][1]), "{x: -1.25, y: 0.5, z: 3, w: 2.5}");
+    EXPECT_EQ(result.applied.size(), 1u) << "the 12 -> 13 step only: the repair of 13 runs for a file read at 13";
+
+    YAML::Node instance = YAML::Load("{formatVersion: 12, entities: [{type: Entity, entity: 20, components: {transform: "
+                                     "{rotation: [1, 0, 0, 0]}}, prefabInstance: {version: 3, overrides: [{registryEntity: 1002, "
+                                     "properties: {rotatetracks: [values]}, components: {rotatetracks: {values: [[0.9238795, 0, 0.3826834, 0], "
+                                     "[1, 2, 3]]}}}]}}]}");
+    StreamMigrations::migrate(DocumentKind::Scene, instance);
+    const YAML::Node overridden = instance["entities"][0]["prefabInstance"]["overrides"][0]["components"]["rotatetracks"]["values"];
+    EXPECT_EQ(streamMigrationsNamed(overridden[0]), kStreamMigrationsYaw);
+    EXPECT_EQ(overridden[1].size(), 3u) << "left for the decoder to report";
+
+    YAML::Node clipboard = YAML::Load("{values: [[0.4823573, 0.1215465, -0.8648481, -0.0677909]], outTangents: [[0.9238795, 0, 0.3826834, 0]]}");
+    StreamMigrations::nameRotations("rotatetracks", clipboard);
+    EXPECT_EQ(streamMigrationsNamed(clipboard["values"][0]), kStreamMigrationsTurn);
+    EXPECT_EQ(streamMigrationsNamed(clipboard["outTangents"][0]), kStreamMigrationsYaw);
+}
+
+TEST(StreamMigrations, PrefabV11To12NamesRotationTracks){
+    YAML::Node prefab = YAML::Load(jasperengine::editor::test::readText(jasperengine::editor::test::fixture("migrations/prefab-v11-rotation-tracks.prefab")));
+    const MigrationResult result = StreamMigrations::migrate(DocumentKind::Prefab, prefab);
+    ASSERT_TRUE(result.migrated());
+    EXPECT_EQ(prefab["version"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Prefab));
+    const YAML::Node tracks = prefab["members"][0]["components"]["rotatetracks"];
+    EXPECT_EQ(streamMigrationsNamed(tracks["values"][0]), kStreamMigrationsTurn);
+    EXPECT_EQ(streamMigrationsNamed(tracks["values"][1]), kStreamMigrationsDoubleYaw);
+    EXPECT_EQ(streamMigrationsNamed(tracks["inTangents"][0]), kStreamMigrationsZero);
+    EXPECT_EQ(streamMigrationsNamed(tracks["inTangents"][1]), kStreamMigrationsTangent);
+    EXPECT_EQ(streamMigrationsNamed(tracks["outTangents"][0]), kStreamMigrationsOtherTangent);
+}
+
+// E1211: the shipped 12 -> 13 step left those lists [w, x, y, z] and stamped 13; merge-scene and
+// Convert to Sprite Sheet wrote such files. A file read at scene 13 / prefab 12 has them named (one
+// log line with the count), and only them: any other four-number rotation there stays refused. Named
+// once, the file reads with nothing left to repair
+TEST(StreamMigrations, SceneV13RepairsRotationTracks){
+    YAML::Node root = YAML::Load(jasperengine::editor::test::readText(jasperengine::editor::test::fixture("migrations/scene-v13-rotation-tracks.scene")));
+    root["entities"][0]["components"]["bone"] = YAML::Load("{bindRotation: [0.9238795, 0, 0.3826834, 0]}");
+    const MigrationResult result = StreamMigrations::migrate(DocumentKind::Scene, root);
+    ASSERT_TRUE(result.migrated());
+    EXPECT_EQ(result.versionRead, 13);
+    ASSERT_EQ(result.applied.size(), 1u);
+    ASSERT_EQ(result.log.lines.size(), 1u);
+    EXPECT_NE(result.log.lines[0].find("Rotate Tracks: 6 key values"), std::string::npos) << result.log.lines[0];
+    EXPECT_EQ(root["formatVersion"].as<int>(), 13);
+    const YAML::Node components = root["entities"][0]["components"];
+    EXPECT_EQ(streamMigrationsNamed(components["rotatetracks"]["values"][1]), kStreamMigrationsDoubleYaw);
+    EXPECT_EQ(streamMigrationsNamed(components["rotatetracks"]["inTangents"][0]), kStreamMigrationsZero);
+    EXPECT_EQ(streamMigrationsNamed(components["rotatetracks"]["outTangents"][0]), kStreamMigrationsOtherTangent);
+    EXPECT_TRUE(components["bone"]["bindRotation"].IsSequence()) << "only the lists the shipped step missed";
+    EXPECT_EQ(streamMigrationsNamed(components["transform"]["rotation"]), kStreamMigrationsYaw);
+
+    YAML::Node again = YAML::Load(YAML::Dump(root));
+    EXPECT_FALSE(StreamMigrations::migrate(DocumentKind::Scene, again).migrated()) << "nothing left to repair";
+
+    YAML::Node prefab = YAML::Load("{type: Prefab, version: 12, root: 1, members: [{type: Entity, entity: 1, components: "
+                                   "{rotatetracks: {values: [[0.4823573, 0.1215465, -0.8648481, -0.0677909]]}}}]}");
+    const MigrationResult repaired = StreamMigrations::migrate(DocumentKind::Prefab, prefab);
+    EXPECT_TRUE(repaired.migrated());
+    EXPECT_EQ(prefab["version"].as<int>(), 12);
+    EXPECT_EQ(streamMigrationsNamed(prefab["members"][0]["components"]["rotatetracks"]["values"][0]), kStreamMigrationsTurn);
 }
 
 // A prefab of version 1 or 2 runs no step of the table (Prefab::loadRegistry converts its layout and

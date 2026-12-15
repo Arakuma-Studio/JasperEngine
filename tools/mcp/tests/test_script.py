@@ -97,6 +97,23 @@ async def test_check_script(ed: Editor):
                                 language="lua")
     ed.check_eq(bad_default["ok"], False)
     ed.check(bad_default["errors"] and "speed" in str(bad_default["errors"]), "invalid property default has a located property error")
+    # #972: a game test file declares its cases with the Test API run_tests binds; no case body runs
+    tests = ed.project / "Tests"
+    tests.mkdir(exist_ok=True)
+    (tests / "tests.yaml").write_text("version: 1\n")
+    (tests / "declares.test.lua").write_text('Test.config{tags = {"smoke"}}\n'
+                                             'Test.case("runs only in run_tests", function(t) error("a case body ran") end)\n')
+    (tests / "misuse.test.lua").write_text('Test.config{tags = {"smoke"}}\n\nTest.check(true, "outside a case")\n')
+    try:
+        declares = await ed.call("check_script", path="Tests/declares.test.lua")
+        ed.check(declares["ok"], f"a test file loads with the Test API: {declares}")
+        misuse = await ed.call("check_script", path="Tests/misuse.test.lua")
+        ed.check_eq(misuse["ok"], False, f"a Test check at the top level is an error: {misuse}")
+        ed.check(misuse.get("errors") and misuse["errors"][0]["line"] == 3 and "inside a case" in misuse["errors"][0]["message"],
+                 f"at its line: {misuse}")
+    finally:
+        for name in ("declares.test.lua", "misuse.test.lua", "tests.yaml"):
+            (tests / name).unlink(missing_ok=True)
     await ed.check_alive()
 
 

@@ -28,8 +28,11 @@
 #include "window/DeviceProfiles.h"
 
 #include "TestSystem.h"
+#include "log/Logger.h"
 
 #include <algorithm>
+#include <cstdarg>
+#include <cstdio>
 #include <chrono>
 #include <cmath>
 #include <mutex>
@@ -66,6 +69,20 @@ namespace {
         int getScreenWidth() override { return width; }
         int getScreenHeight() override { return height; }
         ScreenOrientation getScreenOrientation() override { return orientation; }
+        std::vector<std::string> warnings;
+        void platformLog(const int type, const char* fmt, va_list args) override {
+            if (type != D_LOG_WARN) return;
+            char text[1024];
+            std::vsnprintf(text, sizeof(text), fmt, args);
+            warnings.push_back(text);
+        }
+        // the warnings containing `needle` (the engine's logger delivers on its own thread)
+        std::vector<std::string> warningsWith(const std::string& needle) {
+            ::jasperengine::Logger::flush();
+            std::vector<std::string> found;
+            for (const std::string& w : warnings) if (w.find(needle) != std::string::npos) found.push_back(w);
+            return found;
+        }
     };
 
     // a System of a given screen, the Engine's canvas and Screen's safe area reset around each test
@@ -219,6 +236,125 @@ TEST(SafeAreaMapping, OversizeExtrasKeepOneByOne) {
     SafeAreaResult r = Screen::computeSafeArea(input);
     EXPECT_TRUE(r.extrasTooLarge);
     safeAreaExpectRect(r.safeArea, 249.5f, 0, 1, 1000);
+}
+
+// #1113: the issue's four inputs. Only an extra that takes a device safe area of 1 or more below 1
+// is the extras' doing; no view yet and a view off the canvas keep the 1 fallback without blaming them
+TEST(SafeAreaMapping, OnlyRealOversizeExtrasAreTooLarge) {
+    SafeAreaInput landscape;
+    landscape.canvasWidth = 1560;
+    landscape.canvasHeight = 720;
+    landscape.screenWidth = 2340;
+    landscape.screenHeight = 1080;
+    landscape.viewRect = Rect(0, 0, 2340, 1080);
+    landscape.insetsPixels = EdgeInsets(131, 0, 0, 0);
+    SafeAreaInput offCanvas = landscape;
+    offCanvas.viewRect = Rect(0, 1080, 2340, 1080);
+    SafeAreaInput oversize = landscape;
+    oversize.extraInsets = EdgeInsets(1550, 0, 20, 0);
+    struct Row { const char* name; SafeAreaInput input; float deviceW, deviceH, safeW, safeH; bool tooLarge; };
+    const Row rows[] = {
+        {"no view yet", SafeAreaInput{}, 0, 0, 1, 1, false},
+        {"landscape with a cutout", landscape, 1472.667f, 720, 1472.667f, 720, false},
+        {"view off the canvas", offCanvas, 1472.667f, 0, 1472.667f, 1, false},
+        {"extras wider than the safe area", oversize, 1472.667f, 720, 1, 720, true},
+    };
+    for (const Row& row : rows) {
+        SCOPED_TRACE(row.name);
+        const SafeAreaResult r = Screen::computeSafeArea(row.input);
+        EXPECT_NEAR(r.deviceSafeArea.getWidth(), row.deviceW, 1e-2f);
+        EXPECT_NEAR(r.deviceSafeArea.getHeight(), row.deviceH, 1e-2f);
+        // the minimum-size fallback stays: 1 on a clamped axis
+        EXPECT_NEAR(r.safeArea.getWidth(), row.safeW, 1e-2f);
+        EXPECT_NEAR(r.safeArea.getHeight(), row.safeH, 1e-2f);
+        EXPECT_EQ(r.extrasTooLarge, row.tooLarge);
+    }
+}
+
+// #1113: the warning names the clamped axis and the size Screen.safeArea really has; a state
+// without a real oversize does not use up the once-per-setExtraInsets warning
+TEST_F(SafeAreaTest, OversizeWarningNamesTheAxisAndTheSize) {
+    view(2340, 1080, 1560, 720, Scaling::FITHEIGHT);
+    Screen::setPlatformSafeArea(EdgeInsets(131, 0, 0, 0));
+    Screen::setExtraInsets(EdgeInsets(0, 0, 0, 0));
+    EXPECT_TRUE(system.warningsWith("Screen.setExtraInsets").empty());
+
+    Screen::setExtraInsets(EdgeInsets(1550, 0, 20, 0));
+    safeAreaExpectRect(Screen::getSafeArea(), Screen::getSafeArea().getX(), 0, 1, 720);
+    const std::vector<std::string> warned = system.warningsWith("Screen.setExtraInsets");
+    ASSERT_EQ(warned.size(), 1u);
+    EXPECT_EQ(warned[0], "Screen.setExtraInsets: the extra insets are larger than the safe area's width; Screen.safeArea is 1x720");
+    // once: the next computation of the same extras says nothing again
+    Screen::updateSafeArea();
+    EXPECT_EQ(system.warningsWith("Screen.setExtraInsets").size(), 1u);
+
+    // both axes
+    Screen::setExtraInsets(EdgeInsets(1550, 400, 20, 400));
+    const std::vector<std::string> both = system.warningsWith("Screen.setExtraInsets");
+    ASSERT_EQ(both.size(), 2u);
+    EXPECT_EQ(both[1], "Screen.setExtraInsets: the extra insets are larger than the safe area's width and height; Screen.safeArea is 1x1");
+    Screen::clearExtraInsets();
+}
+
+// #1150: Android (and iOS) push the insets of a new surface size before Engine::systemViewChanged,
+// so Screen computes once against the old canvas, then against the new one. A width-only shrink at
+// FITHEIGHT keeps the safe rectangle and changes the insets: the second result must be kept, the
+// event must come once and read it, through shrink and expand cycles; a left cutout stays put; a
+// height-only shrink at FITWIDTH is the same on the other axis
+TEST_F(SafeAreaTest, ResizeThatKeepsTheRectangleTakesTheNewInsets) {
+    struct Case {
+        const char* name;
+        Scaling scaling;
+        int canvasWidth, canvasHeight;   // the project's
+        int bigWidth, bigHeight, smallWidth, smallHeight;
+        EdgeInsets insets;               // the platform's, view pixels (left, top, right, bottom)
+        EdgeInsets expected;             // Screen.safeAreaInsets at the small size
+        float rectX, rectY, rectW, rectH;
+    };
+    const Case cases[] = {
+        {"FITHEIGHT width-only shrink (the issue's table)", Scaling::FITHEIGHT, 1280, 720, 1920, 1200, 1600, 1200,
+         EdgeInsets(), EdgeInsets(0, 0, 0, 0), 0, 0, 960, 720},
+        {"FITHEIGHT with a left cutout", Scaling::FITHEIGHT, 1280, 720, 1920, 1200, 1600, 1200,
+         EdgeInsets(113, 0, 0, 0), EdgeInsets(67.8f, 0, 0, 0), 67.8f, 0, 892.2f, 720},
+        {"FITWIDTH height-only shrink", Scaling::FITWIDTH, 720, 1280, 1200, 1920, 1200, 1600,
+         EdgeInsets(), EdgeInsets(0, 0, 0, 0), 0, 0, 720, 960},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        system.orientation = c.bigWidth > c.bigHeight ? ScreenOrientation::LandscapeLeft : ScreenOrientation::Portrait;
+        view(c.bigWidth, c.bigHeight, c.canvasWidth, c.canvasHeight, c.scaling);
+        Screen::setPlatformSafeArea(c.insets);
+        Screen::dispatchSafeAreaEvent();
+        std::vector<EdgeInsets> seen;
+        Engine::onSafeAreaChanged.add("test_resize", [&seen]() { seen.push_back(Screen::getSafeAreaInsets()); });
+        for (int cycle = 0; cycle < 3; cycle++) {
+            SCOPED_TRACE("cycle " + std::to_string(cycle));
+            // shrink, in the platforms' order: the insets with the new surface size, then the view
+            seen.clear();
+            system.width = c.smallWidth;
+            system.height = c.smallHeight;
+            Screen::setPlatformSafeArea(c.insets);
+            Engine::systemViewChanged();
+            Screen::dispatchSafeAreaEvent();
+            safeAreaExpectRect(Screen::getSafeArea(), c.rectX, c.rectY, c.rectW, c.rectH);
+            expectInsets(Screen::getSafeAreaInsets(), c.expected.left, c.expected.top, c.expected.right, c.expected.bottom);
+            expectInsets(Screen::getDeviceSafeAreaInsets(), c.expected.left, c.expected.top, c.expected.right, c.expected.bottom);
+            EXPECT_EQ(seen.size(), 1u) << "one event";
+            if (!seen.empty()) {
+                expectInsets(seen.back(), c.expected.left, c.expected.top, c.expected.right, c.expected.bottom);
+            }
+            // and back: the big size's whole canvas
+            system.width = c.bigWidth;
+            system.height = c.bigHeight;
+            Screen::setPlatformSafeArea(c.insets);
+            Engine::systemViewChanged();
+            Screen::dispatchSafeAreaEvent();
+            const EdgeInsets big = Screen::getSafeAreaInsets();
+            EXPECT_NEAR(big.right, 0.0f, 1e-3f);
+            EXPECT_NEAR(big.bottom, 0.0f, 1e-3f);
+        }
+        Engine::onSafeAreaChanged.remove("test_resize");
+    }
 }
 
 TEST_F(SafeAreaTest, PixelExtrasFollowTheCanvasScale) {
@@ -450,6 +586,33 @@ TEST_F(SafeAreaTest, ComponentAnchorsTheRootToTheSafeArea) {
     EXPECT_EQ(layout.anchorPointTop, 0.0f);
     EXPECT_EQ(layout.anchorPointRight, 1.0f);
     EXPECT_EQ(safe.appliedRevision, Screen::getSafeAreaRevision());
+}
+
+// what the editor writes, copies or reads as the scene's values (a pushed stored layout) holds the
+// panel without the device's insets: the component drives those fields, they are not data; the
+// view gets the device's layout back at the pop
+TEST_F(SafeAreaTest, StoredLayoutHoldsThePanelWithoutTheInsets) {
+    view(1000, 2000, 500, 1000, Scaling::FITWIDTH);
+    Screen::setPlatformSafeArea(EdgeInsets(20, 100, 40, 50));
+    Scene scene;
+    Entity panel = uiElement(scene, NULL_ENTITY, 10, 10);
+    scene.addComponent<SafeAreaComponent>(panel, SafeAreaComponent());
+    UISystem* ui = scene.getSystem<UISystem>().get();
+    ui->update(0);
+    const RectTransformComponent& layout = scene.getComponent<RectTransformComponent>(panel);
+    EXPECT_NEAR(layout.anchorPointTop, 50.0f / 1000.0f, 1e-5f);
+
+    ui->pushStoredLayout();
+    EXPECT_EQ(layout.anchorPointLeft, 0.0f);
+    EXPECT_EQ(layout.anchorPointTop, 0.0f);
+    EXPECT_EQ(layout.anchorPointRight, 1.0f);
+    EXPECT_EQ(layout.anchorPointBottom, 1.0f);
+    EXPECT_EQ(layout.width, 500u);
+    EXPECT_EQ(layout.height, 1000u);
+    ui->popStoredLayout();
+    EXPECT_NEAR(layout.anchorPointLeft, 10.0f / 500.0f, 1e-5f);
+    EXPECT_NEAR(layout.anchorPointTop, 50.0f / 1000.0f, 1e-5f);
+    EXPECT_EQ(layout.height, 925u);
 }
 
 // a Canvas Scaler scales the UI, not the safe area: the same fractions of the screen in UI units

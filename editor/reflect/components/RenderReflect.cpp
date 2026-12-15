@@ -124,6 +124,9 @@ namespace {
         JE_FIELD(TerrainSurfaceLayer, hexRotation, .updateFlags = kTerrainTexture, .uiMin = 0.0f, .uiMax = 1.0f),
         // T3 R11: a variant define (TERRAIN_CLIFF) and a uniform
         JE_FIELD(TerrainSurfaceLayer, cliffProjection, .enumDesc = &enums::kTerrainCliffProjection, .updateFlags = kTerrainTexture, .tooltip = "Auto: the Quality tier's projection. Flat Only: never reads a side plane, for ground that never sits on a cliff."),
+        // docs/specs/physics-gameplay-volumes.md R20: the heightfield's squares where this layer is the strongest
+        JE_FIELD(TerrainSurfaceLayer, physicsMaterial, .flags = OmitIfDefault, .updateFlags = UpdateFlags_Terrain_Physics, .label = "Physics Material",
+                 .tooltip = "The .physicsmaterial of the ground where this layer is the strongest (empty: the collider's)."),
     };
 
     constexpr uint64_t kFoliage = UpdateFlags_Terrain_Foliage;
@@ -370,6 +373,10 @@ namespace {
         // read by the next load or reload, like animationEntities (an edit reloads in the same step)
         JE_FIELD(ModelComponent, preserveHierarchy, .label = "Preserve Hierarchy"),
         JE_FIELD(ModelComponent, skeleton, .ops = &ops::Entity, .updateFlags = kMeshReload),
+        // Wear on Skeleton: MeshSystem binds the skins to the source's bones at its next update
+        JE_FIELD(ModelComponent, rootBoneSource, .ops = &ops::Entity, .flags = OmitIfDefault, .label = "Root Bone Source",
+                 .tooltip = "A character's GameObject (with a Model) whose bones this model's skins use: one animation moves both. "
+                            "Bones match by name, then by humanoid slot"),
         JE_FIELD(ModelComponent, animations, .flags = ListWhole | ListElements, .elementOps = &ops::Entity),
     };
 
@@ -518,7 +525,7 @@ namespace {
         JE_FIELD(TerrainComponent, macroNormal, .updateFlags = kTerrainTexture, .label = "Macro Normal Map"),
         JE_FIELD(TerrainComponent, ranges, .flags = ListWhole | ListElements | ListTemplate, .updateFlags = kTerrain),
         JE_FIELD(TerrainComponent, blendMaps, .flags = ListWhole | ListElements | ListTemplate, .updateFlags = kTerrainTexture),
-        JE_FIELD(TerrainComponent, surfaceLayers, .flags = ListWhole | ListTemplate, .updateFlags = kTerrainTexture),
+        JE_FIELD(TerrainComponent, surfaceLayers, .flags = ListWhole | ListTemplate, .updateFlags = kTerrainTexture | UpdateFlags_Terrain_Physics),
         JE_FIELD(TerrainComponent, foliageLayers, .flags = ListWhole | ListTemplate, .updateFlags = kFoliage),
         JE_FIELD(TerrainComponent, detailDistance, .updateFlags = kFoliage, .unit = Unit::Meters, .min = 0.0f, .label = "Detail Distance"),
         JE_FIELD(TerrainComponent, detailDensity, .min = 0.0f, .max = 1.0f, .label = "Detail Density"),
@@ -538,15 +545,14 @@ namespace {
 
     constexpr uint64_t kSprite = UpdateFlags_Sprite;
 
-    // #549: a legacy sprite at 0 x 0 takes its frame's size; a document and a build keep the 0
-    bool spriteSizedByFrame(const void* sprite) { return static_cast<const SpriteComponent*>(sprite)->isAutoSized(); }
-
     constexpr FieldDesc kSpriteFields[] = {
         JE_FIELD(SpriteComponent, enabled),
+        // #549, #1006: 0 is the native size (the frame shown, following each texture and frame);
+        // the size it takes is runtime only (SpriteComponent::autoWidth), never this value
         JE_FIELD(SpriteComponent, width, .flags = NoDefault, .updateFlags = kSprite, .unit = Unit::Pixels,
-                 .tooltip = "0 (with Height 0): the size of the frame shown.", .derivedIf = &spriteSizedByFrame),
+                 .tooltip = "0: the native size (the frame shown, following each texture and frame)."),
         JE_FIELD(SpriteComponent, height, .flags = NoDefault, .updateFlags = kSprite, .unit = Unit::Pixels,
-                 .tooltip = "0 (with Width 0): the size of the frame shown.", .derivedIf = &spriteSizedByFrame),
+                 .tooltip = "0: the native size (the frame shown, following each texture and frame)."),
         JE_FIELD(SpriteComponent, automaticFlipY, .updateFlags = kSprite),
         JE_FIELD(SpriteComponent, flipY, .updateFlags = kSprite, .label = "Texture Flip Y"),
         // S94 F29, F30: Unity's Flip X and Size (world units, an axis at 0 from width/height), written only when set
@@ -734,7 +740,7 @@ const ComponentDesc kMeshDesc{
 namespace {
 
     // the keys its codec reads
-    constexpr const char* kModelKnownKeys[] = {"animationEntities", "animations", "bonesIdMapping", "bonesNameMapping", "enabled", "filename", "mergeStaticMeshes", "meshNodesMapping", "nodesIdMapping", "preserveHierarchy", "skeleton"};
+    constexpr const char* kModelKnownKeys[] = {"animationEntities", "animations", "bonesIdMapping", "bonesNameMapping", "enabled", "filename", "mergeStaticMeshes", "meshNodesMapping", "nodesIdMapping", "preserveHierarchy", "rootBoneSource", "skeleton"};
 
 }
 

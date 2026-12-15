@@ -13,6 +13,7 @@
 #include "util/TitleArtLanguage.h"
 #include "test/GameTests.h"
 #include "test/PlayData.h"
+#include "bundle/BundlePlaySession.h"
 #include "localization/StringTableCook.h"
 #include "dialogue/DialogueEditor.h"
 #include "foliage/TreeDataFile.h"
@@ -25,6 +26,8 @@
 #include "memory/HeapTrim.h"
 #include "render/LayerViewCamera.h"
 #include "render/FogResolve.h"
+#include "render/PostProcessingResolve.h"
+#include "render/RuntimeDecals.h"
 #include "object/TerrainEdit.h"
 #include "object/VisualEffect.h"
 #include "component/TerrainComponent.h"
@@ -63,6 +66,7 @@
 #include "util/CrashHook.h"
 #include "util/Scheduler.h"
 #include "io/AtomicFile.h"
+#include "profiler/LoadTiming.h"
 #include "profiler/Profile.h"
 #include "subsystem/PhysicsSystem.h"
 #include "animation/AnimationClipDocument.h"
@@ -103,6 +107,7 @@
 #include "serialization/CookedScene.h"
 #include "util/VersionControlFiles.h"
 #include "util/FbxImporter.h"
+#include "model/ModelAudit.h"
 #include "export/AssetStripping.h"
 #include "window/CodeEditor.h"
 #include "window/ImageViewerWindow.h"
@@ -163,6 +168,7 @@
 #include "audio/SoundEventLibrary.h"
 #include "audio/AudioImportRegistry.h"
 #include "subsystem/VideoPlayerSystem.h"
+#include "subsystem/SpringBonesSystem.h"
 #include "subsystem/TrailSystem.h"
 #include "subsystem/WaterInteractionSystem.h"
 #include "subsystem/NavigationSystem.h"
@@ -231,6 +237,7 @@
 #include "input/InputScheme.h"
 #include "io/UserSettings.h"
 #include "io/UserSettingsStore.h"
+#include "players/ModuleUsage.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderBuilder.h"
 #include "shader/ShaderVariantCollector.h"
@@ -487,6 +494,11 @@ editor::Project::Project(SettingsSnapshotTag): vcsService(std::make_unique<vcs::
     resetConfigs();
 }
 
+void editor::Project::provideImportedSheets(){
+    if (settingsSnapshot) return;
+    sprite::SpriteAtlasBuilder::get().provideSheets(this);
+}
+
 std::shared_ptr<editor::Project> editor::Project::makeSettingsSnapshot(Project& source){
     std::shared_ptr<Project> snapshot(new Project(SettingsSnapshotTag{}));
     // the validators of path settings (an icon) resolve against the project's folders
@@ -514,6 +526,8 @@ editor::Project::~Project(){
     if (settingsSnapshot) return;
     // the importer's process-wide FBX Submesh Order is the open project's: a closed one leaves the default
     FbxImporter::setDefaultUsedMaterialsOrder(false);
+    // and its Collapse Single Root
+    FbxImporter::setDefaultCollapsesSingleRoot(false);
     // and its New Scenes physics: a scene made with no project open starts off
     Physics2D::setNewSceneSweeps(false, false);
     // closing the project: a map waiting for its debounce reaches its file (T1 R30), while the engine
@@ -544,11 +558,19 @@ editor::Project::~Project(){
     if (engineRunning){
         destroying = true;
         deleteScenes();
+    } else {
+        // left to the exit, still owned: a leak check at exit (LeakSanitizer) reads an unowned
+        // scene render as a leak
+        static auto* const leftToExit = new std::vector<SceneProject>();
+        leftToExit->insert(leftToExit->end(), std::make_move_iterator(scenes.begin()), std::make_move_iterator(scenes.end()));
+        scenes.clear();
     }
     if (shaderForkReaderProject == this){
         shaderForkReaderProject = nullptr;
         ShaderManifests::setForkReader(nullptr);
     }
+    // (after the engine's shutdown the listeners it would remove are gone: nothing resolves then)
+    if (engineRunning) sprite::SpriteAtlasBuilder::get().releaseSheets(this);
     // the hooks point here: an editor or tool with a later Project installs its own
     if (UndoTimeline::getProjectHistory() == &projectHistory){
         UndoTimeline::setProjectHistory(nullptr);
@@ -1264,6 +1286,8 @@ namespace {
                 if (material.name.empty() || std::filesystem::path(material.name).lexically_normal().generic_string() != filePath) continue;
                 jasperengine::Material updated = fileMaterial;
                 updated.name = jasperengine::AssetRef(filePath, material.name.guid);
+                // a Sprite or Tilemap keeps its own texture (#978)
+                jasperengine::MeshSystem::keepRendererTexture(registry, meshes->getEntity(i), material, updated);
                 if (material == updated) continue;
                 updateFlags |= jasperengine::editor::Catalog::getMaterialUpdateFlags(material, updated);
                 material = updated;
@@ -1336,10 +1360,17 @@ void editor::Project::applyLinkedMaterialFile(const std::string& relativePath, c
             it = materialFileLinks.erase(it);
             continue;
         }
-        if (it->second.filePath == filePath && !sameLinkedMaterial(mesh->submeshes[keySubmeshIndex].material, updatedMaterial)) {
+        if (it->second.filePath != filePath) {
+            ++it;
+            continue;
+        }
+        // a Sprite or Tilemap keeps its own texture (#978)
+        Material applied = updatedMaterial;
+        MeshSystem::keepRendererTexture(sceneProject->scene, keyEntity, mesh->submeshes[keySubmeshIndex].material, applied);
+        if (!sameLinkedMaterial(mesh->submeshes[keySubmeshIndex].material, applied)) {
             // a new shader, features or render state reload the mesh, parameters its uniforms
-            const uint64_t updateFlags = Catalog::getMaterialUpdateFlags(mesh->submeshes[keySubmeshIndex].material, updatedMaterial);
-            mesh->submeshes[keySubmeshIndex].material = updatedMaterial;
+            const uint64_t updateFlags = Catalog::getMaterialUpdateFlags(mesh->submeshes[keySubmeshIndex].material, applied);
+            mesh->submeshes[keySubmeshIndex].material = applied;
             mesh->submeshes[keySubmeshIndex].needUpdateTexture = true;
             Catalog::updateEntity(sceneProject->scene, keyEntity, updateFlags);
             sceneProject->needUpdateRender = true;
@@ -1477,6 +1508,18 @@ bool editor::Project::isModelImportPending(const fs::path& fbxPath) const {
     return fbxImports->isPending(fbxPath);
 }
 
+bool editor::Project::isModelReloadPending(const std::string& filename) {
+    if (!FbxImporter::isFbxFile(filename)) {
+        return false;
+    }
+    const fs::path fbxPath = resolveAssetPath(FileUtils::pathFromUtf8(filename)).lexically_normal();
+    if (fbxImports->isPending(fbxPath)) {
+        return true;
+    }
+    std::lock_guard<std::mutex> lock(fbxImportMutex);
+    return modelReloads.count(fbxPath) > 0;
+}
+
 bool editor::Project::importFbxModel(const fs::path& fbxPath, bool force) {
     // REQ-32: the main thread never converts a model (nor waits for one)
     if (getEditorHost().isMainThread()) {
@@ -1582,6 +1625,15 @@ bool editor::Project::reloadModelFile(const fs::path& fbxPath, bool synchronous)
         }
     }
     Engine::setAsyncLoading(wasAsync);
+    // a reimport that moved the nodes (Collapse Single Root, spec S94 F51) says once what that
+    // means for the project: what stands elsewhere now and which paths no longer resolve
+    FbxImporter::Result::Relayout relayout;
+    bool firstReport = false;
+    if (FbxImporter::getRelayout(fbxPath, relayout, &firstReport) && firstReport && isInsideAssetsPath(fbxPath)) {
+        std::string text;
+        ModelAudit::relayoutJson(*this, normalizeToAssetsRelative(fbxPath.lexically_normal()).generic_string(), relayout, text);
+        Out::warning("%s", text.c_str());
+    }
     return true;
 }
 
@@ -4305,6 +4357,9 @@ void editor::Project::resetPlayAudio(bool starting) const{
     if (starting) AudioMixer::loadRemembered();
     AudioSystem::resetSoundEventRuntime();
     MusicPlayer::reset();
+    // what the game's scripts preloaded is not held past its Play: no script is left to unload it
+    if (starting) SoundPool::beginPlayPins();
+    else SoundPool::endPlayPins();
     if (starting) AudioImportRegistry::registerProject(*this);
     else AudioImportTable::clear();
 }
@@ -4320,6 +4375,15 @@ uint32_t editor::Project::getParticleWorldBudget() const{
 void editor::Project::setParticleWorldBudget(uint32_t budget){
     particleWorldBudget = budget;
     if (!settingsSnapshot) particles::ParticleWorld::setProjectBudget(budget);
+}
+
+uint32_t editor::Project::getMaxDecals() const{
+    return maxDecals;
+}
+
+void editor::Project::setMaxDecals(uint32_t max){
+    maxDecals = std::clamp(max, (uint32_t)minMaxDecals, (uint32_t)maxMaxDecals);
+    if (!settingsSnapshot) RuntimeDecals::setProjectMaxDecals(maxDecals);
 }
 
 const editor::ThreadingProjectSettings& editor::Project::getThreadingSettings() const{
@@ -4494,14 +4558,16 @@ void editor::Project::setModelSettings(const ModelProjectSettings& settings){
     if (!settingsSnapshot){
         FbxImporter::setDefaultCreatesMaterials(settings.materialCreationMode == MaterialCreationMode::Import);
         FbxImporter::setDefaultUsedMaterialsOrder(settings.fbxSubmeshOrder == FbxSubmeshOrder::UsedMaterials);
+        FbxImporter::setDefaultCollapsesSingleRoot(settings.collapseSingleRoot);
     }
     if (settings == modelSettings){
         return;
     }
-    // (a Material Creation Mode change makes the FBX imports without a mode of their own stale:
-    // their cooks import again)
+    // (a Material Creation Mode or Collapse Single Root change makes the FBX imports without a
+    // value of their own stale: their cooks import again)
     const bool cookInputs = settings.defaults != modelSettings.defaults || settings.cacheSizeMB != modelSettings.cacheSizeMB ||
-                            settings.materialCreationMode != modelSettings.materialCreationMode;
+                            settings.materialCreationMode != modelSettings.materialCreationMode ||
+                            settings.collapseSingleRoot != modelSettings.collapseSingleRoot;
     modelSettings = settings;
     if (cookInputs && ModelCookQueue::get().getProject() == this){
         ModelCookQueue::get().projectSettingsChanged();
@@ -4800,7 +4866,7 @@ void editor::Project::releaseSceneProbe(SceneProject* probe) {
     cleanupPrefabsForScene(sceneId);
 }
 
-editor::SceneProject* editor::Project::createRuntimeCloneFromNode(const SceneProject* source, const YAML::Node& sceneNode) {
+editor::SceneProject* editor::Project::createRuntimeCloneFromNode(const SceneProject* source, const YAML::Node& sceneNode, bool playSnapshot) {
     if (!source) {
         return nullptr;
     }
@@ -4816,7 +4882,7 @@ editor::SceneProject* editor::Project::createRuntimeCloneFromNode(const ScenePro
     // the file's id differs if loading replaced a duplicate
     runtime->id = source->id;
     runtime->defaultCamera = createDefaultCamera(runtime->sceneType, runtime->scene);
-    Stream::decodeSceneProjectEntities(this, runtime.get(), sceneNode);
+    Stream::decodeSceneProjectEntities(playSnapshot ? nullptr : this, runtime.get(), sceneNode);
     // clip references written before a rename point at the file by GUID (the play startup
     // worker may run this: the database is only read)
     resolveRegistryClipRefs(runtime->scene, false);
@@ -5033,10 +5099,7 @@ void editor::Project::collectSceneShaderKeys(const SceneProject* sceneProject, s
         }
     }
 
-    if (scene->isSSAOEnabled()) {
-        keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO, 0));
-        keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, 0));
-    }
+    ShaderVariantCollector::addSSAOKeys(*scene, keys);
 
     if (scene->isSSREnabled()) {
         keys.insert(ShaderPool::getShaderKey(ShaderType::SSR, 0));
@@ -5129,6 +5192,7 @@ void editor::Project::collectSavedShaderKeys(const SceneProject* sceneProject, s
 struct editor::Project::ShaderKeyPrefabs {
     const Project* project = nullptr;
     std::vector<ShaderVariantContent> prefabContents;
+    ScriptedSSAO scriptedSSAO;
     std::vector<std::unique_ptr<EntityRegistry>> fileRegistries;
     std::vector<std::unique_ptr<Scene>> previewScenes;
     std::set<fs::path> loadedBefore;
@@ -5166,9 +5230,42 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
     for (const auto& [path, asset] : prefabAssets) {
         loadedBefore.insert(path);
     }
+    const bool cacheFiles = usesProjectFileList();
+    // Like prefabs, a script can affect every scene. Check its Lua properties and C++
+    // setters together once per pass over the project, even when no scene starts with AO.
+    auto scanSSAO = [&](const std::string& code) {
+        if (code.find("ssao") == std::string::npos && code.find("setSSAO") == std::string::npos) return;
+        auto names = [&](const char* property, const char* setter) {
+            return code.find(property) != std::string::npos || code.find(setter) != std::string::npos;
+        };
+        ScriptedSSAO& switches = gathered->scriptedSSAO;
+        switches.enabled = switches.enabled || names("ssaoEnabled", "setSSAOEnabled");
+        switches.method = switches.method || names("ssaoMethod", "setSSAOMethod");
+        switches.quality = switches.quality || names("ssaoQuality", "setSSAOQuality");
+        switches.bentNormals = switches.bentNormals || names("ssaoBentNormals", "setSSAOBentNormals");
+        switches.depthPyramid = switches.depthPyramid || names("ssaoDepthPyramid", "setSSAODepthPyramid");
+        switches.temporal = switches.temporal || names("ssaoTemporal", "setSSAOTemporal");
+    };
+    if (cacheFiles) {
+        for (const auto& entry : projectScriptTexts()) scanSSAO(entry.second.second);
+    } else {
+        for (const std::string& code : readProjectScripts()) scanSSAO(code);
+    }
+    // Inline scripts and UI event handlers have the same Scene API as a .lua file.
+    auto scanFile = [&](const fs::path& file) {
+        std::string code;
+        if (ProjectChecks::readFile(file, code)) scanSSAO(code);
+    };
+    for (const fs::path& path : findProjectFiles(ModuleUsageDetector::isScriptDocument))
+        scanFile(projectPath / path);
+    // Lua can also ship from the external roots tracked by shaderListContext.
+    for (const fs::path& root : {getAssetsPath(), getLuaPath()}) {
+        if (projectPath.empty() || !spelledBelowRoot(root, projectPath).empty()) continue;
+        for (const fs::path& script : ProjectChecks::findProjectFiles(root, {".lua", ".html", ".htm", ".rml", ".xhtml"}))
+            scanFile(script);
+    }
     // a file read before, unchanged with every .material file, is not read again (the file list's
     // serials say so: main thread, with the watcher's journal)
-    const bool cacheFiles = usesProjectFileList();
     const uint64_t materials = cacheFiles ? materialFilesKey() : 0;
     for (const PrefabSceneInfo& info : collectAllPrefabs()) {
         ShaderVariantContent content;
@@ -5256,7 +5353,7 @@ void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject
     ShaderVariantCollector::collectScene(sceneProject->scene, sceneContent, prefabContents, keys, getProjectPath(), scriptsSetLightCapacity(),
                                          scriptsPost, scriptsPost ? scriptsPostProcessingFields() : std::vector<std::string>(),
                                          scriptsSetShadowQuality(), scriptsMention("litQuality"), getMobilePbrTier(), getShippedTerrainTiers(),
-                                         scriptsSetLight2D(), scriptsMention("Outline"));
+                                         scriptsSetLight2D(), scriptsMention("Outline"), prefabs.scriptedSSAO);
     // a fluid a script makes (FluidSimulation in Lua or C++) needs its programs too
     if (scriptsMention("FluidSimulation"))
         ShaderVariantCollector::addFluidKeys(keys);
@@ -5267,7 +5364,8 @@ void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject
     // may play; none in a project without one (R57)
     const std::vector<fs::path> effects = findProjectFiles([](const std::string& path) { return fs::path(path).extension() == ".vfx"; });
     if (!effects.empty()) {
-        const bool postColor = RenderSystem::getPostProcessingTiers(sceneProject->scene->getPostProcessing()).tailColor;
+        // (with what the scene's Post-processing Volumes turn on, as the renderer's pass set)
+        const bool postColor = RenderSystem::getPostProcessingTiers(PostProcessingScene::passSettings(sceneProject->scene)).tailColor;
         for (const fs::path& effect : effects) {
             std::ifstream file(getProjectPath() / effect, std::ios::binary);
             if (!file) {
@@ -6925,8 +7023,13 @@ void editor::Project::loadSceneProjectData(SceneProject* sceneProject, const YAM
 
     Stream::decodeSceneProjectEntities(this, sceneProject, sceneNode);
     // references by GUID (S04 R10): a hint that changed is saved with the new path
+    const size_t correctedBefore = doubledAssetPathsCorrected;
     if (resolveSceneAssetRefs(*sceneProject, true)) {
         sceneProject->prefabRefsChanged = true;
+    }
+    if (const size_t corrected = doubledAssetPathsCorrected - correctedBefore; corrected > 0) {
+        Out::warning("Scene '%s': %zu asset path(s) written with the assets folder twice were corrected: saved with the scene's next save",
+                     sceneProject->name.c_str(), corrected);
     }
 
     for (Entity entity : sceneProject->entities) {
@@ -7373,6 +7476,8 @@ void editor::Project::resetConfigs() {
         // Scenes are gone: drop unreferenced pool assets from the previous project.
         // Keep entries still held by the editor/engine (fonts, active shaders, etc.).
         Engine::clearUnusedPools();
+        // and its custom shaders' ids: the next project's names are its own
+        ShaderPool::clearCustomShaders();
     }
 
     // Reset state
@@ -7419,6 +7524,7 @@ void editor::Project::resetConfigs() {
     setLightMode(defaultLightMode);
     setThreadingSettings(ThreadingProjectSettings());
     setParticleWorldBudget(0);
+    setMaxDecals(defaultMaxDecals);
     setParticleQaSettings(ParticleQaSettings());
     setProcMatQaSettings(procmat::ProcMatQaSettings());
     setVfxQaSettings(vfxedit::VfxQaSettings());
@@ -7500,6 +7606,8 @@ void editor::Project::resetConfigs() {
     if (sprite::SpriteAtlasBuilder::get().getProject() == this){
         sprite::SpriteAtlasBuilder::get().attach(nullptr);
     }
+    // what the last load provided before the main loop attached (a load that failed halfway too)
+    sprite::SpriteAtlasBuilder::get().releaseSheets(this);
     textureSettings = {};
     modelSettings = {};
     inspectedAssets.clear();
@@ -7616,6 +7724,8 @@ void editor::Project::pauseEngineScene(Scene* scene, bool pause, bool playHold) 
     scene->getSystem<UISystem>()->setEditMode(pause);
     // Video Players play nothing in edit mode (playOnAwake waits for Play)
     if (auto videos = scene->findSystem<VideoPlayerSystem>()) videos->setPaused(pause);
+    // Spring Bones swing in Play only: edit mode keeps the bones the scene saves
+    if (auto springs = scene->findSystem<SpringBonesSystem>()) springs->setPaused(pause);
     // Title Art's Live Time runs in Play only (S81 R38) and Edit mode takes the editor's frame budget
     if (auto titles = scene->findSystem<TitleArtSystem>()) titles->setPaused(pause);
     // trails keep no point in edit mode but a dragged GameObject's (TrailSystem's preview)
@@ -7743,6 +7853,9 @@ void editor::Project::finalizeStart(SceneProject* mainSceneProject, std::vector<
             Engine::addSceneLayer(sceneProject->scene);
         }
     }
+    // a DontDestroyOnLoad in these scenes' init made the persistent scene before they were
+    // layers: it goes back above them, as after an exported game's first load (#1081)
+    SceneManager::restackPersistentScene();
 
     // A GameObject of a child scene selected when Play starts stays selected, now the
     // running copy of it, as Unity keeps the selection into Play mode
@@ -7885,6 +7998,7 @@ bool editor::Project::restorePlaySnapshot(SceneProject* sceneProject) {
         return false;
     }
     Stream::decodeScene(sceneProject->scene, sceneProject->playStateSnapshot["scene"]);
+    sceneProject->scene->setSSAODebug(sceneProject->playStateSnapshot["editSSAODebug"].as<bool>(false));
 
     // entities are still live, so the decode also removes components added during play
     auto entitiesNode = sceneProject->playStateSnapshot["entities"];
@@ -8019,6 +8133,8 @@ void editor::Project::finalizeStop(SceneProject* mainSceneProject, std::vector<P
 
         // GameObject.destroy calls still pending; what the game made goes with the snapshot
         ObjectManager::forgetScene(sceneProject->scene);
+        // the runtime decals and their meshes (system entities the snapshot does not hold)
+        RuntimeDecals::clear(sceneProject->scene);
 
         // Stop scene audio before restoring snapshot to prevent stale SoLoud handles on the next play
         sceneProject->scene->getSystem<AudioSystem>()->stopSceneSounds();
@@ -8306,6 +8422,10 @@ bool editor::Project::createProjectInDirectory(const std::filesystem::path& path
             modelSettings.animationEntities = AnimationEntitiesMode::Auto;
             // ... and keeps the node hierarchy of the models placed in it (S94 F44)
             modelSettings.preserveHierarchyForNewModels = true;
+            // ... and imports an FBX of one top node as Unity does, that node the model's own
+            // GameObject (S94 F51)
+            modelSettings.collapseSingleRoot = true;
+            FbxImporter::setDefaultCollapsesSingleRoot(true);
             // ... and ships at a sane level (S38 R8): a Master true-peak limiter, the linear output
             // stage that lets its ceiling hold at the device, the ambient iOS session
             {
@@ -8625,6 +8745,8 @@ bool editor::Project::saveProjectToPath(const std::filesystem::path& requestedPa
             for (fs::directory_iterator it(from, copyEc), end; !copyEc && it != end; it.increment(copyEc)) {
                 const fs::path entry = it->path().lexically_normal();
                 if (entry == internalBuild || entry == externalBuild || entry == trash || entry == oldLock) continue;
+                // a save in flight (io/AtomicFile.h) is renamed over its file a moment later
+                if (io::isTemporarySiblingName(FileUtils::pathToUtf8(entry.filename()))) continue;
                 const fs::path target = to / entry.filename();
                 std::error_code entryEc;
                 if (fs::is_directory(fs::symlink_status(entry, entryEc)) && !watch::isLink(entry)) {
@@ -8776,6 +8898,11 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         // the assets directory decides which data files are assets
         if (projectNode["assetsDir"]) {
             setAssetsDir(projectNode["assetsDir"].as<std::string>());
+        }
+        // the Lua directory is the base of the Lua-relative references the dependency index reads
+        // (a scene's Lua script entries): applied before the index opens, as the assets directory
+        if (projectNode["luaDir"]) {
+            setLuaDir(projectNode["luaDir"].as<std::string>());
         }
         // and Excluded Folders which folders it never enters (before its first walk)
         // (said once, by decodeProject below)
@@ -9152,6 +9279,7 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
         // the file is in the current format now: nothing left for save_scene migrated to upgrade
         sceneProject->loadReport.versionRead = StreamMigrations::currentVersion(DocumentKind::Scene);
         sceneProject->loadReport.versionCurrent = sceneProject->loadReport.versionRead;
+        sceneProject->loadReport.repaired = false;
         // the file has these changes now: the backup protects nothing more (R16)
         deleteSceneBackup(*sceneProject, previousPath);
 
@@ -9379,7 +9507,7 @@ void editor::Project::writeCookedPrefabs() {
         FileUtils::writeIfChanged(target, std::string(reinterpret_cast<const char*>(file.bytes.data()), file.bytes.size()));
         written.insert(target.filename());
     }
-    // a prefab removed since: its id is another prefab's or nobody's now
+    // a prefab no longer in the build, and the prefabs/<n>.jpfb an editor before prefabs by GUID wrote
     std::error_code ec;
     for (auto it = fs::directory_iterator(dir / "prefabs", ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
         if (it->path().extension() == ".jpfb" && !written.count(it->path().filename())) {
@@ -10320,6 +10448,11 @@ void editor::Project::updateSceneRender(uint32_t sceneId){
         // the Lighting window's Preview Effects (S105 R66) has its own clock, whatever Always Refresh says
         if (sceneProject->playState == ScenePlayState::STOPPED && sceneProject->scene && delta > 0.0)
             sceneProject->scene->advanceLightEffectsPreview(delta);
+    }
+    // the Validate Albedo Draw Mode's range (Project Settings > Graphics > Material Checks), read at the draw
+    if (sceneProject->scene){
+        if (RenderSystem* render = sceneProject->scene->getSystem<RenderSystem>().get())
+            render->setValidateAlbedoRange(procMatQa.validateAlbedoMin / 255.0f, procMatQa.validateAlbedoMax / 255.0f);
     }
     // what the Scene view hides (R22, R23) has no icon or gizmo there either
     JE_PROFILE_SCOPE("Scene View Gizmos");
@@ -11770,6 +11903,7 @@ void editor::Project::failPlayStartup(const std::shared_ptr<PlaySession>& sessio
         }
 
         cleanupPlaySession(session);
+        bundleplay::end(*this);
         // what the scripts that ran started (Coroutine.start, Timer.after)
         ScriptScheduler::clear();
         // the PixelFX effects of the play and their callbacks (they may hold Lua)
@@ -11886,10 +12020,12 @@ editor::Project::PlayStartupPrepared editor::Project::preparePlayStartup(const s
     }
 
 
-    for (SceneProject& currentSceneProject : scenes) {
-        bool isInvolvedScene = std::find(involvedMainSceneIds.begin(), involvedMainSceneIds.end(), currentSceneProject.id) != involvedMainSceneIds.end();
-
-        if (isInvolvedScene) {
+    // in the exported game's order (game.json's involved list, GameRunner's setupStack): the played
+    // scene first, then its child scenes depth-first, whatever the project's scene list order
+    for (uint32_t involvedId : involvedMainSceneIds) {
+        SceneProject* involvedScene = getScene(involvedId);
+        if (involvedScene) {
+            SceneProject& currentSceneProject = *involvedScene;
             PlayRuntimeScene entry;
             entry.sourceSceneId = currentSceneProject.id;
 
@@ -11916,6 +12052,8 @@ editor::Project::PlayStartupPrepared editor::Project::preparePlayStartup(const s
 
     }
 
+    // the game's bundles in Play (content bundles R40, R41), before the scenes register
+    bundleplay::begin(*this, sceneId);
     registerSceneManager();
     registerPrefabManager();
 
@@ -12091,7 +12229,9 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
              playPrefabState = std::move(playPrefabState)]() mutable {
                 // the scripts' init and the scenes' setup of a heavy game take seconds
                 const diag::BusyScope busy("Starting the game's scenes", 120'000);
+                // what the game opens from here is its own (the Play trace, content bundles R41), and
                 // the scripts' init is the game's: its loads are checked against the build's content
+                const bundleplay::GameScope game;
                 const StrippedAssets::GameScope gameScope;
                 if (session->cancelled.load(std::memory_order_acquire)) {
                     session->startupThreadDone.store(true, std::memory_order_release);
@@ -12154,7 +12294,9 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 NativeBridge::initPlugins();
                 NativePlugins::warnStaleObjectiveC(getProjectPath());
 
-                // Apply project display settings before scripts read the canvas size.
+                // Apply project display settings before scripts read the canvas size, in the Game
+                // view's size (#997)
+                editor::getEditorHost().applyPlayViewSize();
                 Engine::setCanvasSize(canvasWidth, canvasHeight);
                 Engine::setScalingMode(scalingMode);
                 Engine::setPixelsPerUnit(pixelsPerUnit);
@@ -12202,6 +12344,7 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 }
                 // so Engine::onSceneLoaded fires, as for the exported start scene
                 SceneManager::setCurrentScene(sceneId);
+                loadtiming::phase("Start Scripts");
 
                 // By index, and guarded: a script here can call addChildScene(), which
                 // initializes another entry and appends to runtimeScenes. Initializing from
@@ -12236,6 +12379,7 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                     session->runtimeScenes[i].initializing = false;
                 }
                 SceneManager::endStartingScenes();
+                loadtiming::phase("Load Assets", false);
 
                 finalizeStart(sceneProject, session->runtimeScenes);
                 // the game's first frames: its scripts' start, its documents and pipelines
@@ -12279,7 +12423,7 @@ std::shared_ptr<editor::Project::PlaySession> editor::Project::buildRuntimeScene
                     // start, which an unsaved scene has no file for
                     const bool played = invSceneId == session->mainSceneId && sourceScene->playStateSnapshot &&
                                         !sourceScene->playStateSnapshot.IsNull();
-                    newEntry.copy = played ? createRuntimeCloneFromNode(sourceScene, sourceScene->playStateSnapshot)
+                    newEntry.copy = played ? createRuntimeCloneFromNode(sourceScene, sourceScene->playStateSnapshot, true)
                                            : createPlayRuntimeClone(sourceScene);
                     newEntry.ownedRuntime = true;
 
@@ -12378,6 +12522,8 @@ void editor::Project::retireReplacedRuntimeScenes() {
             }
             scene->getSystem<AudioSystem>()->stopSceneSounds();
             ObjectManager::forgetScene(scene);
+            // R39: an unloaded scene's runtime decals go now, as a player's deleted scene takes them
+            RuntimeDecals::clear(scene);
             // the unload ran their onDisable and onDestroy: this releases the instances
             if (conector.isLibraryConnected()) {
                 conector.cleanup(scene);
@@ -12398,100 +12544,114 @@ void editor::Project::registerSceneManager() {
     // it at Stop (SceneManager only lets it go)
     SceneManager::setPersistentSceneFactory([this]() { return createPersistentRuntimeScene(); }, [](Scene*) {});
     for (SceneProject& sceneProject : scenes) {
-        std::vector<uint32_t> stackSceneIds;
-        collectStartActiveScenes(sceneProject.id, stackSceneIds);
-
-        SceneManager::registerScene(sceneProject.id, sceneProject.name, [this, sceneId = sceneProject.id]() {
-            // what this load replaced goes, so a scene loaded again starts anew (as exported)
-            retireReplacedRuntimeScenes();
-
-            std::vector<size_t> currentStackIndices;
-            std::shared_ptr<PlaySession> session = buildRuntimeSceneStack(sceneId, currentStackIndices);
-            if (!session) return;
-
-            std::vector<uint32_t> activeSceneIds;
-            collectStartActiveScenes(sceneId, activeSceneIds);
-
-            std::vector<size_t> activeStackIndices;
-            for (uint32_t activeSceneId : activeSceneIds) {
-                auto it = std::find_if(session->runtimeScenes.begin(), session->runtimeScenes.end(),
-                    [activeSceneId](const PlayRuntimeScene& entry) {
-                        return entry.sourceSceneId == activeSceneId;
-                    });
-
-                if (it != session->runtimeScenes.end()) {
-                    activeStackIndices.push_back(std::distance(session->runtimeScenes.begin(), it));
-                }
-            }
-
-            for (size_t entryIndex : activeStackIndices) {
-                PlayRuntimeScene& entry = session->runtimeScenes[entryIndex];
-                if (!runtimeSceneOf(entry)) {
-                    continue;
-                }
-
-                if (entry.sourceSceneId == sceneId) {
-                    Engine::setScene(runtimeSceneOf(entry));
-                } else {
-                    Engine::addSceneLayer(runtimeSceneOf(entry));
-                }
-            }
-
-            // Scenes no longer in the current stack
-            std::vector<uint32_t> preservedSceneIds;
-            std::vector<size_t> staleIndices;
-            {
-                std::scoped_lock lock(playSessionMutex);
-                for (const PlayRuntimeScene& entry : session->runtimeScenes) {
-                    if (runtimeSceneOf(entry) && Engine::isSceneRunning(runtimeSceneOf(entry))) {
-                        collectInvolvedScenes(entry.sourceSceneId, preservedSceneIds);
-                    }
-                }
-
-                for (size_t i = 0; i < session->runtimeScenes.size(); i++) {
-                    PlayRuntimeScene& entry = session->runtimeScenes[i];
-                    // the persistent scene outlives every load
-                    if (!entry.initialized || entry.persistent || !runtimeSceneOf(entry)) continue;
-                    if (std::find(currentStackIndices.begin(), currentStackIndices.end(), i) != currentStackIndices.end()) continue;
-
-                    // a script added this scene's stack while this one was loading, so it
-                    // stays - along with the involved scenes that stack did not display
-                    if (std::find(preservedSceneIds.begin(), preservedSceneIds.end(), entry.sourceSceneId) != preservedSceneIds.end()) continue;
-
-                    entry.initialized = false;
-                    staleIndices.push_back(i);
-                }
-            }
-
-            // Outside the lock: a C++ script destructor can call back into the editor and
-            // would deadlock on it. Nothing is held across the call for the same reason
-            // runtimeScenes is re-read by index above.
-            for (size_t entryIndex : staleIndices) {
-                // a destructor in an earlier pass may have added this stack back
-                if (session->runtimeScenes[entryIndex].initialized) continue;
-
-                uint32_t sourceSceneId = session->runtimeScenes[entryIndex].sourceSceneId;
-                Scene* scene = runtimeSceneOf(session->runtimeScenes[entryIndex]);
-
-                // The exported load function deletes these scenes and drops their pointers,
-                // so getScenePtr() must not resolve them here either, and their sounds stop
-                SceneManager::removeScenePtr(sourceSceneId);
-                scene->getSystem<AudioSystem>()->stopSceneSounds();
-
-                if (conector.isLibraryConnected()) {
-                    conector.cleanup(scene);
-                } else {
-                    LuaBinding::cleanupLuaScripts(scene);
-                }
-            }
-        }, [this, sceneId = sceneProject.id]() {
-            // SceneManager::addChildScene() puts the scenes on screen
-            std::vector<size_t> stackIndices;
-            buildRuntimeSceneStack(sceneId, stackIndices);
-        }, stackSceneIds, [this, sceneId = sceneProject.id]() {
-            return collectPlaySceneResources(sceneId);
-        });
+        // a scene of a bundle Simulate Not Installed marks is unknown to the game until it mounts
+        // that bundle, as in a player without it (content bundles R40)
+        if (bundleplay::registers(sceneProject.id)) registerPlayScene(sceneProject);
     }
+}
+
+void editor::Project::registerPlayScenes(const std::vector<uint32_t>& sceneIds) {
+    for (uint32_t sceneId : sceneIds) {
+        if (SceneProject* sceneProject = getScene(sceneId)) registerPlayScene(*sceneProject);
+    }
+}
+
+void editor::Project::registerPlayScene(SceneProject& sceneProject) {
+    std::vector<uint32_t> stackSceneIds;
+    collectStartActiveScenes(sceneProject.id, stackSceneIds);
+
+    SceneManager::registerScene(sceneProject.id, sceneProject.name, [this, sceneId = sceneProject.id]() {
+        // what the game opens from here on is this stack's bundle's (the Play trace, content bundles R41)
+        bundleplay::sceneLoading(*this, sceneId);
+        // what this load replaced goes, so a scene loaded again starts anew (as exported)
+        retireReplacedRuntimeScenes();
+
+        std::vector<size_t> currentStackIndices;
+        std::shared_ptr<PlaySession> session = buildRuntimeSceneStack(sceneId, currentStackIndices);
+        if (!session) return;
+
+        std::vector<uint32_t> activeSceneIds;
+        collectStartActiveScenes(sceneId, activeSceneIds);
+
+        std::vector<size_t> activeStackIndices;
+        for (uint32_t activeSceneId : activeSceneIds) {
+            auto it = std::find_if(session->runtimeScenes.begin(), session->runtimeScenes.end(),
+                [activeSceneId](const PlayRuntimeScene& entry) {
+                    return entry.sourceSceneId == activeSceneId;
+                });
+
+            if (it != session->runtimeScenes.end()) {
+                activeStackIndices.push_back(std::distance(session->runtimeScenes.begin(), it));
+            }
+        }
+
+        for (size_t entryIndex : activeStackIndices) {
+            PlayRuntimeScene& entry = session->runtimeScenes[entryIndex];
+            if (!runtimeSceneOf(entry)) {
+                continue;
+            }
+
+            if (entry.sourceSceneId == sceneId) {
+                Engine::setScene(runtimeSceneOf(entry));
+            } else {
+                Engine::addSceneLayer(runtimeSceneOf(entry));
+            }
+        }
+
+        // Scenes no longer in the current stack
+        std::vector<uint32_t> preservedSceneIds;
+        std::vector<size_t> staleIndices;
+        {
+            std::scoped_lock lock(playSessionMutex);
+            for (const PlayRuntimeScene& entry : session->runtimeScenes) {
+                if (runtimeSceneOf(entry) && Engine::isSceneRunning(runtimeSceneOf(entry))) {
+                    collectInvolvedScenes(entry.sourceSceneId, preservedSceneIds);
+                }
+            }
+
+            for (size_t i = 0; i < session->runtimeScenes.size(); i++) {
+                PlayRuntimeScene& entry = session->runtimeScenes[i];
+                // the persistent scene outlives every load
+                if (!entry.initialized || entry.persistent || !runtimeSceneOf(entry)) continue;
+                if (std::find(currentStackIndices.begin(), currentStackIndices.end(), i) != currentStackIndices.end()) continue;
+
+                // a script added this scene's stack while this one was loading, so it
+                // stays - along with the involved scenes that stack did not display
+                if (std::find(preservedSceneIds.begin(), preservedSceneIds.end(), entry.sourceSceneId) != preservedSceneIds.end()) continue;
+
+                entry.initialized = false;
+                staleIndices.push_back(i);
+            }
+        }
+
+        // Outside the lock: a C++ script destructor can call back into the editor and
+        // would deadlock on it. Nothing is held across the call for the same reason
+        // runtimeScenes is re-read by index above.
+        for (size_t entryIndex : staleIndices) {
+            // a destructor in an earlier pass may have added this stack back
+            if (session->runtimeScenes[entryIndex].initialized) continue;
+
+            uint32_t sourceSceneId = session->runtimeScenes[entryIndex].sourceSceneId;
+            Scene* scene = runtimeSceneOf(session->runtimeScenes[entryIndex]);
+
+            // The exported load function deletes these scenes and drops their pointers,
+            // so getScenePtr() must not resolve them here either, and their sounds stop
+            SceneManager::removeScenePtr(sourceSceneId);
+            scene->getSystem<AudioSystem>()->stopSceneSounds();
+
+            if (conector.isLibraryConnected()) {
+                conector.cleanup(scene);
+            } else {
+                LuaBinding::cleanupLuaScripts(scene);
+            }
+        }
+    }, [this, sceneId = sceneProject.id]() {
+        // SceneManager::addChildScene() puts the scenes on screen
+        std::vector<size_t> stackIndices;
+        buildRuntimeSceneStack(sceneId, stackIndices);
+    }, stackSceneIds, [this, sceneId = sceneProject.id]() {
+        return collectPlaySceneResources(sceneId);
+    });
 }
 
 // The Play copy when the session built one, else the open scene, else a probe of its file
@@ -12535,6 +12695,10 @@ SceneResources editor::Project::collectPlaySceneResources(uint32_t sceneId) {
     cleanupPrefabsForScene(sceneId);
 
     return resources;
+}
+
+editor::SceneProject* editor::Project::findSceneProjectOfAddress(const void* scene) {
+    return scene ? findSceneProjectByScene(static_cast<Scene*>(const_cast<void*>(scene))) : nullptr;
 }
 
 editor::SceneProject* editor::Project::findSceneProjectByScene(Scene* scene) {
@@ -12587,6 +12751,14 @@ void editor::Project::start(uint32_t sceneId, const std::string& saveFor) {
         editor::getEditorHost().registerAlert("Cannot Play", busyReason);
         return;
     }
+
+    // the editor's startup (the Load Profiler, docs/specs/profiler-attribution.md R13): from here to
+    // the first frame after the played scene loaded; from now on loads can be late
+    loadtiming::setGameplay(true);
+    // (a load an earlier Play left open is closed first: this start is timed from now)
+    loadtiming::abandonLoad();
+    loadtiming::beginLoad(loadtiming::Kind::Startup, sceneProject->name);
+    loadtiming::phase("Play Start");
 
     // Play's Lua may now be interrupted when it runs away (Preferences > Diagnostics)
     EditorDiagnostics::setPlaying(true, sceneProject->name);
@@ -12793,6 +12965,9 @@ void editor::Project::stop(uint32_t sceneId) {
         return;
     }
     const diag::BusyScope busy("Stopping Play", 120'000);
+    loadtiming::setGameplay(false);
+    // a load Stop cut short ends here, and recording with it (the Edit mode records nothing)
+    loadtiming::abandonLoad();
     EditorDiagnostics::setPlaying(false, sceneProject->name);
     if (sceneProject->playState != ScenePlayState::STOPPED) journalPlay("stop");
     finishShaderWarmupRecording();
@@ -13032,6 +13207,9 @@ void editor::Project::stop(uint32_t sceneId) {
             // simulated focus, pause and rotation end with the Play, as the frame rate a script set
             Engine::resetApplicationState();
             editor::Platform::endPlaySimulation();
+
+            // the game's bundles: the Play trace compared with the bundles' contents (content bundles R41)
+            bundleplay::end(*this);
 
             session->stopCpuMs += threadCpuMs() - teardownCpuStart;
             lastStopCpuMs = session->stopCpuMs;

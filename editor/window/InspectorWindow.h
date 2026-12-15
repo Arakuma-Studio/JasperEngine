@@ -51,6 +51,7 @@ namespace jasperengine{
     struct ImageComponent;
     struct MeshComponent;
     class MeshSystem;
+    class RenderSystem;
     enum class FogField : uint8_t;
 }
 
@@ -94,6 +95,8 @@ namespace jasperengine::editor{
 
     // the Fog and Fog Zone inspectors' profile state (InspectorFogProfiles.cpp)
     struct InspectorFogState;
+    // the Post-processing Volume inspectors' state (InspectorPostProcessingVolumes.cpp)
+    struct InspectorPostVolumeState;
 
     struct InspectorVatState;
     struct InspectorVatStateDeleter{
@@ -188,6 +191,9 @@ namespace jasperengine::editor{
         // Entities hidden from the LocalEntity picker and rejected on drag-drop
         // (e.g. to prevent self-references)
         std::vector<Entity> excludeEntities;
+        // LocalEntity rows: why a GameObject cannot be the value for one of the edited GameObjects
+        // ("" when it can): a refused pick or drop changes nothing and the reason is shown
+        std::function<std::string(Entity edited, Entity value)> entityRefusal = nullptr;
         // Texture rows: one more square button after the row's own (the Normal Texture's
         // Sprite Normal Map wand), drawn with the rows' button size
         std::function<void(const ImVec2&)> extraButton = nullptr;
@@ -531,6 +537,9 @@ namespace jasperengine::editor{
         // the view stops: an edit still held goes to the file, nothing is held for later
         void leaveMaterialAsset();
         // a .physicsmaterial path field (drop from the Project window, pick, clear) with undo
+        // the material field of physicsMaterialRow over any value: drop, pick, clear call `set` (one undo step each)
+        bool physicsMaterialField(const std::string& id, const std::string& label, const std::string& help, const std::string& current, bool mixed,
+                                  const std::function<void(const std::string&)>& set);
         bool physicsMaterialRow(ComponentType cpType, const std::string& property, const std::string& label,
                                 SceneProject* sceneProject, const std::vector<Entity>& entities, const std::string& help = "");
         void drawCreateCrowdDialog();
@@ -552,6 +561,18 @@ namespace jasperengine::editor{
         void drawScenePlanarReflections(SceneProject* sceneProject, ImGuiTableFlags tableFlags);
         // the scene's Water Wakes map: resolution, area, fade
         void drawSceneWaterWakes(SceneProject* sceneProject, ImGuiTableFlags tableFlags);
+        void drawSceneSSAO(SceneProject* sceneProject, ImGuiTableFlags tableFlags);
+        void drawSceneSSAOPreview(SceneProject& host, const SceneProject& rendered);
+        void stopSSAOCompare();
+        bool ssaoSecondary = false;
+        struct SSAOCompare {
+            std::weak_ptr<RenderSystem> renderer;
+            uint32_t sceneId = NULL_PROJECT_SCENE;
+            uint32_t tag = 0;
+            Entity camera = NULL_ENTITY;
+            bool game = false;
+            int frame = -1;
+        } ssaoCompare;
         // S92: Render Mode and Anti-aliasing (MSAA) of the scene's screen HTML UI documents
         void drawSceneHtmlUi(SceneProject* sceneProject, ImGuiTableFlags tableFlags);
     public:
@@ -996,6 +1017,8 @@ namespace jasperengine::editor{
                               const reflect::FieldDesc& field, const std::string& path, const RowSettings& base);
         // what a component drawn by default shows after its rows (a warning)
         void drawDefaultComponentNotes(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities);
+        // Launch Pads and effectors (InspectorPhysicsVolumes.cpp, docs/specs/physics-gameplay-volumes.md R27)
+        void drawPhysicsVolumeNotes(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities);
 
         void drawTransform(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawMeshComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
@@ -1019,6 +1042,7 @@ namespace jasperengine::editor{
         void drawTitleArtRendererComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // S94 F49: InspectorSpriteSkin.cpp
         void drawSpriteSkinComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
+        void drawSpringBonesNotes(SceneProject* sceneProject, Entity entity);
         void drawLayoutGroupComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawCanvasGroupComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // the Pixel Perfect Camera (InspectorPixelArt.cpp, S41)
@@ -1049,7 +1073,7 @@ namespace jasperengine::editor{
         // S45 (InspectorSpriteSheet.cpp): the frame picker, Native Size, the Slicer writing a
         // texture's Sprite Mode, the legacy frames' Convert to Sprite Sheet
         void drawSheetFramePicker(ComponentType cpType, SceneProject* sceneProject, Entity entity, const SpriteSheetData& sheet);
-        void drawSpriteNativeSize(ComponentType cpType, SceneProject* sceneProject, Entity entity);
+        void drawSpriteNativeSize(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities);
         void openSpriteSlicer(ComponentType cpType, SceneProject* sceneProject, Entity entity, const std::string& texture);
         void drawLegacyFramesHeader(ComponentType cpType, SceneProject* sceneProject, Entity entity);
         SheetPreviewTextures sheetThumbnails;
@@ -1128,6 +1152,17 @@ namespace jasperengine::editor{
         // a profile edit's undo step, merging until the edit ends
         void pushFogProfileCommand(CommandHistory* history, Command* command, bool commit);
         Command* fogProfileEditCmd = nullptr;
+        // ---- Post-processing Volumes (InspectorPostProcessingVolumes.cpp, docs/specs/scene-rendering-controls.md R9, R10)
+        std::shared_ptr<InspectorPostVolumeState> postState;
+        InspectorPostVolumeState& postVolumeState();
+        // Mode, Size, Blend Distance, Priority, Weight, the Profile row, the profile's ticked
+        // fields and Add Field, the R3 / R6 warnings and the weight now (R9)
+        void drawPostProcessingVolumeComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
+        // the asset field and its menu (presets, Looks, the project's profiles, None), Used by N,
+        // New, Clone and Unlink (LinkPostProcessingProfileCmd)
+        void drawPostProcessingProfileRow(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities);
+        // a .postprofile picked in the Project window (R10); edits through pushFogProfileCommand
+        void drawPostProcessingProfileAsset(const std::filesystem::path& asset);
         // drawn by the next propertyHeader before the row's label (the Fog's Set by profile box)
         std::function<void()> propertyLabelPrefix;
         // shown by the next propertyHeader while its label is hovered (a script property's `tooltip`, S106 R115)

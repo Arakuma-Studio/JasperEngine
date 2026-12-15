@@ -34,6 +34,13 @@ The `Test` table of a test file (`engine/core/script/binding/stubs/Test.lua` has
 `Test.case`, `Test.config`, `Test.setup`, `Test.teardown`, `Test.check`, `Test.assert`,
 `Test.equal`, `Test.near`, `Test.fail`, `Test.skip`, `Test.waitFrames`, `Test.waitGameSeconds`,
 `Test.waitUntil`, `Test.capture`, `Test.expectError`, `Test.log`, `Test.target`.
+`check` (and `check_script` on a test file) runs a test file's top level with this table, so it
+reports syntax errors and misuse at load (a `Test.check` outside a case, a refused option, a
+duplicate name) without running a case.
+An option may be computed (`local SCENE = "scenes/Level2.scene"; Test.config{scene = SCENE}`): the
+case runs with it (its session starts once more when the file names a scene, data, replay, frame
+rate or resolution the listing could not read). The Test Runner's list and a `tag:` filter read
+only string literals, and `mode` must be one: a computed `mode` is an error.
 
 - **Play Mode** cases run each in a fresh Play session: the case's scene (default the start scene),
   the fixed delta `1/fixedFps`, `math.randomseed(seed)` before any script's `init`, the Game view at
@@ -54,6 +61,26 @@ The `Test` table of a test file (`engine/core/script/binding/stubs/Test.lua` has
   runs. A checkpoint that differs fails the case as `divergence`, naming the frame and the probes
   or values that differ; with `divergence: warn` it is a warning. Checkpoints compare only for a
   recording from Play's start made on the same platform.
+- **Performance budgets** (`docs/specs/replay-transport-and-benchmark.md`): a replay case may fix
+  frame-time budgets, in milliseconds per frame, over the recording's frames:
+
+  ```lua
+  Test.case("The boss fight holds 60 fps", {replay = "Input/boss.input.json",
+                                            perf = {p95Ms = 16.6, maxMs = 50, warmupFrames = 60}}, function(t)
+      Test.waitUntil(function() return not InputRecording.isReplaying() end, {frames = 20000})
+  end)
+  ```
+
+  Every replayed frame past `warmupFrames` is timed (the wall time between the runner's frames, one
+  game frame each), and the case lasts until the replay ends. Each of `p50Ms`, `p95Ms`, `p99Ms`,
+  `maxMs` and `meanMs` the run exceeds is a failure of kind `perf_budget` ("frame time p95 23.4 ms
+  over the budget 16.6 ms (frames 60-1799, worst frame 1834: 41.2 ms)"), JUnit `<failure
+  type="perf_budget">`. The case's result has `perf {frames, warmup_frames, frame_ms {mean, p50, p95,
+  p99, max}, budget, worst_frames [{frame, ms}]}` whether it passed or not. Budgets are fixed
+  numbers: nothing measures a baseline or adjusts them. In the editor the timed frame is the
+  editor's whole frame (its windows included): keep headroom, or run a Development player with
+  `--run-tests`, which times the game alone on the device. `run_tests` then suggests replaying to
+  just before the worst frame (`play {input, pause_at}`) with `capture_profile`.
 
 ## Play Data
 

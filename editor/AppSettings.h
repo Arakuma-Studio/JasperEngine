@@ -257,8 +257,9 @@ struct ProfilerSettings {
     bool showRendering = true;
     bool showMemory = true;
     bool showMonitors = true;
-    int cpuView = 0;             // detail pane: 0 Hierarchy, 1 Timeline
-    int sortColumn = 1;          // Hierarchy: 0 name, 1 total, 2 self, 3 calls
+    bool showAssetLoading = true;   // the Asset Loading module (docs/specs/profiler-attribution.md R22)
+    int cpuView = 0;             // detail pane: 0 Hierarchy, 1 Timeline, 2 Flat
+    int sortColumn = 1;          // Hierarchy and Flat: 0 name, 1 total, 2 self, 3 calls, 4 GC Alloc, 5 GC Alloc Calls
     bool sortAscending = false;
     bool pauseOnSpike = false;   // stop recording on a frame over pauseOverMs
     float pauseOverMs = 50.0f;
@@ -269,6 +270,7 @@ struct ProfilerSettings {
     bool operator==(const ProfilerSettings& other) const {
         return budgetFps == other.budgetFps && showCpu == other.showCpu && showGpu == other.showGpu &&
             showRendering == other.showRendering && showMemory == other.showMemory && showMonitors == other.showMonitors &&
+            showAssetLoading == other.showAssetLoading &&
             cpuView == other.cpuView && sortColumn == other.sortColumn && sortAscending == other.sortAscending &&
             pauseOnSpike == other.pauseOnSpike && pauseOverMs == other.pauseOverMs && memoryGroup == other.memoryGroup &&
             monitors == other.monitors && debuggerMode == other.debuggerMode;
@@ -424,6 +426,11 @@ public:
 
     static CrashReportsLocations getCrashReportsLocations(const std::filesystem::path& projectFile);
     static bool setCrashReportsLocations(const std::filesystem::path& projectFile, const CrashReportsLocations& value);
+
+    // content-bundles R27: where this machine keeps the project's secret bundle key file (outside
+    // the project; JASPER_BUNDLE_SIGNING_KEY wins over it). Empty: none set
+    static std::filesystem::path getBundleSigningKeyPath(const std::filesystem::path& projectFile);
+    static bool setBundleSigningKeyPath(const std::filesystem::path& projectFile, const std::filesystem::path& secretFile);
 
     // Initialization
     // preferUserDirectory: keep the files in the per-user config directory unless the working

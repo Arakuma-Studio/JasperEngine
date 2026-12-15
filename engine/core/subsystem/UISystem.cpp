@@ -2040,10 +2040,14 @@ bool UISystem::fitTextAutoSize(TextComponent& text, const RectTransformComponent
         text.autoFontSize = 0;
         return changed && text.loaded && effectiveFontSize(text) != text.atlasFontSize;
     }
+    // the text createOrUpdateText draws (Edit mode's localized message, D-15)
+    const std::string& drawn = text.localizedPreview.empty() ? text.text : text.localizedPreview;
     const unsigned int fitted = TextAlignment::fitSize(text.fontSizeMin, text.fontSizeMax, [&](unsigned int size){
         float width = 0.0f, height = 0.0f;
-        text.stbtext->measure(text.text, size, layout.width, text.fixedWidth, text.multiline, width, height);
-        return (!text.fixedWidth || width <= (float)layout.width) && (!text.fixedHeight || height <= (float)layout.height);
+        bool brokeWord = false;
+        text.stbtext->measure(drawn, size, layout.width, text.fixedWidth, text.multiline, width, height, &brokeWord);
+        // TMP Auto Size: a word broken between its letters does not fit (only Min's size breaks it)
+        return !brokeWord && (!text.fixedWidth || width <= (float)layout.width) && (!text.fixedHeight || height <= (float)layout.height);
     });
     text.autoFontSize = fitted;
     return fitted != text.atlasFontSize;
@@ -2056,13 +2060,15 @@ unsigned int UISystem::fitBitmapTextAutoSize(const TextComponent& text, const Re
     const unsigned int maxScale = std::max(text.fontSizeMax / native, 1u);
     const unsigned int minScale = std::clamp((std::max(text.fontSizeMin, 1u) + native - 1) / native, 1u, maxScale);
     const bool wrap = text.fixedWidth && text.multiline;
+    const std::string& drawn = text.localizedPreview.empty() ? text.text : text.localizedPreview;
     const unsigned int k = TextAlignment::fitSize(minScale, maxScale, [&](unsigned int scale){
         const float unit = getBitmapTextUnit((int)scale);
         // as BitmapText::createText lays it out
         const int widthPx = (int)std::floor((float)layout.width / unit + 1e-4f);
         int width = 0, height = 0;
-        pixelart::BitmapText::measure(font, text.text, wrap, widthPx, width, height);
-        return (!text.fixedWidth || std::ceil((float)width * unit - 1e-4f) <= (float)layout.width) &&
+        bool brokeWord = false;
+        pixelart::BitmapText::measure(font, drawn, wrap, widthPx, width, height, &brokeWord);
+        return !brokeWord && (!text.fixedWidth || std::ceil((float)width * unit - 1e-4f) <= (float)layout.width) &&
                (!text.fixedHeight || std::ceil((float)height * unit - 1e-4f) <= (float)layout.height);
     });
     return k * native;
@@ -2304,7 +2310,8 @@ void UISystem::applySafeArea(SafeAreaComponent& safeArea, RectTransformComponent
     const float screenHeight = Screen::getSafeAreaCanvasHeight();
     const float sx = screenWidth > 0.0f ? canvasWidth / screenWidth : 1.0f;
     const float sy = screenHeight > 0.0f ? canvasHeight / screenHeight : 1.0f;
-    const Rect safe = safeArea.includeExtraInsets ? Screen::getSafeArea() : Screen::getDeviceSafeArea();
+    const Rect safe = neutralSafeArea ? Rect(0.0f, 0.0f, screenWidth, screenHeight)
+                                      : (safeArea.includeExtraInsets ? Screen::getSafeArea() : Screen::getDeviceSafeArea());
     const float safeLeft = safe.getX() * sx;
     const float safeRight = (safe.getX() + safe.getWidth()) * sx;
     // Screen's rectangle is top-left; a 2D (y-up) camera puts layout's "top" at the screen's
@@ -2383,25 +2390,44 @@ void UISystem::relayoutForReference(){
     update(0);
 }
 
+bool UISystem::hasInsetSafeAreaPanel(){
+    if (scene->getComponentArray<SafeAreaComponent>()->size() == 0)
+        return false;
+    const Rect safe = Screen::getSafeArea();
+    return safe.getX() != 0.0f || safe.getY() != 0.0f || safe.getWidth() != Screen::getSafeAreaCanvasWidth() ||
+           safe.getHeight() != Screen::getSafeAreaCanvasHeight();
+}
+
 void UISystem::pushStoredLayout(){
-    if (storedLayoutDepth++ > 0 || !hasViewOnlyLayout())
+    if (storedLayoutDepth++ > 0)
         return;
-    anchorReferenceWidth = storedReferenceWidth > 0.0f ? storedReferenceWidth : viewReferenceWidth;
-    anchorReferenceHeight = storedReferenceHeight > 0.0f ? storedReferenceHeight : viewReferenceHeight;
+    neutralSafeArea = true;
+    storedLayoutMoved = storedLayoutDiffers();
+    if (!storedLayoutMoved)
+        return;
+    if (hasViewOnlyLayout()){
+        anchorReferenceWidth = storedReferenceWidth > 0.0f ? storedReferenceWidth : viewReferenceWidth;
+        anchorReferenceHeight = storedReferenceHeight > 0.0f ? storedReferenceHeight : viewReferenceHeight;
+    }
     relayoutForReference();
 }
 
 void UISystem::popStoredLayout(){
     if (storedLayoutDepth == 0 || --storedLayoutDepth > 0)
         return;
-    if (anchorReferenceWidth == viewReferenceWidth && anchorReferenceHeight == viewReferenceHeight)
+    const bool moved = storedLayoutMoved;
+    storedLayoutMoved = false;
+    if (!moved && anchorReferenceWidth == viewReferenceWidth && anchorReferenceHeight == viewReferenceHeight){
+        neutralSafeArea = false;
         return;
+    }
     // an edit made meanwhile (an Inspector or MCP value) turns into anchor offsets in the layout
     // it was made in, before the view's moves it
     {
         JE_PROFILE_SCOPE("UI Stored Layout");
         update(0);
     }
+    neutralSafeArea = false;
     anchorReferenceWidth = viewReferenceWidth;
     anchorReferenceHeight = viewReferenceHeight;
     relayoutForReference();

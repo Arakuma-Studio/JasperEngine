@@ -347,7 +347,7 @@ bool TextureCooker::plan(TextureCookCache& cache, const TextureCookRequest& requ
             for (TextureData& face : faces)
                 face.releaseImageData();
             return true;
-        }, step ? stepVariant(request.step) : std::string())){
+        }, step ? stepVariant(request.step) : std::string(), &out.sourceStamp)){
         if (error.empty())
             error = "cannot read " + request.assetPath;
         return false;

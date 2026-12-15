@@ -3,6 +3,10 @@
 
 // W1: the Inspector: get_entity, components (add, remove, reset, copy/paste values),
 // set_properties (every property type), set_transform, list_component_types
+#include "animation/ClipBinding.h"
+#include "animation/SpringBones.h"
+#include "component/SpringBonesComponent.h"
+#include "command/type/PropertyCmd.h"
 #include "preset/Preset.h"
 #include "pixelart/PixelPerfectEditor.h"
 #include "McpTools.h"
@@ -42,6 +46,7 @@
 #include "command/type/MultiPropertyCmd.h"
 #include "command/type/ObjectTransformCmd.h"
 #include "command/type/RemoveComponentCmd.h"
+#include "component/CameraFollowComponent.h"
 #include "component/FogComponent.h"
 #include "component/GridComponent.h"
 #include "component/LevelComponent.h"
@@ -254,6 +259,13 @@ void getEntityTool(const CallPtr& call) {
     }
     // the size of what it draws (an imported model's, to choose its scale): its meshes and its children's
     if (Json bounds = McpValues::meshBoundsJson(registry, entity); !bounds.is_null()) data["bounds"] = std::move(bounds);
+    // a model whose meshes are being built again (a new import of its file reloads it on a later
+    // frame) has no bounds, or old ones, until get_model_info's loading is false
+    if (McpValues::isModelLoading(project, scene->id, entity)) {
+        data["loading"] = true;
+        data["next"] = {{"tool", "get_model_info"}, {"arguments", {{"entity", entity}}},
+                        {"note", "its meshes are being built again: read again once get_model_info's loading is false"}};
+    }
 
     // prefab instance membership and overrides
     Prefab::ObjectOverrides overrides;
@@ -563,6 +575,53 @@ Json readBack(Project* project, SceneProject* scene, Entity entity, const std::v
     return out;
 }
 
+// Camera Follow obstacle avoidance (indicators-camera-avoidance-stick-response R21): a call that
+// leaves Avoid Obstacles on with a Min Distance the offset never reaches, or with no layer to hit,
+// is refused with the fix; "" otherwise. The values the call sets count, the others are the component's
+std::string followAvoidanceError(SceneProject* scene, const std::vector<Entity>& entities, const std::vector<McpValues::Change>& changes) {
+    bool touched = false;
+    for (const McpValues::Change& change : changes) {
+        if (change.component == ComponentType::CameraFollowComponent &&
+            (change.property == "avoidObstacles" || change.property == "obstacleMinDistance" || change.property == "offset" ||
+             change.property == "lookAtOffset" || change.property == "obstacleLayers"))
+            touched = true;
+    }
+    if (!touched) return {};
+    for (Entity entity : entities) {
+        const CameraFollowComponent* follow = scene->scene->findComponent<CameraFollowComponent>(entity);
+        if (!follow) continue;
+        bool avoid = follow->avoidObstacles;
+        Vector3 lookAtOffset = follow->lookAtOffset;
+        float minDistance = follow->obstacleMinDistance;
+        Vector3 offset = follow->offset;
+        uint32_t layers = follow->obstacleLayers;
+        for (const McpValues::Change& change : changes) {
+            if (change.component != ComponentType::CameraFollowComponent || change.op != "set") continue;
+            const Json& v = change.value;
+            if (change.property == "avoidObstacles" && v.is_boolean()) avoid = v.get<bool>();
+            else if (change.property == "obstacleMinDistance" && v.is_number()) minDistance = v.get<float>();
+            else if (change.property == "obstacleLayers" && v.is_number_integer()) layers = (uint32_t)v.get<long long>();
+            else if ((change.property == "offset" || change.property == "lookAtOffset") && v.is_array() && v.size() == 3 &&
+                     v[0].is_number() && v[1].is_number() && v[2].is_number())
+                (change.property == "offset" ? offset : lookAtOffset) = Vector3(v[0].get<float>(), v[1].get<float>(), v[2].get<float>());
+        }
+        if (!avoid) continue;
+        // the cast runs from the pivot (target + lookAtOffset) to the camera (target + offset)
+        const float length = (offset - lookAtOffset).length();
+        char text[320];
+        if (length > 0.0f && minDistance >= length) {
+            std::snprintf(text, sizeof(text),
+                          "obstacleMinDistance %g is not below the pivot distance %g (offset - lookAtOffset): the camera could never be "
+                          "pulled in. Lower obstacleMinDistance below %g (or lengthen offset).", minDistance, length, length);
+            return text;
+        }
+        if (layers == 0)
+            return "obstacleLayers is 0 (Nothing): no obstacle could block the camera. Set the layers walls are on (1 = Default) "
+                   "or turn avoidObstacles off.";
+    }
+    return {};
+}
+
 // A Fog look field its profile sets: a write would not show beneath the profile, so it is refused
 // with both ways to change it (docs/specs/S101-vapor.md R43); "" when every change writes normally.
 // A call that links or unlinks the profile itself writes against what it links.
@@ -654,7 +713,8 @@ void setPropertiesTool(const CallPtr& call) {
     for (const McpValues::Change& change : changes) {
         if (refuseMapOwned(call, project, scene, entities, change.component, change.property)) return;
     }
-    error = profileSetFogFieldError(project, scene, entities, changes);
+    error = followAvoidanceError(scene, entities, changes);
+    if (error.empty()) error = profileSetFogFieldError(project, scene, entities, changes);
     if (!error.empty()) {
         call->fail(error);
         return;
@@ -727,6 +787,16 @@ void setPropertiesTool(const CallPtr& call) {
                                  "GameObject's own copy (undo relinks). To change a colour or a shader parameter on this "
                                  "object only and keep the link: set_shader_uniform {name, value, submesh, override: true}.";
         data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + next : next;
+    }
+    // #1066: a 2D scene's camera made perspective keeps its sorting order while its depth test is off
+    if (std::any_of(changes.begin(), changes.end(), [](const McpValues::Change& c) {
+            return c.component == ComponentType::CameraComponent && c.property == "type"; })) {
+        for (Entity entity : entities) {
+            const std::string next = depthTest2DNext(current, entity);
+            if (next.empty()) continue;
+            data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + next : next;
+            break;
+        }
     }
     const std::string bakeNext = lightingtools::bakeNext(project, sceneId, bake);
     if (!bakeNext.empty())
@@ -968,9 +1038,101 @@ void addComponentTool(const CallPtr& call) {
             }
         }
     }
+    // Spring Bones (skeleton-sharing-spring-bones-variations.md R37): its chains from preset and
+    // chain_roots (or found by name), checked before anything is added
+    // (values: {spring_bones: {preset, chain_roots}}: options of the add, not properties)
+    Json values = args.contains("values") ? args["values"] : Json();
+    Json springOptions = Json::object();
+    if (values.is_object()) {
+        for (auto it = values.begin(); it != values.end(); ++it) {
+            const reflect::ComponentDesc* desc = reflect::findByKey(it.key());
+            if (!desc || desc->type != ComponentType::SpringBonesComponent || !it.value().is_object()) continue;
+            for (const char* option : {"preset", "chain_roots"}) {
+                if (it.value().contains(option)) springOptions[option] = it.value()[option];
+            }
+        }
+        std::vector<std::string> emptied;
+        for (auto it = values.begin(); it != values.end(); ++it) {
+            const reflect::ComponentDesc* desc = reflect::findByKey(it.key());
+            if (desc && desc->type == ComponentType::SpringBonesComponent && it.value().is_object()) {
+                it.value().erase("preset");
+                it.value().erase("chain_roots");
+                if (it.value().empty()) emptied.push_back(it.key());
+            }
+        }
+        for (const std::string& key : emptied) values.erase(key);
+        if (values.empty()) values = Json();
+    }
+    std::vector<std::pair<Entity, std::vector<SpringBoneChain>>> springChains;
+    const bool addsSprings = std::find(types.begin(), types.end(), ComponentType::SpringBonesComponent) != types.end();
+    if (!springOptions.empty() && !addsSprings) {
+        call->fail("preset and chain_roots are options of adding Spring Bones: add_component {component: \"spring_bones\", values: "
+                   "{spring_bones: {preset: \"tail\", chain_roots: [\"Tail1\"]}}}.");
+        return;
+    }
+    if (addsSprings) {
+        if (springOptions.contains("preset") && !springOptions["preset"].is_string()) {
+            call->fail("values.spring_bones.preset: hair, tail, cloth or antenna, as values: {spring_bones: {preset: \"tail\"}}.");
+            return;
+        }
+        if (springOptions.contains("chain_roots") && (!springOptions["chain_roots"].is_array() ||
+                !std::all_of(springOptions["chain_roots"].begin(), springOptions["chain_roots"].end(), [](const Json& j) { return j.is_string(); }))) {
+            call->fail("values.spring_bones.chain_roots: bone names, as values: {spring_bones: {chain_roots: [\"Tail1\"]}}.");
+            return;
+        }
+        const std::string preset = springOptions.value("preset", std::string());
+        const std::vector<std::string>& presets = anim::springPresetNames();
+        if (!preset.empty() && std::find(presets.begin(), presets.end(), preset) == presets.end()) {
+            call->fail("values.spring_bones.preset \"" + preset + "\": hair, tail, cloth or antenna.");
+            return;
+        }
+        for (Entity entity : entities) {
+            // one that has Spring Bones already changes only when chains are asked for
+            if (springOptions.empty() && scene->scene->findComponent<SpringBonesComponent>(entity)) continue;
+            std::vector<SpringBoneChain> chains;
+            if (const SpringBonesComponent* existing = scene->scene->findComponent<SpringBonesComponent>(entity)) chains = existing->chains;
+            std::vector<std::string> roots;
+            if (springOptions.contains("chain_roots")) {
+                for (const Json& root : springOptions["chain_roots"]) roots.push_back(root.get<std::string>());
+            } else {
+                for (Entity found : anim::findSpringChainRoots(scene->scene, entity)) roots.push_back(scene->scene->getEntityName(found));
+            }
+            for (const std::string& root : roots) {
+                if (anim::findSpringBone(scene->scene, entity, root) == NULL_ENTITY) {
+                    // the bone names that look nearest, to say what was meant
+                    std::vector<std::pair<int, std::string>> near;
+                    std::vector<Entity> stack = {entity};
+                    std::string lower = root;
+                    for (char& c : lower) c = (char)std::tolower((unsigned char)c);
+                    while (!stack.empty() && near.size() < 4096) {
+                        const Entity current = stack.back();
+                        stack.pop_back();
+                        std::string name = scene->scene->getEntityName(current);
+                        std::string key = name;
+                        for (char& c : key) c = (char)std::tolower((unsigned char)c);
+                        int score = (int)std::max(key.size(), lower.size());
+                        if (key.find(lower) != std::string::npos || lower.find(key) != std::string::npos) score = 0;
+                        else for (size_t k = 0; k < std::min(key.size(), lower.size()) && key[k] == lower[k]; k++) score--;
+                        if (current != entity) near.push_back({score, name});
+                        for (Entity child : anim::getChildren(scene->scene, current)) stack.push_back(child);
+                    }
+                    std::sort(near.begin(), near.end());
+                    std::string list;
+                    for (size_t k = 0; k < near.size() && k < 5; k++) list += (k ? ", " : "") + near[k].second;
+                    call->fail("values.spring_bones.chain_roots: no bone named \"" + root + "\" under \"" + scene->scene->getEntityName(entity) + "\"" +
+                               (list.empty() ? std::string(" (it has no GameObjects under it)") : " (nearest: " + list + ")") + "; nothing was added.");
+                    return;
+                }
+                bool known = false;
+                for (const SpringBoneChain& chain : chains) known = known || chain.rootBone == root;
+                if (!known) chains.push_back(anim::springChainFor(root, preset));
+            }
+            springChains.push_back({entity, chains});
+        }
+    }
     std::vector<McpValues::Change> changes;
-    if (args.contains("values") && !args["values"].is_null()) {
-        if (!McpValues::parseChanges(args["values"], changes, error)) {
+    if (!values.is_null()) {
+        if (!McpValues::parseChanges(values, changes, error)) {
             call->fail("values: " + error);
             return;
         }
@@ -1064,7 +1226,13 @@ void addComponentTool(const CallPtr& call) {
             return SourceEffectEdit::addEffectCommand(project, sceneId, entities, effect, why);
         });
     }
-    if (added.empty() && changes.empty()) {
+    for (const auto& [entity, chains] : springChains) {
+        steps->addStep([project, sceneId, entity = entity, chains = chains](std::string& why) -> Command* {
+            why = "Could not set the Spring Bones' chains.";
+            return new PropertyCmd<std::vector<SpringBoneChain>>(project, sceneId, entity, ComponentType::SpringBonesComponent, "chains", chains);
+        });
+    }
+    if (added.empty() && changes.empty() && springChains.empty()) {
         delete steps;
         call->fail("Every GameObject has that component already (set its values with set_properties).",
                    Json{{"skipped", skipped}});
@@ -1114,6 +1282,27 @@ void addComponentTool(const CallPtr& call) {
     }
     Json result{{"scene_id", sceneId}, {"added", added}, {"skipped", skipped}};
     if (!legacyModels.empty()) result["reloaded"] = reloaded;
+    if (!springChains.empty()) {
+        Json springs = Json::array();
+        bool none = false;
+        for (const auto& [entity, chains] : springChains) {
+            Json list = Json::array();
+            for (const SpringBoneChain& chain : chains) {
+                std::vector<Entity> bones;
+                std::vector<int> parents;
+                anim::springChainBones(after, entity, chain, bones, parents);
+                list.push_back(Json{{"name", chain.name}, {"root", chain.rootBone}, {"bones", bones.size()}});
+            }
+            none = none || list.empty();
+            springs.push_back(Json{{"entity", entity}, {"chains", list}});
+        }
+        result["spring_bones"] = springs;
+        result["next"] = none
+            ? "No bone is named like hair, a tail, an ear, a skirt, a cape, cloth or an antenna: name the chains' first bones in "
+              "add_component {component: \"spring_bones\", values: {spring_bones: {chain_roots: [\"Tail1\"], preset: \"tail\"}}}."
+            : "Tune a chain with set_properties {springbones: {\"chains[0].damping\": 0.4}} and check it with "
+              "sample_animation_pose {simulate_seconds: 3, impulse: [0, 0, 2]}.";
+    }
     Json presetsApplied = Json::array();
     for (AddComponentCmd* cmd : *addCmds) {
         for (const std::string& applied : cmd->appliedPresets()) presetsApplied.push_back(applied);
@@ -1640,14 +1829,14 @@ void registerComponentTools(McpRegistry& registry) {
         tool.name = "add_component";
         tool.title = "Add Component";
         tool.description =
-            "Add components to GameObjects, optionally with initial values (as set_properties); ones having it are "
-            "skipped, except AudioSource, which adds another. Names: list_component_types. Colliders: edit_colliders.";
+            "Add components to GameObjects, with optional values (as set_properties); ones already there are "
+            "skipped (AudioSource adds another). Names: list_component_types. Colliders: edit_colliders.";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"entity", entityRef()},
             {"entities", entities()},
             {"component", componentsArgSchema("")},
-            {"values", anyObject("{component: {property: value}}")}
+            {"values", anyObject("{component: {property: value}}; spring_bones also: preset, chain_roots")}
         }, {"component"});
         tool.handler = addComponentTool;
         registry.addTool(std::move(tool));

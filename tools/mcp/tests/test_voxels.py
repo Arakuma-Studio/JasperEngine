@@ -597,7 +597,9 @@ async def test_navigation_dirty_after_edit(ed: Editor):
 
 async def test_budgets_cave_world(ed: Editor):
     """AC40, R57: reference content (256 x 128 x 256 at 1 m, Cave Entrance over a terrain) from three
-    cameras: chunks, triangles and memory per tier within budget. Counts, not milliseconds."""
+    cameras the volume streams around: chunks, triangles and memory per tier within budget. Counts, not
+    milliseconds; each reading is the settled set of its camera and tier, never an empty one."""
+    began = time.monotonic()
     await setup(ed)
     made = await ed.call("create_scene", name="CaveWorld", type="3D", path="scenes/CaveWorld")
     scene = made["scene"]["id"]
@@ -613,21 +615,39 @@ async def test_budgets_cave_world(ed: Editor):
     done = await finished(ed, await ed.call("generate_voxels", entity=entity, source="preset", preset="cave_entrance", seed=1,
                                             terrain=terrain["entity_id"], keep_edits=False))
     ed.check_eq(done["status"], "succeeded", f"{done}")
-    camera = await ed.call("create_entity", name="Probe", type="camera")
+    # The volume streams around its Focus (else the Scene view's camera): the Probe, looking at the world
+    camera = (await ed.call("create_entity", name="Probe", type="camera"))["entity_id"]
+    await ed.call("set_properties", entity=camera, values={"camera": {"target": [0, 20, 0]}})
+    await ed.call("set_properties", entity=entity, values={"voxelvolume": {"focus": camera}})
+    print(f"     [bench] voxels setup: {time.monotonic() - began:.1f} s")
     cameras = [[0, 60, 0], [-120, 60, -120], [120, 30, 0]]
-    for tier, (max_chunks, max_triangles) in GPU_BUDGETS.items():
-        await ed.call("set_properties", entity=entity, values={"voxelvolume": {"quality": tier.lower()}})
-        for position in cameras:
-            await ed.call("set_transform", entity=camera["entity_id"], position=position)
-            deadline = time.monotonic() + 300
-            stats = None
-            while time.monotonic() < deadline:
+    # Each camera reads every tier, the tiers in alternate order so a camera starts at the tier the last
+    # one ended on: a move and a change of levels (High 4, Medium and Low 3) each build a new set, while
+    # Medium <-> Low at one camera keeps the same blocks (same levels and radius), so 6 sets, not 9
+    tiers = list(GPU_BUDGETS)
+    readings: dict[str, set] = {tier: set() for tier in tiers}
+    for index, position in enumerate(cameras):
+        await ed.call("set_transform", entity=camera, position=position)
+        for tier in (tiers if index % 2 == 0 else tiers[::-1]):
+            max_chunks, max_triangles = GPU_BUDGETS[tier]
+            started = time.monotonic()
+            await ed.call("set_properties", entity=entity, values={"voxelvolume": {"quality": tier.lower()}})
+            deadline = started + 300
+            # (a change reaches the volume in the scene's next frame)
+            while True:
                 await ed.call("wait", frames=5)
                 stats = await ed.call("sample_voxels", entity=entity, mode="stats")
-                if stats["jobs_pending"] == 0 and stats["chunks"] > 0:
+                if (stats["settled"] and stats["jobs_pending"] == 0) or time.monotonic() > deadline:
                     break
             print(f"     [bench] voxels {tier} camera {position}: {stats['chunks']} chunks, {stats['triangles']} triangles, "
-                  f"cpu {stats['memory']['total']} B, mesh {stats['memory']['mesh']} B")
+                  f"levels {stats['levels']}, cpu {stats['memory']['total']} B, mesh {stats['memory']['mesh']} B, "
+                  f"settled {stats['settled']}, jobs {stats['jobs_pending']}, {time.monotonic() - started:.1f} s")
+            ed.check(stats["settled"] and stats["jobs_pending"] == 0, f"{tier} {position}: the set settles within 300 s: {stats}")
+            ed.check(stats["chunks"] > 0 and stats["triangles"] > 0, f"{tier} {position}: the world is on screen: {stats}")
             ed.check(stats["chunks"] <= max_chunks, f"{tier} {position}: {stats['chunks']} chunks over {max_chunks}")
             ed.check(stats["triangles"] <= max_triangles, f"{tier} {position}: {stats['triangles']} triangles over {max_triangles}")
             ed.check(stats["budgets"]["desktop"]["mesh_over"] is False and stats["budgets"]["desktop"]["cpu_over"] is False, f"{stats['budgets']}")
+            readings[tier].add((stats["chunks"], stats["triangles"]))
+    for tier in tiers:
+        ed.check(len(readings[tier]) > 1, f"{tier}: the three cameras see different parts of the world: {readings[tier]}")
+    print(f"     [bench] voxels budgets: {time.monotonic() - began:.1f} s")

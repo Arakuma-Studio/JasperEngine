@@ -204,7 +204,8 @@ bool D3D11Context::create(const D3D11ContextConfig& config) {
     if (width <= 0) width = 1;
     if (height <= 0) height = 1;
 
-    UINT flags = D3D11_CREATE_DEVICE_SINGLETHREADED | D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+    // SokolAsyncCreate creates shaders on a worker using the same device as the render thread.
+    UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
 #if defined(_DEBUG) || defined(SOKOL_DEBUG)
     flags |= D3D11_CREATE_DEVICE_DEBUG;
 #endif

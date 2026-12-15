@@ -66,6 +66,7 @@ namespace {
     const char* const materialModeKey = "materialCreationMode";
     // S105 R15: one value for every platform, as the bake reads one lightmap UV set
     const char* const lightmapUvsKey = "generateLightmapUvs";
+    const char* const collapseRootKey = "collapseSingleRoot";
 
     template<class E, size_t N>
     const EnumName<E>& entryOf(const EnumName<E> (&table)[N], E value){
@@ -291,6 +292,7 @@ const std::vector<std::string>& editor::modelImporterKeys(){
         std::vector<std::string> all(std::begin(settingKeys), std::end(settingKeys));
         all.push_back(materialModeKey);
         all.push_back(lightmapUvsKey);
+        all.push_back(collapseRootKey);
         return all;
     }();
     return keys;
@@ -314,6 +316,7 @@ bool ModelImportSettings::parse(const YAML::Node& node, ModelImportSettings& out
     readValues(r, out.values);
     r.enumeration(materialModeKey, materialModeNames, out.materialCreationMode);
     r.boolean(lightmapUvsKey, out.values.generateLightmapUVs);
+    r.boolean(collapseRootKey, out.collapseSingleRoot);
     if (const YAML::Node platforms = node["platforms"]){
         if (!platforms.IsMap()){
             r.fail("platforms", "expected a map of desktop, mobile, web");
@@ -340,6 +343,8 @@ bool ModelImportSettings::parse(const YAML::Node& node, ModelImportSettings& out
                         pr.fail(key, "is a setting of the model, not of a platform");
                 if (block[lightmapUvsKey])
                     pr.fail(lightmapUvsKey, "is one value for every platform (the baked lighting reads one lightmap UV set)");
+                if (block[collapseRootKey])
+                    pr.fail(collapseRootKey, "is one value for every platform (the FBX is converted once)");
                 readValues(pr, p.values);
             }
         }
@@ -347,7 +352,8 @@ bool ModelImportSettings::parse(const YAML::Node& node, ModelImportSettings& out
     out.unknown = YAML::Node(YAML::NodeType::Map);
     for (const auto& entry : node){
         const std::string key = entry.first.as<std::string>();
-        if (key != "version" && key != "platforms" && key != materialModeKey && key != lightmapUvsKey && !isSettingKey(key))
+        if (key != "version" && key != "platforms" && key != materialModeKey && key != lightmapUvsKey && key != collapseRootKey &&
+                !isSettingKey(key))
             out.unknown[key] = YAML::Clone(entry.second);
     }
     if (!error.empty()){
@@ -363,6 +369,7 @@ YAML::Node ModelImportSettings::serialize() const{
     writeValues(node, values);
     if (materialCreationMode) node[materialModeKey] = entryOf(materialModeNames, *materialCreationMode).name;
     if (values.generateLightmapUVs) node[lightmapUvsKey] = *values.generateLightmapUVs;
+    if (collapseSingleRoot) node[collapseRootKey] = *collapseSingleRoot;
     YAML::Node platformsNode(YAML::NodeType::Map);
     for (size_t f = 0; f < kModelFamilyCount; f++){
         const ModelPlatformSettings& p = platforms[f];
@@ -388,7 +395,7 @@ bool ModelImportSettings::operator==(const ModelImportSettings& other) const{
 }
 
 bool ModelImportSettings::isDefault() const{
-    if (!values.empty() || materialCreationMode || (unknown && unknown.IsMap() && unknown.size() > 0))
+    if (!values.empty() || materialCreationMode || collapseSingleRoot || (unknown && unknown.IsMap() && unknown.size() > 0))
         return false;
     for (const ModelPlatformSettings& p : platforms)
         if (!p.empty())
@@ -468,7 +475,7 @@ std::string ResolvedModelSettings::canonical() const{
 }
 
 bool editor::validateModelSettingsField(const std::string& field, const YAML::Node& value, std::string& error){
-    if (!isSettingKey(field) && field != materialModeKey && field != lightmapUvsKey){
+    if (!isSettingKey(field) && field != materialModeKey && field != lightmapUvsKey && field != collapseRootKey){
         error = field + ": not a model import setting (" + joined(modelImporterKeys()) + ")";
         return false;
     }
@@ -504,6 +511,8 @@ YAML::Node editor::encodeModelProjectSettings(const ModelProjectSettings& settin
         node[materialModeKey] = materialCreationModeName(settings.materialCreationMode);
     if (settings.generateLightmapUVs != defaults.generateLightmapUVs)
         node[lightmapUvsKey] = settings.generateLightmapUVs;
+    if (settings.collapseSingleRoot != defaults.collapseSingleRoot)
+        node[collapseRootKey] = settings.collapseSingleRoot;
     YAML::Node budgets(YAML::NodeType::Map);
     for (size_t f = 0; f < kModelFamilyCount; f++){
         const RenderBudget& b = settings.renderBudgets[f];
@@ -599,6 +608,10 @@ void editor::decodeModelProjectSettings(const YAML::Node& node, ModelProjectSett
     try{
         if (node[lightmapUvsKey])
             settings.generateLightmapUVs = node[lightmapUvsKey].as<bool>();
+    }catch (...){}
+    try{
+        if (node[collapseRootKey])
+            settings.collapseSingleRoot = node[collapseRootKey].as<bool>();
     }catch (...){}
     if (const YAML::Node budgets = node["renderBudgets"]; budgets && budgets.IsMap()){
         for (size_t f = 0; f < kModelFamilyCount; f++){

@@ -45,3 +45,14 @@
 ---@field beatFraction number # 0..1 into the beat
 ---@field bpm number
 ---@field beatsPerBar integer
+
+---@class AmbienceOptions
+---@field fade? number # seconds of the crossfade (default 1; handing back: the active zone's Fade Time)
+---@field snapshot? string # a mixer snapshot held while the override plays (default none)
+
+---@class AmbienceStatus
+---@field zone? GameObject # the Ambience Zone that plays; nil without one or under an override
+---@field events string[] # the Sound Events playing or fading in (paths)
+---@field fading boolean # a crossfade is running
+---@field override boolean # Audio.setAmbience holds it
+---@field snapshot string # the mixer snapshot the ambience holds ("" none)

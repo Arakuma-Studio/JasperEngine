@@ -314,6 +314,50 @@ async def test_gradient_ambient_fields_and_lua(ed: Editor):
                 "color", "one undo step reverts the source")
 
 
+async def test_ssao_lua_play_restores_scene(ed: Editor):
+    """A runtime CORTAO switch must restore Classic and every omitted default on Stop."""
+    scene = await make_scene(ed, "AmbientOcclusion")
+    await camera_of(ed, scene)
+    host = await entity(ed, scene, "empty", "Occlusion", [0, 0, 0])
+    await ed.call("set_scene_settings", scene=scene, settings={"ssao_bias": 0.0625})
+    script = """local Occlusion = {}
+function Occlusion:init()
+    local s = self.scene
+    assert(s.ssaoMethod == SSAOMethod.CLASSIC and s.ssaoBias == 0.0625)
+    s.ssaoMethod = SSAOMethod.CORTAO
+    s.ssaoQuality = SSAOQuality.HIGH
+    s.ssaoCombine = SSAOCombine.MINIMUM
+    s.ssaoBentNormals = true
+    s.ssaoTemporal = true
+    s.ssaoHalfResolution = true
+    s.ssaoDepthPyramid = true
+    s.ssaoDebug = true
+    s.ssaoEnabled = true
+    assert(s.ssaoEnabled and s.ssaoDebug and s.ssaoMethod == SSAOMethod.CORTAO and s.ssaoQuality == SSAOQuality.HIGH)
+    assert(s.ssaoCombine == SSAOCombine.MINIMUM and s.ssaoBentNormals and s.ssaoTemporal)
+    assert(s.ssaoHalfResolution and s.ssaoDepthPyramid)
+    print("CORTAO settings applied")
+end
+return Occlusion
+"""
+    await ed.call("create_script", kind="lua", name="Occlusion", content=script, scene=scene, entity=host)
+    await ed.call("save_scene", scene=scene, path="scenes/AmbientOcclusion.scene")
+    await ed.console_since(None)
+    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True)
+    try:
+        await ed.call("wait", frames=2)
+        messages = [e["message"] for e in await ed.console_since(limit=1000)]
+        ed.check(any("CORTAO settings applied" in line for line in messages), f"Lua in Play reported {messages}")
+    finally:
+        await ed.call("play", action="stop")
+
+    expected = {"ssao_enabled": False, "ssao_method": "classic", "ssao_quality": "medium", "ssao_combine": "multiply",
+                "ssao_bent_normals": False, "ssao_temporal": False, "ssao_half_resolution": False,
+                "ssao_depth_pyramid": False, "ssao_debug": False, "ssao_bias": 0.0625}
+    restored = await ed.call("get_scene_settings", scene=scene, names=list(expected))
+    ed.check_eq(restored["settings"], expected, "Stop restores the authored AO settings")
+
+
 # ---- #995: a sky of six default-imported PNG faces lights the scene
 
 async def test_six_face_sky_with_default_imports_feeds_ibl(ed: Editor):
@@ -347,7 +391,7 @@ async def test_six_face_sky_with_default_imports_feeds_ibl(ed: Editor):
     scene = await make_scene(ed, "SixFaceSky")
     await entity(ed, scene, "sphere", "Ball", [0, 1, 0])
     sky = await named(ed, scene, "Skybox")
-    await ed.call("set_properties", scene=scene, entity=sky, values={"skybox": {"texture": {"cube": faces}}})
+    await ed.call("set_properties", scene=scene, entity=sky, values={"skybox": {"texture": {"cube": dict(zip(names, faces))}}})
     await sky_lights(scene, "faces cooked before the sky referenced them")
 
     # the faces' cooks again, with IBL's copy, swapped in: still block-compressed
@@ -366,5 +410,5 @@ async def test_six_face_sky_with_default_imports_feeds_ibl(ed: Editor):
 
     other = await make_scene(ed, "SixFaceSkyAgain")
     other_sky = await named(ed, other, "Skybox")
-    await ed.call("set_properties", scene=other, entity=other_sky, values={"skybox": {"texture": {"cube": faces}}})
+    await ed.call("set_properties", scene=other, entity=other_sky, values={"skybox": {"texture": {"cube": dict(zip(names, faces))}}})
     await sky_lights(other, "a second sky of the same faces, loading their cooks")

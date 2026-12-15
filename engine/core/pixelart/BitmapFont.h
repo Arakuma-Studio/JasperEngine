@@ -106,6 +106,10 @@ namespace jasperengine::pixelart {
     // by extension (.bitmapfont, .fnt, .jfont) and builtin: names (D1)
     JASPERENGINE_API FontKind fontKindOf(const std::string& path);
     JASPERENGINE_API bool isBitmapFontPath(const std::string& path);
+    // the cooked font a shipped game reads in place of a .bitmapfont or .fnt (<path>.jfont, R34),
+    // which the export writes instead of the source; "" in the editor (it reads the source) and for
+    // any other path. The loader and the HTML UI's existence check both ask it
+    JASPERENGINE_API std::string cookedBitmapFontPath(const std::string& path);
 
     struct BitmapFontPage {
         int width = 0, height = 0;

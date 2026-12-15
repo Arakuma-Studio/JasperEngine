@@ -13,7 +13,13 @@
 #include "InspectorWindow.h"
 #include "component/MeshComponent.h"
 #include "component/OutlineComponent.h"
+#include "component/SpringBonesComponent.h"
+#include "animation/SpringBones.h"
+#include "subsystem/SpringBonesSystem.h"
+#include "command/type/PropertyCmd.h"
+#include "util/UIProbe.h"
 #include "component/DecalProjectorComponent.h"
+#include "component/WorldMarkerComponent.h"
 #include "component/Transform.h"
 #include "component/TerrainComponent.h"
 
@@ -37,6 +43,7 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <map>
 #include <mutex>
@@ -377,7 +384,105 @@ void editor::InspectorWindow::drawDefaultArray(ComponentType cpType, SceneProjec
     }
 }
 
+// Spring Bones (skeleton-sharing-spring-bones-variations.md R34): a chain whose root bone is not
+// found, the presets and Find Chains (one undo step each), and in Play why it holds and Reset
+void editor::InspectorWindow::drawSpringBonesNotes(SceneProject* sceneProject, Entity entity) {
+    Scene* scene = sceneProject->scene;
+    const SpringBonesComponent* springs = scene->findComponent<SpringBonesComponent>(entity);
+    if (!springs) return;
+    for (const SpringBoneChain& chain : springs->chains) {
+        if (anim::findSpringBone(scene, entity, chain.rootBone) != NULL_ENTITY) continue;
+        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
+        ImGui::SameLine();
+        ImGui::TextWrapped("Chain \"%s\": no bone named \"%s\" under this GameObject.", chain.name.c_str(), chain.rootBone.c_str());
+    }
+    auto commit = [&](const std::vector<SpringBoneChain>& chains) {
+        if (chains == springs->chains) return;
+        CommandHandle::get(sceneProject->id)->addCommandNoMerge(
+            new PropertyCmd<std::vector<SpringBoneChain>>(project, sceneProject->id, entity, ComponentType::SpringBonesComponent, "chains", chains));
+    };
+    ImGui::BeginDisabled(springs->chains.empty());
+    if (ImGui::Button("Preset...")) ImGui::OpenPopup("##springbones_preset");
+    UIProbe::item("springbones.preset");
+    ImGui::SetItemTooltip("Hair, Tail, Cloth or Antenna settings on one chain or on every chain (one undo step)");
+    if (ImGui::BeginPopup("##springbones_preset")) {
+        auto presetItems = [&](int only) {
+            for (const std::string& preset : anim::springPresetNames()) {
+                std::string label = preset;
+                label[0] = (char)std::toupper((unsigned char)label[0]);
+                if (ImGui::MenuItem(label.c_str())) {
+                    std::vector<SpringBoneChain> chains = springs->chains;
+                    for (size_t c = 0; c < chains.size(); c++) {
+                        if (only < 0 || (int)c == only) anim::applySpringPreset(preset, chains[c]);
+                    }
+                    commit(chains);
+                }
+            }
+        };
+        for (size_t c = 0; c < springs->chains.size(); c++) {
+            const std::string name = springs->chains[c].name.empty() ? "Chain " + std::to_string(c) : springs->chains[c].name;
+            ImGui::PushID((int)c);
+            if (ImGui::BeginMenu(name.c_str())) {
+                presetItems((int)c);
+                ImGui::EndMenu();
+            }
+            ImGui::PopID();
+        }
+        ImGui::Separator();
+        if (ImGui::BeginMenu("Every Chain")) {
+            presetItems(-1);
+            ImGui::EndMenu();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Find Chains")) {
+        // a chain for each hair, tail, ear, skirt, cape, cloth, antenna, braid or tassel bone
+        // (not one under another), with the preset its name suggests
+        std::vector<SpringBoneChain> chains = springs->chains;
+        for (Entity root : anim::findSpringChainRoots(scene, entity)) {
+            const std::string& name = scene->getEntityNameRef(root);
+            bool known = false;
+            for (const SpringBoneChain& chain : chains) known = known || chain.rootBone == name;
+            if (known) continue;
+            chains.push_back(anim::springChainFor(name, ""));
+        }
+        commit(chains);
+    }
+    UIProbe::item("springbones.findChains");
+    ImGui::SetItemTooltip("Adds a chain for each bone named like hair, a tail, an ear, a skirt, a cape, cloth or an antenna (one undo step)");
+    if (sceneProject->playState != ScenePlayState::STOPPED) {
+        ImGui::SameLine();
+        if (ImGui::Button("Reset")) {
+            if (auto system = scene->findSystem<SpringBonesSystem>()) system->reset(entity);
+        }
+        ImGui::SetItemTooltip("Every chain back to the animated pose, at rest");
+        if (auto system = scene->findSystem<SpringBonesSystem>()) {
+            const std::string reason = system->pausedReason(entity);
+            if (!reason.empty()) ImGui::TextDisabled("Holding: %s.", reason.c_str());
+        }
+    }
+}
+
 void editor::InspectorWindow::drawDefaultComponentNotes(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities) {
+    if (cpType == ComponentType::WorldMarkerComponent && entities.size() == 1) {
+        // the marker is on the screen only where its scene's UI is (indicators-camera-avoidance-stick-response R10)
+        Scene* scene = sceneProject->scene;
+        const WorldMarkerComponent* marker = scene->findComponent<WorldMarkerComponent>(entities[0]);
+        if (sceneProject->sceneType == SceneType::SCENE_3D) {
+            ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
+            ImGui::SameLine();
+            ImGui::TextWrapped("A 3D scene's UI is in its world: put the World Marker in a UI scene (a HUD scene attached to this one), "
+                               "where it follows the gameplay scene's main camera.");
+        } else if (marker && sceneProject->playState != ScenePlayState::STOPPED) {
+            ImGui::TextDisabled("%s at (%.0f, %.0f), %.1f m%s", marker->onScreen ? "On screen" : marker->clamped ? "Clamped" : "Hidden",
+                                marker->screenPosition.x, marker->screenPosition.y, marker->distance, marker->resolved ? "" : " (no target or camera)");
+        } else if (marker && marker->target == NULL_ENTITY) {
+            ImGui::TextDisabled("No Target: the marker follows Target Point (a script may set a GameObject of the gameplay scene).");
+        }
+    }
+    drawPhysicsVolumeNotes(cpType, sceneProject, entities);
     if (cpType == ComponentType::OutlineComponent) {
         // an Outline draws the Mesh of its GameObject and, with Include Children, the ones below
         Scene* scene = sceneProject->scene;
@@ -419,6 +524,9 @@ void editor::InspectorWindow::drawDefaultComponentNotes(ComponentType cpType, Sc
             ImGui::TextDisabled("%u triangles of the surfaces in its box. The material is its Mesh's (texture: the Mesh's Base Color).",
                                 projector->builtTriangles);
         }
+    }
+    if (cpType == ComponentType::SpringBonesComponent && entities.size() == 1) {
+        drawSpringBonesNotes(sceneProject, entities[0]);
     }
     if (cpType == ComponentType::VisualEffectComponent) {
         // VFX R61: the effect's parameters, its path bindings and the test strip
@@ -489,6 +597,7 @@ editor::InspectorWindow::ComponentDrawer editor::InspectorWindow::componentDrawe
         case ComponentType::CapsuleShadowCasterComponent: return &InspectorWindow::drawCapsuleShadowCasterComponent;
         case ComponentType::FogComponent: return &InspectorWindow::drawFogComponent;
         case ComponentType::FogZoneComponent: return &InspectorWindow::drawFogZoneComponent;
+        case ComponentType::PostProcessingVolumeComponent: return &InspectorWindow::drawPostProcessingVolumeComponent;
         case ComponentType::VolumetricCloudsComponent: return &InspectorWindow::drawVolumetricCloudsComponent;
         case ComponentType::ReflectionProbeComponent: return &InspectorWindow::drawReflectionProbeComponent;
         case ComponentType::UIDocumentComponent: return &InspectorWindow::drawUIDocumentComponent;

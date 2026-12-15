@@ -8,6 +8,7 @@
 #include "Log.h"
 #include "io/Data.h"
 #include "io/UserSettings.h"
+#include "pool/SoundPool.h"
 #include "subsystem/AudioSystem.h"
 
 #include "soloud.h"
@@ -1192,6 +1193,9 @@ void AudioMixer::loadRemembered(){
 // ---------------------------------------------------------------- frame
 
 void AudioMixer::update(double scaledDt, double unscaledDt){
+    // the clip loads that ended, before the scenes' audio asks for them: a preload with no source
+    // behind it reaches Loaded or Failed by itself (once a frame; nothing pending reads a counter)
+    SoundPool::collectFinished();
     ensureInitialized();
     State& s = state();
     s.frameUnscaled = unscaledDt;

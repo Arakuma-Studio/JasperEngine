@@ -10,21 +10,38 @@
 // Cavity. A few goldens of a rock, a smooth sphere and a bevelled cube pin the look
 // (engine/tests/core/golden/cavity_*.png; JASPER_TEST_UPDATE_GOLDEN=1 writes them on glcore and
 // Vulkan matches them).
+// The CORTAO tests below reuse these projections, test meshes and frame cost measurements.
 
 #include "Engine.h"
 #include "Scene.h"
 #include "SceneSettings.h"
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
+#include "device/QualityResolver.h"
 #include "object/Camera.h"
 #include "object/Light.h"
 #include "object/Mesh.h"
 #include "object/Primitive.h"
+#include "object/environment/Skybox.h"
 #include "object/ui/Image.h"
 #include "pool/ShaderPool.h"
+#include "profiler/GpuMemory.h"
+#include "render/CameraRender.h"
+#include "render/CortaoLut.h"
+#include "render/FramebufferRender.h"
+#include "render/ObjectRender.h"
+#include "render/PipelineState.h"
 #include "render/RenderStats.h"
+#include "render/SSAOFrameStats.h"
+#include "render/SSAOVariants.h"
+#include "render/ShaderRender.h"
 #include "render/SystemRender.h"
+#include "render/TextureRender.h"
+#include "shader/RuntimeShaderCompiler.h"
+#include "shader/ShaderManifest.h"
 #include "shader/ShaderUniforms.h"
+#include "shader/ShaderVariantCompiler.h"
+#include "sokol/SokolSystem.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/Material.h"
@@ -40,13 +57,16 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace CavityGpuTest_cpp {
@@ -80,8 +100,7 @@ namespace {
         }
     };
 
-    CavityFrame cavityReadTarget(){
-        Framebuffer& target = GpuEnvironment::target();
+    CavityFrame cavityReadTarget(Framebuffer& target = GpuEnvironment::target()){
         CavityFrame frame;
         frame.width = (int)target.getWidth();
         frame.height = (int)target.getHeight();
@@ -254,14 +273,15 @@ namespace {
 
     // fills the Mesh's single submesh with the polygons, wound counter-clockwise seen from their
     // normal (the engine's front faces), with the attributes a Primitive has
-    void cavityFillPolygons(Scene& scene, Entity entity, const std::vector<CavityPolygon>& polygons){
+    void cavityFillPolygons(Scene& scene, Entity entity, const std::vector<CavityPolygon>& polygons, bool normals = true){
         MeshComponent& mesh = scene.getComponent<MeshComponent>(entity);
         mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
         mesh.numSubmeshes = 1;
         mesh.buffer.clear();
         mesh.buffer.addAttribute(AttributeType::POSITION, 3);
         mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
-        mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
+        if (normals)
+            mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
         mesh.buffer.addAttribute(AttributeType::COLOR, 4);
         std::vector<uint16_t> indices;
         size_t base = 0;
@@ -273,7 +293,8 @@ namespace {
             for (const Vector3& point : points){
                 mesh.buffer.addVector3(AttributeType::POSITION, point);
                 mesh.buffer.addVector2(AttributeType::TEXCOORD1, Vector2(0.0f, 0.0f));
-                mesh.buffer.addVector3(AttributeType::NORMAL, polygon.normal);
+                if (normals)
+                    mesh.buffer.addVector3(AttributeType::NORMAL, polygon.normal);
                 mesh.buffer.addVector4(AttributeType::COLOR, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
             }
             for (size_t k = 1; k + 1 < points.size(); k++){
@@ -687,6 +708,173 @@ namespace {
             EXPECT_GOLDEN(golden);
             const CavityDifference difference = cavityDifferenceOf(with, without);
             EXPECT_GT(difference.changed, 0.002) << golden << ": Cavity changed almost nothing (mean " << difference.meanDiff << ")";
+        }
+    };
+
+    // The test step has a long right-angle crease and a flat floor. At 320 x 180 one orthographic
+    // pixel spans one centimetre. The centre of the crease is more than a radius from every end.
+    class CortaoGpu : public CavityGpu {
+    protected:
+        Light sun{&scene};
+        static constexpr uint32_t VIEW = SystemRender::FRAME_STATS_FRAME;
+
+        void SetUp() override{
+            CavityGpu::SetUp();
+            sun.setType(LightType::DIRECTIONAL);
+            sun.setDirection(-0.4f, -1.0f, -0.6f);
+            sun.setIntensity(1.0f);
+            sun.setShadows(false);
+            scene.setLitQuality(LitQuality::STANDARD);
+        }
+
+        void orthoView(int w, int h){
+            setView(w, h);
+            camera.setOrtho(-1.6f, 1.6f, -0.9f, 0.9f, 0.1f, 50.0f);
+            camera.setPosition(0.0f, 2.4f, 2.4f);
+            camera.setTarget(0.0f, 0.0f, 0.0f);
+            scene.setSSAOMethod(SSAOMethod::CORTAO);
+            scene.setSSAOEnabled(true);
+            scene.setSSAORadius(0.3f);
+            scene.setSSAOIntensity(1.0f);
+            scene.setSSAODebug(true);
+        }
+
+        void stepView(Mesh& step, int w = 320, int h = 180){
+            orthoView(w, h);
+            cavityFillPolygons(scene, step.getEntity(), cavityStep());
+            step.setMaterial(CavityShowcase::litMaterial(0.7f, 0.7f, 0.7f));
+        }
+
+        SSAOFrameStats ao(){
+            return renderSystem().getViewSSAOStats(VIEW);
+        }
+
+        // Request attachment ids before recording. A ready mesh can precede its fullscreen passes.
+        bool ready(){
+            if (!render())
+                return false;
+            SystemRender::getPassList(VIEW, false);
+            return GpuEnvironment::runFrames([this](){
+                const SSAOFrameStats stats = ao();
+                return stats.active && stats.effective && std::string_view(stats.effective) == "cortao";
+            });
+        }
+
+        static PassRecord pass(const PassList& list, std::string_view name){
+            for (const PassRecord& record : list.passes){
+                if (record.label == name)
+                    return record;
+            }
+            ADD_FAILURE() << "missing pass " << name;
+            return {};
+        }
+
+        // Preserve the attachment's native row order, including the bottom-up GL depth convention.
+        static CavityFrame rgbaOf(const PassRecord& record, int attachment = 0){
+            CavityFrame frame;
+            frame.width = record.width;
+            frame.height = record.height;
+            TextureRender source;
+            const PassAttachment& color = record.colors[attachment];
+            if (source.backend.createImageAliasView(color.image, color.mip, "CORTAO readback") &&
+                !readTexture(source, frame.width, frame.height, frame.rgba))
+                frame.rgba.clear();
+            source.destroyTexture();
+            return frame;
+        }
+
+        static double row(const CavityFrame& frame, int x, int y){
+            double sum = 0.0;
+            for (int i = -20; i <= 20; ++i)
+                sum += frame.luma(x + i, y);
+            return sum / 41.0;
+        }
+
+        void expectFailedDepthNormals(bool startWithClassic){
+            Mesh step(&scene);
+            stepView(step);
+            auto active = [this](){ return renderSystem().isAllLoaded() && ao().active; };
+            auto classicFrame = [&](){
+                scene.setSSAOMethod(SSAOMethod::CLASSIC);
+                EXPECT_TRUE(GpuEnvironment::runFrames(active));
+                EXPECT_STREQ(ao().effective, "classic");
+                return cavityReadTarget();
+            };
+            CavityFrame classic;
+            if (startWithClassic){
+                classic = classicFrame();
+                ASSERT_TRUE(classic.valid());
+                ASSERT_EQ(ao().receivers, 1u);
+            }
+
+            // Reject only the step's built-in depth program with the normals output.
+            MeshShaderEnvironment environment;
+            environment.cavityNormals = true;
+            SubmeshShaderInputs inputs;
+            inputs.normal = true;
+            const uint64_t properties = RenderSystem::getSubmeshShaderVariant(environment, inputs).depthProperties;
+            ShaderPool::remove(ShaderType::DEPTH, properties);
+            const ShaderKey broken = ShaderPool::getShaderKey(ShaderType::DEPTH, properties);
+            std::atomic<int> attempts{0};
+            ShaderPool::setShaderBuilder([&](ShaderKey request){
+                if (request == broken){
+                    ++attempts;
+                    return ShaderBuildResult({}, ResourceLoadState::Failed);
+                }
+                return RuntimeShaderCompiler::request(request);
+            });
+            struct BuilderReset{
+                uint64_t properties;
+                ~BuilderReset(){
+                    ShaderPool::setShaderBuilder(nullptr);
+                    ShaderPool::remove(ShaderType::DEPTH, properties);
+                }
+            } reset{properties};
+            scene.setSSAOMethod(SSAOMethod::CORTAO);
+            scene.setSSAOTemporal(true);
+            if (startWithClassic){
+                GpuEnvironment::drawFrames(1);
+                EXPECT_EQ(cavityDifferenceOf(classic, cavityReadTarget()).maxDiff, 0) << "lost the loaded step on the switch";
+            }
+            ASSERT_TRUE(GpuEnvironment::runFrames(active));
+            EXPECT_EQ(prepassColors(), 1);
+            EXPECT_EQ(attempts.load(), 1);
+            EXPECT_TRUE(scene.getComponent<MeshComponent>(step.getEntity()).loaded);
+            EXPECT_EQ(ao().receivers, 1u);
+            EXPECT_STREQ(ao().requested, "cortao");
+            EXPECT_STREQ(ao().effective, "classic");
+            EXPECT_STREQ(ao().reason, "fallback");
+            EXPECT_STREQ(ao().normalSource, "reconstructed");
+            EXPECT_FALSE(ao().historyValid);
+            EXPECT_EQ(scene.getSSAOMethod(), SSAOMethod::CORTAO);
+            EXPECT_TRUE(scene.isSSAOTemporal());
+            const CavityFrame fallback = cavityReadTarget();
+            ASSERT_TRUE(fallback.valid());
+            int x = 0, y = 0;
+            ASSERT_TRUE(project(Vector3(0.0f, 0.0f, 0.65f), x, y));
+            EXPECT_GT(fallback.luma(x, y), fallback.luma(0, y) + CAVITY_VISIBLE) << "floor disappeared into the background";
+            if (!startWithClassic)
+                classic = classicFrame();
+            EXPECT_EQ(cavityDifferenceOf(classic, fallback).maxDiff, 0);
+            if (startWithClassic){
+                // A repaired shader must reach both consumers without toggling
+                // a scene setting or recompiling a broken program each frame.
+                scene.setPostProcessing(cavityOn(CavityType::BOTH));
+                GpuEnvironment::drawFrames(3);
+                EXPECT_EQ(attempts.load(), 1);
+                EXPECT_STREQ(ao().effective, "classic");
+                ShaderPool::setShaderBuilder(nullptr);
+                ShaderPool::remove(ShaderType::DEPTH, properties);
+                ASSERT_TRUE(GpuEnvironment::runFrames([this](){
+                    return ao().active && std::string_view(ao().effective) == "cortao" && status().active;
+                }, 120));
+                EXPECT_EQ(prepassColors(), 2);
+                EXPECT_STREQ(ao().normalSource, "prepass");
+                EXPECT_STREQ(status().normals, "prepass");
+            }
+            const LogCapture captured = LogCapture::sinceTestStart();
+            EXPECT_EQ(captured.errors().size(), 1u) << captured.describeErrors();
+            EXPECT_TRUE(captured.contains("Shader build failed: " + ShaderPool::getShaderStr(ShaderType::DEPTH, properties)));
         }
     };
 
@@ -1897,6 +2085,1363 @@ TEST_F(CavityTerrainGpu, TerrainGetsNoGarbage){
     EXPECT_LE((double)moved / (double)pixels, 0.005) << moved << " of " << pixels << " terrain pixels moved by more than 24";
     EXPECT_EQ(black, 0u) << "black pixels on the terrain";
     EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, PerspectiveVisibility){
+    JASPER_REQUIRE_GPU();
+    setView(384, 216);
+    showcaseView();
+    CavityShowcase showcase(scene);
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    scene.setSSAOEnabled(true);
+    scene.setSSAORadius(0.5f);
+    scene.setSSAOIntensity(1.0f);
+    scene.setSSAODebug(true);
+    ASSERT_TRUE(ready()) << ao().reason;
+    EXPECT_GOLDEN("cortao_visibility");
+    const CavityFrame steady = cavityReadTarget();
+    ASSERT_TRUE(steady.valid());
+    GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(cavityDifferenceOf(steady, cavityReadTarget()).maxDiff, 0) << "static AO flickered";
+    int x = 0, y = 0;
+    ASSERT_TRUE(project(Vector3(0.0f, 0.0f, 0.0f), x, y));
+    double contact = 255.0;
+    for (int j = 0; j < 12; ++j)
+        contact = std::min(contact, steady.luma(x, y + j));
+    EXPECT_LT(contact, 215.0) << "no sphere contact";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, PassPreviewFollowsTheOffCentreCreaseInTheGameView){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    step.setPosition(0.0f, 0.0f, 0.4f);
+    ASSERT_TRUE(ready());
+    int x = 0, y = 0;
+    ASSERT_TRUE(project(Vector3(0.0f, 0.0f, 0.4f), x, y));
+    for (SSAOMethod method : {SSAOMethod::CORTAO, SSAOMethod::CLASSIC}){
+        scene.setSSAOMethod(method);
+        const char* name = method == SSAOMethod::CORTAO ? "cortao" : "classic";
+        SCOPED_TRACE(name);
+        ASSERT_TRUE(GpuEnvironment::runFrames([&](){
+            const SSAOFrameStats stats = ao();
+            return stats.active && stats.receivers && std::string_view(stats.effective) == name;
+        }));
+        PassPreviewRequest request;
+        request.viewTag = VIEW;
+        request.label = ao().finalPass;
+        request.mode = PassPreviewRequest::VISIBILITY;
+        // The first request builds the preview pipeline asynchronously on Vulkan.
+        // Read a fresh capture once that pipeline is idle.
+        for (int i = 0; i < 2; ++i){
+            const uint64_t before = SystemRender::getPassPreview().serial;
+            SystemRender::requestPassPreview(request);
+            const bool completed = GpuEnvironment::runFrames([&](){
+                return SystemRender::getPassPreview().matches(request, before);
+            });
+            SystemRender::cancelPassPreview(request);
+            ASSERT_TRUE(completed);
+        }
+        const PassPreviewResult result = SystemRender::getPassPreview();
+        ASSERT_TRUE(result.ready) << result.reason;
+        const CavityFrame game = cavityReadTarget();
+        ASSERT_TRUE(game.valid());
+        ASSERT_EQ(result.width, game.width);
+        ASSERT_EQ(result.height, game.height);
+        CavityFrame preview{result.width, result.height, {}};
+        TextureRender* texture = SystemRender::getPassPreviewTexture();
+        ASSERT_NE(texture, nullptr);
+        ASSERT_TRUE(readTexture(*texture, preview.width, preview.height, preview.rgba));
+        for (size_t i = 0; i < preview.rgba.size(); i += 4){
+            ASSERT_EQ(preview.rgba[i], preview.rgba[i + 1]) << i / 4;
+            ASSERT_EQ(preview.rgba[i], preview.rgba[i + 2]) << i / 4;
+        }
+        // Compare only Lit pixels around the crease. The opposite row is open.
+        int aligned = 0, inverted = 0;
+        for (int j = y - 10; j <= y + 10; ++j){
+            for (int i = x - 20; i <= x + 20; ++i){
+                const int visibility = game.at(i, j)[0];
+                aligned += std::abs(visibility - preview.at(i, j)[0]);
+                inverted += std::abs(visibility - preview.at(i, game.height - 1 - j)[0]);
+            }
+        }
+        EXPECT_LE(aligned, 21 * 41) << "preview differs from Lit debug visibility";
+        EXPECT_LT(aligned, inverted) << "the preview must distinguish the crease from its mirror";
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, SixteenRayVisibilityTracksTheAnalyticCornerDuringAPan){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    ASSERT_TRUE(ready()) << ao().reason;
+    const PassList list = SystemRender::getPassList(VIEW, false);
+    const PassRecord raw = pass(list, "ssao cortao");
+    auto readScalar = [](const PassRecord& record, std::vector<uint8_t>& values){
+        ASSERT_STREQ(record.colors[0].format, "R8");
+        TextureRender source;
+        ASSERT_TRUE(source.backend.createImageAliasView(record.colors[0].image, 0, "CORTAO scalar"));
+        const bool read = readTexturePixels(source, record.width, record.height, 1, values);
+        source.destroyTexture();
+        ASSERT_TRUE(read);
+    };
+    std::vector<uint8_t> bytes, horizontal;
+    ASSERT_NO_FATAL_FAILURE(readScalar(raw, bytes));
+    ASSERT_NO_FATAL_FAILURE(readScalar(pass(list, "ssao cortao horizontal"), horizontal));
+    ASSERT_EQ(bytes.size(), 320u * 180u);
+    ASSERT_EQ(horizontal.size(), bytes.size());
+    int fractional = 0, offGrid = 0;
+    for (uint8_t b : bytes){
+        const int rays = (16 * b + 127) / 255;
+        offGrid += std::abs(16 * b - 255 * rays) > 8;
+        fractional += rays > 0 && rays < 16;
+    }
+    EXPECT_EQ(offGrid, 0) << "raw visibility must count the unblocked bits of one 16-ray mask";
+    EXPECT_GT(fractional, 100);
+    EXPECT_EQ(bytes.front(), 255) << "the sky must be open";
+
+    // At the centre of this step every horizontal tap lies on the same plane. Compare the
+    // first filter pass with the centred four-pixel box, including both half-weight ends.
+    int worst = 0;
+    for (int j = 75; j <= 105; ++j){
+        for (int i = 140; i <= 180; ++i){
+            const int p = 320 * j + i;
+            const int sum = bytes[p - 2] + 2 * (bytes[p - 1] + bytes[p] + bytes[p + 1]) + bytes[p + 2];
+            worst = std::max(worst, std::abs((sum + 4) / 8 - horizontal[p]));
+        }
+    }
+    EXPECT_LE(worst, 1);
+
+    const CavityFrame still = cavityReadTarget();
+    ASSERT_TRUE(still.valid());
+    // Fraction of a cosine-weighted hemisphere which misses the wall within radius R.
+    double squared = 0.0;
+    for (int i = 1; i <= 10; ++i){
+        const double t = i / 10.0;
+        const double truth = 1.0 - (std::acos(t) - t * std::sqrt(1.0 - t * t)) / std::acos(-1.0);
+        int x = 0, y = 0;
+        ASSERT_TRUE(project(Vector3(0.0f, 0.0f, (float)t * scene.getSSAORadius()), x, y));
+        const double value = row(still, x, y) / 255.0;
+        squared += (value - truth) * (value - truth);
+        if (i == 1){
+            EXPECT_LT(value, 0.85);
+        }
+    }
+    const double rmse = std::sqrt(squared / 10.0);
+    std::printf("[measured] CORTAO right-angle floor visibility RMSE %.4f\n", rmse);
+    EXPECT_LT(rmse, 0.17);
+    int x = 0, y = 0;
+    ASSERT_TRUE(project(Vector3(0.0f, 0.0f, 0.5f), x, y));
+    EXPECT_GE(row(still, x, y), 254.0) << "AO beyond the radius";
+
+    // Moving the view by a pixel should move the orthographic pattern with the step.
+    camera.setPosition(0.01f, 2.4f, 2.4f);
+    camera.setTarget(0.01f, 0.0f, 0.0f);
+    GpuEnvironment::drawFrames(1);
+    const CavityFrame moved = cavityReadTarget();
+    ASSERT_TRUE(moved.valid());
+    double delta = 0.0;
+    for (int j = -16; j < 16; ++j){
+        for (int i = -30; i < 30; ++i)
+            delta += std::abs(moved.luma(159 + i, 90 + j) - still.luma(160 + i, 90 + j));
+    }
+    EXPECT_LT(delta / (32 * 60), 1.0) << "the pattern swam over the crease during a one-pixel pan";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, GBufferReconstructsMissingNormalsLikeThePrepass){
+    JASPER_REQUIRE_GPU();
+    orthoView(320, 180);
+    Mesh step(&scene);
+    cavityFillPolygons(scene, step.getEntity(), cavityStep(), false);
+    Material receiver = CavityShowcase::litMaterial(0.7f, 0.7f, 0.7f);
+    receiver.metallicFactor = 1.0f; // G-buffer normal attachment alpha is metallic, not validity.
+    step.setMaterial(receiver);
+    scene.setSSAOBentNormals(true);
+    scene.setSSRIntensity(0.0f);
+    for (bool ssr : {false, true}){
+        SCOPED_TRACE(ssr ? "G-buffer" : "prepass");
+        scene.setSSREnabled(ssr);
+        ASSERT_TRUE(ready());
+        ASSERT_STREQ(ao().normalSource, ssr ? "gbuffer" : "prepass");
+        ASSERT_FALSE(step.getComponent<MeshComponent>().submeshes[0].hasNormal);
+        const CavityFrame packed = rgbaOf(pass(SystemRender::getPassList(VIEW, false), "ssao cortao resolve"));
+        ASSERT_TRUE(packed.valid());
+        // On the open floor the bent direction is its normal, world +Y. The
+        // G-buffer's +Z placeholder would turn the floor into an occluder.
+        const uint8_t* floor = packed.at(160, Engine::isOpenGL() ? packed.height - 1 - 130 : 130);
+        EXPECT_GE(floor[0], 254);
+        EXPECT_GE(floor[2], 254);
+        EXPECT_NEAR(floor[3], 127.5, 3.0);
+        const CavityFrame debug = cavityReadTarget();
+        ASSERT_TRUE(debug.valid());
+        EXPECT_LT(row(debug, 160, 92), 220.0) << "the wall should still shade the crease";
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// One thin foliage card with a gap wider than two radii. Read the floor two pixels in
+// front of it so no pixel of the card itself can be mistaken for contact darkening.
+TEST_F(CortaoGpu, CutoutLeavesOccludeTheFloorButTheirGapsAndBlendedCardsDoNot){
+    JASPER_REQUIRE_GPU();
+    orthoView(320, 180);
+    scene.setSSRMaxSteps(8);
+    scene.setSSRIntensity(0.0f);
+    Primitive floor(&scene), card(&scene);
+    floor.createPlane(4.0f, 4.0f);
+    floor.setMaterial(CavityShowcase::litMaterial(0.7f, 0.7f, 0.7f));
+    card.createWall(2.4f, 0.5f);
+    card.setPosition(0.0f, 0.25f, 0.0f);
+    Material opaque = cavityUnlit(0.0f, 1.0f, 0.0f);
+    opaque.alphaMode = MaterialAlphaMode::ALPHA_OPAQUE;
+    Material masked = opaque;
+    masked.alphaMode = MaterialAlphaMode::MASK;
+    masked.alphaCutoff = 0.5f;
+    static std::vector<uint8_t> leaves(8 * 8 * 4, 255);
+    for (int i = 0; i < 64; ++i)
+        leaves[i * 4 + 3] = i % 8 >= 2 && i % 8 < 6 ? 0 : 255;
+    masked.baseColorTexture = Texture("cortao-foliage", TextureData(8, 8, (unsigned int)leaves.size(), ColorFormat::RGBA, 4, leaves.data()));
+    Material blended = opaque;
+    blended.alphaMode = MaterialAlphaMode::BLEND;
+    blended.baseColorFactor.w = 0.5f;
+    for (bool ssr : {false, true}){
+        SCOPED_TRACE(ssr ? "G-buffer" : "prepass");
+        scene.setSSREnabled(ssr);
+        card.setTransparent(false);
+        card.setMaterial(opaque);
+        ASSERT_TRUE(ready());
+        const CavityFrame solid = cavityReadTarget();
+        ASSERT_TRUE(solid.valid());
+        EXPECT_LT(row(solid, 160, 92), 220.0);
+        card.setMaterial(masked);
+        ASSERT_TRUE(ready());
+        EXPECT_STREQ(ao().normalSource, ssr ? "gbuffer" : "prepass");
+        const CavityFrame cut = cavityReadTarget();
+        ASSERT_TRUE(cut.valid());
+        EXPECT_GE(row(cut, 160, 92), 254.0);
+        for (int x : {70, 250}){
+            EXPECT_LT(row(cut, x, 92), 220.0);
+        }
+        card.setMaterial(blended);
+        card.setTransparent(true);
+        ASSERT_TRUE(ready());
+        const CavityFrame glass = cavityReadTarget();
+        ASSERT_TRUE(glass.valid());
+        const uint8_t* leaf = glass.at(70, 72);
+        EXPECT_GT(leaf[1], leaf[0] + 30) << "the blended card must still be visible";
+        for (int x : {70, 160, 250}){
+            EXPECT_GE(row(glass, x, 92), 254.0);
+        }
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, TransparentLitUsesNeutralCortaoOverOpaqueContacts){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    scene.setSSAOBentNormals(true);
+    scene.setSSRIntensity(0.0f);
+    ASSERT_TRUE(ready());
+    const CavityFrame contact = cavityReadTarget();
+    ASSERT_TRUE(contact.valid());
+    ASSERT_LT(row(contact, 160, 92), 220.0);
+    ASSERT_EQ(ao().receivers, 1u);
+
+    // The blended pane covers the crease. Its opaque sibling is off to the right,
+    // initially drawn with the pane and then split into the opaque queue.
+    Mesh panes(&scene);
+    std::vector<CavityPolygon> quads;
+    for (float x : {0.0f, 1.0f}){
+        quads.push_back({{Vector3(x - 0.3f, 0.3f, 0.6f), Vector3(x + 0.3f, 0.3f, 0.6f),
+                          Vector3(x + 0.3f, 0.9f, 0.6f), Vector3(x - 0.3f, 0.9f, 0.6f)}, Vector3(0.0f, 0.0f, 1.0f)});
+    }
+    cavityFillPolygons(scene, panes.getEntity(), quads);
+    MeshComponent& mesh = panes.getComponent<MeshComponent>();
+    mesh.indices.setRenderAttributes(false);
+    mesh.numSubmeshes = 2;
+    for (unsigned int i = 0; i < 2; ++i){
+        Attribute indices = *mesh.indices.getAttribute(AttributeType::INDEX);
+        indices.setBufferName("indices");
+        indices.setCount(6);
+        indices.setOffset(i * 6 * sizeof(uint16_t));
+        mesh.submeshes[i].attributes[AttributeType::INDEX] = indices;
+    }
+    Material opaque = CavityShowcase::litMaterial(0.6f, 0.6f, 0.6f);
+    Material blended = opaque;
+    blended.alphaMode = MaterialAlphaMode::BLEND;
+    blended.baseColorFactor.w = 0.5f;
+    blended.extraPass.edit().shader = ShaderReference::BUILTIN_LIT;
+    panes.setMaterial(0, blended);
+    panes.setMaterial(1, opaque);
+    auto expectNeutral = [&](){
+        ASSERT_TRUE(ready());
+        ASSERT_TRUE(ao().bentNormals);
+        const CavityFrame debug = cavityReadTarget();
+        ASSERT_TRUE(debug.valid());
+        EXPECT_GE(row(debug, 160, 92), 254.0) << "the pane sampled the hidden crease";
+    };
+    for (bool ssr : {false, true}){
+        scene.setSSREnabled(ssr);
+        expectNeutral();
+        EXPECT_STREQ(ao().normalSource, ssr ? "gbuffer" : "prepass");
+        EXPECT_FALSE(mesh.splitQueues);
+        EXPECT_EQ(ao().receivers, 1u);
+    }
+    opaque.sortPriority = 1;
+    panes.setMaterial(1, opaque);
+    expectNeutral();
+    EXPECT_TRUE(mesh.splitQueues);
+    EXPECT_EQ(ao().receivers, 2u);
+
+    // Classic retains its legacy receivers, including both draws of the blended pane.
+    scene.setSSAOMethod(SSAOMethod::CLASSIC);
+    ASSERT_TRUE(render());
+    EXPECT_STREQ(ao().effective, "classic");
+    EXPECT_EQ(ao().receivers, 4u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, SharesNormalsAndKeepsMeshProgramsAcrossQualityChanges){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    ASSERT_TRUE(ready());
+    const SSAOFrameStats medium = ao();
+    EXPECT_TRUE(medium.valid);
+    EXPECT_TRUE(medium.enabled);
+    EXPECT_GT(medium.receivers, 0u);
+    EXPECT_EQ(medium.samples, 12u);
+    EXPECT_EQ(medium.draws, 3u);
+    EXPECT_STREQ(medium.rawPass, "ssao cortao");
+    EXPECT_STREQ(medium.finalPass, "ssao cortao resolve");
+    EXPECT_STREQ(medium.normalSource, "prepass");
+    EXPECT_FALSE(medium.cavityValleys);
+    EXPECT_FALSE(status().active);
+    const CavityFrameCost baseline = recordCost();
+    EXPECT_EQ(std::count(baseline.passes.begin(), baseline.passes.end(), "depth pre-pass (2 colour)"), 1);
+    for (SSAOQuality quality : {SSAOQuality::LOW, SSAOQuality::HIGH}){
+        scene.setSSAOQuality(quality);
+        ASSERT_TRUE(ready());
+        EXPECT_EQ(ao().samples, quality == SSAOQuality::LOW ? 8u : 16u);
+        const CavityFrameCost changed = recordCost();
+        EXPECT_EQ(changed.shaders, baseline.shaders);
+        EXPECT_EQ(changed.passes, baseline.passes);
+        EXPECT_NE(changed.image, baseline.image) << "quality left the same visibility";
+    }
+
+    frameWith(cavityOn(CavityType::BOTH));
+    const CavityFrameCost shared = recordCost();
+    expectDrawn("CORTAO");
+    EXPECT_TRUE(ao().cavityValleys);
+    EXPECT_EQ(std::count(shared.passes.begin(), shared.passes.end(), "depth pre-pass (2 colour)"), 1);
+    EXPECT_EQ(shared.draws, baseline.draws + 1);
+    auto ridges = cavityOn(CavityType::SCREEN);
+    ridges.cavityScreenValley = 0.0f;
+    frameWith(ridges);
+    EXPECT_TRUE(status().active);
+    EXPECT_FALSE(ao().cavityValleys) << "the unused World valley does not darken Screen Cavity";
+    ridges.cavityScreenValley = 1.0f;
+    ridges.cavityDebug = true;
+    frameWith(ridges);
+    EXPECT_FALSE(ao().cavityValleys) << "the Cavity mask replaces the color";
+    frameWith(cavityOn(CavityType::BOTH));
+    scene.setSSAOMethod(SSAOMethod::CLASSIC);
+    ASSERT_TRUE(render());
+    EXPECT_TRUE(ao().cavityValleys);
+    EXPECT_EQ(prepassColors(), 2) << "Cavity still needs Cvn";
+    frameOff();
+    EXPECT_FALSE(ao().cavityValleys);
+    EXPECT_EQ(prepassColors(), 1);
+    EXPECT_STREQ(ao().effective, "classic");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, DisabledBypassedAndTierSuppressedViewsKeepTheAuthoredSettings){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step, 192, 108);
+    scene.setSSAODebug(false);
+    scene.setGlobalIllumination(0.6f);
+    scene.setSSAOEnabled(false);
+    scene.setSSAOMethod(SSAOMethod::CLASSIC);
+    ASSERT_TRUE(render());
+    const CavityFrameCost baseline = recordCost();
+    ASSERT_FALSE(baseline.passes.empty());
+    auto expectReleased = [](){
+        for (const gpumem::Allocation& allocation : gpumem::report(true, false).allocations){
+            EXPECT_NE(allocation.owner, "CORTAO") << allocation.label;
+        }
+    };
+    auto expectOff = [&](){
+        ASSERT_TRUE(render());
+        const CavityFrameCost off = recordCost();
+        EXPECT_EQ(off.passes, baseline.passes) << cavityDescribe(off);
+        EXPECT_EQ(off.draws, baseline.draws);
+        EXPECT_EQ(off.shaders, baseline.shaders);
+        EXPECT_EQ(off.image, baseline.image);
+        EXPECT_LE(off.allocations, baseline.allocations);
+        EXPECT_FALSE(ao().active);
+        EXPECT_EQ(ao().draws, 0u);
+        expectReleased();
+    };
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    scene.setSSAOQuality(SSAOQuality::HIGH);
+    scene.setSSAOTemporal(true);
+    scene.setSSAOBentNormals(true);
+    scene.setSSAODepthPyramid(true);
+    scene.setSSAOHalfResolution(true);
+    expectOff();
+
+    scene.setSSAOEnabled(true);
+    ASSERT_TRUE(ready());
+    EXPECT_NE(recordCost().image, baseline.image);
+    renderSystem().setViewSSAOBypass(VIEW, true);
+    ASSERT_TRUE(render());
+    const CavityFrameCost bypass = recordCost();
+    EXPECT_TRUE(ao().bypassed);
+    EXPECT_FALSE(ao().active);
+    EXPECT_STREQ(ao().reason, "bypassed");
+    EXPECT_STREQ(ao().effective, "off");
+    EXPECT_EQ(ao().draws, 0u);
+    EXPECT_EQ(bypass.image, baseline.image);
+    EXPECT_TRUE(scene.isSSAOEnabled());
+    scene.setSSAODebug(true);
+    ASSERT_TRUE(render());
+    EXPECT_EQ(recordCost().image, baseline.image) << "comparison displayed the neutral binding as a white mask";
+    EXPECT_TRUE(scene.isSSAODebug());
+    scene.setSSAODebug(false);
+    renderSystem().setViewSSAOBypass(VIEW, false);
+    ASSERT_TRUE(ready());
+    EXPECT_FALSE(ao().bypassed);
+
+    // Low still casts shadows. Its depth program replaces the one writing normals, so
+    // check the pool as well as the framebuffers after the step lets go of that key.
+    sun.setNumCascades(1);
+    sun.setShadowMapSize(128);
+    sun.setShadows(true);
+    ASSERT_TRUE(ready());
+    auto stepSurface = [&]() -> const Submesh& {
+        return scene.getComponent<MeshComponent>(step.getEntity()).submeshes[0];
+    };
+    const uint64_t normals = stepSurface().depthShaderProperties;
+    const uint16_t shaderId = stepSurface().customDepthShaderId;
+    ASSERT_NE(normals & ShaderPool::getDepthNormalsProperty(), 0u);
+    ASSERT_TRUE(ShaderPool::isShaderReady(ShaderType::DEPTH, normals, shaderId));
+    QualityResolver::pushState();
+    QualityResolver::setSettings(DeviceSettings());
+    QualityResolver::setTier(DeviceTier::Low);
+    EXPECT_TRUE(render());
+    EXPECT_FALSE(ao().active);
+    EXPECT_STREQ(ao().reason, "tier_disabled");
+    EXPECT_EQ(ao().draws, 0u);
+    expectReleased();
+    QualityResolver::popState();
+    ASSERT_TRUE(stepSurface().depthShader);
+    EXPECT_TRUE(stepSurface().depthShader->isCreated());
+    EXPECT_EQ(stepSurface().depthShaderProperties & ShaderPool::getDepthNormalsProperty(), 0u);
+    EXPECT_FALSE(ShaderPool::isShaderReady(ShaderType::DEPTH, normals, shaderId));
+
+    ASSERT_TRUE(ready());
+    EXPECT_EQ(ao().samples, 16u);
+    EXPECT_TRUE(scene.isSSAOEnabled());
+    EXPECT_EQ(scene.getSSAOQuality(), SSAOQuality::HIGH);
+    EXPECT_EQ(scene.getSSAOMethod(), SSAOMethod::CORTAO);
+    // A second owner must keep the same program alive across the same replacement.
+    auto otherOwner = stepSurface().depthShader;
+    ASSERT_TRUE(otherOwner);
+    ASSERT_EQ(stepSurface().depthShaderProperties, normals);
+    ASSERT_EQ(stepSurface().customDepthShaderId, shaderId);
+    scene.setSSAOEnabled(false);
+    ASSERT_TRUE(render());
+    EXPECT_TRUE(ShaderPool::isShaderReady(ShaderType::DEPTH, normals, shaderId));
+    EXPECT_TRUE(otherOwner->isCreated());
+    otherOwner.reset();
+    ShaderPool::remove(ShaderType::DEPTH, normals, shaderId);
+    EXPECT_FALSE(ShaderPool::isShaderReady(ShaderType::DEPTH, normals, shaderId));
+    sun.setShadows(false);
+    expectOff();
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, AnIncompatibleGBufferSwitchesBothNormalReadersToOnePrepass){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    scene.setSSREnabled(true);
+    scene.setSSRMaxSteps(8);
+    scene.setSSRIntensity(0.0f);
+    scene.setPostProcessing(cavityOn(CavityType::BOTH));
+    Primitive pickup(&scene);
+    pickup.createBox(0.25f, 0.25f, 0.25f);
+    pickup.setPosition(1.0f, 0.25f, 0.0f);
+    Material spin;
+    spin.shader = "library:spin_bob";
+    ShaderUniforms::set(spin.shaderParams, "spinSpeed", Vector4(0.0f, 0.0f, 0.0f, 0.0f));
+    ShaderUniforms::set(spin.shaderParams, "bobHeight", Vector4(0.0f, 0.0f, 0.0f, 0.0f));
+    pickup.setMaterial(spin);
+    ASSERT_TRUE(ready());
+    EXPECT_STREQ(ao().normalSource, "prepass");
+    EXPECT_STREQ(status().normals, "prepass");
+    const CavityFrameCost shared = recordCost();
+    EXPECT_EQ(std::count(shared.passes.begin(), shared.passes.end(), "depth pre-pass (2 colour)"), 1);
+    const CavityFrame prepass = cavityReadTarget();
+    ASSERT_TRUE(prepass.valid());
+    pickup.setVisible(false);
+    ASSERT_TRUE(ready());
+    EXPECT_STREQ(ao().normalSource, "gbuffer");
+    EXPECT_STREQ(status().normals, "gbuffer");
+    EXPECT_EQ(prepassColors(), 0);
+    const CavityFrame gbuffer = cavityReadTarget();
+    ASSERT_TRUE(gbuffer.valid());
+    for (int y = 75; y <= 105; ++y){
+        EXPECT_NEAR(row(prepass, 160, y), row(gbuffer, 160, y), 4.0) << "row " << y;
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, HalfResolutionFindsTheCreaseAtOddScaledAndFixedSizes){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step, 321, 181);
+    camera.setOrtho(-1.3f, 1.9f, -1.2f, 0.6f, 0.1f, 50.0f);
+    step.setPosition(0.55f, 0.0f, 0.1f);
+    scene.setSSAOHalfResolution(true);
+    const struct { float scale; int w; int h; bool fixed; } cases[] = {
+        {0.5f, 161, 91, false}, {0.85f, 273, 154, false}, {1.0f, 257, 145, true},
+    };
+    for (const auto& c : cases){
+        SCOPED_TRACE(c.scale);
+        scene.setFixedResolutionEnabled(c.fixed);
+        if (c.fixed)
+            scene.setFixedResolutionSize(c.w, c.h);
+        PostProcessingSettings post;
+        post.renderScale = c.scale;
+        post.msaaSamples = 4;
+        scene.setPostProcessing(post);
+        ASSERT_TRUE(ready());
+        const SSAOFrameStats stats = ao();
+        EXPECT_TRUE(stats.halfResolution);
+        EXPECT_EQ(stats.width, (unsigned int)(c.w + 1) / 2);
+        EXPECT_EQ(stats.height, (unsigned int)(c.h + 1) / 2);
+        EXPECT_EQ(stats.outputWidth, (unsigned int)c.w);
+        EXPECT_EQ(stats.outputHeight, (unsigned int)c.h);
+        const PassList list = SystemRender::getPassList(VIEW, false);
+        auto check = [&](const char* label, int w, int h, const char* format){
+            const PassRecord record = pass(list, label);
+            SCOPED_TRACE(label);
+            EXPECT_TRUE(record.executed);
+            EXPECT_EQ(record.draws, 1u);
+            EXPECT_EQ(record.width, w);
+            EXPECT_EQ(record.height, h);
+            EXPECT_EQ(record.samples, 1);
+            EXPECT_FALSE(record.depth.used);
+            EXPECT_STREQ(record.colors[0].format, format);
+        };
+        check("ssao cortao", (c.w + 1) / 2, (c.h + 1) / 2, "R8");
+        check("ssao cortao horizontal", c.w, (c.h + 1) / 2, "R8");
+        check("ssao cortao resolve", c.w, c.h, "RGBA8");
+
+        const CavityFrame frame = cavityReadTarget();
+        ASSERT_TRUE(frame.valid());
+        int x = 0, y = 0;
+        ASSERT_TRUE(project(Vector3(0.55f, 0.0f, 0.1f), x, y));
+        double crease = 255.0;
+        for (int j = -3; j <= 3; ++j)
+            crease = std::min(crease, row(frame, x, y + j));
+        EXPECT_LT(crease, 220.0) << "no contact at " << x << ", " << y;
+        ASSERT_TRUE(project(Vector3(0.55f, 0.0f, 0.7f), x, y));
+        EXPECT_GE(row(frame, x, y), 252.0);
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, LetterboxingAndCameraTexturesUseTheirOwnCoordinates){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    ASSERT_TRUE(ready());
+    const CavityFrame full = cavityReadTarget();
+    ASSERT_TRUE(full.valid());
+    GpuEnvironment::setView(320, 270, 320, 180, Scaling::LETTERBOX);
+    ASSERT_TRUE(ready());
+    const CavityFrame letterbox = cavityReadTarget();
+    ASSERT_EQ(letterbox.height, 270);
+    ASSERT_TRUE(letterbox.valid());
+    for (int j = 70; j < 140; ++j){
+        EXPECT_NEAR(row(full, 160, j), row(letterbox, 160, j + 45), 1.0) << "row " << j;
+    }
+
+    Camera monitor(&scene);
+    monitor.setOrtho(-1.6f, 1.6f, -0.9f, 0.9f, 0.1f, 50.0f);
+    monitor.setPosition(0.0f, 2.4f, 2.4f);
+    monitor.setTarget(0.0f, 0.0f, 0.0f);
+    monitor.setRenderToTexture(true);
+    monitor.setFramebufferSize(224, 126);
+    scene.setGlobalIllumination(0.6f);
+    scene.setSSAODebug(false);
+    scene.setSSAOEnabled(false);
+    ASSERT_TRUE(render());
+    ASSERT_NE(monitor.getFramebuffer(), nullptr);
+    const CavityFrame off = cavityReadTarget(*monitor.getFramebuffer());
+    ASSERT_TRUE(off.valid());
+    scene.setSSAOEnabled(true);
+    ASSERT_TRUE(ready());
+    EXPECT_EQ(ao().camera, camera.getEntity());
+    EXPECT_LE(cavityDifferenceOf(off, cavityReadTarget(*monitor.getFramebuffer())).maxDiff, 1)
+        << "the secondary camera inherited the primary view's AO";
+
+    scene.setSSAOTemporal(true);
+    monitor.activate();
+    scene.setSSAODebug(true);
+    ASSERT_TRUE(ready());
+    GpuEnvironment::drawFrames(2);
+    EXPECT_TRUE(ao().historyValid) << "the display pass reset the texture camera's history";
+    EXPECT_EQ(ao().camera, monitor.getEntity());
+    EXPECT_EQ(ao().outputWidth, 224u);
+    EXPECT_EQ(ao().outputHeight, 126u);
+    const CavityFrame texture = cavityReadTarget(*monitor.getFramebuffer());
+    ASSERT_TRUE(texture.valid());
+    EXPECT_LT(row(texture, 112, 64), 220.0);
+    EXPECT_GE(row(texture, 112, 92), 252.0);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, GBufferStencilReadersUseTheMatchingPrepass){
+    JASPER_REQUIRE_GPU();
+    orthoView(320, 180);
+    scene.setSSREnabled(true);
+    scene.setSSRMaxSteps(8);
+    scene.setSSRIntensity(0.0f);
+    Primitive floor(&scene), card(&scene);
+    floor.createPlane(4.0f, 4.0f);
+    floor.setMaterial(CavityShowcase::litMaterial(0.7f, 0.7f, 0.7f));
+    card.createWall(2.4f, 0.5f);
+    card.setPosition(0.0f, 0.25f, 0.0f);
+    const Material solid = cavityUnlit(0.0f, 1.0f, 0.0f);
+    Material masked = solid;
+    // No writer marks these pixels. Only the stencil-less G-buffer sees the card.
+    masked.stencil.compare = MaterialStencilCompare::EQUAL;
+    masked.stencil.ref = 16;
+    masked.stencil.readMask = 0xF0;
+    masked.stencil.writeMask = 0;
+    card.setMaterial(masked);
+    ASSERT_TRUE(ready());
+    ASSERT_TRUE(scene.getComponent<MeshComponent>(card.getEntity()).submeshes[0].stencilTested);
+    EXPECT_STREQ(ao().normalSource, "prepass");
+    EXPECT_EQ(prepassColors(), 2);
+    const CavityFrame hidden = cavityReadTarget();
+    ASSERT_TRUE(hidden.valid());
+    EXPECT_GE(row(hidden, 160, 92), 254.0) << "a stencil-hidden card darkened the floor";
+
+    card.setMaterial(solid);
+    ASSERT_TRUE(ready());
+    EXPECT_STREQ(ao().normalSource, "gbuffer");
+    EXPECT_EQ(prepassColors(), 0);
+    const CavityFrame visible = cavityReadTarget();
+    ASSERT_TRUE(visible.valid());
+    EXPECT_LT(row(visible, 160, 92), 220.0);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, GBufferExcludesMeshesShowingTheCamerasOwnTexture){
+    JASPER_REQUIRE_GPU();
+    orthoView(320, 180);
+    camera.setRenderToTexture(true);
+    camera.setFramebufferSize(320, 180);
+    scene.setSSREnabled(true);
+    scene.setSSRMaxSteps(8);
+    scene.setSSRIntensity(0.0f);
+    Primitive floor(&scene), screen(&scene);
+    floor.createPlane(4.0f, 4.0f);
+    floor.setMaterial(CavityShowcase::litMaterial(0.7f, 0.7f, 0.7f));
+    screen.createWall(2.4f, 0.5f);
+    screen.setPosition(0.0f, 0.25f, 0.0f);
+    Material panel = cavityUnlit(0.0f, 1.0f, 0.0f);
+    panel.alphaMode = MaterialAlphaMode::ALPHA_OPAQUE;
+    screen.setMaterial(panel);
+    ASSERT_TRUE(ready());
+    ASSERT_STREQ(ao().normalSource, "gbuffer");
+    Framebuffer* target = camera.getFramebuffer();
+    ASSERT_NE(target, nullptr);
+    const CavityFrame solid = cavityReadTarget(*target);
+    ASSERT_TRUE(solid.valid());
+    // Two pixels in front of the screen, the floor receives its contact shadow.
+    ASSERT_LT(row(solid, 160, 92), 220.0);
+
+    panel.baseColorTexture.setFramebuffer(target);
+    screen.setMaterial(panel);
+    ASSERT_TRUE(ready());
+    ASSERT_STREQ(ao().normalSource, "gbuffer");
+    const CavityFrame own = cavityReadTarget(*target);
+    ASSERT_TRUE(own.valid());
+    EXPECT_GE(row(own, 160, 92), 254.0) << "the excluded screen still occludes the floor";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, GBufferBillboardsFaceTheMainCameraAfterATextureCameraMoves){
+    JASPER_REQUIRE_GPU();
+    orthoView(320, 180);
+    scene.setSSREnabled(true);
+    scene.setSSRMaxSteps(8);
+    scene.setSSRIntensity(0.0f);
+    Primitive floor(&scene), card(&scene);
+    floor.createPlane(4.0f, 4.0f);
+    floor.setMaterial(CavityShowcase::litMaterial(0.7f, 0.7f, 0.7f));
+    card.createWall(2.4f, 0.5f);
+    card.setPosition(0.0f, 0.25f, 0.0f);
+    card.setBillboard(true, false, true);
+    card.setMaterial(cavityUnlit(0.0f, 1.0f, 0.0f));
+    Camera other(&scene);
+    other.setOrtho(-1.6f, 1.6f, -0.9f, 0.9f, 0.1f, 50.0f);
+    other.setPosition(0.0f, 2.4f, 2.4f);
+    other.setTarget(0.0f, 0.0f, 0.0f);
+    other.setRenderToTexture(true);
+    other.setFramebufferSize(80, 45);
+    ASSERT_TRUE(ready());
+    ASSERT_STREQ(ao().normalSource, "gbuffer");
+    const CavityFrame normals = rgbaOf(pass(SystemRender::getPassList(VIEW, false), "gbuffer"), 1);
+    ASSERT_TRUE(normals.valid());
+    const CavityFrame front = cavityReadTarget();
+    ASSERT_TRUE(front.valid());
+    ASSERT_LT(row(front, 100, 92), 220.0);
+
+    // The earlier pass now turns the card edge-on to the main camera.
+    other.setPosition(2.4f, 2.4f, 0.0f);
+    ASSERT_TRUE(ready());
+    ASSERT_STREQ(ao().normalSource, "gbuffer");
+    const PassList list = SystemRender::getPassList(VIEW, false);
+    const PassRecord gbuffer = pass(list, "gbuffer");
+    ASSERT_LT(pass(list, "camera rtt").index, gbuffer.index);
+    const CavityFrame after = cavityReadTarget();
+    ASSERT_TRUE(after.valid());
+    EXPECT_NEAR(row(after, 100, 92), row(front, 100, 92), 1.0);
+    EXPECT_EQ(cavityDifferenceOf(normals, rgbaOf(gbuffer, 1)).maxDiff, 0);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// The alpha byte is an offset in the original depth image, even at the third reduction. Make
+// geometry reach the odd right and top edges so a floor-sized level cannot drop those texels.
+TEST_F(CortaoGpu, PyramidPreservesTheClosestSurfaceAndItsNormalAddress){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step, 321, 181);
+    step.setPosition(1.1f, 0.3f, 0.0f);
+    scene.setSSAODepthPyramid(true);
+    ASSERT_TRUE(ready());
+    EXPECT_TRUE(ao().depthPyramid);
+    EXPECT_EQ(ao().draws, 6u);
+    const PassList list = SystemRender::getPassList(VIEW, false);
+    const CavityFrame full = rgbaOf(pass(list, "depth pre-pass"));
+    ASSERT_TRUE(full.valid());
+    ASSERT_EQ(full.width, 321);
+    ASSERT_EQ(full.height, 181);
+    const bool gl = Engine::isOpenGL();
+    auto pixel = [gl](const CavityFrame& image, int x, int y){
+        return image.at(x, gl ? y : image.height - 1 - y);
+    };
+    auto depth = [](const uint8_t* p){ return (p[0] * 255 + p[1]) * 255 + p[2]; };
+    constexpr int sky = 255 * 255 * 255;
+    for (int span : {2, 4, 8}){
+        SCOPED_TRACE(span);
+        const CavityFrame reduced = rgbaOf(pass(list, "ssao cortao depth " + std::to_string(span)));
+        ASSERT_TRUE(reduced.valid());
+        ASSERT_EQ(reduced.width, (full.width + span - 1) / span);
+        ASSERT_EQ(reduced.height, (full.height + span - 1) / span);
+        int empty = 0, visible = 0, wrong = 0;
+        for (int y = 0; y < reduced.height; ++y){
+            for (int x = 0; x < reduced.width; ++x){
+                int nearest = sky;
+                for (int j = span * y; j < std::min(full.height, span * (y + 1)); ++j){
+                    for (int i = span * x; i < std::min(full.width, span * (x + 1)); ++i)
+                        nearest = std::min(nearest, depth(pixel(full, i, j)));
+                }
+                const uint8_t* p = pixel(reduced, x, y);
+                if (nearest == sky){
+                    ++empty;
+                    wrong += p[3] != 255 || depth(p) < sky;
+                    continue;
+                }
+                ++visible;
+                const int dx = p[3] % 8, dy = p[3] / 8;
+                const int u = x * span + dx, v = y * span + dy;
+                wrong += dx >= span || dy >= span || u >= full.width || v >= full.height ||
+                         depth(pixel(full, u, v)) != depth(p) || std::abs(depth(p) - nearest) > 1;
+            }
+        }
+        EXPECT_GT(visible, 0);
+        EXPECT_GT(empty, 0);
+        EXPECT_EQ(wrong, 0) << "wrong depth or source offset";
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, TemporalFilteringKeepsAStillViewStill){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    scene.setSSAOTemporal(true);
+    for (bool perspective : {false, true}){
+        if (perspective)
+            camera.setType(CameraType::CAMERA_PERSPECTIVE);
+        ASSERT_TRUE(ready());
+        ASSERT_TRUE(ao().historyValid);
+        const CavityFrame still = cavityReadTarget();
+        ASSERT_TRUE(still.valid());
+        ASSERT_LT(row(still, 160, 92), 250.0);
+        for (int i = 0; i < 3; ++i){
+            GpuEnvironment::drawFrames(1);
+            ASSERT_TRUE(ao().historyValid);
+            const CavityFrame next = cavityReadTarget();
+            ASSERT_TRUE(next.valid());
+            EXPECT_EQ(cavityDifferenceOf(still, next).maxDiff, 0) << "perspective " << perspective;
+        }
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, TemporalDoesNotLagAMovingObjectOrALargeScreenJump){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    Primitive post(&scene);
+    post.createBox(0.1f, 0.4f, 0.1f);
+    post.setPosition(0.0f, 0.2f, 0.18f);
+    post.setMaterial(CavityShowcase::litMaterial(0.5f, 0.5f, 0.5f));
+    scene.setSSAOTemporal(true);
+    ASSERT_TRUE(ready());
+    ASSERT_TRUE(ao().historyValid);
+    CavityFrame previous = rgbaOf(pass(SystemRender::getPassList(VIEW, false), "ssao cortao resolve"));
+    ASSERT_TRUE(previous.valid());
+    auto expectCurrent = [&](){
+        GpuEnvironment::drawFrames(1);
+        const PassList list = SystemRender::getPassList(VIEW, false);
+        const CavityFrame spatial = rgbaOf(pass(list, "ssao cortao resolve"));
+        const CavityFrame temporal = rgbaOf(pass(list, "ssao cortao temporal"));
+        ASSERT_TRUE(spatial.valid());
+        ASSERT_TRUE(temporal.valid());
+        EXPECT_GT(cavityDifferenceOf(previous, spatial).maxDiff, 16);
+        EXPECT_EQ(cavityDifferenceOf(spatial, temporal).maxDiff, 0);
+        previous = spatial;
+    };
+    // The camera is still. The depth at the foot of the wall stays unchanged
+    // while the post casts a different contact shadow on it.
+    post.setPosition(0.25f, 0.2f, 0.18f);
+    expectCurrent();
+    // A cut of 51.5 pixels is short in world units for this lens.
+    camera.setPosition(0.515f, 2.4f, 2.4f);
+    camera.setTarget(0.515f, 0.0f, 0.0f);
+    expectCurrent();
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, TemporalHistoryAccumulatesButDoesNotFollowTheOldCameraOrOccluder){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    Primitive floor(&scene);
+    floor.createPlane(16.0f, 16.0f);
+    floor.setPosition(0.0f, -1.0f, 0.0f);
+    floor.setMaterial(CavityShowcase::litMaterial(0.5f, 0.5f, 0.5f));
+    Camera second(&scene);
+    second.setOrtho(-1.6f, 1.6f, -0.9f, 0.9f, 0.1f, 50.0f);
+    second.setPosition(0.2f, 2.4f, 2.4f);
+    second.setTarget(0.2f, 0.0f, 0.0f);
+    scene.setSSAOTemporal(true);
+    scene.setSSAOBentNormals(true);
+    ASSERT_TRUE(ready());
+    ASSERT_TRUE(ao().temporal);
+    EXPECT_TRUE(ao().historyValid);
+    EXPECT_EQ(ao().draws, 5u);
+    // A subpixel pan gives the history and the current frame distinct samples.
+    camera.setPosition(0.0f, 2.4f, 2.405f);
+    camera.setTarget(0.0f, 0.0f, 0.005f);
+    GpuEnvironment::drawFrames(1);
+    ASSERT_TRUE(ao().historyValid);
+    const PassList list = SystemRender::getPassList(VIEW, false);
+    const CavityFrame history = rgbaOf(pass(list, "ssao cortao history"));
+    ASSERT_TRUE(history.valid());
+    EXPECT_EQ(history.rgba, rgbaOf(pass(list, "depth pre-pass")).rgba);
+    const CavityFrame spatial = rgbaOf(pass(list, "ssao cortao resolve"));
+    const CavityFrame temporal = rgbaOf(pass(list, "ssao cortao temporal"));
+    ASSERT_TRUE(spatial.valid());
+    ASSERT_TRUE(temporal.valid());
+    ASSERT_EQ(spatial.rgba.size(), temporal.rgba.size());
+    int blended = 0;
+    for (size_t i = 0; i < spatial.rgba.size(); i += 4)
+        blended += spatial.rgba[i] != temporal.rgba[i];
+    EXPECT_GT(blended, 20) << "temporal pass copied spatial visibility every frame";
+
+    second.activate();
+    GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(ao().camera, second.getEntity());
+    EXPECT_FALSE(ao().historyValid);
+    const PassList first = SystemRender::getPassList(VIEW, false);
+    const CavityFrame current = rgbaOf(pass(first, "ssao cortao resolve"));
+    ASSERT_TRUE(current.valid());
+    EXPECT_EQ(current.rgba, rgbaOf(pass(first, "ssao cortao temporal")).rgba);
+
+    GpuEnvironment::drawFrames(2);
+    ASSERT_TRUE(ao().historyValid);
+    const CavityFrame before = cavityReadTarget();
+    ASSERT_TRUE(before.valid());
+    EXPECT_LT(row(before, 140, 92), 220.0);
+    step.setVisible(false);
+    GpuEnvironment::drawFrames(1);
+    const CavityFrame revealed = cavityReadTarget();
+    ASSERT_TRUE(revealed.valid());
+    for (int j = 80; j < 100; ++j){
+        EXPECT_GE(row(revealed, 140, j), 254.0) << "ghost contact at row " << j;
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, BentNormalsSteerSkyIrradianceAndLeaveDirectLightAndEmissionAlone){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    scene.setSSAODebug(false);
+    scene.setGlobalIllumination(0.0f);
+    Material receiver = step.getMaterial();
+    receiver.emissiveFactor = Vector3(0.12f, 0.0f, 0.0f);
+    step.setMaterial(receiver);
+    scene.setSSAOEnabled(false);
+    ASSERT_TRUE(render());
+    const CavityFrame direct = cavityReadTarget();
+    scene.setSSAOEnabled(true);
+    scene.setSSAOBentNormals(true);
+    ASSERT_TRUE(ready());
+    EXPECT_LE(cavityDifferenceOf(direct, cavityReadTarget()).maxDiff, 1);
+    const CavityFrame packed = rgbaOf(pass(SystemRender::getPassList(VIEW, false), "ssao cortao resolve"));
+    ASSERT_TRUE(packed.valid());
+    ASSERT_TRUE(ao().bentNormals);
+    // At the foot of the wall the unblocked hemisphere tilts toward +Z. The floor is +Y.
+    double tilt = 0.0;
+    for (int x = 140; x <= 180; ++x){
+        const uint8_t* p = packed.at(x, Engine::isOpenGL() ? packed.height - 1 - 92 : 92);
+        const Vector3 bent(p[1] / 127.5f - 1.0f, p[2] / 127.5f - 1.0f, p[3] / 127.5f - 1.0f);
+        EXPECT_NEAR(bent.length(), 1.0f, 0.01f);
+        EXPECT_GT(bent.y, 0.5f);
+        tilt += bent.z;
+    }
+    EXPECT_GT(tilt / 41.0, 0.05);
+
+    // A single bright +Z face makes diffuse irradiance depend on the sampled direction.
+    static std::vector<uint8_t> dark(8 * 8 * 4, 0), bright(8 * 8 * 4, 255);
+    const TextureData black(8, 8, (unsigned int)dark.size(), ColorFormat::RGBA, 4, dark.data());
+    const TextureData white(8, 8, (unsigned int)bright.size(), ColorFormat::RGBA, 4, bright.data());
+    Skybox sky(&scene);
+    sky.setTextures("cortao-directional-sky", black, black, black, black, white, black);
+    step.setReceiveIBL(true);
+    sun.setIntensity(0.1f);
+    scene.setSSAOBentNormals(false);
+    ASSERT_TRUE(ready());
+    const CavityFrame straight = cavityReadTarget();
+    scene.setSSAOBentNormals(true);
+    ASSERT_TRUE(ready());
+    const CavityFrame steered = cavityReadTarget();
+    ASSERT_TRUE(straight.valid());
+    ASSERT_TRUE(steered.valid());
+    EXPECT_GT(std::abs(row(steered, 160, 92) - row(straight, 160, 92)), 1.0);
+    EXPECT_NEAR(row(steered, 160, 130), row(straight, 160, 130), 1.0);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// Read the actual resource the estimator uses through the Frame Debugger's 3D sampler. A CPU
+// round trip would miss changed upload pitch, byte order or slice order.
+TEST_F(CortaoGpu, AllOccluderMasksSurviveNormalizedTextureSampling){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step, 128, 72);
+    ASSERT_TRUE(ready());
+    uint32_t image = 0;
+    for (const gpumem::Allocation& allocation : gpumem::report(true, false).allocations){
+        if (allocation.owner != "CORTAO" || !allocation.image || allocation.slices != 16)
+            continue;
+        ASSERT_EQ(image, 0u) << "duplicate lookup volume";
+        EXPECT_EQ(allocation.width, 24);
+        EXPECT_EQ(allocation.height, 24);
+        EXPECT_EQ(allocation.mips, 1);
+        EXPECT_EQ(allocation.bytes, 24u * 24u * 16u * 4u);
+        image = allocation.id;
+    }
+    ASSERT_NE(image, 0u);
+
+    constexpr uint64_t volume = shaderPropertyBit(2); // PREVIEW_3D
+    std::shared_ptr<ShaderRender> shader;
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){
+        shader = ShaderPool::get(ShaderType::PASS_PREVIEW, volume);
+        return shader && shader->isCreated();
+    }));
+    const auto slot = shader->shaderData.getTextureIndexByName("u_previewSource");
+    const int block = shader->shaderData.getUniformBlockIndexByName("u_fs_passPreview");
+    ASSERT_GE(slot.first, 0);
+    ASSERT_GE(block, 0);
+    Framebuffer target;
+    FramebufferDesc desc;
+    desc.width = desc.height = 24;
+    desc.depth = DepthStencilFormat::NONE;
+    desc.label = "CORTAO LUT readback";
+    ASSERT_TRUE(target.create(desc));
+    TextureRender source;
+    ASSERT_TRUE(source.backend.createImageAliasView(image, 0, "CORTAO LUT sample"));
+    ObjectRender object;
+    object.beginLoad(PrimitiveType::TRIANGLES);
+    object.setShader(shader.get());
+    object.setImmediatePipelines(true);
+    const bool loaded = object.endLoadDynamic(PrimitiveType::TRIANGLES, IndexType::NONE);
+    EXPECT_TRUE(loaded);
+    PipelineState state;
+    state.target.color = ColorFormat::RGBA;
+    state.target.depth = DepthStencilFormat::NONE;
+    state.depthCompare = CompareFunc::ALWAYS;
+    state.blend = BlendMode::NONE;
+    CameraRender draw;
+    size_t checked = 0, wrong = 0;
+    for (int z = 0; loaded && z < 16; ++z){
+        float params[8] = {0.0f, (z + 0.5f) / 16.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+        draw.startRenderPass(&target.getRender());
+        const bool drawing = object.beginDraw(state);
+        if (drawing){
+            object.addTexture(slot, ShaderStageType::FRAGMENT, &source);
+            object.applyUniformBlock(block, sizeof(params), params);
+            object.draw(0, 3, 1);
+        }
+        draw.endRenderPass();
+        SystemRender::commit();
+        std::vector<uint8_t> pixels;
+        if (!drawing || !readTexture(target.getRender().getColorTexture(), 24, 24, pixels))
+            break;
+        for (size_t i = 0; i < pixels.size(); i += 4){
+            const uint16_t mask = (uint16_t)(pixels[i] | (pixels[i + 1] << 8));
+            wrong += mask != cortao::OCCLUDER_MASKS[checked++];
+        }
+    }
+    object.destroy();
+    source.destroyTexture();
+    shader.reset();
+    ShaderPool::remove(ShaderType::PASS_PREVIEW, volume);
+    EXPECT_EQ(checked, cortao::OCCLUDER_MASKS.size());
+    EXPECT_EQ(wrong, 0u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, CustomPostReceivesScalarVisibilityEvenWhenLitUsesBentNormals){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    scene.setSSAOBentNormals(true);
+    ASSERT_TRUE(ready());
+    EXPECT_EQ(ao().draws, 3u) << "published an unrequested copy";
+    const CavityFrame debug = cavityReadTarget();
+    ASSERT_TRUE(debug.valid());
+    const std::string path = "tests/cortao_visibility.frag";
+    const ShaderKey key = ShaderPool::getShaderKey(ShaderType::POSTPROCESS, 0, ShaderPool::registerCustomShader(path));
+    const auto readShader = [path](const std::string& file, std::string& content){
+        if (file != path)
+            return false;
+        content = R"(#version 450
+in vec2 v_texcoord;
+out vec4 frag_color;
+uniform texture2D u_ssaoTexture;
+uniform sampler u_ssao_smp;
+void main(){
+    vec2 uv = v_texcoord;
+    #ifdef IS_GLSL
+        uv.y = 1.0 - uv.y;
+    #endif
+    frag_color = textureLod(sampler2D(u_ssaoTexture, u_ssao_smp), uv, 0.0);
+}
+)";
+        return true;
+    };
+    const auto sources = ShaderVariantCompiler::resolveCustomShaderSources(path, readShader, ShaderType::POSTPROCESS);
+    ASSERT_TRUE(sources.valid) << sources.error;
+    ShaderData data;
+    std::string error, log;
+    ASSERT_TRUE(ShaderVariantCompiler::compile(key, ShaderPool::getShaderBackend(), &sources, data, &error, &log))
+        << error << "\n" << log;
+    ShaderPool::setShaderBuilder([&](ShaderKey request){
+        if (request == key)
+            return ShaderBuildResult(data, ResourceLoadState::Finished);
+        return RuntimeShaderCompiler::request(request);
+    });
+    ShaderManifests::setForkReader(readShader);
+    struct BuilderReset{
+        ~BuilderReset(){
+            ShaderPool::setShaderBuilder(nullptr);
+            ShaderManifests::setForkReader(nullptr);
+        }
+    } reset;
+    PostProcessPass post;
+    post.shader = path;
+    scene.setSSAODebug(false);
+    scene.setPostProcessPasses({post});
+    ASSERT_TRUE(ready());
+    EXPECT_EQ(ao().draws, 4u);
+    const PassList list = SystemRender::getPassList(VIEW, false);
+    const CavityFrame published = rgbaOf(pass(list, "ssao cortao publish"));
+    ASSERT_TRUE(published.valid());
+    const CavityFrame custom = cavityReadTarget();
+    ASSERT_TRUE(custom.valid());
+    int wrong = 0;
+    for (size_t i = 0; i < custom.rgba.size(); i += 4){
+        const uint8_t* p = &custom.rgba[i];
+        wrong += p[0] != p[1] || p[0] != p[2] || p[3] != 255;
+    }
+    EXPECT_EQ(wrong, 0) << "packed normals escaped into u_ssaoTexture";
+    for (int j = 65; j < 140; ++j){
+        EXPECT_NEAR(row(custom, 160, j), row(debug, 160, j), 1.0) << "row " << j;
+    }
+    EXPECT_LT(row(custom, 160, 92), 220.0);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, LateEnableWaitsForPreparedMeshesAndLeavesNoOrphanedTargets){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    scene.setSSAOEnabled(false);
+    ASSERT_TRUE(render());
+    const char* tag = "cortao-late-enable";
+    Engine::onPostUpdate.add(tag, std::function<void()>([this](){ scene.setSSAOEnabled(true); }));
+    GpuEnvironment::drawFrames(1);
+    Engine::onPostUpdate.remove(tag);
+    ASSERT_TRUE(scene.isSSAOEnabled());
+    EXPECT_STREQ(ao().reason, "pending");
+    EXPECT_EQ(ao().draws, 0u);
+    EXPECT_FALSE(ao().active);
+    scene.setSSAOEnabled(false);
+    ASSERT_TRUE(render());
+    for (const gpumem::Allocation& allocation : gpumem::report(true, false).allocations){
+        EXPECT_NE(allocation.owner, "SSAO") << allocation.label;
+        EXPECT_NE(allocation.owner, "CORTAO") << allocation.label;
+    }
+    scene.setSSAOEnabled(true);
+    ASSERT_TRUE(ready());
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, OldRadiusIsPreservedUntilAScriptRepairsIt){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    scene.setSSAOMethod(SSAOMethod::CLASSIC);
+    scene.setSSAORadius(-10.0f);
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    ASSERT_TRUE(render());
+    EXPECT_STREQ(ao().reason, "invalid_parameters");
+    EXPECT_EQ(ao().draws, 0u);
+    EXPECT_EQ(scene.getSSAORadius(), -10.0f);
+    scene.setSSAORadius(0.3f);
+    scene.setSSAOIntensity(0.0f);
+    ASSERT_TRUE(render());
+    EXPECT_STREQ(ao().reason, "invalid_parameters");
+    EXPECT_FALSE(ao().active);
+    scene.setSSAOIntensity(1.0f);
+    ASSERT_TRUE(ready());
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, MissingVisibleDepthPipelineSuppressesClassicFallback){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step, 160, 90);
+    scene.setGlobalIllumination(0.6f);
+    scene.setSSAOEnabled(false);
+    ASSERT_TRUE(render());
+    const MeshComponent& mesh = scene.getComponent<MeshComponent>(step.getEntity());
+    ASSERT_FALSE(mesh.submeshes[0].depthShader);
+
+    // Keep the loaded colour variant drawing while its first depth program builds.
+    MeshShaderEnvironment environment;
+    environment.cavityNormals = true;
+    SubmeshShaderInputs inputs;
+    inputs.normal = true;
+    const ShaderKey held = ShaderPool::getShaderKey(ShaderType::DEPTH,
+        RenderSystem::getSubmeshShaderVariant(environment, inputs).depthProperties);
+    ShaderPool::remove(ShaderType::DEPTH, held.properties);
+    {
+        ShaderPool::setShaderBuilder([held](ShaderKey request){
+            if (request == held)
+                return ShaderBuildResult({}, ResourceLoadState::Loading);
+            return RuntimeShaderCompiler::request(request);
+        });
+        struct Restore{
+            bool batching = Engine::isDynamicBatching();
+            ~Restore(){
+                ShaderPool::setShaderBuilder(nullptr);
+                Engine::setDynamicBatching(batching);
+            }
+        } restore;
+
+        // An intentionally hidden caster leaves complete depth. This also warms
+        // Classic so the visible case cannot pass just because it is still loading.
+        step.setVisible(false);
+        scene.setSSAOEnabled(true);
+        ASSERT_TRUE(GpuEnvironment::runFrames([this](){ return ao().active; }));
+        ASSERT_STREQ(ao().effective, "classic");
+        ASSERT_EQ(ShaderPool::getShaderState(held), ResourceLoadState::Loading);
+
+        step.setVisible(true);
+        for (bool batching : {false, true}){
+            SCOPED_TRACE(batching);
+            Engine::setDynamicBatching(batching);
+            GpuEnvironment::drawFrames(1);
+            ASSERT_TRUE(mesh.loaded && mesh.needVariantReload);
+            ASSERT_FALSE(mesh.submeshes[0].depthShader);
+            EXPECT_FALSE(ao().active);
+            EXPECT_EQ(ao().draws, 0u);
+            EXPECT_STREQ(ao().reason, "pending");
+            const CavityFrame frame = cavityReadTarget();
+            ASSERT_TRUE(frame.valid());
+            int x = 0, y = 0;
+            ASSERT_TRUE(project(Vector3(0.0f, 0.0f, 0.65f), x, y));
+            EXPECT_GT(frame.luma(x, y), frame.luma(0, y) + CAVITY_VISIBLE);
+        }
+    }
+    ASSERT_TRUE(ready());
+    EXPECT_EQ(ao().receivers, 1u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, DroppedLitSubmissionsDoNotCountAsReceivers){
+    JASPER_REQUIRE_GPU();
+    orthoView(320, 180);
+    scene.setSSAODebug(false);
+    Primitive left(&scene), right(&scene);
+    for (Primitive* ball : {&left, &right}){
+        ball->createSphere(0.2f, 12, 8);
+        ball->setMaterial(CavityShowcase::litMaterial(0.6f, 0.6f, 0.6f));
+    }
+    left.setPosition(-0.25f, 0.0f, 0.0f);
+    right.setPosition(0.25f, 0.0f, 0.0f);
+    const bool wasInstancing = Engine::isGpuInstancingEnabled();
+    auto rejectLastDraw = [&](bool instancing){
+        SCOPED_TRACE(instancing ? "instanced pair" : "immediate draw");
+        Engine::setGpuInstancingEnabled(instancing);
+        right.setVisible(instancing);
+        ASSERT_TRUE(ready());
+        const uint32_t receivers = instancing ? 2u : 1u;
+        ASSERT_EQ(ao().receivers, receivers);
+        if (instancing){
+            ASSERT_GT(SystemRender::getDrawBatchStats().instancedDraws, 0u);
+        }
+
+        // The last uniform belongs to the only colour draw. Leave all the
+        // prepass and AO draws intact, including on backends with no fixed limit.
+        const uint64_t bytes = SystemRender::getUniformBytesLastFrame();
+        ASSERT_GT(bytes, 0u);
+        const uint64_t before = SystemRender::getUniformSkippedDraws();
+        SokolSystem::overrideBudget(SokolSystem::UNIFORM_BUDGET, bytes - 1, true);
+        GpuEnvironment::drawFrames(1);
+        SokolSystem::restoreBudgets();
+        ASSERT_EQ(SystemRender::getUniformSkippedDraws(), before + 1);
+        ASSERT_TRUE(ao().active);
+        EXPECT_EQ(ao().draws, 3u);
+        EXPECT_EQ(ao().receivers, 0u);
+        EXPECT_STREQ(ao().reason, "no_lit_receiver");
+
+        GpuEnvironment::drawFrames(1);
+        EXPECT_EQ(ao().receivers, receivers);
+        EXPECT_STREQ(ao().reason, "");
+    };
+    rejectLastDraw(false);
+    rejectLastDraw(true);
+    Engine::setGpuInstancingEnabled(wasInstancing);
+    const LogCapture captured = LogCapture::sinceTestStart();
+    EXPECT_EQ(captured.errors().size(), 2u) << captured.describeErrors();
+    EXPECT_EQ(captured.count(D_LOG_ERROR, "GPU uniform buffer full"), 2u);
+}
+
+TEST_F(CortaoGpu, DroppedDrawsCannotPublishVisibilityOrSeedHistory){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    scene.setSSAOTemporal(true);
+    ASSERT_TRUE(ready());
+    GpuEnvironment::drawFrames(1);
+    ASSERT_TRUE(ao().historyValid);
+    const uint64_t before = SystemRender::getUniformSkippedDraws();
+    SokolSystem::overrideBudget(SokolSystem::UNIFORM_BUDGET, 0, true);
+    GpuEnvironment::drawFrames(1);
+    SokolSystem::restoreBudgets();
+    ASSERT_GT(SystemRender::getUniformSkippedDraws(), before);
+    EXPECT_FALSE(ao().active);
+    EXPECT_EQ(ao().draws, 0u);
+    EXPECT_STREQ(ao().finalPass, "");
+    GpuEnvironment::drawFrames(1);
+    EXPECT_TRUE(ao().active);
+    EXPECT_FALSE(ao().historyValid);
+    const LogCapture captured = LogCapture::sinceTestStart();
+    EXPECT_EQ(captured.errors().size(), 1u) << captured.describeErrors();
+    EXPECT_TRUE(captured.contains("GPU uniform buffer full"));
+}
+
+TEST_F(CortaoGpu, FailedDepthNormalsKeepTheLoadedMeshWhenSwitchingFromClassic){
+    JASPER_REQUIRE_GPU();
+    expectFailedDepthNormals(true);
+}
+
+TEST_F(CortaoGpu, FailedDepthNormalsKeepTheMeshOnFirstLoad){
+    JASPER_REQUIRE_GPU();
+    expectFailedDepthNormals(false);
+}
+
+TEST_F(CortaoGpu, FailedEstimatorFallsBackToReadyClassicWithoutEditingTheScene){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    scene.setSSAOMethod(SSAOMethod::CLASSIC);
+    ASSERT_TRUE(render());
+    ASSERT_TRUE(ao().active);
+    const CavityFrame classic = cavityReadTarget();
+    ASSERT_TRUE(classic.valid());
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    scene.setSSAOQuality(SSAOQuality::HIGH);
+    scene.setSSAOTemporal(true);
+    scene.setSSAOBentNormals(true);
+    scene.setSSAODepthPyramid(true);
+    ASSERT_TRUE(ready());
+    constexpr uint64_t properties = ssao::estimatorKey(1, false, false);
+    ShaderPool::remove(ShaderType::SSAO, properties);
+    const ShaderKey broken = ShaderPool::getShaderKey(ShaderType::SSAO, properties);
+    std::atomic<int> attempts{0};
+    ShaderPool::setShaderBuilder([&](ShaderKey request){
+        if (request == broken){
+            ++attempts;
+            return ShaderBuildResult({}, ResourceLoadState::Failed);
+        }
+        return RuntimeShaderCompiler::request(request);
+    });
+    struct BuilderReset{
+        ~BuilderReset(){
+            ShaderPool::setShaderBuilder(nullptr);
+            ShaderPool::remove(ShaderType::SSAO, properties);
+        }
+    } reset;
+    scene.setSSAOQuality(SSAOQuality::MEDIUM);
+    scene.setSSAOTemporal(false);
+    scene.setSSAOBentNormals(false);
+    scene.setSSAODepthPyramid(false);
+    ASSERT_TRUE(render());
+    EXPECT_EQ(attempts.load(), 1);
+    EXPECT_TRUE(ao().active);
+    EXPECT_STREQ(ao().requested, "cortao");
+    EXPECT_STREQ(ao().effective, "classic");
+    EXPECT_STREQ(ao().reason, "fallback");
+    EXPECT_EQ(scene.getSSAOMethod(), SSAOMethod::CORTAO);
+    EXPECT_EQ(cavityDifferenceOf(classic, cavityReadTarget()).maxDiff, 0);
+    for (const gpumem::Allocation& allocation : gpumem::report(true, false).allocations){
+        if (allocation.owner == "CORTAO" && allocation.image){
+            EXPECT_EQ(allocation.slices, 16) << "fallback retained a view target: " << allocation.label;
+        }
+    }
+    const LogCapture captured = LogCapture::sinceTestStart();
+    EXPECT_EQ(captured.errors().size(), 1u) << captured.describeErrors();
+    EXPECT_TRUE(captured.contains("Shader build failed: " + ShaderPool::getShaderStr(ShaderType::SSAO, properties)));
 }
 
 }  // namespace CavityGpuTest_cpp

@@ -12,6 +12,7 @@
 #include "AppSettings.h"
 #include "Backend.h"
 #include "Engine.h"
+#include "profiler/LoadTiming.h"
 #include "window/PlayInput.h"
 #include "util/DoubleClicks.h"
 #include "util/PointerGestures.h"
@@ -19,6 +20,7 @@
 #include "Platform.h"
 
 #include "window/EditorModal.h"
+#include "window/vcs/VcsUi.h"
 #include "util/UiLayoutAudit.h"
 
 #include "imgui.h"
@@ -240,7 +242,7 @@ bool EditorFrame::run(EditorFrameState& state){
     }
     // the windows are still active: the top-most modal is what MCP sees until the next frame
     EditorModal::endFrame();
-    if (EditorModal::wantsFrame()) app->requestRedraw();
+    if (EditorModal::wantsFrame() || (app->getVcsUi() && app->getVcsUi()->wantsFrame())) app->requestRedraw();
 
     const bool activity = detectActivity(state.redrawRequested);
     if (activity){
@@ -268,6 +270,8 @@ bool EditorFrame::run(EditorFrameState& state){
     if (frameSubmitted){
         JE_PROFILE_SCOPE("Present/Wait");
         renderer->present();
+        // a load's first frame: the Game view's frame shown in the window (docs/specs/profiler-attribution.md R13)
+        loadtiming::onFramePresented();
     }
     renderer->purgeTextures();
     // a frame that drew (the editor window, or only its views: headless, minimized)

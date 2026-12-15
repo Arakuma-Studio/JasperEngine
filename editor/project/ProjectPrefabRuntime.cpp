@@ -201,6 +201,9 @@ std::vector<editor::PrefabSceneInfo> editor::Project::collectAllPrefabs() const 
         PrefabSceneInfo info;
         info.prefabPath = path;
         info.guid = getPrefabGuid(path);
+        // a build and Play know a prefab by its GUID: one the database does not have yet (closed, or
+        // not indexed) gets the one its upgrade will give it
+        if (info.guid.empty()) info.guid = AssetDatabase::legacyGuid(normalizeToProjectRelative(path));
         result.push_back(std::move(info));
     }
     return result;
@@ -393,17 +396,16 @@ void editor::Project::registerPrefabManager() {
         onPlayObjectsMoved(from, to, moved);
     });
 
-    // The export's list and order (Generator::configure gets the same collectAllPrefabs),
-    // so a prefab id is the same in Play and in the exported game
-    const std::vector<PrefabSceneInfo> prefabs = collectAllPrefabs();
-    for (size_t i = 0; i < prefabs.size(); i++) {
-        const fs::path prefabPath = prefabs[i].prefabPath;
+    // The build's list and order (the game.json prefabs SceneCooker::cookPrefabs writes), so a
+    // prefab's handle is the same in Play and in the built game
+    for (const PrefabSceneInfo& prefab : collectAllPrefabs()) {
+        const fs::path prefabPath = prefab.prefabPath;
         fs::path name = prefabPath;
         name.replace_extension();
 
         // The bare root PrefabManager made becomes a copy of the prefab's root GameObject,
-        // its other GameObjects copies below it: what the export's build_prefab does
-        PrefabManager::registerPrefab((uint32_t)(i + 1), name.generic_string(), prefabs[i].guid,
+        // its other GameObjects copies below it: what the cooked prefab makes in a game
+        PrefabManager::registerPrefab(prefab.guid, name.generic_string(),
             [this, prefabPath](Scene* scene, Entity root) -> bool {
                 const PlayPrefabTemplate* made = getPlayPrefabTemplate(prefabPath);
                 if (!made || made->entities.empty() || !playTemplateProject) {

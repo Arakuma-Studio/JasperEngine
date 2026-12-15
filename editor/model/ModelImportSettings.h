@@ -20,6 +20,7 @@
 
 #pragma once
 
+#include "util/YamlValue.h"
 #include "yaml-cpp/yaml.h"
 
 #include <array>
@@ -182,6 +183,9 @@ namespace jasperengine::editor {
         MaterialCreationMode materialCreationMode = MaterialCreationMode::Import;
         // Generate Lightmap UVs of models that do not set their own (S105 R68)
         bool generateLightmapUVs = false;
+        // Collapse Single Root of FBX models that do not set their own (spec S94 F51): on in new
+        // projects; a missing key is off, so an older project imports its models as it did
+        bool collapseSingleRoot = false;
 
         bool operator==(const ModelProjectSettings&) const = default;
     };
@@ -219,9 +223,14 @@ namespace jasperengine::editor {
         int version = currentVersion;
         ModelSettingValues values;
         std::optional<MaterialCreationMode> materialCreationMode;   // absent: Import
+        // Collapse Single Root (spec S94 F51, Unity's Preserve Hierarchy off): an FBX whose file has
+        // one top node imports it as the model's own GameObject, whose Transform replaces the
+        // node's; the FBX root is never a GameObject. One value for every platform (the FBX is
+        // converted once). Absent: the project's
+        std::optional<bool> collapseSingleRoot;
         std::array<ModelPlatformSettings, kModelFamilyCount> platforms;
         // keys this version does not know, kept as they were
-        YAML::Node unknown;
+        YamlValue unknown;
 
         // false with a reason on a malformed section (a wrong type, an unknown enum value); a
         // section of an older version is read as this one (version 1 is the first)
@@ -246,8 +255,8 @@ namespace jasperengine::editor {
     // a key of the model alone (Smoothness Source, Rest Pose and its Take, which the FBX conversion
     // reads, and Scale Factor): set on the model, never in a platform block or a project default
     bool isModelOnlySettingKey(const std::string& key);
-    // every key a model's section sets: R8's settings and the model-level materialCreationMode
-    // and generateLightmapUvs (one value for every platform)
+    // every key a model's section sets: R8's settings and the model-level materialCreationMode,
+    // generateLightmapUvs and collapseSingleRoot (one value for every platform)
     const std::vector<std::string>& modelImporterKeys();
 
     // project.yaml's `mesh:`: only what differs from the defaults is written (an empty map when

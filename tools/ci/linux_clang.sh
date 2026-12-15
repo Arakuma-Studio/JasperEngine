@@ -18,6 +18,13 @@ PLAYER="build/players/linux-x64-glcore-release"
 
 clang_build() {
     [[ "${WERROR:-0}" == 1 ]] || { echo "FAIL: linux-clang builds with WERROR=1 (warnings are errors)"; return 1; }
+    # a game's second Ninja build with nothing changed does nothing (#1131); it needs the image's toolchain, so the
+    # lint lane's host skips it, and here a skip is a failure
+    local rebuild
+    rebuild="$("$ROOT/tools/build.sh" exec linux python3 -I tools/toolchains/test_linux_toolchain.py -v NinjaRebuildTest 2>&1)" \
+        || { echo "$rebuild"; echo "FAIL: NinjaRebuildTest with the pinned toolchain"; return 1; }
+    echo "$rebuild"
+    grep -q '\.\.\. ok$' <<< "$rebuild" || { echo "FAIL: NinjaRebuildTest did not run with the pinned toolchain"; return 1; }
     rm -rf "$PLAYER"
     PLAYER_FLAVOURS=release PLAYER_BACKENDS=glcore PLAYER_VARIANTS=full WERROR=1 "$ROOT/tools/build.sh" players
     local binary

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "RenderSystem.h"
+#include "render/DrawSource.h"
 #include "TerrainRenderInfo.h"
 #include "subsystem/TerrainWorldRender.h"
 #include "FoliageSystem.h"
@@ -46,7 +47,9 @@
 #include "render/LodFade.h"
 #include "render/AmbientGradient.h"
 #include "render/FogResolve.h"
+#include "render/PostProcessingResolve.h"
 #include "lighting/LightEffects.h"
+#include <cassert>
 #include <cfloat>
 #include <optional>
 #include "htmlui/HtmlUIClock.h"
@@ -93,6 +96,8 @@
 #include "subsystem/ParticleSystemState.h"
 #include "subsystem/TrailSystem.h"
 #include "shader/ShaderGlobals.h"
+#include "shader/ShaderManifest.h"
+#include "shader/ShaderVariantCompiler.h"
 #include "subsystem/VideoPlayerSystem.h"
 #include "render/LineRibbonBuilder.h"
 #include "meshoptimizer.h"
@@ -643,6 +648,13 @@ namespace {
         return Quaternion(Angle::radToDefault(lastYaw), Vector3(0.0f, 1.0f, 0.0f));
     }
 
+    // Match renderOpaqueDepth and drawMeshDepth for both Lit passes. A blended surface
+    // otherwise inherits the visibility and bent normal of the surface behind it.
+    bool inCortaoDepth(const MeshComponent& mesh, const Submesh& submesh){
+        return (!mesh.isTransparent() || (mesh.splitQueues && !submesh.alphaBlend)) &&
+               !submesh.skipsScreenEffects && !submesh.stencilTested;
+    }
+
     // The (priority, submeshes) groups of a mesh whose submeshes differ in sort priority
     // (MeshComponent::splitPriorities) in one queue: the opaque queue draws its opaque submeshes
     // (all of them unless it is transparent, then split), the transparent queue its blended ones
@@ -1080,29 +1092,36 @@ uint32_t RenderSystem::pixelsWhite[64];
 uint32_t RenderSystem::pixelsBlack[64];
 uint32_t RenderSystem::pixelsTransparent[64];
 
-TextureRender RenderSystem::emptyWhite;
-TextureRender RenderSystem::emptyArrayWhite;
-TextureRender RenderSystem::emptyBlack;
-TextureRender RenderSystem::emptyTransparent;
-TextureRender RenderSystem::emptyCubeBlack;
-TextureRender RenderSystem::emptyCubeWhite;
-TextureRender RenderSystem::emptyNormal;
-TextureRender RenderSystem::emptyShadowDepth;
-TextureRender RenderSystem::emptyShadowDepthRaw;
+TextureRender& RenderSystem::emptyWhite = *new TextureRender();
+TextureRender& RenderSystem::emptyArrayWhite = *new TextureRender();
+TextureRender& RenderSystem::emptyBlack = *new TextureRender();
+TextureRender& RenderSystem::emptyTransparent = *new TextureRender();
+TextureRender& RenderSystem::emptyCubeBlack = *new TextureRender();
+TextureRender& RenderSystem::emptyCubeWhite = *new TextureRender();
+TextureRender& RenderSystem::emptyNormal = *new TextureRender();
+TextureRender& RenderSystem::emptyShadowDepth = *new TextureRender();
+TextureRender& RenderSystem::emptyShadowDepthRaw = *new TextureRender();
 uint32_t RenderSystem::pixelsGray[64];
 uint32_t RenderSystem::pixelsFlatNormal[64];
-TextureRender RenderSystem::emptyGray;
-TextureRender RenderSystem::emptyFlatNormal;
+TextureRender& RenderSystem::emptyGray = *new TextureRender();
+TextureRender& RenderSystem::emptyFlatNormal = *new TextureRender();
 uint32_t RenderSystem::pixelsRipples[DEFAULT_PATTERN_SIZE * DEFAULT_PATTERN_SIZE];
 uint32_t RenderSystem::pixelsNoise[DEFAULT_PATTERN_SIZE * DEFAULT_PATTERN_SIZE];
-TextureRender RenderSystem::defaultRipples;
-TextureRender RenderSystem::defaultNoise;
+TextureRender& RenderSystem::defaultRipples = *new TextureRender();
+TextureRender& RenderSystem::defaultNoise = *new TextureRender();
 uint32_t RenderSystem::pixelsParticle[DEFAULT_PARTICLE_SIZE * DEFAULT_PARTICLE_SIZE];
-TextureRender RenderSystem::defaultParticle;
-TextureRender RenderSystem::defaultRampGrey;
-TextureRender RenderSystem::emptyCubeGray;
-std::vector<RenderSystem::ZeroVertexBuffer> RenderSystem::zeroVertexBuffers;
-std::mutex RenderSystem::zeroVertexBuffersMutex;
+TextureRender& RenderSystem::defaultParticle = *new TextureRender();
+TextureRender& RenderSystem::defaultRampGrey = *new TextureRender();
+TextureRender& RenderSystem::emptyCubeGray = *new TextureRender();
+std::vector<RenderSystem::ZeroVertexBuffer>& RenderSystem::zeroVertexBuffers(){
+    static auto* value = new std::vector<RenderSystem::ZeroVertexBuffer>();
+    return *value;
+}
+
+std::mutex& RenderSystem::zeroVertexBuffersMutex(){
+    static auto* value = new std::mutex();
+    return *value;
+}
 
 bool RenderSystem::emptyTexturesCreated = false;
 int RenderSystem::emptyTextureUsers = 0;
@@ -1124,6 +1143,37 @@ blurred_scene_t RenderSystem::frameBlurredSceneBlock;
 struct RenderSystem::FogLook{
     FogResolve frame;
     FogResolve view;
+};
+
+// the Post-processing Volumes' state beside the frame's resolve (RenderSystem.h postVolumeRender,
+// scene-rendering-controls R5, R8): a view drawn through another camera than the frame's
+// resolves there and bakes its own colour LUTs, throttled as the frame's, so two views of one
+// scene never rebake one LUT back and forth
+struct RenderSystem::PostVolumeRender{
+    // what the applied pass set holds of the volumes (their ticked fields)
+    PostFieldSet fields;
+    struct View{
+        std::unique_ptr<PostProcessingResolve> resolve;
+        Entity camera = NULL_ENTITY;
+        bool drawn = false;
+        // drawn since the frame's last resolve (a view no longer drawn holds no bake back)
+        bool recent = false;
+        // drawn at the frame's camera position: the frame's resolve and LUTs served it
+        bool frameShared = false;
+        TextureRender tailLut;
+        int tailLutSize = 0;
+        TextureRender gradeLut;
+        int gradeLutSize = 0;
+        float tailShaper = 1.0f;
+        std::array<float, 20> bakedInputs{};
+        double lastBake = 0.0;
+        bool bakedResolved = false;
+        RenderSystem::PostLutUpload tailUpload;
+        RenderSystem::PostLutUpload gradeUpload;
+        // the postApplyRevision its LUTs were baked for (0: never)
+        uint32_t bakedRevision = 0;
+    };
+    std::unordered_map<uint32_t, View> views;
 };
 
 RenderSystem::RenderSystem(Scene* scene): SubSystem(scene), atmosphere(this){
@@ -1186,6 +1236,7 @@ RenderSystem::RenderSystem(Scene* scene): SubSystem(scene), atmosphere(this){
     postProcessLoaded = false;
     postProcessNeedReload = false;
     postProcessNeedUpdateUniforms = false;
+    postProcessNeedsSSAO = false;
     postProcessNeedsDepth = false;
     postProcessNeedsGBuffer = false;
 
@@ -1334,6 +1385,9 @@ void RenderSystem::destroy(){
     destroyDofComposite();
     cavityNormalPrograms = false;
     cavityNormalsPending = false;
+    cavityNormalsFailed = false;
+    cortaoNormalsRequested = false;
+    failedNormalsShader = {};
     destroySSAO();
     destroySSR();
     destroyBlit();
@@ -1363,11 +1417,15 @@ void RenderSystem::destroy(){
     // the post-processing LUTs, rebaked by the next applyPostProcessing
     postTailLut.destroyTexture();
     postTailLutSize = 0;
+    postTailUpload = PostLutUpload();
+    postGradeUpload = PostLutUpload();
     ssrIdentityLut.destroyTexture();
     ssrIdentityLutFailed = false;
     passPostColorLut = nullptr;
     postGradeLut.destroyTexture();
     postGradeLutSize = 0;
+    // the views' own LUTs (Post-processing Volumes), baked again on their next draw
+    releasePostVolumeViews();
     postProcessingDirty = true;
     // scene inputs: the targets, the copy, and who reads them (loaded again with the scene)
     releaseSceneInputTargets(primaryView, true);
@@ -1690,19 +1748,19 @@ void RenderSystem::destroyEmptyTextures(){
     }
     // the zero vertex buffers go with them: the same RenderSystems' bindings hold their handles
     {
-        std::lock_guard<std::mutex> lock(zeroVertexBuffersMutex);
-        for (ZeroVertexBuffer& zeros : zeroVertexBuffers){
+        std::lock_guard<std::mutex> lock(zeroVertexBuffersMutex());
+        for (ZeroVertexBuffer& zeros : zeroVertexBuffers()){
             zeros.render.destroyBuffer();
         }
-        zeroVertexBuffers.clear();
+        zeroVertexBuffers().clear();
     }
     emptyTexturesCreated = false;
 }
 
 bool RenderSystem::getZeroVertexBuffer(unsigned int size, BufferRender& buffer){
-    std::lock_guard<std::mutex> lock(zeroVertexBuffersMutex);
+    std::lock_guard<std::mutex> lock(zeroVertexBuffersMutex());
     ZeroVertexBuffer* best = nullptr;
-    for (ZeroVertexBuffer& zeros : zeroVertexBuffers){
+    for (ZeroVertexBuffer& zeros : zeroVertexBuffers()){
         if (zeros.size >= size && zeros.render.isCreated() && (!best || zeros.size < best->size))
             best = &zeros;
     }
@@ -1723,7 +1781,7 @@ bool RenderSystem::getZeroVertexBuffer(unsigned int size, BufferRender& buffer){
         Log::error("Cannot create a buffer of zero vertex inputs (%u bytes); resource pool may be exhausted", bucket);
         return false;
     }
-    zeroVertexBuffers.push_back(zeros);
+    zeroVertexBuffers().push_back(zeros);
     buffer = zeros.render;
     return true;
 }
@@ -2053,7 +2111,7 @@ Vector4 RenderSystem::lightingViewportInfo(const CameraComponent& camera) const{
     return Vector4(
         (vpW > 0.0f) ? 1.0f / vpW : 0.0f,
         (vpH > 0.0f) ? 1.0f / vpH : 0.0f,
-        scene->isSSAODebug() ? 1.0f : 0.0f,
+        0.0f, // debug only where this camera actually published visibility
         isRenderingFlipped(camera) ? 1.0f : 0.0f);
 }
 
@@ -2113,6 +2171,7 @@ void RenderSystem::fillFrameLighting(frame_t& frame, lit_frame_t& litFrame, cons
     litFrame.cameraForward_pcf = Vector4(frame.cameraDirection.x, frame.cameraDirection.y, frame.cameraDirection.z, pcfRadius);
     litFrame.viewport_ssao_envRotation = Vector4(viewport.x, viewport.y, viewport.z + 2.0f * viewport.w, environment.w);
     litFrame.environmentColor = Vector4(environment.x, environment.y, environment.z, 0.0f);
+    litFrame.ssaoViewport = Vector4();
 }
 
 //-----Unified lighting: per-object light lists-----
@@ -4480,7 +4539,11 @@ bool RenderSystem::loadedVariantMatches(const Submesh& submesh, const SubmeshSha
         if ((k < (int)variant.pbr.maps.size() ? variant.pbr.maps[k] : PbrMap::COUNT) != submesh.pbrMaps[k])
             return false;
     }
-    // (a pass the variant no longer builds keeps its handle until the next load: not a mismatch)
+    // Drop the normals prepass when its last reader is disabled, including on
+    // unlit meshes whose colour variant stays unchanged.
+    if (!variant.depth && submesh.depthShader && (submesh.depthShaderProperties & ShaderPool::getDepthNormalsProperty()))
+        return false;
+    // Other unused passes keep their handle until the next load.
     if (variant.depth && (!submesh.depthShader || variant.depthProperties != submesh.depthShaderProperties))
         return false;
     if (variant.gbuffer && (!submesh.gbufferShader || variant.gbufferProperties != submesh.gbufferShaderProperties))
@@ -5348,10 +5411,13 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
     // normal/roughness/metallic). Built only when SSR is enabled (it needs normals).
     variant.gbuffer = environment.ssr;
     if (variant.gbuffer){
-        // the occlusion the colour pass weighs its environment specular by (its map, read as
-        // Lit reads it: includes/pbr.glsl getOcclusionTexture), for the swap that replaces it
-        const bool g_occlusion = inputs.occlusionTexture && (p_hasTexture1 || p_hasTexture2) &&
-            (variant.ssrSource == SSRSource::AMBIENT || variant.ssrSource == SSRSource::ENVIRONMENT);
+        // Only a specular swap needs the colour pass's occlusion map and painted AO channels.
+        const bool g_swap = variant.ssrSource == SSRSource::AMBIENT || variant.ssrSource == SSRSource::ENVIRONMENT;
+        // Terrain holes take the base occlusion slot in the Lit pass.
+        const bool g_occlusion = g_swap && !inputs.terrainHoles && inputs.occlusionTexture && (p_hasTexture1 || p_hasTexture2);
+        const bool g_vertexOcclusion = g_swap && (inputs.vertexColor3 || inputs.vertexColor4) &&
+            std::find(variant.litDefines.begin(), variant.litDefines.end(), "LIT_VC_OCCLUSION") != variant.litDefines.end();
+        const bool g_vertexColor = p_lattice || inputs.foliageWind || g_vertexOcclusion;
         // the second UV set, when a map the G-buffer reads is on it as the colour pass reads it
         const bool g_uv2 = !inputs.terrain && p_hasTexture2 &&
             ((inputs.baseColorTexture && inputs.baseColorTexCoord == 1) ||
@@ -5365,13 +5431,11 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
             inputs.baseColorTexture, inputs.normal, inputs.skinning,
             inputs.morphTarget, inputs.morphNormal, inputs.morphTangent,
             inputs.terrain, inputs.instanced, inputs.metallicRoughnessTexture, p_terrainSurface && inputs.normal,
-            g_stochastic, p_lattice, p_lattice && inputs.vertexColor3, p_lattice && inputs.vertexColor4,
+            g_stochastic, p_lattice, g_vertexColor && inputs.vertexColor3, g_vertexColor && inputs.vertexColor4,
             inputs.vat != VatVariant::NONE, inputs.vat == VatVariant::BONES, g_occlusion, g_uv2, p_instanceFade);
         variant.gbufferProperties |= ShaderPool::getFoliageProperties(ShaderType::GBUFFER, inputs.compactInstance, inputs.foliageWind, inputs.foliageDither);
-        if (inputs.foliageWind){
-            // the wind mask may read the vertex colour (T5 R19)
-            variant.gbufferProperties |= ShaderPool::getGBufferMeshProperties(false, false, false, false, false, false, false, false, false, false, false, false, inputs.vertexColor3, inputs.vertexColor4);
-        }
+        if (g_vertexOcclusion)
+            variant.gbufferProperties |= ShaderPool::getGBufferVertexOcclusionProperty();
         if (inputs.voxelTier != 0)
             variant.gbufferProperties |= ShaderPool::getGBufferVoxelProperty();
         // its maps on the first UV set through the texture rect, as the colour pass reads them
@@ -5831,7 +5895,8 @@ PostProcessingTiers RenderSystem::getPostProcessingTiers(const PostProcessingSet
 }
 
 void RenderSystem::bakePostColorLut(TextureRender& texture, int& textureSize, PostColorLut::Stage stage){
-    const PostProcessingSettings& settings = scene->getPostProcessing();
+    // the resolved values (Post-processing Volumes): the LUT size is base-only, so the same
+    const PostProcessingSettings& settings = postSettings();
     const int n = settings.lutSize > 16 ? 32 : 16;
     if (texture.isCreated() && textureSize != n){
         texture.destroyTexture();
@@ -5843,17 +5908,53 @@ void RenderSystem::bakePostColorLut(TextureRender& texture, int& textureSize, Po
             return;
         textureSize = n;
     }
-    // (the colour the linear store clears to follows the tail: ssrStoredClearColor)
-    if (stage != PostColorLut::Stage::GRADE)
-        postTailLutVersion++;
     // the shaper domain's k (the display domain has none)
     float shaper = 1.0f;
-    if (stage != PostColorLut::Stage::GRADE){
+    if (stage != PostColorLut::Stage::GRADE)
         shaper = getPostColorShaper(settings, n, postLut.get());
-        postTailShaper = shaper;
+    // uploaded before the next pass (a later bake replaces it), with its shaper
+    PostLutUpload& upload = stage == PostColorLut::Stage::GRADE ? postGradeUpload : postTailUpload;
+    PostColorLut::bake(settings, postLut.get(), stage, n, upload.pixels, shaper);
+    upload.shaper = shaper;
+    upload.pending = true;
+}
+
+void RenderSystem::uploadPostColorLuts(){
+    if (uploadPostColorLut(postTailLut, postTailUpload)){
+        postTailShaper = postTailUpload.shaper;
+        // (the colour the linear store clears to follows the tail: ssrStoredClearColor)
+        postTailLutVersion++;
     }
-    PostColorLut::bake(settings, postLut.get(), stage, n, postLutPixels, shaper);
-    texture.updateTexture(postLutPixels.data(), postLutPixels.size());
+    uploadPostColorLut(postGradeLut, postGradeUpload);
+}
+
+bool RenderSystem::uploadPostColorLut(TextureRender& texture, PostLutUpload& upload){
+    if (!upload.pending)
+        return false;
+    if (!texture.isCreated()){
+        upload.pending = false;
+        upload.held = false;
+        return false;
+    }
+    // a pass of this frame drew with the image's content already: it keeps it to the end of the
+    // frame, and the bake goes up with the next one
+    if (texture.isUpdatedThisFrame()){
+        upload.held = true;
+        return false;
+    }
+    // (one the frame's stream budget refuses goes up with the next frame too)
+    if (!texture.updateTexture(upload.pixels.data(), upload.pixels.size())){
+        upload.held = true;
+        return false;
+    }
+    upload.pending = false;
+    upload.held = false;
+    return true;
+}
+
+void RenderSystem::checkPostColorLutUploaded(const PostLutUpload& upload) const{
+    (void)upload;
+    assert(!upload.pending || upload.held);
 }
 
 void RenderSystem::applyPostProcessing(){
@@ -5861,15 +5962,10 @@ void RenderSystem::applyPostProcessing(){
         return;
     postProcessingDirty = false;
 
-    const PostProcessingSettings& settings = scene->getPostProcessing();
-    // the user's LUT, read once per path through the shared cache (a missing or malformed one
-    // is logged and left out); its stage decides whether it changes the curve or the grade
-    const std::string lutPath = (settings.colorGradingEnabled && settings.lutContribution > 0.0f) ? settings.lutTexture.path : std::string();
-    if (lutPath != postLutPath || settings.lutFlipGreen != postLutFlipGreen){
-        postLutPath = lutPath;
-        postLutFlipGreen = settings.lutFlipGreen;
-        postLut = getCachedColorLut(lutPath, postLutFlipGreen);
-    }
+    // the pass set's settings: the scene's, with what its Post-processing Volumes turn on (R3, D2)
+    // and the user's LUT they load, read first (its stage gates the curve and the grade)
+    refreshPostLut(postPassBase());
+    const PostProcessingSettings settings = postPassBase();
     // a UI camera's image is the UI: the device tier's render-scale cap, there to cut 3D fill,
     // would only upscale its text and images through a linear filter (a Low tier's 0.5 blurs every
     // edge, S51 R8); the scale its settings give still applies
@@ -5909,6 +6005,7 @@ void RenderSystem::applyPostProcessing(){
         bakePostColorLut(postTailLut, postTailLutSize, tiers.tailGrade ? PostColorLut::Stage::ALL : PostColorLut::Stage::CURVE);
     }else if (postTailLut.isCreated()){
         postTailLut.destroyTexture();
+        postTailUpload = PostLutUpload();
         postTailLutSize = 0;
     }
     // the uber pass's grade (kept while a loaded variant samples it: loadUber frees it)
@@ -5916,8 +6013,11 @@ void RenderSystem::applyPostProcessing(){
         bakePostColorLut(postGradeLut, postGradeLutSize, PostColorLut::Stage::GRADE);
     }else if (postGradeLut.isCreated() && !(uberLoaded && (uberFeatures & UBER_LUT))){
         postGradeLut.destroyTexture();
+        postGradeUpload = PostLutUpload();
         postGradeLutSize = 0;
     }
+    if (tiers.tailColor || (tiers.uberFeatures & UBER_LUT))
+        markPostLutBaked();
 
     // one global variant change per toggle of the in-shader colour; the values above are data.
     // Every object keeps drawing its variant until its new one is built (meshes each, points,
@@ -5928,9 +6028,274 @@ void RenderSystem::applyPostProcessing(){
         postColorReloadPending = true;
     }
     postTiers = tiers;
+    postApplyRevision++;
     // the new uber variant (built: see above) replaces the loaded one now, with these tiers
     if (tiers.uber)
         loadUber(tiers.uberFeatures);
+}
+
+const PostProcessingSettings& RenderSystem::postSettings() const{
+    if (postResolveActive && framePostProcessing)
+        return framePostProcessing->resolved;
+    return scene->getPostProcessing();
+}
+
+const PostProcessingResolve* RenderSystem::getPostProcessingResolve(uint32_t viewId) const{
+    if (!postResolveActive || !framePostProcessing)
+        return nullptr;
+    if (viewId == 0)
+        return framePostProcessing.get();
+    if (!postVolumeRender)
+        return nullptr;
+    const auto it = postVolumeRender->views.find(viewId);
+    if (it == postVolumeRender->views.end() || !it->second.drawn)
+        return nullptr;
+    return it->second.frameShared ? framePostProcessing.get() : it->second.resolve.get();
+}
+
+const PostProcessingResolve* RenderSystem::findPostProcessingResolve(Entity camera) const{
+    if (!postResolveActive || !framePostProcessing || camera == NULL_ENTITY)
+        return nullptr;
+    if (postResolveFrameCamera == camera)
+        return framePostProcessing.get();
+    if (!postVolumeRender)
+        return nullptr;
+    for (const auto& [viewId, view] : postVolumeRender->views){
+        if (view.drawn && view.camera == camera)
+            return view.frameShared ? framePostProcessing.get() : view.resolve.get();
+    }
+    return nullptr;
+}
+
+void RenderSystem::keepPostProcessingResolve(uint32_t viewId){
+    if (!postResolveActive || !framePostProcessing || !postVolumeRender || viewId == 0)
+        return;
+    PostVolumeRender::View& view = postVolumeRender->views[viewId];
+    if (!view.resolve)
+        view.resolve = std::make_unique<PostProcessingResolve>();
+    *view.resolve = *framePostProcessing;
+    view.camera = postResolveFrameCamera;
+    view.drawn = true;
+    view.frameShared = false;
+}
+
+PostProcessingSettings RenderSystem::postPassBase() const{
+    if (!postVolumeRender || postVolumeRender->fields.none())
+        return scene->getPostProcessing();
+    return postPassSettings(scene->getPostProcessing(), postVolumeRender->fields, postLut.get());
+}
+
+bool RenderSystem::refreshPostLut(const PostProcessingSettings& settings){
+    // the user's LUT, read once per path through the shared cache (a missing or malformed one
+    // is logged and left out); its stage decides whether it changes the curve or the grade
+    const std::string lutPath = (settings.colorGradingEnabled && settings.lutContribution > 0.0f) ? settings.lutTexture.path : std::string();
+    if (lutPath == postLutPath && settings.lutFlipGreen == postLutFlipGreen)
+        return false;
+    postLutPath = lutPath;
+    postLutFlipGreen = settings.lutFlipGreen;
+    postLut = getCachedColorLut(lutPath, postLutFlipGreen);
+    return true;
+}
+
+std::array<float, 20> RenderSystem::postLutInputs(const PostProcessingSettings& settings){
+    // what PostColorLut::bake reads that a volume can blend (R8)
+    return {settings.exposure, settings.temperature, settings.tint, settings.contrast, settings.saturation,
+            settings.lift.x, settings.lift.y, settings.lift.z, settings.gamma.x, settings.gamma.y, settings.gamma.z,
+            settings.gain.x, settings.gain.y, settings.gain.z, settings.lutContribution, settings.monochromeIntensity,
+            0.0f, 0.0f, 0.0f, 0.0f};
+}
+
+bool RenderSystem::isPostLutCurrent() const{
+    // (a held bake is not on the GPU yet)
+    return !postTailUpload.held && !postGradeUpload.held && postLutInputs(postSettings()) == postLutBakedInputs;
+}
+
+bool RenderSystem::isPostLutSettled(){
+    if (postTailUpload.held || postGradeUpload.held)
+        return false;
+    if (!postResolveActive && !postLutBakedResolved)
+        return true;
+    const bool tail = postTiers.tailColor && postTailLut.isCreated();
+    const bool grade = (postTiers.uberFeatures & UBER_LUT) && postGradeLut.isCreated();
+    if ((tail || grade) && !isPostLutCurrent())
+        return false;
+    if (!postResolveActive || !postVolumeRender)
+        return true;
+    for (auto& [viewId, view] : postVolumeRender->views){
+        if (!view.recent || view.frameShared || !view.resolve || (!view.tailLut.isCreated() && !view.gradeLut.isCreated()))
+            continue;
+        if (view.tailUpload.held || view.gradeUpload.held || postLutInputs(view.resolve->resolved) != view.bakedInputs)
+            return false;
+    }
+    return true;
+}
+
+double RenderSystem::postLutNow() const{
+    if (postLutClock)
+        return postLutClock();
+    // real time: the engine's clocks stand still at edit time and in a paused Play, where a
+    // volume's edit still has to reach its final bake
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void RenderSystem::markPostLutBaked(){
+    postLutBakedInputs = postLutInputs(postSettings());
+    postLutBakedResolved = postResolveActive;
+    postLutLastBake = postLutNow();
+    postLutBakeCount++;
+}
+
+void RenderSystem::releasePostVolumeViews(){
+    if (!postVolumeRender)
+        return;
+    for (auto& [viewId, view] : postVolumeRender->views){
+        view.tailLut.destroyTexture();
+        view.gradeLut.destroyTexture();
+    }
+    postVolumeRender->views.clear();
+}
+
+void RenderSystem::resolvePostProcessingVolumes(){
+    postResolveActive = false;
+    // no volume with a profile: no resolve (R48); the pass set lets go of what the volumes held
+    if (!PostProcessingScene::needsResolve(scene)){
+        if (postVolumeRender){
+            if (postVolumeRender->fields.any())
+                postProcessingDirty = true;
+            releasePostVolumeViews();
+            postVolumeRender.reset();
+        }
+        return;
+    }
+    if (!framePostProcessing)
+        framePostProcessing = std::make_unique<PostProcessingResolve>();
+    if (!postVolumeRender)
+        postVolumeRender = std::make_unique<PostVolumeRender>();
+    for (auto& [viewId, view] : postVolumeRender->views)
+        view.recent = false;
+    // the frame's camera (D3): the game's in Play and players, the Scene view's at edit time; a
+    // view drawn through another camera resolves at its own (beginViewPostProcessing, R5)
+    postResolveFrameCamera = scene->getCamera();
+    const Vector3 camera = FogScene::mainCameraPosition(scene);
+    // the LUT the pass set loads gates the resolve: read before it, so a new path gates this frame
+    // (and the pass set applies again with it)
+    if (refreshPostLut(postPassBase()))
+        postProcessingDirty = true;
+    PostProcessingScene::resolve(scene, scene->getPostProcessing(), camera, *framePostProcessing, postLut.get());
+    // a volume or profile came, went or ticked other fields: the pass set applies again once
+    // (applyPostProcessing, next), never as the camera moves
+    if (framePostProcessing->volumeFields != postVolumeRender->fields){
+        postVolumeRender->fields = framePostProcessing->volumeFields;
+        postProcessingDirty = true;
+        if (refreshPostLut(postPassBase()))
+            PostProcessingScene::resolve(scene, scene->getPostProcessing(), camera, *framePostProcessing, postLut.get());
+    }
+    // with volumes the passes read the resolve, also where none weighs anything: it holds the
+    // effects the volumes turned on (R3)
+    postResolveActive = true;
+}
+
+void RenderSystem::resolvePostProcessingAtCamera(){
+    if (!postResolveActive || !framePostProcessing)
+        return;
+    // the pass set stays (the volumes and their fields have not changed since this frame's
+    // resolve); only a camera that moved resolves again
+    postResolveFrameCamera = scene->getCamera();
+    const Vector3 camera = FogScene::mainCameraPosition(scene);
+    if (camera != framePostProcessing->camera)
+        PostProcessingScene::resolve(scene, scene->getPostProcessing(), camera, *framePostProcessing, postLut.get());
+}
+
+void RenderSystem::swapViewPostProcessing(uint32_t viewId){
+    PostVolumeRender::View& view = postVolumeRender->views[viewId];
+    std::swap(framePostProcessing, view.resolve);
+    std::swap(postTailLut, view.tailLut);
+    std::swap(postTailLutSize, view.tailLutSize);
+    std::swap(postGradeLut, view.gradeLut);
+    std::swap(postGradeLutSize, view.gradeLutSize);
+    std::swap(postTailShaper, view.tailShaper);
+    std::swap(postLutBakedInputs, view.bakedInputs);
+    std::swap(postLutLastBake, view.lastBake);
+    std::swap(postLutBakedResolved, view.bakedResolved);
+    std::swap(postTailUpload, view.tailUpload);
+    std::swap(postGradeUpload, view.gradeUpload);
+    // the clear colour the linear store finds for the tail LUT (ssrStoredClearColor) is the other LUT's
+    postTailLutVersion++;
+}
+
+bool RenderSystem::beginViewPostProcessing(uint32_t viewId, Entity camera, const Vector3& position){
+    if (!postResolveActive || !framePostProcessing || !postVolumeRender || viewId == 0)
+        return false;
+    PostVolumeRender::View& view = postVolumeRender->views[viewId];
+    view.camera = camera;
+    view.drawn = true;
+    view.recent = true;
+    // through the frame's camera position: the frame's resolve and LUTs are this view's
+    view.frameShared = position == framePostProcessing->camera;
+    if (view.frameShared)
+        return false;
+    if (!view.resolve)
+        view.resolve = std::make_unique<PostProcessingResolve>();
+    PostProcessingScene::resolve(scene, scene->getPostProcessing(), position, *view.resolve, postLut.get());
+    swapViewPostProcessing(viewId);
+    // the view's own LUTs: made on its first draw and for a new pass set, else rebaked at most
+    // 15 times a second while its values move (R8), as the frame's
+    if (!Engine::isViewLoaded())
+        return true;
+    const bool tail = postTiers.tailColor;
+    const bool grade = (postTiers.uberFeatures & UBER_LUT) != 0;
+    // (a bake held back last time goes up now)
+    uploadPostColorLuts();
+    const bool stale = view.bakedRevision != postApplyRevision || (tail && !postTailLut.isCreated()) ||
+                       (grade && !postGradeLut.isCreated());
+    if (!stale && ((!tail && !grade) || isPostLutCurrent()))
+        return true;
+    constexpr double minInterval = 1.0 / 15.0;
+    const double now = postLutNow();
+    if (!stale && now >= postLutLastBake && now - postLutLastBake < minInterval)
+        return true;
+    if (tail)
+        bakePostColorLut(postTailLut, postTailLutSize, postTiers.tailGrade ? PostColorLut::Stage::ALL : PostColorLut::Stage::CURVE);
+    if (grade)
+        bakePostColorLut(postGradeLut, postGradeLutSize, PostColorLut::Stage::GRADE);
+    uploadPostColorLuts();
+    markPostLutBaked();
+    view.bakedRevision = postApplyRevision;
+    return true;
+}
+
+void RenderSystem::endViewPostProcessing(uint32_t viewId){
+    swapViewPostProcessing(viewId);
+}
+
+void RenderSystem::updatePostLutThrottle(){
+    // nothing resolved now nor in the LUTs: the scene's own values, baked by applyPostProcessing
+    if (!postResolveActive && !postLutBakedResolved)
+        return;
+    // a full apply is pending (it bakes the values it applies)
+    if (postProcessingDirty || !Engine::isViewLoaded())
+        return;
+    const bool tail = postTiers.tailColor && postTailLut.isCreated();
+    const bool grade = (postTiers.uberFeatures & UBER_LUT) && postGradeLut.isCreated();
+    if (!tail && !grade){
+        postLutBakedResolved = postResolveActive;
+        return;
+    }
+    if (isPostLutCurrent()){
+        postLutBakedResolved = postResolveActive;
+        return;
+    }
+    // at most 15 bakes a second; once the inputs hold still the next one is exact, within 67 ms
+    constexpr double minInterval = 1.0 / 15.0;
+    const double now = postLutNow();
+    // (a clock that went back, a new run: bake)
+    if (postLutBakeCount > 0 && now >= postLutLastBake && now - postLutLastBake < minInterval)
+        return;
+    if (tail)
+        bakePostColorLut(postTailLut, postTailLutSize, postTiers.tailGrade ? PostColorLut::Stage::ALL : PostColorLut::Stage::CURVE);
+    if (grade)
+        bakePostColorLut(postGradeLut, postGradeLutSize, PostColorLut::Stage::GRADE);
+    markPostLutBaked();
 }
 
 bool RenderSystem::postColorVariantsReady(){
@@ -6038,7 +6403,7 @@ void RenderSystem::fillPassPostColor(bool active, const Rect& viewport, float ta
         setPassPostColor(postColor);
         return;
     }
-    const PostProcessingSettings& settings = scene->getPostProcessing();
+    const PostProcessingSettings& settings = postSettings();
     postColor.params.w = (float)postTailLutSize;
     postColor.shaper.x = postTailShaper;
     // vignette and dither belong to the tail without the uber pass (which does them otherwise)
@@ -6112,6 +6477,7 @@ bool RenderSystem::loadUber(uint32_t features){
     // the grade LUT an old variant kept (applyPostProcessing) goes with it
     if (lut && !(features & UBER_LUT) && !(postTiers.uberFeatures & UBER_LUT) && postGradeLut.isCreated()){
         postGradeLut.destroyTexture();
+        postGradeUpload = PostLutUpload();
         postGradeLutSize = 0;
     }
     uberShader = shader;
@@ -6293,15 +6659,17 @@ void RenderSystem::renderUber(TextureRender* source, unsigned int sourceWidth, u
     uberPassRender.applyViewport(viewport);
 
     if (uberRender.beginDraw(pip)){
-        const PostProcessingSettings& settings = scene->getPostProcessing();
+        const PostProcessingSettings& settings = postSettings();
         // bilinear taps always (FXAA, sharpen, edge and the bloom's assume it): a NEAREST source
         // through a linear sampler, its UV snapped to texel centres in the shader
         if (nearestSource)
             uberRender.addTexture(uberSlotSource, ShaderStageType::FRAGMENT, source, linearSampler());
         else
             uberRender.addTexture(uberSlotSource, ShaderStageType::FRAGMENT, source);
-        if (uberSlotLut.first != -1)
+        if (uberSlotLut.first != -1){
+            checkPostColorLutUploaded(postGradeUpload);
             uberRender.addTexture(uberSlotLut, ShaderStageType::FRAGMENT, postGradeLut.isCreated() ? &postGradeLut : &emptyWhite);
+        }
         if (uberSlotBloom.first != -1)
             uberRender.addTexture(uberSlotBloom, ShaderStageType::FRAGMENT, uberBloomTexture ? uberBloomTexture : &emptyBlack);
         if (uberSlotBlur.first != -1)
@@ -6587,7 +6955,7 @@ TextureRender* RenderSystem::renderBloomChain(TextureRender* source, unsigned in
     if (!ensurePostChainTargets(targets, sourceWidth, sourceHeight, levels))
         return nullptr;
 
-    const PostProcessingSettings& settings = scene->getPostProcessing();
+    const PostProcessingSettings& settings = postSettings();
     // the threshold is a display brightness: in the linear (gamma-2) domain the chain works in,
     // its square; the soft knee a fraction of it (Unity's curve)
     const float threshold = settings.bloomThreshold * settings.bloomThreshold;
@@ -6623,14 +6991,14 @@ int RenderSystem::getBlurLevels(float radius){
 TextureRender* RenderSystem::renderBlurChain(TextureRender* source, unsigned int sourceWidth, unsigned int sourceHeight, bool nearestSource){
     JE_GPU_ALLOC_SCOPE(PostFX, "Blur");
     static const char* const labels[3] = {"blur prefilter", "blur down", "blur up"};
-    return renderBlurLevels(source, sourceWidth, sourceHeight, nearestSource, scene->getPostProcessing().blurRadius, rv().blurTargets,
+    return renderBlurLevels(source, sourceWidth, sourceHeight, nearestSource, postSettings().blurRadius, rv().blurTargets,
                             BLOOM_PREFILTER_PLAIN, labels);
 }
 
 TextureRender* RenderSystem::renderDofChain(TextureRender* source, unsigned int sourceWidth, unsigned int sourceHeight, bool nearestSource){
     JE_GPU_ALLOC_SCOPE(PostFX, "Depth of field");
     static const char* const labels[3] = {"depth of field prefilter", "depth of field down", "depth of field up"};
-    return renderBlurLevels(source, sourceWidth, sourceHeight, nearestSource, scene->getPostProcessing().depthOfFieldRadius,
+    return renderBlurLevels(source, sourceWidth, sourceHeight, nearestSource, postSettings().depthOfFieldRadius,
                             rv().dofTargets, BLOOM_PREFILTER_COC, labels);
 }
 
@@ -6724,7 +7092,7 @@ void RenderSystem::destroyDofComposite(){
 }
 
 void RenderSystem::fillDepthOfField(const CameraComponent& camera, TextureRender* depth){
-    const PostProcessingSettings& settings = scene->getPostProcessing();
+    const PostProcessingSettings& settings = postSettings();
     dofDepth = depth;
     // the view z of an NDC depth zn is (a zn + b) / (c zn + d): the inverse projection's z and
     // w rows at the view's centre, linear in zn (perspective and orthographic alike)
@@ -6732,10 +7100,13 @@ void RenderSystem::fillDepthOfField(const CameraComponent& camera, TextureRender
     const Vector4 at0 = inverse * Vector4(0.0f, 0.0f, 0.0f, 1.0f);
     const Vector4 at1 = inverse * Vector4(0.0f, 0.0f, 1.0f, 1.0f);
     fs_dof.depthZ = Vector4(at1.z - at0.z, at0.z, at1.w - at0.w, at0.w);
-    // no depth: a falloff of nothing, no blur anywhere
+    // no depth: a falloff of nothing, no blur anywhere; one a Post-processing Volume turned on
+    // reaches as far as its weight (scene-rendering-controls R3: none outside the volume)
     const float falloff = std::max(settings.depthOfFieldFalloff, 0.01f);
+    const PostProcessingResolve* resolve = getPostProcessingResolve();
+    const float amount = resolve ? std::clamp(resolve->depthOfFieldAmount, 0.0f, 1.0f) : 1.0f;
     fs_dof.focus = Vector4(std::max(settings.depthOfFieldFocusDistance, 0.0f), 0.5f * std::max(settings.depthOfFieldFocusRange, 0.0f),
-                           depth ? 1.0f / falloff : 0.0f, settings.depthOfFieldNearBlur ? 1.0f : 0.0f);
+                           depth ? amount / falloff : 0.0f, settings.depthOfFieldNearBlur ? 1.0f : 0.0f);
 }
 
 bool RenderSystem::renderHalationChain(TextureRender* source, unsigned int sourceWidth, unsigned int sourceHeight, bool nearestSource){
@@ -6747,7 +7118,7 @@ bool RenderSystem::renderHalationChain(TextureRender* source, unsigned int sourc
 
     // the bloom's threshold curve on halation's display threshold (squared into the chain's
     // gamma-2 domain), a soft knee of half of it
-    const float threshold = scene->getPostProcessing().halationThreshold * scene->getPostProcessing().halationThreshold;
+    const float threshold = postSettings().halationThreshold * postSettings().halationThreshold;
     const float knee = threshold * 0.5f + 1e-5f;
     fs_bloom.curve = Vector4(threshold - knee, 2.0f * knee, 0.25f / knee, threshold);
     fs_bloom.params = Vector4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -6815,6 +7186,7 @@ void RenderSystem::applyPostColor(ObjectRender& render, const ShaderLibraryBindi
 TextureRender* RenderSystem::currentPostColorLut(){
     if (passPostColorLut)
         return passPostColorLut;
+    checkPostColorLutUploaded(postTailUpload);
     return postTailLut.isCreated() ? &postTailLut : &emptyWhite;
 }
 
@@ -6822,7 +7194,7 @@ Vector3 RenderSystem::ssrStoredClearColor(const Vector3& clear){
     if (ssrStoredClear.valid && ssrStoredClear.version == postTailLutVersion && ssrStoredClear.display == clear)
         return ssrStoredClear.code;
     const PostColorLut::Stage stage = postTiers.tailGrade ? PostColorLut::Stage::ALL : PostColorLut::Stage::CURVE;
-    ssrStoredClear.code = PostColorLut::invert(scene->getPostProcessing(), postLut.get(), stage, clear, postTailShaper);
+    ssrStoredClear.code = PostColorLut::invert(postSettings(), postLut.get(), stage, clear, postTailShaper);
     ssrStoredClear.display = clear;
     ssrStoredClear.version = postTailLutVersion;
     ssrStoredClear.valid = true;
@@ -7438,6 +7810,49 @@ void RenderSystem::setDrawMode(ViewDrawMode drawMode, ViewVertexColorChannel ver
 #endif
 }
 
+void RenderSystem::setRenderCostMetric(RenderCostMetric metric){
+    primaryView.renderCostMetric = metric;
+}
+
+double RenderSystem::getRenderCostMax() const{
+    return primaryView.renderCostMax;
+}
+
+bool RenderSystem::isRenderCostPending() const{
+#ifdef JE_VIEW_DRAW_MODES
+    return primaryView.drawMode == ViewDrawMode::RENDER_COST && primaryView.renderCostPending;
+#else
+    return false;
+#endif
+}
+
+#ifdef JE_VIEW_DRAW_MODES
+float RenderSystem::renderCostShade(Entity entity){
+    RenderView& view = rv();
+    const uint64_t frame = FrameTimes::currentFrame();
+    if (view.renderCostBuiltFrame != frame){
+        view.renderCostBuiltFrame = frame;
+        // the draws of this view's previous frame, recorded while the mode shows (one frame late)
+        SystemRender::leaseDrawList(3);
+        const RenderCostFrame cost = RenderCost::build(SystemRender::getPassList(SystemRender::getViewTag(), false));
+        view.renderCostShades.clear();
+        double most = 0.0;
+        for (const RenderCostRow& row : cost.rows){
+            if (row.scene == scene && !row.batch)
+                most = std::max(most, renderCostValue(row, view.renderCostMetric));
+        }
+        for (const RenderCostRow& row : cost.rows){
+            if (row.scene == scene && !row.batch && most > 0.0)
+                view.renderCostShades[row.entity] = (float)(renderCostValue(row, view.renderCostMetric) / most);
+        }
+        view.renderCostMax = most;
+        view.renderCostPending = !cost.drawList;
+    }
+    auto found = view.renderCostShades.find(entity);
+    return found != view.renderCostShades.end() ? found->second : 0.0f;
+}
+#endif
+
 void RenderSystem::setDisableFog(bool disableFog){
 #ifdef JASPERENGINE_EDITOR
     primaryView.disableFog = disableFog;
@@ -7492,7 +7907,7 @@ float RenderSystem::getAppliedRenderScale() const{
 
 DynamicResolutionStatus RenderSystem::getDynamicResolutionStatus() const{
     DynamicResolutionStatus status;
-    status.enabled = scene && scene->getPostProcessing().dynamicResolutionEnabled;
+    status.enabled = scene && postSettings().dynamicResolutionEnabled;
     status.running = dynamicResolutionRunning;
     status.idle = dynamicResolutionRunning ? "" : (status.enabled ? dynamicResolutionIdle : "off");
     status.overridden = dynamicResolutionOverride > 0.0f && !Engine::areGameEventsPaused();
@@ -7527,7 +7942,7 @@ void RenderSystem::setPostProcessingDebugTime(double seconds){
 }
 
 void RenderSystem::updateDynamicResolution(){
-    const PostProcessingSettings& settings = scene->getPostProcessing();
+    const PostProcessingSettings& settings = postSettings();
     // the frame's own view of the main scene, post-processed, with the uber pass drawing at a
     // render scale (fixed resolution draws at its own size)
     // the editor's edit mode (and its Pause) pauses the game's events; an exported game never
@@ -7946,18 +8361,31 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         submeshLoads[i].depthShaderSrc = getSubmeshDepthShaderReference(mesh, mesh.submeshes[i], sceneMeshShader);
         const std::string& depthShaderSrc = submeshLoads[i].depthShaderSrc;
         if (variant.depth){
+            // A reload keeps the old handle even when shadows still need depth but the
+            // normals reader goes away. Keep its key until the replacement (or fallback)
+            // is chosen, so a ready stand-in remains available during the lookup.
+            const bool hadDepth = mesh.submeshes[i].depthShader != nullptr;
+            const uint64_t oldProperties = mesh.submeshes[i].depthShaderProperties;
+            const uint16_t oldId = mesh.submeshes[i].customDepthShaderId;
             mesh.submeshes[i].depthShaderProperties = variant.depthProperties;
             mesh.submeshes[i].customDepthShaderId = ShaderPool::registerCustomShader(depthShaderSrc);
             mesh.submeshes[i].depthShader = ShaderPool::get(ShaderType::DEPTH, mesh.submeshes[i].depthShaderProperties, mesh.submeshes[i].customDepthShaderId);
             if (!mesh.submeshes[i].depthShader->isCreated()){
+                const bool failed = ShaderPool::isShaderBuildFailed(ShaderType::DEPTH, mesh.submeshes[i].depthShaderProperties,
+                                                                   mesh.submeshes[i].customDepthShaderId);
+                if (failed && fallBackFromDepthNormals(variant.depthProperties, mesh.submeshes[i].customDepthShaderId)){
+                    // Retry this first load with the ordinary program. A failed
+                    // handle would make the load tracker report a settled mesh.
+                    mesh.submeshes[i].depthShader.reset();
+                    return false;
+                }
                 // same fallback as the main shader below
-                if (mesh.submeshes[i].customDepthShaderId != 0 &&
-                    ShaderPool::isShaderBuildFailed(ShaderType::DEPTH, mesh.submeshes[i].depthShaderProperties, mesh.submeshes[i].customDepthShaderId)){
+                if (mesh.submeshes[i].customDepthShaderId != 0 && failed){
                     Log::error("Custom depth shader '%s' failed to compile; rendering '%s' with the built-in shader",
                                depthShaderSrc.c_str(), scene->getEntityName(entity).c_str());
                     mesh.submeshes[i].customDepthShaderId = 0;
                     mesh.submeshes[i].depthShader = ShaderPool::get(ShaderType::DEPTH, mesh.submeshes[i].depthShaderProperties, 0);
-                }else if (!ShaderPool::isShaderBuildFailed(ShaderType::DEPTH, mesh.submeshes[i].depthShaderProperties, mesh.submeshes[i].customDepthShaderId)){
+                }else if (!failed){
                     // the nearest ready depth variant while this one builds (spec S32 R8)
                     uint16_t standInId = mesh.submeshes[i].customDepthShaderId;
                     std::shared_ptr<ShaderRender> nearest = readyStandIn(ShaderType::DEPTH, mesh.submeshes[i].depthShaderProperties, standInId, false);
@@ -7967,6 +8395,8 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
                     }
                 }
             }
+            if (hadDepth && (oldProperties != mesh.submeshes[i].depthShaderProperties || oldId != mesh.submeshes[i].customDepthShaderId))
+                ShaderPool::remove(ShaderType::DEPTH, oldProperties, oldId);
             if (mesh.submeshes[i].depthShader->isCreated()){
                 // custom blocks of a forked depth shader, sharing the mesh values
                 ShaderData& depthShaderData = mesh.submeshes[i].depthShader.get()->shaderData;
@@ -7979,6 +8409,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
             // a reload keeps the handle; release it with the key it was taken with
             mesh.submeshes[i].depthShader.reset();
             ShaderPool::remove(ShaderType::DEPTH, mesh.submeshes[i].depthShaderProperties, mesh.submeshes[i].customDepthShaderId);
+            mesh.submeshes[i].depthShaderProperties = 0;
             mesh.submeshes[i].customDepthShaderId = 0;
         }
         // the G-buffer shader feeds the SSR geometry pass (MRT: packed depth + view-space
@@ -8679,6 +9110,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
                 if (pipelines & (PIP_MSAA | PIP_MSAA_NODEPTH)) depthPipelines |= PIP_ZPREPASS_MSAA;
             }
             if (!depthRender.endLoad(depthPipelines, depthState, msaaPipelineSamples)){
+                fallBackFromDepthNormals(variant.depthProperties);
                 return false;
             }
         }
@@ -8858,7 +9290,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
     // what its shaders read of the scene (phase 3): the camera passes drawing it make them
     uint32_t sceneInputs = 0;
     uint32_t blendedSceneInputs = 0;
-    bool customDepthOpaque = false;
+    bool opaqueDepthMismatch = false;
     for (int i = 0; i < mesh.numSubmeshes; i++){
         const SubmeshShaderInputs& inputs = submeshLoads[i].shaderInputs;
         uint32_t submeshInputs = 0;
@@ -8883,7 +9315,11 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
                 (submesh.customVSDepthParams.slot != -1 || submesh.customFSDepthParams.slot != -1 ||
                  submesh.depthLibraryBindings.slotVSFrame != -1 || submesh.depthLibraryBindings.slotFSFrame != -1 ||
                  !submesh.depthLibraryBindings.textures.empty()))
-            customDepthOpaque = true;
+            opaqueDepthMismatch = true;
+        // The stencil-less G-buffer draws a masked reader everywhere. The
+        // depth prepass omits it so hidden pixels cannot become occluders.
+        if (submesh.stencilTested && !submesh.skipsScreenEffects && submesh.gbufferShader)
+            opaqueDepthMismatch = true;
     }
     mesh.sceneInputs = sceneInputs & ShaderRequire_SceneInputs;
     // a water (layering, render/WaterLayering.h) and a planar reflection reader (the reflection
@@ -8943,7 +9379,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
     mesh.sceneInputsPredicted = false;
     // what the G-buffer's depth would leave out or draw elsewhere, so a pass reading the
     // scene depth does not take it from there
-    setGBufferDepthMismatch(entity, (customDepthOpaque && !mesh.isTransparent()) || mesh.splitQueues);
+    setGBufferDepthMismatch(entity, (opaqueDepthMismatch && !mesh.isTransparent()) || mesh.splitQueues);
 
     trimSmoothNormals(mesh);
 
@@ -10257,22 +10693,48 @@ std::shared_ptr<ShadowIndexBuffer> RenderSystem::shadowIndexBuffer(MeshComponent
 }
 
 void RenderSystem::offerDrawBatch(ObjectRender& render, ObjectRender* variant, int objectSlot, bool mirrored){
+#ifdef JE_VIEW_DRAW_MODES
+    // the Render Cost Draw Mode measures each object drawn alone: an instanced draw is charged to
+    // its first object, and the tints it draws by would split it the next frame
+    if (rv().drawMode == ViewDrawMode::RENDER_COST)
+        return;
+#endif
     // (a mirrored draw has a pipeline of its own: it draws alone)
     if (SystemRender::isDrawBatching() && !mirrored && objectSlot >= 0 && variant && variant->isBatchVariant())
         render.setNextDrawBatch(variant, objectSlot, 0.0f);
 }
 
 namespace {
-    // what a draw of the submesh binds and applies of its material, as a sort key (draws of one
-    // material sort together: a batch is drawn from consecutive draws). The textures are peeked:
-    // getRender here took a removed render target's new version before the draw, which then kept
-    // binding its freed image
+    // what a draw of the submesh binds and applies of its material, as a batch key (equal for
+    // the draws one batch may join: only compared for equality, so the addresses in it are
+    // fine; the draw order takes materialSortKey below). The textures are peeked: getRender here
+    // took a removed render target's new version before the draw, which then kept binding its
+    // freed image
     uint32_t materialKey(Submesh& submesh){
         Material& material = submesh.material;
         uint32_t key = VisibleList::mixKey(0, (uint64_t)(uintptr_t)submesh.shader.get());
         key = VisibleList::mixKey(key, (uint64_t)(uintptr_t)material.baseColorTexture.peekRender());
         key = VisibleList::mixKey(key, (uint64_t)(uintptr_t)material.normalTexture.peekRender());
         key = VisibleList::mixKey(key, (uint64_t)(uintptr_t)material.metallicRoughnessTexture.peekRender());
+        uint32_t factor[4];
+        std::memcpy(factor, &material.baseColorFactor, sizeof(factor));
+        key = VisibleList::mixKey(key, ((uint64_t)factor[0] << 32) | factor[1]);
+        key = VisibleList::mixKey(key, ((uint64_t)factor[2] << 32) | factor[3]);
+        return key;
+    }
+
+    // materialKey by content, for the draw order: identities, not addresses (by address the order
+    // changed from run to run, and so did which of two exactly coplanar surfaces showed: #1001)
+    uint32_t textureSortIdentity(const TextureRender* render){
+        return render ? render->identity : 0;
+    }
+
+    uint32_t materialSortKey(Submesh& submesh){
+        Material& material = submesh.material;
+        uint32_t key = VisibleList::mixKey(0, submesh.shader ? submesh.shader->identity : 0);
+        key = VisibleList::mixKey(key, textureSortIdentity(material.baseColorTexture.peekRender()));
+        key = VisibleList::mixKey(key, textureSortIdentity(material.normalTexture.peekRender()));
+        key = VisibleList::mixKey(key, textureSortIdentity(material.metallicRoughnessTexture.peekRender()));
         uint32_t factor[4];
         std::memcpy(factor, &material.baseColorFactor, sizeof(factor));
         key = VisibleList::mixKey(key, ((uint64_t)factor[0] << 32) | factor[1]);
@@ -10401,10 +10863,12 @@ void RenderSystem::buildVisibleQueue(std::vector<OpaqueRenderData>& queue, const
             if (!entry.mesh->loaded || entry.submeshMask == 0)
                 continue;
             Submesh& submesh = entry.mesh->submeshes[(unsigned int)std::countr_zero(entry.submeshMask)];
-            // (by content: a pipeline's handle is given as programs finish compiling, so sorting by
-            // it drew same-band objects in another order from run to run)
-            entry.stateKey = ((uint64_t)submesh.render.getPipelineSortKey(pipType) << 32) |
-                             VisibleList::mixKey(materialKey(submesh), meshKey(submesh.render));
+            // (by content: a pipeline's handle is given as programs finish compiling, and a
+            // material's textures and buffers live at other addresses in every run, so sorting by
+            // them drew same-band objects in another order from run to run, and exactly coplanar
+            // surfaces showed one or the other: #1001. The batch key above keeps the addresses:
+            // only its equality counts)
+            entry.stateKey = ((uint64_t)submesh.render.getPipelineSortKey(pipType) << 32) | materialSortKey(submesh);
         }
         std::sort(visibleEntries.begin(), visibleEntries.end(), OpaqueRenderComparison());
     }
@@ -10596,6 +11060,8 @@ bool RenderSystem::loadSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsi
 void RenderSystem::drawSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsigned int submeshIndex, Transform& transform, PipelineType pipType,
                                         InstancedMeshComponent* instmesh, int instanceView, const MeshDraw& draw, unsigned int instanceCount,
                                         const Matrix4* objectBlock, TilemapComponent* tilemap, uint32_t& builtLightBits){
+    // the draws below are this GameObject's in the draw list (docs/specs/profiler-attribution.md R5)
+    const DrawSourceScope drawSource(scene, entity);
     Submesh& submesh = mesh.submeshes[submeshIndex];
     SubmeshExtraPass& extra = *submesh.extraPass;
     MaterialPass& pass = submesh.material.extraPass.edit(); // set: it loaded
@@ -10659,11 +11125,6 @@ void RenderSystem::drawSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsi
             buildLegacyLighting(mesh, properties, legacyLightingBlock);
             render.applyUniformBlock(extra.slotFSLighting, sizeof(fs_lighting_t), &legacyLightingBlock);
         }
-        // USE_SSAO (a fork of Lit without a manifest)
-        if (properties & (1u << 21)){
-            render.addTexture(shaderData.getTextureIndex(TextureShaderType::SSAOTEXTURE), ShaderStageType::FRAGMENT,
-                              rv().currentSSAOTexture ? rv().currentSSAOTexture : &emptyWhite);
-        }
     }
 
     if (extra.slotFSLighting2D != -1){
@@ -10688,6 +11149,15 @@ void RenderSystem::drawSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsi
     }
     if (!applyVat(render, extra.slotVSVat, extra.slotVSVatTexture, mesh, submesh)){
         return;
+    }
+    // A fork can keep the requested property while omitting its sampler.
+    if (lit && (properties & (1u << 21))){
+        const auto slot = shaderData.getTextureIndex(TextureShaderType::SSAOTEXTURE);
+        RenderView& view = rv();
+        TextureRender* visibility = view.cortao && !inCortaoDepth(mesh, submesh) ? nullptr : view.currentSSAOTexture;
+        if (visibility && slot.first >= 0 && instanceCount)
+            render.tagSubmission();
+        render.addTexture(slot, ShaderStageType::FRAGMENT, visibility ? visibility : &emptyWhite);
     }
 
     // the material's prefix, the size its variant declares (a fork of Lit reads it)
@@ -11027,6 +11497,29 @@ void RenderSystem::updateMainLodView(CameraComponent& camera, Transform& cameraT
 
 LodFrameStats RenderSystem::getLodStats() const{
     return primaryView.lodStatsDone;
+}
+
+SSAOFrameStats RenderSystem::getViewSSAOStats(uint32_t viewId) const{
+    if (viewId == SystemRender::FRAME_STATS_FRAME)
+        return primaryView.ssaoStats;
+#ifdef JASPERENGINE_EDITOR
+    auto it = secondaryViews.find(viewId);
+    if (it != secondaryViews.end())
+        return it->second->ssaoStats;
+#endif
+    return {};
+}
+
+void RenderSystem::setViewSSAOBypass(uint32_t viewId, bool bypass){
+    if (viewId == SystemRender::FRAME_STATS_FRAME){
+        primaryView.ssaoBypass = bypass;
+        return;
+    }
+#ifdef JASPERENGINE_EDITOR
+    // Releasing the button after a view has closed must not re-create it.
+    if (bypass || secondaryViews.find(viewId) != secondaryViews.end())
+        getSecondaryView(viewId).ssaoBypass = bypass;
+#endif
 }
 
 unsigned int RenderSystem::selectMeshLod(const MeshComponent& mesh, const LodView* view, float distance, float worldScale) const{
@@ -11446,9 +11939,16 @@ bool RenderSystem::sameLodFadeBindings(const ShaderData& base, const ShaderData&
         for (size_t i = 0; i < a.storagebuffers.size(); i++)
             if (a.storagebuffers[i].name != b.storagebuffers[i].name || a.storagebuffers[i].slot != b.storagebuffers[i].slot)
                 return false;
-        for (size_t i = 0; i < a.textureSamplerPairs.size(); i++)
-            if (a.textureSamplerPairs[i].name != b.textureSamplerPairs[i].name || a.textureSamplerPairs[i].slot != b.textureSamplerPairs[i].slot)
+        // a pair's place is the shader's own (its GL sampler name, SokolShader): the draw binds
+        // textures and samplers by slot, so the same pairs in another order (a variant that samples
+        // the maps in another order) bind the same
+        for (const ShaderTextureSamplerPair& pair : a.textureSamplerPairs){
+            bool found = false;
+            for (const ShaderTextureSamplerPair& other : b.textureSamplerPairs)
+                found = found || (other.name == pair.name && other.textureName == pair.textureName && other.samplerName == pair.samplerName);
+            if (!found)
                 return false;
+        }
     }
     return true;
 }
@@ -11503,22 +12003,22 @@ void RenderSystem::releaseSubmeshLodFade(Submesh& submesh){
 }
 
 #ifdef JE_VIEW_DRAW_MODES
-ShaderRender* RenderSystem::prepareVertexColorView(Entity entity, unsigned int submeshIndex, Submesh& submesh, ViewVertexColorChannel channel){
-    vertexColorViewDraw = drawCount;
+ShaderRender* RenderSystem::prepareViewVariant(Entity entity, unsigned int submeshIndex, Submesh& submesh, uint64_t viewProperties, const char* modeName){
+    viewVariantDraw = drawCount;
     if (!submesh.shader || !submesh.shader->isCreated())
         return nullptr;
     // the variant the submesh draws with, viewed (a fade's dither is no part of the view)
-    const uint64_t properties = (submesh.shaderProperties & ~(ShaderPool::getVertexColorViewMask() | ShaderPool::getLodFadeProperty())) |
-                                ShaderPool::getVertexColorViewProperties((int)channel);
-    VertexColorView& view = vertexColorViews[((uint64_t)entity << 8) | submeshIndex];
-    // made for another variant (a reload, another channel, an entity id used again): it goes
+    const uint64_t properties = (submesh.shaderProperties & ~(ShaderPool::getMaterialChannelViewMask() | ShaderPool::getLodFadeProperty())) |
+                                viewProperties;
+    ViewVariant& view = viewVariants[((uint64_t)entity << 8) | submeshIndex];
+    // made for another variant (a reload, another mode or channel, an entity id used again): it goes
     if ((view.shader || view.refused) && (view.properties != properties || view.shaderId != submesh.customShaderId || view.base != submesh.shader.get())){
         submesh.render.releaseViewVariants();
         if (view.shader){
             view.shader.reset();
             ShaderPool::remove(ShaderType::MESH, view.properties, view.shaderId);
         }
-        view = VertexColorView();
+        view = ViewVariant();
     }
     if (view.refused)
         return nullptr;
@@ -11531,17 +12031,19 @@ ShaderRender* RenderSystem::prepareVertexColorView(Entity entity, unsigned int s
     }
     if (!view.shader->isCreated()){
         if (ShaderPool::isShaderBuildFailed(ShaderType::MESH, properties, view.shaderId)){
-            Log::warn("The Vertex Color Draw Mode's variant %s did not build; '%s' draws shaded in it",
+            Log::warn("The %s Draw Mode's variant %s did not build; '%s' draws shaded in it", modeName,
                       ShaderPool::getShaderStr(ShaderType::MESH, properties, view.shaderId).c_str(), scene->getEntityName(entity).c_str());
             view.refused = true;
+            view.reason = "its view variant did not build";
         }
         return nullptr;
     }
     if (!view.checked){
         if (!sameLodFadeBindings(submesh.shader->shaderData, view.shader->shaderData)){
-            Log::warn("The Vertex Color Draw Mode's variant %s binds other slots than its base; '%s' draws shaded in it",
+            Log::warn("The %s Draw Mode's variant %s binds other slots than its base; '%s' draws shaded in it", modeName,
                       ShaderPool::getShaderStr(ShaderType::MESH, properties, view.shaderId).c_str(), scene->getEntityName(entity).c_str());
             view.refused = true;
+            view.reason = "its view variant binds other slots than its base";
             return nullptr;
         }
         view.checked = true;
@@ -11549,8 +12051,8 @@ ShaderRender* RenderSystem::prepareVertexColorView(Entity entity, unsigned int s
     return view.shader.get();
 }
 
-void RenderSystem::releaseVertexColorViews(){
-    for (auto& [key, view] : vertexColorViews){
+void RenderSystem::releaseViewVariants(){
+    for (auto& [key, view] : viewVariants){
         // the objects' pipelines on the variant first, then the variant
         const Entity entity = (Entity)(key >> 8);
         const unsigned int submeshIndex = (unsigned int)(key & 0xff);
@@ -11563,16 +12065,79 @@ void RenderSystem::releaseVertexColorViews(){
             ShaderPool::remove(ShaderType::MESH, view.properties, view.shaderId);
         }
     }
-    vertexColorViews.clear();
+    viewVariants.clear();
+    viewVariantOitEntities.clear();
+    // (a fork edited meanwhile is read again next time)
+    materialChannelHooks.clear();
+}
+
+// the built-in Lit has the hook; a custom shader's sources are read once (scene-rendering-controls
+// R29: the same test ShaderVariantCompiler makes when it builds the view)
+bool RenderSystem::hasMaterialChannelHook(uint16_t customShaderId){
+    if (customShaderId == 0)
+        return ShaderVariantCompiler::hasMaterialChannelHook(nullptr);
+    auto found = materialChannelHooks.find(customShaderId);
+    if (found != materialChannelHooks.end())
+        return found->second;
+    const CustomShaderSources sources = ShaderVariantCompiler::resolveCustomShaderSources(ShaderPool::getCustomShaderName(customShaderId),
+                                                                                          ShaderManifests::readForkFile, ShaderType::MESH);
+    const bool hook = ShaderVariantCompiler::hasMaterialChannelHook(&sources);
+    materialChannelHooks[customShaderId] = hook;
+    return hook;
 }
 #endif
 
-bool RenderSystem::isVertexColorViewPending() const{
-    for (const auto& [key, view] : vertexColorViews){
+bool RenderSystem::isViewVariantPending() const{
+    for (const auto& [key, view] : viewVariants){
         if (!view.refused && (!view.shader || !view.shader->isCreated() || !view.checked))
             return true;
     }
     return false;
+}
+
+void RenderSystem::setValidateAlbedoRange(float minLuminance, float maxLuminance){
+    validateAlbedoMin = std::clamp(minLuminance, 0.0f, 1.0f);
+    validateAlbedoMax = std::clamp(maxLuminance, 0.0f, 1.0f);
+}
+
+std::vector<std::string> RenderSystem::getViewVariantsDrawnShaded() const{
+    std::vector<std::string> names;
+#ifdef JE_VIEW_DRAW_MODES
+    for (const auto& [key, view] : viewVariants){
+        const Entity entity = (Entity)(key >> 8);
+        if (view.refused && scene->isEntityCreated(entity))
+            names.push_back(scene->getEntityName(entity) + ": " + (view.reason ? view.reason : "its view variant cannot be made"));
+    }
+    for (Entity entity : viewVariantOitEntities){
+        if (scene->isEntityCreated(entity))
+            names.push_back(scene->getEntityName(entity) + ": an Order Independent transparency draw has no view variant");
+    }
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+#endif
+    return names;
+}
+
+std::vector<std::string> RenderSystem::getMaterialChannelStandIns(){
+    std::vector<std::string> names;
+#ifdef JE_VIEW_DRAW_MODES
+    // (read again on each ask: a fork that gained the hook since is no stand-in)
+    materialChannelHooks.clear();
+    auto meshes = scene->getComponentArray<MeshComponent>();
+    for (size_t m = 0; m < meshes->size(); m++){
+        const MeshComponent& mesh = meshes->getComponentFromIndex(m);
+        if (!mesh.loaded || isDrawModeExempt(meshes->getEntity(m)))
+            continue;
+        for (unsigned int i = 0; i < mesh.numSubmeshes; i++){
+            const uint16_t id = mesh.submeshes[i].customShaderId;
+            if (id != 0 && !hasMaterialChannelHook(id))
+                names.push_back(ShaderPool::getCustomShaderName(id));
+        }
+    }
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+#endif
+    return names;
 }
 
 // a culled view draws each level bucket of its slice, and of its fade copies the dominant ones
@@ -11914,6 +12479,8 @@ namespace{
 #endif
 
 bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& transform, CameraComponent& camera, Transform& camTransform, PipelineType pipType, InstancedMeshComponent* instmesh, TerrainComponent* terrain, TilemapComponent* tilemap, int terrainView, int instanceView, const LodView* lodView){
+    // the draws below are this GameObject's in the draw list (docs/specs/profiler-attribution.md R5)
+    const DrawSourceScope drawSource(scene, entity);
 #if JASPERENGINE_DRAW_RANGE_CHECK
     noteDrawRangeOwner(scene, entity);
 #endif
@@ -11948,6 +12515,9 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
             passDrawnLod = draw.plan.fading() ? -1 : (int)draw.lod;
         }
         unsigned int instanceCount = draw.instanceCount;
+        // what it shows of a render-to-texture camera's image (a batch's materials are its first object's)
+        if (!rttConsumerTargets.empty())
+            stampCameraConsumers(mesh);
 
         // the detail levels' cross-fade in the colour pass of a view that fades (spec S54 R6):
         // a plan between two levels, or an instance view's fade copies. Its variant is asked
@@ -11966,9 +12536,11 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
 #ifdef JE_VIEW_DRAW_MODES
         // the Scene view's Draw Mode (spec S54 R11): Wireframe draws the wires alone (the
         // editor's line overlay), LOD Level and Overdraw draw every mesh in a colour of theirs,
-        // Vertex Color with the view variant of its shader (V1 R102: no fade, no extra pass)
+        // Vertex Color with the view variant of its shader (V1 R102: no fade, no extra pass), and
+        // the material channel modes the same (scene-rendering-controls R29)
         const ViewDrawMode drawMode = rv().drawMode;
-        const bool vertexColorView = drawMode == ViewDrawMode::VERTEX_COLOR && !isDrawModeExempt(entity);
+        const bool materialView = isMaterialChannelDrawMode(drawMode) && !isDrawModeExempt(entity);
+        const bool vertexColorView = (drawMode == ViewDrawMode::VERTEX_COLOR && !isDrawModeExempt(entity)) || materialView;
         if (drawMode == ViewDrawMode::WIREFRAME && !isDrawModeExempt(entity)){
             return false;
         }
@@ -11978,15 +12550,31 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
             bool on;
         } overdrawScope(drawMode == ViewDrawMode::OVERDRAW && !isDrawModeExempt(entity));
         const bool tintLevels = drawMode == ViewDrawMode::LOD_LEVEL && !isDrawModeExempt(entity);
+        // Render Cost: one colour for the whole GameObject, by its cost (its every submesh and level)
+        const bool tintCost = drawMode == ViewDrawMode::RENDER_COST && !isDrawModeExempt(entity);
+        float costRgb[3] = {0.0f, 0.0f, 0.0f};
+        if (tintCost)
+            renderCostColor(renderCostShade(entity), costRgb);
         // S105 R69: the baked Draw Modes draw a baked receiver by its bake (includes/baked_lighting.glsl)
         // and every other mesh in a flat slate
         const bool bakedMode = (drawMode == ViewDrawMode::BAKED_SHADOW_MASK || drawMode == ViewDrawMode::LIGHTMAP_TEXEL_DENSITY ||
                                 drawMode == ViewDrawMode::BAKED_BOUNCE) && !isDrawModeExempt(entity);
         // (set per submesh: one drawn without the baked variant)
         bool bakedSlate = false;
+        // (set per submesh: its material channel view variant is drawn, not the shaded one meanwhile)
+        bool materialViewDrawn = false;
         // the material drawn in a level's colour, or as a layer of heat
         std::optional<Material> tinted;
         auto drawModeMaterial = [&](const Material& material, unsigned int level) -> const Material&{
+            if (materialViewDrawn){
+                // the view reads no transmission: it carries whether there is a base colour
+                // texture and the Validate Albedo range (includes/material_channel_view.glsl)
+                tinted = material;
+                const float minimum = std::round(validateAlbedoMin * 1000.0f);
+                const float maximum = std::round(validateAlbedoMax * 1000.0f);
+                tinted->foliageTransmission = (material.baseColorTexture.empty() ? 0.0f : 1048576.0f) + minimum * 1024.0f + maximum;
+                return *tinted;
+            }
             if (bakedSlate){
                 tinted = material;
                 tinted->baseColorFactor = Vector4(0.0f, 0.0f, 0.0f, material.baseColorFactor.w);
@@ -11996,14 +12584,16 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
                 tinted->roughnessFactor = 1.0f;
                 return *tinted;
             }
-            if (!tintLevels && !overdrawScope.on)
+            if (!tintLevels && !tintCost && !overdrawScope.on)
                 return material;
             tinted = material;
             float rgb[3] = {0.10f, 0.035f, 0.01f};
             if (tintLevels)
                 lodLevelColor(level, rgb);
-            const float base = tintLevels ? 1.0f : 0.0f;
-            const float glow = tintLevels ? 0.35f : 1.0f;
+            if (tintCost)
+                std::copy(costRgb, costRgb + 3, rgb);
+            const float base = tintLevels || tintCost ? 1.0f : 0.0f;
+            const float glow = tintLevels || tintCost ? 0.35f : 1.0f;
             tinted->baseColorFactor = Vector4(rgb[0] * base, rgb[1] * base, rgb[2] * base, material.baseColorFactor.w);
             tinted->emissiveFactor = Vector3(rgb[0] * glow, rgb[1] * glow, rgb[2] * glow);
             tinted->emissiveStrength = 1.0f;
@@ -12215,12 +12805,16 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
 #endif
             }
 
-            // the Vertex Color Draw Mode's view variant (shaded while it is being made, or when it
-            // cannot be: an OIT draw has none)
+            // the Vertex Color or material channel Draw Mode's view variant (shaded while it is being
+            // made, or when it cannot be: an OIT draw has none)
             ShaderRender* viewShader = nullptr;
 #ifdef JE_VIEW_DRAW_MODES
-            if (vertexColorView && !oitDraw)
-                viewShader = prepareVertexColorView(entity, (unsigned int)i, mesh.submeshes[i], rv().vertexColorChannel);
+            if (materialView && oitDraw)
+                viewVariantOitEntities.insert(entity);
+            if (materialView && !oitDraw)
+                viewShader = prepareViewVariant(entity, (unsigned int)i, mesh.submeshes[i], ShaderPool::getMaterialChannelViewProperties(materialChannelOf(drawMode)), "material channel");
+            else if (vertexColorView && !oitDraw)
+                viewShader = prepareViewVariant(entity, (unsigned int)i, mesh.submeshes[i], ShaderPool::getVertexColorViewProperties((int)rv().vertexColorChannel), "Vertex Color");
 #endif
 
             if (!(oitDraw ? render.beginAccumulationDraw(pipType, mirroredDraw) : render.beginDraw(pipType, passNoFaceCulling(), mirroredDraw, fadeShader, viewShader))){
@@ -12231,6 +12825,11 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
                 mesh.needReload = true;
                 return false;
             }
+#ifdef JE_VIEW_DRAW_MODES
+            // the material carries the view's values only when the view variant draws: a shaded
+            // stand-in (the variant could not be made) must read the material as it is
+            materialViewDrawn = materialView && viewShader && render.isViewDrawn();
+#endif
 
             if (!applyLattice(render, mesh.submeshes[i].slotVSLattice, mesh.submeshes[i].slotVSLatticeTexture, mesh, i, true)){
                 continue;
@@ -12319,12 +12918,14 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
                     render.applyUniformBlock(mesh.submeshes[i].slotFSPointShadowData, sizeof(fs_point_shadow_data_t), &passLighting.fs_point_shadow_data);
                     viewShadowMapsBound = bindViewShadowMaps(lightingShaderData, render, mesh.receiveLights, false);
                 }
-                // USE_SSAO (property bit 21): bind the screen-space AO texture for
-                // this view (blurred AO for the main camera, empty white otherwise)
+                // Classic keeps its original receivers, including a Classic fallback.
                 if (mesh.submeshes[i].shaderProperties & (1u << 21)){
-                    ShaderData& ssaoShaderData = mesh.submeshes[i].shader.get()->shaderData;
-                    render.addTexture(ssaoShaderData.getTextureIndex(TextureShaderType::SSAOTEXTURE), ShaderStageType::FRAGMENT,
-                                      rv().currentSSAOTexture ? rv().currentSSAOTexture : &emptyWhite);
+                    const auto slot = lightingShaderData.getTextureIndex(TextureShaderType::SSAOTEXTURE);
+                    RenderView& view = rv();
+                    TextureRender* visibility = view.cortao && !inCortaoDepth(mesh, mesh.submeshes[i]) ? nullptr : view.currentSSAOTexture;
+                    if (visibility && slot.first >= 0 && instanceCount)
+                        render.tagSubmission();
+                    render.addTexture(slot, ShaderStageType::FRAGMENT, visibility ? visibility : &emptyWhite);
                 }
             }
             // S57: the screen-tile lists, the capsule and contact shadows, the OIT weight
@@ -12527,6 +13128,8 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
 }
 
 bool RenderSystem::drawMeshDepth(Entity entity, MeshComponent& mesh, Transform& transform, const float cameraFar, const Plane frustumPlanes[6], vs_depth_t vsDepthParams, InstancedMeshComponent* instmesh, TerrainComponent* terrain, TilemapComponent* tilemap, bool forSSAO, PipelineType pipelineType, int instanceView, const LodView* lodView){
+    // the draws below are this GameObject's in the draw list (docs/specs/profiler-attribution.md R5)
+    const DrawSourceScope drawSource(scene, entity);
 #if JASPERENGINE_DRAW_RANGE_CHECK
     noteDrawRangeOwner(scene, entity);
 #endif
@@ -12617,6 +13220,12 @@ bool RenderSystem::drawMeshDepth(Entity entity, MeshComponent& mesh, Transform& 
             }
 
             if (!depthRender.beginDraw(pipelineType, passNoFaceCulling(), mirroredDraw)){
+                // While a mesh keeps its old colour variant it may have no depth
+                // pipeline at all. The backend counts only pipelines still warming.
+                if (forSSAO && !depthRender.isDrawWaiting())
+                    ++unavailableDepthDraws;
+                if (pipelineType == PIP_DEPTH_NORMALS && !mesh.needVariantReload && !depthRender.isDrawWaiting())
+                    fallBackFromDepthNormals(mesh.submeshes[i].depthShaderProperties);
                 // a submesh without this depth program is left out of a pre-pass (its scene
                 // gives every mesh one when a pass needs them all: updateSceneInputPrograms);
                 // reloading would not give it one and would leave the mesh out of its colour
@@ -12797,9 +13406,12 @@ void RenderSystem::loadSSAO(){
 
     void* ndata[6]; size_t nsize[6];
     ndata[0] = (void*)noisePixels; nsize[0] = noiseDim * noiseDim * 4;
-    ssaoNoiseTexture.createTexture(
+    if (!ssaoNoiseTexture.createTexture(
             "ssao|noise", noiseDim, noiseDim, ColorFormat::RGBA, TextureType::TEXTURE_2D, 1, ndata, nsize,
-            TextureFilter::NEAREST, TextureFilter::NEAREST, TextureWrap::REPEAT, TextureWrap::REPEAT);
+            TextureFilter::NEAREST, TextureFilter::NEAREST, TextureWrap::REPEAT, TextureWrap::REPEAT)){
+        ssaoNoiseTexture.destroyTexture();
+        return;
+    }
 
     // fullscreen ssao pass (vertexless: no attributes added)
     ssaoRender.beginLoad(PrimitiveType::TRIANGLES);
@@ -12807,8 +13419,11 @@ void RenderSystem::loadSSAO(){
     ssaoSlotParams = ssaoShader.get()->shaderData.getUniformBlockIndex(UniformBlockType::SSAO_FS_PARAMS);
     // a pass of the frame: created at once, never skipped (spec S32 §6.4)
     ssaoRender.setImmediatePipelines(true);
-    if (!ssaoRender.endLoad(PIP_EFFECT, false, true, CullingMode::BACK, WindingOrder::CCW))
+    if (!ssaoRender.endLoad(PIP_EFFECT, false, true, CullingMode::BACK, WindingOrder::CCW)){
+        ssaoRender.destroy();
+        ssaoNoiseTexture.destroyTexture();
         return;
+    }
 
     // fullscreen blur pass
     ssaoBlurRender.beginLoad(PrimitiveType::TRIANGLES);
@@ -12816,13 +13431,17 @@ void RenderSystem::loadSSAO(){
     ssaoBlurSlotParams = ssaoBlurShader.get()->shaderData.getUniformBlockIndex(UniformBlockType::SSAO_BLUR_FS_PARAMS);
     // a pass of the frame: created at once, never skipped (spec S32 §6.4)
     ssaoBlurRender.setImmediatePipelines(true);
-    if (!ssaoBlurRender.endLoad(PIP_EFFECT, false, true, CullingMode::BACK, WindingOrder::CCW))
+    if (!ssaoBlurRender.endLoad(PIP_EFFECT, false, true, CullingMode::BACK, WindingOrder::CCW)){
+        ssaoBlurRender.destroy();
+        ssaoRender.destroy();
+        ssaoNoiseTexture.destroyTexture();
         return;
+    }
 
     ssaoLoaded = true;
 }
 
-void RenderSystem::destroySSAO(){
+void RenderSystem::destroyClassicSSAO(){
     if (ssaoLoaded){
         ssaoRender.destroy();
         ssaoBlurRender.destroy();
@@ -12837,19 +13456,52 @@ void RenderSystem::destroySSAO(){
         ShaderPool::remove(ShaderType::SSAO_BLUR, 0);
     }
 
-    rv().ssaoDepthFramebuffer.destroy();
-    rv().ssaoFramebuffer.destroy();
-    rv().ssaoBlurFramebuffer.destroy();
-
-    rv().ssaoWidth = 0;
-    rv().ssaoHeight = 0;
+    auto release = [](RenderView& view){
+        view.ssaoFramebuffer.destroy();
+        view.ssaoBlurFramebuffer.destroy();
+    };
+    release(primaryView);
+#ifdef JASPERENGINE_EDITOR
+    for (auto& entry : secondaryViews)
+        release(*entry.second);
+#endif
     ssaoSlotParams = -1;
     ssaoBlurSlotParams = -1;
     ssaoLoaded = false;
-    rv().currentSSAOTexture = NULL;
 }
 
-void RenderSystem::createSSAODepthFramebuffer(unsigned int width, unsigned int height){
+void RenderSystem::destroyCortao(){
+    primaryView.cortao.reset();
+#ifdef JASPERENGINE_EDITOR
+    for (auto& entry : secondaryViews)
+        entry.second->cortao.reset();
+#endif
+    cortaoRenderer.reset();
+}
+
+void RenderSystem::destroySSAO(){
+    destroyClassicSSAO();
+    destroyCortao();
+    auto release = [](RenderView& view){
+        view.ssaoDepthFramebuffer.destroy();
+        view.currentSSAOTexture = nullptr;
+        view.ssaoStats = {};
+    };
+    release(primaryView);
+#ifdef JASPERENGINE_EDITOR
+    for (auto& entry : secondaryViews)
+        release(*entry.second);
+#endif
+}
+
+bool RenderSystem::ensureSSAODepth(unsigned int width, unsigned int height){
+    if (!width || !height)
+        return false;
+    Framebuffer& target = rv().ssaoDepthFramebuffer;
+    if (target.isCreated() && target.getWidth() == width && target.getHeight() == height &&
+            target.getNumColorAttachments() == (passPrepassNormals ? 2 : 1))
+        return true;
+    target.destroy();
     // depth pre-pass target: packed depth in color, sampled point-exact; and Cavity's normals
     // beside it while the pass asks for them (S100 R2)
     ColorFormat formats[2] = { ColorFormat::RGBA, ColorFormat::RGBA };
@@ -12864,28 +13516,17 @@ void RenderSystem::createSSAODepthFramebuffer(unsigned int width, unsigned int h
     rv().ssaoDepthFramebuffer.setDepthStencil(false);
     JE_GPU_ALLOC_SCOPE(PostFX, "SSAO");
     rv().ssaoDepthFramebuffer.create();
+    return target.isCreated();
 }
 
 bool RenderSystem::ensureSSAOFramebuffers(unsigned int width, unsigned int height){
-    if (width == 0 || height == 0)
+    if (!width || !height)
         return false;
-
-    // the depth pre-pass target takes Cavity's normals attachment while the pass asks for it
-    // (S100 R2, renderOpaqueDepth): only it changes when that comes or goes
-    const int depthAttachments = passPrepassNormals ? 2 : 1;
-    if (rv().ssaoFramebuffer.isCreated() && rv().ssaoBlurFramebuffer.isCreated() && rv().ssaoWidth == width && rv().ssaoHeight == height){
-        if (rv().ssaoDepthFramebuffer.isCreated() && rv().ssaoDepthFramebuffer.getNumColorAttachments() == depthAttachments)
-            return true;
-        rv().ssaoDepthFramebuffer.destroy();
-        createSSAODepthFramebuffer(width, height);
-        return rv().ssaoDepthFramebuffer.isCreated();
-    }
-
-    rv().ssaoDepthFramebuffer.destroy();
+    if (rv().ssaoFramebuffer.isCreated() && rv().ssaoBlurFramebuffer.isCreated() &&
+            rv().ssaoFramebuffer.getWidth() == width && rv().ssaoFramebuffer.getHeight() == height)
+        return true;
     rv().ssaoFramebuffer.destroy();
     rv().ssaoBlurFramebuffer.destroy();
-
-    createSSAODepthFramebuffer(width, height);
 
     rv().ssaoFramebuffer.setWidth(width);
     rv().ssaoFramebuffer.setHeight(height);
@@ -12909,45 +13550,25 @@ bool RenderSystem::ensureSSAOFramebuffers(unsigned int width, unsigned int heigh
     JE_GPU_ALLOC_SCOPE(PostFX, "SSAO");
     rv().ssaoBlurFramebuffer.create();
 
-    rv().ssaoWidth = width;
-    rv().ssaoHeight = height;
-
-    return rv().ssaoDepthFramebuffer.isCreated() && rv().ssaoFramebuffer.isCreated() && rv().ssaoBlurFramebuffer.isCreated();
+    return rv().ssaoFramebuffer.isCreated() && rv().ssaoBlurFramebuffer.isCreated();
 }
 
-TextureRender* RenderSystem::renderSSAO(CameraComponent& camera, bool fixedResolution, TextureRender* sharedDepth, Transform* perCameraTransform){
+bool RenderSystem::renderClassicSSAO(CameraComponent& camera, TextureRender* depthTexture, bool useGBufferNormal){
+#ifdef JASPERENGINE_EDITOR
+    // Include pending shaders. Another view can succeed with CORTAO in this frame.
+    lastClassicSSAODraw = drawCount;
+#endif
     loadSSAO();
-    if (!ssaoLoaded)
-        return nullptr;
+    const unsigned int w = depthTexture->getWidth();
+    const unsigned int h = depthTexture->getHeight();
+    if (!ssaoLoaded || !ensureSSAOFramebuffers(w, h))
+        return false;
 
-    unsigned int w = (unsigned int)targetViewRect().getWidth();
-    unsigned int h = (unsigned int)targetViewRect().getHeight();
-    if (fixedResolution){
-        // the main color pass renders into the fixed-resolution target, so the
-        // AO buffer must match it (meshes convert gl_FragCoord with these sizes)
-        w = fixedResolutionWidth();
-        h = fixedResolutionHeight();
-    }
-    if (!ensureSSAOFramebuffers(w, h))
-        return nullptr;
+    const Matrix4& renderProj = camera.projectionMatrix;
+    TextureRender* normalTexture = useGBufferNormal ?
+        &rv().gbufferFramebuffer.getRender().getColorAttachmentTexture(1) : depthTexture;
 
-    Matrix4 renderProj = camera.projectionMatrix;
-
-    // --- 1. depth + normal source: reuse the SSR G-buffer (packed depth in color[0],
-    // view-space normal in color[1]) when available, otherwise run the SSAO depth
-    // pre-pass and reconstruct the normal from the depth gradient in the shader ---
-    bool useGBufferNormal = (sharedDepth != nullptr);
-    TextureRender* depthTexture = sharedDepth;
-    TextureRender* normalTexture; // G-buffer normal when shared, else an unused placeholder
-    if (!depthTexture){
-        renderDepthPrePass(camera, perCameraTransform);
-        depthTexture = &rv().ssaoDepthFramebuffer.getRender().getColorTexture();
-        normalTexture = depthTexture; // placeholder binding; not sampled (params.w = 0)
-    }else{
-        normalTexture = &rv().gbufferFramebuffer.getRender().getColorAttachmentTexture(1);
-    }
-
-    // --- 2. ssao pass (kernel was filled once in loadSSAO) ---
+    // The sample kernel was filled once in loadSSAO.
     fs_ssao.projection = renderProj;
     fs_ssao.invProjection = renderProj.inverse();
     fs_ssao.params = Vector4(scene->getSSAORadius(), scene->getSSAOBias(), scene->getSSAOIntensity(), useGBufferNormal ? 1.0f : 0.0f);
@@ -12957,36 +13578,104 @@ TextureRender* RenderSystem::renderSSAO(CameraComponent& camera, bool fixedResol
     ssaoPassRender.setClearColor(Vector4(1.0, 1.0, 1.0, 1.0));
     ssaoPassRender.setLabel("ssao");
     ssaoPassRender.startRenderPass(&rv().ssaoFramebuffer.getRender());
+    bool evaluated = false;
     if (ssaoRender.beginDraw(PIP_EFFECT)){
         ShaderData& sd = ssaoShader.get()->shaderData;
         ssaoRender.addTexture(sd.getTextureIndex(TextureShaderType::DEPTHTEXTURE), ShaderStageType::FRAGMENT, depthTexture);
         ssaoRender.addTexture(sd.getTextureIndex(TextureShaderType::GBUFFERTEXTURE), ShaderStageType::FRAGMENT, normalTexture);
         ssaoRender.addTexture(sd.getTextureIndex(TextureShaderType::NOISETEXTURE), ShaderStageType::FRAGMENT, &ssaoNoiseTexture);
         ssaoRender.applyUniformBlock(ssaoSlotParams, sizeof(fs_ssao_t), &fs_ssao);
-        ssaoRender.draw(0, 3, 1);
+        evaluated = ssaoRender.draw(0, 3, 1);
     }
     ssaoPassRender.endRenderPass();
 
-    // --- 3. blur pass ---
+    if (!evaluated)
+        return false;
+    ++rv().ssaoStats.draws;
+
     fs_ssao_blur.texelSize = Vector4(1.0f / (float)w, 1.0f / (float)h, 0.0, 0.0);
 
     ssaoPassRender.setClearColor(Vector4(1.0, 1.0, 1.0, 1.0));
     ssaoPassRender.setLabel("ssao blur");
     ssaoPassRender.startRenderPass(&rv().ssaoBlurFramebuffer.getRender());
+    bool blurred = false;
     if (ssaoBlurRender.beginDraw(PIP_EFFECT)){
         ShaderData& bd = ssaoBlurShader.get()->shaderData;
         ssaoBlurRender.addTexture(bd.getTextureIndex(TextureShaderType::SSAOTEXTURE), ShaderStageType::FRAGMENT, &rv().ssaoFramebuffer.getRender().getColorTexture());
         ssaoBlurRender.applyUniformBlock(ssaoBlurSlotParams, sizeof(fs_ssao_blur_t), &fs_ssao_blur);
-        ssaoBlurRender.draw(0, 3, 1);
+        blurred = ssaoBlurRender.draw(0, 3, 1);
     }
     ssaoPassRender.endRenderPass();
 
+    if (!blurred)
+        return false;
+    ++rv().ssaoStats.draws;
     rv().currentSSAOTexture = &rv().ssaoBlurFramebuffer.getRender().getColorTexture();
-    return depthTexture;
+    return true;
 }
 
-void RenderSystem::renderDepthPrePass(CameraComponent& camera, Transform* perCameraTransform){
-    renderOpaqueDepth(camera, rv().ssaoDepthFramebuffer, rv().ssaoWidth, rv().ssaoHeight, 0, &rv().lodView, perCameraTransform);
+TextureRender* RenderSystem::renderSSAO(CameraComponent& camera, TextureRender* depth, bool useGBufferNormal, bool scalarPost){
+    SSAOFrameStats& stats = rv().ssaoStats;
+    if (!depth){
+        rv().cortao.reset();
+        stats.reason = "unavailable";
+        return nullptr;
+    }
+    const bool cortao = scene->getSSAOMethod() == SSAOMethod::CORTAO;
+    if (cortao && (useGBufferNormal || (passNormalsDepth == depth && passNormalsTexture))){
+        TextureRender* normal = useGBufferNormal ? &rv().gbufferFramebuffer.getRender().getColorAttachmentTexture(1) : passNormalsTexture;
+        TextureRender* fine = useGBufferNormal ? &rv().gbufferFramebuffer.getRender().getColorAttachmentTexture(3) : normal;
+        if (!cortaoRenderer)
+            cortaoRenderer = std::make_unique<CortaoRenderer>();
+        const int quality = QualityResolver::ssaoQuality((int)scene->getSSAOQuality());
+        const CortaoInputs inputs{
+            camera.projectionMatrix, camera.viewMatrix, depth, normal, fine, useGBufferNormal,
+            camera.type != CameraType::CAMERA_PERSPECTIVE, scene->getSSAORadius(), scene->getSSAOIntensity(),
+            quality, scene->isSSAOHalfResolution(), scene->isSSAODepthPyramid(), scene->isSSAOBentNormals(),
+            scene->isSSAOTemporal(), scalarPost, drawCount
+        };
+        TextureRender* scalar = nullptr;
+        rv().currentSSAOTexture = cortaoRenderer->draw(rv().cortao, inputs, stats, scalar);
+        if (rv().currentSSAOTexture){
+            stats.quality = quality == 2 ? "high" : (quality == 1 ? "medium" : "low");
+            if (ssaoShader || ssaoBlurShader){
+#ifdef JASPERENGINE_EDITOR
+                // Scene and Game may use different depth sources. Retire shared
+                // Classic resources only after a frame without a fallback request.
+                if (!secondaryViews.empty() && drawCount <= lastClassicSSAODraw + 1){
+                    if (rv().ssaoFramebuffer.isCreated())
+                        rv().ssaoFramebuffer.destroy();
+                    if (rv().ssaoBlurFramebuffer.isCreated())
+                        rv().ssaoBlurFramebuffer.destroy();
+                    return scalar;
+                }
+#endif
+                destroyClassicSSAO();
+            }
+            return scalar;
+        }
+    }
+
+    // Drop the previous view targets before allocating the fallback. Under
+    // memory pressure, retaining even a partial history can prevent recovery.
+    rv().cortao.reset();
+    // A depth variant or the CORTAO shaders may still be compiling. Only a
+    // complete Classic evaluation of this camera can stand in for them.
+    if (!renderClassicSSAO(camera, depth, useGBufferNormal)){
+        stats.reason = ShaderPool::isShaderBuildFailed(ShaderType::SSAO, 0) ||
+            ShaderPool::isShaderBuildFailed(ShaderType::SSAO_BLUR, 0) || ssaoLoaded ? "unavailable" : "pending";
+        return nullptr;
+    }
+    stats.active = true;
+    stats.effective = "classic";
+    stats.samples = SSAO_KERNEL_SIZE;
+    stats.width = stats.outputWidth = depth->getWidth();
+    stats.height = stats.outputHeight = depth->getHeight();
+    stats.normalSource = useGBufferNormal ? "gbuffer" : "reconstructed";
+    stats.rawPass = "ssao";
+    stats.finalPass = "ssao blur";
+    stats.reason = cortao ? "fallback" : "";
+    return rv().currentSSAOTexture;
 }
 
 void RenderSystem::renderOpaqueDepth(CameraComponent& camera, Framebuffer& target, unsigned int width, unsigned int height,
@@ -13094,13 +13783,28 @@ void RenderSystem::renderOpaqueDepth(CameraComponent& camera, Framebuffer& targe
 //-----Cavity (docs/specs/S100-cavity.md)-----
 
 void RenderSystem::updateCavity(){
-    const PostProcessingSettings& settings = scene->getPostProcessing();
+    const PostProcessingSettings& settings = postSettings();
     const bool enabled = settings.cavityEnabled;
     // one global depth-variant change per toggle ('Cvn'); every mesh keeps drawing its old
     // depth programs until its new ones are built, and the pre-pass normals wait for them all
-    if (enabled != cavityNormalPrograms){
-        cavityNormalPrograms = enabled;
-        cavityNormalsPending = enabled;
+    const bool cortao = qualitySSAO && scene->getSSAOMethod() == SSAOMethod::CORTAO;
+    const bool needsNormals = enabled || cortao;
+    // Cavity may keep asking for normals across an AO toggle. A broken variant
+    // stays latched until the pool invalidates that exact key or the artist
+    // explicitly requests CORTAO again. A failed pipeline has no shader key.
+    if (cavityNormalsFailed){
+        if (!needsNormals || (cortao && !cortaoNormalsRequested) ||
+                (failedNormalsShader.properties && !ShaderPool::isShaderBuildFailed(
+                     ShaderType::DEPTH, failedNormalsShader.properties, failedNormalsShader.customId))){
+            cavityNormalsFailed = false;
+            failedNormalsShader = {};
+        }
+    }
+    cortaoNormalsRequested = cortao;
+    const bool requestNormals = needsNormals && !cavityNormalsFailed;
+    if (requestNormals != cavityNormalPrograms){
+        cavityNormalPrograms = requestNormals;
+        cavityNormalsPending = requestNormals;
         needReloadMeshVariants();
     }
     if (cavityNormalsPending && cavityNormalProgramsReady())
@@ -13181,11 +13885,28 @@ bool RenderSystem::cavityNormalProgramsReady(){
     return true;
 }
 
+bool RenderSystem::fallBackFromDepthNormals(uint64_t properties, std::optional<uint16_t> failedShaderId){
+    if (!(properties & ShaderPool::getDepthNormalsProperty()) || !qualitySSAO || scene->getSSAOMethod() != SSAOMethod::CORTAO)
+        return false;
+    // Every caster in one prepass must agree on its attachments. Failure
+    // of an optional normals shader must never hide an otherwise valid mesh.
+    // Matching SSR views can still run both effects from their G-buffer.
+    if (!cavityNormalsFailed){
+        cavityNormalsFailed = true;
+        if (failedShaderId)
+            failedNormalsShader = ShaderPool::getShaderKey(ShaderType::DEPTH, properties, *failedShaderId);
+        cavityNormalPrograms = false;
+        cavityNormalsPending = false;
+        needReloadMeshVariants();
+    }
+    return true;
+}
+
 void RenderSystem::releaseCavityTargets(RenderView& view){
     view.sceneInputTargets.erase(std::remove_if(view.sceneInputTargets.begin(), view.sceneInputTargets.end(),
         [](const std::unique_ptr<SceneInputTarget>& target){ return target->normals; }), view.sceneInputTargets.end());
-    // (SSAO's pre-pass target takes its single attachment again when it next draws)
-    if (view.ssaoDepthFramebuffer.isCreated() && view.ssaoDepthFramebuffer.getNumColorAttachments() > 1)
+    // CORTAO can keep using this attachment after Cavity is switched off.
+    if (!cavityNormalPrograms && view.ssaoDepthFramebuffer.isCreated() && view.ssaoDepthFramebuffer.getNumColorAttachments() > 1)
         view.ssaoDepthFramebuffer.destroy();
 }
 
@@ -13193,7 +13914,7 @@ bool RenderSystem::drawCavity(const CameraComponent& camera, PipelineType colorP
                               TextureRender* normalsFine, bool gbufferNormals, unsigned int width, unsigned int height, bool flipped){
     if (!cavityLoaded || !depth || !normals || width == 0 || height == 0)
         return false;
-    const PostProcessingSettings& settings = scene->getPostProcessing();
+    const PostProcessingSettings& settings = postSettings();
 
     fs_cavity.projection = camera.projectionMatrix;
     fs_cavity.invProjection = camera.projectionMatrix.inverse();
@@ -13249,7 +13970,7 @@ bool RenderSystem::drawCavity(const CameraComponent& camera, PipelineType colorP
 
 Vector4 RenderSystem::backgroundClearColor(bool graded){
     const Vector4 background = scene->getBackgroundColor();
-    const PostProcessingSettings& settings = scene->getPostProcessing();
+    const PostProcessingSettings& settings = postSettings();
     if (!graded || !PostColorLut::hasGrade(settings, postLut.get()))
         return background;
     // a display colour (the engine's encoding, pow 1/2.2) graded as the uber pass grades the
@@ -13262,7 +13983,7 @@ Vector4 RenderSystem::backgroundClearColor(bool graded){
 bool RenderSystem::backgroundDrawNeeded() const{
     if (!postTiers.tailColor || !postTiers.tailGrade)
         return false;
-    const PostProcessingSettings& settings = scene->getPostProcessing();
+    const PostProcessingSettings& settings = postSettings();
     return (settings.vignetteEnabled && settings.vignetteIntensity > 0.0f) || settings.ditherEnabled;
 }
 
@@ -13954,6 +14675,8 @@ bool RenderSystem::collectGBufferDraw(Entity entity, MeshComponent& mesh, Transf
 }
 
 void RenderSystem::drawMeshGBuffer(GBufferDraw& record, const float cameraFar, const Plane frustumPlanes[6], vs_gbuffer_t vsGBufferParams, const Vector3& eye){
+    // the draws below are this GameObject's in the draw list (docs/specs/profiler-attribution.md R5)
+    const DrawSourceScope drawSource(scene, record.entity);
     Entity entity = record.entity;
     MeshComponent& mesh = *record.mesh;
     Transform& transform = *record.transform;
@@ -14037,8 +14760,17 @@ void RenderSystem::drawMeshGBuffer(GBufferDraw& record, const float cameraFar, c
         mat.stochastic = Vector4(material.stochasticCellSize, material.stochasticBlendSharpness, material.stochasticContrast, material.stochasticRotation);
         mat.texCoordSets = Vector4(material.baseColorTexCoord == 1 ? 1.0f : 0.0f, material.metallicRoughnessTexCoord == 1 ? 1.0f : 0.0f,
                                    material.occlusionTexCoord == 1 ? 1.0f : 0.0f, 0.0f);
-        // the stochastic vec4 (or its padding) and the UV sets only to the variants declaring them
-        // ('Sto', 'Uv2'): the block's reflected size
+        if (mesh.submeshes[i].gbufferShaderProperties & ShaderPool::getGBufferVertexOcclusionProperty()){
+            // The maps keep their UV selectors in xyz. One bit per channel in w lets the
+            // G-buffer reproduce Lit's product of all channels mapped to Occlusion.
+            int mask = 0;
+            for (int channel = 0; channel < 4; channel++){
+                if (MaterialPbr::getVertexColorTarget(material.pbr->vertexColor, channel) == VertexColorTarget::OCCLUSION)
+                    mask |= 1 << channel;
+            }
+            mat.texCoordSets.w = (float)mask;
+        }
+        // Upload the stochastic and UV/channel vectors only to variants declaring them.
         unsigned int gbufferMaterialSize = sizeof(Vector4) * 2;
         if (mesh.submeshes[i].sizeFSGBufferMaterial > gbufferMaterialSize)
             gbufferMaterialSize = std::min((unsigned int)sizeof(fs_gbuffer_material_t), mesh.submeshes[i].sizeFSGBufferMaterial);
@@ -14094,8 +14826,8 @@ void RenderSystem::drawMeshGBuffer(GBufferDraw& record, const float cameraFar, c
     }
 }
 
-void RenderSystem::renderGBufferPass(CameraComponent& camera){
-    // Same logical orientation as renderDepthPrePass: PIP_GBUFFER (like PIP_DEPTH)
+void RenderSystem::renderGBufferPass(CameraComponent& camera, Transform* perCameraTransform){
+    // Same logical orientation as renderOpaqueDepth: PIP_GBUFFER (like PIP_DEPTH)
     // does not reverse winding on GL, so color[0] depth matches the depth pre-pass
     // and SSR's existing Y-flip logic applies unchanged. color[1] carries the
     // view-space normal (octahedral) + roughness + metallic at the same texel layout.
@@ -14119,6 +14851,15 @@ void RenderSystem::renderGBufferPass(CameraComponent& camera){
         MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
         if (!transform.visible || mesh.isTransparent() || !isRenderActive(entity, signature) || !isLayerVisible(entity, camera.cullingMask))
             continue;
+        // Match the colour and depth passes. A screen showing this camera's
+        // own texture must not occlude surfaces in the shared G-buffer.
+        if (samplesCameraTarget(camera, mesh))
+            continue;
+
+        // An earlier camera can leave a billboard facing it. Restore the model
+        // before deriving this view's normal matrix and recording its depth.
+        if (perCameraTransform && transform.billboard && !transform.fakeBillboard)
+            updateMVP(i, transform, camera, *perCameraTransform);
 
         GBufferDraw record;
         if (!collectGBufferDraw(entity, mesh, transform, camera, record))
@@ -14559,7 +15300,8 @@ void RenderSystem::fillSSRComposite(CameraComponent& camera, bool flipDestinatio
 
     // how the colour pass stored the scene: linear light under the post-processing colour, which
     // the composite then applies (its own block), else display-encoded and passed through
-    fs_composite.sceneEncoding = Vector4(ssrLinearStore ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+    fs_composite.sceneEncoding = Vector4(ssrLinearStore ? 1.0f : 0.0f,
+        scene->getSSAOCombine() == SSAOCombine::MINIMUM ? 1.0f : 0.0f, 0.0f, 0.0f);
 }
 
 void RenderSystem::drawSSRComposite(const RenderTargetFormat& target, TextureRender* reflection, TextureRender* prefiltered){
@@ -14592,6 +15334,7 @@ void RenderSystem::drawSSRComposite(const RenderTargetFormat& target, TextureRen
                                        ssrView.slotTextures[slot] ? ssrView.slotTextures[slot] : &emptyCubeBlack);
         }
         // the post-processing colour's LUT (not sampled with neutral parameters)
+        checkPostColorLutUploaded(postTailUpload);
         compositeRender.addTexture(compositePostLutSlot, ShaderStageType::FRAGMENT,
                                    (ssrLinearStore && postTailLut.isCreated()) ? &postTailLut : &emptyBlack);
         compositeRender.applyUniformBlock(compositeSlotParams, sizeof(fs_composite_t), &fs_composite);
@@ -14863,6 +15606,7 @@ void RenderSystem::loadPostProcess(){
     postProcessPasses.clear();
     postProcessNeedReload = false;
     postProcessLoaded = false;
+    postProcessNeedsSSAO = false;
     postProcessNeedsDepth = false;
     postProcessNeedsGBuffer = false;
     postProcessKeepsOriginal = false;
@@ -14906,6 +15650,8 @@ void RenderSystem::loadPostProcess(){
         pass.slotSSAO = sd.getTextureIndexByName("u_ssaoTexture");
         pass.slotOriginal = sd.getTextureIndexByName("u_originalSceneTexture");
 
+        if (pass.slotSSAO.first != -1)
+            postProcessNeedsSSAO = true;
         if (pass.slotDepth.first != -1)
             postProcessNeedsDepth = true;
         if (pass.slotGBuffer.first != -1)
@@ -14981,6 +15727,7 @@ void RenderSystem::destroyPostProcess(){
 
     rv().postProcessWidth = 0;
     rv().postProcessHeight = 0;
+    postProcessNeedsSSAO = false;
     postProcessNeedsDepth = false;
     postProcessNeedsGBuffer = false;
     postProcessKeepsOriginal = false;
@@ -15095,22 +15842,14 @@ void RenderSystem::renderPostProcessCopy(TextureRender* source, FramebufferRende
     postProcessPassRender.endRenderPass();
 }
 
-TextureRender* RenderSystem::renderPostProcess(FramebufferRender* destination, bool keepResult){
-    // depth is the SSR G-buffer or the chain's own pre-pass; the G-buffer
-    // normal/roughness only exists while SSR is on
-    TextureRender* depthTexture = &emptyBlack;
+TextureRender* RenderSystem::renderPostProcess(FramebufferRender* destination, bool keepResult, TextureRender* depth, TextureRender* visibility){
+    // A framebuffer may hold an earlier camera's output. Only use inputs produced
+    // for this pass, including the independent depth pre-pass when AO was bypassed.
+    TextureRender* depthTexture = depth ? depth : &emptyBlack;
+    TextureRender* ssaoTexture = visibility ? visibility : &emptyWhite;
     TextureRender* gbufferTexture = &emptyBlack;
-    if (postProcessNeedsGBuffer && rv().gbufferFramebuffer.isCreated()){
+    if (postProcessNeedsGBuffer && rv().gbufferFramebuffer.isCreated())
         gbufferTexture = &rv().gbufferFramebuffer.getRender().getColorAttachmentTexture(1);
-    }
-    if (postProcessNeedsDepth){
-        if (rv().gbufferFramebuffer.isCreated()){
-            depthTexture = &rv().gbufferFramebuffer.getRender().getColorAttachmentTexture(0);
-        }else if (rv().ssaoDepthFramebuffer.isCreated()){
-            depthTexture = &rv().ssaoDepthFramebuffer.getRender().getColorTexture();
-        }
-    }
-    TextureRender* ssaoTexture = rv().currentSSAOTexture ? rv().currentSSAOTexture : &emptyWhite;
 
     // the color pass (or the SSR composite) was redirected into buffer 0
     TextureRender* original = &rv().postProcessFramebuffer[0].getRender().getColorTexture();
@@ -15229,6 +15968,8 @@ void RenderSystem::destroyMesh(Entity entity, MeshComponent& mesh, bool clearAss
             if (submesh.depthShader){
                 submesh.depthShader.reset();
                 ShaderPool::remove(ShaderType::DEPTH, submesh.depthShaderProperties, submesh.customDepthShaderId);
+                submesh.depthShaderProperties = 0;
+                submesh.customDepthShaderId = 0;
             }
             // the batch variants' (GPU Instancing)
             releaseSubmeshBatchVariants(submesh, false);
@@ -15621,6 +16362,11 @@ TextureRender* RenderSystem::lentTexture(Entity entity, bool* transparent) const
 
 bool RenderSystem::drawUI(UIComponent& ui, Transform& transform, PipelineType pipType, TextureRender* textureOverride, bool inCanvasLayer){
     if (ui.loaded && ui.buffer.getSize() > 0){
+        if (!rttConsumerTargets.empty()){
+            stampCameraConsumer(ui.texture);
+            for (const auto& shaderTexture : ui.shaderTextures)
+                stampCameraConsumer(shaderTexture.second);
+        }
 
         refreshUITexture(ui);
         if (textureOverride && textureOverride->isCreated())
@@ -16385,6 +17131,8 @@ void RenderSystem::updateTrail(Entity entity, TrailRendererComponent& trail, flo
 }
 
 bool RenderSystem::drawTrail(Entity entity, TrailRendererComponent& trail, Transform& transform, CameraComponent& camera, Transform& camTransform, PipelineType pipType){
+    // the draws below are this GameObject's in the draw list (docs/specs/profiler-attribution.md R5)
+    const DrawSourceScope drawSource(scene, entity);
     (void)entity;
     if (!trail.worldAABB.isNull() && !isInsideCamera(camera, trail.worldAABB))
         return true;
@@ -16552,7 +17300,14 @@ float RenderSystem::computePointsScale(const CameraComponent& camera, float view
 }
 
 bool RenderSystem::drawPoints(Entity entity, PointsComponent& points, Transform& transform, CameraComponent& camera, Transform& camTransform, PipelineType pipType){
+    // the draws below are this GameObject's in the draw list (docs/specs/profiler-attribution.md R5)
+    const DrawSourceScope drawSource(scene, entity);
     if (points.loaded && points.numVisible > 0){
+        if (!rttConsumerTargets.empty()){
+            stampCameraConsumer(points.texture);
+            for (const auto& shaderTexture : points.shaderTextures)
+                stampCameraConsumer(shaderTexture.second);
+        }
 
         if (points.needUpdateTexture || points.texture.isFramebufferOutdated()){
             ShaderData& shaderData = points.shader.get()->shaderData;
@@ -16646,6 +17401,8 @@ void RenderSystem::destroyPoints(Entity entity, PointsComponent& points){
 }
 
 bool RenderSystem::drawLines(Entity entity, LineRendererComponent& lines, Transform& transform, CameraComponent& camera, Transform& camTransform, PipelineType pipType){
+    // the draws below are this GameObject's in the draw list (docs/specs/profiler-attribution.md R5)
+    const DrawSourceScope drawSource(scene, entity);
     (void)entity;
     if (lines.loadedRibbon){
         const AABB bounds = linesWorldBounds(lines, transform);
@@ -18348,13 +19105,18 @@ bool RenderSystem::meshVariantShadersReady(Entity entity, MeshComponent& mesh, c
         return false;
     // the variants once built, with the object that will draw each (spec S32: warmed first)
     std::vector<std::pair<ObjectRender*, std::shared_ptr<ShaderRender>>> targets;
-    auto ready = [&targets](ShaderType type, uint64_t properties, uint16_t customId, ObjectRender* render){
+    auto ready = [this, &targets](ShaderType type, uint64_t properties, uint16_t customId, ObjectRender* render){
         std::shared_ptr<ShaderRender> shader = ShaderPool::get(type, properties, customId);
         if (shader->isCreated()){
             targets.emplace_back(render, shader);
             return true;
         }
-        return ShaderPool::isShaderBuildFailed(type, properties, customId);
+        const bool failed = ShaderPool::isShaderBuildFailed(type, properties, customId);
+        // Keep the loaded mesh until ordinary depth is ready. Optional
+        // instancing programs (render == nullptr) can still draw unbatched.
+        if (failed && render && type == ShaderType::DEPTH && fallBackFromDepthNormals(properties, customId))
+            return false;
+        return failed;
     };
     const MeshShaderEnvironment shaderEnvironment = getMeshShaderEnvironment();
     const bool hasMirror = (scene->findComponent<MirrorComponent>(entity) != NULL);
@@ -18996,6 +19758,259 @@ bool RenderSystem::samplesCameraTarget(const CameraComponent& camera, const Mesh
 
 bool RenderSystem::samplesCameraTarget(const CameraComponent& camera, const Texture& texture){
     return camera.renderToTexture && texture.getFramebuffer() == camera.framebuffer;
+}
+
+namespace {
+    // each render target a material samples (its texture slots and its shader's textures)
+    template<typename F>
+    void forEachSampledCameraTarget(const Material& material, F&& visit){
+        for (const Texture* texture : {&material.baseColorTexture, &material.metallicRoughnessTexture, &material.normalTexture,
+                                       &material.occlusionTexture, &material.emissiveTexture}){
+            if (const Framebuffer* framebuffer = texture->getFramebuffer())
+                visit(framebuffer);
+        }
+        for (const auto& shaderTexture : material.shaderTextures){
+            if (const Framebuffer* framebuffer = shaderTexture.second.getFramebuffer())
+                visit(framebuffer);
+        }
+    }
+}
+
+// Update Mode (scene-rendering-controls D5): a draw showing a render-to-texture camera's image
+// stamps the camera with the frame, so When Visible renders it next frame. The callers test
+// rttConsumerTargets first: without such cameras nothing is looked at.
+void RenderSystem::stampCameraConsumer(const Texture& texture){
+    const Framebuffer* framebuffer = texture.getFramebuffer();
+    if (!framebuffer)
+        return;
+    for (auto& target : rttConsumerTargets){
+        if (target.first == framebuffer)
+            target.second->lastConsumerFrame = rttFrame;
+    }
+}
+
+void RenderSystem::stampCameraConsumers(const MeshComponent& mesh){
+    for (unsigned int i = 0; i < mesh.numSubmeshes; i++){
+        forEachSampledCameraTarget(mesh.submeshes[i].material, [this](const Framebuffer* framebuffer){
+            for (auto& target : rttConsumerTargets){
+                if (target.first == framebuffer)
+                    target.second->lastConsumerFrame = rttFrame;
+            }
+        });
+    }
+}
+
+void RenderSystem::requestCameraRender(Entity camera){
+    rttCameraStates[camera].renderRequested = true;
+}
+
+void RenderSystem::prepareRenderTextureCameras(){
+    rttConsumerTargets.clear();
+    rttCameraStats.clear();
+    if (rttCameraStates.empty() && !hasMultipleCameras){
+        // (no render-to-texture camera and no request: nothing to keep)
+        rttBookkeepingMs = 0.0;
+        return;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    rttFrame++;
+
+    // When Visible cameras no consumer drawn last frame asked for: the pre-test's
+    std::vector<std::pair<const Framebuffer*, RenderTextureCameraState*>> pending;
+    auto cameras = scene->getComponentArray<CameraComponent>();
+    for (int i = 0; i < cameras->size(); i++){
+        CameraComponent& camera = cameras->getComponentFromIndex(i);
+        const Entity entity = cameras->getEntity(i);
+        if (!camera.renderToTexture || entity == scene->getDisplayCamera() || entity == scene->getFrameCamera() ||
+                !scene->findComponent<Transform>(entity))
+            continue;
+
+        RenderTextureCameraState& state = rttCameraStates[entity];
+        state.seenFrame = rttFrame;
+        const bool consumed = state.lastConsumerFrame != 0 && state.lastConsumerFrame + 1 >= rttFrame;
+        // (frames it renders for nothing: not while it is off, nor while a shader global shows it,
+        // which no draw stamps)
+        const bool idle = camera.enabled && scene->isEntityActiveInHierarchy(entity) && !consumed &&
+                          !ShaderGlobals::bindsFramebuffer(camera.framebuffer);
+        state.framesWithoutConsumer = idle ? state.framesWithoutConsumer + 1 : 0;
+        rttConsumerTargets.push_back({camera.framebuffer, &state});
+
+        const char* skipReason = nullptr;
+        const bool requested = state.renderRequested;
+        if (!camera.enabled || !scene->isEntityActiveInHierarchy(entity)){
+            skipReason = "disabled";
+        }else if (!state.renderRequested){
+            switch (camera.updateMode){
+                case CameraUpdateMode::EVERY_FRAME:
+                    break;
+                case CameraUpdateMode::WHEN_VISIBLE:
+                    // (a shader global may be read by any draw: always visible)
+                    if (state.hasRendered && !consumed && !ShaderGlobals::bindsFramebuffer(camera.framebuffer)){
+                        skipReason = "no_consumer";
+                        pending.push_back({camera.framebuffer, &state});
+                    }
+                    break;
+                case CameraUpdateMode::INTERVAL:
+                    if (state.hasRendered && rttTime - state.lastRenderTime + 1e-6 < (double)std::max(camera.updateInterval, 0.0f))
+                        skipReason = "interval";
+                    break;
+                case CameraUpdateMode::VIA_SCRIPTING:
+                    // (once at first: what shows it never samples an empty target)
+                    if (state.hasRendered)
+                        skipReason = "not_requested";
+                    break;
+            }
+        }
+        state.renderRequested = false;
+        state.renderNow = skipReason == nullptr;
+        if (state.renderNow){
+            // an Interval camera keeps its beat (a late frame does not shift the next ones); any
+            // other render starts it again
+            const double interval = (double)std::max(camera.updateInterval, 0.0f);
+            const bool beat = camera.updateMode == CameraUpdateMode::INTERVAL && !requested && state.hasRendered;
+            if (beat && rttTime - state.lastRenderTime < 2.0 * interval)
+                state.lastRenderTime += interval;
+            else
+                state.lastRenderTime = rttTime;
+            state.hasRendered = true;
+        }
+
+        RenderTextureCameraStats row;
+        row.entity = entity;
+        row.mode = camera.updateMode;
+        row.skipReason = skipReason;
+        row.framesWithoutConsumer = state.framesWithoutConsumer;
+        rttCameraStats.push_back(row);
+    }
+
+    // states of cameras that no longer render to a texture (or are gone)
+    if (rttCameraStates.size() > rttConsumerTargets.size()){
+        for (auto it = rttCameraStates.begin(); it != rttCameraStates.end();){
+            if (it->second.seenFrame != rttFrame)
+                it = rttCameraStates.erase(it);
+            else
+                ++it;
+        }
+    }
+
+    if (!pending.empty())
+        findVisibleCameraConsumers(pending);
+
+    for (RenderTextureCameraStats& row : rttCameraStats){
+        RenderTextureCameraState& state = rttCameraStates[row.entity];
+        if (state.renderNow && row.skipReason){
+            // a When Visible camera the pre-test found shown
+            row.skipReason = nullptr;
+            state.lastRenderTime = rttTime;
+        }
+        row.rendered = state.renderNow;
+    }
+    rttBookkeepingMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+
+void RenderSystem::findVisibleCameraConsumers(std::vector<std::pair<const Framebuffer*, RenderTextureCameraState*>>& pending){
+    // the cameras showing the frame: the scene's, and the editor's Scene views
+    std::vector<CameraComponent*> viewers;
+    auto cameras = scene->getComponentArray<CameraComponent>();
+    for (int i = 0; i < cameras->size(); i++){
+        const Entity entity = cameras->getEntity(i);
+        CameraComponent& camera = cameras->getComponentFromIndex(i);
+        if (entity == scene->getDisplayCamera() || entity == scene->getFrameCamera() || camera.editorView)
+            viewers.push_back(&camera);
+    }
+
+    size_t left = pending.size();
+    auto found = [&](const Framebuffer* framebuffer){
+        for (auto& target : pending){
+            if (target.first == framebuffer && !target.second->renderNow){
+                target.second->renderNow = true;
+                left--;
+            }
+        }
+    };
+    auto pendingTarget = [&](const Framebuffer* framebuffer){
+        for (const auto& target : pending){
+            if (target.first == framebuffer && !target.second->renderNow)
+                return true;
+        }
+        return false;
+    };
+
+    auto meshes = scene->getComponentArray<MeshComponent>();
+    // the meshes sampling a target: scanned again only when a texture came to show a render target,
+    // the meshes are not as many as at the scan, or the targets changed
+    uint64_t targetsKey = 1469598103934665603ull;
+    for (const auto& target : rttConsumerTargets)
+        targetsKey = (targetsKey ^ (uint64_t)(uintptr_t)target.first) * 1099511628211ull;
+    const uint64_t links = Texture::getFramebufferLinkRevision();
+    if (links != rttConsumerLinks || (size_t)meshes->size() != rttConsumerMeshCount || targetsKey != rttConsumerTargetsKey){
+        rttConsumerLinks = links;
+        rttConsumerMeshCount = (size_t)meshes->size();
+        rttConsumerTargetsKey = targetsKey;
+        rttConsumerMeshes.clear();
+        for (int i = 0; i < meshes->size(); i++){
+            const MeshComponent& mesh = meshes->getComponentFromIndex(i);
+            bool samples = false;
+            for (unsigned int s = 0; s < mesh.numSubmeshes && !samples; s++){
+                forEachSampledCameraTarget(mesh.submeshes[s].material, [&](const Framebuffer* framebuffer){
+                    for (const auto& target : rttConsumerTargets)
+                        samples = samples || target.first == framebuffer;
+                });
+            }
+            if (samples)
+                rttConsumerMeshes.push_back(meshes->getEntity(i));
+        }
+    }
+
+    for (size_t c = 0; c < rttConsumerMeshes.size() && left > 0; c++){
+        const Entity entity = rttConsumerMeshes[c];
+        const MeshComponent* consumer = scene->isEntityCreated(entity) ? scene->findComponent<MeshComponent>(entity) : nullptr;
+        if (!consumer)
+            continue;
+        const MeshComponent& mesh = *consumer;
+        const Framebuffer* sampled = nullptr;
+        for (unsigned int s = 0; s < mesh.numSubmeshes && !sampled; s++){
+            forEachSampledCameraTarget(mesh.submeshes[s].material, [&](const Framebuffer* framebuffer){
+                if (!sampled && pendingTarget(framebuffer))
+                    sampled = framebuffer;
+            });
+        }
+        if (!sampled)
+            continue;
+        const Transform* transform = scene->findComponent<Transform>(entity);
+        if (!transform || !transform->visible || !isRenderActive(entity))
+            continue;
+        bool inside = false;
+        for (CameraComponent* viewer : viewers){
+            if (isLayerVisible(entity, viewer->cullingMask) && (mesh.worldAABB.isNull() || isInsideCamera(*viewer, mesh.worldAABB))){
+                inside = true;
+                break;
+            }
+        }
+        if (!inside)
+            continue;
+        // every pending target this mesh samples
+        for (unsigned int s = 0; s < mesh.numSubmeshes; s++)
+            forEachSampledCameraTarget(mesh.submeshes[s].material, found);
+    }
+
+    // Points and UI images have no frustum test here: shown while active and visible
+    auto visibleEntity = [&](Entity entity){
+        const Transform* transform = scene->findComponent<Transform>(entity);
+        return transform && transform->visible && isRenderActive(entity);
+    };
+    auto points = scene->getComponentArray<PointsComponent>();
+    for (int i = 0; i < points->size() && left > 0; i++){
+        const Framebuffer* framebuffer = points->getComponentFromIndex(i).texture.getFramebuffer();
+        if (framebuffer && pendingTarget(framebuffer) && visibleEntity(points->getEntity(i)))
+            found(framebuffer);
+    }
+    auto images = scene->getComponentArray<UIComponent>();
+    for (int i = 0; i < images->size() && left > 0; i++){
+        const Framebuffer* framebuffer = images->getComponentFromIndex(i).texture.getFramebuffer();
+        if (framebuffer && pendingTarget(framebuffer) && visibleEntity(images->getEntity(i)))
+            found(framebuffer);
+    }
 }
 
 template<typename T>
@@ -20157,6 +21172,8 @@ void RenderSystem::update(double dt){
     spriteBatchStats = SpriteBatchStats();
     updateSpriteBatches();
 
+    // scripts' applied pixel writes go up first: a texture they made again in place is seen below
+    TexturePool::flushPixelUploads();
     // a GPU texture went stale or was made again since the last update: whoever bound one looks
     const uint32_t rebindEpoch = TexturePool::getRebindEpoch();
     const bool rendersMayBeOutdated = rebindEpoch != rebindEpochSeen;
@@ -20200,12 +21217,20 @@ void RenderSystem::update(double dt){
         postProcessingDirty = true;
         instanceViewsDirty = true;
     }
+    if (qualitySSAO && !qualitySSAONow)
+        destroySSAO();
+    else if (cortaoRenderer && scene->getSSAOMethod() != SSAOMethod::CORTAO)
+        destroyCortao();
     qualitySSAO = qualitySSAONow;
 
     int numLights = checkLightsAndShadow();
     frameNumLights = numLights;
 
+    // the Post-processing Volumes at the main camera (R4): the values the passes and the LUT
+    // bakes below read; the pass set stays the scene's settings'
+    resolvePostProcessingVolumes();
     // changed post-processing settings: LUT bakes and the variant bit the objects load with below
+    // (the volumes' values follow the camera after the transforms: resolvePostProcessingAtCamera)
     applyPostProcessing();
     // S100: Cavity's depth programs and its draw follow the scene's settings
     updateCavity();
@@ -20264,6 +21289,15 @@ void RenderSystem::update(double dt){
     updateVertexAnimations();
 
     updateReflectionProbes(dt);
+    // the Interval Update Mode's clock: unscaled real time (a monitor keeps its beat at edit time,
+    // behind a pause menu at time scale 0 and while Play is paused), or a test's clock
+    if (!rttCameraStates.empty() || hasMultipleCameras){
+        const double now = rttClock ? rttClock()
+                                    : std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (rttLastClock >= 0.0 && now > rttLastClock)
+            rttTime += now - rttLastClock;
+        rttLastClock = now;
+    }
 
     // the readers loading this frame count from now: what every mesh loads with below (a depth
     // program for the scene depth) and the scene camera's pipelines (offscreen for a colour
@@ -20363,6 +21397,12 @@ void RenderSystem::update(double dt){
             // camera keeps a stale (e.g. canvas) aspect and the RTT image is distorted
             if (settingsChanged || created){
                 updateCameraSize(cameraEntity);
+            }
+            // a new target holds no image: a When Visible or Interval camera renders it again
+            if (created){
+                auto state = rttCameraStates.find(cameraEntity);
+                if (state != rttCameraStates.end())
+                    state->second.hasRendered = false;
             }
         }
 
@@ -20527,6 +21567,10 @@ void RenderSystem::update(double dt){
     // the fog's blends run on game time (FogScene::blendTo)
     FogScene::advance(scene, dt);
     loadAndProcessFog();
+    // the Post-processing Volumes at the camera's place this frame (the transforms above moved
+    // it), as the fog just was, then R8's throttled rebakes of the values the passes read
+    resolvePostProcessingAtCamera();
+    updatePostLutThrottle();
     // the atmosphere (height fog, volumetric fog and clouds): the fogged mesh variants carry the
     // height fog (chosen by u_fs_heightFog), and the volumetric passes need depth programs on
     // every opaque mesh
@@ -21178,8 +22222,9 @@ void RenderSystem::drawFramePasses(){
         renderDocuments = sceneCamera && sceneCamera->type != CameraType::CAMERA_PERSPECTIVE;
     }
 #endif
+    // (a screen document showing a camera's target waits for drawCameras' render-to-texture round)
     if (renderDocuments)
-        scene->getSystem<UIDocumentSystem>()->renderOffscreen(targetViewRect());
+        scene->getSystem<UIDocumentSystem>()->renderOffscreen(targetViewRect(), true);
 }
 
 // 2D light shadow pass (1D polar rows): world space, so every view shares it
@@ -21267,6 +22312,8 @@ void RenderSystem::draw(){
     syncWaterInteraction();
     // the scene lights' records, before any pass draws a mesh reading them (once a frame)
     syncLightRecords();
+    // the colour LUTs' last bakes of the update, before any pass samples them (once a frame)
+    uploadPostColorLuts();
     beginBatchFrame();
     {
         JE_PROFILE_SCOPE("Render Frame Passes");
@@ -21276,6 +22323,8 @@ void RenderSystem::draw(){
         JE_PROFILE_SCOPE("Render Cameras");
         drawCameras(true);
     }
+    // (drawCameras drew what renderOffscreen put off; nothing waits here)
+    scene->getSystem<UIDocumentSystem>()->renderDeferred();
     endBatchFrame();
     // the main camera's pass made every MVP with its view
     mainViewMVPStale = false;
@@ -21301,15 +22350,17 @@ void RenderSystem::draw(){
         const std::string shaderBackend = ShaderPool::getSuggestedCliBackend();
         const std::string shaderCommand = "jasperengine-editor shaders --out \"" + shaderOutputDir + "\" --backend " + shaderBackend + " --shader \"" + shaderSpec + "\"";
 
-        // why it was not compiled here instead
+        // why it was not compiled here instead, and how a build ships it
         const char* runtimeCompilation = ShaderPool::isRuntimeCompilationSupported()
-            ? "Runtime shader compilation is turned off (ShaderPool::setRuntimeCompilationEnabled)"
-            : "This build has no runtime shader compiler (Project Settings > Graphics > Runtime Shader Compilation)";
+            ? "Runtime shader compilation is turned off (ShaderPool::setRuntimeCompilationEnabled). Export the project again so it "
+              "includes it, add it under Shaders in the Build Settings window"
+            : "This build has no runtime shader compiler (Project Settings > Graphics > Runtime Shader Compilation). To ship it: "
+              "play the scene that makes it in the editor and stop (Stop records it in the warm-up list, ShaderWarmup.json), "
+              "add it under Shaders in the Build Settings window, or turn Runtime Shader Compilation on; then build again";
 
         Log::error(
             "Missing shader: the build has no precompiled shader '%s' (%s) in %s; "
-            "objects drawn with it are not shown. %s. Export the project again so it includes it, "
-            "add it under Shaders in the Build Settings window, or generate it with "
+            "objects drawn with it are not shown. %s. Or generate it with "
             "JasperEngine Editor: %s",
             shaderStr.c_str(), ShaderPool::getShaderLangStr().c_str(), shaderOutputDir.c_str(),
             runtimeCompilation, shaderCommand.c_str());
@@ -21320,11 +22371,17 @@ void RenderSystem::draw(){
 // component order. includeMain false leaves out the scene camera (a secondary view
 // draws its own camera instead).
 void RenderSystem::drawCameras(bool includeMain){
+    if (includeMain)
+        primaryView.ssaoStats = {};
     auto cameras = scene->getComponentArray<CameraComponent>();
 
     // the blurred scene a view's passes may read is its base layer's of this frame
     if (includeMain && isBaseLayer())
         frameBlurredScene = nullptr;
+
+    // which render-to-texture cameras render this frame (their Update Modes), before any pass
+    // draws: this frame's passes stamp them
+    prepareRenderTextureCameras();
 
     // assigns each rendering camera its own terrain CDLOD view slot this frame:
     // main camera = 0 (selected in update(), also used by the shadow pass), each
@@ -21336,7 +22393,12 @@ void RenderSystem::drawCameras(bool includeMain){
     // not the previous one, and the first frame of a scene does not sample a texture
     // nothing has rendered into yet (fully transparent, so those objects vanished).
     // The render-to-texture cameras keep their component order among themselves.
-    for (int round = 0; round < 2; round++)
+    for (int round = 0; round < 2; round++){
+    // #1078: the screen documents that show a render target draw now, after the cameras rendering
+    // into targets and before the camera that composites them: this frame's image (a camera of a
+    // scene drawn after this one: its last frame's)
+    if (round == 1)
+        scene->getSystem<UIDocumentSystem>()->renderDeferred();
     for (int i = 0; i < cameras->size(); i++){
         Entity cameraEntity = cameras->getEntity(i);
         CameraComponent& camera = cameras->getComponentFromIndex(i);
@@ -21371,6 +22433,14 @@ void RenderSystem::drawCameras(bool includeMain){
             continue;
         }
 
+        // its Update Mode skips it this frame: it keeps its last image, and no pass, shadow map,
+        // terrain cut or foliage list is made for it (its terrain view stays its own)
+        if (!isMainCamera){
+            auto state = rttCameraStates.find(cameraEntity);
+            if (state == rttCameraStates.end() || !state->second.renderNow)
+                continue;
+        }
+
         // Any other camera sees the scene through its own frustum and culling mask: its
         // terrain cut, then lighting and shadow maps fitted to it (shared where they
         // would hold the same depths as maps already drawn), before its color pass
@@ -21381,7 +22451,16 @@ void RenderSystem::drawCameras(bool includeMain){
             }
             buildFoliageCameraList(camera, *cameraTransformPtr, terrainView);
             cameraLighting = &getCameraShadows(cameraEntity);
-            prepareCameraShadows(*cameraLighting, camera, *cameraTransformPtr, terrainView, true);
+            if (camera.renderShadows){
+                prepareCameraShadows(*cameraLighting, camera, *cameraTransformPtr, terrainView, true);
+            }else{
+                // Render Shadows off: its lighting with no shadow slot, so the pass samples no map
+                // (never the scene camera's) and none is planned or drawn for it
+                const bool sceneShadows = hasShadows;
+                hasShadows = false;
+                prepareCameraShadows(*cameraLighting, camera, *cameraTransformPtr, terrainView, true);
+                hasShadows = sceneShadows;
+            }
             buildCameraShadowInstances(*cameraLighting);
             updatePassFrame(camera, *cameraTransformPtr);
             renderCameraShadows(*cameraLighting);
@@ -21407,6 +22486,7 @@ void RenderSystem::drawCameras(bool includeMain){
         foliagePassView = 0;
         passShadows = nullptr;
     }
+    }
 
     // what the view's atmosphere ran (get_atmosphere_info), its unused targets freed; a
     // secondary view ends its own after its camera (drawView)
@@ -21417,9 +22497,9 @@ void RenderSystem::drawCameras(bool includeMain){
     rv().sceneInputDraws++;
     releaseUnusedCameraShadows();
 #ifdef JE_VIEW_DRAW_MODES
-    // the Vertex Color Draw Mode's variants go a few draws after the last view in the mode
-    if (!vertexColorViews.empty() && drawCount > vertexColorViewDraw + 3)
-        releaseVertexColorViews();
+    // the view variants (Vertex Color, material channel Draw Modes) go a few draws after the last view in such a mode
+    if (!viewVariants.empty() && drawCount > viewVariantDraw + 3)
+        releaseViewVariants();
 #endif
 
     // scene inputs (phase 3): what this frame's passes did, and the targets no pass used
@@ -21566,6 +22646,8 @@ bool RenderSystem::isRepeatDraw(const OpaqueRenderData& prev, const OpaqueRender
 
 bool RenderSystem::drawRepeatInstance(const OpaqueRenderData& cur, CameraComponent& camera, ObjectRender& runRender, int runLod,
                                       PipelineType pipType, int instanceView, const LodView* lodView){
+    // the draws below are this GameObject's in the draw list (docs/specs/profiler-attribution.md R5)
+    const DrawSourceScope drawSource(scene, cur.entity);
     MeshComponent& mesh = *cur.mesh;
     Transform& transform = *cur.transform;
     const unsigned int s = (unsigned int)std::countr_zero(cur.submeshMask);
@@ -21665,6 +22747,8 @@ bool RenderSystem::isRepeatDepthDraw(const OpaqueRenderData& prev, const OpaqueR
 
 bool RenderSystem::drawRepeatDepthInstance(const OpaqueRenderData& cur, float cameraFar, const Plane frustumPlanes[6], const vs_depth_t& params,
                                            ObjectRender& runRender, int runLod, int instanceView, const LodView* lodView){
+    // the draws below are this GameObject's in the draw list (docs/specs/profiler-attribution.md R5)
+    const DrawSourceScope drawSource(scene, cur.entity);
     MeshComponent& mesh = *cur.mesh;
     Transform& transform = *cur.transform;
     if (!cur.preCulled && !isBatchVisible(cur.entity, mesh, transform, nullptr, instanceView, cameraFar, frustumPlanes))
@@ -21825,6 +22909,14 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
                 && fixedResolutionFilter() == TextureFilter::NEAREST))
             postLinearSampler.destroyTexture();
     }
+    // Building a depth variant can change the vertex inputs. Its new pipeline
+    // may still be warming after the shaders are ready. Do not feed partial
+    // geometry to the estimator or retain it in a later frame's history.
+    auto skippedDepthDraws = [this](){
+        return SystemRender::getUniformSkippedDraws() + SystemRender::getDescriptorSkippedDraws() +
+               ObjectRender::getWaitingDrawCount() + unavailableDepthDraws + batcher.getStats().runsSkipped;
+    };
+    bool gbufferComplete = true;
     bool useSSR = false;
     FramebufferRender* ssrDestination = nullptr;
     // the view's SSR stats are this frame's: none until its G-buffer pass runs (get_render_stats)
@@ -21845,7 +22937,9 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             sh = rv().fixedResHeight;
         }
         if (ssrLoaded && ensureSSRFramebuffers(sw, sh) && ensureGBufferFramebuffer(sw, sh)){
-            renderGBufferPass(camera);
+            const uint64_t before = qualitySSAO ? skippedDepthDraws() : 0;
+            renderGBufferPass(camera, perCameraMVP ? &cameraTransform : nullptr);
+            gbufferComplete = !qualitySSAO || skippedDepthDraws() == before;
             useSSR = true;
         }
     }
@@ -21864,33 +22958,20 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     if (isMainCamera && !useSSR)
         releaseSSRTargets();
 
-    // the packed opaque depth of this pass another effect draws (the G-buffer, the SSAO or
-    // post-process depth pre-pass), which the scene inputs then reuse. Not the G-buffer's when
-    // it draws a visible opaque mesh differently (built-in programs: no library displacement or
-    // clipping; no split mesh's opaque submeshes): then the pass makes its own.
+    // Reuse packed opaque depth from the G-buffer only when the visible geometry
+    // matches the depth prepass, including displacement, clipping and stencil.
     TextureRender* gbufferDepth = useSSR ? &rv().gbufferFramebuffer.getRender().getColorAttachmentTexture(0) : nullptr;
-    const bool gbufferSceneDepth = gbufferDepth && (sceneInputs & ShaderRequire_SceneDepth) &&
-        (gbufferDepthMismatch.empty() || !hasVisibleGBufferDepthMismatch(camera, isMainCamera ? 0 : -1));
-    TextureRender* sharedSceneDepth = gbufferSceneDepth ? gbufferDepth : nullptr;
-
-    // Cavity (S100): the main camera's, as the other post settings, in a 3D pass with a depth
-    // test. Its normals come from the pass whose depth it reads (R2): SSR's G-buffer where its
-    // depth draws every visible opaque mesh as the colour pass does, else the depth pre-pass,
-    // whose targets then take the normals attachment (renderOpaqueDepth; once every mesh has
-    // its 'Cvn' depth programs)
-    bool useCavity = scene->getPostProcessing().cavityEnabled && cavityLoaded && isMainCamera && passWorld && (isBaseLayer() || pass.renderToTexture) &&
-        rv().postProcessing && !pass.reflection && sortsByDistance(camera) && camera.depthTest && !camera.invertCulling;
-#ifdef JASPERENGINE_EDITOR
-    useCavity = useCavity && rv().drawMode != ViewDrawMode::OVERDRAW;
-#endif
-    const bool cavityGBuffer = useCavity && useSSR && (gbufferDepthMismatch.empty() || !hasVisibleGBufferDepthMismatch(camera, 0));
-    if (useCavity && !cavityGBuffer && cavityNormalsPending)
-        useCavity = false;
-    passPrepassNormals = useCavity && !cavityGBuffer;
-    passNormalsDepth = nullptr;
-    passNormalsTexture = nullptr;
-    if (cavityHeld && isMainCamera && !passPrepassNormals)
-        releaseCavityTargets(rv());
+    rv().currentSSAOTexture = nullptr;
+    const bool allowSSAO = isMainCamera && passWorld && !rv().ssaoBypass && QualityResolver::ssao(scene->isSSAOEnabled());
+    // A script can switch methods while old Classic values are still present.
+    // Ignore an invalid disk until it is repaired, preserving the stored values.
+    const bool invalidDisk = allowSSAO && scene->getSSAOMethod() == SSAOMethod::CORTAO &&
+        (!(scene->getSSAORadius() > 0) || !(scene->getSSAOIntensity() > 0) ||
+         !std::isfinite(scene->getSSAORadius()) || !std::isfinite(scene->getSSAOIntensity()));
+    // A coroutine or onPostUpdate can enable AO after this frame's meshes
+    // were prepared. Wait for the update that takes ownership of its resources.
+    const bool useSSAO = allowSSAO && qualitySSAO && !invalidDisk;
+    const bool useCortao = useSSAO && scene->getSSAOMethod() == SSAOMethod::CORTAO;
 
     // User post-process chain: like SSR it needs the scene color offscreen, so it
     // follows the same destination-capture rule. Main scene only: its last pass
@@ -21922,15 +23003,31 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         if (postProcessLoaded && !postProcessPasses.empty() && (!needsBlit || blitLoaded)
                 && ensurePostProcessFramebuffers(pw, ph)){
             usePostProcess = true;
-
-            // a pass sampling depth needs the pre-pass when neither SSR nor SSAO ran
-            if (postProcessNeedsDepth && !useSSR && !QualityResolver::ssao(scene->isSSAOEnabled())
-                    && ensureSSAOFramebuffers(pw, ph)){
-                renderDepthPrePass(camera, perCameraMVP ? &cameraTransform : nullptr);
-                sharedSceneDepth = &rv().ssaoDepthFramebuffer.getRender().getColorTexture();
-            }
         }
     }
+
+    // Cavity (S100) needs the normals of the pass that supplies its depth.
+    bool useCavity = postSettings().cavityEnabled && cavityLoaded && isMainCamera && passWorld && (isBaseLayer() || pass.renderToTexture) &&
+        rv().postProcessing && !pass.reflection && sortsByDistance(camera) && camera.depthTest && !camera.invertCulling;
+#ifdef JASPERENGINE_EDITOR
+    useCavity = useCavity && rv().drawMode != ViewDrawMode::OVERDRAW;
+#endif
+    // Check geometry only for a real depth reader. In particular a colour-only
+    // chain must not walk the meshes whose depth can differ from the G-buffer.
+    const bool postReadsDepth = usePostProcess && postProcessNeedsDepth;
+    const bool readsDepth = (sceneInputs & ShaderRequire_SceneDepth) || useSSAO;
+    const bool gbufferMatches = gbufferDepth && gbufferComplete && (readsDepth || postReadsDepth || useCavity) &&
+        (gbufferDepthMismatch.empty() || !hasVisibleGBufferDepthMismatch(camera, isMainCamera ? 0 : -1));
+    TextureRender* sharedSceneDepth = gbufferMatches && readsDepth ? gbufferDepth : nullptr;
+    const bool cavityGBuffer = useCavity && gbufferMatches;
+    const bool prepassNormalsReady = cavityNormalPrograms && !cavityNormalsPending;
+    if (useCavity && !cavityGBuffer && !prepassNormalsReady)
+        useCavity = false;
+    passPrepassNormals = !gbufferMatches && (useCavity || (useCortao && prepassNormalsReady));
+    passNormalsDepth = nullptr;
+    passNormalsTexture = nullptr;
+    if (cavityHeld && isMainCamera && !passPrepassNormals)
+        releaseCavityTargets(rv());
 
     // what the uber pass reads: the scene colour pass or SSR write it (the fixed-resolution
     // target, else the scene target at the render scale); after the user post-process chain, the
@@ -21958,17 +23055,6 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         rv().postSceneFramebuffer.destroy();
         rv().postSceneWidth = 0;
         rv().postSceneHeight = 0;
-    }
-
-    // Screen-space AO is produced once for the main camera before its color pass.
-    // When SSR is active its G-buffer already holds the camera depth (color[0]), so
-    // SSAO reuses it instead of running a second geometry pre-pass. Other cameras
-    // sample empty white (AO = 1) so their USE_SSAO meshes are unaffected.
-    rv().currentSSAOTexture = &emptyWhite;
-    if (isMainCamera && passWorld && QualityResolver::ssao(scene->isSSAOEnabled())){
-        TextureRender* ssaoDepth = renderSSAO(camera, useFixedRes, gbufferDepth, perCameraMVP ? &cameraTransform : nullptr);
-        if (ssaoDepth && (ssaoDepth != gbufferDepth || gbufferSceneDepth))
-            sharedSceneDepth = ssaoDepth;
     }
 
     // Exported builds whose scene reads the scene colour draw the scene camera offscreen
@@ -22034,6 +23120,75 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         if (sceneInputs)
             sceneInputStats.passes++;
     }
+
+    // Work in the actual colour viewport. A render scale, a fixed resolution, a camera
+    // image or a letterboxed view can all differ from the window and from one another.
+    TextureRender* postDepth = nullptr;
+    TextureRender* postVisibility = nullptr;
+    // A render-to-texture main camera can also have a UI-only display pass.
+    // Only the camera that owns this view may invalidate its history and stats.
+    const bool ownsSSAO = isMainCamera && (passWorld || !primaryPass || pass.entity == scene->getFrameCamera());
+    if (ownsSSAO){
+        SSAOFrameStats& stats = rv().ssaoStats;
+        stats = {};
+        stats.valid = true;
+        stats.frame = FrameTimes::currentFrame();
+        stats.camera = pass.entity;
+        stats.enabled = scene->isSSAOEnabled();
+        stats.bypassed = rv().ssaoBypass;
+        if (scene->getSSAOMethod() == SSAOMethod::CORTAO){
+            stats.requested = "cortao";
+            const SSAOQuality quality = scene->getSSAOQuality();
+            stats.requestedQuality = quality == SSAOQuality::HIGH ? "high" : (quality == SSAOQuality::MEDIUM ? "medium" : "low");
+        }
+        const unsigned int width = (unsigned int)sceneInputViewport.getWidth();
+        const unsigned int height = (unsigned int)sceneInputViewport.getHeight();
+        bool depthComplete = true;
+        // A chain that asks only for depth needs neither AO output target. The
+        // pre-pass is shared with Cavity and on a G-buffer mismatch with scene depth.
+        if (useSSAO || postReadsDepth){
+            postDepth = gbufferMatches ? gbufferDepth : nullptr;
+            if (!postDepth && ensureSSAODepth(width, height)){
+                const uint64_t before = useSSAO ? skippedDepthDraws() : 0;
+                renderOpaqueDepth(camera, rv().ssaoDepthFramebuffer, width, height, 0, &rv().lodView,
+                                  perCameraMVP ? &cameraTransform : nullptr);
+                depthComplete = !useSSAO || (skippedDepthDraws() == before && (!passPrepassNormals || cavityNormalPrograms));
+                if (!depthComplete)
+                    useCavity = false;
+                postDepth = &rv().ssaoDepthFramebuffer.getRender().getColorTexture();
+                sharedSceneDepth = postDepth;
+            }
+        }
+        if (rv().ssaoDepthFramebuffer.isCreated() && (!postDepth || postDepth == gbufferDepth))
+            rv().ssaoDepthFramebuffer.destroy();
+
+        if (useSSAO && depthComplete){
+            postVisibility = renderSSAO(camera, postDepth, gbufferMatches, usePostProcess && postProcessNeedsSSAO);
+            lit_frame_t& lit = passLitFrameBlocks[POST_BLEND_OWN].lit;
+            lit.viewport_ssao_envRotation.x = ps().fs_lighting.viewportInfo.x = width ? 1.0f / (float)width : 0.0f;
+            lit.viewport_ssao_envRotation.y = ps().fs_lighting.viewportInfo.y = height ? 1.0f / (float)height : 0.0f;
+            ps().fs_lighting.viewportInfo.z = stats.active && scene->isSSAODebug() ? 1.0f : 0.0f;
+            lit.viewport_ssao_envRotation.z += ps().fs_lighting.viewportInfo.z;
+            const float row = Engine::isOpenGL() ? sceneInputViewport.getY() :
+                (float)sceneInputTargetHeight - sceneInputViewport.getY() - sceneInputViewport.getHeight();
+            // Preserve Classic's coat and sheen response, including when it stands in
+            // for a pending CORTAO program. Only positive values carry a bent direction.
+            const float direction = stats.bentNormals ? 1.0f : (rv().cortao ? -1.0f : 0.0f);
+            lit.ssaoViewport = Vector4(sceneInputViewport.getX(), row,
+                scene->getSSAOCombine() == SSAOCombine::MINIMUM ? 1.0f : 0.0f, direction);
+            for (auto& block : passLitFrameBlocks)
+                block.lit = lit;
+        }else{
+            if (rv().cortao)
+                rv().cortao->valid = false;
+            stats.reason = !passWorld ? "no_camera" : !stats.enabled ? "disabled" :
+                stats.bypassed ? "bypassed" : invalidDisk ? "invalid_parameters" : allowSSAO ? "pending" : "tier_disabled";
+        }
+    }
+
+    // Lit tags draws that bind this camera's AO. A batch can still be rejected
+    // at flush, so take the difference after the colour queues have finished.
+    const uint32_t receiversBefore = rv().currentSSAOTexture ? ObjectRender::getTaggedSubmissionCount() : 0;
 
     // S57: the pass's screen-tile lists, built by a job while the passes below are recorded
     const bool passFlippedEarly = isRenderingFlipped(camera);
@@ -22106,9 +23261,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
 
     // Cavity's depth and normals: the G-buffer's (the colour pass's size, ssrWidth), or those of
     // a depth pre-pass above of the colour pass's size, else a pre-pass of its own (S100 D7), which
-    // the scene depth's readers then share. (SSAO's pre-pass is the view's size, which the
-    // colour pass is not at a render scale below 1 or with fixed resolution: its texels would not
-    // be the pixels Cavity writes)
+    // the scene depth's readers then share.
     TextureRender* cavityDepth = nullptr;
     TextureRender* cavityNormals = nullptr;
     TextureRender* cavityNormalsFine = nullptr;
@@ -23271,7 +24424,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     if (cavityHeld && isMainCamera && &rv() == &primaryView){
         cavityStatus = CavityStatus();
         if (useCavity){
-            const PostProcessingSettings& settings = scene->getPostProcessing();
+            const PostProcessingSettings& settings = postSettings();
             cavityStatus.active = true;
             cavityStatus.type = settings.cavityType;
             cavityStatus.worldSamples = settings.cavityType != CavityType::SCREEN ? (int)fs_cavity.world.w : 0;
@@ -23329,8 +24482,25 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // buffer 0 now holds the scene color (or the SSR composite)
     TextureRender* chainResult = nullptr;
     if (usePostProcess){
-        chainResult = renderPostProcess(postDestination, uberReadsChain);
+        chainResult = renderPostProcess(postDestination, uberReadsChain, postDepth, postVisibility);
     }
+    if (ownsSSAO && rv().ssaoStats.active){
+        SSAOFrameStats& stats = rv().ssaoStats;
+        stats.receivers = ObjectRender::getTaggedSubmissionCount() - receiversBefore;
+        if (!stats.receivers && !*stats.reason)
+            stats.reason = "no_lit_receiver";
+    }
+    // The Scene and Game cameras can use different post settings. Keep the
+    // overlap hint with the frame that actually received both effects.
+    if (ownsSSAO && useCavity && rv().ssaoStats.active && rv().ssaoStats.receivers){
+        const auto& post = postSettings();
+        rv().ssaoStats.cavityValleys = !post.cavityDebug &&
+            ((post.cavityType != CavityType::WORLD && post.cavityScreenValley > 0.0f) ||
+             (post.cavityType != CavityType::SCREEN && post.cavityWorldValley > 0.0f));
+    }
+    if (useSSAO)
+        ps().fs_lighting.viewportInfo = lightingViewportInfo(camera);
+    rv().currentSSAOTexture = nullptr;
 
     // The uber pass: the scene (and what SSR and the chain made of it) to the real destination,
     // upscaled; with fixed resolution it is that blit. Layer scenes draw after this (load
@@ -24059,8 +25229,8 @@ void RenderSystem::destroyRenderView(RenderView& view){
     view.ssaoDepthFramebuffer.destroy();
     view.ssaoFramebuffer.destroy();
     view.ssaoBlurFramebuffer.destroy();
-    view.ssaoWidth = 0;
-    view.ssaoHeight = 0;
+    view.cortao.reset();
+    view.ssaoStats = {};
     view.currentSSAOTexture = nullptr;
 
     view.gbufferFramebuffer.destroy();
@@ -24708,12 +25878,14 @@ void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
     // pipelines are baked at load: a camera needing a new one reloads the objects on
     // the next update, and until then they skip its pass
     viewPipelines |= colorPipeline(*sceneCamera, true);
+    // the frame's colour LUTs, as draw() uploads them, for a scene drawn only through views
+    uploadPostColorLuts();
 
     // documents of a view without editor overlays (the editor's Game view) render at the
     // view's size; the editor commits a sokol frame per view, so a Scene view frame that
     // skipped them does not keep them from this one
     if (!desc.editorOverlays)
-        scene->getSystem<UIDocumentSystem>()->renderOffscreen(desc.viewRect);
+        scene->getSystem<UIDocumentSystem>()->renderOffscreen(desc.viewRect, true);
 
     beginBatchFrame();
 
@@ -24724,6 +25896,9 @@ void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
         drawCameras(false);
         frameDrawn = true;
     }
+    // a screen document showing a camera's target, put off above: the cameras of this frame have
+    // drawn (here or in an earlier view of the frame)
+    scene->getSystem<UIDocumentSystem>()->renderDeferred();
 
     const bool frameFlipped = isRenderingFlipped(*sceneCamera);
 
@@ -24886,6 +26061,8 @@ void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
     FogComponent* viewFog = viewFogLook(cameraTransform.worldPosition);
     if (viewFog != frameFog)
         applyFogLook(viewFog);
+    // so does a Post-processing Volume: the view reads its own resolve and colour LUTs (R5)
+    const bool viewPost = desc.postProcessing && beginViewPostProcessing(viewId, viewCamera, cameraTransform.worldPosition);
 
     CameraPass pass;
     pass.camera = &camera;
@@ -24896,6 +26073,8 @@ void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
     pass.terrainView = view.sharesPrimaryCamera ? 0 : TERRAIN_PASS_VIEW;
     renderCameraPass(pass);
     atmosphere.endFrame();
+    if (viewPost)
+        endViewPostProcessing(viewId);
     if (viewFog != frameFog)
         applyFogLook(frameFog);
 

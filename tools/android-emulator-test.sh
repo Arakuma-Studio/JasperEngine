@@ -66,6 +66,11 @@
 #                       DIR/<scene>.png (DIR/screen.png without --scene) beyond the tolerances of
 #                       tools/android-screen-check.py. JASPER_UPDATE_GOLDEN=1 writes the goldens
 #                       from the screenshots instead (they must still pass the content check).
+#   --push-data FILE PATH  before the launch, FILE (in the checkout) becomes files/PATH of the app,
+#                       its data:// (repeatable), as a download the game made leaves it there, e.g. a
+#                       content bundle into bundles/ (docs/specs/content-bundles.md AC12). Needs a
+#                       debuggable package (a Development Build: run-as); PATH is letters, digits and
+#                       _ . - / without ".."
 #   --out DIR           results (default build/android-emulator): logcat.txt (-v tag, the run),
 #                       logcat-full.txt (-v threadtime, everything), screen.png (<scene>.png),
 #                       result.txt, stacks.txt on a failure; in DIR/<scene>/ for each --scene.
@@ -167,6 +172,7 @@ IME_AFTER=""
 IME_EDITOR_INFO=""
 OUT="build/android-emulator"
 BUNDLETOOL=""
+PUSHES=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --expect) EXPECTS+=("$2"); shift 2 ;;
@@ -200,6 +206,13 @@ while [[ $# -gt 0 ]]; do
         --golden) GOLDEN="$2"; shift 2 ;;
         --out) OUT="$2"; shift 2 ;;
         --bundletool) BUNDLETOOL="$2"; shift 2 ;;
+        --push-data)
+            [[ $# -ge 3 && -f "$2" ]] || { echo "android-emulator-test: --push-data takes a file and a path under files/ (got ${2:-})" >&2; exit 2; }
+            [[ "$3" =~ ^[A-Za-z0-9_./-]+$ && "$3" != *..* && "$3" != /* ]] \
+                || { echo "android-emulator-test: --push-data's path is letters, digits and _ . - / without .. (got $3)" >&2; exit 2; }
+            PUSH_ABS="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+            [[ "$PUSH_ABS" == "$ROOT"/* ]] || { echo "android-emulator-test: --push-data's file must be in the checkout (got $2)" >&2; exit 2; }
+            PUSHES+=("/src/${PUSH_ABS#"$ROOT"/} $3"); shift 3 ;;
         *) usage ;;
     esac
 done
@@ -266,6 +279,8 @@ status=0
 # the properties one a line: a value may hold spaces
 SETPROP_LINES=""
 for prop in ${SETPROPS[@]+"${SETPROPS[@]}"}; do SETPROP_LINES+="$prop"$'\n'; done
+PUSH_LINES=""
+for push in ${PUSHES[@]+"${PUSHES[@]}"}; do PUSH_LINES+="$push"$'\n'; done
 docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
     --device /dev/kvm --group-add "$(stat -c %g /dev/kvm)" \
     --user "$(id -u):$(id -g)" \
@@ -275,7 +290,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
     -e TWO_FINGER_TAP="$TWO_FINGER_TAP" -e TAP_AFTER="$TAP_AFTER" -e RELAUNCH="$RELAUNCH" -e VIEW_LOSS="$VIEW_LOSS" -e READY="$READY" -e LOCALE_CHANGE="$LOCALE_CHANGE" \
     -e IME_AFTER="$IME_AFTER" -e IME_EDITOR_INFO="$IME_EDITOR_INFO" \
     -e EXPECT_NATIVE_CRASH="$EXPECT_NATIVE_CRASH" -e KILL_AFTER="$KILL_AFTER" \
-    -e SCENES="${SCENES[*]+"${SCENES[*]}"}" -e SETPROPS="$SETPROP_LINES" -e SCREENSHOT_ON_PRESENT="$([[ -n "$GOLDEN" ]] && echo 1 || echo 0)" \
+    -e SCENES="${SCENES[*]+"${SCENES[*]}"}" -e SETPROPS="$SETPROP_LINES" -e PUSHES="$PUSH_LINES" -e SCREENSHOT_ON_PRESENT="$([[ -n "$GOLDEN" ]] && echo 1 || echo 0)" \
     -e GPU="${EMULATOR_GPU:-swangle_indirect}" \
     -e BOOT_TIMEOUT="${EMULATOR_BOOT_TIMEOUT:-600}" -e MEMORY="${EMULATOR_MEMORY:-3072}" -e CORES="${EMULATOR_CORES:-4}" \
     --tmpfs "/avd:rw,exec,size=${EMULATOR_TMPFS_GB:-10}g,mode=1777" \
@@ -343,6 +358,15 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             log "installing $PACKAGE"
             adb install -r -g "$APK" > "$OUT/install.log" 2>&1 || { log "install failed"; cat "$OUT/install.log"; exit 2; }
         fi
+        # --push-data: "<file> <path>" a line, into the app files/ (run-as: a debuggable package), before it starts
+        while IFS= read -r push; do
+            [[ -n "$push" ]] || continue
+            PUSH_FILE="${push%% *}" PUSH_PATH="${push#* }"
+            # (one string: adb joins its arguments for the device shell, which would run the && outside run-as)
+            adb exec-in "run-as $PACKAGE sh -c \"mkdir -p files/$(dirname "$PUSH_PATH") && cat > files/$PUSH_PATH\"" < "$PUSH_FILE" \
+                || { log "could not put $PUSH_PATH into the files of $PACKAGE (a Development Build is debuggable; this one?)"; exit 2; }
+            log "files/$PUSH_PATH of $PACKAGE: $(adb shell run-as "$PACKAGE" stat -c %s "files/$PUSH_PATH" | tr -d "\r") bytes"
+        done <<< "${PUSHES:-}"
         adb shell setprop debug.jasperengine.ready_signal 1
         # one property a line (a value may hold spaces), double-quoted for the device shell
         while IFS= read -r prop; do

@@ -348,6 +348,12 @@ bool finishCheck(McpContext& ctx, CheckState& state) {
     } else if (result.verdict == epx::Verdict::NeedsPerson) {
         next = "The findings need a person: report them (needs_person) instead of changing scale or art.";
     }
+    // a fresh clone does not list another checkout's out-of-build scenes: a verdict without them is
+    // not the project's
+    if (state.input && !state.input->unlistedScenes.empty()) {
+        data["unlisted_scenes"] = epx::unlistedScenesJson(state.input->unlistedScenes);
+        next += std::string(next.empty() ? "" : " ") + epx::unlistedScenesNote(state.input->unlistedScenes.size());
+    }
     if (!next.empty()) {
         data["next"] = next;
         text += " " + next;

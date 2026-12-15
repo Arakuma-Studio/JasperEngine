@@ -85,7 +85,9 @@ Every error has `kind`, `field`, `message` and `fix`:
 
 ## Sprites from sheets: `set_sprite_frames`
 
-- `sheet`: an `.aseprite` file or a texture. The Sprite takes its frames from it (its inline
+- `sheet`: an `.aseprite` file or a texture, project-relative (`assets/sprites/hero.aseprite`) or
+  relative to the assets folder (`sprites/hero.aseprite`), as `set_properties` takes every asset
+  path; the scene stores the second form. The Sprite takes its frames from it (its inline
   frames and texture are then unused). `frame` is an index or a frame name. With an `.aseprite`
   sheet, `clips` (default `true`) lists the tag clips on the GameObject's Animation Player (added
   when missing, Default Clip a tag named `idle`, else the first, Play Automatically on).
@@ -105,9 +107,13 @@ Every error has `kind`, `field`, `message` and `fix`:
   every sprite of the project using that texture with the same frames (open and closed scenes,
   prefabs). One `undo {scope: "project"}` restores all of it.
 - `frame` (default 0, an index into the call's frames) picks the frame shown; `resize` (default true)
-  sizes the Sprite to it (`0` width and height for a sheet: the frame's own size); `size` sets it;
-  `pivot` takes a preset or `frame` (the frame's own pivot). A legacy Sprite at `0` x `0` (`resize:
-  false` on a new one, or `Sprite:setSize(0, 0)`) is the size of each frame it shows too.
+  makes the Sprite native: `0` width and height, each texture and frame at its own size; `size` sets
+  its own; `pivot` takes a preset or `frame` (the frame's own pivot, a texture's centre). The result's
+  `native` says which.
+- A Sprite's first image, a texture or a `sheet` (texture drop, Inspector, `set_sprite_frames`,
+  `set_properties`, `create_entity`), makes it native and its pivot `frame`, unless the same call
+  sets its width, height, size or pivot, or it had been sized or pivoted before: those stand. A
+  saved sprite keeps its stored size and pivot.
 - Animate: an Animation Player with the tag clips, `set_sprite_animation`, or scripts:
   `Sprite:setFrame(index or name)`, `Sprite:playTag("walk")`.
 
@@ -205,6 +211,12 @@ camera, set from it while automatic). `sprite.size` ([x, y], world units, Unity'
 `SpriteRenderer.size`) sets the quad's size in every draw mode, Sliced corners unscaled; an axis at 0
 keeps `width`/`height` over Pixels Per Unit.
 Lua: `sprite.flipX`, `sprite.flipY`, `sprite.size = Vector2(1, 1)`, `go:setScale(x, y, z)`.
+
+## Shared materials
+
+One `.material` file (`link_material`) serves sprites and tilemaps of different textures and atlas
+frames: each keeps its own texture, the file brings the rest (a sprite without a texture takes the
+file's base colour texture).
 
 ## Legacy inline frames
 
