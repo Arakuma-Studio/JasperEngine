@@ -11,10 +11,17 @@
 #include "jobs/detail/TimedWait.h"
 
 #include <gtest/gtest.h>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include <cstdio>
 #include <cstdlib>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -511,6 +518,65 @@ TEST(HangWatchdog, WalkerDeadlineResumesMainThread) {
         EXPECT_LT(tookMs, budgetMs);
     }
     EXPECT_NE(failure.find("timed out"), std::string::npos) << "returned on its own deadline, not the walker's: " << failure;
+}
+
+// What a hang report costs the game on a machine saturated by normal-priority threads (the
+// moments the watchdog is for): the main thread stays suspended for the capture's deadline (the
+// 250 ms of HangStackCapture.cpp's waitForWalk) plus a margin, not until the capture's thread
+// gets the CPU again. The main thread spins at the highest priority and times the longest gap
+// between two of its own clock reads: the suspended window
+TEST(HangWatchdog, SuspendedMainThreadResumesOnTheDeadlineUnderLoad) {
+    WatchdogConfig config;
+    config.pollMs = 0;
+    watchdog::start(config);
+    watchdog::detail::forceWalkerStallForTest(true);
+    std::atomic<bool> stopLoad{false};
+    std::vector<std::thread> load;
+    for (unsigned i = 0; i < std::max(2u, std::thread::hardware_concurrency()); i++) {
+        load.emplace_back([&] {
+            while (!stopLoad.load(std::memory_order_relaxed)) {}
+        });
+    }
+    const int mainPriority = GetThreadPriority(GetCurrentThread());
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    std::atomic<bool> done{false};
+    std::string failure;
+    // read before the capture thread exists: it can suspend this thread before the loop starts
+    auto last = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::duration suspended{};
+    std::thread capture([&] {
+        char stack[8192];
+        const char* why = nullptr;
+        watchdog::detail::captureMainThreadStack(stack, sizeof(stack), &why);
+        failure = why ? why : "";
+        done.store(true);
+    });
+    while (!done.load(std::memory_order_acquire)) {
+        const auto now = std::chrono::steady_clock::now();
+        suspended = std::max(suspended, now - last);
+        last = now;
+    }
+    // a window that ended just before `done` was seen is only counted here
+    suspended = std::max(suspended, std::chrono::steady_clock::now() - last);
+    SetThreadPriority(GetCurrentThread(), mainPriority);
+    capture.join();
+    stopLoad.store(true);
+    for (std::thread& thread : load) thread.join();
+    watchdog::detail::forceWalkerStallForTest(false);
+    watchdog::stop();
+    // the capture's deadline (walkDeadlineMs, internal to HangStackCapture.cpp)
+    const double deadlineMs = 250.0;
+    const double suspendedMs = std::chrono::duration<double, std::milli>(suspended).count();
+    const double budgetMs = deadlineMs + 20.0 * testsupport::perfSlack();
+    std::printf("[bench] HangWatchdog main thread suspended under %zu busy threads: %.1f ms (the deadline %.0f ms, budget %.1f ms)\n",
+                load.size(), suspendedMs, deadlineMs, budgetMs);
+    EXPECT_NE(failure.find("timed out"), std::string::npos) << failure;
+    // the stalled walker never answers, so the main thread stays suspended until the deadline ends
+    // the wait (a timeout returns at most a tick early): a shorter gap is a window this loop missed
+    EXPECT_GE(suspendedMs, deadlineMs / 2) << "the suspended window was not measured";
+    if (testsupport::perfSlack() > 0.0) {
+        EXPECT_LT(suspendedMs, budgetMs);
+    }
 }
 #endif
 

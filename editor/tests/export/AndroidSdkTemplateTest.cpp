@@ -16,6 +16,9 @@
 #include <gtest/gtest.h>
 
 #include <functional>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace android_sdk_template_test {
 
@@ -139,6 +142,32 @@ TEST(AndroidDepsFingerprint, PerBuildValuesLeaveItAlone) {
     TestTempDir::write(dir / "lua/main.lua", "print(1)");
     TestTempDir::write(dir / "scripts/Game.cpp", "int x;");
     EXPECT_EQ(fingerprint(base), before);
+}
+
+// Debug Symbols acts inside Gradle (the SDKs' libraries' metadata in a release template): another level is another
+// template; at its default the document is the one a project had before the setting, so no template is rebuilt; a
+// Development Build's template has no release metadata (red before: no level in the document)
+TEST(AndroidDepsFingerprint, DebugSymbolsLevelEntersOnlyAwayFromFull) {
+    TestTempDir dir("android-deps-symbols");
+    const Inputs base = sdkInputs(dir.path());
+    ASSERT_EQ(base.settings.debugSymbols, "full");
+    nlohmann::json document;
+    std::string error;
+    ASSERT_TRUE(depsDocument(base, document, error)) << error;
+    EXPECT_FALSE(document["build"].contains("debug_symbol_level")) << document.dump();
+    const std::string before = fingerprintOf(document);
+    Inputs symbolTable = base;
+    symbolTable.settings.debugSymbols = "symbol_table";
+    Inputs none = base;
+    none.settings.debugSymbols = "none";
+    EXPECT_NE(fingerprint(symbolTable), before);
+    EXPECT_NE(fingerprint(none), before);
+    EXPECT_NE(fingerprint(none), fingerprint(symbolTable));
+    Inputs development = base;
+    development.development = true;
+    Inputs developmentNone = development;
+    developmentNone.settings.debugSymbols = "none";
+    EXPECT_EQ(fingerprint(developmentNone), fingerprint(development));
 }
 
 TEST(AndroidDepsFingerprint, ChangedInputsNameWhatDiffers) {
@@ -573,6 +602,36 @@ TEST(AndroidTemplateGradle, AFullBuildWritesTheBuildsValues) {
     EXPECT_NE(manifest.find("android:label=\"My Game\""), std::string::npos);
     EXPECT_NE(TestTempDir::read(workspace / "app" / "build.gradle").find("versionCode 7\n"), std::string::npos);
     EXPECT_TRUE(fs::is_regular_file(workspace / "game_content" / "src" / "main" / "assets" / "game.json"));
+}
+
+// the level reaches Gradle in the template and the full build alike: ndk.debugSymbolLevel of the release build type
+TEST(AndroidTemplateGradle, WritesTheDebugSymbolsLevel) {
+    for (const auto& [level, line] : std::vector<std::pair<std::string, std::string>>{
+             {"full", "debugSymbolLevel = 'FULL'"}, {"symbol_table", "debugSymbolLevel = 'SYMBOL_TABLE'"}, {"none", "debugSymbolLevel = 'NONE'"}}) {
+        for (const bool full : {false, true}) {
+            SCOPED_TRACE(level + (full ? " (full build)" : " (template)"));
+            TestTempDir dir("android-gradle-symbols");
+            GradleBuild build;
+            build.inputs = sdkInputs(dir / "project");
+            build.inputs.settings.debugSymbols = level;
+            build.engineDir = fs::path(JASPER_TEST_REPO_DIR) / "engine";
+            build.workDir = dir / "work";
+            build.tools.sdk = dir / "sdk";
+            build.full = full;
+            if (full) {
+                build.format = "aab";
+                build.contentDir = dir / "content";
+                TestTempDir::write(build.contentDir / "game.json", "{}");
+            }
+            std::string error;
+            ASSERT_TRUE(writeGradleProject(build, error)) << error;
+            const std::string app = TestTempDir::read(build.workDir / "gradle" / "workspaces" / "androidstudio" / "app" / "build.gradle");
+            EXPECT_NE(app.find("                " + line + "\n"), std::string::npos) << app;
+            if (level != "full") {
+                EXPECT_EQ(app.find("debugSymbolLevel = 'FULL'"), std::string::npos);
+            }
+        }
+    }
 }
 
 TEST(AndroidTemplateGradle, ABadGradlePluginEntryIsRefused) {

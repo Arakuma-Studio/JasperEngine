@@ -103,8 +103,9 @@ namespace jasperengine::editor {
         // sprite strip, linear data, colour), and Cube and Lookup when the line says so
         static std::vector<TextureSlot> manifestTextureSlots(const ShaderManifestTexture& texture);
 
-        // R2's warning: a reference that does not fit the stored type ("a colour slot binds this
-        // normal map: ...")
+        // R2's warning: references that do not fit the stored type, one line per kind with the
+        // first reference, the count of the others and the type that ends it ("a normal slot
+        // binds this default texture: ... (and 22 more reference(s)); its type normal ends it, ...")
         static std::vector<std::string> conflicts(TextureImportType type, const TextureInference& references);
         // the type of a slot ("normal" for Normal ...), for messages
         static const char* slotName(TextureSlot slot);

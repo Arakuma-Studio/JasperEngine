@@ -4429,6 +4429,7 @@
     "meshNodesMapping",
     "nodesIdMapping",
     "preserveHierarchy",
+    "removedParts",
     "rootBoneSource",
     "skeleton"
    ],
@@ -4461,6 +4462,11 @@
     ],
     "preserveHierarchy": [
      0,
+     0,
+     true
+    ],
+    "removedParts": [
+     15,
      0,
      true
     ],
@@ -4503,6 +4509,11 @@
     ],
     "preserveHierarchy": [
      0,
+     0,
+     true
+    ],
+    "removedParts": [
+     15,
      0,
      true
     ],
@@ -34674,6 +34685,11 @@
    ],
    "preserveHierarchy": [
     0,
+    0,
+    true
+   ],
+   "removedParts": [
+    15,
     0,
     true
    ],

@@ -18,6 +18,7 @@
 #include "command/type/SetAssetMetaCmd.h"
 #include "model/ModelCookQueue.h"
 #include "texture/TextureCookQueue.h"
+#include "Log.h"
 #include "Out.h"
 #include "util/PngWriter.h"
 
@@ -394,6 +395,9 @@ TEST(TextureMetaOnOpen, SpriteShaderTexturesInferByTheirManifest){
                     entity(1004, "              baseColorTexture: " + texture("gone.png") + "\n", false));
 
     const std::map<std::string, std::string> before = metaOnOpenFiles(dir.path());
+    // the shader is a .vert/.frag pair: its manifest is read by the reference, never asked of a lone
+    // .vert (nightly-20261215 logged "has no manifest" for each pair, from the inference's worker)
+    const uint64_t logBefore = jasperengine::Log::getLastId();
     uint64_t since = Out::lastLogId();
     std::unique_ptr<Project> project = metaOnOpenOpen(dir.path());
     ASSERT_TRUE(project);
@@ -436,6 +440,10 @@ TEST(TextureMetaOnOpen, SpriteShaderTexturesInferByTheirManifest){
     metaOnOpenClose(project);
     EXPECT_EQ(metaOnOpenChanged(first, metaOnOpenFiles(dir.path())), std::vector<std::string>()) << "files the reopen wrote";
     EXPECT_EQ(metaOnOpenLines(since), std::vector<std::string>());
+    // both opens: no shader asked for a manifest it has not
+    for (const jasperengine::LogEntry& entry : jasperengine::Log::getEntries(0, jasperengine::logLevelBit(jasperengine::LogLevel::Error), logBefore)){
+        EXPECT_EQ(entry.message.find("has no manifest to read"), std::string::npos) << entry.message;
+    }
 }
 
 }  // namespace SetAssetMetaCmdTest_cpp
