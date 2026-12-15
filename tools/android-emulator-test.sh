@@ -28,20 +28,30 @@
 #                       font scale is restored after. The screenshot is the one before it: the
 #                       relaunched scene is still loading after the new view.
 #   --task-relaunch MODE  once the engine's ready line is in and TASK_RELAUNCH_AFTER seconds
-#                       (--task-relaunch-after, default 14) more, start the activity again while it
-#                       lives, as a launcher or a deep link does: MODE clear-task is
-#                       `am start -W -f 0x10008000` (NEW_TASK | CLEAR_TASK: the old instance is
-#                       finished, the new one is created before its onDestroy), stack is
-#                       `am start -W -f 0x18000000` (NEW_TASK | MULTIPLE_TASK: a second instance in a
-#                       task of its own while the first one is NOT finishing, as standard launchMode
-#                       allows). Repeatable: the modes run in turn in one launch. Each then needs one
-#                       engine run at a time ('engine run started',
-#                       'engine run ended', 'engine run started' in that order, AndroidMain.cpp), a new
-#                       view (the engine's 'Graphics:' line: the ready line comes once a process), one MainActivity left (dumpsys), the process still running, the
-#                       turns that reported a rotation on the cold start reporting as many lines on it
-#                       ('[android] display rotation'; their values are not checked) and a screenshot that is
-#                       not blank (task-relaunch.png, tools/android-screen-check.py); --two-finger-tap
-#                       and --ime act after it, on the surviving instance
+#                       (--task-relaunch-after, default 14) more (or once a line contains
+#                       --task-relaunch-at TEXT), start the activity again while it lives:
+#                       clear-task is `am start -W -f 0x10008000` (NEW_TASK | CLEAR_TASK: the old
+#                       instance is finished, the new one waits with no native side and recreates
+#                       once it is destroyed: one engine run ends, the next starts, a new view);
+#                       stack is `am start -W -f 0x18000000 -d jasperengine-test://relaunch`
+#                       (NEW_TASK | MULTIPLE_TASK: a second instance in a task of its own while the
+#                       first is NOT finishing) and launcher is Home, then the launcher's
+#                       `am start -a MAIN -c LAUNCHER -f 0x10200000` (after --plain-start, a second
+#                       instance on top of the first in its task): the new one yields (no native side,
+#                       finished), the running game goes on (one engine run in all), the stacked
+#                       start's intent reaches its plugins and the bare launcher intent does not.
+#                       Repeatable: the modes run in turn in one launch. Each also needs one
+#                       MainActivity left (dumpsys), the same process, the turns that reported a
+#                       rotation on the cold start reporting as many lines on it (rotation changes in
+#                       the engine's lines; values not checked) and, after the last, a screenshot that
+#                       is not blank (task-relaunch.png, tools/android-screen-check.py).
+#                       --two-finger-tap and --ime act on the instance that survives (the taps after the
+#                       rotation probe, and after the relaunch unless --task-relaunch-at; the keyboard
+#                       after the relaunch)
+#   --task-relaunch-at TEXT  with --task-relaunch: relaunch once a line contains TEXT (a game state the
+#                       running instance must keep, e.g. a focused field)
+#   --plain-start       launch with `am start -n` (no MAIN, no category: an installer's or an IDE's
+#                       start) instead of the launcher's intent
 #   --task-relaunch-after SECONDS  when --task-relaunch starts the activity again
 #   --view-loss         once the engine's ready line is in, the app goes to the background (Home),
 #                       gets a trim-memory call (COMPLETE: APP_CMD_LOW_MEMORY without a window drops
@@ -138,7 +148,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
-    sed -n '2,120p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,130p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -182,6 +192,8 @@ TAP_AFTER=10
 RELAUNCH=0
 TASK_RELAUNCH=""
 TASK_RELAUNCH_AFTER=14
+TASK_RELAUNCH_AT=""
+PLAIN_START=0
 VIEW_LOSS=0
 ONCES=()
 KILL_AFTER=""
@@ -210,8 +222,10 @@ while [[ $# -gt 0 ]]; do
         --tap-after) TAP_AFTER="$2"; shift 2 ;;
         --relaunch) RELAUNCH=1; shift ;;
         --task-relaunch)
-            [[ "$2" == clear-task || "$2" == stack ]] || { echo "android-emulator-test: --task-relaunch takes clear-task or stack (got $2)" >&2; exit 2; }
+            [[ "$2" == clear-task || "$2" == stack || "$2" == launcher ]] || { echo "android-emulator-test: --task-relaunch takes clear-task, stack or launcher (got $2)" >&2; exit 2; }
             TASK_RELAUNCH="${TASK_RELAUNCH:+$TASK_RELAUNCH }$2"; shift 2 ;;
+        --task-relaunch-at) TASK_RELAUNCH_AT="$2"; shift 2 ;;
+        --plain-start) PLAIN_START=1; shift ;;
         --task-relaunch-after)
             [[ "$2" =~ ^[0-9]+$ ]] || { echo "android-emulator-test: --task-relaunch-after takes seconds (got $2)" >&2; exit 2; }
             TASK_RELAUNCH_AFTER="$2"; shift 2 ;;
@@ -311,7 +325,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
     -v "$ROOT:/src" -w /src \
     -e HOME=/src/build/.cache/home \
     -e APK="$APK_IN" -e BUNDLETOOL="$BUNDLETOOL_IN" -e OUT="/src/$OUT" -e ORDERED="$ORDERED" -e TIMEOUT="$TIMEOUT" -e SECONDS_TO_RUN="$SECONDS_TO_RUN" \
-    -e TWO_FINGER_TAP="$TWO_FINGER_TAP" -e TAP_AFTER="$TAP_AFTER" -e RELAUNCH="$RELAUNCH" -e TASK_RELAUNCH="$TASK_RELAUNCH" -e TASK_RELAUNCH_AFTER="$TASK_RELAUNCH_AFTER" -e VIEW_LOSS="$VIEW_LOSS" -e READY="$READY" -e LOCALE_CHANGE="$LOCALE_CHANGE" \
+    -e TWO_FINGER_TAP="$TWO_FINGER_TAP" -e TAP_AFTER="$TAP_AFTER" -e RELAUNCH="$RELAUNCH" -e TASK_RELAUNCH="$TASK_RELAUNCH" -e TASK_RELAUNCH_AFTER="$TASK_RELAUNCH_AFTER" -e TASK_RELAUNCH_AT="$TASK_RELAUNCH_AT" -e PLAIN_START="$PLAIN_START" -e VIEW_LOSS="$VIEW_LOSS" -e READY="$READY" -e LOCALE_CHANGE="$LOCALE_CHANGE" \
     -e IME_AFTER="$IME_AFTER" -e IME_EDITOR_INFO="$IME_EDITOR_INFO" \
     -e EXPECT_NATIVE_CRASH="$EXPECT_NATIVE_CRASH" -e KILL_AFTER="$KILL_AFTER" \
     -e SCENES="${SCENES[*]+"${SCENES[*]}"}" -e SETPROPS="$SETPROP_LINES" -e PUSHES="$PUSH_LINES" -e SCREENSHOT_ON_PRESENT="$([[ -n "$GOLDEN" ]] && echo 1 || echo 0)" \
@@ -431,9 +445,51 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             adb logcat -c
             adb shell setprop debug.jasperengine.scene "\"$SCENE\""
             log "launching $PACKAGE${SCENE:+ (scene $SCENE)}"
-            adb shell monkey -p "$PACKAGE" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
-            # the activity started again while it lives (--task-relaunch): before the taps and the
-            # keyboard, which then act on the instance that survives
+            activity="$(adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$PACKAGE" | tail -1 | tr -d "\r")"
+            if [[ "$PLAIN_START" == 1 ]]; then
+                # as an installer, an IDE or adb starts it: not the launcher intent (no MAIN, no category)
+                adb shell am start -W -n "$activity" > "$DIR/plain-start.txt" 2>&1
+            else
+                adb shell monkey -p "$PACKAGE" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+            fi
+            # with --task-relaunch the taps and the keyboard wait for it: the taps for the cold start
+            # rotation probe (and, without --task-relaunch-at, for the relaunch), the keyboard for the
+            # relaunch, so both act on the instance that survives
+            rm -f "$DIR/.probed" "$DIR/.relaunched"
+            await_marker() {
+                local start=$SECONDS
+                until [[ -e "$1" ]]; do
+                    (( SECONDS - start > TIMEOUT )) && return 0
+                    sleep 1
+                done
+            }
+            if [[ "$TWO_FINGER_TAP" == 1 ]]; then
+                (
+                    if [[ -n "$TASK_RELAUNCH" ]]; then
+                        await_marker "$DIR/.probed"
+                        [[ -z "$TASK_RELAUNCH_AT" ]] && await_marker "$DIR/.relaunched"
+                    fi
+                    sleep "$TAP_AFTER"
+                    bash /src/tools/android-two-finger-tap.sh
+                ) > "$DIR/tap.log" 2>&1 &
+            fi
+            # the focused field: its EditorInfo as the input method service holds it, then text past
+            # its limit and the Enter key (expected lines say what the game made of them)
+            if [[ -n "$IME_AFTER" ]]; then
+                (
+                    start=$SECONDS
+                    until adb logcat -d -v tag | grep -qF -- "$IME_AFTER"; do
+                        (( SECONDS - start > TIMEOUT )) && exit 0
+                        sleep 1
+                    done
+                    [[ -n "$TASK_RELAUNCH" ]] && await_marker "$DIR/.relaunched"
+                    sleep 2
+                    adb shell dumpsys input_method > "$DIR/ime.txt" 2>&1
+                    adb shell input text abcdefgh
+                    sleep 1
+                    adb shell input keyevent KEYCODE_ENTER
+                ) > "$DIR/ime.log" 2>&1 &
+            fi
             taskrelaunched=""
             # each mode in turn on the instance the previous one left; the run lines must alternate
             # (started, ended, started...): one more started a mode
@@ -476,26 +532,49 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 adb shell settings put system user_rotation 0
                 sleep 4
                 cold_lines=$(( $(rotation_lines) - before ))
+                touch "$DIR/.probed"
                 (( cold_lines > 0 )) || taskrelaunched="MISSING      a rotation reported on the cold start ([android] display rotation; user_rotation 2, 1, 3): the survivor check would prove nothing"
             fi
             for mode in $TASK_RELAUNCH; do
                 [[ -n "$taskrelaunched" && "$taskrelaunched" != found* ]] && break
                 start=$SECONDS
-                until adb logcat -d -v tag | grep -q "I/JasperEngine: Engine ready:"; do
-                    (( SECONDS - start > TIMEOUT )) && break
-                    sleep 1
-                done
-                sleep "$TASK_RELAUNCH_AFTER"
+                if [[ -n "$TASK_RELAUNCH_AT" ]]; then
+                    # (the game state the running instance must keep: e.g. a focused field)
+                    until adb logcat -d -v tag | grep -qF -- "$TASK_RELAUNCH_AT"; do
+                        (( SECONDS - start > TIMEOUT )) && break
+                        sleep 1
+                    done
+                    sleep 2
+                else
+                    until adb logcat -d -v tag | grep -q "I/JasperEngine: Engine ready:"; do
+                        (( SECONDS - start > TIMEOUT )) && break
+                        sleep 1
+                    done
+                    sleep "$TASK_RELAUNCH_AFTER"
+                fi
                 adb logcat -d -v tag > "$DIR/logcat.txt"
+                yields="$(grep -c "I/JasperEngine: MainActivity .* it yields to it (no native side)" "$DIR/logcat.txt" || true)"
+                forwards="$(grep -c "I/JasperEngine: the second MainActivity.s intent goes to the running game" "$DIR/logcat.txt" || true)"
+                waits="$(grep -c "I/JasperEngine: MainActivity .* it starts once that one is destroyed (no native side until then)" "$DIR/logcat.txt" || true)"
                 # (the ready line comes once a process: a new engine run makes a new view, its Graphics: line)
                 readies="$(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true)"
                 pid="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
-                activity="$(adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$PACKAGE" | tail -1 | tr -d "\r")"
-                if [[ "$mode" == clear-task ]]; then flags=0x10008000; else flags=0x18000000; fi
-                log "starting $activity again while it lives ($mode: am start -W -f $flags)"
-                adb shell am start -W -f "$flags" -n "$activity" > "$DIR/task-relaunch-$mode.txt" 2>&1 || true
                 relaunches=$((relaunches + 1))
-                expected_runs+="ended started "
+                case "$mode" in
+                    clear-task)
+                        log "starting $activity again while it lives (clear-task: am start -W -f 0x10008000)"
+                        adb shell am start -W -f 0x10008000 -n "$activity" > "$DIR/task-relaunch-$mode.txt" 2>&1 || true
+                        expected_runs+="ended started " ;;
+                    stack)
+                        log "starting $activity again while it lives (stack: am start -W -f 0x18000000 -d jasperengine-test://relaunch)"
+                        adb shell am start -W -f 0x18000000 -d jasperengine-test://relaunch -n "$activity" > "$DIR/task-relaunch-$mode.txt" 2>&1 || true ;;
+                    launcher)
+                        log "Home, then the launcher icon (am start -W -a MAIN -c LAUNCHER -f 0x10200000)"
+                        adb shell input keyevent 3
+                        sleep 6
+                        adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n "$activity" \
+                            > "$DIR/task-relaunch-$mode.txt" 2>&1 || true ;;
+                esac
                 start=$SECONDS
                 while true; do
                     sleep 2
@@ -503,7 +582,12 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                     adb logcat -d -v threadtime > "$DIR/logcat-full.txt"
                     crashes="$(grep -E "FATAL EXCEPTION|Fatal signal|>>> $PACKAGE <<<" "$DIR/logcat-full.txt" | head -10 || true)"
                     [[ -n "$crashes" ]] && break
-                    (( $(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true) > readies )) && break
+                    if [[ "$mode" == clear-task ]]; then
+                        (( $(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true) > readies )) && break
+                    else
+                        # the running game goes on: the second instance only says it yields
+                        (( $(grep -c "I/JasperEngine: MainActivity .* it yields to it" "$DIR/logcat.txt" || true) > yields )) && break
+                    fi
                     (( SECONDS - start > TIMEOUT )) && break
                 done
                 # frames of the survivor (its scene loads after its view), then the turns of the cold start
@@ -524,35 +608,26 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                     taskrelaunched="NOT RUNNING  $PACKAGE in process $pid after the $mode relaunch (now: ${after:-none})"
                 elif [[ "$runs" != "$expected_runs" ]]; then
                     taskrelaunched="MISSING      one engine run at a time after the $mode relaunch (wanted: $expected_runs; got: ${runs:-no run lines})"
-                elif (( $(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true) <= readies )); then
+                elif [[ "$mode" == clear-task ]] && (( $(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true) <= readies )); then
                     taskrelaunched="MISSING      a new view of the survivor after the $mode relaunch (I/JasperEngine: Graphics:)"
+                elif [[ "$mode" == clear-task ]] && (( $(grep -c "I/JasperEngine: MainActivity .* it starts once that one is destroyed (no native side until then)" "$DIR/logcat.txt" || true) <= waits )); then
+                    taskrelaunched="MISSING      the new instance waiting with no native side after the $mode relaunch"
+                elif [[ "$mode" != clear-task ]] && (( $(grep -c "I/JasperEngine: MainActivity .* it yields to it (no native side)" "$DIR/logcat.txt" || true) <= yields )); then
+                    taskrelaunched="MISSING      the new instance yielding with no native side after the $mode relaunch"
+                elif [[ "$mode" == stack ]] && (( $(grep -c "I/JasperEngine: the second MainActivity.s intent goes to the running game.*jasperengine-test://relaunch" "$DIR/logcat.txt" || true) < 1 )); then
+                    taskrelaunched="MISSING      the intent of the stacked start handed to the running game (jasperengine-test://relaunch)"
+                elif [[ "$mode" == launcher ]] && (( $(grep -c "I/JasperEngine: the second MainActivity.s intent goes to the running game" "$DIR/logcat.txt" || true) > forwards )); then
+                    taskrelaunched="FORWARDED    the bare launcher intent was handed to the running game"
                 elif [[ "$instances" != 1 ]]; then
                     taskrelaunched="MISSING      one MainActivity after the $mode relaunch ($instances in activities-$mode.txt)"
                 elif (( survivor_lines != cold_lines )); then
                     taskrelaunched="MISSING      the rotations of the cold start reaching the survivor after the $mode relaunch ([android] display rotation: $survivor_lines lines for turns ${turns_seen}0, the cold start had $cold_lines)"
                 else
-                    taskrelaunched="found        $TASK_RELAUNCH relaunch: one engine run at a time ($runs), one MainActivity, a rotation reached it"
+                    taskrelaunched="found        $TASK_RELAUNCH relaunch: one engine run at a time ($runs), one MainActivity, the rotations reached it"
                 fi
             done
-            if [[ "$TWO_FINGER_TAP" == 1 ]]; then
-                ( sleep "$TAP_AFTER"; bash /src/tools/android-two-finger-tap.sh > "$DIR/tap.log" 2>&1 ) &
-            fi
-            # the focused field: its EditorInfo as the input method service holds it, then text past
-            # its limit and the Enter key (expected lines say what the game made of them)
-            if [[ -n "$IME_AFTER" ]]; then
-                (
-                    start=$SECONDS
-                    until adb logcat -d -v tag | grep -qF -- "$IME_AFTER"; do
-                        (( SECONDS - start > TIMEOUT )) && exit 0
-                        sleep 1
-                    done
-                    sleep 2
-                    adb shell dumpsys input_method > "$DIR/ime.txt" 2>&1
-                    adb shell input text abcdefgh
-                    sleep 1
-                    adb shell input keyevent KEYCODE_ENTER
-                ) > "$DIR/ime.log" 2>&1 &
-            fi
+            touch "$DIR/.probed" "$DIR/.relaunched"
+            touch "$DIR/.probed" "$DIR/.relaunched"
 
             if [[ -n "$KILL_AFTER" ]]; then
                 start=$SECONDS
