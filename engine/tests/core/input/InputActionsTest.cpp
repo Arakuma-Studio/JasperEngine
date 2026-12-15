@@ -11,9 +11,13 @@
 #include "input/InputActionAssetJson.h"
 #include "input/InputActions.h"
 #include "input/InputScheme.h"
+#include "script/LuaBinding.h"
+
+#include "lua.hpp"
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <map>
 #include <memory>
 #include <string>
@@ -733,6 +737,208 @@ TEST_F(InputActionsTest, ScriptsKeepTheirActionAcrossALiveEdit){
     key(D_KEY_J, true);
     frame();
     EXPECT_EQ(performed, 1);
+}
+
+// indicators-camera-avoidance-stick-response R23-R27: a stick binding's outer deadzone, response
+// curve and look acceleration, the players' scale and invert, and the edit ops' rules
+namespace {
+
+    const char* LOOK = R"({"version":1,"maps":[
+ {"name":"Gameplay","actions":[
+  {"name":"Look","type":"VECTOR2","bindings":[
+   {"id":"0000a001","path":"gamepad/right_stick","deadzoneMax":0.9,"responseCurve":"quadratic",
+    "lookAcceleration":{"threshold":0.9,"rampTime":0.5,"maxMultiplier":2}}]},
+  {"name":"Throttle","type":"AXIS","bindings":[{"id":"0000a002","path":"gamepad/right_trigger","responseCurve":2.5}]},
+  {"name":"Move","type":"VECTOR2","bindings":[{"id":"0000a003","path":"gamepad/left_stick"}]}]}]})";
+
+    Vector2 look(){
+        return InputActions::get("Gameplay/Look")->readVector2();
+    }
+
+}
+
+TEST_F(InputActionsTest, ProcessorsOuterDeadzoneAndCurve){
+    load(LOOK);
+    Engine::systemGamepadConnect(0, "Pad");
+    // 0.525 past the 0.15 deadzone of a 0.9 outer one: (0.525 - 0.15) / 0.75 = 0.5, squared 0.25
+    Engine::systemGamepadAxisMove(0, D_GAMEPAD_AXIS_RIGHT_X, 0.525f);
+    frame();
+    expectNear(look(), Vector2(0.25f, 0.0f));
+    Vector2 raw, processed;
+    float multiplier = 0.0f;
+    ASSERT_TRUE(InputActions::getBindingValues("0000a001", raw, processed, multiplier));
+    expectNear(raw, Vector2(0.525f, 0.0f));
+    expectNear(processed, Vector2(0.25f, 0.0f));
+    EXPECT_FLOAT_EQ(multiplier, 1.0f);
+    // the direction is kept: a diagonal of length 0.525 gives length 0.25 on the same line
+    Engine::systemGamepadAxisMove(0, D_GAMEPAD_AXIS_RIGHT_X, 0.525f * 0.6f);
+    Engine::systemGamepadAxisMove(0, D_GAMEPAD_AXIS_RIGHT_Y, -0.525f * 0.8f);
+    frame();
+    expectNear(look(), Vector2(0.25f * 0.6f, 0.25f * 0.8f));
+    Engine::systemGamepadAxisMove(0, D_GAMEPAD_AXIS_RIGHT_Y, 0.0f);
+    Engine::systemGamepadAxisMove(0, D_GAMEPAD_AXIS_RIGHT_X, 0.0f);
+    frame();
+    // an exponent on a trigger (0..1): (0.5 - 0.15) / 0.85 = 0.41176, ^2.5
+    Engine::systemGamepadAxisMove(0, D_GAMEPAD_AXIS_RIGHT_TRIGGER, 0.0f);   // the device's -1..1: 0 is half way
+    frame();
+    EXPECT_NEAR(InputActions::get("Gameplay/Throttle")->readValue(), std::pow((0.5f - 0.15f) / 0.85f, 2.5f), 1e-4f);
+    // no processors: exactly the S22 value
+    Engine::systemGamepadAxisMove(0, D_GAMEPAD_AXIS_LEFT_X, 0.575f);
+    frame();
+    expectNear(InputActions::get("Gameplay/Move")->readVector2(), Vector2(0.5f, 0.0f));
+}
+
+TEST_F(InputActionsTest, ProcessorsLookAccelerationRampsResetsAndRepeats){
+    load(LOOK);
+    Engine::systemGamepadConnect(0, "Pad");
+    // the same frames twice must give the same values bit for bit
+    auto run = [&](){
+        std::vector<float> values;
+        Engine::systemGamepadAxisMove(0, D_GAMEPAD_AXIS_RIGHT_X, 1.0f);
+        for (int i = 0; i < 40; i++){
+            frame();
+            values.push_back(look().x);
+        }
+        Engine::systemGamepadAxisMove(0, D_GAMEPAD_AXIS_RIGHT_X, 0.5f);
+        frame();
+        values.push_back(look().x);
+        Engine::systemGamepadAxisMove(0, D_GAMEPAD_AXIS_RIGHT_X, 0.0f);
+        frame();
+        return values;
+    };
+    const std::vector<float> first = run();
+    // the first frame past the outer deadzone is full; 15 frames of 1/60 s held: 1 + (2 - 1) * 0.25 / 0.5
+    // (the factor goes past a VECTOR2's length clamp, as a delta does)
+    EXPECT_NEAR(first[0], 1.0f + 1.0f / 30.0f, 1e-4f);
+    EXPECT_NEAR(first[14], 1.5f, 1e-4f);
+    // capped at the maximum after the ramp time
+    EXPECT_NEAR(first[39], 2.0f, 1e-4f);
+    // under the threshold the factor is 1 at once: (0.5 - 0.15) / 0.75 squared
+    EXPECT_NEAR(first[40], std::pow(0.35f / 0.75f, 2.0f), 1e-4f);
+    const std::vector<float> second = run();
+    ASSERT_EQ(first.size(), second.size());
+    for (size_t i = 0; i < first.size(); i++)
+        EXPECT_EQ(first[i], second[i]) << "frame " << i;
+}
+
+TEST_F(InputActionsTest, ProcessorOverridesSaveLoadAndReset){
+    load(LOOK, "input/look.inputactions");
+    Engine::systemGamepadConnect(0, "Pad");
+    InputProcessorOverride player;
+    player.scale = 3.0f;
+    player.invertY = true;
+    InputActions::setBindingProcessorOverride("0000a003", player);
+    Engine::systemGamepadAxisMove(0, D_GAMEPAD_AXIS_LEFT_X, 0.575f);
+    Engine::systemGamepadAxisMove(0, D_GAMEPAD_AXIS_LEFT_Y, 0.0f);
+    frame();
+    // 0.5 scaled by 3 is past a VECTOR2's length clamp: (1, 0); the binding's own value is 1.5
+    expectNear(InputActions::get("Gameplay/Move")->readVector2(), Vector2(1.0f, 0.0f));
+    Vector2 raw, processed;
+    float multiplier = 0.0f;
+    ASSERT_TRUE(InputActions::getBindingValues("0000a003", raw, processed, multiplier));
+    expectNear(processed, Vector2(1.5f, 0.0f));
+    Engine::systemGamepadAxisMove(0, D_GAMEPAD_AXIS_LEFT_X, 0.0f);
+    Engine::systemGamepadAxisMove(0, D_GAMEPAD_AXIS_LEFT_Y, -0.575f);
+    frame();
+    // the stick's y is up-positive: inverted, down (VECTOR2 values over 1 are clamped to length 1)
+    EXPECT_LT(InputActions::get("Gameplay/Move")->readVector2().y, 0.0f);
+
+    ASSERT_TRUE(InputActions::saveOverrides());
+    const std::string key = InputActions::getOverridesKey();
+    const InputJson stored = InputJson::parse(store->values[key]);
+    EXPECT_EQ(stored["processors"]["0000a003"]["scale"], 3.0) << store->values[key];
+    EXPECT_EQ(stored["processors"]["0000a003"]["invertY"], true) << store->values[key];
+    EXPECT_FALSE(stored["processors"]["0000a003"].contains("invert")) << store->values[key];
+    EXPECT_NE(store->values[key].find("\"overrides\":{}"), std::string::npos) << "builds before the processors still read it";
+
+    InputActions::unload();
+    InputProcessorOverride none;
+    EXPECT_FALSE(InputActions::getBindingProcessorOverride("0000a003", none));
+    load(LOOK, "input/look.inputactions");
+    InputProcessorOverride loaded;
+    ASSERT_TRUE(InputActions::getBindingProcessorOverride("0000a003", loaded));
+    EXPECT_EQ(loaded, player);
+
+    InputActions::resetOverrides();
+    EXPECT_FALSE(InputActions::getBindingProcessorOverride("0000a003", loaded));
+    Engine::systemGamepadAxisMove(0, D_GAMEPAD_AXIS_LEFT_Y, 0.0f);
+    Engine::systemGamepadAxisMove(0, D_GAMEPAD_AXIS_LEFT_X, 0.575f);
+    frame();
+    expectNear(InputActions::get("Gameplay/Move")->readVector2(), Vector2(0.5f, 0.0f));
+    EXPECT_FALSE(store->values.count(key));
+
+    // Lua: a settings screen's sensitivity and invert look
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    ASSERT_EQ(luaL_dostring(L, R"(
+        InputActions.setBindingProcessorOverride("0000a003", {scale = 2, invertX = true})
+        local o = InputActions.getBindingProcessorOverride("0000a003")
+        assert(o.scale == 2 and o.invertX == true and o.invertY == false and o.invert == nil)
+        local ok, message = pcall(InputActions.setBindingProcessorOverride, "0000a003", {sensitivity = 2})
+        assert(not ok and message:find("scale, invert, invertX and invertY"), message)
+        ok, message = pcall(InputActions.setBindingProcessorOverride, "nope", {scale = 2})
+        assert(not ok and message:find("no binding 'nope'"), message)
+    )"), LUA_OK) << lua_tostring(L, -1);
+    frame();
+    expectNear(InputActions::get("Gameplay/Move")->readVector2(), Vector2(-1.0f, 0.0f));
+    ASSERT_EQ(luaL_dostring(L, R"(
+        InputActions.removeBindingProcessorOverride("0000a003")
+        assert(InputActions.getBindingProcessorOverride("0000a003") == nil)
+    )"), LUA_OK) << lua_tostring(L, -1);
+    frame();
+    expectNear(InputActions::get("Gameplay/Move")->readVector2(), Vector2(0.5f, 0.0f));
+}
+
+TEST_F(InputActionsTest, ProcessorsFileAndEditRules){
+    // a file without processors saves without them; with them, as written
+    InputActionAssetDesc asset;
+    std::string error;
+    ASSERT_TRUE(InputActionAssetDesc::parse(GAMEPLAY, asset, error)) << error;
+    EXPECT_EQ(asset.save().find("deadzoneMax"), std::string::npos);
+    InputActionAssetDesc look;
+    ASSERT_TRUE(InputActionAssetDesc::parse(LOOK, look, error)) << error;
+    const InputJson saved = InputJson::parse(look.save());
+    const InputJson& binding = saved["maps"][0]["actions"][0]["bindings"][0];
+    EXPECT_FLOAT_EQ(binding["deadzoneMax"].get<float>(), 0.9f);
+    EXPECT_EQ(binding["responseCurve"], "quadratic");
+    EXPECT_FLOAT_EQ(binding["lookAcceleration"]["rampTime"].get<float>(), 0.5f);
+    EXPECT_FLOAT_EQ(saved["maps"][0]["actions"][1]["bindings"][0]["responseCurve"].get<float>(), 2.5f);
+    InputActionAssetDesc again;
+    ASSERT_TRUE(InputActionAssetDesc::parse(look.save(), again, error)) << error;
+    EXPECT_EQ(again.save(), look.save());
+
+    // the ops: set, reset with null, and the errors that name the fix
+    auto apply = [&](const char* json){
+        try {
+            applyInputActionsOp(asset, InputJson::parse(json));
+            return std::string();
+        } catch (const std::exception& e) {
+            return std::string(e.what());
+        }
+    };
+    EXPECT_EQ(apply(R"({"op":"set","binding":"8b01aa47","values":{"deadzone_max":0.8,"response_curve":"cubic",
+                "look_acceleration":{"threshold":0.8,"ramp_time":1,"max_multiplier":3}}})"), "");
+    const InputBindingDesc* stick = asset.findBinding("8b01aa47");
+    ASSERT_NE(stick, nullptr);
+    EXPECT_FLOAT_EQ(*stick->deadzoneMax, 0.8f);
+    EXPECT_EQ(stick->responseCurve->preset, InputResponsePreset::CUBIC);
+    EXPECT_FLOAT_EQ(stick->lookAcceleration->maxMultiplier, 3.0f);
+    EXPECT_EQ(apply(R"({"op":"set","binding":"8b01aa47","values":{"response_curve":null}})"), "");
+    EXPECT_FALSE(asset.findBinding("8b01aa47")->responseCurve.has_value());
+    EXPECT_NE(apply(R"({"op":"set","binding":"8b01aa47","values":{"deadzone":0.85}})").find("raise it or lower deadzone"), std::string::npos);
+    EXPECT_NE(apply(R"({"op":"set","binding":"8b01aa47","values":{"response_curve":"steep"}})").find("linear, quadratic, cubic, smooth"),
+              std::string::npos);
+    EXPECT_NE(apply(R"({"op":"set","binding":"8b01aa47","values":{"response_curve":40}})").find("0.1 to 10"), std::string::npos);
+    EXPECT_NE(apply(R"({"op":"set","binding":"8b01aa47","values":{"look_acceleration":{"threshold":2}}})").find("at most 1"),
+              std::string::npos);
+    EXPECT_NE(apply(R"({"op":"set","binding":"3f9a12c0","values":{"deadzone_max":0.9}})").find("set it on the composite's parts"),
+              std::string::npos);
+    // a composite in a file is refused the same way
+    InputActionAssetDesc bad;
+    EXPECT_FALSE(InputActionAssetDesc::parse(R"({"version":1,"maps":[{"name":"M","actions":[{"name":"A","type":"AXIS","bindings":[
+        {"id":"00000001","composite":"axis1d","responseCurve":"cubic","parts":{"negative":{"path":"keyboard/q"},"positive":{"path":"keyboard/e"}}}]}]}]})",
+        bad, error));
+    EXPECT_NE(error.find("composite's parts"), std::string::npos) << error;
 }
 
 }  // namespace InputActionsTest_cpp

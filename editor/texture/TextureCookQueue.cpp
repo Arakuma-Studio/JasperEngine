@@ -32,6 +32,10 @@ namespace fs = std::filesystem;
 
 namespace {
 
+    // a cook that failed on a file still being written (an scp, a copy) tries again once after this
+    constexpr std::chrono::milliseconds kRereadDelay{500};
+    constexpr const char* kChangedWhileRead = "changed while it was read (still being written?)";
+
     // The Console line of a Pixel Art Cleanup step that did not apply (S46 R33), once per
     // texture and guard
     void warnPixelCleanupStep(const std::string& assetPath, const TextureSourceAnalysis& analysis, std::set<std::string>& warned){
@@ -167,10 +171,11 @@ bool editor::gatherTextureInputs(Project& project, const std::string& assetPath,
     if (!error.empty())
         return false;
     out.inference = TextureTypeInference::infer(project, out.projectRelative);
-    // a block inferred from no reference gives way to what the texture's uses say now
+    // a block inferred from no reference, or by an earlier rule the current one reads otherwise
+    // (#1127), gives way to what the texture's uses say now
     if (!out.hasSettings){
         out.settings = TextureTypeInference::inferredSettings(out.inference);
-    }else if (TextureTypeInference::isProvisional(out.settings)){
+    }else if (TextureTypeInference::isProvisional(out.settings) || TextureTypeInference::isSuperseded(out.settings, out.inference, out.projectRelative)){
         TextureImportSettings inferred = TextureTypeInference::inferredSettings(out.inference);
         if (!sameButTheReason(inferred, out.settings))
             out.settings = std::move(inferred);
@@ -268,6 +273,7 @@ struct TextureCookQueue::Job {
     TextureCookResult result;
     bool sourceOnly = false;
     bool inferred = false;              // settings were inferred: written by the main thread
+    std::string replaces;               // YAML of the superseded inference they replace ("" none)
     bool cpuRead = false;               // read on the CPU (isReadOnCpu, requireCpuReadable)
     bool uncompressedPreview = false;   // Preferences > Uncompressed Desktop Previews (desktop jobs)
     // the Pixel Art Cleanup run its plan and cook share with the texture's other families in
@@ -299,6 +305,7 @@ void TextureCookQueue::attach(Project* newProject){
         CookedTextures::setProvider(nullptr, "");
         CookedTextures::setCpuReadHandler(nullptr);
         TextureDataPool::setProcessingProvider(nullptr);
+        TextureDataPool::setPendingReplacementCounter(nullptr);
         SetAssetMetaCmd::removeWriteListener(this);
         cache.saveSources();
         cache.close();
@@ -308,6 +315,7 @@ void TextureCookQueue::attach(Project* newProject){
         loaderInbox.clear();
         metaWrites.clear();
         cpuRequests.clear();
+        rereads.clear();
         cpuRecooks.clear();
         progressDone = progressTotal = 0;
         memoryInUse = 0;
@@ -329,6 +337,9 @@ void TextureCookQueue::attach(Project* newProject){
     });
     TextureDataPool::setProcessingProvider([this](const std::string& path, TextureProcessing& out){
         return processingFor(CookedTextures::normalize(path), out);
+    });
+    TextureDataPool::setPendingReplacementCounter([this](std::string* describe){
+        return pendingShownReplacements(describe);
     });
     SetAssetMetaCmd::addWriteListener(this, [this](Project* writer, const fs::path& asset, const std::string& key){
         if (writer != project || key.rfind("import", 0) != 0)
@@ -566,6 +577,7 @@ void TextureCookQueue::invalidate(const std::string& assetPath){
             if (key.first != assetPath)
                 continue;
             entry.epoch++;
+            entry.reread = false;
             if (entry.job){
                 entry.job->cancel = true;
                 entry.job.reset();
@@ -694,14 +706,21 @@ bool TextureCookQueue::update(){
         inbox.swap(loaderInbox);
     }
     const TextureFamily view = getViewFamily();
-    for (const std::string& path : inbox)
+    for (const std::string& path : inbox){
         request(path, view, Loaded);
+        // shown raw until its cook swaps in: a capture waits for it (pendingShownReplacements)
+        std::lock_guard<std::mutex> lock(mutex);
+        auto it = entries.find({path, (int)view});
+        if (it != entries.end() && (it->second.queued || it->second.job))
+            it->second.shownRaw = true;
+    }
     if (!scanned && project->getAssetIndex().isOpen() && project->getAssetIndex().isReady())
         scanProject();
 
     collectJobs();
     writeInferredSettings();
     applyCpuRequests();
+    startRereads();
     startJobs();
     collectSwaps();
     reportInferredWrites();
@@ -713,9 +732,44 @@ void TextureCookQueue::scanProject(){
     requestAll({TextureFamily::Desktop}, Background);
 }
 
+size_t TextureCookQueue::pendingShownReplacements(std::string* describe) const{
+    std::lock_guard<std::mutex> lock(mutex);
+    // nothing queued, cooking, waiting to re-read or swapping: one compare
+    if (loaderInbox.empty() && swaps.empty() && running.empty() && rereads.empty() && progressDone >= progressTotal)
+        return 0;
+    size_t count = 0;
+    std::vector<std::string> names;
+    auto add = [&](const std::string& assetPath, const char* what){
+        count++;
+        if (describe && names.size() < 8)
+            names.push_back(assetPath + " (" + what + ")");
+    };
+    for (const std::string& assetPath : loaderInbox)
+        add(assetPath, "loaded raw, its cook not queued yet");
+    for (const auto& [key, entry] : entries){
+        if (entry.shownRaw && (entry.queued || entry.job))
+            add(key.first, entry.job ? "cooking" : "queued to cook");
+    }
+    for (const auto& [key, due] : rereads){
+        auto it = entries.find(key);
+        if (it != entries.end() && it->second.shownRaw)
+            add(key.first, "cooking again in a moment");
+    }
+    for (const std::shared_ptr<SwapIn>& swap : swaps)
+        add(swap->assetPath, "cooked, swapping in");
+    if (describe && count > 0){
+        *describe = std::to_string(count) + " texture cook(s) to show: ";
+        for (size_t i = 0; i < names.size(); i++)
+            *describe += (i ? ", " : "") + names[i];
+        if (count > names.size())
+            *describe += " and " + std::to_string(count - names.size()) + " more";
+    }
+    return count;
+}
+
 bool TextureCookQueue::isBusy() const{
     std::lock_guard<std::mutex> lock(mutex);
-    if (!running.empty() || !swaps.empty() || !metaWrites.empty())
+    if (!running.empty() || !swaps.empty() || !metaWrites.empty() || !rereads.empty())
         return true;
     for (const auto& [key, entry] : entries)
         if (entry.queued)
@@ -846,12 +900,16 @@ void TextureCookQueue::startJobs(){
                 inputs.inference.cpuReason = "read on the CPU";
             }
             // written down once, from the texture's first use (R2): an inference of no reference
-            // stays in memory, and a stored one of no reference is replaced only by a different result
-            const bool provisional = inputs.hasSettings && TextureTypeInference::isProvisional(inputs.settings);
+            // stays in memory, and a stored one of no reference is replaced only by a different result,
+            // as is one an earlier rule wrote that the current rule reads otherwise (#1127)
+            const bool superseded = inputs.hasSettings && TextureTypeInference::isSuperseded(inputs.settings, inputs.inference, inputs.projectRelative);
+            const bool provisional = inputs.hasSettings && (superseded || TextureTypeInference::isProvisional(inputs.settings));
             if (!inputs.hasSettings || provisional){
                 TextureImportSettings inferred = TextureTypeInference::inferredSettings(inputs.inference);
                 if (!provisional || !sameButTheReason(inferred, inputs.settings)){
                     job->inferred = TextureTypeInference::hasEvidence(inputs.inference);
+                    if (superseded)
+                        job->replaces = YAML::Dump(inputs.settings.serialize());
                     inputs.settings = std::move(inferred);
                 }
             }
@@ -935,6 +993,11 @@ void TextureCookQueue::collectJobs(){
         // the source went away while it cooked (deleted, moved): no cook and no error
         std::error_code missing;
         const bool gone = !job->result.ok && !fs::is_regular_file(job->inputs.absolute, missing);
+        // a failure on a file that is not the one the cook read (still being written when the
+        // watcher delivered it): not a broken file. Stat'ed after a failure only.
+        const bool changed = !job->result.ok && !job->result.error.empty() && !gone && !job->result.cancelled && !job->cancel &&
+                             TextureSourceStamp::of(job->inputs.absolute).changedSince(job->result.plan.sourceStamp);
+        bool reread = false;
         {
             std::lock_guard<std::mutex> lock(mutex);
             if (job->cooking)
@@ -942,7 +1005,7 @@ void TextureCookQueue::collectJobs(){
             auto it = entries.find({job->assetPath, (int)job->family});
             const bool current = it != entries.end() && it->second.job == job && it->second.epoch == job->epoch && !job->cancel;
             if (job->inferred && current){
-                metaWrites.push_back({job->assetPath, YAML::Dump(job->inputs.settings.serialize())});
+                metaWrites.push_back({job->assetPath, YAML::Dump(job->inputs.settings.serialize()), job->replaces});
                 job->inferred = false;
             }
             if (!current){
@@ -978,11 +1041,24 @@ void TextureCookQueue::collectJobs(){
                     swap = job->family == getViewFamily();
                 }else if (job->result.cancelled || job->cancel || gone){
                     state.status = TextureCookStatus::None;
+                }else if (changed){
+                    // once more by itself, a little later; then the watcher's report of the
+                    // finished file cooks it (sourceChanged)
+                    state.status = TextureCookStatus::None;
+                    state.error = kChangedWhileRead;
+                    reread = !entry.reread;
+                    entry.reread = true;
+                    if (reread)
+                        rereads.push_back({{job->assetPath, (int)job->family}, std::chrono::steady_clock::now() + kRereadDelay});
                 }else{
                     state.status = TextureCookStatus::Failed;
                     state.error = job->result.error;
                     state.plan = job->result.plan;
                 }
+                // a shown texture's cook ended: its swap (started below) counts from now, and a
+                // failed, cancelled or vanished cook leaves the raw image as it is; only a re-read
+                // keeps it pending (pendingShownReplacements)
+                entry.shownRaw = entry.shownRaw && reread;
             }
         }
         if (planned)
@@ -994,11 +1070,14 @@ void TextureCookQueue::collectJobs(){
         // S46 R33: a Pixel Art Cleanup step that did not apply is said once per texture until it changes
         if (job->result.ok && !job->sourceOnly)
             warnPixelCleanupStep(job->assetPath, job->result.plan.analysis, cleanupWarned);
+        else if (changed)
+            Out::info("Texture %s %s: %s", job->assetPath.c_str(), kChangedWhileRead,
+                      reread ? "cooking it again in a moment" : "it cooks when the file watcher reports it again");
         else if (!job->result.ok && !job->result.cancelled && !job->cancel && !gone)
             Out::error("Texture cook of %s for %s failed: %s", job->assetPath.c_str(), textureFamilyName(job->family),
                        job->result.error.c_str());
         // what a CPU reader waiting for it is told (CookedTextures::getCpuReadFailure)
-        if (job->cpuRead && job->family == getViewFamily() && !job->result.cancelled && !job->cancel && !gone){
+        if (job->cpuRead && job->family == getViewFamily() && !job->result.cancelled && !job->cancel && !gone && !changed){
             CookedTextures::setCpuReadFailure(job->assetPath, job->result.ok ? std::string() :
                 "its CPU-readable cook failed (" + job->result.error + "); fix the file, then reimport it (reimport_textures)");
         }
@@ -1016,12 +1095,14 @@ void TextureCookQueue::collectJobs(){
 }
 
 void TextureCookQueue::writeInferredSettings(){
-    std::deque<std::pair<std::string, std::string>> writes;
+    std::deque<MetaWrite> writes;
     {
         std::lock_guard<std::mutex> lock(mutex);
         writes.swap(metaWrites);
     }
-    for (const auto& [assetPath, yaml] : writes){
+    for (const MetaWrite& write : writes){
+        const std::string& assetPath = write.assetPath;
+        const std::string& yaml = write.yaml;
         const fs::path absolute = absoluteOf(assetPath);
         // the sidecar S04 made with the GUID; none yet: inferred again next time
         std::error_code ec;
@@ -1030,8 +1111,10 @@ void TextureCookQueue::writeInferredSettings(){
         StoredImport stored;
         std::string error;
         stored.has = readStoredImport(absolute, stored.settings, stored.pixelCleanupRecipe, error);
-        // settings stored meanwhile (an edit) are the user's: only a block of no reference gives way
-        if (!error.empty() || (stored.has && !TextureTypeInference::isProvisional(stored.settings)))
+        // settings stored meanwhile (an edit) are the user's: only a block of no reference, or the
+        // superseded inference the plan read, gives way
+        const bool replaced = stored.has && !write.replaces.empty() && YAML::Dump(stored.settings.serialize()) == write.replaces;
+        if (!error.empty() || (stored.has && !replaced && !TextureTypeInference::isProvisional(stored.settings)))
             continue;
         TextureImportSettings settings;
         if (!TextureImportSettings::parse(YAML::Load(yaml), settings))
@@ -1046,21 +1129,53 @@ void TextureCookQueue::writeInferredSettings(){
         // not a step of the history: the settings a texture always had, written down (R30)
         SetAssetMetaCmd command(project, project->normalizeToProjectRelative(absolute), TextureImportSettings::metaKey,
                                 settings.serialize());
-        if (command.execute()){
-            inferredWrites.count++;
-            const size_t slash = assetPath.rfind('/');
-            inferredWrites.folders.insert(slash == std::string::npos ? std::string() : assetPath.substr(0, slash));
+        if (!command.execute())
+            continue;
+        if (replaced){
+            // what its cook changes, file by file: a port's goldens move, and this says why
+            auto typeOf = [](const TextureImportSettings& s){
+                std::string text = textureImportTypeName(s.resolvedType());
+                if (s.srgb == std::optional<bool>(false))
+                    text += " (linear)";
+                return text;
+            };
+            inferredWrites.corrections.push_back("assets/" + assetPath + ": " + typeOf(stored.settings) + " -> " + typeOf(settings));
+            continue;
         }
+        inferredWrites.count++;
+        const size_t slash = assetPath.rfind('/');
+        inferredWrites.folders.insert(slash == std::string::npos ? std::string() : assetPath.substr(0, slash));
     }
 }
 
 void TextureCookQueue::reportInferredWrites(){
-    if (inferredWrites.count == inferredWrites.reported || isBusy())
+    const bool corrected = inferredWrites.corrections.size() > inferredWrites.correctionsReported;
+    if ((inferredWrites.count == inferredWrites.reported && !corrected) || isBusy())
         return;
     // once the queue settles: one line for the whole scan, not one per texture
-    const int count = inferredWrites.count - inferredWrites.reported;
-    inferredWrites.reported = inferredWrites.count;
-    Out::info("%s", inferredWritesMessage(count, inferredWrites.folders).c_str());
+    if (inferredWrites.count != inferredWrites.reported){
+        const int count = inferredWrites.count - inferredWrites.reported;
+        inferredWrites.reported = inferredWrites.count;
+        Out::info("%s", inferredWritesMessage(count, inferredWrites.folders).c_str());
+    }
+    if (corrected){
+        const std::vector<std::string> fresh(inferredWrites.corrections.begin() + (std::ptrdiff_t)inferredWrites.correctionsReported,
+                                             inferredWrites.corrections.end());
+        inferredWrites.correctionsReported = inferredWrites.corrections.size();
+        Out::warning("%s", inferredCorrectionsMessage(fresh).c_str());
+    }
+}
+
+std::string TextureCookQueue::inferredCorrectionsMessage(const std::vector<std::string>& corrections){
+    std::string list;
+    const size_t shown = std::min<size_t>(corrections.size(), 10);
+    for (size_t i = 0; i < shown; i++)
+        list += (i ? "; " : "") + corrections[i];
+    if (corrections.size() > shown)
+        list += "; +" + std::to_string(corrections.size() - shown) + " more (texture_metas_corrected lists them)";
+    return "Texture import: " + std::to_string(corrections.size()) + " .meta file(s) held an inferred type the current rule reads "
+           "otherwise and were inferred again, so their cooks change: " + list + ". Commit them; set_texture_import_settings "
+           "keeps another type.";
 }
 
 std::string TextureCookQueue::inferredWritesMessage(int count, const std::set<std::string>& folders){
@@ -1106,6 +1221,36 @@ bool TextureCookQueue::isReadOnCpu(const std::string& assetPath) const{
         }
     }
     return false;
+}
+
+void TextureCookQueue::startRereads(){
+    std::vector<std::pair<std::string, int>> due;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (rereads.empty())
+            return;
+        const auto now = std::chrono::steady_clock::now();
+        for (auto it = rereads.begin(); it != rereads.end();){
+            if (now < it->second){
+                ++it;
+                continue;
+            }
+            due.push_back(it->first);
+            it = rereads.erase(it);
+        }
+    }
+    for (const auto& [assetPath, family] : due){
+        int priority = Background;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            auto it = entries.find({assetPath, family});
+            // cooked meanwhile, or queued again by the watcher
+            if (it == entries.end() || it->second.state.status != TextureCookStatus::None || it->second.queued || it->second.job)
+                continue;
+            priority = it->second.priority;
+        }
+        request(assetPath, (TextureFamily)family, priority);
+    }
 }
 
 void TextureCookQueue::applyCpuRequests(){
@@ -1180,6 +1325,7 @@ void TextureCookQueue::collectSwaps(){
             for (const auto& [id, data] : swap->task.get()){
                 TextureDataPool::replace(id, data);
                 TexturePool::invalidate(id);
+                TextureDataPool::noteLoadReplacedImage();
                 changed = true;
             }
         }catch (const std::exception& e){
@@ -1210,6 +1356,9 @@ bool TextureCookQueue::waitFor(const std::vector<std::string>& assetPaths, const
                         pending = true;
                 }
             }
+            for (const auto& reread : rereads)
+                for (const std::string& path : assetPaths)
+                    pending = pending || reread.first.first == path;
         }
         if (!pending)
             return true;

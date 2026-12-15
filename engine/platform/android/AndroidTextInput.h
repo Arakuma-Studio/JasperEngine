@@ -12,8 +12,10 @@
 #include "input/TextInputSync.h"
 #include "util/StringUtils.h"
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -302,6 +304,73 @@ public:
 
 private:
     std::u32string text;
+};
+
+// android.view.KeyEvent values
+constexpr int32_t KEYCODE_BACK = 4;
+constexpr int32_t KEYEVENT_ACTION_DOWN = 0;
+constexpr int32_t KEYEVENT_ACTION_UP = 1;
+
+// Which key events of the game's view the soft keyboard's InputConnection (GameTextInput) gets.
+// It listens to the view's keys from the view's creation and takes every key up, Back's too; the
+// first text field gives the view focus for the rest of the session, so without this the game
+// never heard Back again (#1132). Keys go to it only while a field has the keyboard, a key's up
+// and repeats where its down went, and Back never (the activity's back callback makes it the
+// game's Back). A field has the keyboard from the engine's showSoftInput to its hideSoftInput,
+// or until the system hides the keyboard (Back, its own hide key) without the engine: a field
+// that never showed one (a hardware keyboard) keeps its keys. The field state is set on the game
+// thread, the keyboard's visibility and the keys arrive on the UI thread.
+class FieldKeyRoute {
+public:
+    // showSoftInput .. hideSoftInput
+    void setFieldActive(bool active) {
+        if (active)
+            imeDismissed.store(false);
+        fieldRequested.store(active);
+    }
+
+    // the soft keyboard showed or hid, whoever asked (GameActivity's onSoftwareKeyboardVisibilityChanged)
+    void setImeVisible(bool visible) {
+        imeDismissed.store(!visible);
+    }
+
+    // true when the event is consumed; offer(): the InputConnection's own onKey verdict. Not
+    // consumed, the activity's key path gets it (the game's keys, Back)
+    template<typename Offer>
+    bool route(int32_t keyCode, int32_t action, int32_t repeatCount, Offer&& offer) {
+        if (keyCode == KEYCODE_BACK)
+            return false;
+        const bool fieldsKey = fieldKeys.count(keyCode) != 0;
+        if (action == KEYEVENT_ACTION_DOWN) {
+            if (repeatCount > 0)
+                return fieldsKey && offer();
+            // a down whose up never came (focus moved) starts again
+            fieldKeys.erase(keyCode);
+            if (!fieldActive())
+                return false;
+            const bool taken = offer();
+            if (taken)
+                fieldKeys.insert(keyCode);
+            return taken;
+        }
+        if (action == KEYEVENT_ACTION_UP) {
+            if (!fieldsKey)
+                return false;
+            fieldKeys.erase(keyCode);
+            return offer();
+        }
+        return fieldActive() && offer();
+    }
+
+private:
+    bool fieldActive() const {
+        return fieldRequested.load() && !imeDismissed.load();
+    }
+
+    std::atomic<bool> fieldRequested{false};
+    std::atomic<bool> imeDismissed{false};
+    // keys whose down the field took (UI thread only)
+    std::set<int32_t> fieldKeys;
 };
 
 }

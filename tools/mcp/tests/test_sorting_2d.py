@@ -119,6 +119,32 @@ async def test_sorting_layer_property(ed: Editor):
     await ed.call("set_properties", scene=s["scene"], entity="Green", values={"mesh": {"sortingLayer": "Default"}})
 
 
+async def test_meshes_without_depth_name_depth_test(ed: Editor):
+    """#1066: a 2D scene's camera has no depth test, so its meshes draw by sorting order, never by
+    distance (by design). Under the orthographic camera that is what the scene is for: no hint. Once
+    the camera is perspective, the switch to it and a 3D mesh made then get a next naming
+    camera.depthTest; with it on, neither does."""
+    sid = (await ed.call("create_scene", name="Depth", type="2D", path="scenes/Depth"))["scene"]["id"]
+    try:
+        cam = (await ed.call("create_entity", scene=sid, type="camera", name="Depth Camera"))["entity_id"]
+        await ed.call("set_main_camera", scene=sid, entity=cam)
+        flat = await ed.call("create_entity", scene=sid, type="cube", name="Block")
+        ed.check("depthTest" not in flat.get("next", ""), f"an orthographic 2D camera gets none: {flat}")
+        turned = await ed.call("set_properties", scene=sid, entity=cam, values={"camera": {"type": "perspective"}})
+        ed.check("depthTest" in turned.get("next", ""), f"a perspective camera without depth names it: {turned}")
+        cube = await ed.call("create_entity", scene=sid, type="cube", name="Car")
+        ed.check("depthTest" in cube.get("next", ""), f"a mesh under it names the switch: {cube}")
+        sprite = await ed.call("create_entity", scene=sid, type="sprite", name="Flat")
+        ed.check("next" not in sprite, f"a sprite gets none: {sprite}")
+        await ed.call("set_properties", scene=sid, entity=cam, values={"camera": {"depthTest": True}})
+        again = await ed.call("set_properties", scene=sid, entity=cam, values={"camera": {"type": "perspective"}})
+        ed.check("depthTest" not in again.get("next", ""), f"with depth, no hint: {again}")
+        wheel = await ed.call("create_entity", scene=sid, type="sphere", name="Wheel")
+        ed.check("depthTest" not in wheel.get("next", ""), f"with depth, no hint: {wheel}")
+    finally:
+        await ed.call("close_scene", scene=sid, unsaved="discard")
+
+
 async def test_screenshot_order(ed: Editor):
     s = await setup(ed)
     await ed.call("set_project_settings", values={"tags_and_layers.sorting_layers": ["Background", "Default", "Foreground"]})

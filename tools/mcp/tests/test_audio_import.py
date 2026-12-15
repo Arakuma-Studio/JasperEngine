@@ -278,6 +278,86 @@ async def test_force_to_mono_export(ed: Editor):
     ed.check_eq((assets / ogg).read_bytes(), STEREO_OGG.read_bytes(), "the Ogg ships byte-identical")
 
 
+def shipped_file(out: Path, path: str) -> Path:
+    """an asset's file in a source export, whatever folder the export puts the assets in"""
+    found = [p for p in out.rglob(Path(path).name) if p.as_posix().endswith("/" + path)]
+    assert found, f"{path} is not in {out}"
+    return found[0]
+
+
+async def test_vorbis_cook_export(ed: Editor):
+    """The audio cook: compression_format vorbis ships a WAV as a smaller Ogg Vorbis at its own path, and an Ogg
+    re-encoded smaller, the sources untouched; an Ogg the cook would not make smaller ships as it is, and says so; the
+    Build Report gives before and after bytes per clip; another export gives the same bytes from the cache; a clip
+    left at the default ships byte-identical; a bad value names its choices; the project's per-platform default
+    reaches clips that set nothing, and a source export ships a clip its platforms cook differently as it is, with
+    W-AUDIO-COOK-SOURCE. Oracles: the files' bytes and sizes on disk."""
+    wav, low, plain, high = "assets/cook/effect.wav", "assets/cook/drone.ogg", "assets/cook/plain.wav", "assets/cook/hq.ogg"
+    ar.write_wav(ed.project / wav, near_mono(3.0, -6.0), RATE, ar.PCM16)
+    ar.write_wav(ed.project / plain, near_mono(1.0, -6.0), RATE, ar.PCM16)
+    (ed.project / low).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(STEREO_OGG, ed.project / low)
+    sources = {path: (ed.project / path).read_bytes() for path in (wav, low, plain)}
+    await ed.call("sync_files", paths=[wav, low, plain])
+
+    bad = await ed.call_raw("set_audio_import_settings", {"paths": [wav], "settings": {"compression_format": "mp3"}})
+    ed.check(bad.is_error and "original or vorbis" in bad.text, f"the error names the choices: {bad.text[:300]}")
+    r = await ed.call("set_audio_import_settings", paths=[wav], settings={"compression_format": "vorbis", "quality": 100})
+    ed.check_eq(r["items"][0]["resolved"]["cook"]["mobile"], "vorbis q100 preserve", "the reply's cook per platform")
+    importer = section_lines(meta_of(ed, wav).read_text(), "import")
+    ed.check(any(line.strip() == "compression_format: vorbis" for line in importer), f"the key in the .meta: {importer}")
+    # the library's drone is about 58 kbit/s: quality 100 is not smaller
+    await ed.call("set_audio_import_settings", paths=[low], settings={"compression_format": "vorbis", "quality": 100})
+
+    first = await source_export(ed, "cook-a")
+    cooked_wav = shipped_file(first, wav).read_bytes()
+    ed.check_eq(cooked_wav[:4], b"OggS", "the WAV ships as Ogg Vorbis at its own path")
+    ed.check(len(cooked_wav) < len(sources[wav]), f"smaller ({len(cooked_wav)} < {len(sources[wav])})")
+    ed.check_eq(shipped_file(first, low).read_bytes(), sources[low], "an Ogg the cook would not make smaller ships as it is")
+    ed.check_eq(shipped_file(first, plain).read_bytes(), sources[plain], "a clip without the key ships byte-identical")
+    for path in (wav, low, plain):
+        ed.check_eq((ed.project / path).read_bytes(), sources[path], f"{path}: the source is untouched")
+    rows = {row["path"]: row for row in json.loads(next(first.rglob("build-report.json")).read_text()).get("audio_cook", [])}
+    ed.check_eq(sorted(rows), sorted([f"assets/{wav}", f"assets/{low}"]), f"the report's audio_cook rows: {rows}")
+    ed.check_eq((rows[f"assets/{wav}"]["before_bytes"], rows[f"assets/{wav}"]["after_bytes"], "kept" in rows[f"assets/{wav}"]),
+                (len(sources[wav]), len(cooked_wav), False), "the WAV's before and after")
+    ed.check(rows[f"assets/{low}"].get("kept", "").startswith("not smaller"), f"why the Ogg kept its bytes: {rows[f'assets/{low}']}")
+
+    # an Ogg of high quality (the WAV's cook) re-encoded at quality 20: smaller; again from the cache, the same bytes
+    (ed.project / high).write_bytes(cooked_wav)
+    await ed.call("sync_files", paths=[high])
+    await ed.call("set_audio_import_settings", paths=[high], settings={"compression_format": "vorbis", "quality": 20})
+    second = await source_export(ed, "cook-b")
+    third = await source_export(ed, "cook-c")
+    reencoded = shipped_file(second, high).read_bytes()
+    ed.check(reencoded[:4] == b"OggS" and len(reencoded) < len(cooked_wav), f"the Ogg re-encoded smaller ({len(reencoded)} < {len(cooked_wav)})")
+    ed.check_eq(shipped_file(third, high).read_bytes(), reencoded, "two exports, the same bytes")
+    ed.check_eq(shipped_file(third, wav).read_bytes(), cooked_wav, "and the WAV's, three exports on")
+    rows = {row["path"]: row for row in json.loads(next(third.rglob("build-report.json")).read_text()).get("audio_cook", [])}
+    ed.check_eq([rows[f"assets/{path}"]["cached"] for path in (wav, high)], [True, True], f"from the cache: {rows}")
+    info = await ed.call("get_build_report")
+    ed.check_eq((info["report"]["audio_cook"]["cooked"], info["report"]["audio_cook"]["kept"]), (2, 1),
+                f"get_build_report's audio_cook: {info['report'].get('audio_cook')}")
+
+    # the project's default for one platform reaches a clip that sets nothing: a source export serves all three
+    await ed.call("set_project_settings", values={"audio.defaults.mobile.compression_format": "vorbis"})
+    try:
+        r = await ed.call("set_audio_import_settings", paths=[plain], settings={"gain_db": None})
+        ed.check_eq((r["items"][0]["resolved"]["cook"]["mobile"], r["items"][0]["resolved"]["cook"]["desktop"]),
+                    ("vorbis q40 preserve", "original"), "the project's mobile default, the built-in elsewhere")
+        out = ed.scratch.root / "cook-d"
+        job = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", timeout_seconds=900)
+        deadline = time.monotonic() + TIMEOUT
+        while job.get("status") == "running" and time.monotonic() < deadline:
+            job = await ed.call("get_job", job_id=job.get("job_id") or job["id"])
+        ed.check_eq(job["status"], "succeeded", f"{job}")
+        warnings = {w["code"]: w["message"] for w in job["result"].get("warnings", [])}
+        ed.check(plain in warnings.get("W-AUDIO-COOK-SOURCE", ""), f"W-AUDIO-COOK-SOURCE names the clip: {warnings}")
+        ed.check_eq(shipped_file(out, plain).read_bytes(), sources[plain], "it ships as it is")
+    finally:
+        await ed.call("set_project_settings", values={"audio.defaults.mobile.compression_format": None})
+
+
 async def test_force_to_mono_plays_mono(ed: Editor):
     """AC13: Auto on a near-mono stereo clip (side 24 dB under the mid) resolves mono; in Play the AudioSource playing it
     reads channels == 1 (the Play table, the pool, AudioClipSource); analyze_audio reports one channel as it plays and the

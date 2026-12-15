@@ -7,6 +7,7 @@
 #include "Project.h"
 #include "ShippingTypes.h"
 #include "buildprofile/BuildProfile.h"
+#include "audio/AudioImport.h"
 #include "cook/BuildReport.h"
 #include "cook/LightBakeCook.h"
 #include "cook/SceneCooker.h"
@@ -20,6 +21,7 @@
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <set>
 #include <vector>
 #include <string>
@@ -38,6 +40,10 @@ namespace jasperengine::voxel {
 
 namespace jasperengine::editor::pixelart::aseprite {
     struct ImportRecord;
+}
+
+namespace jasperengine::player {
+    struct PlayerConfig;
 }
 
 namespace jasperengine::editor {
@@ -63,6 +69,11 @@ namespace jasperengine::editor {
     };
 
     struct PlayerInfo;
+    struct BundleCook;
+    struct BundlePlan;
+    struct CookedBundle;
+    struct BundleSigningKey;
+    struct BuildProtection;
     struct EngineLibraryRequest;
     struct EngineLibrarySelection;
     struct EngineLibraryEnvironment;
@@ -146,6 +157,26 @@ namespace jasperengine::editor {
         // (the build's libraries, content and per-build values) instead of the repack (build
         // --android-full-gradle)
         bool androidFullGradle = false;
+        // content-bundles R8, R43: a Player build that exports bundles instead of a player: a bundle's
+        // name, or "all"; "" a build as before. Its stamp (R10): 0 takes SOURCE_DATE_EPOCH, else now
+        std::string bundle;
+        uint64_t bundleStamp = 0;
+    };
+
+    // content-bundles R13, R65: one bundle a bundle export wrote
+    struct ExportedBundle {
+        std::string name;
+        fs::path file;                         // <out>/<name>-<platform>[-<backend>].jbundle
+        uint64_t stamp = 0;
+        uint64_t downloadBytes = 0;            // the file
+        uint64_t unpackedBytes = 0;            // what the game reads
+        uint64_t alsoInBytes = 0;              // its source files another bundle holds too
+        size_t files = 0;
+        std::map<std::string, uint64_t> categories;   // the Build Report's, of the unpacked files
+        std::vector<std::pair<std::string, uint64_t>> largestFiles;
+        std::vector<BuildWarning> warnings;
+        fs::path catalog;                      // the catalog it was merged into
+        fs::path report;                       // <file>.report.json
     };
 
     // A build of `profileName`: its platform, Graphics API, Development Build and output folder
@@ -212,6 +243,10 @@ namespace jasperengine::editor {
         // S98 REQ-10: what Asset Stripping (and Exclude From Build) left out
         size_t strippedCount = 0;
         uint64_t strippedBytes = 0;
+        // R60 of docs/specs/content-bundles.md: what the release check of the build's binaries found
+        // ("2 binaries without symbols", "not checked: Development Build"; "" when it did not run)
+        std::string symbolCheck;
+        size_t symbolCheckedBinaries = 0;
         // S103 R15: an Android Compile build's route, its template ("cached <fingerprint>" or
         // "built <fingerprint>", the template route's) and the ABIs it built
         AndroidRoute androidRoute = AndroidRoute::None;
@@ -223,6 +258,13 @@ namespace jasperengine::editor {
         std::string engineLibraryId;
         std::vector<std::string> engineLibraryReasons;
         std::string engineLibraryNext;
+        // content-bundles: what a bundle export wrote (empty for any other build), and the bundles a
+        // player build shipped (base and the Include In Build ones; empty without a signing key)
+        std::vector<ExportedBundle> bundles;
+        std::vector<std::string> embeddedBundles;
+        // content-bundles R44, R58: the protection the build applied ("none", "basic", "stronger"),
+        // from what it did; "" for a bundle export or a source export
+        std::string protection;
         // Windows Code Signing: the tool, the files it signed (relative to the output) and those signed
         // already that it left alone
         std::string signingTool;
@@ -350,6 +392,8 @@ namespace jasperengine::editor {
         // build-size-tools R19: the WAVs Force To Mono shipped mono, the same way (build path
         // "assets/<rel>" -> the asset and the original file's bytes)
         std::map<std::string, std::pair<std::string, uint64_t>> cookedAudioSizes;
+        // the audio cook's clips (Compression Format Vorbis), for the Build Report
+        std::vector<BuildReportAudioCook> audioCookRows;
         BuildReport buildReport;
         // build-size-tools R2: the sources copyAssets() did not ship as themselves, and why
         std::vector<BuildReportLeftOut> leftOutSources;
@@ -375,6 +419,48 @@ namespace jasperengine::editor {
         std::vector<cook::CookedPrefabInfo> cookedPrefabs;
         // the C++ scripts of the build (scene_scripts.cpp), taken while its scenes are loaded
         std::vector<SceneScriptSource> buildCppScripts;
+        // content-bundles: what this cook ships when bundles are made (a bundle export, the files of
+        // a bundle a player build embeds, the bundles a player build ships): every stage honours it
+        // (strippingPlan.restrictTo, shippedScenes, the cooked prefabs, the String Tables, the
+        // shader keys). Null for every other build, which cooks as before (R7)
+        std::shared_ptr<const BundleCook> bundleCook;
+        // taken while the scenes are loaded: the C++ script classes the cook's scenes use, and the
+        // properties they set on each attached Lua script (pack key -> name -> kind)
+        std::set<std::string> bundleScriptClasses;
+        std::map<std::string, std::map<std::string, std::string>> bundleSceneProperties;
+        // R8: `build --bundle`, every named bundle cooked alone and packed, signed, cataloged
+        void runBundleExport();
+        // the content steps of a prebuilt build, and of a bundle cooked alone, into contentDir
+        bool cookContent(bool selectPlayer);
+        // a bundle cooked alone into the build cache, with what its manifest needs but the files
+        bool cookBundle(const BundlePlan& plan, const std::string& name, uint64_t stamp, CookedBundle& out);
+        bool exportBundle(const BundlePlan& plan, const std::string& name, uint64_t stamp, const BundleSigningKey& key);
+        // R11: base and the Include In Build bundles a player build ships, each cooked alone for its
+        // manifest, then the build's cook restricted to their union
+        bool prepareEmbeddedBundles(std::vector<CookedBundle>& embedded, uint64_t& stamp);
+        bool writeEmbeddedBundles(const std::vector<CookedBundle>& embedded, uint64_t stamp);
+        // content-bundles R50 to R62: what Protect Content gives this build or bundle export (null:
+        // none, so every step runs as it did before the feature, R57)
+        std::shared_ptr<const BuildProtection> protection;
+        // decides it at a build's start: a release build of a project with Protect Content loads the
+        // content keys (R53) and, on Android, the certificates it binds to (R61); false with the error set
+        bool prepareProtection(BuildMethod method);
+        // a protected Compile build's content (contentDir): Lua as bytecode, its manifest, then one
+        // encrypted pack at `packPath` (R50, R55); `packRootFiles` false leaves the files at the root
+        // but game.json and the icon loose (a desktop build's executable and libraries)
+        bool protectCompiledContent(const fs::path& packPath, bool packRootFiles);
+        // the export tree's content in a content root's layout (assets/, lua/, the cooked content at
+        // the root), the texture families `skip` names left out: what a protected Compile build packs
+        bool stageProtectedLayout(const fs::path& dir, const std::vector<std::string>& skip);
+        // R50: every file below `dir` but `exclude` (paths below it) into one pack of format version
+        // 2 at `output`, encrypted with the current content key; with the key block of a prebuilt
+        // player of `playerId` in its clear part (R59: a Compile build has its generated routine instead)
+        bool writeProtectedPack(const fs::path& dir, const fs::path& output, const std::vector<std::string>& exclude, const std::string& playerId,
+                                bool withKeyBlock, uint64_t& files, std::string& error);
+        // the Build Profile's Scene List as scene ids and the scenes they involve (absent: no list)
+        std::optional<std::vector<uint32_t>> profileSceneIds() const;
+        // game.json as writeGameConfig writes it, without copying the icon
+        void fillGameConfig(player::PlayerConfig& game);
         // assets-relative: the volumes some component ships with runtimeGeneration on (T6 R78)
         std::set<std::string> voxelKeptGenerators;
         std::map<std::string, std::shared_ptr<const voxel::BaseSource>> voxelTerrainBases;
@@ -392,6 +478,9 @@ namespace jasperengine::editor {
         // loaded (loadAndCookAllScenes); a source export has no such answer (every module allowed)
         ModuleUsage moduleUsage;
         bool moduleUsageKnown = false;
+        // with Runtime Shader Compilation off, what in the shipped scripts can ask for a shader
+        // variant the export did not cook (ModuleUsage's runtimeshaders evidence); empty with it on
+        std::vector<ModuleEvidence> scriptShaderNeeds;
         // the prebuilt build's player: the smallest installed variant with every needed module
         bool selectPlayerVariant();
         // the modules a Compile build compiles: those Project Settings allow, of the needed ones
@@ -411,6 +500,10 @@ namespace jasperengine::editor {
         // manifest, the executable a caller reads at once)
         bool holdFinish = false;
         bool keepBuildSymbols(const fs::path& executable);
+        // R60 of docs/specs/content-bundles.md: a release build's binaries carry no symbols (R62: a
+        // Development Build is not checked); a finding fails the build naming the file, what it
+        // carries and `fix`. executablesOnly: a desktop build, whose libraries are SDKs', not the engine's
+        bool checkReleaseSymbols(const std::vector<fs::path>& binaries, bool executablesOnly, const std::string& fix);
         // An Android Compile build (docs/specs/S103-android-compile-in-editor.md R3-R6, export/
         // ExporterAndroid.cpp): runExport's generation into the shared tree, then per ABI the native
         // library (instead of the desktop configure and build), then the player template repacked
@@ -498,14 +591,15 @@ namespace jasperengine::editor {
         bool stagePlayer();
         bool packContent();
         bool stageNotices();
-        bool writeContentManifest(bool prebuilt);
+        // `progress`: where the bar stands while it is written (after a finalizer: past the finalizer's)
+        bool writeContentManifest(bool prebuilt, float progress = 0.88f);
         bool finalizeLinux();
         bool finalizeWindows();
         // Build Settings > Windows > Code Signing: what stops it before anything is built ("" none or
         // off), and the signing of every .exe and .dll below `root` once nothing changes them any more
-        // (a prebuilt build's content manifest takes their signed hashes); a no-op when it is off
+        // (the content manifest, written after it, lists their signed hashes); a no-op when it is off
         std::string windowsSigningBlocker() const;
-        bool signWindowsBuild(const fs::path& root, bool prebuilt);
+        bool signWindowsBuild(const fs::path& root);
         bool finalizeMacOS();
         bool finalizeWeb();
         bool finalizeAndroid();
@@ -514,6 +608,9 @@ namespace jasperengine::editor {
         bool swapStagingIntoPlace();
         void discardStaging();
         void warn(const std::string& code, const std::string& message);
+        // W-SCRIPT-SHADER-VARIANTS: a compiled game or a source export without the runtime shader
+        // compiler, whose scripts can make objects drawn with variants it may not carry
+        void warnScriptShaderVariants();
         // ApplePrivacy::compose's warnings ("W-PRIVACY-...: message", else a plugin manifest's) as build warnings
         void warnPrivacy(const std::string& platform, const std::vector<std::string>& warnings);
         // NSUserTrackingUsageDescription in ios.plist_entries or ios.plist_xml
@@ -546,6 +643,10 @@ namespace jasperengine::editor {
         std::string applicationId() const;
     public:
         static std::string applicationIdOf(const Project& project, BuildPlatform platform, const std::string& appName);
+        // What a Compile build names its per-user data folder after (JASPERENGINE_APP_IDENTIFIER,
+        // System::getUserDataPath; the web's storage prefix): the build settings' Application
+        // Identifier, else the project's name when the identifier is the default every project shares
+        static std::string desktopDataIdentifier(const Project& settings, const std::string& projectName);
     private:
         fs::path getBuildCacheDir() const;
         // The compile tree every project with this build's kit and engine settings shares (the
@@ -621,6 +722,11 @@ namespace jasperengine::editor {
         // S53: every model source cooked for the families of the export, into
         // assets/je-cooked/models; a cook error fails the export, naming the file
         bool cookModels();
+        // The audio cook: every shipped clip whose Compression Format resolves to Vorbis for the export's
+        // platform is re-encoded in place (never bigger), on the build's jobs, through the cook cache;
+        // `clips` (the import table) is resolved again at a cooked clip's new rate
+        bool cookAudio(std::map<std::string, ClipImportSettings>& clips);
+        static constexpr uint64_t AUDIO_COOK_CACHE_BYTES = 1ull << 30;
         // False, with the error set, when an asset sits where the engine loads an FBX's import
         // from (<relPath>.glb, relative to the assets)
         bool checkFbxImportPathFree(const fs::path& relPath);
@@ -772,6 +878,8 @@ namespace jasperengine::editor {
         static const char* openEngineLicensePath();
         // licenses/dynamiclighting-LICENSE.txt: every game links the light effects and presets (S105 R88)
         static const char* dynamicLightingLicensePath();
+        // Every player links the CORTAO lookup table, even when it ships no AO shaders.
+        static const char* cortaoLicensePath();
         // licenses/vfx-lab-LICENSE.txt when the export holds material ported from VFX.LAB (VFX
         // AC44): a Visual Effect program (a library:vfx_* custom shader or the vfx_screen pass) or
         // the library:halftone pass among the shaders, or a built-in pattern or sprite image
@@ -782,9 +890,9 @@ namespace jasperengine::editor {
         // that notice written or removed (writeEffectLicense's part for it)
         bool writeVfxLicense();
 
-        // the first scene or prefab file with a Video Player playing an http(s) url ("" for none:
-        // Android exports then need no INTERNET for videos)
-        std::string videoUrlScene() const;
+        // the first scene or prefab file of `project` with a Video Player playing an http(s) url ("" for
+        // none: Android exports then need no INTERNET for videos)
+        static std::string videoUrlScene(const Project& project);
         // Project-relative form of a script root, empty when it falls outside the project.
         fs::path scriptDirRelativePath(const fs::path& scriptDir) const;
         // Script roots inside the exported project, as copyCppScripts() lays them out.
@@ -903,6 +1011,21 @@ namespace jasperengine::editor {
         // the manifest names of the Android permission keys and orientations (a Compile build's
         // AndroidManifest.xml and a prebuilt package's alike)
         static const char* androidPermissionName(const std::string& key);
+        // The <uses-permission> names ("android.permission.INTERNET") of an Android build of `project` with
+        // these settings, whichever way it is packaged: a Gradle project, a prebuilt player, an Android
+        // Compile template (#1133, #1032). The ticked ones; INTERNET (and ACCESS_NETWORK_STATE) for Internet
+        // Access "require", a Development Build (the remote console), Http in the code that ships or a video
+        // URL; VIBRATE and ACCESS_NETWORK_STATE for the scripts' System.vibrate and getInternetReachability.
+        // `codeDirs` (below `codeRoot`) hold the Lua, HTML UI documents and C++ scripts the build ships. With
+        // `report`, each addition is logged and native plugins without INTERNET are warned about
+        static std::vector<std::string> androidManifestPermissions(const Project& project, const AndroidProjectSettings& android,
+                                                                    bool development, const fs::path& codeRoot,
+                                                                    const std::vector<fs::path>& codeDirs, bool report = true);
+        // Project Settings > Player > Allow Insecure HTTP (plain http://) as every route of a build declares it to the
+        // platform: Android's network security config (localhost always; other hosts only when allowed) and Apple's
+        // App Transport Security in an Info.plist (local networking, or arbitrary loads when allowed)
+        static std::string androidNetworkSecurityConfig(bool allowInsecureHttp);
+        static void writeAppTransportSecurity(std::string& plist, bool allowInsecureHttp);
         static std::string escapeXml(const std::string& value);
         // a prebuilt web page: the markers filled, the head additions of the Compile shell, the loader tag
         static std::string composeWebPage(std::string page, const std::string& title, const std::string& headInclude, bool resize,
@@ -938,7 +1061,7 @@ namespace jasperengine::editor {
         static std::string webTreePathRefusal(const std::vector<fs::path>& roots, size_t maxEntries = 200000);
         static std::string webTreeRefusal(const std::vector<fs::path>& roots);
         // The folders a Web build of `project` takes files from (assets, Lua, C++ script folders)
-        static std::vector<fs::path> webSourceRoots(Project* project);
+        static std::vector<fs::path> webSourceRoots(const Project* project);
         // The environment the SDK's tools run in: this process's, with the SDK folders first on
         // PATH and EMSDK / EM_CONFIG / EMSDK_NODE / EMSDK_PYTHON set (what emsdk_env sets)
         static CommandRunner::Environment emscriptenEnvironment(const EmsdkInfo& sdk);

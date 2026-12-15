@@ -10,6 +10,7 @@
 #include "TerrainQualityPanel.h"
 #include "lighting/ExtractSun.h"
 #include "lighting/LightModeRules.h"
+#include "shortcuts/CommandCatalog.h"
 #include "Engine.h"
 #include "mcp/TerrainMaterialInfo.h"
 #include "animation/BoneOverlay.h"
@@ -54,6 +55,7 @@
 #include "profiler/Profile.h"
 #include "command/PlayChangeReview.h"
 #include "command/type/RemovePreservedComponentCmd.h"
+#include "command/type/SceneStringTablesCmd.h"
 #include "StreamPreserved.h"
 #include "DocumentFile.h"
 #include "window/CanvasScalerFields.h"
@@ -121,6 +123,11 @@
 #include "render/AtmospherePresets.h"
 #include "render/FogProfile.h"
 #include "render/RenderUtil.h"
+#include "render/SSAOFrameStats.h"
+#include "render/SSAOViews.h"
+#include "render/SystemRender.h"
+#include "device/QualityResolver.h"
+#include "window/profiler/FrameDebuggerWindow.h"
 #include "util/EntityClipboard.h"
 #include "command/type/ForkShaderCmd.h"
 #include "shader/ShaderManifest.h"
@@ -197,6 +204,8 @@
 #include "soloud_wav.h"
 
 #include <optional>
+#include <cmath>
+#include <string_view>
 #include <map>
 #include <type_traits>
 #include <cstdio>
@@ -309,6 +318,7 @@ static std::vector<editor::EnumEntry>& entriesTransparencyMode = *editor::Inspec
 static std::vector<editor::EnumEntry>& entriesCapsuleCastShadows = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCapsuleCastShadows);
 static std::vector<editor::EnumEntry>& entriesCapsuleDirection = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCapsuleDirection);
 // render-target framebuffers have no mipmaps, so only the non-mipmap filters apply
+static std::vector<editor::EnumEntry>& entriesCameraUpdateMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCameraUpdateMode);
 static std::vector<editor::EnumEntry>& entriesTextureFilter = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kTextureFilter, editor::reflect::enums::bit((int)TextureFilter::NEAREST) | editor::reflect::enums::bit((int)TextureFilter::LINEAR));
 // full filter set for a texture's minification (mipmap variants trigger mipmap generation)
 static std::vector<editor::EnumEntry>& entriesTextureMinFilter = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kTextureFilter);
@@ -525,8 +535,14 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
         case ScenePropertyInputType::SliderFloat:
             if constexpr (std::is_same_v<T, float>) {
                 // Slider that can be double-clicked to type an exact value (also allows values above the max).
-                ImGui::SetNextItemWidth(-1);
+                if (help.empty()) ImGui::SetNextItemWidth(-1);
                 changed = UIUtils::sliderFloatInput(("##" + propertyName).c_str(), &value, minValue, maxValue);
+                if (changed && (propertyName == "ssao_radius" || propertyName == "ssao_intensity" || propertyName == "ssao_bias")) {
+                    if (!std::isfinite(value) || (value <= 0.0f && sceneProject->scene->getSSAOMethod() == SSAOMethod::CORTAO)) {
+                        changed = false;
+                        ImGui::SetTooltip("%s must be %s.", label, !std::isfinite(value) ? "finite" : "greater than zero for CORTAO");
+                    }
+                }
             }
             break;
         case ScenePropertyInputType::ColorRGB:
@@ -543,6 +559,23 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
             }
             break;
         case ScenePropertyInputType::Combo:
+            if constexpr (std::is_same_v<T, SSAOMethod> || std::is_same_v<T, SSAOQuality> || std::is_same_v<T, SSAOCombine>) {
+                int current = static_cast<int>(value);
+                const auto choose = [&](const auto& options){
+                    return textfit::combo(("##" + propertyName).c_str(), &current, options, IM_ARRAYSIZE(options));
+                };
+                if constexpr (std::is_same_v<T, SSAOMethod>) {
+                    const char* methods[] = {"Classic", "CORTAO"};
+                    changed = choose(methods);
+                } else if constexpr (std::is_same_v<T, SSAOQuality>) {
+                    const char* qualities[] = {"Low", "Medium", "High"};
+                    changed = choose(qualities);
+                } else {
+                    const char* combinations[] = {"Multiply", "Minimum"};
+                    changed = choose(combinations);
+                }
+                if (changed) value = static_cast<T>(current);
+            }
             if constexpr (std::is_same_v<T, LightState>) {
                 const char* lightStateNames[] = { "Off", "On", "Auto" };
                 int currentItem = static_cast<int>(value);
@@ -689,7 +722,12 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
 
     if (changed) {
         cmd = new ScenePropertyCmd<T>(project, sceneProject->id, propertyName, value);
-        CommandHandle::get(sceneProject->id)->addCommand(cmd);
+        if (propertyName.compare(0, 5, "ssao_") == 0 && inputType != ScenePropertyInputType::SliderFloat) {
+            CommandHandle::get(sceneProject->id)->addCommandNoMerge(cmd);
+            cmd = nullptr;
+        } else {
+            CommandHandle::get(sceneProject->id)->addCommand(cmd);
+        }
     }
 
     if (ImGui::IsItemDeactivatedAfterEdit()) {
@@ -988,6 +1026,7 @@ void editor::InspectorWindow::requestAddComponent(){
 }
 
 void editor::InspectorWindow::stopTransientPreviews() {
+    stopSSAOCompare();
     stopSoundPreview();
     stopActionPreviewIfActive();
     // the fluid previews and the Paint Dye brush (play starts, a save, the window closes)
@@ -999,6 +1038,7 @@ void editor::InspectorWindow::stopTransientPreviews() {
 }
 
 void editor::InspectorWindow::clearSceneState(uint32_t sceneId) {
+    if (ssaoCompare.sceneId == sceneId) ssaoCompare = {};
     FluidEditorTools::forgetScene(sceneId);
     forgetSpriteFxScene(sceneId);
     // a Vertex Animator previewing in the closed scene: nothing to put back (its scene is gone)
@@ -1463,12 +1503,22 @@ editor::Command* textureAssignmentCmd(editor::Project* project, editor::ScenePro
     const bool spriteTexture = cpType == ComponentType::MeshComponent && id == "submeshes[0].material.baseColorTexture";
     const bool sprite = spriteTexture && sceneProject->scene->findComponent<SpriteComponent>(entity);
     const bool tilemap = spriteTexture && sceneProject->scene->findComponent<TilemapComponent>(entity);
-    if (!defaults.pixelsPerUnit || (!sprite && !tilemap))
+    // #1006: a Sprite's first image, its size and pivot never set, makes it native and From Frame
+    const editor::pixelart::FirstSpriteImage first = sprite ? editor::pixelart::firstSpriteImage(sceneProject->scene, entity, texture.getPath())
+                                                            : editor::pixelart::FirstSpriteImage();
+    if ((!defaults.pixelsPerUnit || (!sprite && !tilemap)) && !first.native)
         return new editor::PropertyCmd<Texture>(project, sceneProject->id, entity, cpType, id, texture, onValueChanged);
     auto* multi = new editor::MultiPropertyCmd();
     multi->addPropertyCmd<Texture>(project, sceneProject->id, entity, cpType, id, texture, onValueChanged);
-    multi->addPropertyCmd<float>(project, sceneProject->id, entity, sprite ? ComponentType::SpriteComponent : ComponentType::TilemapComponent,
-                                 "pixelsPerUnit", (float)*defaults.pixelsPerUnit);
+    if (defaults.pixelsPerUnit && (sprite || tilemap))
+        multi->addPropertyCmd<float>(project, sceneProject->id, entity, sprite ? ComponentType::SpriteComponent : ComponentType::TilemapComponent,
+                                     "pixelsPerUnit", (float)*defaults.pixelsPerUnit);
+    if (first.native) {
+        multi->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, ComponentType::SpriteComponent, "width", 0u);
+        multi->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, ComponentType::SpriteComponent, "height", 0u);
+    }
+    if (first.framePivot)
+        multi->addPropertyCmd<PivotPreset>(project, sceneProject->id, entity, ComponentType::SpriteComponent, "pivotPreset", PivotPreset::FRAME);
     return multi;
 }
 
@@ -2189,6 +2239,80 @@ void editor::InspectorWindow::drawSceneHtmlUi(SceneProject* sceneProject, ImGuiT
         "Project Settings > Graphics > HTML UI MSAA (Auto: 1 sample on phones and the web, 4 on desktop). More samples smooth "
         "rotated and curved edges at more GPU memory; rounded boxes and clips antialias at any count.");
     ImGui::EndTable();
+}
+
+// Scene Settings > Localization > String Tables (content-bundles R48): the tables the scene's texts
+// come from, so the bundle holding the scene carries them and no others. Every change is one step of
+// the scene's history.
+static void drawSceneStringTablesRows(editor::Project* project, editor::SceneProject* sceneProject, ImGuiTableFlags tableFlags){
+    ImGui::SeparatorText("Localization");
+    if (!ImGui::BeginTable("scene_string_tables_table", 2, tableFlags))
+        return;
+    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("String Tables").x + ImGui::GetStyle().CellPadding.x * 2.0f);
+    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("String Tables");
+    ImGui::SetItemTooltip("The String Tables this scene's texts come from. A content bundle holding the scene carries these tables "
+                          "(and those its UI documents, Text components and scripts name), not the other scenes' tables.");
+    ImGui::TableSetColumnIndex(1);
+
+    const uint32_t sceneId = sceneProject->id;
+    std::vector<AssetRef> tables = sceneProject->stringTables;
+    bool changed = false;
+    ImGui::BeginDisabled(sceneProject->playState != editor::ScenePlayState::STOPPED);
+    int removed = -1;
+    for (size_t i = 0; i < tables.size(); i++){
+        ImGui::PushID(static_cast<int>(i));
+        const bool missing = project->getAssetDatabase().getPath(tables[i].guid).empty();
+        if (ImGui::SmallButton("Remove")) removed = static_cast<int>(i);
+        ImGui::SameLine();
+        if (missing) ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "%s (missing)", tables[i].path.c_str());
+        else ImGui::TextUnformatted(tables[i].path.c_str());
+        ImGui::PopID();
+    }
+    if (removed >= 0){
+        tables.erase(tables.begin() + removed);
+        changed = true;
+    }
+
+    // Add: the project's tables not listed yet, or one dropped from the Project window
+    std::vector<AssetRef> candidates;
+    project->getAssetDatabase().forEachAsset([&](const editor::AssetDatabase::AssetInfo& info){
+        if (info.type != AssetType::StringTable) return;
+        if (std::none_of(tables.begin(), tables.end(), [&info](const AssetRef& listed){ return listed.guid == info.guid; }))
+            candidates.emplace_back(info.path, info.guid);
+    });
+    std::sort(candidates.begin(), candidates.end());
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##AddStringTable", candidates.empty() ? "No other String Tables" : "Add String Table...")){
+        for (const AssetRef& candidate : candidates){
+            if (ImGui::Selectable(candidate.path.c_str())){
+                tables.push_back(candidate);
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::BeginDragDropTarget()){
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("resource_files")){
+            for (const std::string& dropped : editor::Util::getStringsFromPayload(payload)){
+                AssetRef table;
+                std::string why;
+                const std::string relative = editor::FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(editor::FileUtils::pathFromUtf8(dropped)));
+                if (!editor::SceneStringTablesCmd::tableRef(*project, relative, table, why)) continue;
+                if (std::none_of(tables.begin(), tables.end(), [&table](const AssetRef& listed){ return listed.guid == table.guid; })){
+                    tables.push_back(table);
+                    changed = true;
+                }
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+    ImGui::EndDisabled();
+    ImGui::EndTable();
+    if (changed) editor::CommandHandle::get(sceneId)->addCommandNoMerge(new editor::SceneStringTablesCmd(project, sceneId, std::move(tables)));
 }
 
 // Unity's mask field label: Nothing, Everything, the one layer's name, or Mixed...
@@ -4276,7 +4400,22 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             }
             if (assign){
                 for (Entity& entity : entities){
-                    cmd = new PropertyCmd<AssetRef>(project, sceneProject->id, entity, cpType, id, assigned, settings.onValueChanged);
+                    // #1020: a Sprite's first image given as its sheet makes it native and From Frame
+                    // (pixelart::firstSpriteImage, as a first texture does)
+                    const editor::pixelart::FirstSpriteImage first = cpType == ComponentType::SpriteComponent && id == "sheet"
+                        ? editor::pixelart::firstSpriteImage(sceneProject->scene, entity, assigned.path)
+                        : editor::pixelart::FirstSpriteImage();
+                    if (first.native) {
+                        auto* multi = new editor::MultiPropertyCmd();
+                        multi->addPropertyCmd<AssetRef>(project, sceneProject->id, entity, cpType, id, assigned, settings.onValueChanged);
+                        multi->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, "width", 0u);
+                        multi->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, "height", 0u);
+                        if (first.framePivot)
+                            multi->addPropertyCmd<PivotPreset>(project, sceneProject->id, entity, cpType, "pivotPreset", PivotPreset::FRAME);
+                        cmd = multi;
+                    } else {
+                        cmd = new PropertyCmd<AssetRef>(project, sceneProject->id, entity, cpType, id, assigned, settings.onValueChanged);
+                    }
                     CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
                     finishProperty = true;
                 }
@@ -8399,6 +8538,222 @@ bool editor::InspectorWindow::offersAddSubmesh(Scene* scene, const std::vector<E
     return true;
 }
 
+namespace {
+    void inspectorBakedAOButton(){
+        const auto* command = editor::CommandCatalog::editor().find("lighting.bakedAO");
+        if (!command || !command->run) return;
+        if (ImGui::Button(command->name.c_str())) command->run({});
+        ImGui::SetItemTooltip("Open Lighting to bake AO into vertex colors or a texture. Baked AO remains visible with SSAO off.");
+    }
+
+    void inspectorSSAOStatus(const SSAOFrameStats& stats) {
+        const std::string_view reason = stats.reason;
+        std::string status;
+        if (reason == "tier_disabled") {
+            const auto tier = QualityResolver::getTier();
+            status = "Off on ";
+            status += tier ? DeviceNames::tierLabel(*tier) : "this device tier";
+            status += ". Check Game > Device.";
+        } else if (reason == "no_camera") {
+            status = "No camera rendering this view.";
+        } else if (reason == "pending") {
+            status = "Waiting for a matching AO frame.";
+        } else if (reason == "invalid_parameters") {
+            status = "Set Radius and Intensity above zero to use CORTAO.";
+        } else if (!stats.valid || reason == "unavailable") {
+            status = "No AO frame available for this view.";
+        } else if (stats.bypassed) {
+            status = "Comparing with screen AO off. Release to restore.";
+        } else if (reason == "disabled") {
+            status = "Screen AO is off in this view.";
+        } else if (stats.active || reason == "no_lit_receiver") {
+            if (std::string_view(stats.effective) == "cortao") {
+                const std::string_view quality = stats.quality;
+                status = "CORTAO ";
+                status += quality == "low" ? "Low" : quality == "high" ? "High" : "Medium";
+            } else {
+                status = reason == "fallback" ? "Classic fallback" : "Classic";
+            }
+            status += " · " + std::to_string(stats.samples) + " samples · "
+                + std::to_string(stats.width) + " x " + std::to_string(stats.height)
+                + " · " + std::to_string(stats.draws) + (stats.draws == 1 ? " draw" : " draws");
+            if (reason == "no_lit_receiver") status += "\nNo Lit receiver in this frame.";
+            if (std::string_view(stats.effective) == "cortao" && std::string_view(stats.quality) != stats.requestedQuality)
+                status += "\nQuality capped by the device tier.";
+        } else {
+            status = "No AO output in this frame.";
+        }
+        if (reason == "tier_disabled" || reason == "fallback" || reason == "no_camera" || reason == "unavailable" || reason == "invalid_parameters")
+            editor::textfit::wrappedColored(editor::Theme::Colors::WarningText, status.c_str());
+        else
+            editor::textfit::wrappedDisabled(status.c_str());
+        if (stats.valid && ImGui::BeginItemTooltip()) {
+            ImGui::Text("Frame %llu · Camera %u", (unsigned long long)stats.frame, (unsigned int)stats.camera);
+            if (stats.draws > 0) {
+                ImGui::Text("Requested %s · In use %s", stats.requested, stats.effective);
+                const std::string_view normals = stats.normalSource;
+                ImGui::TextUnformatted(normals == "gbuffer" ? "Normals from the G-buffer" :
+                    normals == "prepass" ? "Normals from the depth prepass" : "Normals reconstructed from depth");
+                ImGui::Text("Output %u x %u · %u Lit receivers", stats.outputWidth, stats.outputHeight, stats.receivers);
+                ImGui::Text("%s > %s", stats.rawPass, stats.finalPass);
+                if (stats.temporal) ImGui::TextUnformatted(stats.historyValid ? "History ready" : "Starting fresh history");
+            }
+            ImGui::EndTooltip();
+        }
+    }
+}
+
+void editor::InspectorWindow::stopSSAOCompare() {
+    if (ssaoCompare.frame < 0) return;
+    if (const auto renderer = ssaoCompare.renderer.lock()) {
+        renderer->setViewSSAOBypass(ssaoCompare.tag, false);
+        if (auto* host = project->getScene(ssaoCompare.sceneId)) host->needUpdateRender = true;
+        Backend::getApp().requestContinuousFrames(0.1);
+    }
+    ssaoCompare = {};
+}
+
+void editor::InspectorWindow::drawSceneSSAO(SceneProject* sceneProject, ImGuiTableFlags tableFlags) {
+    // The tab still belongs to the scene that started Play. The Inspector can
+    // point at either that scene or the replacement selected in the Hierarchy.
+    const uint32_t playing = project->getPlaySessionSceneId();
+    if (playing != NULL_PROJECT_SCENE && sceneProject->id != playing && project->getReplacingMainScene(playing) == sceneProject) {
+        sceneProject = project->getScene(playing);
+        if (!sceneProject) return;
+    }
+    const auto& rendered = SSAOViews::source(*project, *sceneProject);
+    if (!rendered.scene || (rendered.sceneType != SceneType::SCENE_3D && rendered.scene->getLightState() == LightState::OFF)) return;
+    const char* heading = "Screen Space Ambient Occlusion (SSAO)";
+    if (ImGui::CalcTextSize(heading).x + ImGui::GetStyle().SeparatorTextPadding.x * 2.0f > ImGui::GetContentRegionAvail().x) {
+        ImGui::Separator();
+        ImGui::TextWrapped("%s", heading);
+    } else {
+        ImGui::SeparatorText(heading);
+    }
+    if (&rendered != sceneProject) {
+        ImGui::TextWrapped("Playing %s (read-only). Stop Play and open that scene to edit AO.", rendered.name.c_str());
+        drawSceneSSAOPreview(*sceneProject, rendered);
+        return;
+    }
+    Scene* scene = sceneProject->scene;
+    if (!ImGui::BeginTable("scene_ssao_settings_table", 2, tableFlags)) return;
+    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Debug View") + ImGui::GetStyle().FramePadding.x * 2.0f);
+    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+    using Input = ScenePropertyInputType;
+    drawScenePropertyRow<bool>(sceneProject, "ssao_enabled", "Enabled", Input::Checkbox, -1, 0, 1,
+        "Darken contacts on Lit surfaces from the geometry visible to the camera. Off skips the screen AO passes.");
+    if (!scene->isSSAOEnabled()) {
+        ImGui::EndTable();
+        inspectorBakedAOButton();
+        return;
+    }
+
+    // Keep out-of-range Classic values intact until the artist chooses to change them.
+    const bool canSwitch = scene->getSSAOMethod() == SSAOMethod::CORTAO ||
+        (std::isfinite(scene->getSSAORadius()) && scene->getSSAORadius() > 0.0f &&
+         std::isfinite(scene->getSSAOIntensity()) && scene->getSSAOIntensity() > 0.0f);
+    ImGui::BeginDisabled(!canSwitch);
+    drawScenePropertyRow<SSAOMethod>(sceneProject, "ssao_method", "Method", Input::Combo, -1, 0, 1,
+        "Classic preserves the original shading. Try CORTAO for thin geometry and angled contacts. Switching keeps each method's settings.");
+    ImGui::EndDisabled();
+    drawScenePropertyRow<float>(sceneProject, "ssao_radius", "Radius", Input::SliderFloat, -1, 0.05f, 2.0f,
+        "Reach in world units. Larger values include more distant geometry. Double-click to enter an exact distance.");
+    drawScenePropertyRow<float>(sceneProject, "ssao_intensity", "Intensity", Input::SliderFloat, -1, 0.1f, 4.0f,
+        "Strength of contact shading. Raise it for darker creases.");
+    const bool cortao = scene->getSSAOMethod() == SSAOMethod::CORTAO;
+    if (cortao) {
+        drawScenePropertyRow<SSAOQuality>(sceneProject, "ssao_quality", "Quality", Input::Combo, -1, 0, 1,
+            "Low, Medium and High take 8, 12 and 16 geometry samples per pixel. Higher settings can reduce noise and cost more GPU time.");
+    } else {
+        drawScenePropertyRow<float>(sceneProject, "ssao_bias", "Bias", Input::SliderFloat, -1, 0, 0.1f,
+            "Increase to reduce self-shadowing on flat surfaces. Too much can erase fine contacts.");
+    }
+    drawScenePropertyRow<SSAOCombine>(sceneProject, "ssao_combine", "Combine", Input::Combo, -1, 0, 1,
+        "Multiply layers screen AO over material and vertex AO. Minimum keeps the darker visibility where they overlap.");
+    drawScenePropertyRow<bool>(sceneProject, "ssao_debug", "Debug View", Input::Checkbox, -1, 0, 1,
+        "Show filtered screen AO on receiving Lit surfaces. This unsaved setting records undo. Use Inspect AO to see the full buffer without editing the scene.");
+    ImGui::EndTable();
+    if (!canSwitch) textfit::wrappedColored(Theme::Colors::WarningText, "Set Radius and Intensity above zero to use CORTAO.");
+
+    if (cortao && ImGui::TreeNodeEx("Advanced##ssao_advanced", ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_NoTreePushOnOpen)
+        && ImGui::BeginTable("scene_ssao_advanced", 2, tableFlags)) {
+        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Temporal Filtering") + ImGui::GetStyle().FramePadding.x * 2.0f);
+        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+        drawScenePropertyRow<bool>(sceneProject, "ssao_bent_normals", "Bent Normals", Input::Checkbox, -1, 0, 1,
+            "Steer diffuse environment lighting toward open directions. Storing those directions uses more memory.");
+        drawScenePropertyRow<bool>(sceneProject, "ssao_temporal", "Temporal Filtering", Input::Checkbox, -1, 0, 1,
+            "Reuse earlier frames during camera motion to reduce shimmer. Check moving edges for trails.");
+        drawScenePropertyRow<bool>(sceneProject, "ssao_half_resolution", "Half Resolution", Input::Checkbox, -1, 0, 1,
+            "Estimate AO at half width and height, then resolve at full size. Fine contacts may soften.");
+        drawScenePropertyRow<bool>(sceneProject, "ssao_depth_pyramid", "Depth Pyramid", Input::Checkbox, -1, 0, 1,
+            "Build smaller depth images for distant samples. Extra passes may outweigh the savings at small radii.");
+        ImGui::EndTable();
+    }
+
+    drawSceneSSAOPreview(*sceneProject, rendered);
+    inspectorBakedAOButton();
+}
+
+void editor::InspectorWindow::drawSceneSSAOPreview(SceneProject& host, const SceneProject& rendered) {
+    App& app = Backend::getApp();
+    const SSAOViews views = SSAOViews::forScene(app, host);
+    bool game = views.gameVisible && (!views.sceneVisible || views.primaryGame != ssaoSecondary);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("In Use");
+    ImGui::SameLine();
+    if (views.sceneVisible && views.gameVisible) {
+        const char* names[] = {"Scene", "Game"};
+        int index = game ? 1 : 0;
+        ImGui::SetNextItemWidth(-1);
+        if (textfit::combo("##ssao_view", &index, names, IM_ARRAYSIZE(names))) {
+            game = index == 1;
+            ssaoSecondary = game != views.primaryGame;
+        }
+    } else if (views.sceneVisible || views.gameVisible) {
+        ImGui::TextUnformatted(game ? "Game" : "Scene");
+    } else {
+        textfit::wrappedDisabled("Show the Scene or Game view to compare AO.");
+        return;
+    }
+
+    const uint32_t tag = views.tag(game);
+    const SSAOFrameStats stats = views.snapshot(*project, rendered, game);
+    const auto renderer = rendered.scene ? rendered.scene->findSystem<RenderSystem>() : nullptr;
+    const char* actions[] = {"Hold to Compare", "Inspect AO"};
+    const float width = textfit::equalButtonWidth(actions, IM_ARRAYSIZE(actions));
+    const ImVec2 size(width > 0 ? width : -1.0f, 0);
+    const bool canCompare = stats.valid && (stats.active || stats.bypassed);
+    ImGui::BeginDisabled(!canCompare);
+    textfit::button(actions[0], size);
+    if (canCompare && windowOpen && ImGui::IsItemVisible() && ImGui::IsItemActive() && ImGui::IsItemHovered() &&
+        ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().AppFocusLost) {
+        if (ImGui::IsItemActivated() && renderer) {
+            stopSSAOCompare();
+            ssaoCompare = {renderer, host.id, tag, stats.camera, game, ImGui::GetFrameCount()};
+            renderer->setViewSSAOBypass(tag, true);
+        }
+        if (ssaoCompare.frame >= 0 && ssaoCompare.sceneId == host.id && ssaoCompare.tag == tag &&
+            ssaoCompare.game == game && ssaoCompare.camera == stats.camera && ssaoCompare.renderer.lock() == renderer) {
+            ssaoCompare.frame = ImGui::GetFrameCount();
+            host.needUpdateRender = true;
+            app.requestContinuousFrames(0.1);
+        }
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Hold for a visual comparison with screen AO off in this view. The GPU can still run the AO passes.");
+    if (width > 0) ImGui::SameLine();
+    ImGui::BeginDisabled(!stats.valid || !stats.draws || !stats.rawPass[0] || !stats.finalPass[0]);
+    if (textfit::button(actions[1], size)) {
+        app.getFrameDebuggerWindow()->inspectAO(host.id, game);
+        host.needUpdateRender = true;
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Open the resolved screen AO in Frame Debugger. Compare it with the raw samples there.");
+    inspectorSSAOStatus(stats);
+    if (stats.cavityValleys)
+        textfit::wrappedDisabled("Cavity also darkens creases. Try comparing with Cavity off.");
+}
+
 void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){
     beginTable(cpType, getLabelSize("Cull Below Screen Height"));
 
@@ -8716,8 +9071,8 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
     separatorText("Lighting");
     beginTable(cpType, getLabelSize("Contribute Baked Lighting"), "mesh_lighting");
     RowSettings contributeSettings;
-    contributeSettings.help = "Take part in the scene's baked lighting: with Cast Shadows on it occludes Mixed lights in the bake, with "
-                              "Receive Shadows on and a lightmap UV set it receives their baked shadows (needs a bake).";
+    contributeSettings.help = "With Cast Shadows on, this mesh occludes Mixed lights and nearby meshes in a scene AO bake. "
+                              "With Receive Shadows on and a lightmap UV set it receives baked shadows from Mixed lights.";
     propertyRow(RowPropertyType::Bool, cpType, "contributeBakedLighting", "Contribute Baked Lighting", sceneProject, entities, contributeSettings);
     // docs/specs/baked-probes-and-indirect.md R48
     RowSettings probeUsageSettings;
@@ -8737,6 +9092,9 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
             drawMeshLightmapHelp(sceneProject, entities[0]);
     }
     endTable();
+    // A Model's mesh fields can be read-only when its geometry is on child objects.
+    if (sceneProject->sceneType == SceneType::SCENE_3D &&
+            (entities.size() > 1 || !sceneProject->scene->findComponent<ModelComponent>(entities[0]))) inspectorBakedAOButton();
 
     // the morph target weights (Record keys them, animation clips 9.R5)
     drawBlendShapes(sceneProject, entities);
@@ -8902,6 +9260,7 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
 void editor::InspectorWindow::drawModelComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){
     // V1 R100: the way to vertex colors, which this GameObject holds (never the model's file)
     drawPaintVertexColorsButton(sceneProject, entities);
+    if (entities.size() == 1 && sceneProject->sceneType == SceneType::SCENE_3D) inspectorBakedAOButton();
     beginTable(cpType, getLabelSize("Model File"));
 
     prefabRowProperty = "filename";
@@ -9927,12 +10286,11 @@ void editor::InspectorWindow::drawSpriteComponent(ComponentType cpType, ScenePro
     settingsPixelRotation.enumEntries = enumEntries(reflect::enums::kPixelRotation);
     settingsPixelRotation.help = "Under a Pixel Perfect Camera: the camera's rotation policy, 90 Degree Steps or Rotate On Grid.";
 
-    const bool singleSheetSprite = entities.size() == 1 && !sceneProject->scene->getComponent<SpriteComponent>(entities[0]).sheet.empty();
     beginTable(cpType, getLabelSize("Pixels Per Unit"));
     propertyRow(RowPropertyType::Asset, cpType, "sheet", "Sprite", sceneProject, entities, settingsSheet);
     propertyRow(RowPropertyType::Enum, cpType, "drawMode", "Draw Mode", sceneProject, entities, settingsDrawMode);
     endTable();
-    if (singleSheetSprite) drawSpriteNativeSize(cpType, sceneProject, entities[0]);
+    drawSpriteNativeSize(cpType, sceneProject, entities);
     beginTable(cpType, getLabelSize("Pixels Per Unit"), "sprite_size");
     propertyRow(RowPropertyType::UInt, cpType, "width", "Width", sceneProject, entities, settingsInt);
     propertyRow(RowPropertyType::UInt, cpType, "height", "Height", sceneProject, entities, settingsInt);
@@ -10073,7 +10431,8 @@ void editor::InspectorWindow::drawSpriteComponent(ComponentType cpType, ScenePro
                                 && appliedRect.getWidth() == normalizedFrameRect.getWidth()
                                 && appliedRect.getHeight() == normalizedFrameRect.getHeight();
                     }
-                        bool isSizedToFrame = canResizeToFrame && sprite.width == frameWidth && sprite.height == frameHeight;
+                        // (a Native Size sprite takes each frame's size by itself, #1006)
+                        bool isSizedToFrame = canResizeToFrame && (sprite.isNativeSize() || (sprite.width == frameWidth && sprite.height == frameHeight));
 
                     float trailingWidth = arrowButtonSize.x
                             + ImGui::GetStyle().ItemSpacing.x + applyButtonSize.x
@@ -10339,10 +10698,44 @@ void editor::InspectorWindow::drawCameraComponent(ComponentType cpType, ScenePro
         filterSettings.enumEntries = &entriesTextureFilter;
 
         separatorText("Render Target");
-        beginTable(cpType, getLabelSize("Height"), "camera_framebuffer");
+        beginTable(cpType, std::max(getLabelSize("Render Shadows"), getLabelSize("Update Mode")), "camera_framebuffer");
         propertyRow(RowPropertyType::UInt, cpType, "framebufferWidth", "Width", sceneProject, entities, sizeSettings);
         propertyRow(RowPropertyType::UInt, cpType, "framebufferHeight", "Height", sceneProject, entities, sizeSettings);
         propertyRow(RowPropertyType::Enum, cpType, "framebufferFilter", "Filter", sceneProject, entities, filterSettings);
+
+        // scene-rendering-controls R24: when it renders, and whether its image has shadows
+        RowSettings updateSettings;
+        updateSettings.enumEntries = &entriesCameraUpdateMode;
+        updateSettings.help = "Every Frame renders each frame. When Visible renders when something drawn last frame showed its texture, "
+                              "or one showing it comes into view (frustum, not occlusion). Interval renders every Interval seconds of "
+                              "real time. Via Scripting renders only after camera:render(). A skipped frame keeps the last image.";
+        propertyRow(RowPropertyType::Enum, cpType, "updateMode", "Update Mode", sceneProject, entities, updateSettings);
+        if (camera.updateMode == CameraUpdateMode::INTERVAL){
+            RowSettings intervalSettings;
+            intervalSettings.indent = true;
+            intervalSettings.stepSize = 0.05f;
+            intervalSettings.format = "%.2f s";
+            intervalSettings.help = "Seconds between renders, unscaled: it keeps going at edit time and at time scale 0.";
+            propertyRow(RowPropertyType::FloatPositive, cpType, "updateInterval", "Interval", sceneProject, entities, intervalSettings);
+        }
+        RowSettings shadowSettings;
+        shadowSettings.help = "Off: its image shows no shadows and it makes no shadow map of its own.";
+        propertyRow(RowPropertyType::Bool, cpType, "renderShadows", "Render Shadows", sceneProject, entities, shadowSettings);
+
+        // what its Update Mode did in the last frame
+        if (entities.size() == 1 && camera.updateMode == CameraUpdateMode::WHEN_VISIBLE){
+            if (std::shared_ptr<RenderSystem> render = scene->getSystem<RenderSystem>()){
+                for (const RenderSystem::RenderTextureCameraStats& row : render->getRenderTextureCameraStats()){
+                    if (row.entity != entities[0] || !row.skipReason || std::strcmp(row.skipReason, "no_consumer") != 0)
+                        continue;
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(1);
+                    // (greyed; its ### id stays the same for find_ui_item and the UI probe)
+                    ImGui::Selectable("Skipped last frame: nothing visible shows this texture###camera_skipped_no_consumer", false,
+                                      ImGuiSelectableFlags_Disabled);
+                }
+            }
+        }
         endTable();
     }
 }
@@ -14610,6 +15003,15 @@ namespace {
 }
 
 void editor::InspectorWindow::show(){
+    // A held comparison is valid only while its button is still drawn and held. This also
+    // releases it on early returns for closed tabs, selection changes and collapsed windows.
+    struct FinishSSAOCompare {
+        InspectorWindow* inspector;
+        ~FinishSSAOCompare() {
+            const int held = inspector->ssaoCompare.frame;
+            if (held >= 0 && held != ImGui::GetFrameCount()) inspector->stopSSAOCompare();
+        }
+    } finishCompare{this};
     runDeferredCommands();
     if (materialAsset && !materialAsset->path.empty() && ImGui::GetFrameCount() > materialAssetFrame + 1) {
         leaveMaterialAsset();
@@ -15143,25 +15545,11 @@ void editor::InspectorWindow::show(){
 
                 drawScenePlanarReflections(sceneProject, tableFlags);
                 drawSceneWaterWakes(sceneProject, tableFlags);
+            }
 
-                ImGui::SeparatorText("Ambient Occlusion (SSAO)");
+            drawSceneSSAO(sceneProject, tableFlags);
 
-                if (ImGui::BeginTable("scene_ssao_settings_table", 2, tableFlags)) {
-                    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Intensity"));
-                    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-
-                    drawScenePropertyRow<bool>(sceneProject, "ssao_enabled", "Enabled", ScenePropertyInputType::Checkbox);
-
-                    if (jasperengine::editor::Catalog::getSceneProperty<bool>(sceneProject->scene, "ssao_enabled")) {
-                        drawScenePropertyRow<float>(sceneProject, "ssao_radius", "Radius", ScenePropertyInputType::SliderFloat, -1.0f, 0.05f, 2.0f);
-                        drawScenePropertyRow<float>(sceneProject, "ssao_intensity", "Intensity", ScenePropertyInputType::SliderFloat, -1.0f, 0.1f, 4.0f);
-                        drawScenePropertyRow<float>(sceneProject, "ssao_bias", "Bias", ScenePropertyInputType::SliderFloat, -1.0f, 0.0f, 0.1f);
-                        drawScenePropertyRow<bool>(sceneProject, "ssao_debug", "Debug View", ScenePropertyInputType::Checkbox);
-                    }
-
-                    ImGui::EndTable();
-                }
-
+            if (currentLightState != LightState::OFF) {
                 ImGui::SeparatorText("Reflections (SSR)");
 
                 if (ImGui::BeginTable("scene_ssr_settings_table", 2, tableFlags)) {
@@ -15379,8 +15767,9 @@ void editor::InspectorWindow::show(){
                 ImGui::EndTable();
             }
 
-            // every scene type: its screen documents
+            // every scene type: its screen documents and the String Tables of its texts
             drawSceneHtmlUi(sceneProject, tableFlags);
+            drawSceneStringTablesRows(project, sceneProject, tableFlags);
 
             ImGui::SeparatorText("Fixed Resolution");
             // R4: a Pixel Perfect Camera on the main camera drives the target instead

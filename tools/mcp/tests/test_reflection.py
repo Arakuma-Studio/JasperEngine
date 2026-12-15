@@ -76,6 +76,7 @@ def first_difference(actual: str, expected: str) -> str:
 # - a Light's worldDirection and a Mesh's or UI's worldAABB;
 # - a Terrain's ranges under Auto Ranges, set from the camera's far clip;
 # - of a mesh a component generates, the vertex counts of its submeshes and its bounds;
+# - a cube texture's hasEmptyFaces, derived from its faces' paths and no longer written (#1018);
 # - in the code: a mesh's vertexCount (set when it loads), a rigidbody's runtime flags and, of a mesh
 #   a component generates, the geometry (the scene file never held it, the code held it when a
 #   frame had made it).
@@ -101,13 +102,19 @@ def block_end(lines: list[str], start: int) -> int:
     return end
 
 
-def scene_golden_as_now(golden: str) -> str:
-    """A golden scene or prefab file without the lines this editor no longer writes"""
+def scene_golden_as_now(golden: str, *, scene_project: str = "") -> str:
+    """The frozen scene or prefab with the changes to what this editor saves."""
+    # SceneInputs.lua and Stencil.lua can enable AO at runtime. Even scenes saved with
+    # AO off now need both Classic programs in their shader list for a stripped build.
+    if scene_project in ("scene-inputs", "stencil"):
+        first_blit = golden.index("  - type: blit\n", golden.index("\nshaderKeys:\n"))
+        golden = golden[:first_blit] + "  - type: ssao\n  - type: ssaoblur\n" + golden[first_blit:]
+
     lines = golden.splitlines(keepends=True)
     dropped: set[int] = set()
     for i, line in enumerate(lines):
         text = line.strip()
-        if text.endswith(": " + VIEW_MASKED) or text.startswith("worldDirection: "):
+        if text.endswith(": " + VIEW_MASKED) or text.startswith("worldDirection: ") or text.startswith("hasEmptyFaces: "):
             dropped.add(i)
         elif text == "worldAABB:":
             dropped.update(range(i, block_end(lines, i)))
@@ -342,7 +349,8 @@ async def resave(ed: Editor, project: Path, name: str, mismatches: list[str], so
                 break
         actual = without_migrated_main_camera(normalized_scene(text), GOLDEN / name / (rel + ".golden"))
         compare_or_update(GOLDEN / name / (rel + ".golden"), actual, f"{name}/{rel}", mismatches,
-                          golden_filter=lambda golden: max_values_as_now(golden_rotations_by_name(scene_golden_as_now(golden)), actual))
+                          golden_filter=lambda golden: max_values_as_now(
+                              golden_rotations_by_name(scene_golden_as_now(golden, scene_project=name)), actual))
     prefabs = sorted(p.relative_to(project).as_posix() for p in project.rglob("*.prefab")
                      if ".jasperengine" not in p.parts)
     for rel in prefabs:

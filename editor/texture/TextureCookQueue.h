@@ -24,6 +24,7 @@
 #include "texture/TexturePrepare.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -161,6 +162,12 @@ namespace jasperengine::editor {
         };
         Progress getProgress() const;
         bool isBusy() const;
+        // #1001: the textures shown raw whose cook is queued, cooking, about to cook again or
+        // swapping in (decoded or not yet taken by update()): a capture of loaded content waits for
+        // them (TextureDataPool::getPendingReplacementCount, Engine::isSettledForCapture). A cook of
+        // a texture nobody shows is left out: a project's cook never holds a capture. A failed,
+        // cancelled or vanished cook leaves it; detach() clears it. `describe`: what (8 at most)
+        size_t pendingShownReplacements(std::string* describe = nullptr) const;
 
         // Blocks (pumping update()) until every cook of these paths × families is terminal, or
         // the timeout passes. Main thread. False on timeout.
@@ -186,9 +193,13 @@ namespace jasperengine::editor {
             int count = 0;
             int reported = 0;               // said on the Console (one line each time the queue settles)
             std::set<std::string> folders;  // assets-relative
+            // inferences an earlier rule wrote, written again (#1127): "assets/a.png: sprite -> default"
+            std::vector<std::string> corrections;
+            size_t correctionsReported = 0;
         };
         InferredWrites getInferredWrites() const;
         static std::string inferredWritesMessage(int count, const std::set<std::string>& folders);
+        static std::string inferredCorrectionsMessage(const std::vector<std::string>& corrections);
 
         TextureCookCache& getCache() { return cache; }
         void setMemoryBudget(uint64_t bytes);
@@ -207,6 +218,12 @@ namespace jasperengine::editor {
             int priority = Background;
             uint64_t epoch = 0;             // bumped by invalidate: a finished job of an older epoch is dropped
             bool queued = false;
+            // a cook that failed on a file that changed while it was read was cooked again once by
+            // itself; the next try waits for the watcher (sourceChanged)
+            bool reread = false;
+            // loaded through the raw path and shown so: its cook swaps in where it shows (until the
+            // cook ends: pendingShownReplacements)
+            bool shownRaw = false;
             uint64_t order = 0;
             std::shared_ptr<Job> job;
         };
@@ -236,8 +253,15 @@ namespace jasperengine::editor {
         std::vector<std::string> loaderInbox;   // loaded through the raw path: cook at Loaded priority
         std::vector<std::shared_ptr<Job>> running;
         std::vector<std::shared_ptr<SwapIn>> swaps;
-        std::deque<std::pair<std::string, std::string>> metaWrites;   // assetPath, YAML of inferred settings
+        struct MetaWrite {
+            std::string assetPath;
+            std::string yaml;               // the inferred settings
+            std::string replaces;           // the superseded inference they replace ("" none)
+        };
+        std::deque<MetaWrite> metaWrites;
         std::vector<std::string> cpuRequests;   // found cooked GPU-only by a CPU reader, for update()
+        // cooks that failed on a file still being written, and when they go again (update())
+        std::vector<std::pair<std::pair<std::string, int>, std::chrono::steady_clock::time_point>> rereads;
         std::set<std::string> cpuRecooks;       // their next cook goes CPU-readable
         std::set<std::string> cleanupWarned;    // "<asset>|<guard>": said on the Console (S46 R33)
         uint64_t sequence = 0;              // request order among equal priorities
@@ -255,6 +279,7 @@ namespace jasperengine::editor {
         void writeInferredSettings();
         void reportInferredWrites();
         void applyCpuRequests();
+        void startRereads();
         void scanProject();
         std::filesystem::path absoluteOf(const std::string& assetPath) const;
         std::string assetPathOf(const std::filesystem::path& absolute) const;

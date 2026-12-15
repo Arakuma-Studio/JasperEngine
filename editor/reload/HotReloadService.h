@@ -170,7 +170,8 @@ namespace jasperengine::editor {
         // Starts a reload on a worker. `work` decodes and returns the step that adopts it on
         // the main thread (false + error: it failed, the old one stays; true + error: it was
         // left out on purpose, a warning, no retry); a throw is a failure. A failure is retried
-        // once after 500 ms (a file still being written).
+        // once after 500 ms (a file still being written); one that failed on a file that changed
+        // since apply saw it is said at info, not as a problem: the watcher reports it again.
         using AdoptFn = std::function<bool(std::string& error)>;
         using WorkFn = std::function<AdoptFn()>;
         void startJob(const std::string& kind, const std::filesystem::path& path, WorkFn work, uint64_t texelBytes = 0);
@@ -230,6 +231,9 @@ namespace jasperengine::editor {
             bool retried = false;
             bool waitingRetry = false;
             uint64_t texelBytes = 0;
+            // the file before the reload read it (apply's stat; none outside an apply)
+            bool hasSeen = false;
+            watch::PathStat seen;
         };
         struct Batch {
             bool log = true;
@@ -303,7 +307,11 @@ namespace jasperengine::editor {
             uint64_t contentHash = 0;   // racy stats only
         };
         void stamp(const std::filesystem::path& path, const Seen* seen, uint64_t sequence);
-        void finishJob(Job& job, bool ok, const std::string& error, double ms, bool warning = false);
+        // what apply() stat'ed of each file before its handlers read them, while it runs (startJob
+        // keeps the file's: a reload that failed on a file still being written says so)
+        const std::map<std::string, Seen>* seenNow = nullptr;
+        // `changed`: it failed on a file that changed since apply saw it (an info line, no problem)
+        void finishJob(Job& job, bool ok, const std::string& error, double ms, bool warning = false, bool changed = false);
         void closeBatchIfDone(uint64_t id);
         void writeBatchLine(const Batch& batch);
         void pushRecord(Record record);

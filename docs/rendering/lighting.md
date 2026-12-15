@@ -1,8 +1,10 @@
-# Lighting after The Forge: tiles, capsules, contact shadows, OIT and hair; area lights and IES profiles
+# Lighting, ambient occlusion, shadows, transparency and hair
 
-Five lighting features of the forward renderer (spec `docs/specs/S57-forge-lighting.md`). Each is
-opt-in or follows the device tier, and costs nothing while it is off: no pass, no texture, no
-job and no shader variant.
+For contact shading that follows a moving object, see [Screen Space Ambient Occlusion](#screen-space-ambient-occlusion).
+For contacts that should stay visible from every camera, see [Baked Ambient Occlusion](../baked-lighting.md#baked-ambient-occlusion).
+
+The forward renderer's five features from [Lighting after The Forge](../specs/S57-forge-lighting.md)
+are opt-in or follow the device tier. Each costs nothing while off.
 
 | Feature | Where | Turned on by | What it costs when on |
 |---|---|---|---|
@@ -69,6 +71,71 @@ shadow cache (S10) valid and costs no shadow pass. **On** keeps the meshes' own 
 
 The Scene view draws a selected caster's capsules, with handles on their ends and sides to drag
 their length and radius (undoable).
+
+## Screen Space Ambient Occlusion
+
+Ambient occlusion (AO) estimates how much of the surroundings a surface can see. On Lit
+surfaces it darkens indirect light and reflections, leaving direct lights and emission
+alone. Both real-time methods use the main camera's visible depth. Geometry behind the
+camera or hidden by another object can disappear from the result.
+
+1. In a 3D scene, clear the selection. Open **Screen Space Ambient Occlusion (SSAO)** in
+   the Inspector and check **Enabled** (off by default). This setting is independent of
+   the post-processing stack.
+2. Frame a contact, such as a railing meeting a stair. **Classic**, the default **Method**,
+   tests 32 points around each pixel. Raise **Bias** (0.025 by default) if flat surfaces
+   shade themselves. Try **CORTAO** for thin or angled contacts. Set **Quality** to
+   Low, Medium (default) or High for 8, 12 or 16 surface samples per pixel.
+3. Set **Radius** to the reach in world units (default 0.5). Increase **Intensity**
+   (default 1) to darken partially covered areas. CORTAO needs positive values for both.
+4. Choose the Scene or Game view under **In Use** when both are visible. Press **Hold to
+   Compare** to see that view without screen AO. Release to restore it. Pan slowly across
+   the railing and check the edges for shimmer. Comparison leaves baked AO visible.
+
+**CORTAO** stands for Circular Occluder Ray-Traced Ambient Occlusion. It treats nearby
+depth samples as small disks and counts how many of 16 directions they block, counting
+each direction once even when disks overlap. An edge-aware filter smooths the estimate.
+This works without hardware ray tracing.
+
+### CORTAO advanced settings
+
+Start with all four off. Change one at a time and check the result in motion.
+
+| Advanced | When to try it | What to check |
+|---|---|---|
+| Bent Normals | Light comes mainly from one side, such as the sky above a ledge. | Diffuse sky and probe lighting favour open directions. Reflections and probes mixed with direct lights keep the surface normal. |
+| Temporal Filtering | Fine detail shimmers during camera movement. | A stationary camera uses the current image. Check moving edges for trails during a pan. |
+| Half Resolution | The screen AO pass costs too much. | Sampling at half width and height can lose thin contacts even after reconstruction to full size. |
+| Depth Pyramid | A large radius reaches across many pixels. | Coarser depth levels add passes. Check narrow gaps and measure the cost in the Profiler. |
+
+### Combining and checking AO
+
+Built-in Lit multiplies the occlusion map, vertex masks and any terrain or voxel occlusion.
+**Combine** controls how screen AO joins that result. With material visibility 0.6 and
+screen visibility 0.8, **Multiply** (default) gives 0.48. **Minimum** keeps the darker
+value, 0.6. Use it when both sources capture the same crease.
+If the crease stays too dark, check the material for duplicate masks and compare with
+the **Cavity** post-processing effect off.
+
+CORTAO also darkens environment reflections on clearcoat and sheen. Direct highlights
+on these layers keep their brightness. Classic keeps its original response.
+
+- **In Use** reports what the selected view drew, including its quality, samples, size and draw
+  count, or explains why AO is inactive. Hover for the camera, frame, source of normals and
+  number of Lit submeshes submitted with AO. A batch counts each submission it contains.
+  Rejected draws count as zero. If Game differs from Scene, check the simulated
+  [Device Tier](../device-tiers.md#game-view-device-simulation). Low disables both
+  methods by default and Medium caps CORTAO at 12 samples.
+- **Inspect AO** opens the Frame Debugger at **Resolved AO**. Switch to **Raw AO** to
+  see the input to the filter. **Visibility** displays the red channel in grayscale, white for fully open and
+  black for fully occluded. **Inspect AO** and **Hold to Compare** leave the scene
+  and undo history unchanged. Use the Profiler for timing.
+- **Debug View** shows filtered screen AO on its Lit receivers. It records an undo step
+  and resets on reload. Turn it off to return to normal shading. For the material's map and
+  vertex mask alone, choose **Material > Ambient Occlusion** in the Scene view.
+
+Custom post-processing passes can read the same screen visibility in each RGB channel
+of `u_ssaoTexture`. A fork of Lit keeps the AO calculation in its own shader.
 
 ## Contact shadows
 
@@ -177,11 +244,21 @@ A disc across two face files of a six-file sky is removed where each face finds 
 | Material > Shading Model and the hair values | `material.shadingModel` (`ShadingModel.STANDARD`, `HAIR`), `hairPrimaryColor` ... `hairRotation`, `hairFlowTexture` | the material's `pbr.hair` |
 | Capsule Shadow Caster | `CapsuleShadowCaster`: `castShadows`, `addCapsule`, `fitToSkeleton`, ... | `capsuleshadowcaster`: `castShadows`, `capsules` |
 | Scene > Capsule Shadows | `scene.capsuleShadowsEnabled`, `capsuleShadowIntensity`, `capsuleShadowSoftness` | `capsule_shadows_enabled`, `capsule_shadow_intensity`, `capsule_shadow_softness` |
+| Scene > Screen Space Ambient Occlusion | `scene.ssaoEnabled`, `ssaoMethod` (`SSAOMethod.CLASSIC`, `CORTAO`), `ssaoRadius`, `ssaoIntensity`, `ssaoBias`, `ssaoCombine` (`SSAOCombine.MULTIPLY`, `MINIMUM`), `ssaoDebug` | `ssao_enabled`, `ssao_method`, `ssao_radius`, `ssao_intensity`, `ssao_bias`, `ssao_combine`, `ssao_debug` |
+| CORTAO > Quality and Advanced | `scene.ssaoQuality` (`SSAOQuality.LOW`, `MEDIUM`, `HIGH`), `ssaoBentNormals`, `ssaoTemporal`, `ssaoHalfResolution`, `ssaoDepthPyramid` | `ssao_quality`, `ssao_bent_normals`, `ssao_temporal`, `ssao_half_resolution`, `ssao_depth_pyramid` |
 | Scene > Environment Lighting > Source, Sky/Equator/Ground Color | `scene.ambientMode` (`AmbientMode.COLOR`, `GRADIENT`), `ambientSkyColor`, `ambientEquatorColor`, `ambientGroundColor` | `ambient_mode`, `ambient_sky_color`, `ambient_equator_color`, `ambient_ground_color` |
 | Skybox > Extract Sun; texture importer Remove Sun Disc | (editor only) | `set_scene_settings` `extract_sun: {remove_sun_disc}`; `set_texture_import_settings` `remove_sun_disc` |
 | Project Settings > Graphics > Light Mode | (project setting) | `graphics.light_mode`: automatic, per_object, tiled |
 | Light > Type Area, Shape, Width, Height, Radius | `light.type` (`LightType.AREA`), `areaShape` (`AreaLightShape.RECTANGLE`, `DISC`), `areaWidth`, `areaHeight`, `areaRadius` | `light`: `type: "area"`, `areaShape`, `areaWidth`, `areaHeight`, `areaRadius` |
 | Light > IES Profile | `light.iesProfile` | `light`: `iesProfile` (an `.ies` path) |
+
+For stripped exports, use literal Lua properties such as
+`scene.ssaoMethod = SSAOMethod.CORTAO`. The exporter discovers switches by name.
+Constructing the property name at runtime can leave its shaders out of the player.
+
+For AO, read `get_render_stats` under `ssao` for the same view. The
+[agent guide](../mcp/guide/lighting.md#screen-space-ambient-occlusion-ssao) shows how to
+check the method in use and capture its visibility.
 
 `get_render_stats` reports `lighting`: the Light Mode and tier, the tiles' figures (lights in the
 view, the most and the average a tile, the lights dropped), the capsules, the contact shadows'

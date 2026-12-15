@@ -7,12 +7,14 @@
 #include "Export.h"
 #include "TagManager.h"
 #include "math/Ray.h"
+#include "math/Vector4.h"
 #include "math/Vector2.h"
 #include "math/Vector3.h"
 #include "physics/PhysicsQueryOptions.h"
 
 #include <atomic>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace jasperengine{
@@ -70,6 +72,12 @@ namespace jasperengine{
     };
 
     // Unity's Physics: layer collision matrix and layer-masked queries of the 3D world
+    // Physics.debugDrawColor (docs/specs/physics-gameplay-volumes.md R26)
+    enum class PhysicsDebugColor{
+        BODY_TYPE,
+        PHYSICS_MATERIAL
+    };
+
     class JASPERENGINE_API Physics{
     public:
         // Unity's Physics.IgnoreRaycastLayer, DefaultRaycastLayers and AllLayers: masks
@@ -101,6 +109,14 @@ namespace jasperengine{
         // physics_debug_queries). Off: nothing is recorded.
         static void setDebugDrawQueries(bool debugDrawQueries);
         static bool isDebugDrawQueries();
+        // What the collider lines' colours tell (docs/specs/physics-gameplay-volumes.md R26): the
+        // body type (default), or the physics material (a colour per .physicsmaterial, a Mesh
+        // Collider's slots and a heightfield's squares each in theirs; grey without one). Game view
+        // Physics > Color By, Lua Physics.debugDrawColor, configure_game_view physics_debug_color
+        static void setDebugDrawColor(PhysicsDebugColor color);
+        static PhysicsDebugColor getDebugDrawColor();
+        // the colour of a material in that view (a hash of its path; "" grey, a script's white)
+        static Vector4 debugMaterialColor(const std::string& path, bool scriptMade);
 
         // Every spatial query and the hits it returned since start, both worlds (the
         // "Physics queries" monitors take per-frame differences)

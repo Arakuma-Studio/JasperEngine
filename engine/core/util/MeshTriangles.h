@@ -33,6 +33,8 @@ namespace jasperengine {
             Attribute vertexAttr;
             Buffer* indexBuffer = NULL;
             Attribute indexAttr;
+            // the submesh it is (a mesh's material slot)
+            unsigned int submesh = 0;
         };
 
         // Submeshes commonly share one POSITION buffer and differ only in their indices,
@@ -52,8 +54,10 @@ namespace jasperengine {
         // The triangles of one mesh component, its vertices brought through toTarget; meshes
         // without an index buffer are plain triangle lists, a mirroring matrix's triangles are
         // wound back so they keep facing out
+        // triangleSlots (optional) gets each triangle's submesh, plus slotBase
         static void appendMeshTriangles(MeshComponent* mesh, const Matrix4& toTarget,
-                                        std::vector<Vector3>& vertices, std::vector<uint32_t>& indices);
+                                        std::vector<Vector3>& vertices, std::vector<uint32_t>& indices,
+                                        std::vector<uint32_t>* triangleSlots = nullptr, uint32_t slotBase = 0);
 
         // Hull, mesh and heightfield shapes read their geometry from an entity, and that
         // geometry can land several frames after Scene::load: models are parsed on a worker

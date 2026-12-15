@@ -43,6 +43,7 @@ namespace jasperengine{
     struct LineRendererComponent;
     struct LocalVolumetricFogComponent;
     struct FogZoneComponent;
+    struct PostProcessingVolumeComponent;
     struct MeshComponent;
     struct MeshPolygonComponent;
     struct MirrorComponent;
@@ -123,6 +124,14 @@ namespace jasperengine{
     struct VertexColorsComponent;   // V1
     struct VideoPlayerComponent;
     struct VisualEffectComponent;   // VFX R24
+    struct WorldMarkerComponent;    // indicators-camera-avoidance-stick-response R8
+    // docs/specs/physics-gameplay-volumes.md
+    struct LaunchPadComponent;
+    struct LaunchPad2DComponent;
+    struct AreaEffectorComponent;
+    struct AreaEffector2DComponent;
+    struct SurfaceEffectorComponent;
+    struct SurfaceEffector2DComponent;
     struct VolumetricCloudsComponent;
     struct VoxelVolumeComponent;
     struct VehicleDrivetrainComponent;   // S96

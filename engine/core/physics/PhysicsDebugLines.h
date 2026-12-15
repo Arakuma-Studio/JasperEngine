@@ -46,6 +46,8 @@ namespace jasperengine{
             bool valid = false;
             uint64_t signature = 0;
             std::vector<std::pair<Vector3, Vector3>> edges; // body-local space
+            // a mesh's: each edge's submesh slot (docs/specs/physics-gameplay-volumes.md R26)
+            std::vector<uint32_t> slots;
         };
 
         // A body pose: world position, rotation and the world scale its colliders are sized by
@@ -59,6 +61,9 @@ namespace jasperengine{
         // (source meshes are mapped through it). emit gets each line and its collider's index.
         static void bodyEdges(Scene* scene, Entity entity, const Transform& transform, const RigidbodyComponent& body, const Pose& pose,
                               std::vector<EdgeCache>& caches, const std::function<void(const Vector3&, const Vector3&, size_t)>& emit);
+        // the same, each line with its part too: a mesh edge's submesh slot, -1 elsewhere
+        static void bodyEdges(Scene* scene, Entity entity, const Transform& transform, const RigidbodyComponent& body, const Pose& pose,
+                              std::vector<EdgeCache>& caches, const std::function<void(const Vector3&, const Vector3&, size_t, int)>& emit);
 
         // The joint's lines in world space, the bodies at the poses poseOf gives (false: no body).
         // kind: 0 the joint (anchor to anchor), 1 helpers (anchor marks), 2 axes, 3 limits.

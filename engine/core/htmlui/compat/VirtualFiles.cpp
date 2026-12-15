@@ -5,8 +5,9 @@
 
 #include "io/Data.h"
 #include "io/FileData.h"
-#include "io/ResourcePack.h"
+#include "io/ContentFiles.h"
 #include "System.h"
+#include "pixelart/BitmapFont.h"
 #include "texture/CookedTextures.h"
 
 #include <cstdio>
@@ -35,6 +36,25 @@ namespace {
     Store& store(){
         static Store* instance = new Store();
         return *instance;
+    }
+
+    // the file itself, through `access` or the game's content (packed, a content bundle's, or
+    // loose: Android assets and the Web preload included), or the cooked texture a build ships in
+    // place of a source image, which the image loader reads
+    bool shippedFileExists(const FileAccess& access, const std::string& path){
+        if (access.exists)
+            return access.exists(path);
+        if (access.read){
+            std::string ignored;
+            return access.read(path, ignored);
+        }
+        if (path.empty())
+            return false;
+        // without reading the file (images can be large)
+        if (ContentFiles::exists(path))
+            return true;
+        CookedTextureEntry cooked;
+        return CookedTextures::find(path, cooked);
     }
 
 }
@@ -150,24 +170,10 @@ bool jasperengine::htmlui::compat::readAssetFile(const FileAccess& access, const
 bool jasperengine::htmlui::compat::assetFileExists(const FileAccess& access, const std::string& path){
     if (VirtualFiles::isVirtual(path))
         return VirtualFiles::exists(path);
-    if (access.exists)
-        return access.exists(path);
-    if (access.read){
-        std::string ignored;
-        return access.read(path, ignored);
-    }
-    if (path.empty())
-        return false;
-    // without reading the file (images can be large): the resource pack's index, else an open
-    // through the platform (Android assets and the Web preload included)
-    if (ResourcePack::contains(path))
+    if (shippedFileExists(access, path))
         return true;
-    FILE* file = System::instance().platformFopen(FileData::getSystemPath(path).c_str(), "rb");
-    if (file){
-        std::fclose(file);
-        return true;
-    }
-    // a build ships a cooked texture in place of its source image, which the image loader reads
-    CookedTextureEntry cooked;
-    return CookedTextures::find(path, cooked);
+    // a build ships a bitmap font as <name>.jfont in place of its source, which the font loader
+    // reads (R34): the same question, so a shipped game's @font-face is not reported 'not found'
+    const std::string cookedFont = pixelart::cookedBitmapFontPath(path);
+    return !cookedFont.empty() && shippedFileExists(access, cookedFont);
 }

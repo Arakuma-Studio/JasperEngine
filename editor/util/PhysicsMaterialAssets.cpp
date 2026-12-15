@@ -4,6 +4,7 @@
 #include "PhysicsMaterialAssets.h"
 
 #include "Project.h"
+#include "asset/ExcludedFolders.h"
 #include "command/CommandHandle.h"
 #include "command/type/MultiPropertyCmd.h"
 #include "command/type/WriteFilesCmd.h"
@@ -13,6 +14,7 @@
 #include "util/FileUtils.h"
 #include "util/ProjectFileWrites.h"
 
+#include <algorithm>
 #include <cctype>
 #include <fstream>
 #include <sstream>
@@ -130,4 +132,25 @@ bool PhysicsMaterialAssets::applyToObject(Project* project, uint32_t sceneId, En
     multi->setNoMerge();
     CommandHandle::get(sceneId)->addCommand(multi);
     return true;
+}
+
+std::vector<std::string> editor::PhysicsMaterialAssets::list(Project* project){
+    std::vector<std::string> files;
+    std::error_code ec;
+    const fs::path root = project->getAssetsPath();
+    for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
+         it != fs::recursive_directory_iterator(); it.increment(ec)){
+        if (ec) break;
+        const fs::path& path = it->path();
+        const std::string name = path.filename().string();
+        if (((!name.empty() && name[0] == '.') || ExcludedFolders::isExcluded(path)) && it->is_directory(ec)){
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (it->is_regular_file(ec) && isPhysicsMaterialFile(path.string())){
+            files.push_back(project->normalizeToAssetsRelative(path).generic_string());
+        }
+    }
+    std::sort(files.begin(), files.end());
+    return files;
 }

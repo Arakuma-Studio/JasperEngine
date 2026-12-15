@@ -137,6 +137,9 @@ namespace jasperengine::editor {
     class LightBaker {
     public:
         static LightBakeResult bake(const LightBakeInput& input, const LightBakeOptions& options = {});
+        // Build once on the worker. The returned test owns its tree and takes world-space rays
+        // (origin, unit direction, maximum distance), as vertexcolor::ApplyOptions does.
+        static std::function<bool(const Vector3&, const Vector3&, float)> occlusionTest(const LightBakeInput& input);
     };
 
 }

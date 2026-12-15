@@ -27,6 +27,7 @@
 #include "yaml-cpp/yaml.h"
 
 #include <functional>
+#include <list>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -57,12 +58,14 @@ namespace jasperengine::editor {
         // the component's id in the registry: its removal retires the group
         bool hasComponentId = false;
         ComponentId componentId = 0;
-        std::vector<std::pair<std::string, PreservedField>> fields;
+        // YAML::Node assignment writes through the old handle. Erasing a field or component
+        // must never shift its neighbours by assignment, or their authored values alias.
+        std::list<std::pair<std::string, PreservedField>> fields;
     };
 
     struct PreservedEntity {
         std::vector<std::pair<std::string, YAML::Node>> rootKeys;
-        std::vector<std::pair<std::string, PreservedComponent>> components;
+        std::list<std::pair<std::string, PreservedComponent>> components;
         std::vector<PreservedFieldGroup> fieldGroups;
 
         bool empty() const;
@@ -172,6 +175,9 @@ namespace jasperengine::editor {
         // before it threw there, S03 then kept the authored text): kept as a stand-in at a
         // component's top level, reported dropped below it ("invalid value (reason)")
         void unreadableValue(const YAML::Node& value, const std::string& reason);
+        // unreadableValue of a scalar holding a whole document (an inline particle effect): the
+        // issue says why, not the text
+        void unreadableDocument(const YAML::Node& value, const std::string& reason);
         // A value read, but resolved another way than it says (an Info issue: nothing is lost)
         void fallbackValue(const YAML::Node& value, const std::string& message);
         // The keys of a nested structure inside a component: an unknown one is reported dropped
@@ -185,6 +191,8 @@ namespace jasperengine::editor {
         std::string locate(const YAML::Node& root, const YAML::Node& target);
         // "Player/Arm": the entity's name below its Transform ancestors' names
         std::string entityPath(const EntityRegistry* registry, Entity entity);
+        // entityPath of the entity whose node is decoding (EntityScope), empty outside one
+        std::string currentEntityPath();
     }
 
     // ---- encoding ----
@@ -198,6 +206,9 @@ namespace jasperengine::editor {
         void applyRootKeys(const EntityRegistry* registry, Entity entity, YAML::Node& node);
         // A document block's stand-ins and unknown keys (the scene settings)
         void applyBlock(const EntityRegistry* registry, const std::string& block, YAML::Node& node);
+        // The authored value a save would write for a component field whose value did not read
+        // (d): held while the live value is what the load left; a null node otherwise
+        YAML::Node standIn(const EntityRegistry* registry, Entity entity, ComponentType type, const std::string& field);
     }
 
 }

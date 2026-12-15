@@ -282,9 +282,10 @@ BatchBreak RenderSystem::meshBatchForm(Entity entity, Signature signature, MeshC
 #ifdef JE_VIEW_DRAW_MODES
     // the Scene view's LOD Level and Overdraw Draw Modes tint each object's material colour, which
     // a batch's vertex colours already carry (each drawn alone takes the tint); Vertex Color draws
-    // the mesh's own vertex colours, which a batch's replace
-    if ((rv().drawMode == ViewDrawMode::LOD_LEVEL || rv().drawMode == ViewDrawMode::OVERDRAW || rv().drawMode == ViewDrawMode::VERTEX_COLOR) &&
-            !isDrawModeExempt(entity))
+    // the mesh's own vertex colours, which a batch's replace; the material channel modes read each
+    // object's own material block
+    if ((rv().drawMode == ViewDrawMode::LOD_LEVEL || rv().drawMode == ViewDrawMode::OVERDRAW || rv().drawMode == ViewDrawMode::VERTEX_COLOR ||
+         isMaterialChannelDrawMode(rv().drawMode) || rv().drawMode == ViewDrawMode::RENDER_COST) && !isDrawModeExempt(entity))
         return BatchBreak::DISABLED;
 #endif
     if (signature.test(scene->getComponentId<InstancedMeshComponent>()) || mesh.spriteInstanced)
@@ -1434,7 +1435,7 @@ void RenderSystem::refreshSubmeshTextures(Submesh& submesh, bool receiveLights, 
         ShaderData& shaderData = submesh.shader.get()->shaderData;
         const TextureBindMark bindMark = markTextureBinding();
         if (loadPBRTextures(submesh.material, shaderData, submesh.render, receiveLights, drawnBaseColor(submesh)) &&
-                loadPbrExtTextures(submesh, shaderData, submesh.render) &&
+                loadPbrExtTextures(submesh, submesh.pbrMaps, shaderData, submesh.render) &&
                 bindShaderTextures(libraryBindings, submesh.render, drawnShaderTextures(submesh))){
             submesh.needUpdateTexture = false;
             submesh.needRebindTexture = false;

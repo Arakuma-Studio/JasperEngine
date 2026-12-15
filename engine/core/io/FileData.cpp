@@ -7,8 +7,10 @@
 #include "FileData.h"
 #include "io/UserDataOverride.h"
 #include "Data.h"
+#include "io/ContentFiles.h"
 #include "ResourcePack.h"
 #include "System.h"
+#include <cstdio>
 #include <vector>
 
 using namespace jasperengine;
@@ -130,6 +132,16 @@ void jasperengine::setUserDataOverride(const std::string& folder) {
 
 const std::string& jasperengine::getUserDataOverride() {
     return userDataOverride();
+}
+
+std::string FileData::withoutAssetsFolder(const std::string& path){
+    static const std::string prefix = "assets/";
+    return path.compare(0, prefix.size(), prefix) == 0 ? path.substr(prefix.size()) : std::string();
+}
+
+bool FileData::isAssetReadable(const std::string& path){
+    // the content read interface's answer: a file only a bundle that is not active holds is not there
+    return ContentFiles::exists(path);
 }
 
 std::string FileData::getSystemPath(std::string path){

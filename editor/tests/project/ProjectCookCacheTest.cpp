@@ -4,12 +4,15 @@
 // The project's own CMake build reads what a game reads (S98 REQ-2, AC4): a scene save cooks the
 // scene and the build's prefabs into <internal>/cooked, beside the game.json naming them, and no
 // generated C++ per scene or prefab is written; the generated scene_*/prefab_* an older editor
-// left in <internal>/generated go when the project opens.
+// left in <internal>/generated go when the project opens. A cooked prefab is named after its GUID
+// (content-bundles R12), whatever else the build holds.
 
 #include "asset/FileOpsTestProject.h"
 
 #include <gtest/gtest.h>
 
+#include "cook/GameConfig.h"
+#include "cook/SceneCooker.h"
 #include "player/PlayerConfig.h"
 #include "serialization/CookedScene.h"
 
@@ -162,6 +165,88 @@ TEST_F(ProjectCookPassTest, AScenePerFrameWritesWhatOneFrameDid) {
     EXPECT_FALSE(project->getCookProgress().active);
     project->prepareScriptBuild();
     EXPECT_EQ(cooked(), passed);
+}
+
+namespace {
+
+    // the fixture (Bullet, Enemy and Wheel in its build) with one more prefab, Apple, in none of its
+    // scenes: it sorts before the others
+    class CookedPrefabNamesTest : public FileOpsProjectTest {
+    protected:
+        void prepare() override {
+            std::string apple = dir.read("prefabs/Wheel.prefab");
+            const std::string guid = "guid: f0f0f0f0f0f0f0f0f0f0f0f0f0f00002";
+            ASSERT_NE(apple.find(guid), std::string::npos);
+            apple.replace(apple.find(guid), guid.size(), "guid: a0a0a0a0a0a0a0a0a0a0a0a0a0a00004");
+            dir.write("prefabs/Apple.prefab", apple);
+        }
+
+        // what a build cooks of the prefabs, file -> bytes
+        std::map<std::string, std::vector<uint8_t>> cooked(std::vector<editor::cook::CookedPrefabInfo>& prefabs) {
+            std::vector<editor::cook::CookedFileBytes> files;
+            prefabs.clear();
+            editor::cook::SceneCooker::cookPrefabs(project.get(), files, prefabs);
+            std::map<std::string, std::vector<uint8_t>> out;
+            for (editor::cook::CookedFileBytes& file : files)
+                if (file.relativePath.rfind("prefabs/", 0) == 0) out[file.relativePath] = std::move(file.bytes);
+            return out;
+        }
+    };
+
+}
+
+// Two builds of a project name a prefab alike, whatever else they hold: content exported apart (a
+// bundle) names it as the base game does. Red before R12: prefabs/<position in the build's list>.jpfb,
+// so a prefab sorting first renamed (and renumbered) every other
+TEST_F(CookedPrefabNamesTest, ACookedPrefabIsNamedAfterItsGuidWhateverElseTheBuildHolds) {
+    std::vector<editor::cook::CookedPrefabInfo> prefabs;
+    const std::map<std::string, std::vector<uint8_t>> first = cooked(prefabs);
+    std::vector<std::string> names, files;
+    for (const editor::cook::CookedPrefabInfo& prefab : prefabs) {
+        names.push_back(prefab.name);
+        files.push_back(prefab.file);
+        EXPECT_EQ(prefab.file, "prefabs/" + prefab.guid + ".jpfb") << prefab.name;
+        EXPECT_TRUE(first.count(prefab.file)) << prefab.file;
+    }
+    // (in path order: the order a game registers them in, which gives Lua's handles)
+    EXPECT_EQ(names, (std::vector<std::string>{"prefabs/Bullet", "prefabs/Enemy", "prefabs/Wheel"}));
+    EXPECT_EQ(files, (std::vector<std::string>{"prefabs/b0b0b0b0b0b0b0b0b0b0b0b0b0b00003.jpfb", "prefabs/e0e0e0e0e0e0e0e0e0e0e0e0e0e00001.jpfb",
+                                               "prefabs/f0f0f0f0f0f0f0f0f0f0f0f0f0f00002.jpfb"}));
+    EXPECT_EQ(first.size(), 3u);
+
+    // game.json names them by GUID, with no id: a game hands out the ids when it registers them
+    editor::cook::GameConfigTarget target;
+    target.fallbackName = "game";
+    target.prefabs = prefabs;
+    const nlohmann::json game = editor::cook::makeGameConfig(*project, target).toJson();
+    ASSERT_EQ(game["prefabs"].size(), 3u);
+    for (const nlohmann::json& entry : game["prefabs"]) {
+        EXPECT_FALSE(entry.contains("id")) << entry.dump();
+        EXPECT_EQ(entry["file"], "prefabs/" + entry["guid"].get<std::string>() + ".jpfb") << entry.dump();
+    }
+    player::PlayerConfig read;
+    std::string error;
+    ASSERT_TRUE(player::PlayerConfig::fromJson(game, read, error)) << error;
+    ASSERT_EQ(read.prefabs.size(), 3u);
+    EXPECT_EQ(read.prefabs[1].guid, "e0e0e0e0e0e0e0e0e0e0e0e0e0e00001");
+    EXPECT_EQ(read.prefabs[1].name, "prefabs/Enemy");
+
+    // a prefab that sorts first joins the build: the others keep their files, byte for byte
+    project->setStandalonePrefabs({"prefabs/Apple.prefab"});
+    std::vector<editor::cook::CookedPrefabInfo> added;
+    const std::map<std::string, std::vector<uint8_t>> withApple = cooked(added);
+    ASSERT_EQ(added.size(), 4u);
+    EXPECT_EQ(added.front().name, "prefabs/Apple");
+    EXPECT_EQ(added.front().file, "prefabs/a0a0a0a0a0a0a0a0a0a0a0a0a0a00004.jpfb");
+    for (const auto& [file, bytes] : first) {
+        ASSERT_TRUE(withApple.count(file)) << file << " was renamed";
+        EXPECT_EQ(withApple.at(file), bytes) << file;
+    }
+
+    // ...and leaves it: the build is what it was
+    project->setStandalonePrefabs({});
+    std::vector<editor::cook::CookedPrefabInfo> removed;
+    EXPECT_EQ(cooked(removed), first);
 }
 
 }  // namespace ProjectCookCacheTest_cpp

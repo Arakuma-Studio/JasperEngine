@@ -95,4 +95,28 @@ TEST_F(EngineCanvasTest, WithoutAScreenInitSeesThePreferredSizeAndTheChangeComes
     EXPECT_EQ(takeLog(), "canvas2400x1080 update");
 }
 
+// #1083: Screen.width / height are the view's pixels (Unity's Screen.width / height, not the canvas),
+// read live: a rotation changes them
+TEST_F(EngineCanvasTest, ScreenSizeIsTheViewInPixels) {
+    Engine::setScalingMode(Scaling::FITHEIGHT);
+    Engine::setCanvasSize(1920, 1080);
+    ScreenSystem screen;
+    screen.width = 2400;
+    screen.height = 1080;
+    screen.luaPath = system.luaPath;
+    System* previous = SystemTestAccess::swap(&screen);
+    EngineTestAccess::setViewLoaded(true);
+    Engine::systemViewChanged();
+    const std::string before = lua("return Screen.width .. 'x' .. Screen.height");
+    screen.width = 1080;
+    screen.height = 2400;
+    Engine::systemViewChanged();
+    const std::string after = lua("return Screen.width .. 'x' .. Screen.height");
+    const std::string canvas = lua("return Engine.canvasWidth .. 'x' .. Engine.canvasHeight");
+    SystemTestAccess::swap(previous);
+    EXPECT_EQ(before, "2400x1080");
+    EXPECT_EQ(after, "1080x2400") << "after the rotation";
+    EXPECT_NE(canvas, after) << "the canvas is another size";
+}
+
 }  // namespace EngineCanvasTest_cpp

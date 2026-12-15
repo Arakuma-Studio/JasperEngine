@@ -6,12 +6,18 @@
 # must match (tools/mcp/pngdiff.py --tolerance 24 --max-fraction 0.01). Needs the editor
 # (tools/build.sh linux) and the player runtimes (tools/build.sh players).
 #
-#   tools/ci/parity.sh [fixture...]        # default: every Lua-only fixture
+#   tools/ci/parity.sh [--shard K/N] [fixture...]   # default: every Lua-only fixture
 #
 # Frames and diffs go to build/parity/<fixture>/. Exit 1 when any fixture differs or fails.
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
+SHARD=""
+if [[ "${1:-}" == --shard ]]; then
+    [[ $# -ge 2 && "$2" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || { echo "parity.sh: --shard expects K/N" >&2; exit 2; }
+    SHARD="$2"
+    shift 2
+fi
 fixtures=("$@")
 if [[ ${#fixtures[@]} -eq 0 ]]; then
     for dir in tools/fixtures/*/; do
@@ -24,6 +30,17 @@ if [[ ${#fixtures[@]} -eq 0 ]]; then
         if find "$dir" -name '*.cpp' -not -path '*/assets/*' | grep -q .; then continue; fi
         fixtures+=("$dir")
     done
+fi
+if [[ -n "$SHARD" ]]; then
+    k="${SHARD%/*}"
+    n="${SHARD#*/}"
+    (( k >= 1 && k <= n )) || { echo "parity.sh: invalid --shard $SHARD" >&2; exit 2; }
+    sharded=()
+    for ((i = 0; i < ${#fixtures[@]}; i++)); do
+        (( i % n == k - 1 )) && sharded+=("${fixtures[$i]}")
+    done
+    fixtures=("${sharded[@]}")
+    echo "parity.sh: shard $SHARD (${#fixtures[@]} fixture(s))"
 fi
 status=0
 for dir in "${fixtures[@]}"; do

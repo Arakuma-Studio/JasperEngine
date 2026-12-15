@@ -20,7 +20,8 @@ references give, its `reason`, `cpu_readable`), `resolved` per platform, `warnin
 
 When a texture first gets settings its type is inferred from what references it, and written to
 its `.meta` (`import.textureImporter`): a normal slot (material or glTF `normalTexture`, a shader's
-`@texture ... normal`) gives `normal`; sprites, tilemaps, particles `sprite`; UI images `ui`;
+`@texture ... normal`) gives `normal`; the image a sprite, tilemap or particle draws `sprite` (its
+shader's other textures follow their `@texture` line); UI images `ui`;
 occlusion slots `single_channel`; `.hdr` / `.exr` `hdr`; otherwise `default`. A reference that
 does not fit the stored type is a warning (`warnings`, the Inspector, `check`).
 
@@ -32,7 +33,7 @@ does not fit the stored type is a warning (`warnings`, the Inspector, `check`).
 | `shape` | 2d, cube (a 4:3 / 3:4 cross in one file) |
 | `srgb` | colour (true) or data (false); the type's default otherwise |
 | `alpha_source`, `alpha_is_transparency` | none, input, from_gray; fill transparent texels' colour |
-| `readable` | keep the pixels CPU-readable (uncompressed): Lua `getData`, custom readers |
+| `readable` | keep the pixels CPU-readable (uncompressed): Lua `getData`, `getPixel`, `setPixel`, custom readers |
 | `max_size`, `resize_filter` | 32..16384 (a power of two, default 2048); box, triangle, mitchell, catmull_rom |
 | `mipmaps`, `mip_filter`, `mip_limit` | mips on/off (sprites and UI default off), their filter, the most levels kept |
 | `preserve_coverage`, `alpha_cutoff` | keep alpha-tested foliage as thick in every mip; 0..1 |
@@ -75,6 +76,8 @@ Lua: `Engine.setTextureQuality(0..3)` drops top mips of streamable textures (Uni
 Mipmap Limit), `Engine.setTextureMemoryBudget(mb)` caps resident textures,
 `Engine.isTextureFormatSupported("ASTC_6x6")`; a `Texture`'s `width`/`height` stay the source's
 size (layout never moves), `getStoredWidth()`, `isCompressed()`, `getGpuFormat()`. `getData()`
-on a compressed texture is empty: set `readable`. Project Settings > Texture holds the per
+on a compressed texture is empty: set `readable`. A `readable` texture keeps its pixels on the CPU
+(its width x height x 4 bytes in the game) and takes Lua's `getPixel`/`setPixel`/`apply()`
+(lua-api.md, Texture pixels); `Texture.create(w, h)` makes a writable one at runtime. Project Settings > Texture holds the per
 platform defaults the export applies. The Game view's texture button renders with another
 family's cooks (decoded on the CPU when this GPU cannot sample them).
