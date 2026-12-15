@@ -1148,6 +1148,12 @@ YAML::Node editor::Stream::encodeModelComponent(const ModelComponent& model) {
     if (!model.animationEntities) node["animationEntities"] = false;
     // written only when on, so files with models save as before; a missing key reads as off
     if (model.preserveHierarchy) node["preserveHierarchy"] = true;
+    // Removed Parts (#1061): written only when there are some, so files with models save as before
+    if (!model.removedParts.empty()) {
+        YAML::Node removed(YAML::NodeType::Sequence);
+        for (const std::string& part : model.removedParts) removed.push_back(part);
+        node["removedParts"] = removed;
+    }
 
     node["skeleton"] = static_cast<uint32_t>(model.skeleton);
     // Wear on Skeleton: written only when set, so files with models save as before
@@ -1233,6 +1239,13 @@ ModelComponent editor::Stream::decodeModelComponent(const YAML::Node& node, cons
             } catch (const YAML::Exception&) {
                 model.preserveHierarchy = false;
             }
+        }
+    }
+    // a missing key reads as none, never as the old value (a cleared override decodes onto the prefab's)
+    model.removedParts.clear();
+    if (const YAML::Node removed = node["removedParts"]; removed && removed.IsSequence()) {
+        for (const auto& part : removed) {
+            if (part.IsScalar()) model.removedParts.push_back(part.Scalar());
         }
     }
     if (node["skeleton"]) model.skeleton = static_cast<Entity>(YamlNumbers::as<uint32_t>(node["skeleton"]));
