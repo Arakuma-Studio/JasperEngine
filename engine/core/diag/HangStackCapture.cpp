@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #if defined(_WIN32)
@@ -15,6 +16,9 @@
 #endif
 #include <windows.h>
 #include <dbghelp.h>
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002 // (not in every SDK's headers)
+#endif
 #elif !defined(__EMSCRIPTEN__)
 #include <csignal>
 #include <cstdlib>
@@ -60,6 +64,51 @@ char capturedText[16384]{};
 // in a module loads its PDB (hundreds of MB in a debug build), which the warm-up started
 // beside the watchdog usually has done already
 constexpr DWORD symbolWaitMs = 5000;
+// How long the main thread stays suspended for a walk: past it the capture gives up and resumes it
+constexpr DWORD walkDeadlineMs = 250;
+// The helper (kept for its priority during a walk; its lifetime is the process's) and the
+// high-resolution timer that ends the wait on the deadline (Windows 10 1803+; nullptr: the plain
+// timed wait, to the 15.6 ms system tick)
+HANDLE helperThread = nullptr;
+HANDLE deadlineTimer = nullptr;
+std::atomic<bool> priorityFailureReported{false};
+
+// While the main thread is suspended, the caller that resumes it and the helper that walks it run
+// TIME_CRITICAL: on a machine saturated by normal-priority threads they would wait for the CPU
+// in turn, the main thread suspended meanwhile (and the walk timing out). Back to the previous
+// priority when it goes out of scope; left as it is when it cannot be raised.
+struct SuspendedWindowPriority {
+    HANDLE thread;
+    int previous;
+    bool raised = false;
+    explicit SuspendedWindowPriority(HANDLE target) : thread(target), previous(target ? GetThreadPriority(target) : THREAD_PRIORITY_ERROR_RETURN) {
+        if (previous == THREAD_PRIORITY_ERROR_RETURN) return;
+        raised = SetThreadPriority(thread, THREAD_PRIORITY_TIME_CRITICAL) != FALSE;
+        if (!raised && !priorityFailureReported.exchange(true)) {
+            std::fprintf(stderr, "JASPERENGINE HANG: the stack capture cannot raise a thread's priority (error %lu): it runs at the normal one\n",
+                         static_cast<unsigned long>(GetLastError()));
+        }
+    }
+    ~SuspendedWindowPriority() {
+        if (raised) SetThreadPriority(thread, previous);
+    }
+    SuspendedWindowPriority(const SuspendedWindowPriority&) = delete;
+    SuspendedWindowPriority& operator=(const SuspendedWindowPriority&) = delete;
+};
+
+// The walk, or the deadline: WAIT_OBJECT_0 when the helper walked in time
+DWORD waitForWalk() {
+    LARGE_INTEGER due;
+    due.QuadPart = -static_cast<LONGLONG>(walkDeadlineMs) * 10000; // relative, in 100 ns units
+    if (deadlineTimer && SetWaitableTimer(deadlineTimer, &due, 0, nullptr, nullptr, FALSE)) {
+        const HANDLE both[2] = {walkedEvent, deadlineTimer};
+        // (the tick-bound timeout behind the timer, should it never fire)
+        const DWORD waited = WaitForMultipleObjects(2, both, FALSE, walkDeadlineMs + 50);
+        CancelWaitableTimer(deadlineTimer);
+        return waited == WAIT_OBJECT_0 ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
+    }
+    return WaitForSingleObject(walkedEvent, walkDeadlineMs);
+}
 
 DWORD machineFrame(CONTEXT& context, STACKFRAME64& frame) {
     frame.AddrPC.Mode = frame.AddrFrame.Mode = frame.AddrStack.Mode = AddrModeFlat;
@@ -325,9 +374,10 @@ void initializeMainThreadCapture() {
             std::lock_guard<std::timed_mutex> lock(Backtrace::dbgHelpMutex());
             Backtrace::initializeSymbolsLocked();
         }
-        HANDLE helper = CreateThread(nullptr, 0, walkMain, nullptr, 0, nullptr);
-        if (!helper) return;
-        CloseHandle(helper); // lifetime is the process's; no join can hold up shutdown
+        helperThread = CreateThread(nullptr, 0, walkMain, nullptr, 0, nullptr);
+        if (!helperThread) return;
+        // (never joined: no join can hold up shutdown)
+        deadlineTimer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
         if (HANDLE warm = CreateThread(nullptr, 0, warmSymbols, nullptr, 0, nullptr)) CloseHandle(warm);
     }
     available = true;
@@ -418,19 +468,24 @@ size_t captureMainThreadStack(char* out, size_t capacity, const char** why) {
     }
     if (SuspendThread(mainThread) == static_cast<DWORD>(-1)) return 0;
     // From here the watchdog owns the resume, including every error and timeout path.
-    capturedContext = {};
-    capturedContext.ContextFlags = CONTEXT_FULL;
-    const bool captured = GetThreadContext(mainThread, &capturedContext) != FALSE;
+    bool captured = false;
     DWORD waited = WAIT_FAILED;
-    if (captured) {
-        ResetEvent(walkedEvent);
-        ResetEvent(readyEvent);
-        helperBusy.store(true, std::memory_order_release);
-        walkState.store(1, std::memory_order_release);
-        SetEvent(requestEvent);
-        waited = WaitForSingleObject(walkedEvent, 250);
+    {
+        const SuspendedWindowPriority caller(GetCurrentThread());
+        const SuspendedWindowPriority walker(helperThread);
+        capturedContext = {};
+        capturedContext.ContextFlags = CONTEXT_FULL;
+        captured = GetThreadContext(mainThread, &capturedContext) != FALSE;
+        if (captured) {
+            ResetEvent(walkedEvent);
+            ResetEvent(readyEvent);
+            helperBusy.store(true, std::memory_order_release);
+            walkState.store(1, std::memory_order_release);
+            SetEvent(requestEvent);
+            waited = waitForWalk();
+        }
+        ResumeThread(mainThread);
     }
-    ResumeThread(mainThread);
     if (!captured) return 0;
     if (waited != WAIT_OBJECT_0 || walkState.load(std::memory_order_acquire) != 3) {
         walkState.store(4, std::memory_order_release);

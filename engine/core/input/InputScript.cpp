@@ -683,8 +683,27 @@ namespace {
             return false;
         }
 
+        // the device's accelerometer, as Input.acceleration's platform part gives it: a level
+        if (type == "accelerometer") {
+            float axes[3] = {0.0f, 0.0f, 0.0f};
+            const char* keys[3] = {"x", "y", "z"};
+            for (int i = 0; i < 3; i++) {
+                auto v = event.find(keys[i]);
+                if (v == event.end() || !v->is_number() || !std::isfinite(v->get<double>()) || std::fabs(v->get<double>()) > 16.0) {
+                    error = "accelerometer needs x, y and z: g in the device's frame, at most 16 (face up 0, 0, -1; upright 0, -1, 0)";
+                    return false;
+                }
+                axes[i] = static_cast<float>(v->get<double>());
+            }
+            ScriptAction& a = b.add(ActionType::Accelerometer, gap);
+            a.value = axes[0];
+            a.value2 = axes[1];
+            a.value3 = axes[2];
+            return true;
+        }
+
         error = "type must be key, text, ime, ime_commit, ime_cancel, mouse, mouse_leave, mouse_enter, touch, gamepad, "
-                "input_action, action, axis, axis_delta, app, wait, shot or release_all";
+                "input_action, action, axis, axis_delta, app, accelerometer, wait, shot or release_all";
         return false;
     }
 
@@ -796,6 +815,7 @@ const char* actionTypeName(ActionType type){
         case ActionType::AppViewRestored: return "app view_restored";
         case ActionType::AppOrientation: return "app orientation";
         case ActionType::AppBack: return "app back";
+        case ActionType::Accelerometer: return "accelerometer";
         case ActionType::GamepadCursor: return "gamepad cursor";
     }
     return "?";
@@ -818,7 +838,8 @@ bool ScriptPoint::operator==(const ScriptPoint& other) const{
 bool ScriptAction::operator==(const ScriptAction& other) const{
     return frame == other.frame && framesAfter == other.framesAfter && msAfter == other.msAfter && event == other.event &&
            type == other.type && code == other.code && device == other.device && mods == other.mods && count == other.count &&
-           string == other.string && value == other.value && value2 == other.value2 && point == other.point && to == other.to;
+           string == other.string && value == other.value && value2 == other.value2 && value3 == other.value3 &&
+           point == other.point && to == other.to;
 }
 
 uint32_t ParsedScript::lastFrame() const{
@@ -1278,6 +1299,9 @@ namespace {
             case ActionType::AppBack:
                 e = {{"type", "app"}, {"action", "back"}};
                 if (a.code == static_cast<int>(BackSource::BackButton)) e["source"] = "back_button";
+                break;
+            case ActionType::Accelerometer:
+                e = {{"type", "accelerometer"}, {"x", scriptRound4(a.value)}, {"y", scriptRound4(a.value2)}, {"z", scriptRound4(a.value3)}};
                 break;
             case ActionType::GamepadCursor:
             case ActionType::MouseMoveBy:
@@ -1920,6 +1944,9 @@ bool ScriptPlayer::runAction(const ScriptAction& a, std::string& error){
             report_.backs.push_back({a.event, routes[static_cast<int>(Engine::getLastBackRoute())]});
             return true;
         }
+        case ActionType::Accelerometer:
+            Engine::systemAcceleration(a.value, a.value2, a.value3);
+            return true;
         case ActionType::GamepadCursor: {
             if (!Engine::isGamepadCursorShown()) {
                 error = "no document has Gamepad Cursor on: set_properties UIDocument gamepadCursor true";

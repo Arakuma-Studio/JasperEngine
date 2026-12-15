@@ -15,6 +15,7 @@
 #include "Engine.h"
 #include "Scene.h"
 #include "SceneSettings.h"
+#include "component/CameraComponent.h"
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "device/QualityResolver.h"
@@ -612,6 +613,50 @@ namespace {
             const CavityStatus drawn = status();
             EXPECT_TRUE(drawn.active) << what << ": Cavity was not drawn";
             EXPECT_EQ(drawn.draws, 1u) << what;
+        }
+
+        // #1197: over these frames, the depth/normal targets the scene made, the fewest and most
+        // alive after a frame, and the frames whose status did not say Cavity was drawn
+        struct CavityTargetRun {
+            uint32_t created = 0;
+            uint32_t fewestAlive = UINT32_MAX;
+            uint32_t mostAlive = 0;
+            int inactiveFrames = 0;
+        };
+        CavityTargetRun runCavityTargets(int frames){
+            CavityTargetRun run;
+            const uint32_t before = renderSystem().getSceneInputDetails().targetsCreated;
+            for (int i = 0; i < frames; i++){
+                GpuEnvironment::drawFrames(1);
+                const uint32_t alive = renderSystem().getSceneInputDetails().targets;
+                run.fewestAlive = std::min(run.fewestAlive, alive);
+                run.mostAlive = std::max(run.mostAlive, alive);
+                if (!status().active)
+                    run.inactiveFrames++;
+            }
+            run.created = renderSystem().getSceneInputDetails().targetsCreated - before;
+            return run;
+        }
+
+        // a still view keeps one target and reports Cavity drawn in every frame
+        void expectSteadyTarget(const char* what){
+            const CavityTargetRun run = runCavityTargets(60);
+            EXPECT_EQ(run.created, 0u) << what << ": targets made again while the size stays";
+            EXPECT_EQ(run.fewestAlive, 1u) << what;
+            EXPECT_EQ(run.mostAlive, 1u) << what;
+            EXPECT_EQ(run.inactiveFrames, 0) << what << ": the status did not report the drawn Cavity";
+        }
+
+        uint32_t targetsCreated(){
+            return renderSystem().getSceneInputDetails().targetsCreated;
+        }
+
+        uint32_t targetsAlive(){
+            return renderSystem().getSceneInputDetails().targets;
+        }
+
+        size_t cameraOrder(Entity entity){
+            return scene.getComponentArray<CameraComponent>()->getIndex(entity);
         }
 
         // A unit cube standing on y = 0, turned 45 degrees: its front vertical edge (0, y, 0.7071)
@@ -1702,6 +1747,212 @@ TEST_F(CavityGpu, PrepassGainsTheNormalsAttachmentOnlyWithCavity){
     EXPECT_EQ(prepassColors(), 2);
     frameOff();
     EXPECT_EQ(prepassColors(), 1) << "the normals attachment stayed after Cavity was turned off";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #1197: a scene camera rendering to a texture shares its view with the display's UI-only pass
+// (the default camera, drawn after it here). That pass must neither free the depth/normal target
+// the camera's pass drew nor overwrite its status: one target while the size stays, freed when
+// Cavity goes off, the size changes or the camera is disabled. Off, nothing is ever made. A camera
+// drawing to the display is the control.
+TEST_F(CavityGpu, TextureSceneCameraKeepsItsTargetBesideTheDisplaysUiPass){
+    JASPER_REQUIRE_GPU();
+    Primitive cube(&scene);
+    makeFrontCube(cube, cavityUnlit(0.3f, 0.3f, 0.3f));
+
+    frameWith(cavityOn(CavityType::BOTH));
+    expectDrawn("display camera");
+    expectSteadyTarget("display camera");
+    frameOff();
+    EXPECT_EQ(targetsAlive(), 0u) << "display camera: the target stayed after Cavity was turned off";
+
+    camera.setRenderToTexture(true);
+    camera.setFramebufferSize(320, 180);
+    frameOff();
+    const Entity display = scene.getDisplayCamera();
+    ASSERT_NE(display, camera.getEntity());
+    ASSERT_EQ(scene.getFrameCamera(), camera.getEntity());
+    ASSERT_LT(cameraOrder(camera.getEntity()), cameraOrder(display)) << "the UI-only pass must draw after the texture's";
+    const uint32_t beforeTexture = targetsCreated();
+    const CavityTargetRun off = runCavityTargets(30);
+    EXPECT_EQ(off.created, 0u) << "Cavity off made a target";
+    EXPECT_EQ(off.mostAlive, 0u);
+    EXPECT_EQ(off.inactiveFrames, 30);
+
+    frameWith(cavityOn(CavityType::BOTH));
+    expectDrawn("texture camera");
+    expectSteadyTarget("texture camera, UI-only pass after it");
+    EXPECT_EQ(targetsCreated() - beforeTexture, 1u) << "the texture camera made its target more than once";
+
+    // Cavity off frees it, on again makes one
+    frameOff();
+    EXPECT_EQ(targetsAlive(), 0u) << "the target stayed after Cavity was turned off";
+    EXPECT_FALSE(status().active);
+    frameWith(cavityOn(CavityType::BOTH));
+    expectSteadyTarget("Cavity on again");
+
+    // a new size: one target of it, the old one freed while unused
+    const uint32_t beforeResize = targetsCreated();
+    camera.setFramebufferSize(256, 144);
+    GpuEnvironment::drawFrames(3);
+    EXPECT_TRUE(GpuEnvironment::runFrames([this](){ return targetsAlive() == 1u; }, 400))
+        << "the target of the old size was never freed (" << targetsAlive() << " alive)";
+    EXPECT_EQ(targetsCreated() - beforeResize, 1u);
+    expectSteadyTarget("resized");
+
+    // a disabled camera draws nothing: its target goes, the status says so
+    camera.setEnabled(false);
+    GpuEnvironment::drawFrames(2);
+    EXPECT_EQ(targetsAlive(), 0u) << "the disabled camera's target stayed";
+    EXPECT_FALSE(status().active);
+    const CavityTargetRun disabled = runCavityTargets(10);
+    EXPECT_EQ(disabled.created, 0u);
+    EXPECT_EQ(disabled.mostAlive, 0u);
+    camera.setEnabled(true);
+    frameWith(cavityOn(CavityType::BOTH));
+    expectSteadyTarget("enabled again");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #1197: the display's UI-only pass drawn BEFORE the texture camera's (the default camera made
+// first, the scene switched to a texture camera made after it): the same single target. And the
+// scene's camera being the default camera itself (no second pass) is the control.
+TEST_F(CavityGpu, TextureSceneCameraKeepsItsTargetInEitherCameraOrder){
+    JASPER_REQUIRE_GPU();
+    Primitive cube(&scene);
+    makeFrontCube(cube, cavityUnlit(0.3f, 0.3f, 0.3f));
+    camera.setRenderToTexture(true);
+    camera.setFramebufferSize(320, 180);
+    const Entity display = scene.getDisplayCamera();
+    ASSERT_NE(display, camera.getEntity());
+
+    Camera monitor(&scene);
+    monitor.setType(CameraType::CAMERA_PERSPECTIVE);
+    monitor.setPosition(0.0f, 1.4f, 3.4f);
+    monitor.setTarget(0.0f, 0.5f, 0.0f);
+    monitor.setFarClip(100.0f);
+    monitor.setRenderToTexture(true);
+    monitor.setFramebufferSize(320, 180);
+    // (switchCamera keeps the default camera; the fixture's camera stays out of the frame)
+    scene.switchCamera(monitor.getEntity());
+    camera.setEnabled(false);
+    ASSERT_EQ(scene.getDisplayCamera(), display);
+    ASSERT_EQ(scene.getFrameCamera(), monitor.getEntity());
+    ASSERT_LT(cameraOrder(display), cameraOrder(monitor.getEntity())) << "the UI-only pass must draw before the texture's";
+    frameWith(cavityOn(CavityType::BOTH));
+    expectDrawn("UI-only pass before");
+    expectSteadyTarget("texture camera, UI-only pass before it");
+
+    // the default camera itself rendering to the texture: frame and display camera are one
+    Camera own(&scene, display);
+    own.setType(CameraType::CAMERA_PERSPECTIVE);
+    own.setPerspective(50.0f, 16.0f / 9.0f, 0.1f, 100.0f);
+    own.setDepthTest(true);
+    own.setTransparentSort(true);
+    own.setPosition(0.0f, 1.4f, 3.4f);
+    own.setTarget(0.0f, 0.5f, 0.0f);
+    own.setRenderToTexture(true);
+    own.setFramebufferSize(320, 180);
+    scene.switchCamera(display);
+    monitor.setEnabled(false);
+    ASSERT_EQ(scene.getFrameCamera(), display);
+    ASSERT_EQ(scene.getDisplayCamera(), display);
+    frameWith(cavityOn(CavityType::BOTH));
+    expectDrawn("one camera");
+    expectSteadyTarget("the default camera rendering to the texture");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #1197: the texture camera's scene as a layer between an empty base scene and a UI layer that
+// shows its texture, the UI layer above or below it: one target either way. A removed layer keeps
+// its target (no layer frees its targets until its scene is destroyed) and reuses it when added
+// again; destroying the scene frees it.
+TEST_F(CavityGpu, TextureSceneLayerKeepsItsTargetUnderOrOverTheUiLayer){
+    JASPER_REQUIRE_GPU();
+    Primitive cube(&scene);
+    makeFrontCube(cube, cavityUnlit(0.3f, 0.3f, 0.3f));
+    camera.setRenderToTexture(true);
+    camera.setFramebufferSize(320, 180);
+    Scene base;
+    Scene overlay;
+    Image picture(&overlay);
+    picture.setTexture(camera.getFramebuffer());
+    picture.setSize(320, 180);
+    struct LayersRestore {
+        Scene* base;
+        Scene* overlay;
+        ~LayersRestore(){
+            Engine::removeScene(overlay);
+            Engine::removeScene(base);
+        }
+    } restore{&base, &overlay};
+    scene.setPostProcessing(cavityOn(CavityType::BOTH));
+
+    for (bool overlayFirst : {false, true}){
+        Engine::removeScene(&overlay);
+        Engine::removeScene(&scene);
+        Engine::setScene(&base);
+        if (overlayFirst){
+            Engine::addSceneLayer(&overlay);
+            Engine::addSceneLayer(&scene);
+        }else{
+            Engine::addSceneLayer(&scene);
+            Engine::addSceneLayer(&overlay);
+        }
+        const char* what = overlayFirst ? "texture layer over the UI layer" : "texture layer under the UI layer";
+        ASSERT_TRUE(render()) << what;
+        expectDrawn(what);
+        expectSteadyTarget(what);
+    }
+
+    const uint32_t made = targetsCreated();
+    Engine::removeScene(&scene);
+    GpuEnvironment::drawFrames(5);
+    EXPECT_EQ(targetsAlive(), 1u) << "a removed layer keeps its target until its scene is destroyed";
+    Engine::addSceneLayer(&scene);
+    ASSERT_TRUE(render());
+    EXPECT_EQ(targetsCreated(), made) << "the layer added again made a new target";
+    expectSteadyTarget("layer added again");
+    Engine::removeScene(&scene);
+    scene.destroy();
+    EXPECT_EQ(targetsAlive(), 0u) << "the destroyed scene kept its target";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #1197: SSR on a texture camera beside the display's UI-only pass: its G-buffer (which Cavity
+// reads) is the same image every frame, and its stats report the pass in each frame
+TEST_F(CavityGpu, TextureSceneCameraKeepsItsSsrTargetsBesideTheDisplaysUiPass){
+    JASPER_REQUIRE_GPU();
+    Primitive cube(&scene);
+    makeFrontCube(cube, cavityUnlit(0.3f, 0.3f, 0.3f));
+    camera.setRenderToTexture(true);
+    camera.setFramebufferSize(320, 180);
+    scene.setSSREnabled(true);
+    scene.setSSRMaxSteps(8);
+    scene.setSSRIntensity(0.0f);
+    frameWith(cavityOn(CavityType::BOTH));
+    ASSERT_NE(scene.getDisplayCamera(), camera.getEntity());
+    ASSERT_LT(cameraOrder(camera.getEntity()), cameraOrder(scene.getDisplayCamera()));
+    expectDrawn("SSR");
+    EXPECT_STREQ(status().normals, "gbuffer");
+
+    SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false);
+    GpuEnvironment::drawFrames(2);
+    std::set<uint32_t> gbufferImages;
+    int invalidStats = 0;
+    for (int i = 0; i < 30; i++){
+        GpuEnvironment::drawFrames(1);
+        if (!renderSystem().getSSRStats().valid)
+            invalidStats++;
+        const PassList list = SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false);
+        for (const PassRecord& pass : list.passes){
+            if (std::string(pass.label) == "gbuffer")
+                gbufferImages.insert(pass.colors[0].image);
+        }
+    }
+    EXPECT_EQ(invalidStats, 0) << "the UI-only pass reset the texture camera's SSR stats";
+    EXPECT_EQ(gbufferImages.size(), 1u) << "the G-buffer was made again while the size stays";
+    EXPECT_EQ(status().draws, 1u);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

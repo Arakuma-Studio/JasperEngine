@@ -17,6 +17,7 @@
 #include "AppSettings.h"
 #include "Engine.h"
 #include "support/EditorTestSupport.h"
+#include "jobs/JobSystem.h"
 #include "terrain/FoliageOps.h"
 #include "terrain/FoliageTypes.h"
 #include "terrain/TreeStore.h"
@@ -24,6 +25,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <functional>
 #include <mutex>
@@ -188,13 +190,10 @@ TEST(TreeEditCmdTests, ConvertHostIsOneUndoStep) {
     EXPECT_EQ(scene.store->size(), after);
 }
 
-// An edit_terrain or Mass Place job lands through the editor's main-thread queue, which runs every loop
-// and wakes an idle editor; nothing here draws a frame or calls FoliageOpRunner::updateAll itself
-TEST(TreeEditCmdTests, OpRunnerLandsThroughTheMainThreadQueue) {
-    TreeScene scene;
-    registerFoliageOps();
+namespace {
 
-    struct QueueHost : EditorHost {
+    // The editor's main-thread queue as a test sees it: what the work posts waits here until run
+    struct TreeEditQueueHost : EditorHost {
         std::mutex mutex;
         std::vector<std::function<void()>> tasks;
         void enqueueMainThreadTask(std::function<void()> task) override {
@@ -205,44 +204,78 @@ TEST(TreeEditCmdTests, OpRunnerLandsThroughTheMainThreadQueue) {
             std::lock_guard<std::mutex> lock(mutex);
             return std::move(tasks);
         }
-    } host;
+        // the work's end posts the landing (updateAll): what was posted once it has
+        std::vector<std::function<void()>> waitForPost() {
+            std::vector<std::function<void()>> posted;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+            while (posted.empty() && std::chrono::steady_clock::now() < deadline) {
+                posted = take();
+                if (posted.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            return posted;
+        }
+    };
+
+    Op treeEditPlaceOneTree() {
+        Op op;
+        op.type = OpType::Registered;
+        op.registeredName = "place_trees";
+        op.params.kind = OpParam::Kind::Object;
+        OpParam prototype;
+        prototype.kind = OpParam::Kind::Number;
+        OpParam point;
+        point.kind = OpParam::Kind::List;
+        point.items.resize(2);
+        for (OpParam& coordinate : point.items) coordinate.kind = OpParam::Kind::Number;
+        OpParam points;
+        points.kind = OpParam::Kind::List;
+        points.items.push_back(point);
+        op.params.fields.emplace_back("prototype", prototype);
+        op.params.fields.emplace_back("points", points);
+        return op;
+    }
+
+    FoliageOpRunner::Request treeEditRequest(const TreeScene& scene, std::vector<Op> ops) {
+        FoliageOpRunner::Request request;
+        request.sceneId = scene.sceneId;
+        request.terrain = scene.entity;
+        request.ops = std::move(ops);
+        request.undoName = "Paint Trees";
+        return request;
+    }
+
+    // An op that holds the work until the test has cancelled, then ends without failing, as a
+    // detail-layer scatter that sees the stop does: the list goes on and its result stays ok
+    std::mutex treeEditGateMutex;
+    std::condition_variable treeEditGateChanged;
+    bool treeEditGateEntered = false;
+    bool treeEditGateReleased = false;
+
+    void treeEditGateApply(OpContext&, const Op&, OpEntry&) {
+        std::unique_lock<std::mutex> lock(treeEditGateMutex);
+        treeEditGateEntered = true;
+        treeEditGateChanged.notify_all();
+        treeEditGateChanged.wait_for(lock, std::chrono::seconds(60), []() { return treeEditGateReleased; });
+    }
+
+}
+
+// An edit_terrain or Mass Place job lands through the editor's main-thread queue, which runs every loop
+// and wakes an idle editor; nothing here draws a frame or calls FoliageOpRunner::updateAll itself
+TEST(TreeEditCmdTests, OpRunnerLandsThroughTheMainThreadQueue) {
+    TreeScene scene;
+    registerFoliageOps();
+    TreeEditQueueHost host;
     setEditorHost(&host);
 
-    Op op;
-    op.type = OpType::Registered;
-    op.registeredName = "place_trees";
-    op.params.kind = OpParam::Kind::Object;
-    OpParam prototype;
-    prototype.kind = OpParam::Kind::Number;
-    OpParam point;
-    point.kind = OpParam::Kind::List;
-    point.items.resize(2);
-    for (OpParam& coordinate : point.items) coordinate.kind = OpParam::Kind::Number;
-    OpParam points;
-    points.kind = OpParam::Kind::List;
-    points.items.push_back(point);
-    op.params.fields.emplace_back("prototype", prototype);
-    op.params.fields.emplace_back("points", points);
-
-    FoliageOpRunner::Request request;
-    request.sceneId = scene.sceneId;
-    request.terrain = scene.entity;
-    request.ops.push_back(op);
-    request.undoName = "Paint Trees";
     bool landed = false;
     FoliageOpRunner::Outcome outcome;
-    std::shared_ptr<FoliageOpRunner> runner = FoliageOpRunner::start(&scene.project, std::move(request), [&](const FoliageOpRunner::Outcome& done) {
+    std::shared_ptr<FoliageOpRunner> runner = FoliageOpRunner::start(&scene.project, treeEditRequest(scene, {treeEditPlaceOneTree()}), [&](const FoliageOpRunner::Outcome& done) {
         landed = true;
         outcome = done;
     });
 
-    // the work's end posts the landing: wait for that post, then run it as the editor's loop would
-    std::vector<std::function<void()>> posted;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    while (posted.empty() && std::chrono::steady_clock::now() < deadline) {
-        posted = host.take();
-        if (posted.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
+    std::vector<std::function<void()>> posted = host.waitForPost();
     for (std::function<void()>& task : posted) task();
     setEditorHost(nullptr);
 
@@ -250,6 +283,125 @@ TEST(TreeEditCmdTests, OpRunnerLandsThroughTheMainThreadQueue) {
     EXPECT_TRUE(landed) << "the posted task did not land the result";
     EXPECT_TRUE(outcome.error.empty()) << outcome.error;
     EXPECT_EQ(outcome.treesAfter, 1);
+}
+
+// A Cancel after the work is done but before it lands wins: no tree, no undo step, and the outcome
+// says cancelled (Mass Place's "Cancelled.", edit_terrain's "nothing changed")
+TEST(TreeEditCmdTests, OpRunnerCancelBeforeLandingAppliesNothing) {
+    TreeScene scene;
+    registerFoliageOps();
+    CommandHistory* history = CommandHandle::get(scene.sceneId);
+    ASSERT_NE(history, nullptr);
+    TreeEditQueueHost host;
+    setEditorHost(&host);
+    const size_t treesBefore = scene.store->size();
+    const size_t stepsBefore = history->position();
+
+    bool landed = false;
+    FoliageOpRunner::Outcome outcome;
+    std::shared_ptr<FoliageOpRunner> runner = FoliageOpRunner::start(&scene.project, treeEditRequest(scene, {treeEditPlaceOneTree()}), [&](const FoliageOpRunner::Outcome& done) {
+        landed = true;
+        outcome = done;
+    });
+    std::vector<std::function<void()>> posted = host.waitForPost();
+    runner->cancel();
+    for (std::function<void()>& task : posted) task();
+    setEditorHost(nullptr);
+
+    ASSERT_FALSE(posted.empty()) << "the job posted nothing to the editor's main-thread queue";
+    ASSERT_TRUE(landed);
+    EXPECT_TRUE(outcome.cancelled);
+    EXPECT_TRUE(outcome.error.empty()) << outcome.error;
+    EXPECT_EQ(scene.store->size(), treesBefore) << "a cancelled run placed its trees";
+    EXPECT_EQ(history->position(), stepsBefore) << "a cancelled run added an undo step";
+}
+
+// A Cancel after the run landed cannot take it back: it stays applied and is not reported cancelled
+TEST(TreeEditCmdTests, OpRunnerCancelAfterLandingKeepsTheRun) {
+    TreeScene scene;
+    registerFoliageOps();
+    CommandHistory* history = CommandHandle::get(scene.sceneId);
+    ASSERT_NE(history, nullptr);
+    TreeEditQueueHost host;
+    setEditorHost(&host);
+    const size_t treesBefore = scene.store->size();
+    const size_t stepsBefore = history->position();
+
+    int landings = 0;
+    FoliageOpRunner::Outcome outcome;
+    std::shared_ptr<FoliageOpRunner> runner = FoliageOpRunner::start(&scene.project, treeEditRequest(scene, {treeEditPlaceOneTree()}), [&](const FoliageOpRunner::Outcome& done) {
+        landings++;
+        outcome = done;
+    });
+    std::vector<std::function<void()>> posted = host.waitForPost();
+    for (std::function<void()>& task : posted) task();
+    runner->cancel();
+    FoliageOpRunner::updateAll();
+    setEditorHost(nullptr);
+
+    ASSERT_FALSE(posted.empty()) << "the job posted nothing to the editor's main-thread queue";
+    EXPECT_EQ(landings, 1);
+    EXPECT_FALSE(outcome.cancelled);
+    EXPECT_TRUE(outcome.error.empty()) << outcome.error;
+    EXPECT_EQ(scene.store->size(), treesBefore + 1);
+    EXPECT_EQ(history->position(), stepsBefore + 1);
+}
+
+// A Cancel while the list runs, taken by an op that ends without failing, leaves an ok result of the
+// ops around it: none of it lands
+TEST(TreeEditCmdTests, OpRunnerCancelMidListAppliesNothing) {
+    TreeScene scene;
+    registerFoliageOps();
+    // the hold needs the work on a worker: inline, start() would wait on the gate itself
+    ASSERT_FALSE(jobs::system().isSingleThreaded()) << "needs job workers (JE_JOB_WORKERS is 0?)";
+    ASSERT_TRUE(registerOp("test_tree_edit_gate", nullptr, treeEditGateApply));
+    {
+        std::lock_guard<std::mutex> lock(treeEditGateMutex);
+        treeEditGateEntered = false;
+        treeEditGateReleased = false;
+    }
+    CommandHistory* history = CommandHandle::get(scene.sceneId);
+    ASSERT_NE(history, nullptr);
+    TreeEditQueueHost host;
+    setEditorHost(&host);
+    const size_t treesBefore = scene.store->size();
+    const size_t stepsBefore = history->position();
+
+    Op gate;
+    gate.type = OpType::Registered;
+    gate.registeredName = "test_tree_edit_gate";
+    gate.params.kind = OpParam::Kind::Object;
+    bool landed = false;
+    FoliageOpRunner::Outcome outcome;
+    std::shared_ptr<FoliageOpRunner> runner = FoliageOpRunner::start(&scene.project, treeEditRequest(scene, {gate, treeEditPlaceOneTree()}), [&](const FoliageOpRunner::Outcome& done) {
+        landed = true;
+        outcome = done;
+    });
+    bool entered = false;
+    {
+        std::unique_lock<std::mutex> lock(treeEditGateMutex);
+        entered = treeEditGateChanged.wait_for(lock, std::chrono::seconds(60), []() { return treeEditGateEntered; });
+    }
+    runner->cancel();
+    {
+        std::lock_guard<std::mutex> lock(treeEditGateMutex);
+        treeEditGateReleased = true;
+    }
+    treeEditGateChanged.notify_all();
+    std::vector<std::function<void()>> posted = host.waitForPost();
+    for (std::function<void()>& task : posted) task();
+    setEditorHost(nullptr);
+    unregisterOp("test_tree_edit_gate");
+
+    ASSERT_TRUE(entered) << "the list never reached the gate";
+    ASSERT_FALSE(posted.empty()) << "the job posted nothing to the editor's main-thread queue";
+    ASSERT_TRUE(landed);
+    EXPECT_TRUE(outcome.result.ok) << "the list ran on past the stop: " << outcome.result.error;
+    EXPECT_EQ(outcome.treesAfter, static_cast<int64_t>(treesBefore) + 1) << "place_trees ran after the stop";
+    EXPECT_TRUE(outcome.cancelled);
+    EXPECT_TRUE(outcome.error.empty()) << outcome.error;
+    EXPECT_EQ(scene.store->size(), treesBefore) << "a cancelled run placed its trees";
+    EXPECT_EQ(history->position(), stepsBefore) << "a cancelled run added an undo step";
 }
 
 }  // namespace TreeEditCmdTest_cpp
