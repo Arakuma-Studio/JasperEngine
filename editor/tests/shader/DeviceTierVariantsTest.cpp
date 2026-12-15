@@ -17,7 +17,9 @@
 #include "pool/ShaderPool.h"
 #include "render/PostProcessingProfile.h"
 #include "render/PostProcessingResolve.h"
+#include "render/SSAOVariants.h"
 #include "subsystem/RenderSystem.h"
+#include "texture/Material.h"
 
 #include <gtest/gtest.h>
 
@@ -55,6 +57,15 @@ namespace {
         return keys.count(ShaderPool::getShaderKey(ShaderType::BLIT, UBER_UPSCALE)) > 0;
     }
 
+    std::set<uint64_t> tierVariantProperties(const std::set<ShaderKey>& keys, ShaderType type){
+        std::set<uint64_t> properties;
+        for (ShaderKey key : keys){
+            if (ShaderPool::getShaderTypeFromKey(key) == type)
+                properties.insert(ShaderPool::getPropertiesFromKey(key));
+        }
+        return properties;
+    }
+
     // settings whose tiers override nothing (the defaults' Low and Medium cells cleared)
     DeviceSettings noOverrides(){
         DeviceSettings settings;
@@ -86,6 +97,144 @@ TEST_F(DeviceTierVariants, ReachableTiersShipTheirVariants){
     EXPECT_GT(tiered.size(), plain.size());
     for (const ShaderKey& key : plain)
         EXPECT_TRUE(tiered.count(key)) << ShaderPool::getShaderStr(ShaderPool::getShaderTypeFromKey(key), ShaderPool::getPropertiesFromKey(key), 0);
+}
+
+TEST_F(DeviceTierVariants, CortaoKeepsClassicFallbackAndOnlyTheRequestedOptions){
+    QualityResolver::setSettings(noOverrides());
+    Scene scene;
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    scene.setSSAOQuality(SSAOQuality::MEDIUM);
+    scene.setSSAOBentNormals(true);
+    scene.setSSAODepthPyramid(true);
+    scene.setSSAOTemporal(true);
+    const auto disabled = collectTierKeys(scene);
+    EXPECT_TRUE(tierVariantProperties(disabled, ShaderType::SSAO).empty());
+    EXPECT_TRUE(tierVariantProperties(disabled, ShaderType::SSAO_BLUR).empty());
+
+    scene.setSSAOEnabled(true);
+    scene.setSSAOMethod(SSAOMethod::CLASSIC);
+    const auto classic = collectTierKeys(scene);
+    EXPECT_EQ(tierVariantProperties(classic, ShaderType::SSAO), std::set<uint64_t>{0});
+    EXPECT_EQ(tierVariantProperties(classic, ShaderType::SSAO_BLUR), std::set<uint64_t>{0});
+
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    const auto cortao = collectTierKeys(scene);
+    EXPECT_EQ(tierVariantProperties(cortao, ShaderType::SSAO),
+              (std::set<uint64_t>{0, ssao::estimatorKey(0, true, true), ssao::estimatorKey(1, true, true)}));
+    EXPECT_EQ(tierVariantProperties(cortao, ShaderType::SSAO_BLUR),
+              (std::set<uint64_t>{0, ssao::FILTER, ssao::REDUCE, ssao::PUBLISH, ssao::TEMPORAL, ssao::HISTORY}));
+
+    scene.setSSAOBentNormals(false);
+    scene.setSSAODepthPyramid(false);
+    scene.setSSAOTemporal(false);
+    scene.setSSAOHalfResolution(true);
+    scene.setSSAOCombine(SSAOCombine::MINIMUM);
+    const auto scalar = collectTierKeys(scene);
+    EXPECT_EQ(tierVariantProperties(scalar, ShaderType::SSAO),
+              (std::set<uint64_t>{0, ssao::estimatorKey(0, false, false), ssao::estimatorKey(1, false, false)}));
+    EXPECT_EQ(tierVariantProperties(scalar, ShaderType::SSAO_BLUR), (std::set<uint64_t>{0, ssao::FILTER}));
+}
+
+TEST_F(DeviceTierVariants, CortaoCapsApplyToPlayWithoutStrippingHigherExportTiers){
+    DeviceSettings settings = noOverrides();
+    settings.tier(DevicePlatformGroup::Desktop, DeviceTier::Medium).set(DeviceOverride::SSAOQuality, 0.0f);
+    settings.tier(DevicePlatformGroup::Desktop, DeviceTier::Low).set(DeviceOverride::SSAO, 0.0f);
+    QualityResolver::setSettings(settings);
+    QualityResolver::setPlatformGroup(DevicePlatformGroup::Desktop);
+    Scene scene;
+    scene.setSSAOEnabled(true);
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    scene.setSSAOQuality(SSAOQuality::HIGH);
+
+    std::set<ShaderKey> play;
+    QualityResolver::setTier(DeviceTier::Medium);
+    ShaderVariantCollector::addSSAOKeys(scene, play);
+    EXPECT_EQ(tierVariantProperties(play, ShaderType::SSAO), (std::set<uint64_t>{0, ssao::estimatorKey(0, false, false)}));
+    QualityResolver::setTier(DeviceTier::Low);
+    play.clear();
+    ShaderVariantCollector::addSSAOKeys(scene, play);
+    EXPECT_TRUE(play.empty());
+
+    const auto shipped = collectTierKeys(scene);
+    EXPECT_EQ(tierVariantProperties(shipped, ShaderType::SSAO),
+              (std::set<uint64_t>{0, ssao::estimatorKey(0, false, false), ssao::estimatorKey(1, false, false), ssao::estimatorKey(2, false, false)}));
+    EXPECT_EQ(QualityResolver::getTier(), DeviceTier::Low);
+}
+
+TEST_F(DeviceTierVariants, ScriptedCortaoShipsPrefabReceiversAndBothDepthFormsWithoutCavity){
+    QualityResolver::setSettings(noOverrides());
+    Scene scene;
+    scene.setLightState(LightState::ON);
+    Scene prefab;
+    Primitive cube(&prefab);
+    cube.createBox(1.0f, 1.0f, 1.0f);
+    ScriptedSSAO scripted;
+    scripted.enabled = true;
+    scripted.method = true;
+    std::set<ShaderKey> keys;
+    ShaderVariantCollector::collectScene(&scene, {&scene, {}}, {{&prefab, prefab.getEntityList()}}, keys,
+                                         {}, false, false, {}, false, false, PbrTier::FULL, terraincore::TERRAIN_ALL_TIERS,
+                                         false, false, scripted);
+
+    const auto meshes = tierVariantProperties(keys, ShaderType::MESH);
+    const uint64_t sao = shaderPropertyBit(21);
+    bool receiver = false;
+    for (uint64_t properties : meshes){
+        if (properties & sao){
+            receiver = true;
+            EXPECT_TRUE(meshes.count(properties & ~sao)) << "the prefab still draws when the script turns AO off";
+        }
+    }
+    EXPECT_TRUE(receiver);
+    const auto depth = tierVariantProperties(keys, ShaderType::DEPTH);
+    size_t withNormals = 0;
+    for (uint64_t properties : depth){
+        if (properties & ShaderPool::getDepthNormalsProperty())
+            ++withNormals;
+    }
+    EXPECT_GT(withNormals, 0u);
+    EXPECT_LT(withNormals, depth.size()) << "Classic fallback also needs ordinary depth";
+    EXPECT_TRUE(tierVariantProperties(keys, ShaderType::CAVITY).empty());
+}
+
+TEST_F(DeviceTierVariants, AlwaysOnCavityKeepsOrdinaryDepthOnlyWhenCortaoCanRun){
+    QualityResolver::setSettings(noOverrides());
+    Scene scene;
+    Primitive cube(&scene);
+    cube.createBox(1.0f, 1.0f, 1.0f);
+    Material cutout;
+    cutout.alphaMode = MaterialAlphaMode::MASK;
+    cube.setMaterial(cutout);
+    scene.setSSAOEnabled(true);
+    const auto depth = [&](){ return tierVariantProperties(collectTierKeys(scene), ShaderType::DEPTH); };
+    const auto ordinary = depth();
+    ASSERT_FALSE(ordinary.empty());
+
+    PostProcessingSettings post = scene.getPostProcessing();
+    post.cavityEnabled = true;
+    scene.setPostProcessing(post);
+    const auto normals = depth();
+    ASSERT_FALSE(normals.empty());
+    for (uint64_t properties : normals)
+        EXPECT_NE(properties & ShaderPool::getDepthNormalsProperty(), 0u) << "Classic alone never needs the fallback";
+
+    auto both = normals;
+    both.insert(ordinary.begin(), ordinary.end());
+    ASSERT_GT(both.size(), normals.size());
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    EXPECT_EQ(depth(), both) << "the device can reject the normals variant of the cutout";
+    scene.setSSAOEnabled(false);
+    EXPECT_EQ(depth(), normals) << "a saved but inactive method must not enlarge the build";
+
+    scene.setSSAOMethod(SSAOMethod::CLASSIC);
+    ScriptedSSAO scripted;
+    scripted.enabled = true;
+    scripted.method = true;
+    std::set<ShaderKey> keys;
+    ShaderVariantCollector::collectScene(&scene, {&scene, scene.getEntityList()}, {}, keys,
+                                         {}, false, false, {}, false, false, PbrTier::FULL, terraincore::TERRAIN_ALL_TIERS,
+                                         false, false, scripted);
+    EXPECT_EQ(tierVariantProperties(keys, ShaderType::DEPTH), both) << "scripts alone can select CORTAO";
 }
 
 TEST_F(DeviceTierVariants, ThermalStepsOfTheFamiliesThatRespond){

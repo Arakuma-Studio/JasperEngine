@@ -92,9 +92,11 @@ namespace jasperengine::editor::platform::androidtemplate {
         std::map<std::string, std::string> configFiles;
         // the package's application id, as the build names it (the debug package suffix included)
         std::string applicationId;
-        // the <uses-permission> names the template's manifest declares (the ticked ones and the extra ones)
+        // the <uses-permission> names the template's manifest declares (the ticked ones, what the code and settings
+        // need, and the extra ones)
         std::vector<std::string> permissions;
         bool astc = true;                              // <supports-gl-texture> ASTC (no ETC2 fallback)
+        bool allowInsecureHttp = false;                // Player > Allow Insecure HTTP: the network security config
         bool development = false;                      // the build type: D8 and debuggable, or R8
         ToolVersions tools;
         std::string playerVersion;                     // the editor's version
@@ -111,10 +113,12 @@ namespace jasperengine::editor::platform::androidtemplate {
     bool templateTools(const fs::path& engineDir, unsigned int targetSdk, ToolVersions& versions, GradleTools* where, std::string& error);
 
     // R7's inputs of a build of `project` (`settings`: its Project Settings, a Build Profile's snapshot or the project):
-    // the effective native settings (NativePluginMerge), the package's id as the build names it, the permissions and
-    // features. False with the merge's refusal (a conflict, a missing plugin value) in error.
+    // the effective native settings (NativePluginMerge), the package's id as the build names it, the permissions (every
+    // one a Gradle project of the game declares: Exporter::androidManifestPermissions over the project's Lua, HTML UI and
+    // C++ scripts, each addition logged with `report`) and features. False with the merge's refusal (a conflict, a
+    // missing plugin value) in error.
     bool projectInputs(const Project& project, const Project& settings, bool development, const ToolVersions& tools, Inputs& inputs,
-                       std::string& error);
+                       std::string& error, bool report = false);
 
     // A repack-applied setting's value as the build writes it (R10: once a sentinel moved it into the fingerprint)
     std::string movedSettingValue(const Project& settings, const std::string& setting);

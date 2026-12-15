@@ -186,6 +186,18 @@ TEST(BitmapText, LayoutWrapsAtFixedWidthOnSpaces){
     single.width = layout.width;
     btLayout(text, "AA AA", single, noWrap);
     EXPECT_FLOAT_EQ(single.positions[4].y, 0.0f);
+    // #1135 (Auto Size shrinks a word before it is broken): the measure says when a wrap broke a
+    // word between its letters; a break on a space or a newline is not one
+    const int fitsAA = (int)layout.width;
+    int w = 0, h = 0;
+    bool broken = true;
+    BitmapText::measure(*font, "AA AA\nA", true, fitsAA, w, h, &broken);
+    EXPECT_FALSE(broken);
+    BitmapText::measure(*font, "AAAA", true, fitsAA, w, h, &broken);
+    EXPECT_TRUE(broken);
+    EXPECT_EQ(h, 20);
+    BitmapText::measure(*font, "AAAA", false, fitsAA, w, h, &broken);
+    EXPECT_FALSE(broken) << "no wrap: one line";
 }
 
 TEST(BitmapText, LayoutScaledAndInverted){

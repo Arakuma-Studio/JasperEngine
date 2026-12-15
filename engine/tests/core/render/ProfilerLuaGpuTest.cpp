@@ -89,10 +89,14 @@ TEST_F(ProfilerLuaGpu, GpuTimingArmsTimers){
 #endif
     }
     GpuEnvironment::drawFrames(1);
-    EXPECT_EQ(runProfilerLua(L, R"(
+    // a device without per-pass timers (Metal without stage-boundary counter sampling) lists no pass:
+    // the frame's time, and an empty list rather than none
+    const bool passesTimed = SystemRender::getGpuTimingState().passReason.empty();
+    EXPECT_EQ(runProfilerLua(L, std::string("local passesTimed = ") + (passesTimed ? "true" : "false") + R"(
         local s = Profiler.frameStats()
         assert(type(s.gpuMs) == "number" and s.gpuMs >= 0, "gpuMs: " .. tostring(s.gpuMs))
-        assert(type(s.gpuPasses) == "table" and #s.gpuPasses > 0, "gpuPasses: " .. tostring(s.gpuPasses))
+        assert(type(s.gpuPasses) == "table", "gpuPasses: " .. tostring(s.gpuPasses))
+        assert((#s.gpuPasses > 0) == passesTimed, "gpuPasses: " .. #s.gpuPasses .. " with passesTimed " .. tostring(passesTimed))
         for _, pass in ipairs(s.gpuPasses) do
             assert(type(pass.name) == "string" and #pass.name > 0, "a pass name")
             assert(type(pass.ms) == "number" and pass.ms >= 0, "a pass time")

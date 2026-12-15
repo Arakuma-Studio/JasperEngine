@@ -18,6 +18,7 @@
 #include "lighting/LightingTransforms.h"
 #include "mcp/JobEstimate.h"
 #include "util/FileUtils.h"
+#include "vertexcolor/VertexPaintWindow.h"
 #include "window/EditorModal.h"
 #include "window/SceneWindow.h"
 
@@ -110,6 +111,11 @@ void LightingWindow::setOpen(bool open) {
     windowOpen = open;
 }
 
+void LightingWindow::openBakedAO() {
+    windowOpen = true;
+    focusBakedAO = true;
+}
+
 void LightingWindow::refresh(SceneProject& sceneProject, bool force) {
     const double now = ImGui::GetTime();
     if (!force && refreshedScene == sceneProject.id && refreshedAt >= 0.0 && now - refreshedAt < REFRESH_SECONDS) return;
@@ -129,10 +135,16 @@ void LightingWindow::refresh(SceneProject& sceneProject, bool force) {
 void LightingWindow::show() {
     if (!windowOpen) return;
     ImGui::SetNextWindowSize(Theme::dpi(ImVec2(460, 620)), ImGuiCond_FirstUseEver);
+    if (focusBakedAO) {
+        ImGui::SetNextWindowCollapsed(false);
+        ImGui::SetNextWindowFocus();
+    }
     if (!ImGui::Begin(WINDOW_NAME, &windowOpen)) {
         ImGui::End();
         return;
     }
+    const bool revealAO = focusBakedAO;
+    focusBakedAO = false;
     SceneProject* sceneProject = project->getScene(project->getSelectedSceneId());
     if (!sceneProject || !sceneProject->scene || sceneProject->sceneType != SceneType::SCENE_3D) {
         ImGui::TextDisabled("Baked lighting is for 3D scenes: select one in the Hierarchy.");
@@ -147,6 +159,17 @@ void LightingWindow::show() {
         ImGui::PushTextWrapPos(0.0f);
         ImGui::TextColored(Theme::Colors::ErrorText, "%s", fixError.c_str());
         ImGui::PopTextWrapPos();
+    }
+    if (revealAO) {
+        ImGui::SetScrollY(0.0f);
+        ImGui::SetNextItemOpen(true);
+    }
+    if (ImGui::CollapsingHeader("Baked Ambient Occlusion", ImGuiTreeNodeFlags_DefaultOpen)) {
+        auto& paint = jasperengine::editor::vertexcolor::VertexPaintWindow::get();
+        paint.setProject(project);
+        ImGui::PushID("baked_ao");  // the lightmap job above may also have a Cancel button
+        paint.drawLightingAO(*sceneProject);
+        ImGui::PopID();
     }
     if (ImGui::CollapsingHeader("Settings", ImGuiTreeNodeFlags_DefaultOpen)) drawSettings(*sceneProject);
     if (ImGui::CollapsingHeader("Status", ImGuiTreeNodeFlags_DefaultOpen)) drawStatus(*sceneProject);

@@ -158,6 +158,7 @@ namespace {
 
 TEST_F(TexturePixelsGpu, WrittenPixelsShowAfterApply){
     LogCapture log;
+    const uint64_t repeats = TextureRender::getRepeatedUpdateCount();
     ASSERT_EQ(run(R"lua(
         pixelsGpuTex = Texture.create(4, 4)
         pixelsGpuTex.minFilter = TextureFilter.NEAREST
@@ -202,6 +203,8 @@ TEST_F(TexturePixelsGpu, WrittenPixelsShowAfterApply){
     EXPECT_TRUE(texels[3].is(0, 0, 255)) << "(3, 0), written after the last apply()";
     EXPECT_TRUE(texels[kTexels * kTexels - 1].is(0, 0, 255)) << "(3, 3): the upload is the whole image";
     EXPECT_TRUE(texels[0].is(0, 255, 0)) << "(0, 0) keeps its earlier write";
+    // (two apply() in one frame: one update of the stream image, sokol's rule)
+    EXPECT_EQ(TextureRender::getRepeatedUpdateCount() - repeats, 0u) << "a texture updated twice in one frame";
     EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
 }
 

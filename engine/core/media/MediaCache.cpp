@@ -42,9 +42,10 @@ namespace jasperengine {
 
 namespace {
 
+    // leaked: a video source of a game's global Scene releases its download in the exit handlers
     MediaCacheState& mediaCacheState(){
-        static MediaCacheState value;
-        return value;
+        static auto* value = new MediaCacheState();
+        return *value;
     }
 
     fs::path pathOf(const std::string& utf8){

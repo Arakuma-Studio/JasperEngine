@@ -700,6 +700,11 @@ ModuleUsage ModuleUsageDetector::analyze(const ModuleScan& scan) {
     return Analysis(scan, tables).run();
 }
 
+bool ModuleUsageDetector::isScriptDocument(const std::string& path) {
+    const std::string ext = lower(fs::path(path).extension().string());
+    return ext == ".html" || ext == ".htm" || ext == ".rml" || ext == ".xhtml";
+}
+
 ModuleScan ModuleUsageDetector::collect(Project* project) {
     ModuleScan scan;
     scan.stripEngineCode = project->isStripEngineCode();
@@ -760,10 +765,7 @@ ModuleScan ModuleUsageDetector::collect(Project* project) {
     };
     for (const fs::path& path : project->findProjectFiles([](const std::string& p) { return Util::isLuaFile(p); }))
         scan.luaScripts.push_back({path.generic_string(), read(path)});
-    for (const fs::path& path : project->findProjectFiles([](const std::string& p) {
-             const std::string ext = lower(fs::path(p).extension().string());
-             return ext == ".html" || ext == ".htm" || ext == ".rml" || ext == ".xhtml";
-         }))
+    for (const fs::path& path : project->findProjectFiles(isScriptDocument))
         scan.documents.push_back({path.generic_string(), read(path)});
     // clips with audio cues: a cheap text test first, the parser decides (S40 §6.6)
     for (const fs::path& path : project->findProjectFiles([](const std::string& p) { return lower(fs::path(p).extension().string()) == ".anim"; })) {

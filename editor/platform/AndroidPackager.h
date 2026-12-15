@@ -37,6 +37,12 @@ namespace jasperengine::editor::platform {
         unsigned int versionCode = 1;
         std::string versionName = "1.0";
         bool astc = true;                      // supports-gl-texture ASTC (no ETC2 fallback)
+        // the <uses-permission> names (Exporter::androidManifestPermissions: the ticked ones and what the
+        // game's code and settings need); android.extra_permissions (settings) are declared beside them
+        std::vector<std::string> permissions;
+        // Project Settings > Player > Allow Insecure HTTP: the package's network security config
+        // (Exporter::androidNetworkSecurityConfig) allows plain http:// to every host, not only localhost
+        bool allowInsecureHttp = false;
         std::filesystem::path runtimeDir;      // the player runtime's android/
         std::filesystem::path contentDir;      // the game's content (assets/game of the package)
         std::filesystem::path projectPath;     // the project's icons are relative to it
@@ -97,8 +103,12 @@ namespace jasperengine::editor::platform {
     // the app is not backed up at all. A template's {{BACKUP_RULES}} marker takes them
     std::string androidBackupRulesAttributes(bool allowBackup, unsigned int targetSdk);
 
+    // the network security config a package compiles into its own resources (a runtime's template names none)
+    extern const char* const kAndroidNetworkSecurityConfig;
+
     // the AndroidManifest.xml of a package (the runtime's template with the settings filled in;
-    // {{DEBUGGABLE}}, when the template has it, says android:debuggable="true" for a debug package)
+    // {{DEBUGGABLE}}, when the template has it, says android:debuggable="true" for a debug package;
+    // <application> names the package's network security config, kAndroidNetworkSecurityConfig)
     bool writeAndroidManifest(const AndroidPackage& package, const std::string& templateText, std::string& manifest, std::string& error);
 
     bool buildAndroidPackage(const AndroidPackage& package, CommandRunner& runner, const std::function<bool()>& cancelled,
