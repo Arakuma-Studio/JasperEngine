@@ -111,7 +111,8 @@
 #                       emulator.log and the overall result.txt in DIR
 #
 # Runs in docker/android-emulator.Dockerfile (the Android build image plus the emulator and an
-# x86_64 system image, EMULATOR_API / EMULATOR_TAG, default 34 / aosp_atd), with --device /dev/kvm:
+# x86_64 system image, EMULATOR_API / EMULATOR_TAG, default 34 / aosp_atd; EMULATOR_TAG=default builds an
+# image with SystemUI and Settings, which --notify-leave needs), with --device /dev/kvm:
 # the host needs KVM (Linux, /dev/kvm) and Docker; the golden check runs on the host (python3).
 # The emulator is headless (-no-window) and renders on the CPU: EMULATOR_GPU (default
 # swangle_indirect: ANGLE on SwiftShader Vulkan, GLES 3.1, the goldens' renderer) is passed to
@@ -156,7 +157,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
-    sed -n '2,138p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,139p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -308,9 +309,18 @@ else
     fi
     # (--load: a builder other than the docker driver keeps its result in its cache, where docker run cannot find it;
     # :latest too, the image tools/ci/android_patch_run.sh runs)
-    IMAGE_ID="jasperengine/android-emulator:${BASE##*:}"
-    docker buildx build -q --load --build-arg "BASE=$BASE" -t "$IMAGE_ID" -t jasperengine/android-emulator \
-        -f "$ROOT/docker/android-emulator.Dockerfile" "$ROOT/docker" >/dev/null
+    # EMULATOR_TAG: another system image (default: one with SystemUI and Settings, which --notify-leave needs) in an
+    # image of its own; :latest stays the Automated Test Device's
+    if [[ -n "${EMULATOR_TAG:-}" && "$EMULATOR_TAG" != aosp_atd ]]; then
+        [[ "$EMULATOR_TAG" =~ ^[a-z0-9_]+$ ]] || { echo "android-emulator-test: EMULATOR_TAG is a system image tag of a-z, 0-9 and _ (got $EMULATOR_TAG)" >&2; exit 2; }
+        IMAGE_ID="jasperengine/android-emulator:${BASE##*:}-$EMULATOR_TAG"
+        docker buildx build -q --load --build-arg "BASE=$BASE" --build-arg "EMULATOR_TAG=$EMULATOR_TAG" -t "$IMAGE_ID" \
+            -f "$ROOT/docker/android-emulator.Dockerfile" "$ROOT/docker" >/dev/null
+    else
+        IMAGE_ID="jasperengine/android-emulator:${BASE##*:}"
+        docker buildx build -q --load --build-arg "BASE=$BASE" -t "$IMAGE_ID" -t jasperengine/android-emulator \
+            -f "$ROOT/docker/android-emulator.Dockerfile" "$ROOT/docker" >/dev/null
+    fi
 fi
 
 # the expectations go in through a file: any character survives (the ready line last: it comes
@@ -680,7 +690,9 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                         [[ -n "$bounds" ]] && break
                     done
                 fi
-                if [[ "$target" != */* ]]; then
+                if [[ -z "$(adb shell pm path com.android.systemui 2>/dev/null | tr -d "\r")" ]]; then
+                    notifyleft="MISSING      a notification shade: this system image has no SystemUI (EMULATOR_TAG=default has one)"
+                elif [[ "$target" != */* ]]; then
                     notifyleft="MISSING      another app for the notification to open (no Settings, no launcher activity of another package)"
                 elif [[ -z "$bounds" ]]; then
                     notifyleft="MISSING      the notification in the shade (title JasperLeave: notify-post.txt, notify-dump.txt, notify-ui.xml)"

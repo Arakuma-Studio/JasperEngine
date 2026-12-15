@@ -397,6 +397,12 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   rotation turns reporting a rotation on the survivor too and its screen (after clear-task, the cold
   start's first scene); the nightly's
   Android emulator check (tools/ci/enginelib_link.py) runs all three.
+- `--notify-leave` leaves the game by a tap on another app's notification (shade pulled, the
+  notification found with `uiautomator dump`) and back through the launcher: while the other app is in
+  front the engine's last `[android] lifecycle` line must say it is paused with its audio and the
+  scripts must hear no resume; back, one resume. The round trip's lifecycle lines go in
+  notify-leave.txt, the system's activity and focus events in notify-events.txt. It needs a system image
+  with SystemUI: `EMULATOR_TAG=default` (the Automated Test Device the other checks use has no shade).
 - `--expect` matches a `logcat -v tag` line: `W/JasperEngine: [render] text` checks the priority,
   the tag and the text. `--ordered` requires the order given, `--forbid` fails on a line,
   `--expect-file` reads expectations one per line. A `FATAL EXCEPTION`, a native crash of the
