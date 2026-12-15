@@ -265,8 +265,10 @@ async def test_reimport_of_a_scale_factor_model_keeps_its_cooked_size(ed: Editor
     ed.check_eq(sorted(bounds_lines(path.read_text(encoding="utf-8"))), sorted(before), "a save once the new cook landed")
 
     # wait=true returns once the new cook landed and the copy reloaded from it
-    # (no sync_files: the call's own pick-up of the write, and the reload it starts, are waited for too)
+    # (sync_files: a write in the same clock tick as the call, or one the file watcher has not delivered
+    # yet, is picked up by the settle after the call, and reloads the copy after the reimport ended)
     fbx.write_text(text + "\n; touched again\n")
+    await ed.call("sync_files", paths=[fbx.relative_to(ed.project).as_posix()])
     await ed.call("reimport_models", paths=[fbx.relative_to(ed.project).as_posix()], wait=True, timeout=600)
     info = await ed.call("get_model_info", scene=sid, entity=model)
     ed.check(not info["loading"], f"reimport_models(wait=true) returns with the model loaded: {info!r}")
