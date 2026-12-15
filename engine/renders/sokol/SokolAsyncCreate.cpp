@@ -216,6 +216,8 @@ namespace {
         std::unordered_map<uint64_t, std::unique_ptr<WarmJob>> warmPending;
         std::unordered_set<uint64_t> warmDone;
         std::unordered_map<uint32_t, std::vector<uint64_t>> warmByProgram;
+        // tests: warm draws on and held pending (setWarmDrawsHeld)
+        bool warmHeld = false;
 
         uint64_t frame = 0;
         double frameMainMs = 0.0;
@@ -273,7 +275,8 @@ namespace {
     // off a software GL), unless gl_no_warm_draws holds them back (GLES until an Adreno/Mali run
     // verifies them: docs/device-tiers.md "GPU quirks")
     bool warmOn(const State& s){
-        return s.mode == GpuCreationMode::GlWorker && s.settings.glWarmDraws && !GpuQuirks::active(GpuQuirk::GlNoWarmDraws);
+        // (tests: held, setWarmDrawsHeld)
+        return s.warmHeld || (s.mode == GpuCreationMode::GlWorker && s.settings.glWarmDraws && !GpuQuirks::active(GpuQuirk::GlNoWarmDraws));
     }
 
     // ---------------------------------------------------------------- the worker thread
@@ -1100,8 +1103,27 @@ uint64_t SokolAsyncCreate::requestWarmDraw(sg_pipeline pipeline, const sg_bindin
     s.warmByProgram[job->program].push_back(key);
     WarmJob* raw = job.get();
     s.warmPending[key] = std::move(job);
-    enqueue(s, Task{Task::Kind::Warm, 0, key, raw});
+    if (!s.warmHeld)
+        enqueue(s, Task{Task::Kind::Warm, 0, key, raw});
     return key;
+}
+
+void SokolAsyncCreate::setWarmDrawsHeld(bool held){
+    if (!held)
+        releaseWarmDraws();
+    state().warmHeld = held;
+}
+
+void SokolAsyncCreate::releaseWarmDraws(){
+    State& s = state();
+    // (the worker's own warm draws are never marked done here)
+    if (!s.warmHeld)
+        return;
+    for (const auto& entry : s.warmPending){
+        s.warmDone.insert(entry.first);
+        s.stats.warmDraws++;
+    }
+    s.warmPending.clear();
 }
 
 bool SokolAsyncCreate::beginFirstDraw(sg_shader shader){
