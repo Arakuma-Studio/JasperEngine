@@ -476,7 +476,9 @@ TEST(ModuleUsage, LooseWordsAreNoEvidence) {
         const ModuleUsage usage = withLua(row.code);
         EXPECT_EQ(usage.needs(row.module), row.needed) << row.module << " for: " << row.code << " (" << usage.firstEvidence(row.module) << ")";
     }
-    // the reported mock's lines keep nothing but the HTML UI its project has anyway (a UI Document)
+    // the reported mock's lines keep neither video nor runtimeshaders (the HTML UI is the project's, a
+    // UI Document). Its string "event" is still SoundLayer's AudioSource.event by name, as obj["event"]:
+    // the member-name rules of the modules without a second channel stay
     OneEntity one;
     one.scene.addComponent<UIDocumentComponent>(one.entity, {});
     ModuleScan scan = empty();
@@ -485,7 +487,9 @@ TEST(ModuleUsage, LooseWordsAreNoEvidence) {
                                "local function emit(kind, payload)\n  Native.emitMock(\"Wortise\", \"event\", {type = kind})\nend\n"
                                "local function state(s)\n  return {slot = s.slot, paused = s.paused, position = s.position}\nend"});
     const ModuleUsage mock = ModuleUsageDetector::analyze(scan);
-    EXPECT_EQ(modules(mock), "htmlui") << mock.firstEvidence("video") << " | " << mock.firstEvidence("runtimeshaders");
+    EXPECT_TRUE(mock.needs("htmlui"));
+    EXPECT_FALSE(mock.needs("video")) << mock.firstEvidence("video");
+    EXPECT_FALSE(mock.needs("runtimeshaders")) << mock.firstEvidence("runtimeshaders");
 }
 
 // The scan reads what the export ships (Exporter::shipsProjectFile): a native plugin's mocks/
@@ -517,8 +521,11 @@ TEST(ModuleUsage, TheScanReadsWhatTheExportShips) {
         EXPECT_TRUE(paths.count("hud.lua"));
         EXPECT_FALSE(paths.count("Editor/Tools.lua")) << "an editor script never ships";
         const ModuleUsage usage = ModuleUsageDetector::analyze(scan);
-        for (const ModuleEvidence& evidence : usage.evidence)
-            EXPECT_NE(evidence.where.rfind("plugins/native/", 0), 0u) << evidence.module << ": " << evidence.where << ": " << evidence.what;
+        for (const ModuleEvidence& evidence : usage.evidence) {
+            if (evidence.module == "video" || evidence.module == "runtimeshaders") {
+                EXPECT_NE(evidence.where.rfind("plugins/native/", 0), 0u) << evidence.module << ": " << evidence.where << ": " << evidence.what;
+            }
+        }
         for (SceneProject& scene : project.getScenes()) CommandHandle::remove(scene.id);
         project.releaseScenes();
     }

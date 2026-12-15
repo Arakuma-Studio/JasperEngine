@@ -53,8 +53,9 @@ namespace {
     bool debuggerVisible = false;
 
     // <video> without the video module: a plain element; the first one of each document (by its
-    // source; "" for those a script creates) says why nothing plays
-    class VideoStubInstancer : public Rml::ElementInstancerElement {
+    // source; "" for those a script creates) says why nothing plays. Its elements are new/delete, not
+    // RmlUi's pool, which is gone when the instancer is released after Rml::Shutdown
+    class VideoStubInstancer : public Rml::ElementInstancer {
     public:
         Rml::ElementPtr InstanceElement(Rml::Element* parent, const Rml::String& tag, const Rml::XMLAttributes& attributes) override {
             const Rml::ElementDocument* document = parent ? parent->GetOwnerDocument() : nullptr;
@@ -65,7 +66,12 @@ namespace {
                           "off keeps every module",
                           source.empty() ? "an element a script created" : source.c_str());
             }
-            return Rml::ElementInstancerElement::InstanceElement(parent, tag, attributes);
+            (void)attributes;
+            return Rml::ElementPtr(new Rml::Element(tag));
+        }
+
+        void ReleaseElement(Rml::Element* element) override {
+            delete element;
         }
 
     private:
