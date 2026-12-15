@@ -1440,10 +1440,11 @@ TEST_F(VariantSwitchGpu, AFirstAppearanceWaitsForItsWarmDraw){
     const uint32_t backstopBefore = ObjectRender::getWarmBackstopDrawCount();
     // never released: loaded, then waiting for its warm draws (a pending warm draw is not loaded
     // for isAllLoaded, R9)
+    // (GpuEnvironment::runFrames waits for the creation to be idle, which a held warm draw is not)
     MeshComponent& loading = meshOf(0);
-    ASSERT_TRUE(GpuEnvironment::runFrames([&loading](){
-        return loading.loaded && SystemRender::getGpuCreationStats().pendingWarmDraws > 0;
-    }, 3000));
+    for (int frame = 0; frame < 3000 && !(loading.loaded && SystemRender::getGpuCreationStats().pendingWarmDraws > 0); frame++)
+        GpuEnvironment::drawFrames(1);
+    ASSERT_TRUE(loading.loaded && SystemRender::getGpuCreationStats().pendingWarmDraws > 0) << "loaded, its warm draws asked for";
     GpuEnvironment::drawFrames(2);
     EXPECT_EQ(covered(readAsyncCreateTarget()), 0u) << "drawn before its warm draw";
     heldFrame();
