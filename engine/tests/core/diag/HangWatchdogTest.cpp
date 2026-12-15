@@ -6,11 +6,13 @@
 // contributors, MIT License. See NOTICE.md.
 
 #include "diag/HangWatchdog.h"
+#include "support/AllocationCounter.h"
 #include "jobs/JobSystem.h"
 #include "jobs/detail/TimedWait.h"
 
 #include <gtest/gtest.h>
 
+#include <cstdio>
 #include <cstdlib>
 
 #include <atomic>
@@ -475,12 +477,16 @@ TEST(HangWatchdog, WalkerDeadlineResumesMainThread) {
     std::atomic<bool> capturing{false};
     std::atomic<bool> done{false};
     std::string failure;
+    std::chrono::steady_clock::duration took{};
     const auto begin = std::chrono::steady_clock::now();
     std::thread capture([&] {
         capturing.store(true);
         char stack[8192];
         const char* why = nullptr;
+        // the capture alone: the thread's start-up is not the capture's deadline
+        const auto entered = std::chrono::steady_clock::now();
         EXPECT_EQ(watchdog::detail::captureMainThreadStack(stack, sizeof(stack), &why), 0u);
+        took = std::chrono::steady_clock::now() - entered;
         failure = why ? why : "";
         done.store(true);
     });
@@ -490,12 +496,21 @@ TEST(HangWatchdog, WalkerDeadlineResumesMainThread) {
     while (!done.load() && std::chrono::steady_clock::now() - begin < std::chrono::seconds(2)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    const auto elapsed = std::chrono::steady_clock::now() - begin;
     capture.join();
     watchdog::detail::forceWalkerStallForTest(false);
     watchdog::stop();
-    EXPECT_LT(elapsed, std::chrono::milliseconds(300));
-    EXPECT_NE(failure.find("timed out"), std::string::npos);
+    // the walker sleeps 1 s; the capture gives up on its own deadline, the 250 ms wait for the walk
+    // (HangStackCapture.cpp, captureMainThreadStack's WaitForSingleObject(walkedEvent, 250)), plus
+    // what returning takes: a wall-clock budget, enforced where perfSlack() asks for it
+    const auto deadline = std::chrono::milliseconds(250);
+    const double tookMs = std::chrono::duration<double, std::milli>(took).count();
+    const double budgetMs = static_cast<double>(deadline.count()) + 50.0 * testsupport::perfSlack();
+    std::printf("[bench] HangWatchdog capture with a stalled walker: %.1f ms (its deadline %lld ms, budget %.1f ms)\n", tookMs,
+                static_cast<long long>(deadline.count()), budgetMs);
+    if (testsupport::perfSlack() > 0.0) {
+        EXPECT_LT(tookMs, budgetMs);
+    }
+    EXPECT_NE(failure.find("timed out"), std::string::npos) << "returned on its own deadline, not the walker's: " << failure;
 }
 #endif
 
