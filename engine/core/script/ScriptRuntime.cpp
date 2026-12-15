@@ -24,6 +24,7 @@
 #include "lua.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <set>
 #include <string>
 
@@ -308,7 +309,10 @@ namespace {
             while (lua_next(L, table) != 0) {
                 if (lua_type(L, -2) == LUA_TSTRING && lua_isfunction(L, -1)) {
                     const char* key = lua_tostring(L, -2);
-                    if (key[0] == 'o' && key[1] == 'n' && std::find(names.begin(), names.end(), key) == names.end()) {
+                    // onBack is skipped (#1140): one subscriber takes Back, so a script's onBack is
+                    // routinely a method that subscriber calls, and registering it in every
+                    // script is not the design (html-ui.md "Back and menus")
+                    if (key[0] == 'o' && key[1] == 'n' && std::strcmp(key, "onBack") != 0 && std::find(names.begin(), names.end(), key) == names.end()) {
                         names.push_back(key);
                     }
                 }
@@ -395,9 +399,10 @@ namespace {
                     }
                     // Info, not a warning: a handler a manager calls by hand is legitimate, and a
                     // console counting warnings (--strict, CI) must stay clean
-                    Log::print("Script '%s' defines %s but does not register it: it runs only if something calls it. Call "
-                               "RegisterEngineEvent(self, \"%s\") in its init to have the engine call it",
-                               script.c_str(), name.c_str(), name.c_str());
+                    Log::print("Script '%s' defines %s, the name of the Engine event Engine.%s, but never registers it: "
+                               "the engine never calls it. Register it in init with RegisterEngineEvent(self, \"%s\"), "
+                               "or rename it if it is a method of its own",
+                               script.c_str(), name.c_str(), name.c_str(), name.c_str());
                 }
             }
             lua_settop(L, top);
