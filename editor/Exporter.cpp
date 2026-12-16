@@ -3268,6 +3268,9 @@ bool editor::Exporter::loadAndCookAllScenes() {
             tileRulesKnown = false;
             if (imported) {
                 ModuleScan shipped = ModuleUsageDetector::collect(project);
+                // Always Include Modules as the build's settings (a Build Profile's) say, and why one is not kept
+                ModuleUsageDetector::alwaysIncluded(shipped, *settings, *project);
+                for (const std::string& problem : shipped.alwaysIncludeProblems) warn("W-ALWAYS-INCLUDE-MODULE", problem);
                 // S34 reads what a Build Profile ships: its scenes, and the scripts and documents it
                 // keeps; and the content of the bundles a build ships, their prefabs among it
                 if (buildProfile || bundleCook) {

@@ -612,3 +612,9 @@ sample, not this scene on E's Mesa 23.
   reviewed shader-neutral (D5). `"_G"` in a string is no dynamic access (D4's list): `_G` and `_ENV`
   count as identifiers, and as a string only as `require("_G")`. A player without the video module logs once per document that its
   `<video>` draws nothing and names the remedy (Strip Engine Code off keeps every module).
+- **(o) Always Include Modules** (owner decision 2026-12-16). R7's only override, Strip Engine Code off,
+  keeps every module. Project Settings > Player > Always Include Modules (`export.alwaysIncludeModules`,
+  default none; MCP `player.always_include_modules`) lists modules every build keeps whatever the scan
+  finds (the reason: "always included by the project's settings"). There is no force-exclude: leaving
+  out a module a game uses breaks it. A listed module its own switch turns off stays off, and the
+  build warns `W-ALWAYS-INCLUDE-MODULE`, as for an id that names no module (kept in the file as written).

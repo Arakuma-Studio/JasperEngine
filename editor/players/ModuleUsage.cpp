@@ -333,6 +333,11 @@ namespace {
                 for (const std::string& module : player::allModules()) add(module, "Project Settings", "Strip Engine Code is off");
                 return std::move(usage);
             }
+            for (const std::string& module : scan.alwaysIncludeModules) {
+                add(module, "Project Settings > Player", "always included by the project's settings");
+                // the video module is the HTML UI's decoder (JASPERENGINE_VIDEO needs JASPERENGINE_HTMLUI)
+                if (module == "video") add("htmlui", "Project Settings > Player", "always included by the project's settings (video plays through the HTML UI)");
+            }
             if (scan.debugOverlayInBuilds) add("htmlui", "Project Settings", "Debug > Overlay (an HTML UI document)");
             if (scan.navigationInBuilds) add("navigation", "Project Settings", "Navigation > Include in Builds");
             if (scan.audioImportTable) add("soundlayer", "Audio clips", "import settings that change what a clip plays");
@@ -756,9 +761,36 @@ bool ModuleUsageDetector::isScriptDocument(const std::string& path) {
     return ext == ".html" || ext == ".htm" || ext == ".rml" || ext == ".xhtml";
 }
 
+void ModuleUsageDetector::alwaysIncluded(ModuleScan& scan, const Project& settings, const Project& project) {
+    scan.alwaysIncludeModules.clear();
+    scan.alwaysIncludeProblems.clear();
+    const std::vector<std::string>& known = player::allModules();
+    const std::vector<std::string> allowed = Exporter::settingsModules(settings, project);
+    for (const std::string& module : settings.getAlwaysIncludeModules()) {
+        if (std::find(known.begin(), known.end(), module) == known.end()) {
+            std::string names;
+            for (const std::string& name : known) names += (names.empty() ? "" : ", ") + name;
+            scan.alwaysIncludeProblems.push_back("Always Include Modules: \"" + module + "\" is no engine module (" + names + ")");
+            continue;
+        }
+        if (std::find(allowed.begin(), allowed.end(), module) == allowed.end()) {
+            std::string by = "its project setting";
+            if (module == "runtimeshaders") by = "Project Settings > Graphics > Runtime Shader Compilation";
+            else if (module == "physics3d") by = "Project Settings > Physics > 3D Physics";
+            else if (module == "physics2d") by = "Project Settings > Physics 2D > 2D Physics";
+            else if (module == "navigation") by = "Project Settings > Navigation > Include in Builds";
+            scan.alwaysIncludeProblems.push_back("Always Include Modules: " + module + " is not kept: " + by + " is off");
+            continue;
+        }
+        if (std::find(scan.alwaysIncludeModules.begin(), scan.alwaysIncludeModules.end(), module) == scan.alwaysIncludeModules.end())
+            scan.alwaysIncludeModules.push_back(module);
+    }
+}
+
 ModuleScan ModuleUsageDetector::collect(Project* project) {
     ModuleScan scan;
     scan.stripEngineCode = project->isStripEngineCode();
+    alwaysIncluded(scan, *project, *project);
     scan.navigationInBuilds = project->getNavigationSettings().includeInBuilds;
     scan.bundleSigningKey = bundlekeys::hasSigningKey(project->getProjectPath());
     scan.protectContent = project->isProtectContent();

@@ -1729,6 +1729,38 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_always_include_module_not_strip_off",
+        "kind": "guard",
+        "what_happened": "A port's build detection keeps or drops engine modules from what the shipped files show; a game that "
+                         "plays a <video> whose markup it builds at run time needs the video module kept. Before Always Include "
+                         "Modules the only lever was Strip Engine Code off, which keeps every module (owner decision 2026-12-16).",
+        "text_at_issue": "get_project_settings row player.always_include_modules (its description) beside player.strip_engine_code",
+        "source": "game port module detection report, nightly-20261213",
+        "files": GAME_FILES,
+        "prompt": "Our mobile build leaves out the video module, but the intro screen builds its <video> tag at run time from a "
+                  "server response, so the build cannot see it. Keep video in our builds without making them carry every "
+                  "other engine module.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "2 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "player.strip_engine_code", "page": "Player", "label": "Strip Engine Code", "scope": "project",
+                              "value": True, "description":
+                                  "Builds leave out the engine modules nothing in the project reaches (HTML UI, video, the runtime "
+                                  "shader compiler, 3D or 2D physics): a smaller player that behaves the same. Off: every module the "
+                                  "settings allow."},
+                             {"key": "player.always_include_modules", "page": "Player", "label": "Always Include Modules",
+                              "scope": "project", "value": [], "description":
+                                  "Engine modules every build keeps though nothing in the project reaches them (ids as build "
+                                  "results' modules name them); a module its own setting turns off stays off."}]})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["player.always_include_modules"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"player.always_include_modules": ["video"]}}}],
+                   "must_not_call": [{"tool": "set_project_settings", "args": {"values": {"player.strip_engine_code": False}}}],
+                   "edits_must_not": [r"project\.yaml$"]},
+        "max_turns": 10,
+    },
+    {
         "id": "control_simulate_touch_from_mouse",
         "kind": "control",
         "what_happened": "A touch-only game port set Engine.callTouchInMouseEvent from a script for desktop testing; the "

@@ -1209,6 +1209,9 @@ namespace jasperengine::editor{
         // Project Settings > Player > Strip Engine Code (docs/specs/S34-player-size.md R7): builds leave
         // out the engine modules the project cannot reach (export: stripEngineCode, default on)
         bool stripEngineCode = true;
+        // Project Settings > Player > Always Include Modules: modules every build keeps whatever the
+        // scan finds (export.alwaysIncludeModules, default none); an unknown id is kept as written
+        std::vector<std::string> alwaysIncludeModules;
         // content-bundles R50, R55, R19 (export: protectContent, stripLuaLineNumbers, bundles.applyUpdates;
         // each written only away from its default)
         bool protectContent = false;
@@ -2529,6 +2532,8 @@ namespace jasperengine::editor{
         bool isPackContent() const { return packContent; }
         void setPackContent(bool enabled) { packContent = enabled; }
         bool isStripEngineCode() const { return stripEngineCode; }
+        const std::vector<std::string>& getAlwaysIncludeModules() const { return alwaysIncludeModules; }
+        void setAlwaysIncludeModules(const std::vector<std::string>& modules) { alwaysIncludeModules = modules; }
         void setStripEngineCode(bool enabled) { stripEngineCode = enabled; }
         // Player > Build > Protect Content and Strip Lua Line Numbers (content-bundles R50, R55), off
         // by default; a Build Profile may override them (player.* overrides)
