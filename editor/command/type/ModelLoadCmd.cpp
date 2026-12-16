@@ -1111,7 +1111,7 @@ editor::Command* editor::ModelLoadCmd::setRemovedParts(Project* project, uint32_
     PrefabObjectRef ref;
     if (!project->isEditingPrefabAsset(sceneId, entity) && project->findPrefabObject(sceneId, entity, ref) && ref.instance) {
         error = "removedParts: " + name + " is in an instance of the prefab " + ref.path.generic_string() +
-                ", whose parts are the prefab's: open the prefab (prefab_mode) and set it there, or hide a part here "
+                ", whose parts are the prefab's: open the prefab (prefab_mode) and remove the part there, or hide it here "
                 "(set_entity_state active false).";
         return nullptr;
     }
@@ -1138,6 +1138,40 @@ editor::Command* editor::ModelLoadCmd::setRemovedParts(Project* project, uint32_
     }
     multi->setNoMerge();
     return multi;
+}
+
+Entity editor::ModelLoadCmd::findModelPart(Scene* scene, Entity part, std::string* path, int* node){
+    const Entity model = scene && scene->isEntityCreated(part) ? ProjectUtils::getParentModel(scene, part) : NULL_ENTITY;
+    const ModelComponent* component = model != NULL_ENTITY ? scene->findComponent<ModelComponent>(model) : nullptr;
+    if (!component || !component->gltfModel) {
+        return NULL_ENTITY;
+    }
+    for (const auto* mapping : {&component->nodesIdMapping, &component->meshNodesMapping, &component->bonesIdMapping}) {
+        for (const auto& [index, mapped] : *mapping) {
+            if (mapped != part) continue;
+            if (path) *path = MeshSystem::getModelNodePath(*component->gltfModel, index);
+            if (node) *node = index;
+            return model;
+        }
+    }
+    return NULL_ENTITY;
+}
+
+editor::Command* editor::ModelLoadCmd::keepOnlyPart(Project* project, uint32_t sceneId, Entity part, std::string& error){
+    SceneProject* sceneProject = project->getScene(sceneId);
+    Scene* scene = sceneProject ? sceneProject->scene : nullptr;
+    int node = -1;
+    const Entity model = findModelPart(scene, part, nullptr, &node);
+    if (model == NULL_ENTITY) {
+        error = "Keep Only This Part: \"" + (scene ? scene->getEntityName(part) : std::string()) + "\" is no part of a loaded model.";
+        return nullptr;
+    }
+    const ModelComponent& component = scene->getComponent<ModelComponent>(model);
+    std::vector<std::string> parts = component.removedParts;
+    for (const std::string& path : MeshSystem::removedPartsKeepingOnly(*component.gltfModel, node)) {
+        if (std::find(parts.begin(), parts.end(), path) == parts.end()) parts.push_back(path);
+    }
+    return setRemovedParts(project, sceneId, model, parts, error);
 }
 
 void editor::ModelLoadCmd::completePendingLoad(uint32_t sceneId, Entity entity){

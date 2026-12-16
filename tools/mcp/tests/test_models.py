@@ -17,8 +17,8 @@
   moved and which paths no longer resolve, and one undo restores the full hierarchy where it was.
 - A reimport of an FBX keeps the Transform a scene set on a part of a placed model and leaves the saved
   scene saved (the arcade port's report: no issue).
-- #1061: model.removedParts leaves parts out of one instance (no GameObject), kept through a reopen,
-  listed by get_model_info; a prefab instance refuses it.
+- #1061: model.removedParts and delete_entities on a part leave parts out of one instance (no
+  GameObject), kept through a reopen, listed by get_model_info; a prefab instance refuses it.
 - OBJ materials: set_model keeps a submesh's .material link (its values, reported truthfully) when
   the file changes, and needs a Mesh (#567); a value written into a linked material says it unlinked
   it and how to keep the link (#568); create_entity's material values survive the async OBJ load
@@ -197,7 +197,7 @@ async def test_node_material_error_names_root(ed: Editor):
 
 
 async def test_delete_model_part_names_the_model(ed: Editor):
-    """#1061: delete_entities on an imported part of a model fails naming the model and what works:
+    """#1061: delete_entities on the only mesh part of a model fails naming the model and what works:
     the part made inactive (kept when the scene is saved and reopened), or the whole model deleted."""
     sid = (await ed.call("create_scene", name="Parts", type="3D", path="scenes/Parts"))["scene"]["id"]
     crate = (await ed.call("create_entity", scene=sid, type="model", name="Crate", model="assets/models/box.gltf"))["entity_id"]
@@ -481,13 +481,21 @@ async def test_model_removed_parts(ed: Editor):
 
     parts = await part_names()
     ed.check("Plane" in parts and "Arcades" in parts, f"both parts: {parts!r}")
-    msg = await ed.check_error("delete_entities", scene=sid, entities=[parts["Plane"]], contains="removedParts")
-    ed.check_in("set_entity_state", msg, "the old routes stay named")
-
     info = await model_info(ed, model, scene=sid)
     plane = next(n for n in info["mesh_nodes"] if n["name"] == "Plane")
     path = plane["path"]
     ed.check(path.endswith("Plane"), f"mesh_nodes[].path names the node: {plane!r}")
+
+    # Delete on a part leaves it out of its model, one undo step
+    got = await ed.call("delete_entities", scene=sid, entities=[parts["Plane"]])
+    ed.check_eq([p["path"] for p in got.get("removed_parts", [])], [path], f"{got!r}")
+    ed.check_eq(got.get("deleted"), [], "nothing else was deleted")
+    ed.check_in("removedParts", got.get("next", ""), "the next names the way back")
+    ed.check("Plane" not in await part_names(), "the part has no GameObject")
+    await ed.call("undo")
+    ed.check("Plane" in await part_names(), "one undo brings it back")
+    ed.check("removed_parts" not in await model_info(ed, model, scene=sid), "and empties the list")
+
     await ed.call("set_properties", scene=sid, entity=model, values={"model": {"removedParts": [path]}})
     ed.check("Plane" not in await part_names(), "the part has no GameObject")
     info = await model_info(ed, model, scene=sid)
