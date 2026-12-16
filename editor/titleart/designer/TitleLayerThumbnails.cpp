@@ -103,6 +103,12 @@ void TitleLayerThumbnails::process() {
     for (auto& [slot, entry] : entries) {
         if (!entry.request) continue;
         const TitlePreviewState state = TitlePreviewQueue::editor().state(entry.request);
+        // dropped by the queue (a project close cancels every preview): asked again when wanted
+        if (state == TitlePreviewState::Unknown) {
+            entry.request = 0;
+            entry.requestKey.clear();
+            continue;
+        }
         if (state == TitlePreviewState::Failed) {
             TitlePreviewQueue::editor().cancel(entry.request);
             entry.request = 0;
