@@ -164,6 +164,7 @@
 #include "audio/AudioCapture.h"
 #include "audio/AudioMixer.h"
 #include "audio/AudioMixerDocument.h"
+#include "audio/Microphone.h"
 #include "audio/MusicPlayer.h"
 #include "audio/SoundEventLibrary.h"
 #include "audio/AudioImportRegistry.h"
@@ -479,6 +480,11 @@ editor::Project::Project(): vcsService(std::make_unique<vcs::VcsService>()), sce
     fbxImports = std::make_unique<FbxImportQueue>(std::move(importHooks));
     // a model whose import is queued or converting waits for it, without an error (REQ-33)
     MeshSystem::setModelImportGate([this](const std::string& filename) { return isModelLoadWaiting(filename); });
+    // and one whose cook changes its geometry waits for that cook, not drawn at its source's size (#1138)
+    MeshSystem::setModelCookGate([this](const std::string& filename) {
+        ModelCookQueue& cooks = ModelCookQueue::get();
+        return cooks.getProject() == this && cooks.waitsForCook(filename);
+    });
     modelImportGateProject = this;
     // a mesh job's result waits for the system's next update, which an idle editor would not run
     voxel::WorkQueue::setFinishedNotifier([]() { getEditorHost().enqueueMainThreadTask([]() {}); });
@@ -543,6 +549,7 @@ editor::Project::~Project(){
     // the jobs capture the project (the asset walk its database)
     if (modelImportGateProject == this) {
         MeshSystem::setModelImportGate(nullptr);
+        MeshSystem::setModelCookGate(nullptr);
         modelImportGateProject = nullptr;
     }
     fbxImports->wait();
@@ -1577,6 +1584,16 @@ bool editor::Project::reloadModelFile(const fs::path& fbxPath, bool synchronous)
     const std::string key = MeshSystem::getModelFilenameKey(filename);
     const fs::path glbPath = getImportedModelPath(fbxPath);
 
+    // A model whose cook changes its geometry (Scale Factor) reloads from that cook, not from the new
+    // import at another size (#1138): its placed copies keep the previous cook, and the reload is
+    // queued again (loading meanwhile) until the cook lands, fails or is cancelled. An export or a
+    // Play start that needs it now is told it is still loading (an export waits for those cooks first).
+    ModelCookQueue& cooks = ModelCookQueue::get();
+    if (cooks.getProject() == this && isInsideAssetsPath(fbxPath) &&
+            cooks.waitsForCook(normalizeToAssetsRelative(fbxPath.lexically_normal()).generic_string())) {
+        return false;
+    }
+
     // A parsed model of another import reloads to keep its part arrangement, unloaded ones read the
     // new file anyway. A load in flight would put the old file back in the pool, so the reload waits.
     std::vector<std::pair<SceneProject*, std::vector<Entity>>> reloads;
@@ -1708,6 +1725,26 @@ void editor::Project::setFbxImportsPaused(bool paused) {
         std::lock_guard<std::mutex> lock(fbxImportMutex);
         exportedImports.clear();
     }
+}
+
+int editor::Project::countModelReloadsWaitingForCook() {
+    ModelCookQueue& cooks = ModelCookQueue::get();
+    if (cooks.getProject() != this) {
+        return 0;
+    }
+    std::set<fs::path> reloads;
+    {
+        std::lock_guard<std::mutex> lock(fbxImportMutex);
+        reloads = modelReloads;
+    }
+    int waiting = 0;
+    for (const fs::path& fbxPath : reloads) {
+        if (isInsideAssetsPath(fbxPath) &&
+                cooks.isPending(normalizeToAssetsRelative(fbxPath.lexically_normal()).generic_string(), ModelFamily::Desktop)) {
+            waiting++;
+        }
+    }
+    return waiting;
 }
 
 bool editor::Project::flushFbxReloads(std::string& error) {
@@ -2293,6 +2330,65 @@ void editor::Project::setBitmapTextCacheMiB(int mib){
 
 int editor::Project::getBitmapTextCacheMiB() const{
     return bitmapTextCacheMiB;
+}
+
+void editor::Project::setUIDefaultFont(const std::string& path){
+    uiDefaultFont = path;
+    if (!settingsSnapshot) UISystem::setDefaultFont(uiDefaultFont);
+}
+
+bool editor::Project::normalizeUIDefaultFont(const std::string& input, std::string& out, std::string& error) const{
+    out.clear();
+    if (input.empty()) {
+        return true;
+    }
+    const fs::path assets = getAssetsPath().lexically_normal();
+    const fs::path given = FileUtils::pathFromUtf8(input);
+    std::error_code ec;
+    fs::path file;
+    for (const fs::path& candidate : {given.is_absolute() ? given : assets / given, projectPath / given}) {
+        if (fs::is_regular_file(candidate, ec)) {
+            file = candidate.lexically_normal();
+            break;
+        }
+    }
+    if (file.empty()) {
+        error = "\"" + input + "\" is no file of the project: give a .ttf or .otf path relative to the assets folder (e.g. fonts/Title.ttf).";
+        return false;
+    }
+    const fs::path relative = file.lexically_relative(assets);
+    if (relative.empty() || *relative.begin() == "..") {
+        error = "\"" + input + "\" is outside the assets folder: import the font into it first.";
+        return false;
+    }
+    std::string extension = FileUtils::pathToUtf8(file.extension());
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (extension != ".ttf" && extension != ".otf") {
+        error = "\"" + input + "\" is not a TrueType or OpenType font (.ttf, .otf); a bitmap font is named on each Text instead.";
+        return false;
+    }
+    out = FileUtils::pathToGenericUtf8(relative);
+    return true;
+}
+
+bool editor::Project::moveUIDefaultFontHint(const std::filesystem::path& oldPath, const std::filesystem::path& newPath){
+    if (projectPath.empty() || uiDefaultFont.empty()) {
+        return false;
+    }
+    const fs::path oldRelative = normalizeToProjectRelative(oldPath);
+    const fs::path newRelative = normalizeToProjectRelative(newPath);
+    if (oldRelative.empty() || newRelative.empty()) {
+        return false;
+    }
+    // the setting is assets-relative, the move project-relative
+    const fs::path current = normalizeToProjectRelative(getAssetsPath() / FileUtils::pathFromUtf8(uiDefaultFont));
+    fs::path moved;
+    if (current.empty() || !remapRelativePath(oldRelative, newRelative, current, moved)) {
+        return false;
+    }
+    setUIDefaultFont(FileUtils::pathToGenericUtf8((projectPath / moved).lexically_normal().lexically_relative(getAssetsPath().lexically_normal())));
+    saveProject();
+    return true;
 }
 
 bool editor::Project::isValidHtmlUiGlyphAtlasMiB(int mib){
@@ -4392,6 +4488,10 @@ void editor::Project::resetPlayAudio(bool starting) const{
     else SoundPool::endPlayPins();
     if (starting) AudioImportRegistry::registerProject(*this);
     else AudioImportTable::clear();
+    // the microphone exists in a Play of a project that declares it, as in its builds; a real
+    // device opens only when a script starts a recording
+    Microphone::shutdown(Microphone::StopReason::PlayStopped);
+    Microphone::setDeclared(starting && !applicationSettings.microphoneUsageDescription.empty());
 }
 
 const editor::LoadingSettings& editor::Project::getLoadingSettings() const{
@@ -7544,6 +7644,7 @@ void editor::Project::resetConfigs() {
     setHtmlUiMsaaSamples(defaultHtmlUiMsaaSamples);
     setPixelsPerUnit(defaultPixelsPerUnit);
     setBitmapTextCacheMiB(0);
+    setUIDefaultFont("");
     setHtmlUiRenderSettings(HtmlUiRenderSettings());
     setDrawSubmissionSettings(DrawSubmissionSettings());
     setTransitionDefaults(jasperengine::pixelart::TransitionDefaults());
@@ -8518,6 +8619,8 @@ bool editor::Project::saveProjectFile(DegradedSavePolicy policy, SaveResult* out
     if (outcome) {
         *outcome = SaveResult::Failed;
     }
+    // the GUIDs it records have their metas on disk: a meta deleted alone is written now (no refresh writes it)
+    assetDatabase.writeMissingMetas();
     if (projectPath.empty()) {
         return false;
     }
@@ -9179,6 +9282,8 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
     if (outcome) {
         *outcome = SaveResult::Failed;
     }
+    // the GUIDs it records have their metas on disk: a meta deleted alone is written now (no refresh writes it)
+    assetDatabase.writeMissingMetas();
     if (!sceneProject || path.empty()) {
         return false;
     }

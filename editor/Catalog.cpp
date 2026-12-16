@@ -3,6 +3,9 @@
 
 #include "Catalog.h"
 #include "component/ButtonComponent.h"
+#include "component/ProgressbarComponent.h"
+#include "component/ScrollbarComponent.h"
+#include "component/SliderComponent.h"
 #include "component/Transform.h"
 #include "object/TerrainEdit.h"
 #include "component/DecalProjectorComponent.h"
@@ -1083,6 +1086,11 @@ void editor::Catalog::updateEntity(EntityRegistry* registry, Entity entity, uint
         if (ButtonComponent* button = registry->findComponent<ButtonComponent>(entity)){
             button->needUpdateButton = true;
         }
+    }
+    if (updateFlags & UpdateFlags_UI_Widget){
+        if (ScrollbarComponent* scrollbar = registry->findComponent<ScrollbarComponent>(entity)) scrollbar->needUpdateScrollbar = true;
+        if (ProgressbarComponent* progressbar = registry->findComponent<ProgressbarComponent>(entity)) progressbar->needUpdateProgressbar = true;
+        if (SliderComponent* slider = registry->findComponent<SliderComponent>(entity)) slider->needUpdateSlider = true;
     }
     if (updateFlags & UpdateFlags_CanvasGroup){
         // alpha in [0, 1] at once (a NaN keeps the value UISystem last saw)

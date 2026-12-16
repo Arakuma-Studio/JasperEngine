@@ -81,6 +81,7 @@
 #include "component/ScaleTweenComponent.h"
 #include "component/ScriptComponent.h"
 #include "component/ScrollbarComponent.h"
+#include "component/SliderComponent.h"
 #include "component/ShadowCaster2DComponent.h"
 #include "component/SkyboxComponent.h"
 #include "component/SplineAnimateComponent.h"
@@ -951,6 +952,17 @@ void prepare<ScrollbarComponent>(ScrollbarComponent& scrollbar, Entity, CloneCon
 }
 
 template<>
+void prepare<SliderComponent>(SliderComponent& slider, Entity, CloneContext& ctx) {
+    slider.fillRect = ctx.remap(slider.fillRect);
+    slider.handleRect = ctx.remap(slider.handleRect);
+    slider.pointerDown = false;
+    slider.needUpdateSlider = true;
+    if (!ctx.move) {
+        slider.onValueChanged.clear();
+    }
+}
+
+template<>
 void prepare<ProgressbarComponent>(ProgressbarComponent& progressbar, Entity, CloneContext& ctx) {
     progressbar.fill = ctx.remap(progressbar.fill);
     progressbar.needUpdateProgressbar = true;
@@ -1694,6 +1706,7 @@ void copyComponents(EntityRegistry* source, Entity sourceEntity, Scene* target, 
     copyComponent<PanelComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<ScrollbarComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<ProgressbarComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<SliderComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<InputFieldComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<OnScreenStickComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<OnScreenButtonComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
@@ -1854,6 +1867,9 @@ void handOver(EntityRegistry* source, Entity entity, const CloneContext& ctx, En
     }
     if (ScrollbarComponent* scrollbar = componentOf<ScrollbarComponent>(source, entity, signature)) {
         scrollbar->onChange.clear();
+    }
+    if (SliderComponent* slider = componentOf<SliderComponent>(source, entity, signature)) {
+        slider->onValueChanged.clear();
     }
     if (InputFieldComponent* input = componentOf<InputFieldComponent>(source, entity, signature)) {
         input->onChange.clear();

@@ -1183,7 +1183,8 @@ void pollGeneration(McpContext* ctx, std::shared_ptr<VoxelGenerationTask> task, 
             return;
         }
         busyVolumes().erase(assetPath);
-        if (job->cancelRequested()) {
+        // the poll's result says whether the cancel won, not the job's flag read now
+        if (result.error == "cancelled") {
             job->markCancelled("Cancelled; the volume is as it was.");
             return;
         }

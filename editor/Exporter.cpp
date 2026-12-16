@@ -157,6 +157,8 @@
 #include <sstream>
 #include <vector>
 
+#include "microphone_session_ios.h"
+
 
 namespace {
     // the project's test root (project-test-runner R1, R50): never exported as assets or scripts
@@ -1928,6 +1930,10 @@ std::vector<std::string> editor::Exporter::compiledModules() const {
     // a prebuilt engine library's variant (S102 R5(d), a superset is allowed): also after a fingerprint
     // fallback, whose tree was generated with them
     if (!prebuiltModules.empty()) return prebuiltModules;
+    return neededModules();
+}
+
+std::vector<std::string> editor::Exporter::neededModules() const {
     std::vector<std::string> modules = settingsModules(*settings, *project);
     // of them, those the project reaches (a source export: all of them)
     // a Development Build keeps input scripts whatever the project uses: its test runner replays
@@ -2049,6 +2055,54 @@ bool editor::Exporter::isLuaSourceFile(const fs::path& path) {
     std::transform(ext.begin(), ext.end(), ext.begin(),
                    [](unsigned char c) { return std::tolower(c); });
     return ext == ".lua" || ext == ".luac";
+}
+
+bool editor::Exporter::leavesOutTopLevel(const fs::path& treeRoot, const fs::path& relPath, const fs::path& testRoot) {
+    // hidden directories (starting with '.'), build directories and the test root
+    const std::string firstComponent = relPath.empty() ? std::string() : relPath.begin()->string();
+    return !firstComponent.empty() && (Project::isNonAssetTopLevelDir(firstComponent) || isTestRootDir(testRoot, treeRoot / firstComponent));
+}
+
+bool editor::Exporter::luaTreeTakes(const fs::path& absolute, const fs::path& relPath, const fs::path& projectRoot,
+                                    bool luaRootIsProjectRoot, bool luaRootIsAssetsRoot) {
+    // project support files that should not ship in the Lua directory, and metas (S04)
+    if (shouldSkipExportSupportFile(relPath) || AssetTypes::isMetaFile(relPath)) return false;
+    // C++ sources and headers: registered scripts ship via copyCppScripts
+    if (isCppSourceFile(absolute)) return false;
+    if (luaRootIsAssetsRoot && !isLuaSourceFile(absolute)) return false;
+    if (luaRootIsProjectRoot && !isLuaExportFile(absolute)) return false;
+    // editor scripts (Editor/ with ---@menu annotations) never ship
+    if (EditorScripts::isEditorOnlyScript(absolute, projectRoot)) return false;
+    // nor does a Procedural Material in a Lua root of its own (S90 R4), nor a Preset
+    return !Util::isProceduralMaterialFile(absolute.string()) && !Util::isPresetFile(absolute.string());
+}
+
+bool editor::Exporter::shipsProjectFile(const Project& project, const fs::path& projectRelative) {
+    const fs::path projectRoot = project.getProjectPath();
+    if (AssetStrippingPlan::excludedBy(project.getAssetStripping(), FileUtils::pathToGenericUtf8(projectRelative))) return false;
+    // compared as paths below the project (a linked folder's files are at the paths the walks reach
+    // them by); the roots as the walks compare them
+    const fs::path absolute = (projectRoot / projectRelative).lexically_normal();
+    auto below = [](const fs::path& root, const fs::path& path, fs::path& rel) {
+        rel = path.lexically_relative(root.lexically_normal());
+        return !rel.empty() && rel != "." && *rel.begin() != "..";
+    };
+    std::error_code ec;
+    const fs::path canonicalProject = fs::weakly_canonical(projectRoot, ec);
+    const fs::path canonicalLua = fs::weakly_canonical(project.getLuaPath(), ec);
+    const fs::path canonicalAssets = fs::weakly_canonical(project.getAssetsPath(), ec);
+    const fs::path testRoot = gametests::findRoot(projectRoot);
+    fs::path rel;
+    if (below(project.getLuaPath(), absolute, rel) && !leavesOutTopLevel(project.getLuaPath(), rel, testRoot) &&
+            luaTreeTakes(absolute, rel, projectRoot, canonicalLua == canonicalProject, canonicalLua == canonicalAssets)) {
+        return true;
+    }
+    // the assets tree (copyAssets): never plugins/native (the platform projects take it), nor an editor script
+    if (!below(project.getAssetsPath(), absolute, rel) || leavesOutTopLevel(project.getAssetsPath(), rel, testRoot)) return false;
+    fs::path nativeRel;
+    if (below(NativePlugins::root(projectRoot), absolute, nativeRel)) return false;
+    if (shouldSkipExportSupportFile(rel) || AssetTypes::isMetaFile(rel)) return false;
+    return !(isLuaSourceFile(absolute) && EditorScripts::isEditorOnlyScript(absolute, projectRoot));
 }
 
 bool editor::Exporter::checkTargetDir() {
@@ -2940,9 +2994,20 @@ void editor::Exporter::holdForTest() {
     }
 }
 
+// A reimported model whose reload waits for its model cook (#1138): the build waits for those cooks,
+// which end on their own (landed, failed or cancelled), before it reloads them (flushFbxReloads)
+void editor::Exporter::waitForModelCooks(const std::function<int()>& waiting) {
+    for (int count = waiting(); count > 0 && !isCancelled(); count = waiting()) {
+        setProgress("Waiting for " + std::to_string(count) + " model cook(s)...", 0.1f);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+}
+
 bool editor::Exporter::loadAndCookAllScenes() {
     setProgress("Cooking scenes...", 0.1f);
     holdForTest();
+
+    waitForModelCooks([this]() { return project->countModelReloadsWaitingForCook(); });
 
     std::promise<bool> savePromise;
     auto saveFuture = savePromise.get_future();
@@ -4716,6 +4781,14 @@ bool editor::Exporter::writeBuildReport(const fs::path& outputDir, const std::st
         return false;
     }
     if (const std::string over = buildReport.overBudgetMessage(budget); !over.empty()) warn("W-BUILD-OVER-BUDGET", over);
+    // a release build of a prebuilt engine library: what it costs and the smaller build (a note, not a warning:
+    // the default route must not fail a project that fails on warnings)
+    if (getResult().engineLibrary == "prebuilt" && !config.developmentBuild && config.buildType != "Debug") {
+        const std::string note = EngineLibrary::prebuiltCostNote(getResult().engineLibraryId, prebuiltModules, neededModules());
+        Out::info("%s", note.c_str());
+        std::lock_guard<std::mutex> lock(progressMutex);
+        result.notes.push_back(note);
+    }
     std::string historyWarning;
     BuildReportHistory::record(project->getProjectPath(), buildReport, text, historyWarning);
     if (!historyWarning.empty()) warn("W-BUILD-REPORT-HISTORY", historyWarning);
@@ -4886,10 +4959,8 @@ bool editor::Exporter::copyAssets() {
         std::error_code ec;
 
         // Skip hidden directories (starting with '.') and build directories
-        std::string firstComponent = relPath.begin()->string();
-        if (!firstComponent.empty() && (Project::isNonAssetTopLevelDir(firstComponent) || isTestRootDir(testRoot, assetsSrc / firstComponent))) {
-            return TreeStep::Skip;
-        }
+        if (leavesOutTopLevel(assetsSrc, relPath, testRoot)) return TreeStep::Skip;
+        const std::string firstComponent = relPath.begin()->string();
 
         // Build Profiles R10, R11: what the profile excludes is neither copied nor packed
         if (!contentFilter.empty() && contentFilter.excludes(filterPrefix + relPath.generic_string())) {
@@ -5603,26 +5674,14 @@ bool editor::Exporter::copyLua() {
     const fs::path testRoot = gametests::findRoot(project->getProjectPath());
     walkTree(luaSrc, [&](const fs::directory_entry& entry, const fs::path& relPath, bool isDirectory, const fs::path& real) {
         // Skip hidden directories (starting with '.'), build directories and the test root
-        std::string firstComponent = relPath.begin()->string();
-        if (!firstComponent.empty() && (Project::isNonAssetTopLevelDir(firstComponent) || isTestRootDir(testRoot, luaSrc / firstComponent)))
-            return TreeStep::Skip;
+        if (leavesOutTopLevel(luaSrc, relPath, testRoot)) return TreeStep::Skip;
         // Build Profiles R11: an excluded folder's Lua stays out too
         if (!contentFilter.empty() && contentFilter.excludes(filterPrefix + relPath.generic_string())) return TreeStep::Skip;
         if (isDirectory) return TreeStep::Enter;
 
-        // Skip project support files that should not ship in the Lua directory, and metas (S04)
-        if (shouldSkipExportSupportFile(relPath) || AssetTypes::isMetaFile(relPath)) return TreeStep::Skip;
-
-        // Skip C++ source/header files; registered scripts ship via copyCppScripts
         std::error_code ec;
-        if (!entry.is_regular_file(ec) || isCppSourceFile(entry.path())) return TreeStep::Skip;
-
-        if (luaRootIsAssetsRoot && !isLuaSourceFile(entry.path())) return TreeStep::Skip;
-        if (luaRootIsProjectRoot && !isLuaExportFile(entry.path())) return TreeStep::Skip;
-        // editor scripts (Editor/ with ---@menu annotations) never ship
-        if (EditorScripts::isEditorOnlyScript(entry.path(), project->getProjectPath())) return TreeStep::Skip;
-        // nor does a Procedural Material in a Lua root of its own (S90 R4), nor a Preset
-        if (Util::isProceduralMaterialFile(entry.path().string()) || Util::isPresetFile(entry.path().string())) return TreeStep::Skip;
+        if (!entry.is_regular_file(ec) || !luaTreeTakes(entry.path(), relPath, project->getProjectPath(), luaRootIsProjectRoot, luaRootIsAssetsRoot))
+            return TreeStep::Skip;
         // nor a file Exclude From Build names (S98 REQ-8; Asset Stripping keeps every Lua source)
         {
             const std::string projectRelative = luaRoot.empty() ? relPath.generic_string() : luaRoot + "/" + relPath.generic_string();
@@ -6688,8 +6747,10 @@ std::vector<std::string> editor::Exporter::androidManifestPermissions(const Proj
         }
     }
 
-    // what the scripts' platform services need, on top of the chosen permissions
-    std::set<std::string> permissions = android.permissions;
+    // what the scripts' platform services need, on top of the chosen permissions; RECORD_AUDIO only for a
+    // game that declares microphone use (Player > Microphone Usage Description)
+    std::set<std::string> permissions = androidPermissionsWithMicrophone(android.permissions,
+                                                                         !project.getApplicationSettings().microphoneUsageDescription.empty());
     const ScriptServiceUse serviceUse = scanScriptServiceUse(webSourceRoots(&project));
     if (serviceUse.vibrate && permissions.insert("vibrate").second && report) {
         Out::info("Android: added the VIBRATE permission (System.vibrate in %s)", serviceUse.vibrateFile.filename().string().c_str());
@@ -6854,6 +6915,7 @@ bool editor::Exporter::writeAndroidProjectSettings() {
         ? "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n    xmlns:tools=\"http://schemas.android.com/tools\">\n\n"
         : "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n\n";
     bool wrotePermission = false;
+    warnUndeclaredRecordAudio();
     // what the build packs and compiles, as it is in the export folder (a file an earlier export
     // left there ships too); not the generated sources, which call Http themselves
     const fs::path exportRoot = getExportProjectRoot();
@@ -7175,6 +7237,7 @@ bool editor::Exporter::writeAppleProjectSettings() {
         replacePlistStringValue(macOSPlist, "CFBundleVersion",
             Project::toAppleVersion(settings->getApplicationBuild(macOS.buildNumber)));
         replacePlistBoolValue(macOSPlist, "NSHighResolutionCapable", macOS.highDpi);
+        applyMicrophoneUsage(macOSPlist, microphoneUsage());
         // Project Settings > Native Plugins > macOS (macos.plist_entries)
         writeNativePlistEntries(macOSPlist, macOS.plistEntries, std::string());
         writeAppTransportSecurity(macOSPlist, settings->getApplicationSettings().allowInsecureHttp);
@@ -7449,8 +7512,20 @@ bool editor::Exporter::writeAppleProjectSettings() {
     layout.pluginsPath = "$(SRCROOT)/../../project/plugins/native";
     layout.engineHeaders = "$(SRCROOT)/../../platform/apple";
     layout.entitlements = "ios/JasperEngine.entitlements";
+    // a game that declares microphone use compiles the iOS session bridge (a plugin file of the export's)
+    if (!writeMicrophoneSession(layout.nativeRoot)) return false;
     if (!addXcodeProjectSources(xcodeProject) || !addXcodeProjectContent(xcodeProject) || !writeXcodeBuildSettings(xcodeProject) ||
         !addNativePluginsToXcode(xcodeProject, layout)) return false;
+    // the macOS app's App Sandbox entitlements (the export's engine copy): audio-input only when declared
+    {
+        const fs::path entitlements = config.targetDir / "platform" / "apple" / "macos" / "JasperEngine_macOS.entitlements";
+        std::string text;
+        if (!readText(entitlements, text)) return false;
+        if (!text.empty() && !FileUtils::writeIfChanged(entitlements, applyMicrophoneEntitlement(text, !microphoneUsage().empty()))) {
+            setError("Failed to write " + entitlements.string());
+            return false;
+        }
+    }
     if (!writeNativeAppleFiles()) return false;
     // the privacy manifests (the template's resources): the engine's, the project's and the plugins'
     for (const char* platform : {"ios", "macos"}) {
@@ -7496,6 +7571,7 @@ bool editor::Exporter::writeAppleProjectSettings() {
             setError("Project Settings > Native Plugins > iOS > Info.plist XML (ios.plist_xml) is " + plistError);
             return false;
         }
+        applyMicrophoneUsage(iosPlist, microphoneUsage());
         writeNativePlistEntries(iosPlist, ios.plistEntries, ios.plistXml);
         if (!writeOrFail(iosPlistPath, iosPlist)) return false;
     }
@@ -8368,6 +8444,8 @@ bool editor::Exporter::addNativeToIosPlayer(const fs::path& projectDir) {
     // the plugins next to the project, as the source export has them next to its workspace
     const fs::path nativeRoot = projectDir / NativePlugins::relativeRoot();
     if (!copyNativePluginFolders(nativeRoot, {"apple", "ios"})) return false;
+    // a game that declares microphone use compiles the session bridge (the player links no microphone API)
+    if (!writeMicrophoneSession(nativeRoot)) return false;
 
     const fs::path pbxFile = projectDir / "JasperEnginePlayer.xcodeproj" / "project.pbxproj";
     std::string pbx;
@@ -8433,6 +8511,7 @@ bool editor::Exporter::addNativeToIosPlayer(const fs::path& projectDir) {
         return false;
     }
     if (!plist.empty()) {
+        applyMicrophoneUsage(plist, microphoneUsage());
         // App Transport Security (Player > Allow Insecure HTTP), then the entries, as the source export writes them
         writeAppTransportSecurity(plist, settings->getApplicationSettings().allowInsecureHttp);
         writeNativePlistEntries(plist, ios.plistEntries, ios.plistXml);
@@ -9244,6 +9323,51 @@ std::string editor::Exporter::androidNetworkSecurityConfig(bool allowInsecureHtt
 
 std::string editor::Exporter::escapeXml(const std::string& value) {
     return escapeXmlAttribute(value);
+}
+
+std::set<std::string> editor::Exporter::androidPermissionsWithMicrophone(std::set<std::string> permissions, bool microphone) {
+    if (microphone) permissions.insert("record_audio");
+    return permissions;
+}
+
+void editor::Exporter::applyMicrophoneUsage(std::string& plist, const std::string& usage) {
+    if (usage.empty()) removePlistKey(plist, "NSMicrophoneUsageDescription");
+    else replacePlistStringValue(plist, "NSMicrophoneUsageDescription", usage);
+}
+
+std::string editor::Exporter::applyMicrophoneEntitlement(std::string entitlements, bool microphone) {
+    // the same key under the App Sandbox and the hardened runtime; whatever the file's indentation
+    static const std::regex existing(R"([ \t]*<key>com\.apple\.security\.device\.audio-input</key>\s*<(true|false)/>[ \t]*\r?\n?)");
+    entitlements = std::regex_replace(entitlements, existing, "");
+    if (microphone) setPlistValue(entitlements, "com.apple.security.device.audio-input", "<true/>");
+    return entitlements;
+}
+
+std::string editor::Exporter::microphoneSessionSource() {
+    return std::string(reinterpret_cast<const char*>(microphone_session_ios), sizeof(microphone_session_ios) - 1);
+}
+
+const std::string& editor::Exporter::microphoneUsage() const {
+    return settings->getApplicationSettings().microphoneUsageDescription;
+}
+
+bool editor::Exporter::writeMicrophoneSession(const fs::path& nativeRoot) {
+    const fs::path file = nativeRoot / "ios" / MICROPHONE_SESSION_FILE;
+    if (microphoneUsage().empty()) return removeStale(file);
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    if (!FileUtils::writeIfChanged(file, microphoneSessionSource())) {
+        setError("Failed to write " + FileUtils::pathToGenericUtf8(file));
+        return false;
+    }
+    return true;
+}
+
+void editor::Exporter::warnUndeclaredRecordAudio() {
+    if (!microphoneUsage().empty() || !settings->getAndroidProjectSettings().permissions.count("record_audio")) return;
+    warn("W-MICROPHONE-UNDECLARED", "Project Settings > Android lists RECORD_AUDIO but Player > Microphone Usage Description is "
+                                    "empty: the package asks for the permission, and Microphone answers not_declared. Set the "
+                                    "description to use the microphone, or remove record_audio");
 }
 
 namespace {

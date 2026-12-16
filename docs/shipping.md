@@ -695,6 +695,32 @@ visionOS and watchOS for the required-reason rule; macOS builds ship the manifes
 Ads and in-app purchases go through the native bridge: docs/mcp/guide/native-bridge.md, section
 10, has a complete ads example.
 
+## Microphone
+
+A game uses the microphone (Lua `Microphone`, docs/specs/microphone-capture.md) only when Project
+Settings > Player > Other Settings > Microphone Usage Description is set; the text is what iOS and
+macOS show in their prompt, and setting it is also what turns the microphone on for Android,
+Windows, Linux and the Web, which show no text. A build then declares it, and only then:
+
+| Platform | What the build adds |
+| --- | --- |
+| Android | `<uses-permission android:name="android.permission.RECORD_AUDIO" />`; Android asks at `Microphone.requestPermission` |
+| iOS | `NSMicrophoneUsageDescription`, and the session bridge (`plugins/native/ios/JasperEngineMicrophone.m` in the Xcode project): the player links no microphone API of its own |
+| macOS | `NSMicrophoneUsageDescription`, and `com.apple.security.device.audio-input` in the signature's entitlements (the hardened runtime and the App Sandbox give a notarized app silence without it) |
+| Windows, Linux | nothing (Windows' privacy switch can still deny the device: `permission` turns `denied`) |
+| Web | nothing (the browser asks; it needs https or localhost, and `allow="microphone"` on an iframe) |
+
+Without the description a build adds none of these and `Microphone` answers `not_declared`; an
+Android permission list naming `record_audio` without it warns `W-MICROPHONE-UNDECLARED`. A game
+built on a player runtime from before the Microphone builds through Compile.
+
+Store submission: Google Play's Data safety form asks about audio; the engine sends nothing
+anywhere and writes nothing it recorded to disk (what a game does with a clip is its own code), so
+declare what your game does with it. App Store Connect flags an iOS app whose binary references the
+microphone API without `NSMicrophoneUsageDescription`: an undeclared game has neither. The privacy
+manifest needs no microphone entry (not a required-reason API; add Audio Data under Collected
+Data only if your game sends recordings off the device).
+
 ## Running a player from scripts and CI
 
 Every player takes the same options (the web from its URL query, `?quit-after=30&fixed-fps=60`):

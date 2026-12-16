@@ -8,6 +8,7 @@
 #include "NativeEngine.h"
 #include "AndroidTextInput.h"
 #include "HttpBackendAndroid.h"
+#include "MicrophoneAndroid.h"
 #include "MediaCodecBackend.h"
 #include "NativePlatformAndroid.h"
 
@@ -29,6 +30,7 @@
 
 #include "JasperEngineAndroid.h"
 #include "Engine.h"
+#include "audio/AudioMixer.h"
 #include "System.h"
 #include "Input.h"
 #include "input/InputScheme.h"
@@ -845,6 +847,7 @@ void NativeEngine::setupJNI(){
 
     // the HTTP client's Java side (JasperHttp) and its native callbacks
     jasperengine::httpAndroidSetup(env, mJniData.gameActivityObjRef);
+    jasperengine::microphoneAndroidSetup(env, mJniData.gameActivityObjRef);
     // (MediaCodecBackend.cpp is compiled with the video module only: the -ui, -core and lite players have none)
 #if JASPERENGINE_VIDEO
     jasperengine::mediaCodecSetAssetManager(getAssetManager());
@@ -1642,8 +1645,12 @@ void NativeEngine::handleCommand(int32_t cmd) {
             break;
         case APP_CMD_STOP:
             mIsVisible = false;
+            // a stopped game is paused, whatever came between onPause and here (a pause again is
+            // nothing); only APP_CMD_RESUME ends it, never a focus gain (Engine::systemFocus)
+            jasperengine::Engine::systemPause();
             break;
         case APP_CMD_START:
+            // visible again, not resumed: onResume follows
             mIsVisible = true;
             break;
         case APP_CMD_WINDOW_INSETS_CHANGED:
@@ -1684,4 +1691,20 @@ void NativeEngine::handleCommand(int32_t cmd) {
             break;
     }
 
+    // the lifecycle as the engine took it (the emulator check reads the state after each command)
+    const char* lifecycle = nullptr;
+    switch (cmd) {
+        case APP_CMD_START: lifecycle = "START"; break;
+        case APP_CMD_RESUME: lifecycle = "RESUME"; break;
+        case APP_CMD_GAINED_FOCUS: lifecycle = "GAINED_FOCUS"; break;
+        case APP_CMD_LOST_FOCUS: lifecycle = "LOST_FOCUS"; break;
+        case APP_CMD_PAUSE: lifecycle = "PAUSE"; break;
+        case APP_CMD_STOP: lifecycle = "STOP"; break;
+        default: break;
+    }
+    if (lifecycle) {
+        __android_log_print(ANDROID_LOG_INFO, "JasperEngine", "[android] lifecycle %s: paused %d focused %d audio paused %d",
+                            lifecycle, jasperengine::Engine::isPaused() ? 1 : 0, jasperengine::Engine::isFocused() ? 1 : 0,
+                            jasperengine::AudioMixer::isPlatformPaused() ? 1 : 0);
+    }
 }

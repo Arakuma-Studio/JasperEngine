@@ -10,6 +10,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -23,6 +24,8 @@ namespace jasperengine::editor {
             exporter.walkTree(root, visit, ec);
         }
         static std::filesystem::path treeListFailure(const Exporter& exporter) { return exporter.treeListFailure; }
+        // the export's wait for the model cooks its reloads need (#1138)
+        static void waitForModelCooks(Exporter& exporter, const std::function<int()>& waiting) { exporter.waitForModelCooks(waiting); }
         using TreeStep = Exporter::TreeStep;
 
         // a source export's Android Studio project written into targetDir (its workspaces/ and
@@ -55,6 +58,30 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // the modules `project`'s settings allow (the most a game of it can need)
+        static std::vector<std::string> settingsModules(const Project& project) { return Exporter::settingsModules(project, project); }
+
+        // the notes of a finished release (or Development) Compile build whose report is written into outputDir, the
+        // engine library as `engineLibrary` ("prebuilt" or "local") of the archive `id` holding `archiveModules`, for a
+        // game whose content needs `gameModules`
+        static std::vector<std::string> buildReportNotes(Exporter& exporter, Project* project, const std::filesystem::path& outputDir,
+                                                         const std::string& engineLibrary, const std::string& id,
+                                                         const std::vector<std::string>& archiveModules, const std::vector<std::string>& gameModules,
+                                                         bool development) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.developmentBuild = development;
+            exporter.config.buildType = "Release";
+            exporter.result.engineLibrary = engineLibrary;
+            exporter.result.engineLibraryId = id;
+            exporter.prebuiltModules = archiveModules;
+            exporter.moduleUsage.modules = std::set<std::string>(gameModules.begin(), gameModules.end());
+            exporter.moduleUsageKnown = true;
+            std::filesystem::create_directories(outputDir);
+            exporter.writeBuildReport(outputDir, "compile");
+            return exporter.getResult().notes;
+        }
+
         // a source export's Xcode workspace written into targetDir (its workspaces/xcode copied there
         // first); the export's error on failure
         static bool writeAppleProjectSettings(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error,
@@ -84,6 +111,17 @@ namespace jasperengine::editor {
             exporter.androidCompile = androidCompile;
             const bool ok = exporter.buildAndSaveShaders();
             exporter.androidCompile = false;
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
+        // a prebuilt iOS player's staged Xcode project (projectDir: the runtime's template copied there)
+        // given the game's native plugins and settings; the export's error on failure
+        static bool addNativeToIosPlayer(Exporter& exporter, Project* project, const std::filesystem::path& projectDir, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = ExportMode::Player;
+            const bool ok = exporter.addNativeToIosPlayer(projectDir);
             error = exporter.getProgress().errorMessage;
             return ok;
         }

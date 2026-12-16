@@ -42,6 +42,7 @@ namespace jasperengine::editor{
         bool isLocked = false;
         bool isPlayCreated = false;         // Made by the running scene, gone again on Stop
         bool canEditModelHierarchy = false;
+        bool isModelNode = false;           // A node of a loaded model's file: Delete leaves it out of the model (#1061)
         std::string hierarchyReason;        // Why a model node or part stays put, shown in its tooltip
         bool separator = false;
         bool hasTransform = false;
