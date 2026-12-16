@@ -1015,6 +1015,17 @@ namespace {
         return camera.depthTest && camera.transparentSort;
     }
 
+    // the order an Instanced Mesh's instances draw in where the camera sorts: the sort its code
+    // set (particle.sort, whatever the alignment), else back to front when it blends unless its
+    // blend commutes (kept as listed then), else Auto: nearest first
+    InstanceSortMode instanceSortMode(const InstancedMeshComponent& instmesh, const MeshComponent& mesh){
+        if (instmesh.particle.sort != InstanceSortMode::Auto)
+            return instmesh.particle.sort;
+        if (mesh.isTransparent())
+            return mesh.orderFreeBlend ? InstanceSortMode::Keep : InstanceSortMode::ByDistance;
+        return InstanceSortMode::Auto;
+    }
+
     float readSpotMaskTexel(TextureData& source, int x, int y, bool useAlpha){
         x = std::clamp(x, 0, source.getWidth() - 1);
         y = std::clamp(y, 0, source.getHeight() - 1);
@@ -8162,6 +8173,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
     // is what a save writes). This also clears a stale value when a model is reloaded with
     // OPAQUE/MASK materials.
     mesh.derivedTransparent = false;
+    mesh.orderFreeBlend = false;
 
     std::map<std::string, Buffer*> buffers;
     std::map<std::string, BufferRender*> bufferNameToRender;
@@ -8363,6 +8375,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
     mesh.skipsDepthPrepass = false;
     bool hasTransparentSubmesh = false;
     bool hasOpaqueSubmesh = false;
+    bool orderFreeBlend = mesh.numSubmeshes > 0;
 
     std::vector<const Buffer*> attributeBuffers;
     for (auto const& buf : buffers){
@@ -8887,6 +8900,12 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         if (transparentQueue){
             mesh.derivedTransparent = true;
         }
+        // adding or multiplying colour commutes (and so does the coverage offscreen targets keep
+        // in alpha); a depth or stencil write, or a pass of its own, would make the order show
+        const bool commutingBlend = colorState.blend == BlendMode::ADDITIVE || colorState.blend == BlendMode::MULTIPLY;
+        if (!commutingBlend || colorState.depthWrite || colorState.stencilEnabled || hasExtraPass(mesh.submeshes[i], terrain != nullptr)){
+            orderFreeBlend = false;
+        }
         // the material's sort priority plus the shader's @state priority= offset
         const int priority = mesh.submeshes[i].material.sortPriority + (manifestState ? manifestState->priority : 0);
         mesh.submeshes[i].sortPriority = priority;
@@ -9362,6 +9381,12 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         }
     }
     attempt.succeeded = true;
+    mesh.orderFreeBlend = orderFreeBlend;
+    // its instances were listed before this load said it blends: sorted once now, not at the
+    // camera's next move
+    if (instmesh && instanceSortMode(*instmesh, mesh) == InstanceSortMode::ByDistance){
+        instmesh->needUpdateInstances = true;
+    }
 
     // what its shaders read of the scene (phase 3): the camera passes drawing it make them
     uint32_t sceneInputs = 0;
@@ -11753,10 +11778,10 @@ void RenderSystem::buildInstanceViews(CameraComponent& mainCamera, Transform& ma
             continue;
         }
 
-        // the main camera keeps the order where it is the layering: blended batches, 2D and a
-        // Particle System's own order or distance sort (sortInstancedMesh made it)
-        const bool particleOrder = instmesh.particle.alignment != InstanceAlignment::None && instmesh.particle.sort != InstanceSortMode::Auto;
-        InstanceOrder order = (mesh->isTransparent() || particleOrder || !sortsByDistance(mainCamera)) ? InstanceOrder::KEEP : InstanceOrder::NEAREST;
+        // the main camera keeps the order where it is the layering: blended batches, 2D and an
+        // order or distance sort of its own (sortInstancedMesh made it)
+        const bool ownOrder = instanceSortMode(instmesh, *mesh) != InstanceSortMode::Auto;
+        InstanceOrder order = (ownOrder || !sortsByDistance(mainCamera)) ? InstanceOrder::KEEP : InstanceOrder::NEAREST;
         const Vector3& eye = mainCameraTransform.worldPosition;
         const InstanceRenderData* instances = instmesh.renderInstances.data();
         const InstanceVatRenderData* vat = rendershared::instanceVatData(instmesh);
@@ -21014,10 +21039,8 @@ void RenderSystem::updateInstancedMeshView(Entity entity, MeshComponent& mesh, I
             (inverseModel * fadeEyePosition) : fadeEyePosition;
     }
 
-    // a Particle System's sort mode: by distance (opaque too) or its own order
-    const InstanceSortMode particleSort = instmesh.particle.alignment != InstanceAlignment::None ? instmesh.particle.sort : InstanceSortMode::Auto;
-    bool sortTransparentInstances = batchSort && ((mesh.isTransparent() && particleSort == InstanceSortMode::Auto) ||
-                                                  particleSort == InstanceSortMode::ByDistance);
+    // back to front from the main camera (blended, or By Distance also when opaque)
+    bool sortTransparentInstances = batchSort && instanceSortMode(instmesh, mesh) == InstanceSortMode::ByDistance;
     // instances that face or scale with the camera are rebuilt when it moves
     const bool cameraBound = instmesh.instancedBillboard || instmesh.particle.cameraDependent();
 
@@ -26019,14 +26042,14 @@ void RenderSystem::buildViewInstances(RenderView& view, CameraComponent& camera,
             count = (instmesh.renderBounds.size() < instmesh.numVisible) ? 0 : instmesh.numVisible;
         }
 
-        // blended batches go back to front from this camera, 2D keeps its layering; a Particle
-        // System keeps its own order (the age sorts) or sorts by distance (also when opaque)
-        const InstanceSortMode particleSort = instmesh.particle.alignment != InstanceAlignment::None ? instmesh.particle.sort : InstanceSortMode::Auto;
+        // blended batches go back to front from this camera, 2D keeps its layering; a Keep sort
+        // or a commuting blend keeps the list's order, By Distance sorts also when opaque
+        const InstanceSortMode sortMode = instanceSortMode(instmesh, *mesh);
         InstanceOrder order = InstanceOrder::NEAREST;
         Vector3 direction = Vector3::ZERO;
-        if (!sortsByDistance(camera) || particleSort == InstanceSortMode::Keep){
+        if (!sortsByDistance(camera) || sortMode == InstanceSortMode::Keep){
             order = InstanceOrder::KEEP;
-        }else if (mesh->isTransparent() || particleSort == InstanceSortMode::ByDistance){
+        }else if (sortMode == InstanceSortMode::ByDistance){
             order = InstanceOrder::BACK_TO_FRONT;
             direction = towardCamera;
         }

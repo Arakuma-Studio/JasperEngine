@@ -100,6 +100,11 @@ namespace jasperengine {
         static void registerNetClasses(lua_State *L);
         static void registerNativeClasses(lua_State *L);
         static void registerGameObjectClasses(lua_State *L);
+        // its parts (GameObjectClassesLua2Meshes.cpp ...): one unit each, for the compiler's memory
+        static void registerGameObjectMeshClasses(lua_State *L);
+        static void registerGameObjectUiClasses(lua_State *L);
+        static void registerGameObjectAnimationClasses(lua_State *L);
+        static void registerGameObjectPhysicsClasses(lua_State *L);
         static void registerUtilClasses(lua_State *L);
         static void registerThreadClasses(lua_State *L);
         static void registerProfilerClasses(lua_State *L);
