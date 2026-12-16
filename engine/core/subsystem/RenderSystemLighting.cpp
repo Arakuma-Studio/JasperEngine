@@ -144,6 +144,7 @@ RenderSystem::LightingStats RenderSystem::getLightingStats() const{
     stats.oit = lighting.oit;
     stats.oitFallback = lighting.oitFallback;
     stats.oitDraws = lighting.oitDraws;
+    stats.skyIbl = hasIBL;
     return stats;
 }
 
