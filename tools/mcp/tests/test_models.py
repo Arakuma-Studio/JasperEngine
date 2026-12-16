@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 import harness
 from harness import Editor, REPO
@@ -207,7 +208,7 @@ async def test_scale_factor_model_waits_for_its_cook(ed: Editor):
                 near(info["bounds"]["local"]["size"], [100, 100, 100], "the first size it reports")
                 break
             ed.check(time.monotonic() < deadline, "the model loads once its cook lands")
-            await asyncio.sleep(0.05)
+            await fresh.call("wait", frames=2)
         status = await fresh.call("editor_status")
         ed.check(fid not in status["unsaved"]["scene_ids"], f"opening the scene changes nothing: {status['unsaved']}")
         made = (await fresh.call("create_entity", scene=fid, type="empty", name="Scratch"))["entity_id"]

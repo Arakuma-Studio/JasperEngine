@@ -39,14 +39,15 @@ SHAPE = {"type": "rect", "min": [-40, -40], "max": [40, 40]}
 
 
 async def terrain_scene(ed: Editor, name: str, in_build: bool = False) -> tuple[int, int]:
+    # The first editor call waits for project creation before we write its meshes.
+    sid = (await ed.call("create_scene", name=name, type="3d", path=f"scenes/{name}", in_build=in_build,
+                         close_previous=True, unsaved="discard"))["scene"]["id"]
     assets = ed.project / "assets"
     assets.mkdir(exist_ok=True)
     for filename in ("tree.obj", "blade.obj"):
         mesh = assets / filename
         if not mesh.exists() or mesh.read_text() != CROSS:
             mesh.write_text(CROSS)
-    sid = (await ed.call("create_scene", name=name, type="3d", path=f"scenes/{name}", in_build=in_build,
-                         close_previous=True, unsaved="discard"))["scene"]["id"]
     # Foliage samples the height map. Draw the ground as one patch in the software renderer.
     terrain = (await ed.call("create_entity", scene=sid, name="Land", type="terrain",
                              values={"terrain": {"rootGridSize": 1, "levels": 1}}))["entity_id"]

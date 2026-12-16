@@ -328,6 +328,8 @@ async def test_hot_reload(ed: Editor):
     await setup(ed)
     path = "assets/titles/reload.titleart"
     await create(ed, path)
+    opened = await ed.call("focus_window", window="title_designer", title_designer={"path": path})
+    ed.check_eq(opened["state"]["path"], path, "the designer holds the document open between calls")
     rev = (await ed.call("get_title", path=path))["rev"]
     file = ed.project / path
     file.write_text(file.read_text().replace('"text": "Title"', '"text": "Outside"', 1))
