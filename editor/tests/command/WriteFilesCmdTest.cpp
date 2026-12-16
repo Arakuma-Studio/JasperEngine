@@ -82,6 +82,33 @@ TEST(WriteFilesCmd, UndoRedoCreatesAndRemovesFilesAndDirectories){
     EXPECT_EQ(notified, 3);
 }
 
+TEST(WriteFilesCmd, ABlockedMetaOnRedoLeavesTheOtherFilesAlone){
+    TempDir dir;
+    CommandHistory history;
+    const fs::path file = dir.path / "walk.poseanim";
+    const fs::path meta = dir.path / "walk.poseanim.meta";
+    const fs::path first = dir.path / "run.poseanim";
+    const fs::path firstMeta = dir.path / "run.poseanim.meta";
+    const fs::path other = dir.path / "existing.humanoid";
+    writeFilesCmdWrite(other, "old");
+    ASSERT_TRUE(history.addCommand(command({{other, "new"}, {first, "run"}, {file, "walk"}}, "")));
+    writeFilesCmdWrite(firstMeta, "run identity");
+    writeFilesCmdWrite(meta, "original identity");
+    ASSERT_TRUE(history.undo());
+    ASSERT_FALSE(fs::exists(meta));
+    writeFilesCmdWrite(meta, "someone else's file");
+    EXPECT_FALSE(history.redo());
+    EXPECT_FALSE(fs::exists(file));
+    EXPECT_FALSE(fs::exists(first));
+    EXPECT_FALSE(fs::exists(firstMeta));
+    EXPECT_EQ(writeFilesCmdRead(other), "old");
+    EXPECT_EQ(writeFilesCmdRead(meta), "someone else's file");
+    ASSERT_TRUE(fs::remove(meta));
+    ASSERT_TRUE(history.redo());
+    EXPECT_EQ(writeFilesCmdRead(firstMeta), "run identity");
+    EXPECT_EQ(writeFilesCmdRead(meta), "original identity");
+}
+
 TEST(WriteFilesCmd, SameMergeKeyIsOneUndoStep){
     TempDir dir;
     CommandHistory history;

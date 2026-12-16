@@ -13,6 +13,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <unordered_set>
 
 using namespace jasperengine;
 
@@ -71,6 +72,9 @@ std::vector<editor::Command::Touched> editor::WriteFilesCmd::touchedPaths(bool u
         // a redo writes each file again
         const bool existed = i < previous.size() && previous[i].existed;
         out.push_back({items[i].path, undo && !existed});
+        if (!undo && i < previous.size() && !previous[i].createdMeta.empty()) {
+            out.push_back({AssetTypes::metaPathFor(items[i].path), false});
+        }
     }
     if (undo) {
         for (const fs::path& dir : createdDirs) out.push_back({dir, true});
@@ -78,7 +82,7 @@ std::vector<editor::Command::Touched> editor::WriteFilesCmd::touchedPaths(bool u
     return out;
 }
 
-bool editor::WriteFilesCmd::restore(size_t i, std::string* why) {
+bool editor::WriteFilesCmd::restore(size_t i, bool removeMeta, std::string* why) {
     std::error_code ec;
     // beneath its write root, or the active write scope's (an MCP call undoing a step the GUI made)
     const fs::path beneathRoot = rootOf(items[i].path);
@@ -95,29 +99,34 @@ bool editor::WriteFilesCmd::restore(size_t i, std::string* why) {
         const bool ok = previous[i].existed ? safewrite::writeFileResolvedBeneath(beneathRoot, items[i].path, previous[i].content, error)
                                             : safewrite::removeFileResolvedBeneath(beneathRoot, items[i].path, error);
         if (!ok && why) *why = error;
-        // and the meta the asset database gave a file it created (S04), beneath the root too: a
-        // created file leaves no orphan behind (nor a folder kept by one)
-        if (ok && !previous[i].existed && !previous[i].metaExisted) {
-            const fs::path meta = AssetTypes::metaPathFor(items[i].path);
-            std::string ignored;
-            if (fs::is_regular_file(fs::symlink_status(meta, ec))) {
-                // kept for a redo (execute writes it back)
-                readWhole(meta, previous[i].createdMeta);
-                safewrite::removeFileResolvedBeneath(beneathRoot, meta, ignored);
-            }
-        }
-        return ok;
+        if (!ok || previous[i].existed) return ok;
+    } else {
+        if (previous[i].existed) return FileUtils::writeFileReplacing(items[i].path, previous[i].content);
+        // a file it created (or began to): gone again; never a directory that was there
+        if (fs::is_regular_file(items[i].path, ec) || fs::is_symlink(items[i].path, ec)) FileUtils::removePath(items[i].path, ec);
+        if (fs::exists(fs::symlink_status(items[i].path, ec))) return false;
     }
-    if (previous[i].existed) return FileUtils::writeFileReplacing(items[i].path, previous[i].content);
-    // a file it created (or began to): gone again; never a directory that was there
-    if (fs::is_regular_file(items[i].path, ec) || fs::is_symlink(items[i].path, ec)) FileUtils::removePath(items[i].path, ec);
-    // and the meta the asset database gave it (S04): a created file leaves no orphan behind
+    // Keep a generated sidecar for redo. A sidecar the command itself wrote has its own item.
+    if (!removeMeta || previous[i].metaExisted) return true;
     const fs::path meta = AssetTypes::metaPathFor(items[i].path);
-    if (!previous[i].metaExisted && fs::is_regular_file(meta, ec)) {
-        readWhole(meta, previous[i].createdMeta);
-        FileUtils::removePath(meta, ec);
+    if (!fs::is_regular_file(fs::symlink_status(meta, ec))) return true;
+    std::string error = safewrite::scopesRefusal(meta, true);
+    if (!error.empty()) {
+        if (why) *why = error;
+        return false;
     }
-    return !fs::exists(fs::symlink_status(items[i].path, ec));
+    if (why && !readWhole(meta, previous[i].createdMeta)) {
+        *why = "can't read " + FileUtils::pathToGenericUtf8(meta);
+        return false;
+    }
+    if (beneathRoot.empty()) {
+        FileUtils::removePath(meta, ec);
+        if (ec && why) *why = ec.message();
+        return !ec;
+    }
+    const bool removed = safewrite::removeFileResolvedBeneath(beneathRoot, meta, error);
+    if (!removed && why) *why = error;
+    return removed;
 }
 
 void editor::WriteFilesCmd::removeCreatedDirs() {
@@ -155,12 +164,14 @@ bool editor::WriteFilesCmd::execute() {
     }
     createdDirs.clear();
     failedPath.clear();
+    size_t metasWritten = 0;
     // on a failure at item `failed`: items [0, touched) back to their previous state, the
     // directories created removed
     auto rollback = [&](size_t touched, const std::string& why) {
         std::string unrestored;
         for (size_t j = touched; j-- > 0;) {
-            if (!restore(j)) unrestored += (unrestored.empty() ? "" : ", ") + FileUtils::pathToGenericUtf8(items[j].path);
+            const bool removeMeta = j < metasWritten && !previous[j].createdMeta.empty();
+            if (!restore(j, removeMeta)) unrestored += (unrestored.empty() ? "" : ", ") + FileUtils::pathToGenericUtf8(items[j].path);
         }
         removeCreatedDirs();
         fail(why + (unrestored.empty() ? "; nothing was changed (the files written before it were put back)"
@@ -211,18 +222,19 @@ bool editor::WriteFilesCmd::execute() {
     }
     // a redo of a file it created: the meta its undo took goes back with it, so the file is the
     // asset it was (its GUID, which references made since may hold), not a new one
-    for (size_t i = 0; i < items.size() && i < previous.size(); i++) {
-        if (previous[i].existed || previous[i].metaExisted || previous[i].createdMeta.empty()) continue;
+    for (size_t i = 0; i < items.size(); i++) {
+        if (previous[i].createdMeta.empty()) continue;
         std::error_code ec;
         const fs::path meta = AssetTypes::metaPathFor(items[i].path);
-        if (fs::exists(fs::symlink_status(meta, ec))) continue;
         const fs::path beneathRoot = rootOf(items[i].path);
-        std::string ignored;
-        if (!beneathRoot.empty()) {
-            if (safewrite::scopesRefusal(meta, false).empty()) safewrite::writeFileResolvedBeneath(beneathRoot, meta, previous[i].createdMeta, ignored);
-        } else {
-            FileUtils::writeFileReplacing(meta, previous[i].createdMeta);
+        std::string why = safewrite::scopesRefusal(meta, false);
+        if (fs::exists(fs::symlink_status(meta, ec))) why = "it already exists";
+        if (!why.empty() || !(beneathRoot.empty() ? FileUtils::writeFileReplacing(meta, previous[i].createdMeta)
+                                                  : safewrite::writeFileResolvedBeneath(beneathRoot, meta, previous[i].createdMeta, why))) {
+            failedPath = meta;
+            return rollback(items.size(), "can't write " + FileUtils::pathToGenericUtf8(meta) + (why.empty() ? "" : ": " + why));
         }
+        metasWritten = i + 1;
     }
     if (afterChange) afterChange(paths());
     return true;
@@ -230,9 +242,14 @@ bool editor::WriteFilesCmd::execute() {
 
 void editor::WriteFilesCmd::undo() {
     // checked first (canUndo); a restore that still fails (a link planted since) is reported
+    std::unordered_set<fs::path> explicitMetas;
+    for (const Item& item : items) {
+        if (AssetTypes::isMetaFile(item.path)) explicitMetas.insert(item.path.lexically_normal());
+    }
     for (size_t i = 0; i < items.size() && i < previous.size(); i++) {
         std::string why;
-        if (!restore(i, &why)) {
+        const bool removeMeta = explicitMetas.empty() || !explicitMetas.count(AssetTypes::metaPathFor(items[i].path).lexically_normal());
+        if (!restore(i, removeMeta, &why)) {
             const std::string problem = "could not put back " + FileUtils::pathToGenericUtf8(items[i].path) + (why.empty() ? std::string() : ": " + why);
             undoProblem += (undoProblem.empty() ? "" : "; ") + problem;
         }

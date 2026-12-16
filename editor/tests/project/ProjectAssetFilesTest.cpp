@@ -275,11 +275,21 @@ TEST(ProjectFileWritesIdentity, ANewFileIsAnAssetWhenTheWriteReturnsAndRedoKeeps
     const fs::path file = h.project->getProjectPath() / relative;
     const fs::path meta = h.project->getProjectPath() / (relative + ".meta");
     const AssetDatabase& database = h.project->getAssetDatabase();
+    // A previous file moved away carrying the GUID derived from this path. A new file here
+    // needs a fresh GUID, so recomputing it on redo would actually break references.
+    const std::string occupied = AssetDatabase::legacyGuid(relative);
+    fs::create_directories(file.parent_path());
+    std::ofstream(file.parent_path() / "moved.tilerules") << "{}\n";
+    std::ofstream(file.parent_path() / "moved.tilerules.meta") << "guid: " << occupied << "\n";
+    h.project->refreshAssetDatabase(true);
+    ASSERT_EQ(database.lookupPath("assets/race/moved.tilerules").guid.str(), occupied);
     std::string error;
-    ASSERT_TRUE(ProjectFileWrites::writeUndoable(h.project.get(), {{file, "{\"values\": []}\n"}}, error)) << error;
+    ASSERT_TRUE(ProjectFileWrites::writeUndoable(h.project.get(), {{file, "{\"values\": []}\n"}}, error,
+                                                nullptr, nullptr, h.project->getProjectPath())) << error;
 
     const AssetDatabase::Resolution written = database.lookupPath(relative);
     ASSERT_TRUE(written.found()) << "the database knows the file when the write returns";
+    EXPECT_NE(written.guid.str(), occupied);
     std::error_code ec;
     ASSERT_TRUE(fs::is_regular_file(meta, ec)) << "its meta is on disk";
     const std::string metaBytes = projectAssetFilesReadBytes(meta);
@@ -307,6 +317,8 @@ TEST(ProjectFileWritesIdentity, ANewFileIsAnAssetWhenTheWriteReturnsAndRedoKeeps
 
     ASSERT_TRUE(h.project->getProjectCommandHistory()->undo());
     fs::remove_all(h.project->getProjectPath() / "assets/race", ec);
+    h.project->refreshAssetDatabase(true);
+    h.project->getAssetIndex().waitUntilReady();
 }
 
 // #995: a Skybox of six PNG faces imported with the defaults, exported, loads in a game with the

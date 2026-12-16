@@ -44,8 +44,7 @@ namespace jasperengine::editor {
         // After the editor itself changed files (a write, its undo or its redo): the sync hook
         // when it takes them (the MCP server's file sync while it runs on this project: the same
         // refresh, and its snapshot keeps the editor's own writes from being reported as external
-        // changes), else refresh(). Either way a written file the asset database does not know yet
-        // has its GUID and meta when it returns (identifyNewFiles).
+        // changes), else refresh(). In Edit mode new assets already have their GUIDs on return.
         static void filesWritten(Project* project, const std::vector<std::filesystem::path>& changed);
         // The written files (absolute) the asset database has not seen get their identity now, one
         // file each: the sync hook leaves the database to a disk walk a later frame applies, and a

@@ -115,7 +115,7 @@ namespace jasperengine::editor{
 
         std::vector<std::filesystem::path> paths() const;
         // items[i] back to what it was before execute (false when that failed; `why` the reason)
-        bool restore(size_t i, std::string* why = nullptr);
+        bool restore(size_t i, bool removeMeta, std::string* why = nullptr);
         // the created directories that are empty, deepest first
         void removeCreatedDirs();
         void fail(const std::string& message);

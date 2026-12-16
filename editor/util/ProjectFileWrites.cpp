@@ -265,13 +265,16 @@ editor::ProjectFileWrites::Refreshed editor::ProjectFileWrites::refresh(Project*
 
 void editor::ProjectFileWrites::filesWritten(Project* project, const std::vector<fs::path>& changed) {
     if (!project) return;
-    identifyNewFiles(project, changed);
-    if (const SyncHook& hook = syncHook(); hook && hook(project, changed)) return;
+    if (const SyncHook& hook = syncHook()) {
+        identifyNewFiles(project, changed);
+        if (hook(project, changed)) return;
+    }
     refresh(project, changed, false);
 }
 
 void editor::ProjectFileWrites::identifyNewFiles(Project* project, const std::vector<fs::path>& written) {
-    if (!project) return;
+    // As in refreshAssetDatabase, a Play session defers imports until it stops.
+    if (!project || project->isAnyScenePlaying()) return;
     for (const fs::path& path : written) {
         const fs::path relative = project->normalizeToProjectRelative(path);
         if (relative.empty() || relative.is_absolute() || *relative.begin() == "..") continue;

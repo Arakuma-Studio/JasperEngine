@@ -3272,6 +3272,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::importAssets(c
         return changes;
     }
     bool dirty = false;
+    bool rebuildRedirects = true;
     forgetWritableFolders();
     std::vector<std::string> assets, metas;
     // what this walk meets joins what the last scan knows; the next scan has the whole picture
@@ -3285,7 +3286,8 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::importAssets(c
         const bool identified = readIdentity(relative, type, entry, nullptr);
 
         auto existing = byPath.find(relativeKeyOf(relative));
-        if (existing != byPath.end()) {
+        const bool newPath = existing == byPath.end();
+        if (!newPath) {
             if (identified && existing->second.guid == entry.guid && !(copy && copyGuids && copyGuids->count(relative))) {
                 entry.hasContentHash = false;
                 if (refreshSubAssets(entry, &existing->second)) writeIdentity(entry);
@@ -3372,12 +3374,17 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::importAssets(c
         if (copy && copyGuids) {
             (*copyGuids)[relative] = guid;
         }
+        // The editor registers its own new files one at a time. A single addition with a free
+        // GUID and no redirects changes neither redirect map. Scanning every asset on every
+        // such write would make a batch quadratic.
+        rebuildRedirects = !newPath || copy || assets.size() != 1 || !entry.formerGuids.empty() ||
+                           !entry.subAssets.empty() || guidInUse(entry.guid);
         insert(std::move(entry));
-        reindexRedirects();
+        if (rebuildRedirects) reindexRedirects();
         queueHash(relative);
     }
     if (dirty) {
-        reindexRedirects();
+        if (rebuildRedirects) reindexRedirects();
         requestCacheSave();
     }
     return changes;
