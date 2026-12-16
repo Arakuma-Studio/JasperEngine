@@ -68,6 +68,8 @@ namespace jasperengine {
 
         Attribute* getAttribute(AttributeType attribute);
         std::map<AttributeType, Attribute> getAttributes() const;
+        // The draw path reads the layout without allocating a copy per pass.
+        const std::map<AttributeType, Attribute>& attributesView() const { return attributes; }
 
         void addUInt16(AttributeType attribute, uint16_t value);
         void addUInt32(AttributeType attribute, uint32_t value);
