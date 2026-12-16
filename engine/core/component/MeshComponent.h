@@ -256,6 +256,8 @@ namespace jasperengine{
         std::vector<unsigned char> bytes;
         ExternalBuffer buffer;
         unsigned int count = 0;
+        // one past the largest vertex its indices name (what a partial upload of the mesh keeps)
+        unsigned int vertexEnd = 0;
 
         ShadowIndexBuffer() = default;
         ShadowIndexBuffer(const ShadowIndexBuffer&) = delete;
