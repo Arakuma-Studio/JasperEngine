@@ -520,7 +520,6 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             # each mode in turn on the instance the previous one left; the run lines must alternate
             # (started, ended, started...): one more started a mode
             relaunches=0
-            expected_runs="started "
             # turns the line really reports on the plain cold start first (a game whose orientation is
             # fixed allows none; then the survivor check would prove nothing): from rotation 0, turns
             # until one is reported, then back to 0. The survivor replays the same turns and must report
@@ -589,7 +588,8 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 # (the ready line comes once a process: a new engine run makes a new view, its Graphics: line)
                 readies="$(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true)"
                 # the runs so far: the system may have relaunched the activity before (a configuration change
-                # it does not handle, e.g. the emulator settling its asset paths after the start), a run each time
+                # it does not handle, e.g. Config changes=80000000 right after boot), a run each time; this mode
+                # checks its own runs only, and a relaunch during it still fails
                 expected_runs="$(grep -E "I/JasperEngine: engine run (started|ended)" "$DIR/logcat.txt" | sed -E "s/.*engine run (started|ended).*/\1/" | tr "\n" " ")"
                 [[ "$expected_runs" == *"started " ]] || expected_runs+="started "
                 pid="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"

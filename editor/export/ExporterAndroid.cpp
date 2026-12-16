@@ -315,14 +315,16 @@ bool editor::Exporter::buildAndroidAbi(const std::string& abi, const fs::path& e
         setError("Symbols: cannot copy " + library.string() + ": " + ec.message());
         return false;
     }
-    // a release App Bundle carries the debug metadata Google Play symbolicates with
-    if (!config.developmentBuild && config.androidFormat == AndroidFormat::Aab && config.androidRunAbi.empty()) {
-        const fs::path metadata = configure.buildDir / (std::string(androidnative::LIBRARY) + ".dbg");
-        if (!commandRunner.run(androidnative::debugMetadataArguments(tools, library, metadata), configure.buildDir)) {
+    // a release App Bundle carries the debug metadata Google Play symbolicates with, at Project Settings > Android >
+    // Debug Symbols' level (the full symbols are kept above whatever it is)
+    const std::string level = settings->getAndroidProjectSettings().debugSymbols;
+    if (androidnative::bundlesDebugMetadata(level, config.developmentBuild, config.androidFormat == AndroidFormat::Aab, !config.androidRunAbi.empty())) {
+        const fs::path metadata = configure.buildDir / androidnative::debugMetadataFile(androidnative::LIBRARY, level);
+        if (!commandRunner.run(androidnative::debugMetadataArguments(tools, library, metadata, level), configure.buildDir)) {
             setError(isCancelled() ? "Build cancelled" : "llvm-objcopy failed on " + library.string());
             return false;
         }
-        androidDebugMetadata[androidnative::debugMetadataPath(abi, androidnative::LIBRARY)] = metadata;
+        androidDebugMetadata[androidnative::debugMetadataPath(abi, androidnative::LIBRARY, level)] = metadata;
     }
     return true;
 }
@@ -443,6 +445,11 @@ bool editor::Exporter::buildAndroidLibraries() {
                 return false;
             }
             Out::warning("Engine library %s: %s; building the engine in the shared compile tree", chosen.id.c_str(), reason.c_str());
+            {
+                // the refused configure's errors are not the build's
+                std::lock_guard<std::mutex> lock(progressMutex);
+                progress.abandonedLogId = Out::lastLogId();
+            }
             chosen.prebuilt = false;
             chosen.reason = reason;
         }

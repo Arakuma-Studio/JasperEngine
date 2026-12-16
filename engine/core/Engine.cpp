@@ -3714,6 +3714,8 @@ void Engine::systemPause(){
     focusLossFromPause = false;
     osPaused = true;
     applyPause();
+    // the accelerometer does not drain the battery in the background
+    Input::pauseSensors(true);
     // Pause On Focus Loss: a pause no focus loss announced asks once (after onPause)
     if (!focusLossSeen){
         focusLossSeen = true;
@@ -3726,6 +3728,7 @@ void Engine::systemResume(){
     if (input::InputRecorder::isActive()) input::InputRecorder::record(input::RecordedEvent::of(input::RecordKind::Resume));
     osPaused = false;
     applyPause();
+    Input::pauseSensors(false);
     // coming back: the resume goes first (OnApplicationPause(false), then OnApplicationFocus(true))
     if (focusGainWhilePaused){
         focusGainWhilePaused = false;
@@ -5393,6 +5396,12 @@ void Engine::systemGamepadAxisMove(int gamepad, int axis, float value){
     }
     gamepadUI.gameAxes[id] = value;
     Engine::onGamepadAxisMove.call(gamepad, axis, value);
+}
+
+void Engine::systemAcceleration(float x, float y, float z){
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return;
+    if (input::InputRecorder::isActive() && !input::InputRecorder::record(input::accelerationRecord(x, y, z))) return;
+    Input::addAccelerationSample(Vector3(x, y, z));
 }
 
 const char* Engine::backSourceName(BackSource source){

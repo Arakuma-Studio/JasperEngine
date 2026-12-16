@@ -1281,6 +1281,9 @@ namespace jasperengine {
         static void systemGamepadButtonDown(int gamepad, int button);
         static void systemGamepadButtonUp(int gamepad, int button);
         static void systemGamepadAxisMove(int gamepad, int axis, float value);
+        // An accelerometer sample in g, in the device's frame and Unity's convention (face up
+        // (0, 0, -1); PlatformRules::accelerationFromReaction): Input.acceleration's
+        static void systemAcceleration(float x, float y, float z);
         // Back (docs/mcp/guide/html-ui.md "Back and menus"): Android's Back button, Escape and gamepad B
         // downs (not repeats), send_input app: back. An open <select> or modal <dialog> where the key
         // would go closes as today (not a Back); else the top menu document gets a cancelable `back`

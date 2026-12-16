@@ -413,7 +413,9 @@ public class MainActivity extends GameActivity {
 	@Override
 	public void onConfigurationChanged(Configuration newConfig) {
 		super.onConfigurationChanged(newConfig);
-		if (!engineDeferred) JasperNative.dispatchConfigurationChanged(newConfig);
+		if (engineDeferred) return;
+		JasperPlatform.onConfigurationChanged(this);
+		JasperNative.dispatchConfigurationChanged(newConfig);
 	}
 
 	// Device.onLowMemory (spec S56): RUNNING_LOW and above, and every level of an app in the

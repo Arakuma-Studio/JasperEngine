@@ -170,6 +170,7 @@ fields (S36's clip view has them).
 - **R14. Queries.** `getMusic()` (the playing track, the incoming one during a crossfade, "" none),
   `getMusicTime()` (seconds of the track played so far, all sections), `getMusicPosition()` →
   `{section, bar, beat, beatFraction, bpm, beatsPerBar}` or nil without music or tempo.
+  `getMusicSmoothTime()` and `getMusicSmoothPosition()` are the same values for visuals (#1201), see Deviations.
 - **R15. Capture lines** (S35's `jasperengine.audio-events` v1): kind `music` with `action` `play`
   (`music`, `from`, `fade_s`, `sync`, `boundary_sample`), `section` (`section`, `clip`,
   `starts_at_sample`), `crossfade_end`, `stop` (`fade_s`), `end`, `stinger` (`clip`, `sync`,
@@ -212,6 +213,7 @@ fields (S36's clip view has them).
   | `Audio.advanceMusic()` → boolean | `static bool advanceMusic()` | |
   | `Audio.playStinger(x [, sync])` → SoundHandle | `static SoundHandle playStinger(const std::string&, const std::string& sync = "beat")` | |
   | `Audio.getMusic()`, `getMusicTime()`, `getMusicPosition()` | getters | |
+  | `Audio.getMusicSmoothTime()`, `getMusicSmoothPosition()` | getters | visuals only (#1201) |
   | `Audio.onMusicBeat`, `Audio.onMusicSection` | `FunctionSubscribe<void(int, int)>`, `<void(int, std::string)>` | static properties, bound as `Engine.onUpdate` is (`CoreClassesLua.cpp:2195`) |
 
   Non-finite or negative times and unknown `sync` names are refused with one warning; calls inside
@@ -366,6 +368,16 @@ whose scripts never name a music function and whose content has no music needs n
 - **Positions.** P is the voice's stream position less its start delay (SoLoud counts the delay in it). Before
   a section's first beat `getMusicPosition` gives bar 0 and beat 0. `getMusicTime` is the track's own seconds
   (not scaled by the event's pitch). The `stop` line also carries `sync` and `boundary_sample`.
+- **Smooth positions (#1201).** SoLoud moves a voice's stream position once a device callback by the whole block
+  (5316 frames at 44.1 kHz, 120 ms, on an Android phone), so `getMusicTime`/`getMusicPosition` step at that rate.
+  They stay the mixed position, which scheduling, the callbacks and the switch points use. `getMusicSmoothTime` and
+  `getMusicSmoothPosition` run through the last block: the voice stamps each mix it reads on the steady clock
+  (`MusicSequenceSource`, once something asked), and the position runs from the block's start at the block's own
+  rate, stopping at its end (`AudioSmoothClock`). So it trails the mix by up to one block, never passes it, holds
+  when callbacks stop (pause, starved or closed device), and jumps with a seek. Before the voice stamped a block
+  (the first ask, a new track) it is the mixed position. It is not latency-compensated:
+  miniaudio reports only its own buffering (`AudioSystem::getOutputLatency`), not the OS's. On the deterministic and
+  null drivers the mix runs on the main thread in step with the frame, and it equals the mixed position.
 - **The music problems** (sections differing in rate or channels, a section under 100 ms) are in the editor's
   `SoundEventDocument::problems`, which can read the clips; `SoundEventIO::validate` checks `loops`' range.
 - **Play as Music** plays the inspected event through the runtime `MusicPlayer` in a preview mode (edit mode

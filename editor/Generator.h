@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "audio/AudioCookSettings.h"
+#include "audio/AudioCookValues.h"
 #include "audio/AudioQaSettings.h"
 #include "render/GpuCreation.h"
 #include "registry/SortingLayers.h"

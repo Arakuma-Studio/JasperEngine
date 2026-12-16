@@ -19,6 +19,7 @@
 
 #include "Export.h"
 #include "animation/ModelSubClips.h"
+#include "jobs/Task.h"
 
 #include <cstddef>
 #include <functional>
@@ -36,6 +37,10 @@ namespace jasperengine{
     };
 
     JASPERENGINE_API void setAnimationClipPoolTestHooks(const AnimationClipPoolTestHooks& hooks);
+
+    // a second handle of pollOrLoad's job for `path` (empty when none); held, it is the worker that
+    // ran the load and lets go of the task a moment after it finished
+    JASPERENGINE_API jobs::TaskRef animationClipPoolPendingLoad(const std::string& path);
 
     // how many times ModelSubClips parsed a model file itself (models not in the ModelPool)
     JASPERENGINE_API size_t getModelFileParseCount();

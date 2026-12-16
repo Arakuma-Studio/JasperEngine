@@ -82,6 +82,14 @@ bool MusicSequenceSource::hasEnded() const{
     return ended.load(std::memory_order_acquire);
 }
 
+void MusicSequenceSource::wantBlocks(){
+    blocksWanted.store(true, std::memory_order_relaxed);
+}
+
+AudioMixedBlock MusicSequenceSource::lastBlock() const{
+    return block;
+}
+
 void MusicSequenceSource::report(int section, uint64_t startFrame){
     const unsigned int tail = reportTail.load(std::memory_order_relaxed);
     // full: the main thread has not read for 64 sections (6.4 s of music at least); this one is lost
@@ -133,6 +141,16 @@ MusicSequenceSourceInstance::~MusicSequenceSourceInstance(){
 }
 
 unsigned int MusicSequenceSourceInstance::getAudio(float* buffer, unsigned int samplesToRead, unsigned int bufferSize){
+    // the first read of a mix (SoLoud advanced the voice's stream time and position by the whole mix
+    // before it reads): the block the smooth position runs through until the next one (#1201)
+    if (mStreamTime != seenTime) {
+        if (parent->blocksWanted.load(std::memory_order_relaxed)) {
+            parent->block = AudioSmoothClock::mixed(seenPosition, seenTime, mStreamPosition, mStreamTime, mOverallRelativePlaySpeed,
+                                                    AudioSmoothClock::now());
+        }
+        seenPosition = mStreamPosition;
+        seenTime = mStreamTime;
+    }
     if (parent->ended.load(std::memory_order_relaxed)) return 0;
 
     // a cut at a switch point: nothing past the stop frame

@@ -4,7 +4,9 @@
 #include "AndroidSdkTemplate.h"
 
 #include "Exporter.h"
+#include "HostServices.h"
 #include "Out.h"
+#include "export/AndroidNativeBuild.h"
 #include "players/PlayerRuntimes.h"
 #include "toolchains/Toolchains.h"
 #include "util/CppIdentifier.h"
@@ -20,6 +22,7 @@
 #include "util/Sha256.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -28,6 +31,8 @@
 #include <iterator>
 #include <regex>
 #include <set>
+#include <sstream>
+#include <thread>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -172,6 +177,10 @@ bool depsDocument(const Inputs& inputs, nlohmann::json& document, std::string& e
     build["allow_backup"] = s.allowBackup;
     build["cleartext"] = inputs.allowInsecureHttp ? "any" : "localhost";
     build["build_type"] = inputs.development ? "development" : "release";
+    // Debug Symbols acts inside Gradle on a release build's metadata (the SDKs' libraries'); at its default the
+    // fingerprint is the one a project had before the setting
+    if (!inputs.development && androidnative::gradleDebugSymbolLevel(s.debugSymbols) != "FULL")
+        build["debug_symbol_level"] = androidnative::gradleDebugSymbolLevel(s.debugSymbols);
     json moved = json::object();
     for (const auto& [setting, value] : inputs.moved) moved[setting] = value;
     build["moved"] = moved;
@@ -730,7 +739,7 @@ bool writeGradleProject(const GradleBuild& build, std::string& error) {
     }
     gradle.erase(std::remove(gradle.begin(), gradle.end(), '\r'), gradle.end());
     for (const char* marker : {"compileSdk 36", "applicationId \"com.yourcompany.project\"", "minSdkVersion 21", "targetSdkVersion 36", "versionCode 1",
-                               "versionName \"1.0\""}) {
+                               "versionName \"1.0\"", androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE}) {
         if (gradle.find(marker) == std::string::npos) {
             error = std::string("Incompatible Android Gradle template: app/build.gradle has no ") + marker;
             return false;
@@ -740,6 +749,8 @@ bool writeGradleProject(const GradleBuild& build, std::string& error) {
     templateReplaceAll(gradle, "applicationId \"com.yourcompany.project\"", "applicationId \"" + templateGradleString(inputs.applicationId) + "\"");
     templateReplaceAll(gradle, "minSdkVersion 21", "minSdkVersion " + std::to_string(s.minSdk));
     templateReplaceAll(gradle, "targetSdkVersion 36", "targetSdkVersion " + std::to_string(s.targetSdk));
+    // the native debug metadata the release bundle carries (the SDKs' libraries' in a template, every library's in a full build)
+    templateReplaceAll(gradle, androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE, androidnative::gradleDebugSymbolLevelLine(s.debugSymbols));
     // the version is a repack-applied value (aapt2 link --version-code/--version-name); a full build sets the build's
     templateReplaceAll(gradle, "versionCode 1", "versionCode " + std::to_string(build.full ? build.versionCode : 1u));
     templateReplaceAll(gradle, "versionName \"1.0\"", "versionName \"" + templateGradleString(build.full ? build.versionName : "1.0") + "\"");
@@ -855,6 +866,116 @@ std::string gradleDiagnostic(const std::string& rawLine) {
     return "";
 }
 
+std::string gradleMemoryFailure(const std::string& line) {
+    const auto has = [&line](const char* text) { return line.find(text) != std::string::npos; };
+    if (has("OutOfMemoryError: Metaspace")) return "metaspace";
+    // the Kotlin compile daemon's own heap (kotlin.daemon.jvmargs), before the generic OutOfMemoryError below
+    if (has("Not enough memory to run compilation") || (has("OutOfMemoryError") && has("Kotlin"))) return "kotlin";
+    if (has("OutOfMemoryError") || has("GC overhead limit exceeded") || has("JVM heap space is exhausted") ||
+        has("garbage collector is thrashing") || has("running out of JVM memory"))
+        return "heap";
+    if (has("Gradle build daemon disappeared unexpectedly") || has("daemon has terminated unexpectedly")) return "killed";
+    return "";
+}
+
+std::string gradleMemoryAdvice(const std::string& cause, const std::string& jvmArgs, int systemMiB) {
+    const std::string where = "Project Settings > Native Plugins > Android > Gradle Properties (android.gradle_properties)";
+    const std::string used = jvmArgs.empty() ? std::string() : " with org.gradle.jvmargs=" + jvmArgs;
+    const std::string machine = systemMiB > 0 ? "this machine has " + std::to_string(systemMiB) + " MiB of memory in all" : "";
+    // the heap the build had (-Xmx, MiB; 0 when its arguments name none)
+    int heapMiB = 0;
+    std::smatch m;
+    if (std::regex_search(jvmArgs, m, std::regex(R"(-Xmx([0-9]+)([kKmMgG]?))"))) {
+        const long long value = std::stoll(m[1].str());
+        const char unit = m[2].str().empty() ? 'b' : static_cast<char>(std::tolower(static_cast<unsigned char>(m[2].str()[0])));
+        heapMiB = static_cast<int>(unit == 'g' ? value * 1024 : unit == 'm' ? value : unit == 'k' ? value / 1024 : value / (1024 * 1024));
+    }
+    if (cause == "metaspace") {
+        return "the Gradle build ran out of class metadata space (Metaspace)" + used + ": add -XX:MaxMetaspaceSize=1g to org.gradle.jvmargs in " +
+               where + ", e.g. org.gradle.jvmargs=" + (jvmArgs.empty() ? std::string("-Xmx4096m") : jvmArgs) + " -XX:MaxMetaspaceSize=1g";
+    }
+    if (cause == "kotlin") {
+        return "the Kotlin compiler ran out of memory: give its daemon a heap of its own in " + where +
+               ", e.g. kotlin.daemon.jvmargs=-Xmx2048m" + (machine.empty() ? std::string() : " (" + machine + ")");
+    }
+    if (cause == "killed") {
+        return "the Gradle build daemon disappeared" + used + "; the system stops it when memory runs out" +
+               (machine.empty() ? std::string() : " (" + machine + ")") + ": lower the heap or the parallel workers in " + where +
+               ", e.g. org.gradle.workers.max=2, or close other programs";
+    }
+    // twice the heap the build had, at least 4 GiB, in whole GiB, and at most half of the machine
+    int suggested = std::max(heapMiB * 2, 4096);
+    suggested = (suggested + 1023) / 1024 * 1024;
+    if (systemMiB > 0) suggested = std::min(suggested, systemMiB / 2 / 1024 * 1024);
+    std::string advice = "the Gradle build ran out of heap memory" + used + ": ";
+    if (suggested > heapMiB) {
+        advice += "raise it in " + where + ", e.g. org.gradle.jvmargs=-Xmx" + std::to_string(suggested) + "m -Dfile.encoding=UTF-8, within what this machine has free" +
+                  (machine.empty() ? std::string() : " (" + machine + ")") + "; fewer parallel workers (org.gradle.workers.max=2) need less of it";
+    } else {
+        advice += (machine.empty() ? std::string("this machine") : machine) + ", too little for a larger heap: lower the parallel workers in " + where +
+                  ", e.g. org.gradle.workers.max=2, or close other programs";
+    }
+    return advice;
+}
+
+GradleMemory gradleMemoryFor(int physicalMiB, unsigned cores) {
+    GradleMemory memory;
+    if (physicalMiB <= 0) {
+        memory.jvmArgs = "-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8";
+        memory.kotlinJvmArgs = "-Xmx2048m";
+        return memory;
+    }
+    const int heap = std::clamp(physicalMiB / 4 / 256 * 256, 2048, 8192);
+    memory.jvmArgs = "-Xmx" + std::to_string(heap) + "m -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8";
+    memory.kotlinJvmArgs = "-Xmx" + std::to_string(std::min(2048, heap / 2)) + "m";
+    // about 1 GiB of heap per worker: ONE measurement (a game port's ads and purchases SDKs, Release with R8: 6 workers
+    // peaked at 5,349 MiB of heap), not a rule
+    unsigned workers = std::max(2u, static_cast<unsigned>(heap / 1024));
+    if (cores > 0) workers = std::min(workers, std::max(2u, cores));
+    memory.workersMax = workers;
+    return memory;
+}
+
+std::vector<std::string> gradleMemoryLines(const GradleMemory& memory, const std::vector<std::string>& projectLines) {
+    std::set<std::string> projectKeys;
+    for (const std::string& line : projectLines) {
+        const size_t separator = line.find('=');
+        if (separator == std::string::npos) continue;
+        std::string key = line.substr(0, separator);
+        key.erase(0, key.find_first_not_of(" \t"));
+        key.erase(key.find_last_not_of(" \t") + 1);
+        projectKeys.insert(key);
+    }
+    std::vector<std::string> lines;
+    if (projectKeys.count("org.gradle.jvmargs")) return lines;
+    lines.push_back("org.gradle.jvmargs=" + memory.jvmArgs);
+    if (!projectKeys.count("kotlin.daemon.jvmargs")) lines.push_back("kotlin.daemon.jvmargs=" + memory.kotlinJvmArgs);
+    if (memory.workersMax > 0 && !projectKeys.count("org.gradle.workers.max"))
+        lines.push_back("org.gradle.workers.max=" + std::to_string(memory.workersMax));
+    return lines;
+}
+
+namespace {
+
+    // org.gradle.jvmargs of a gradle.properties text ("" when it has none)
+    std::string gradlePropertiesJvmArgs(const fs::path& file) {
+        std::string text, value;
+        if (!templateReadText(file, text)) return value;
+        std::istringstream lines(text);
+        for (std::string line; std::getline(lines, line);) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+            const size_t start = line.find_first_not_of(" \t");
+            if (start == std::string::npos || line.compare(start, 18, "org.gradle.jvmargs") != 0) continue;
+            const size_t separator = line.find_first_of("=:", start + 18);
+            if (separator == std::string::npos) continue;
+            value = line.substr(separator + 1);
+            value.erase(0, value.find_first_not_of(" \t"));
+        }
+        return value;
+    }
+
+}
+
 bool runGradle(const GradleBuild& build, CommandRunner& runner, const std::function<void(const std::string&)>& onLine, std::string& error) {
     const fs::path workspace = build.workDir / "gradle" / "workspaces" / "androidstudio";
     const fs::path java = build.tools.jdk / "bin" /
@@ -867,6 +988,15 @@ bool runGradle(const GradleBuild& build, CommandRunner& runner, const std::funct
     if (!fs::is_regular_file(java, ec)) {
         error = "the JDK for the Android template build is missing (" + java.string() + "): jasperengine-editor toolchains install android-template";
         return false;
+    }
+    // this machine's memory for the build, where the project's own lines leave it (after the fingerprint)
+    {
+        const fs::path properties = workspace / "gradle.properties";
+        std::string text;
+        templateReadText(properties, text);
+        const std::vector<std::string> lines =
+            gradleMemoryLines(gradleMemoryFor(HostServices::systemMemoryMiB(), std::thread::hardware_concurrency()), build.inputs.settings.gradleProperties);
+        if (!lines.empty() && !templateWrite(properties, NativeExportAndroid::withGradleProperties(text, lines), error)) return false;
     }
     const std::string variant = build.inputs.development ? "Debug" : "Release";
     // Gradle 9.6.0 from GRADLE_USER_HOME/wrapper/dists, where the editor installs it (S103 R1): its own launcher once
@@ -919,10 +1049,13 @@ bool runGradle(const GradleBuild& build, CommandRunner& runner, const std::funct
     // (GRADLE_OPTS passes on: a proxy's settings reach Gradle that way)
 
     std::vector<std::string> diagnostics, wentWrong;
-    std::string tail;
+    std::string tail, memory;
     bool inWentWrong = false;
     const bool ok = runner.run(args, workspace, [&](const std::string& line) {
         if (onLine) onLine(line);
+        // the first cause found, a heap one before a disappeared daemon (which follows it)
+        const std::string cause = gradleMemoryFailure(line);
+        if (!cause.empty() && (memory.empty() || memory == "killed")) memory = cause;
         const std::string diagnostic = gradleDiagnostic(line);
         if (!diagnostic.empty() && diagnostics.size() < 40 && std::find(diagnostics.begin(), diagnostics.end(), diagnostic) == diagnostics.end())
             diagnostics.push_back(diagnostic);
@@ -938,6 +1071,12 @@ bool runGradle(const GradleBuild& build, CommandRunner& runner, const std::funct
         return false;
     }
     error = std::string("the Android ") + (build.full ? "Gradle build" : "template build") + " failed (Gradle):";
+    if (!memory.empty()) {
+        // the heap the build had: GRADLE_USER_HOME's gradle.properties wins over the project's (Gradle's order)
+        std::string jvmArgs = gradlePropertiesJvmArgs(build.tools.gradleUserHome / "gradle.properties");
+        if (jvmArgs.empty()) jvmArgs = gradlePropertiesJvmArgs(workspace / "gradle.properties");
+        error += " " + gradleMemoryAdvice(memory, jvmArgs, HostServices::systemMemoryMiB());
+    }
     for (const std::string& diagnostic : diagnostics) error += "\n" + diagnostic;
     if (!wentWrong.empty()) {
         error += "\nWhat went wrong:";
