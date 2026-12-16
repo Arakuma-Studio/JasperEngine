@@ -24,6 +24,7 @@
 #include "util/FileDialogs.h"
 #include "script/ScriptScheduler.h"
 #include "util/FileUtils.h"
+#include "window/CodeEditor.h"
 #include "window/ScriptValueEditor.h"
 #include "component/ButtonComponent.h"
 #include "util/UIProbe.h"
