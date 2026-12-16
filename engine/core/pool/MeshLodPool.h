@@ -38,6 +38,9 @@ namespace jasperengine{
         unsigned int numLevels = 1;
         // read from a cooked model (JE_mesh_lods), not simplified here
         bool baked = false;
+        // one past the largest vertex the levels name, set when the levels are packed (what a
+        // partial upload of a dynamic mesh keeps: RenderSystem::dynamicUploadBytes)
+        unsigned int vertexEnd = 0;
     };
 
     // What the levels are cut from: the positions and the attributes that guide the collapses,

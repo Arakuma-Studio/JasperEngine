@@ -227,7 +227,7 @@ namespace {
         }
     }
 
-    // Mesh:setGeometry{positions =, normals =, uvs =, colors =, indices =, dynamic =}
+    // Mesh:setGeometry{positions =, normals =, uvs =, colors =, indices =, dynamic =, reserve = {vertices =, indices =}}
     void luaMeshSetGeometry(Mesh* self, const luabridge::LuaRef& options, lua_State* L){
         if (!options.isTable()){
             throw std::runtime_error("Mesh:setGeometry: call it with a table, mesh:setGeometry{positions = {...}, indices = {...}}");
@@ -268,6 +268,26 @@ namespace {
         lua_pop(L, 1);
         lua_getfield(L, table, "dynamic");
         const bool dynamic = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+        unsigned int reserve[2] = {0, 0};
+        lua_getfield(L, table, "reserve");
+        if (lua_istable(L, -1)){
+            const char* fields[2] = {"vertices", "indices"};
+            for (int f = 0; f < 2; f++){
+                lua_getfield(L, -1, fields[f]);
+                const bool absent = lua_isnil(L, -1);
+                const lua_Integer value = lua_isinteger(L, -1) ? lua_tointeger(L, -1) : -1;
+                lua_pop(L, 1);
+                if (!absent && (value < 0 || value > (lua_Integer)std::numeric_limits<uint32_t>::max())){
+                    lua_settop(L, table - 1);
+                    throw std::runtime_error(std::string("Mesh:setGeometry: reserve.") + fields[f] + " must be an integer of 0 or more");
+                }
+                reserve[f] = absent ? 0u : (unsigned int)value;
+            }
+        }else if (!lua_isnil(L, -1)){
+            lua_settop(L, table - 1);
+            throw std::runtime_error("Mesh:setGeometry: reserve must be a table, reserve = {vertices = 4096, indices = 8192}");
+        }
         lua_settop(L, table - 1);
 
         std::vector<Vector3> positions(positionValues.size() / 3);
@@ -281,7 +301,7 @@ namespace {
             colors[i] = Vector4(colorValues[i * 4], colorValues[i * 4 + 1], colorValues[i * 4 + 2], colorValues[i * 4 + 3]);
 
         std::string error;
-        if (!self->setGeometry(positions, normals, uvs, colors, indices, dynamic, error)){
+        if (!self->setGeometry(positions, normals, uvs, colors, indices, dynamic, error, reserve[0], reserve[1])){
             throw std::runtime_error("Mesh:setGeometry: " + error);
         }
     }

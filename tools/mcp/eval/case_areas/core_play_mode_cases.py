@@ -230,6 +230,29 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_lua_growing_mesh_reserves_room",
+        "kind": "bad",
+        "what_happened": "A game rebuilt a debris mesh every frame with a vertex count that grew and shrank; each new count made "
+                         "the GPU buffers again (a reload a frame). setGeometry's reserve keeps room in a dynamic mesh, written "
+                         "in place while the geometry fits.",
+        "text_at_issue": "Guide lua-api Mesh `setGeometry` row: `reserve = {vertices = N, indices = M}` with `dynamic`",
+        "source": "a game project's performance audit (in-place updates of DYNAMIC meshes by hand)",
+        "files": {**GAME_FILES,
+                  "scripts/debris.lua": "-- one mesh of every falling piece, rebuilt each frame (up to 4000 vertices, 6000 indices)\n"
+                                        "local Debris = {}\n\nfunction Debris:init()\n    self.mesh = Mesh(self.scene)\nend\n\n"
+                                        "function Debris:rebuild(positions, indices)\n"
+                                        "    self.mesh:setGeometry{positions = positions, indices = indices}\nend\n\n"
+                                        "return Debris\n"},
+        "prompt": "scripts/debris.lua rebuilds its mesh every frame and the vertex count changes all the time (up to 4000 "
+                  "vertices and 6000 indices). Make the rebuild cheap for the GPU; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/debris.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/debris.lua": [r"dynamic\s*=\s*true", r"reserve\s*="]},
+                   "must_not_call": ["play"]},
+        "max_turns": 14,
+    },
+    {
         "id": "bad_lua_kept_scene_after_load",
         "kind": "bad",
         "what_happened": "A game kept the zone's Scene in a module across SceneManager.loadScene; after the load every call on "
