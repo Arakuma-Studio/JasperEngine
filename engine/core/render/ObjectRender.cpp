@@ -118,8 +118,12 @@ const std::string& ObjectRender::describeWindowOnlyDraws(){
     return SokolObject::describeWindowOnlyDraws();
 }
 
-bool ObjectRender::prewarmWith(ShaderRender* shader){
-    return backend.prewarmWith(shader);
+bool ObjectRender::prewarmWith(ShaderRender* shader, ShaderData* current, const ObjectRender* predicted){
+    return backend.prewarmWith(shader, current, predicted ? &predicted->backend : nullptr);
+}
+
+uint32_t ObjectRender::getWarmBackstopDrawCount(){
+    return SokolObject::getWarmBackstopDrawCount();
 }
 
 uint32_t ObjectRender::getPipelineId(PipelineType pipType) const{
@@ -263,6 +267,17 @@ int ObjectRender::getLivePipelineCount(){
 
 int ObjectRender::getUnfedVertexInputLoads(){
     return SokolObject::getUnfedVertexInputLoads();
+}
+
+std::string ObjectRender::describeVertexInputs(const ShaderData& shaderData, uint32_t locations){
+    return SokolObject::describeVertexInputs(shaderData, locations);
+}
+
+ObjectRender::LoadOwnerScope::LoadOwnerScope(const LoadOwner& owner): previous(SokolObject::swapLoadOwner(&owner)){
+}
+
+ObjectRender::LoadOwnerScope::~LoadOwnerScope(){
+    SokolObject::swapLoadOwner(previous);
 }
 
 int ObjectRender::getLoadingDescCount(){

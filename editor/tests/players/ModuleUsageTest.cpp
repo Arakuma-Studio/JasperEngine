@@ -14,6 +14,8 @@
 #include "titleart/render/TitleArtRenderer.h"
 #include "titleart/runtime/TitleArtExportKeys.h"
 #include "TempDir.h"
+#include "Project.h"
+#include "command/CommandHandle.h"
 #include "player/PlayerModules.h"
 
 #include "Scene.h"
@@ -50,6 +52,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace module_usage_test {
 
@@ -428,8 +431,142 @@ TEST(ModuleUsage, LuaNamesNeedTheirModules) {
     EXPECT_EQ(modules(withLua("local go = GameObject(self.scene, self.entity)\nlocal b = go.getRigidbody")), "physics3d");
     const std::string ui = "local doc = UIDocument(self.scene, self.entity)\n";
     EXPECT_FALSE(withLua(ui + "local duration = 3\nlocal t = {muted = true}").needs("video"));
-    EXPECT_TRUE(withLua(ui + "local d = el.duration").needs("video"));
-    EXPECT_TRUE(withLua(ui + "local d = el['duration']").needs("video"));
+    EXPECT_TRUE(withLua(ui + "local d = el.currentTime").needs("video"));
+    EXPECT_TRUE(withLua(ui + "local d = el['videoWidth']").needs("video"));
+}
+
+// A game port's iOS build kept video and runtimeshaders for a native plugin's editor mock alone
+// ("Wortise.lua:16: Native", ":34: paused"). Each rule tightened since keeps its real uses: every row
+// a use the module needs (true) or a word that only looks like one (false). With the HTML UI in the
+// project, as the video module comes with it.
+TEST(ModuleUsage, LooseWordsAreNoEvidence) {
+    const std::string ui = "local doc = UIDocument(self.scene, self.entity)\n";
+    struct Row { std::string code; const char* module; bool needed; };
+    const std::vector<Row> rows = {
+        // a media member also bound, always built, elsewhere (FluidSimulation.paused, AudioSource.volume ...)
+        {ui + "local p = s.paused", "video", false},
+        {ui + "local d = tween.duration", "video", false},
+        {ui + "if res.error then end\nsource.volume = 0.5\nclip.loop = true\nself.prefab:load()", "video", false},
+        // the other media members, a <video> made or named in a string, a video file or MIME type (any case)
+        {ui + "local t = el.currentTime", "video", true},
+        {ui + "local w = el.videoWidth", "video", true},
+        {ui + "local ok = el:canPlayType('audio/ogg')", "video", true},
+        {ui + "local v = doc:createElement('VIDEO')", "video", true},
+        {ui + "el.innerHTML = '<Video src=\"a\"></Video>'", "video", true},
+        {ui + "el.src = 'Intro.MP4'", "video", true},
+        {ui + "el.src = 'https://cdn.example.com/clip.webm?v=2'", "video", true},
+        {ui + "local ok = type == 'video/mp4'", "video", true},
+        // a Lua name or a sentence holding the word
+        {ui + "local videoAdReady = true\nself.videoCount = 2", "video", false},
+        {ui + "print('Watch a video ad for a reward')", "video", false},
+        // a Video Player by the API's names only
+        {"local myVideoPlayerSettings = {}", "video", false},
+        {"local v = GameObject(self.scene, self.entity):getVideoPlayer()", "video", true},
+        {"if go:hasVideoPlayer() then end", "video", true},
+        // a member's name counts in a string that is that name, not in a sentence; markup's handlers run as Lua
+        {"print('Game paused: getRigidbody to resume')", "physics3d", false},
+        {"local go = GameObject(self.scene, self.entity)\nlocal b = go['getRigidbody'](go)", "physics3d", true},
+        {"el.innerHTML = '<button onclick=\"go:getRigidbody()\">Go</button>'", "physics3d", true},
+        // the native bridge moves values: reviewed shader-neutral
+        {"Native.emitMock('Wortise', 'event', {type = 'loaded'})", "runtimeshaders", false},
+        {"local c = Native.callAsync('Ads', 'show', {}, function(r) end)\nprint(c.result, c.errorCode, c:isDone())", "runtimeshaders", false},
+        {"local m = Mesh(self.scene)", "runtimeshaders", true},
+    };
+    for (const Row& row : rows) {
+        const ModuleUsage usage = withLua(row.code);
+        EXPECT_EQ(usage.needs(row.module), row.needed) << row.module << " for: " << row.code << " (" << usage.firstEvidence(row.module) << ")";
+    }
+    // the reported mock's lines keep neither video nor runtimeshaders (the HTML UI is the project's, a
+    // UI Document). Its string "event" is still SoundLayer's AudioSource.event by name, as obj["event"]:
+    // the member-name rules of the modules without a second channel stay
+    OneEntity one;
+    one.scene.addComponent<UIDocumentComponent>(one.entity, {});
+    ModuleScan scan = empty();
+    scan.contents.push_back({"scene Main", &one.scene, {one.entity}});
+    scan.luaScripts.push_back({"plugins/native/Wortise/mocks/Wortise.lua",
+                               "local function emit(kind, payload)\n  Native.emitMock(\"Wortise\", \"event\", {type = kind})\nend\n"
+                               "local function state(s)\n  return {slot = s.slot, paused = s.paused, position = s.position}\nend"});
+    const ModuleUsage mock = ModuleUsageDetector::analyze(scan);
+    EXPECT_TRUE(mock.needs("htmlui"));
+    EXPECT_FALSE(mock.needs("video")) << mock.firstEvidence("video");
+    EXPECT_FALSE(mock.needs("runtimeshaders")) << mock.firstEvidence("runtimeshaders");
+    // pinned: the string "event" keeps SoundLayer (a size cost, never a broken game)
+    EXPECT_EQ(mock.firstEvidence("soundlayer"), "plugins/native/Wortise/mocks/Wortise.lua:2: event");
+}
+
+// The scan reads what the export ships (Exporter::shipsProjectFile): a native plugin's mocks/
+// outside the Lua root (the reporter's layout), an editor script and an Exclude From Build match are
+// the editor's (a new project's assets/ and scripts/ folders); in the flat layout (a project.yaml
+// without the keys: the Lua root is the project) the mock ships and is read, and gives neither video
+// nor runtimeshaders
+TEST(ModuleUsage, TheScanReadsWhatTheExportShips) {
+    const std::string mock = "local M = {}\nfunction M.show(s)\n  Native.emitMock('Wortise', 'event', {paused = s.paused})\nend\nreturn M\n";
+    const std::string menu = "---@menu Tools/Rebuild UI\nfunction rebuild() local d = UIDocument(nil, 0) end\n";
+    auto scanned = [](const ModuleScan& scan) {
+        std::set<std::string> paths;
+        for (const ModuleSource& script : scan.luaScripts) paths.insert(script.path);
+        for (const ModuleSource& document : scan.documents) paths.insert(document.path);
+        return paths;
+    };
+    jasperengine::test::TempDir dir;
+    {
+        // written first: the project lists its files when it is made
+        dir.write("Default/plugins/native/Wortise/mocks/Wortise.lua", mock);
+        dir.write("Default/hud.lua", "local doc = UIDocument(self.scene, self.entity)\n");
+        dir.write("Default/Editor/Tools.lua", menu);
+        Project project;
+        project.setSkipProjectLock(true);
+        std::string error;
+        ASSERT_TRUE(project.createProjectAt(dir.path() / "Default", "Default", &error)) << error;
+        project.setAssetsDir(".");
+        project.setLuaDir(".");
+        const ModuleScan scan = ModuleUsageDetector::collect(&project);
+        const std::set<std::string> paths = scanned(scan);
+        EXPECT_TRUE(paths.count("plugins/native/Wortise/mocks/Wortise.lua")) << "the flat layout's Lua root ships it";
+        EXPECT_TRUE(paths.count("hud.lua"));
+        EXPECT_FALSE(paths.count("Editor/Tools.lua")) << "an editor script never ships";
+        const ModuleUsage usage = ModuleUsageDetector::analyze(scan);
+        // of the mock, only SoundLayer's "event" by the whole-string rule (deliberately unchanged)
+        for (const ModuleEvidence& evidence : usage.evidence) {
+            if (evidence.where.rfind("plugins/native/", 0) != 0) continue;
+            EXPECT_EQ(evidence.module + ": " + evidence.where + ": " + evidence.what, "soundlayer: plugins/native/Wortise/mocks/Wortise.lua:3: event");
+        }
+        EXPECT_TRUE(usage.needs("soundlayer"));
+        for (SceneProject& scene : project.getScenes()) CommandHandle::remove(scene.id);
+        project.releaseScenes();
+    }
+    {
+        // the HTML UI without a shader-relevant name: a document's video would count
+        dir.write("Port/scripts/hud.lua", "InputActions.bindVirtualStick(el, 'move')\n");
+        dir.write("Port/scripts/dev/cheats.lua", "local m = Mesh(self.scene)\n");
+        dir.write("Port/scripts/Editor/Tools.lua", menu);
+        dir.write("Port/assets/ui/menu.html", "<body><p>Menu</p></body>");
+        dir.write("Port/assets/ui/Editor/Tools.lua", menu);
+        dir.write("Port/docs/intro.html", "<body><video src='intro.webm'></video></body>");
+        dir.write("Port/plugins/native/Wortise/mocks/Wortise.lua", mock);
+        Project project;
+        project.setSkipProjectLock(true);
+        std::string error;
+        ASSERT_TRUE(project.createProjectAt(dir.path() / "Port", "Port", &error)) << error;
+        project.setAssetsDir("assets");
+        project.setLuaDir("scripts");
+        AssetStrippingSettings stripping;
+        stripping.exclude = {"scripts/dev/**"};
+        project.setAssetStripping(stripping);
+        const ModuleScan scan = ModuleUsageDetector::collect(&project);
+        const std::set<std::string> paths = scanned(scan);
+        EXPECT_TRUE(paths.count("scripts/hud.lua"));
+        EXPECT_TRUE(paths.count("assets/ui/menu.html"));
+        for (const char* path : {"plugins/native/Wortise/mocks/Wortise.lua", "scripts/dev/cheats.lua", "scripts/Editor/Tools.lua",
+                                 "assets/ui/Editor/Tools.lua", "docs/intro.html"})
+            EXPECT_FALSE(paths.count(path)) << path << " does not ship";
+        const ModuleUsage usage = ModuleUsageDetector::analyze(scan);
+        EXPECT_TRUE(usage.needs("htmlui"));
+        EXPECT_FALSE(usage.needs("runtimeshaders")) << usage.firstEvidence("runtimeshaders");
+        EXPECT_FALSE(usage.needs("video")) << usage.firstEvidence("video");
+        for (SceneProject& scene : project.getScenes()) CommandHandle::remove(scene.id);
+        project.releaseScenes();
+    }
 }
 
 TEST(ModuleUsage, DynamicAccessNeedsEveryModule) {
@@ -448,8 +585,14 @@ TEST(ModuleUsage, DynamicAccessNeedsEveryModule) {
                              "local load = 1", "local function load() end", "function load() end"}) {
         EXPECT_EQ(modules(withLua(code)), "") << code;
     }
+    // the identifier _G, not the letters: a string or a comment holding them reaches nothing (a game
+    // port's child("_G"), the suffix of an entity's name, kept seven modules)
+    for (const char* code : {"local e = self.go:child(\"_G\")", "local s = \"x_G\"", "local t = '_ENV'", "-- uses _G for nothing\nlocal x = 1"}) {
+        EXPECT_EQ(modules(withLua(code)), "") << code;
+    }
     // while a value, a comparison and an assignment's right side still reach anything
-    for (const char* code : {"local t = { a = load }", "local t = { x, load == f }", "local t = { load }", "local f = debug"}) {
+    for (const char* code : {"local t = { a = load }", "local t = { x, load == f }", "local t = { load }", "local f = debug",
+                             "local v = rawget(_G, name)", "local g = _G", "local g = require \"_ENV\""}) {
         EXPECT_EQ(modules(withLua(code)), every) << code;
     }
 }

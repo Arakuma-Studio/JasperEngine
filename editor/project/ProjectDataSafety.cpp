@@ -584,6 +584,8 @@ void editor::Project::endProjectSession(bool keepBackups) {
     // a quit returns from main. ~Project would write them too, but the editor's is a static App's,
     // destroyed at exit after statics the write path reads (the trusted roots safewrite pinned)
     TerrainMapPersistence::get().flushAll();
+    // a meta deleted alone gets its GUID back before the editor ends (the cache keeps it after a crash)
+    if (assetDatabase.isOpen()) assetDatabase.writeMissingMetas();
     if (!projectPath.empty() && !keepBackups) {
         // a backup still being written would come back after the cleanup
         for (int i = 0; i < 200 && autosaveWritesInFlight->load() > 0; i++) {

@@ -29,6 +29,11 @@ Engine.onUpdate:add("gate", function()
     if Input.getTouchCount() >= 2 then once("[gate] two touches in a frame") end
 end)
 
+-- the app's lifecycle as the game hears it (the emulator's --notify-leave counts these)
+Engine.onPause:add("gate", function() Log.print("[gate] app paused") end)
+Engine.onResume:add("gate", function() Log.print("[gate] app resumed") end)
+Engine.onFocus:add("gate", function(focused) Log.print("[gate] app focus " .. tostring(focused)) end)
+
 -- the input scheme (input-device-awareness AC18): each switch, as the player's device changes
 InputActions.onSchemeChanged = function(scheme, previous)
     Log.print("[gate] scheme " .. scheme)

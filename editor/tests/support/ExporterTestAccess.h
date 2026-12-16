@@ -10,9 +10,12 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <system_error>
+#include <vector>
 
 namespace jasperengine::editor {
 
@@ -21,6 +24,8 @@ namespace jasperengine::editor {
             exporter.walkTree(root, visit, ec);
         }
         static std::filesystem::path treeListFailure(const Exporter& exporter) { return exporter.treeListFailure; }
+        // the export's wait for the model cooks its reloads need (#1138)
+        static void waitForModelCooks(Exporter& exporter, const std::function<int()>& waiting) { exporter.waitForModelCooks(waiting); }
         using TreeStep = Exporter::TreeStep;
 
         // a source export's Android Studio project written into targetDir (its workspaces/ and
@@ -53,6 +58,30 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // the modules `project`'s settings allow (the most a game of it can need)
+        static std::vector<std::string> settingsModules(const Project& project) { return Exporter::settingsModules(project, project); }
+
+        // the notes of a finished release (or Development) Compile build whose report is written into outputDir, the
+        // engine library as `engineLibrary` ("prebuilt" or "local") of the archive `id` holding `archiveModules`, for a
+        // game whose content needs `gameModules`
+        static std::vector<std::string> buildReportNotes(Exporter& exporter, Project* project, const std::filesystem::path& outputDir,
+                                                         const std::string& engineLibrary, const std::string& id,
+                                                         const std::vector<std::string>& archiveModules, const std::vector<std::string>& gameModules,
+                                                         bool development) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.developmentBuild = development;
+            exporter.config.buildType = "Release";
+            exporter.result.engineLibrary = engineLibrary;
+            exporter.result.engineLibraryId = id;
+            exporter.prebuiltModules = archiveModules;
+            exporter.moduleUsage.modules = std::set<std::string>(gameModules.begin(), gameModules.end());
+            exporter.moduleUsageKnown = true;
+            std::filesystem::create_directories(outputDir);
+            exporter.writeBuildReport(outputDir, "compile");
+            return exporter.getResult().notes;
+        }
+
         // a source export's Xcode workspace written into targetDir (its workspaces/xcode copied there
         // first); the export's error on failure
         static bool writeAppleProjectSettings(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error,
@@ -63,6 +92,36 @@ namespace jasperengine::editor {
             exporter.config.targetDir = targetDir;
             exporter.config.developmentBuild = development;
             const bool ok = exporter.writeAppleProjectSettings();
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
+        // the shader step of an export of `project` into targetDir: an Android Compile build's
+        // (androidCompile), else a Desktop Compile build's, with `backends`, `keys` and the export's
+        // default shader format; the export's error on failure
+        static bool buildShaders(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, const std::set<ShaderBackend>& backends,
+                                 const std::set<ShaderKey>& keys, bool androidCompile, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = androidCompile ? ExportMode::Player : ExportMode::Desktop;
+            exporter.config.targetDir = targetDir;
+            exporter.config.selectedBackends = backends;
+            exporter.config.selectedShaderKeys = keys;
+            exporter.config.shaderOutputFormat = ExportConfig().shaderOutputFormat;
+            exporter.androidCompile = androidCompile;
+            const bool ok = exporter.buildAndSaveShaders();
+            exporter.androidCompile = false;
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
+        // a prebuilt iOS player's staged Xcode project (projectDir: the runtime's template copied there)
+        // given the game's native plugins and settings; the export's error on failure
+        static bool addNativeToIosPlayer(Exporter& exporter, Project* project, const std::filesystem::path& projectDir, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = ExportMode::Player;
+            const bool ok = exporter.addNativeToIosPlayer(projectDir);
             error = exporter.getProgress().errorMessage;
             return ok;
         }
@@ -154,6 +213,24 @@ namespace jasperengine::editor {
             exporter.result.engineLibrary = "prebuilt";
             exporter.result.engineLibraryId = id;
             exporter.fallBackFromPrebuiltEngine(reason);
+        }
+
+        // a Compile build's split symbols kept for publish prepare (S30 R23) from targetDir, the build linked on a
+        // prebuilt engine library or in the shared tree; an Android Compile build names its ABIs' packaged libraries
+        // (androidLibraries), else `executable` is the desktop one: whether the export goes on, the kept folder ("" none)
+        static bool keepBuildSymbols(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, bool prebuiltEngine,
+                                     const std::map<std::string, std::vector<std::filesystem::path>>& androidLibraries,
+                                     const std::filesystem::path& executable, std::filesystem::path& kept, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.platform = androidLibraries.empty() ? hostBuildPlatform() : BuildPlatform::Android;
+            exporter.config.targetDir = targetDir;
+            exporter.prebuiltEngine = prebuiltEngine;
+            exporter.androidLibraries = androidLibraries;
+            const bool ok = exporter.keepBuildSymbols(executable);
+            kept = exporter.buildSymbolsDir;
+            error = exporter.getProgress().errorMessage;
+            return ok;
         }
 
         // a desktop build's check of its binaries (docs/specs/content-bundles.md R60, R62): whether the

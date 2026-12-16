@@ -18,6 +18,7 @@
 #include "component/ModelComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/MeshComponent.h"
+#include "component/ImageComponent.h"
 #include "component/Transform.h"
 #include "model/MeshAsset.h"
 #include "subsystem/MeshSystem.h"
@@ -735,6 +736,34 @@ TEST(CookedScene, MaterialKeepsPaletteBindings) {
     EXPECT_EQ(palettes[0].second, binding);
     EXPECT_EQ(palettes[0].second.source.guid.str(), "0123456789abcdef0123456789abcdef");
     EXPECT_EQ(after.submeshes[0].material, mesh.submeshes[0].material);
+}
+
+// #981, #982: an Image the editor made (both margin flags false, Unity's) ships as made, a
+// multiplier with it; one at the stored defaults (an old scene's) reads back true
+TEST(CookedScene, ImageMarginFlagsAndMultiplierShip) {
+    DecodedScene source = emptyScene();
+    Scene* scene = source.scene->scene;
+    const Entity made = scene->createEntity();
+    const Entity old = scene->createEntity();
+    for (Entity entity : {made, old}) {
+        ProjectUtils::addEntityComponent(scene, entity, ComponentType::ImageComponent, source.scene->entities, YAML::Node());
+    }
+    ImageComponent& image = scene->getComponent<ImageComponent>(made);
+    image.childrenInsideMargins = false;
+    image.clipChildren = false;
+    image.pixelsPerUnitMultiplier = 0.55f;
+
+    DecodedScene loaded;
+    std::string error;
+    ASSERT_TRUE(roundTrip(scene, {made, old}, loaded, error)) << error;
+    const ImageComponent& after = loaded.scene->scene->getComponent<ImageComponent>(made);
+    EXPECT_FALSE(after.childrenInsideMargins);
+    EXPECT_FALSE(after.clipChildren);
+    EXPECT_FLOAT_EQ(after.pixelsPerUnitMultiplier, 0.55f);
+    const ImageComponent& kept = loaded.scene->scene->getComponent<ImageComponent>(old);
+    EXPECT_TRUE(kept.childrenInsideMargins);
+    EXPECT_TRUE(kept.clipChildren);
+    EXPECT_FLOAT_EQ(kept.pixelsPerUnitMultiplier, 1.0f);
 }
 
 // #592: Tiling and Offset ship in the cooked scene; a material at the defaults reads none back
@@ -1591,6 +1620,60 @@ TEST(CookedScene, ModelKeepsItsBoneAndNodeMappings) {
     EXPECT_EQ(read.bonesIdMapping, model.bonesIdMapping);
     EXPECT_EQ(read.bonesNameMapping, model.bonesNameMapping);
     EXPECT_EQ(read.meshNodesMapping, model.meshNodesMapping);
+}
+
+// Removed Parts (#1061) ship: the cooked scene carries the list, and a player's load of it (the
+// reload that keeps the scene's GameObjects) builds no GameObject or mesh for the parts it names
+TEST(CookedScene, ModelShipsItsRemovedParts) {
+    const fs::path dir = fs::temp_directory_path() / ("je-cooked-parts-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()));
+    fs::create_directories(dir);
+    const fs::path file = dir / "car.gltf";
+    // Car > Body, Spoiler > Wing, Wheel: a triangle each
+    std::ofstream(file, std::ios::binary | std::ios::trunc) <<
+        R"gltf({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
+        "nodes":[{"name":"Car","children":[1,2,3]},{"name":"Body","mesh":0},{"name":"Spoiler","mesh":0,"children":[4]},
+                 {"name":"Wheel","mesh":0,"translation":[1,0,0]},{"name":"Wing","mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],
+        "buffers":[{"byteLength":44,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIAAAA="}],
+        "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+                     {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]})gltf";
+    DecodedScene source = emptyScene();
+    Scene* scene = source.scene->scene;
+    const Entity root = scene->createUserEntity();
+    scene->addComponent<Transform>(root, {});
+    scene->addComponent<MeshComponent>(root, {});
+    scene->addComponent<ModelComponent>(root, {});
+    scene->getComponent<ModelComponent>(root).removedParts = {"Car/Spoiler"};
+    ASSERT_TRUE(scene->getSystem<MeshSystem>()->loadGLTF(root, file.generic_string()));
+    std::vector<Entity> entities = {root};
+    auto transforms = scene->getComponentArray<Transform>();
+    for (size_t i = 0; i < transforms->size(); i++) {
+        if (scene->isParentOf(root, transforms->getEntity(i))) entities.push_back(transforms->getEntity(i));
+    }
+    ASSERT_EQ(entities.size(), 3u) << "the model, Body and Wheel";
+
+    DecodedScene loaded;
+    std::string error;
+    ASSERT_TRUE(roundTrip(scene, entities, loaded, error)) << error;
+    Scene* player = loaded.scene->scene;
+    EXPECT_EQ(player->getComponent<ModelComponent>(root).removedParts, (std::vector<std::string>{"Car/Spoiler"}));
+    ASSERT_TRUE(player->getSystem<MeshSystem>()->loadGLTF(root, file.generic_string(), false, true, false));
+    int parts = 0, meshes = 0;
+    auto shipped = player->getComponentArray<Transform>();
+    for (size_t i = 0; i < shipped->size(); i++) {
+        const Entity entity = shipped->getEntity(i);
+        if (!player->isParentOf(root, entity)) continue;
+        parts++;
+        EXPECT_NE(player->getEntityName(entity), "Spoiler");
+        EXPECT_NE(player->getEntityName(entity), "Wing");
+        const MeshComponent* mesh = player->findComponent<MeshComponent>(entity);
+        if (mesh && mesh->numSubmeshes > 0) meshes++;
+    }
+    EXPECT_EQ(parts, 2) << "Body and Wheel, the GameObjects the scene shipped";
+    EXPECT_EQ(meshes, 2);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }
 
 TEST(CookedScene, ReadsANewerMinorAndRefusesAnotherMajor) {

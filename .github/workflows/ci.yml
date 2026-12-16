@@ -207,7 +207,10 @@ jobs:
               pull_request)
                   event=pull_request head="$(git rev-parse HEAD)" base="$PR_BASE"
                   if git rev-parse -q --verify 'HEAD^2' >/dev/null; then base="$(git rev-parse 'HEAD^1')" pr_head="$(git rev-parse 'HEAD^2')"; fi ;;
-              merge_group) event=merge_group base="$MQ_BASE" head="$MQ_HEAD" ;;
+              # the whole group against main, not the previous entry (merge_group.base_sha): an entry's
+              # run is what lands every PR ahead of it once the queue merges on the head's result
+              merge_group) event=merge_group head="$MQ_HEAD"
+                  base="$(git merge-base origin/main "$MQ_HEAD" 2>/dev/null || echo "$MQ_BASE")" ;;
               push) event=push base="$PUSH_BEFORE" head="$GITHUB_SHA" ;;
               schedule) event=advisory base="$GITHUB_SHA" head="$GITHUB_SHA" ;;
               *)

@@ -2855,6 +2855,14 @@ OVERRIDES.update({
     ('Audio', 'getMusicPosition'): {
         'doc': ['Where the music is on its beat grid (bar and beat 1-based, 0 before the first beat); nil without music or tempo.'],
         'overloads': [([], 'MusicPosition?')]},
+    ('Audio', 'getMusicSmoothTime'): {
+        'doc': ['getMusicTime moving smoothly between the device\'s mix callbacks, for visuals only (never schedule from it):',
+                'up to one device block behind what was mixed, not latency-compensated (AudioSystem.getOutputLatency).',
+                'Equal to getMusicTime on the deterministic and null drivers.'],
+        'overloads': [([], 'number')]},
+    ('Audio', 'getMusicSmoothPosition'): {
+        'doc': ['getMusicPosition moving smoothly between the device\'s mix callbacks, for a beat animation: as getMusicSmoothTime.'],
+        'overloads': [([], 'MusicPosition?')]},
     # docs/specs/ambience-zones.md R14
     ('Audio', 'setAmbience'): {
         'doc': ['Plays these Sound Events (a path or GUID, a list of them; {} is silence) as the ambience in place of the',
@@ -2887,7 +2895,7 @@ OVERRIDES.update({
     # S97: a source's own effects (GameObjectClassesLua.cpp)
     ('AudioSource', 'addEffect'): {
         'doc': ["Appends a mixer effect to this source's own list (Unity's Audio Low Pass Filter...): lowpass, highpass, bandpass,",
-                'echo, reverb, equalizer, distortion, flanger, lofi or bassboost, up to 4. Nil (logged) for another type or a fifth.'],
+                'echo, reverb, equalizer, distortion, flanger, lofi, bassboost or pitchshift, up to 4. Nil (logged) for another type or a fifth.'],
         'overloads': [([('type', 'string')], 'AudioSourceEffect?')]},
     ('AudioSource', 'getEffect'): {
         'doc': ["An effect of the source's own list by index (1-based) or type (\"lowpass\": the first of it); nil when none."],
@@ -3081,6 +3089,8 @@ PROPERTY_OVERRIDES = {
     ('Device', 'gpuQuirks'): ('string[]', True),
     # Wear on Skeleton: a GameObject or its id; nil when the model wears its own skeleton
     ('Model', 'rootBoneSource'): ('GameObject|nil', False),
+    # Removed Parts (#1061): the node paths the next load leaves out (a copy)
+    ('Model', 'removedParts'): ('string[]', True),
     # the Particle System module views (binding/stubs/ParticleSystemModules.lua, from
     # tools/gen_particle_stubs.py): live views, not copies
     **{('ParticleSystem', _m): ('ParticleSystem' + _m[0].upper() + _m[1:] + 'Module', False) for _m in (
@@ -3981,6 +3991,28 @@ OVERRIDES[('PixelFX', 'set')] = {
             '`PixelFX.set(player, "fade", 0.5)`'],
     'overloads': [([('go', 'EntityHandle'), ('name', 'string'), ('value', 'number|Vector2|Vector3|Vector4')], '')]}
 PROPERTY_OVERRIDES[('PixelFXHandle', 'onFinished')] = ('fun()|nil', False)
+
+# Microphone (docs/specs/microphone-capture.md R15): its lua_CFunctions and the shapes of stubs/Microphone.lua
+OVERRIDES[('Microphone', 'requestPermission')] = {
+    'doc': ['Shows the OS prompt when the permission is "undetermined" (Android, iOS, macOS, the Web); the function',
+            'runs on a later frame with the answer, also when it was known already. Without a Microphone Usage',
+            'Description in Project Settings > Player it answers false, "not_declared".'],
+    'overloads': [([('callback?', 'fun(granted: boolean, permission: MicrophonePermission)')], '')]}
+OVERRIDES[('Microphone', 'start')] = {
+    'doc': ["Unity's Microphone.Start: records the device (default the system's) into a buffer of `seconds` (at most",
+            'Microphone.maxSeconds); with loop it keeps the last `seconds`, else it stops when full (onStopped "full").',
+            'Mono, at sampleRate (default the audio output\'s). A recording in progress is replaced. True, or false and',
+            'the reason (not declared, the permission, no device).'],
+    'overloads': [([('opts?', 'MicrophoneStartOptions')], 'boolean, string?')]}
+OVERRIDES[('Microphone', 'createClip')] = {
+    'doc': ['Copies the last recording (from `fromSeconds`, `lengthSeconds` long; default all it holds) into a clip and',
+            'returns its name ("microphone:<name>") for AudioSource:loadSound: its pitch then plays it higher and',
+            'shorter. A clip of the same name is replaced; at most 8. Nil and the reason when nothing is recorded.'],
+    'overloads': [([('name', 'string'), ('fromSeconds?', 'number'), ('lengthSeconds?', 'number')], 'string?, string?')]}
+PROPERTY_OVERRIDES[('Microphone', 'permission')] = ('MicrophonePermission', True)
+PROPERTY_OVERRIDES[('Microphone', 'devices')] = ('string[]', True)
+PROPERTY_OVERRIDES[('Microphone', 'stopReason')] = ('MicrophoneStopReason', True)
+PROPERTY_OVERRIDES[('Microphone', 'onStopped')] = ('fun(reason: MicrophoneStopReason)|nil', False)
 
 # HTML UI (phase 4, p4-guide): class doc lines appended to the generated ones (the guide's URI)
 HTML_UI_CLASS_DOCS = {

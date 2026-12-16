@@ -269,7 +269,7 @@ Scripts under `tools/mcp` run with that same `uv run` prefix and need a built ed
 
 Applies to names, descriptions, schemas, results, errors and the guide.
 
-- New tool text needs a case in `tools/mcp/eval/cases.py` that fails without it.
+- New tool text needs a case in `tools/mcp/eval/case_areas/` that fails without it.
 - Cut text no case needs.
 - Put a rule where the agent reads it as it decides: the server enforces it, else the result says it
   (`next` in `structuredContent`, on an error its text), else the description, a parameter, and last the guide.

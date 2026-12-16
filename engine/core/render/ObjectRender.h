@@ -20,6 +20,18 @@ namespace jasperengine {
         SokolObject backend;
         //***
 
+        // What the loads of a scope load, for the unfed vertex input warning (SokolObject::LoadOwner)
+        using LoadOwner = SokolObject::LoadOwner;
+        class JASPERENGINE_API LoadOwnerScope {
+        public:
+            explicit LoadOwnerScope(const LoadOwner& owner);
+            ~LoadOwnerScope();
+            LoadOwnerScope(const LoadOwnerScope&) = delete;
+            LoadOwnerScope& operator=(const LoadOwnerScope&) = delete;
+        private:
+            const LoadOwner* previous;
+        };
+
         PrimitiveType primitiveType = PrimitiveType::TRIANGLES;
 
         ObjectRender();
@@ -169,10 +181,17 @@ namespace jasperengine {
         static uint32_t getWindowOnlyDrawCount();
         static const std::string& describeWindowOnlyDraws();
         // spec S32: makes the pipelines it will have on another variant of its shader (its
-        // description, created where the backend creates them) and their GL warm draws with its
-        // bindings; true once they are ready (or none is needed). An object drawing a stand-in or
-        // an older variant loads again on the new one after that, its pipelines ready at once
-        bool prewarmWith(ShaderRender* shader);
+        // description, created where the backend creates them) and their GL warm draws with the
+        // bindings it will have on it; true once they are ready (or none is needed). An object
+        // drawing a stand-in or an older variant loads again on the new one after that, its
+        // pipelines ready at once. current: the reflection of the shader it draws now, whose
+        // bindings go to the same names' slots of the new one; predicted: an object the load's
+        // own binding (RenderSystem::bindSubmeshTextures) filled for the new shader, over those
+        bool prewarmWith(ShaderRender* shader, ShaderData* current = nullptr, const ObjectRender* predicted = nullptr);
+        // first draws after a variant switch that did not wait for their GL warm draw (its
+        // bindings could not be known ahead): drawn, at the cost of the driver's compile (spec
+        // S32, deviation 9); counted for the tests
+        static uint32_t getWarmBackstopDrawCount();
         // the backend handle id of a pipeline type (0: none), for diagnostics and tests
         uint32_t getPipelineId(PipelineType pipType) const;
         // the pipeline by content, the same in every run (SokolObject::getPipelineSortKey): what a
@@ -187,6 +206,8 @@ namespace jasperengine {
         // loads that left a vertex input of their shader without a buffer (diagnostics: zero
         // when every load binds what its shader reads)
         static int getUnfedVertexInputLoads();
+        // the shader's vertex inputs at the locations of the mask by name (the warning's text)
+        static std::string describeVertexInputs(const ShaderData& shaderData, uint32_t locations);
         // objects holding a load's working description, only kept from beginLoad to endLoad
         // (diagnostics: zero once every object has loaded)
         static int getLoadingDescCount();

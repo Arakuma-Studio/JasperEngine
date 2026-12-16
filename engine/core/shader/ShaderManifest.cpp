@@ -324,11 +324,50 @@ namespace {
         return kind == ShaderPropertyKind::COLOR || kind == ShaderPropertyKind::HDRCOLOR;
     }
 
-    // the line of the manifest region: blank, a line comment, #version or #extension
+    // "precision <lowp|mediump|highp> <type>;" with at most a line comment after it: a
+    // default precision declares nothing, so a shader may set it above its manifest
+    bool isPrecisionStatement(const std::string& text){
+        std::vector<std::string> words;
+        size_t i = 0;
+        while (i < text.size() && text[i] != ';'){
+            while (i < text.size() && (text[i] == ' ' || text[i] == '\t'))
+                i++;
+            const size_t start = i;
+            while (i < text.size() && (std::isalnum((unsigned char)text[i]) || text[i] == '_'))
+                i++;
+            if (i == start)
+                break;
+            words.push_back(text.substr(start, i - start));
+        }
+        if (i >= text.size() || text[i] != ';' || words.size() != 3 || words[0] != "precision")
+            return false;
+        if (words[1] != "lowp" && words[1] != "mediump" && words[1] != "highp")
+            return false;
+        if (std::isdigit((unsigned char)words[2][0]))
+            return false;
+        const std::string after = trim(text.substr(i + 1));
+        return after.empty() || after.compare(0, 2, "//") == 0;
+    }
+
+    // the line of the manifest region: blank, a line comment, #version, #extension or a
+    // precision statement (embed_shaderlib.cmake embeds the same lines of the library shaders)
     bool isHeaderLine(const std::string& line){
         const std::string text = trim(line);
         return text.empty() || text.compare(0, 2, "//") == 0 ||
-            text.compare(0, 8, "#version") == 0 || text.compare(0, 10, "#extension") == 0;
+            text.compare(0, 8, "#version") == 0 || text.compare(0, 10, "#extension") == 0 ||
+            isPrecisionStatement(text);
+    }
+
+    // the directives parse() reads (an unknown one in the header is a warning; below the
+    // header only these are reported, a "// @param" in the code being an ordinary comment)
+    bool isManifestDirective(const std::string& directive){
+        static const char* const names[] = {"shader", "name", "category", "description", "lighting", "require", "state",
+            "queue", "property", "texture", "palette", "feature", "keywords", "expand", "depth", "batchable", "role"};
+        for (const char* name : names){
+            if (directive == name)
+                return true;
+        }
+        return false;
     }
 
     // the "@directive rest" of a manifest line, false for any other line
@@ -425,6 +464,7 @@ void ShaderManifest::parse(const std::string& source, const std::string& file){
     };
 
     int lineNumber = 0;
+    int codeLine = 0; // the first line of code, where the header ends
     size_t lineStart = 0;
     while (lineStart <= source.size()){
         size_t lineEnd = source.find('\n', lineStart);
@@ -434,13 +474,24 @@ void ShaderManifest::parse(const std::string& source, const std::string& file){
         lineStart = lineEnd + 1;
         lineNumber++;
 
-        if (!isHeaderLine(line))
-            break;
+        if (codeLine == 0 && !isHeaderLine(line))
+            codeLine = lineNumber;
 
         std::string directive;
         std::string rest;
         if (!directiveOf(line, directive, rest))
             continue;
+
+        // a directive below the code is not read: said, or the shader runs without it unnoticed
+        // (a missing @require shows only as a link error of the variant)
+        if (codeLine != 0){
+            if (isManifestDirective(directive)){
+                report(lineNumber, false, "@" + directive + " is after the first line of code (line " + std::to_string(codeLine) +
+                    ") and is ignored: move the shader's // @ lines above it (only blank lines, comments, #version, #extension "
+                    "and precision lines may come before them)");
+            }
+            continue;
+        }
 
         // compiler annotations (ShaderVariantCompiler), not manifest directives
         if (directive == "image_sample_type" || directive == "sampler_type")

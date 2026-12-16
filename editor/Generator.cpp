@@ -4,6 +4,7 @@
 #include "Generator.h"
 #include "RepositoryUrl.h"
 #include "io/watch/FileWatcher.h"
+#include "io/watch/SharedFileReader.h"
 #include "script/DataAsset.h"
 #include "object/FluidSimulation.h"
 #include "component/PrefabComponent.h"
@@ -34,6 +35,7 @@
 #include "Jolt/Jolt.h"
 #include "Jolt/Physics/Collision/ObjectLayer.h"
 #include "asset/ExcludedFolders.h"
+#include "HostServices.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -425,16 +427,35 @@ bool editor::Generator::configureCMake(const fs::path& projectPath, const fs::pa
     return result;
 }
 
+unsigned int editor::Generator::automaticParallelBuildJobs(unsigned int cores, unsigned long long memoryMiB, bool unity) {
+    cores = std::max(cores, 1u);
+    if (memoryMiB == 0) return cores;
+    // tools/ci/build_jobs.py's rule, exactly: `int(round(memory_gb) // per_job)`. A 16 GB machine reports
+    // 15.6 GiB, so the memory goes to the nearest GiB, and Python's round() takes a half to the EVEN
+    // neighbour (4.5 GiB -> 4, 5.5 GiB -> 6): written out in whole MiB, not left to a float rounding mode
+    unsigned long long gib = memoryMiB / 1024;
+    const unsigned long long rest = memoryMiB % 1024;
+    if (rest > 512 || (rest == 512 && gib % 2 == 1)) gib++;
+    // 2.5 GiB a compile (floor of gib / 2.5), 4 GiB a unity or sanitizer one
+    const unsigned long long fits = unity ? gib / 4 : gib * 2 / 5;
+    return static_cast<unsigned int>(std::max<unsigned long long>(1, std::min<unsigned long long>(cores, fits)));
+}
+
 unsigned int editor::Generator::getAutomaticParallelBuildJobs() {
-    return std::max(std::thread::hardware_concurrency(), 1u);
+    // all cores with no memory bound OOM-killed 8 compiles on a 16 GB machine; an editor's builds
+    // are not unity builds
+    static const unsigned int jobs = automaticParallelBuildJobs(
+        std::thread::hardware_concurrency(), static_cast<unsigned long long>(std::max(HostServices::systemMemoryMiB(), 0)), false);
+    return jobs;
 }
 
 unsigned int editor::Generator::getMaxParallelBuildJobs() {
     constexpr unsigned int maxJobsPerLogicalCpu = 4;
     // Keeping the shared limit within MAX_SUPPORTED_PARALLEL_BUILD_JOBS lets
-    // the same effective value drive every generator.
+    // the same effective value drive every generator. The cores, not the automatic value: a
+    // number the user chose is never lowered for memory
     const unsigned long long scaledJobs =
-        static_cast<unsigned long long>(getAutomaticParallelBuildJobs()) * maxJobsPerLogicalCpu;
+        static_cast<unsigned long long>(std::max(std::thread::hardware_concurrency(), 1u)) * maxJobsPerLogicalCpu;
     return static_cast<unsigned int>(std::min(
         scaledJobs,
         static_cast<unsigned long long>(MAX_SUPPORTED_PARALLEL_BUILD_JOBS)
@@ -2005,9 +2026,9 @@ void writeLuaRc(const fs::path& projectPath, const std::string& library, const s
         return;
     }
 
-    std::ifstream input(file, std::ios::binary);
-    std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-    if (!input && !input.eof()) {
+    // read and closed before the merge replaces it (Windows refuses to replace a file still open)
+    std::string text;
+    if (!SharedFileReader::readAll(file, text)) {
         Out::warning("Could not read .luarc.json; leaving it unchanged.");
         return;
     }

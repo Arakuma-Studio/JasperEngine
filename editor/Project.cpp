@@ -164,6 +164,7 @@
 #include "audio/AudioCapture.h"
 #include "audio/AudioMixer.h"
 #include "audio/AudioMixerDocument.h"
+#include "audio/Microphone.h"
 #include "audio/MusicPlayer.h"
 #include "audio/SoundEventLibrary.h"
 #include "audio/AudioImportRegistry.h"
@@ -479,6 +480,11 @@ editor::Project::Project(): vcsService(std::make_unique<vcs::VcsService>()), sce
     fbxImports = std::make_unique<FbxImportQueue>(std::move(importHooks));
     // a model whose import is queued or converting waits for it, without an error (REQ-33)
     MeshSystem::setModelImportGate([this](const std::string& filename) { return isModelLoadWaiting(filename); });
+    // and one whose cook changes its geometry waits for that cook, not drawn at its source's size (#1138)
+    MeshSystem::setModelCookGate([this](const std::string& filename) {
+        ModelCookQueue& cooks = ModelCookQueue::get();
+        return cooks.getProject() == this && cooks.waitsForCook(filename);
+    });
     modelImportGateProject = this;
     // a mesh job's result waits for the system's next update, which an idle editor would not run
     voxel::WorkQueue::setFinishedNotifier([]() { getEditorHost().enqueueMainThreadTask([]() {}); });
@@ -543,6 +549,7 @@ editor::Project::~Project(){
     // the jobs capture the project (the asset walk its database)
     if (modelImportGateProject == this) {
         MeshSystem::setModelImportGate(nullptr);
+        MeshSystem::setModelCookGate(nullptr);
         modelImportGateProject = nullptr;
     }
     fbxImports->wait();
@@ -1210,12 +1217,12 @@ bool editor::Project::moveSceneFileHints(const std::filesystem::path& oldPath, c
 
         fs::path updatedPath;
         if (remapRelativePath(oldRelative, newRelative, sceneProject.filepath, updatedPath)) {
-            std::string oldStr = sceneProject.filepath.string();
+            const std::string oldStr = FileUtils::portablePath(sceneProject.filepath.string());
             sceneProject.filepath = updatedPath;
             // Update corresponding tab entry
             for (auto& tab : tabs) {
                 if (tab.type == TabType::SCENE && tab.filepath == oldStr) {
-                    tab.filepath = updatedPath.string();
+                    tab.filepath = FileUtils::portablePath(updatedPath.string());
                 }
             }
             changed = true;
@@ -1577,6 +1584,16 @@ bool editor::Project::reloadModelFile(const fs::path& fbxPath, bool synchronous)
     const std::string key = MeshSystem::getModelFilenameKey(filename);
     const fs::path glbPath = getImportedModelPath(fbxPath);
 
+    // A model whose cook changes its geometry (Scale Factor) reloads from that cook, not from the new
+    // import at another size (#1138): its placed copies keep the previous cook, and the reload is
+    // queued again (loading meanwhile) until the cook lands, fails or is cancelled. An export or a
+    // Play start that needs it now is told it is still loading (an export waits for those cooks first).
+    ModelCookQueue& cooks = ModelCookQueue::get();
+    if (cooks.getProject() == this && isInsideAssetsPath(fbxPath) &&
+            cooks.waitsForCook(normalizeToAssetsRelative(fbxPath.lexically_normal()).generic_string())) {
+        return false;
+    }
+
     // A parsed model of another import reloads to keep its part arrangement, unloaded ones read the
     // new file anyway. A load in flight would put the old file back in the pool, so the reload waits.
     std::vector<std::pair<SceneProject*, std::vector<Entity>>> reloads;
@@ -1611,6 +1628,10 @@ bool editor::Project::reloadModelFile(const fs::path& fbxPath, bool synchronous)
     if (synchronous) {
         Engine::setAsyncLoading(false);
     }
+    std::shared_ptr<ModelImportNodes> importNodes = std::make_shared<ModelImportNodes>();
+    if (!FbxImporter::readNodes(glbPath, *importNodes)) {
+        importNodes.reset();
+    }
     for (const auto& [sceneProject, users] : reloads) {
         std::shared_ptr<MeshSystem> meshSystem = sceneProject->scene->getSystem<MeshSystem>();
         meshSystem->reloadFoliageMesh(filename);
@@ -1620,8 +1641,13 @@ bool editor::Project::reloadModelFile(const fs::path& fbxPath, bool synchronous)
         for (Entity entity : users) {
             const ModelComponent& model = sceneProject->scene->getComponent<ModelComponent>(entity);
             // Not a user edit: the redo steps stay (undoing it puts the parts of the old import back)
-            CommandHandle::get(sceneProject->id)->insertCommand(
-                new ModelLoadCmd(this, sceneProject->id, entity, model.filename, model.mergeStaticMeshes));
+            ModelLoadCmd* load = new ModelLoadCmd(this, sceneProject->id, entity, model.filename, model.mergeStaticMeshes);
+            // the parts of the nodes the new import still has keep their GameObjects and what the
+            // scene set on them, as reopening the scene does
+            if (importNodes) {
+                load->keepParts(importNodes);
+            }
+            CommandHandle::get(sceneProject->id)->insertCommand(load);
         }
     }
     Engine::setAsyncLoading(wasAsync);
@@ -1635,6 +1661,16 @@ bool editor::Project::reloadModelFile(const fs::path& fbxPath, bool synchronous)
         Out::warning("%s", text.c_str());
     }
     return true;
+}
+
+void editor::Project::noteModelReloadWarning(const std::string& line) {
+    modelReloadWarnings.push_back(line);
+}
+
+std::vector<std::string> editor::Project::takeModelReloadWarnings() {
+    std::vector<std::string> lines;
+    lines.swap(modelReloadWarnings);
+    return lines;
 }
 
 fs::path editor::Project::applyModelReloads(bool synchronous) {
@@ -1689,6 +1725,26 @@ void editor::Project::setFbxImportsPaused(bool paused) {
         std::lock_guard<std::mutex> lock(fbxImportMutex);
         exportedImports.clear();
     }
+}
+
+int editor::Project::countModelReloadsWaitingForCook() {
+    ModelCookQueue& cooks = ModelCookQueue::get();
+    if (cooks.getProject() != this) {
+        return 0;
+    }
+    std::set<fs::path> reloads;
+    {
+        std::lock_guard<std::mutex> lock(fbxImportMutex);
+        reloads = modelReloads;
+    }
+    int waiting = 0;
+    for (const fs::path& fbxPath : reloads) {
+        if (isInsideAssetsPath(fbxPath) &&
+                cooks.isPending(normalizeToAssetsRelative(fbxPath.lexically_normal()).generic_string(), ModelFamily::Desktop)) {
+            waiting++;
+        }
+    }
+    return waiting;
 }
 
 bool editor::Project::flushFbxReloads(std::string& error) {
@@ -2052,8 +2108,19 @@ void editor::Project::applyEditCanvasScale(Scene* scene, SceneType type, SceneRe
     UISystem* ui = scene->getSystem<UISystem>().get();
     ui->setAnchorReferenceSize(frameWidth, frameHeight);
     // what a save, a copy or a read of the scene's values gets: the layout at the project canvas,
-    // whatever the Game view is (the view only shows it at its own)
-    ui->setStoredReferenceSize(uiScaled ? scale.uiWidth : (float)canvasWidth, uiScaled ? scale.uiHeight : (float)canvasHeight);
+    // whatever the Game view is (the view only shows it at its own). A scaled UI's is the Canvas
+    // Scaler's UI size for the project canvas, not for the view: a save under a portrait view wrote a
+    // landscape scene's stretched root 6187 high and its Safe Area anchors at 0.99995, and a Text sized
+    // to its content measured at the view's raster size (#1139)
+    float storedWidth = (float)canvasWidth, storedHeight = (float)canvasHeight, storedTextScale = 0.0f;
+    if (uiScaled) {
+        const CanvasScalerResult stored = CanvasScaler::compute(scene->getEffectiveCanvasScaler(), (float)canvasWidth, (float)canvasHeight,
+                                                                (float)canvasWidth, (float)canvasHeight, 0.0f, scale);
+        storedWidth = stored.uiWidth;
+        storedHeight = stored.uiHeight;
+        storedTextScale = stored.scaleFactor;
+    }
+    ui->setStoredReferenceSize(storedWidth, storedHeight, storedTextScale);
 
     UIDocumentSystem* documents = scene->getSystem<UIDocumentSystem>().get();
     if (scale.scaled){
@@ -2263,6 +2330,65 @@ void editor::Project::setBitmapTextCacheMiB(int mib){
 
 int editor::Project::getBitmapTextCacheMiB() const{
     return bitmapTextCacheMiB;
+}
+
+void editor::Project::setUIDefaultFont(const std::string& path){
+    uiDefaultFont = path;
+    if (!settingsSnapshot) UISystem::setDefaultFont(uiDefaultFont);
+}
+
+bool editor::Project::normalizeUIDefaultFont(const std::string& input, std::string& out, std::string& error) const{
+    out.clear();
+    if (input.empty()) {
+        return true;
+    }
+    const fs::path assets = getAssetsPath().lexically_normal();
+    const fs::path given = FileUtils::pathFromUtf8(input);
+    std::error_code ec;
+    fs::path file;
+    for (const fs::path& candidate : {given.is_absolute() ? given : assets / given, projectPath / given}) {
+        if (fs::is_regular_file(candidate, ec)) {
+            file = candidate.lexically_normal();
+            break;
+        }
+    }
+    if (file.empty()) {
+        error = "\"" + input + "\" is no file of the project: give a .ttf or .otf path relative to the assets folder (e.g. fonts/Title.ttf).";
+        return false;
+    }
+    const fs::path relative = file.lexically_relative(assets);
+    if (relative.empty() || *relative.begin() == "..") {
+        error = "\"" + input + "\" is outside the assets folder: import the font into it first.";
+        return false;
+    }
+    std::string extension = FileUtils::pathToUtf8(file.extension());
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (extension != ".ttf" && extension != ".otf") {
+        error = "\"" + input + "\" is not a TrueType or OpenType font (.ttf, .otf); a bitmap font is named on each Text instead.";
+        return false;
+    }
+    out = FileUtils::pathToGenericUtf8(relative);
+    return true;
+}
+
+bool editor::Project::moveUIDefaultFontHint(const std::filesystem::path& oldPath, const std::filesystem::path& newPath){
+    if (projectPath.empty() || uiDefaultFont.empty()) {
+        return false;
+    }
+    const fs::path oldRelative = normalizeToProjectRelative(oldPath);
+    const fs::path newRelative = normalizeToProjectRelative(newPath);
+    if (oldRelative.empty() || newRelative.empty()) {
+        return false;
+    }
+    // the setting is assets-relative, the move project-relative
+    const fs::path current = normalizeToProjectRelative(getAssetsPath() / FileUtils::pathFromUtf8(uiDefaultFont));
+    fs::path moved;
+    if (current.empty() || !remapRelativePath(oldRelative, newRelative, current, moved)) {
+        return false;
+    }
+    setUIDefaultFont(FileUtils::pathToGenericUtf8((projectPath / moved).lexically_normal().lexically_relative(getAssetsPath().lexically_normal())));
+    saveProject();
+    return true;
 }
 
 bool editor::Project::isValidHtmlUiGlyphAtlasMiB(int mib){
@@ -4362,6 +4488,10 @@ void editor::Project::resetPlayAudio(bool starting) const{
     else SoundPool::endPlayPins();
     if (starting) AudioImportRegistry::registerProject(*this);
     else AudioImportTable::clear();
+    // the microphone exists in a Play of a project that declares it, as in its builds; a real
+    // device opens only when a script starts a recording
+    Microphone::shutdown(Microphone::StopReason::PlayStopped);
+    Microphone::setDeclared(starting && !applicationSettings.microphoneUsageDescription.empty());
 }
 
 const editor::LoadingSettings& editor::Project::getLoadingSettings() const{
@@ -7514,6 +7644,7 @@ void editor::Project::resetConfigs() {
     setHtmlUiMsaaSamples(defaultHtmlUiMsaaSamples);
     setPixelsPerUnit(defaultPixelsPerUnit);
     setBitmapTextCacheMiB(0);
+    setUIDefaultFont("");
     setHtmlUiRenderSettings(HtmlUiRenderSettings());
     setDrawSubmissionSettings(DrawSubmissionSettings());
     setTransitionDefaults(jasperengine::pixelart::TransitionDefaults());
@@ -8488,6 +8619,8 @@ bool editor::Project::saveProjectFile(DegradedSavePolicy policy, SaveResult* out
     if (outcome) {
         *outcome = SaveResult::Failed;
     }
+    // the GUIDs it records have their metas on disk: a meta deleted alone is written now (no refresh writes it)
+    assetDatabase.writeMissingMetas();
     if (projectPath.empty()) {
         return false;
     }
@@ -9149,6 +9282,8 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
     if (outcome) {
         *outcome = SaveResult::Failed;
     }
+    // the GUIDs it records have their metas on disk: a meta deleted alone is written now (no refresh writes it)
+    assetDatabase.writeMissingMetas();
     if (!sceneProject || path.empty()) {
         return false;
     }
@@ -10476,24 +10611,31 @@ const std::vector<editor::TabEntry>& editor::Project::getTabs() const{
     return tabs;
 }
 
+// a scene tab holds its project path with '/' on every system (the workspace file keeps it so)
+static std::string projectTabPath(editor::TabType type, const std::string& filepath){
+    return type == editor::TabType::SCENE ? editor::FileUtils::portablePath(filepath) : filepath;
+}
+
 void editor::Project::addTab(TabType type, const std::string& filepath){
     if (!hasTab(type, filepath)){
-        tabs.push_back({type, filepath});
+        tabs.push_back({type, projectTabPath(type, filepath)});
     }
 }
 
 void editor::Project::removeTab(TabType type, const std::string& filepath){
+    const std::string key = projectTabPath(type, filepath);
     tabs.erase(
         std::remove_if(tabs.begin(), tabs.end(), [&](const TabEntry& t){
-            return t.type == type && t.filepath == filepath;
+            return t.type == type && t.filepath == key;
         }),
         tabs.end()
     );
 }
 
 bool editor::Project::hasTab(TabType type, const std::string& filepath) const{
+    const std::string key = projectTabPath(type, filepath);
     return std::any_of(tabs.begin(), tabs.end(), [&](const TabEntry& t){
-        return t.type == type && t.filepath == filepath;
+        return t.type == type && t.filepath == key;
     });
 }
 

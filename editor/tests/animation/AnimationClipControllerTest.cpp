@@ -63,6 +63,7 @@
 #include "component/LightComponent.h"
 #include "component/OutlineComponent.h"
 #include "component/ProgressbarComponent.h"
+#include "component/SliderComponent.h"
 #include "component/RectTransformComponent.h"
 #include "component/ScriptComponent.h"
 #include "component/SkyboxComponent.h"
@@ -2031,6 +2032,7 @@ TEST(PropertyRegistryCatalog, EveryRowIsACatalogPropertyOfACompatibleType){
     scene.addComponent<RectTransformComponent>(e, {});
     scene.addComponent<CanvasGroupComponent>(e, {});
     scene.addComponent<ProgressbarComponent>(e, {});
+    scene.addComponent<SliderComponent>(e, {});
     MeshComponent mesh;
     mesh.numSubmeshes = 1;
     // the submesh itself: a read of one the mesh does not hold names nothing (mesh-memory)

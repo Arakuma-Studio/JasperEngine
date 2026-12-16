@@ -8,6 +8,7 @@
 #include "NativeEngine.h"
 #include "AndroidTextInput.h"
 #include "HttpBackendAndroid.h"
+#include "MicrophoneAndroid.h"
 #include "MediaCodecBackend.h"
 #include "NativePlatformAndroid.h"
 
@@ -29,13 +30,13 @@
 
 #include "JasperEngineAndroid.h"
 #include "Engine.h"
+#include "audio/AudioMixer.h"
 #include "System.h"
 #include "Input.h"
 #include "input/InputScheme.h"
 #include "input/TextEntry.h"
 #include "Screen.h"
 #include "Log.h"
-#include "util/PlatformRules.h"
 #include "debug/RemoteConsole.h"
 #include "render/GpuWorkerContext.h"
 #include "render/SystemRender.h"
@@ -606,6 +607,9 @@ bool NativeEngine::refreshDisplayRotation(){
     JNIEnv* env = getJniEnv();
     const int rotation = env->GetStaticIntField(mJniData.platformClsRef, mJniData.platformDisplayRotation);
     if (rotation == mDisplayRotation) return false;
+    // (a line a change, past the game's log level as the engine run lines are: tools/android-emulator-test.sh
+    // --task-relaunch checks a rotation reaches the activity that runs the engine)
+    if (mDisplayRotation >= 0) __android_log_print(ANDROID_LOG_INFO, "JasperEngine", "[android] display rotation %d", rotation);
     mDisplayRotation = rotation;
     if (mJniData.platformIsNaturalPortrait) {
         mNaturalPortrait = env->CallStaticBooleanMethod(mJniData.platformClsRef, mJniData.platformIsNaturalPortrait,
@@ -843,6 +847,7 @@ void NativeEngine::setupJNI(){
 
     // the HTTP client's Java side (JasperHttp) and its native callbacks
     jasperengine::httpAndroidSetup(env, mJniData.gameActivityObjRef);
+    jasperengine::microphoneAndroidSetup(env, mJniData.gameActivityObjRef);
     // (MediaCodecBackend.cpp is compiled with the video module only: the -ui, -core and lite players have none)
 #if JASPERENGINE_VIDEO
     jasperengine::mediaCodecSetAssetManager(getAssetManager());
@@ -1296,13 +1301,6 @@ void NativeEngine::doFrame() {
     // a rotation changes the display rotation; a half turn changes nothing else
     const bool rotated = refreshDisplayRotation();
 
-    // (the view's size with the rotation and Screen.orientation they make, a line a change past the game's
-    // log level: tools/android-emulator-test.sh's --rotation-check compares them with the system's, and
-    // --task-relaunch counts the rotations that reach the activity running the engine)
-    if (rotated || width != mSurfWidth || height != mSurfHeight) {
-        __android_log_print(ANDROID_LOG_INFO, "JasperEngine", "[android] view %dx%d rotation %d orientation %d", width, height,
-                            mDisplayRotation, (int)jasperengine::PlatformRules::orientationFromRotation(mDisplayRotation, mNaturalPortrait));
-    }
     if (width != mSurfWidth || height != mSurfHeight || mViewChangePending) {
         mSurfWidth = width;
         mSurfHeight = height;
@@ -1647,8 +1645,12 @@ void NativeEngine::handleCommand(int32_t cmd) {
             break;
         case APP_CMD_STOP:
             mIsVisible = false;
+            // a stopped game is paused, whatever came between onPause and here (a pause again is
+            // nothing); only APP_CMD_RESUME ends it, never a focus gain (Engine::systemFocus)
+            jasperengine::Engine::systemPause();
             break;
         case APP_CMD_START:
+            // visible again, not resumed: onResume follows
             mIsVisible = true;
             break;
         case APP_CMD_WINDOW_INSETS_CHANGED:
@@ -1689,4 +1691,20 @@ void NativeEngine::handleCommand(int32_t cmd) {
             break;
     }
 
+    // the lifecycle as the engine took it (the emulator check reads the state after each command)
+    const char* lifecycle = nullptr;
+    switch (cmd) {
+        case APP_CMD_START: lifecycle = "START"; break;
+        case APP_CMD_RESUME: lifecycle = "RESUME"; break;
+        case APP_CMD_GAINED_FOCUS: lifecycle = "GAINED_FOCUS"; break;
+        case APP_CMD_LOST_FOCUS: lifecycle = "LOST_FOCUS"; break;
+        case APP_CMD_PAUSE: lifecycle = "PAUSE"; break;
+        case APP_CMD_STOP: lifecycle = "STOP"; break;
+        default: break;
+    }
+    if (lifecycle) {
+        __android_log_print(ANDROID_LOG_INFO, "JasperEngine", "[android] lifecycle %s: paused %d focused %d audio paused %d",
+                            lifecycle, jasperengine::Engine::isPaused() ? 1 : 0, jasperengine::Engine::isFocused() ? 1 : 0,
+                            jasperengine::AudioMixer::isPlatformPaused() ? 1 : 0);
+    }
 }

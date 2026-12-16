@@ -5,6 +5,7 @@
 // 512-frame blocks, with the main thread's half (offering the next section when the current one
 // began) between the blocks: the sections, their passes and tails, joined at the next frame.
 
+#include "audio/AudioClock.h"
 #include "audio/AudioImport.h"
 #include "audio/ClipSource.h"
 #include "audio/MusicSequenceSource.h"
@@ -259,6 +260,62 @@ TEST(MusicSequence, WaitsInSilenceForALateSectionAndEndsAfterTheLast){
     source.endAfterCurrent();
     voice->getAudio(block.data(), 512, 512);
     EXPECT_TRUE(voice->hasEnded());
+}
+
+// #1201: on a device whose callback mixes 5316 frames at 44.1 kHz, the voice's position (what getMusicPosition
+// reads) steps by the whole block once a callback; the voice stamps each mix it reads once asked, as the block
+// Audio.getMusicSmoothPosition runs through, at the voice's speed, and a new voice has none until its first mix
+TEST(MusicSequence, StampsEachMixItReadsForTheSmoothPosition){
+    Sequence clips;
+    MusicSequenceSource source(2, (float)SEQUENCE_RATE);
+    source.setFirst(section(clips.clip0, 0, 0));
+    SoLoud::Soloud engine;
+    ASSERT_EQ(engine.init(SoLoud::Soloud::CLIP_ROUNDOFF, SoLoud::Soloud::NULLDRIVER, 44100, 5316, 2), (unsigned int)SoLoud::SO_NO_ERROR);
+    const SoLoud::handle voice = engine.play(source);
+    std::vector<float> buffer(5316 * 2);
+    const double block = 5316.0 / 44100.0;
+
+    engine.mix(buffer.data(), 5316);
+    EXPECT_FALSE(source.lastBlock().valid) << "no clock read until something asks";
+    EXPECT_EQ(AudioSmoothClock::position(source.lastBlock(), engine.getStreamPosition(voice), AudioSmoothClock::now()),
+              engine.getStreamPosition(voice)) << "the first ask shows the mixed position";
+    source.wantBlocks();
+    for (int k = 2; k <= 4; k++) {
+        const double before = AudioSmoothClock::now();
+        engine.mix(buffer.data(), 5316);
+        const double cursor = engine.getStreamPosition(voice);
+        EXPECT_NEAR(cursor, k * block, 1e-9) << "the mixed position moves by the whole block";
+        EXPECT_EQ(engine.getStreamPosition(voice), cursor) << "and stays there until the next callback";
+        const AudioMixedBlock stamped = source.lastBlock();
+        ASSERT_TRUE(stamped.valid);
+        EXPECT_EQ(stamped.end, cursor);
+        EXPECT_NEAR(stamped.start, (k - 1) * block, 1e-9);
+        EXPECT_NEAR(stamped.seconds, block, 1e-9);
+        EXPECT_GE(stamped.mixedAt, before);
+        EXPECT_LE(stamped.mixedAt, AudioSmoothClock::now());
+    }
+
+    engine.setRelativePlaySpeed(voice, 2.0f);
+    engine.mix(buffer.data(), 5316);
+    const AudioMixedBlock fast = source.lastBlock();
+    EXPECT_NEAR(fast.end - fast.start, 2.0 * block, 1e-6) << "twice the span at twice the speed";
+    EXPECT_NEAR(fast.seconds, block, 1e-9);
+
+    // a second track: its own source, nothing stamped before its first mix
+    MusicSequenceSource next(2, (float)SEQUENCE_RATE);
+    next.setFirst(section(clips.clip2, 0, 0));
+    next.wantBlocks();
+    const SoLoud::handle nextVoice = engine.play(next);
+    EXPECT_FALSE(next.lastBlock().valid);
+    EXPECT_EQ(AudioSmoothClock::position(next.lastBlock(), engine.getStreamPosition(nextVoice), AudioSmoothClock::now()),
+              engine.getStreamPosition(nextVoice));
+    engine.mix(buffer.data(), 5316);
+    EXPECT_TRUE(next.lastBlock().valid);
+    EXPECT_NEAR(next.lastBlock().end, block, 1e-9);
+
+    engine.deinit();
+    source.mSoloud = nullptr;
+    next.mSoloud = nullptr;
 }
 
 namespace {

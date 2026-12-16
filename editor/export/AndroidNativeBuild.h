@@ -69,12 +69,29 @@ namespace jasperengine::editor::androidnative {
     // R5: as the Android Gradle plugin's strip task (llvm-strip --strip-unneeded), so a repacked
     // library equals the one a Gradle build packages
     std::vector<std::string> stripArguments(const NativeTools& tools, const std::filesystem::path& input, const std::filesystem::path& output);
-    // a release App Bundle's native debug metadata (debugSymbolLevel FULL): llvm-objcopy
-    // --only-keep-debug into <lib>.dbg, packaged under BUNDLE-METADATA/
+    // Project Settings > Android > Debug Symbols (android.debugSymbols): the native debug metadata a release App Bundle
+    // carries for Google Play, as the Android Gradle plugin's ndk.debugSymbolLevel names it. Full: function names, files
+    // and lines; Symbol Table: function names; None: none. The build keeps the full symbols whatever the level
+    // (Exporter::keepBuildSymbols).
+    inline constexpr const char* DEBUG_SYMBOLS_FULL = "full";
+    inline constexpr const char* DEBUG_SYMBOLS_SYMBOL_TABLE = "symbol_table";
+    inline constexpr const char* DEBUG_SYMBOLS_NONE = "none";
+    bool isDebugSymbolsLevel(const std::string& level);
+    // ndk.debugSymbolLevel's value: FULL, SYMBOL_TABLE or NONE (an unknown level is full)
+    std::string gradleDebugSymbolLevel(const std::string& level);
+    // the line of the Gradle template's release build type the export and the template build write the level into
+    inline constexpr const char* GRADLE_DEBUG_SYMBOL_LEVEL_LINE = "debugSymbolLevel = 'FULL'";
+    std::string gradleDebugSymbolLevelLine(const std::string& level);
+    // whether a package carries native debug metadata: a release App Bundle (not a Build And Run APK) of a level but none
+    bool bundlesDebugMetadata(const std::string& level, bool development, bool appBundle, bool buildAndRun);
+    // a release App Bundle's native debug metadata, as AGP's ExtractNativeDebugMetadataTask makes it: llvm-objcopy
+    // --only-keep-debug into <lib>.dbg (full), --strip-debug into <lib>.sym (symbol table), packaged under BUNDLE-METADATA/
     std::vector<std::string> debugMetadataArguments(const NativeTools& tools, const std::filesystem::path& input,
-                                                    const std::filesystem::path& output);
+                                                    const std::filesystem::path& output, const std::string& level = DEBUG_SYMBOLS_FULL);
     // the BUNDLE-METADATA path of a library's debug metadata
-    std::string debugMetadataPath(const std::string& abi, const std::string& library);
+    std::string debugMetadataPath(const std::string& abi, const std::string& library, const std::string& level = DEBUG_SYMBOLS_FULL);
+    // the file name the metadata of `library` is made under (<lib>.dbg or <lib>.sym)
+    std::string debugMetadataFile(const std::string& library, const std::string& level);
 
     // ---- prefab packages (R4)
 

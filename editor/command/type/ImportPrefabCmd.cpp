@@ -127,6 +127,13 @@ bool editor::ImportPrefabCmd::execute(){
     if (Transform* rootTransform = scene->findComponent<Transform>(rootEntity)){
         importedRootRotation = rootTransform->rotation;
     }
+    // before the drop position: a surface drop rests the scaled bounds
+    if (hasDropScale){
+        if (Transform* rootTransform = scene->findComponent<Transform>(rootEntity)){
+            rootTransform->scale = dropScale;
+            rootTransform->needUpdate = true;
+        }
+    }
     if (hasDropPosition){
         if (Transform* rootTransform = scene->findComponent<Transform>(rootEntity)){
             const float z = rootTransform->position.z;

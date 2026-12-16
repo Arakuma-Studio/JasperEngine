@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "TextureDataPool.h"
+
+#include <unordered_map>
 #include "io/StrippedAssets.h"
 
 #include "Engine.h"
@@ -124,20 +126,46 @@ namespace {
     }
 
     // A cooked cube's 256 px RGBA8 copy (its `cpu` file) as six faces, for IBL
+    // a cube's copy (six faces) or a six-file cube's face's (one, in [0])
     std::shared_ptr<std::array<TextureData,6>> decodeCpuCopy(const std::vector<uint8_t>& bytes, const std::string& file){
-        TextureData cube;
+        TextureData copy;
         std::string error;
-        if (!cube.loadKtx2(bytes.data(), (unsigned int)bytes.size(), 0, nullptr, false, &error) ||
-            cube.getGpuFormat() != GpuTextureFormat::RGBA8 || cube.getFaceCount() != 6 || !cube.getData()){
-            Log::error("Cooked texture CPU copy %s is not an RGBA8 cube: %s", file.c_str(), error.c_str());
+        if (!copy.loadKtx2(bytes.data(), (unsigned int)bytes.size(), 0, nullptr, false, &error) ||
+            copy.getGpuFormat() != GpuTextureFormat::RGBA8 || (copy.getFaceCount() != 6 && copy.getFaceCount() != 1) || !copy.getData()){
+            Log::error("Cooked texture CPU copy %s is not an RGBA8 cube or face: %s", file.c_str(), error.c_str());
             return nullptr;
         }
         auto faces = std::make_shared<std::array<TextureData,6>>();
-        const size_t faceBytes = (size_t)cube.getWidth() * (size_t)cube.getHeight() * 4;
-        const uint8_t* pixels = (const uint8_t*)cube.getData();
-        for (size_t f = 0; f < 6; f++)
-            (*faces)[f].setLevels(GpuTextureFormat::RGBA8, true, 1, cube.getWidth(), cube.getHeight(),
+        const size_t faceBytes = (size_t)copy.getWidth() * (size_t)copy.getHeight() * 4;
+        const uint8_t* pixels = (const uint8_t*)copy.getData();
+        for (size_t f = 0; f < (size_t)copy.getFaceCount(); f++)
+            (*faces)[f].setLevels(GpuTextureFormat::RGBA8, true, 1, copy.getWidth(), copy.getHeight(),
                                   {std::vector<uint8_t>(pixels + faceBytes * f, pixels + faceBytes * (f + 1))});
+        return faces;
+    }
+
+    // The copies of a cube's files as the cube's copy: a one-file cube's own, or the six faces' of a
+    // six-file cube, all there and of one size; else none. A face without one is no error here: the
+    // load does not know whether IBL needs it (its maps may be cached, a cook with the copy may be on
+    // its way), RenderSystem decides. Faces of two sizes are (`path` names the cube).
+    std::shared_ptr<std::array<TextureData,6>> joinCpuCopies(const std::vector<std::shared_ptr<std::array<TextureData,6>>>& copies,
+                                                             const std::string& path){
+        if (copies.size() == 1)
+            return copies[0];
+        if (copies.size() != 6)
+            return nullptr;
+        for (size_t f = 0; f < 6; f++)
+            if (!copies[f] || !(*copies[f])[0].getData())
+                return nullptr;
+        auto faces = std::make_shared<std::array<TextureData,6>>();
+        for (size_t f = 0; f < 6; f++){
+            (*faces)[f] = (*copies[f])[0];
+            if ((*faces)[f].getWidth() != (*faces)[0].getWidth() || (*faces)[f].getHeight() != (*faces)[0].getHeight()){
+                Log::error("The six-file cube of %s has faces of two sizes (face %zu is %dx%d, face 0 %dx%d): give the six faces one size",
+                           path.c_str(), f, (*faces)[f].getWidth(), (*faces)[f].getHeight(), (*faces)[0].getWidth(), (*faces)[0].getHeight());
+                return nullptr;
+            }
+        }
         return faces;
     }
 
@@ -391,6 +419,49 @@ bool TextureDataPool::hasPixelsOfSize(const std::string& id, size_t size){
 
 void TextureDataPool::releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face){
     std::lock_guard<std::mutex> lock(entriesMutex());
+    TextureData::cleanupTexture(&data->at(face));
+}
+
+namespace {
+    // the CPU readers: each holder's id, and the count per id (TextureDataPool::setCpuReader);
+    // under entriesMutex
+    struct CpuReaders {
+        std::unordered_map<const void*, std::string> holders;
+        std::unordered_map<std::string, int> counts;
+    };
+    CpuReaders& cpuReaders(){
+        static auto* readers = new CpuReaders();
+        return *readers;
+    }
+}
+
+void TextureDataPool::setCpuReader(const void* holder, const std::string& id){
+    std::lock_guard<std::mutex> lock(entriesMutex());
+    CpuReaders& readers = cpuReaders();
+    auto held = readers.holders.find(holder);
+    if (held != readers.holders.end()){
+        if (held->second == id)
+            return;
+        auto count = readers.counts.find(held->second);
+        if (count != readers.counts.end() && --count->second <= 0)
+            readers.counts.erase(count);
+        readers.holders.erase(held);
+    }
+    if (!id.empty()){
+        readers.holders[holder] = id;
+        readers.counts[id]++;
+    }
+}
+
+bool TextureDataPool::isCpuRead(const std::string& id){
+    std::lock_guard<std::mutex> lock(entriesMutex());
+    return cpuReaders().counts.count(id) > 0;
+}
+
+void TextureDataPool::releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face, const std::string& id){
+    std::lock_guard<std::mutex> lock(entriesMutex());
+    if (cpuReaders().counts.count(id))
+        return;
     TextureData::cleanupTexture(&data->at(face));
 }
 
@@ -931,25 +1002,31 @@ TextureDataPool::PendingTexture TextureDataPool::startAsyncLoad(const std::strin
             }));
     }
 
-    // a cooked cube's CPU copy (IBL reads it, the GPU data is compressed or float)
-    jobs::Task<std::shared_ptr<std::array<TextureData,6>>> cpuCopyTask;
-    const bool hasCpuCopy = isCooked && files == 1 && !cooked[0].cpuFile.empty();
-    if (hasCpuCopy){
+    // a cooked cube's CPU copy (IBL reads it, the GPU data is compressed or float): a one-file
+    // cube's, or one per face of a six-file cube, joined once all are read
+    // (a face's copy is the cube's business: the same file loaded as a 2D texture leaves it)
+    std::vector<jobs::Task<std::shared_ptr<std::array<TextureData,6>>>> cpuCopyTasks;
+    std::vector<size_t> cpuCopyFiles;
+    for (size_t f = 0; f < files && isCooked && numFaces == 6; f++){
+        if (cooked[f].cpuFile.empty())
+            continue;
         AssetIOService::ReadRequest request;
-        request.path = cooked[0].cpuFile;
+        request.path = cooked[f].cpuFile;
         request.priority = IOPriority::Normal;
         request.gateClass = jobs::GateClass::Heavy;
         request.name = "texture-cpu-copy";
         request.cancel = token;
-        const std::string file = cooked[0].cpuFile;
+        const std::string file = cooked[f].cpuFile;
         request.onFailure = [file](const std::string& error){
             if (!AssetIOService::isCancellation(error))
                 Log::error("Failed to read cooked texture CPU copy %s (%s)", file.c_str(), error.c_str());
         };
-        cpuCopyTask = AssetIOService::instance().submitRead(request, [file](std::vector<uint8_t>&& bytes){
+        cpuCopyTasks.push_back(AssetIOService::instance().submitRead(request, [file](std::vector<uint8_t>&& bytes){
             return decodeCpuCopy(bytes, file);
-        });
+        }));
+        cpuCopyFiles.push_back(f);
     }
+    const bool hasCpuCopy = !cpuCopyTasks.empty();
 
     // the faces' results are combined (and a cubemap validated and prepared) once all are decoded
     jobs::SubmitOptions options;
@@ -959,13 +1036,12 @@ TextureDataPool::PendingTexture TextureDataPool::startAsyncLoad(const std::strin
     options.tags = jobs::Tag::Asset;
     options.cancel = &token;
     std::vector<jobs::TaskRef> deps(faces.begin(), faces.end());
-    if (hasCpuCopy)
-        deps.push_back(cpuCopyTask);
+    deps.insert(deps.end(), cpuCopyTasks.begin(), cpuCopyTasks.end());
     PendingTexture pending;
     pending.cancel = token;
     pending.buildId = buildId;
     const std::string sourcePath = paths[0];
-    pending.task = jobs::submit([faces, files, numFaces, buildId, isCooked, sourcePath, fixAlphaBorder, hasCpuCopy, cpuCopyTask]() {
+    pending.task = jobs::submit([faces, files, numFaces, buildId, isCooked, sourcePath, fixAlphaBorder, hasCpuCopy, cpuCopyTasks, cpuCopyFiles]() {
         LoadResult combined;
         combined.cooked = isCooked;
         for (size_t f = 0; f < files; f++) {
@@ -993,7 +1069,11 @@ TextureDataPool::PendingTexture TextureDataPool::startAsyncLoad(const std::strin
                 combined.data[f] = TextureData();
         }
         if (hasCpuCopy) {
-            std::shared_ptr<std::array<TextureData,6>> copy = cpuCopyTask.get();
+            // (every copy is in: the combine waits for all, so IBL never sees part of a sky)
+            std::vector<std::shared_ptr<std::array<TextureData,6>>> copies(files);
+            for (size_t i = 0; i < cpuCopyTasks.size(); i++)
+                copies[cpuCopyFiles[i]] = cpuCopyTasks[i].get();
+            std::shared_ptr<std::array<TextureData,6>> copy = joinCpuCopies(copies, sourcePath);
             combined.data[0].setCpuCopy(copy);
             if (combined.basis)
                 combined.basis->cpuCopy = copy;
@@ -1109,12 +1189,19 @@ std::array<TextureData,6> TextureDataPool::loadTextureInternal(const std::string
             }
             data[f] = piece.data;
         }
-        if (cooked.size() == 1 && !cooked[0].cpuFile.empty()) {
-            Data file;
-            if (file.open(cooked[0].cpuFile.c_str()) == FileErrors::FILEDATA_OK) {
+        bool anyCopy = false;
+        for (const CookedTextureEntry& entry : cooked)
+            anyCopy = anyCopy || !entry.cpuFile.empty();
+        if (numFaces == 6 && anyCopy) {
+            std::vector<std::shared_ptr<std::array<TextureData,6>>> copies(cooked.size());
+            for (size_t f = 0; f < cooked.size(); f++) {
+                Data file;
+                if (cooked[f].cpuFile.empty() || file.open(cooked[f].cpuFile.c_str()) != FileErrors::FILEDATA_OK)
+                    continue;
                 std::vector<uint8_t> bytes(file.getMemPtr(), file.getMemPtr() + file.length());
-                data[0].setCpuCopy(decodeCpuCopy(bytes, cooked[0].cpuFile));
+                copies[f] = decodeCpuCopy(bytes, cooked[f].cpuFile);
             }
+            data[0].setCpuCopy(joinCpuCopies(copies, paths[0]));
         }
         if (trackProgress) {
             ResourceProgress::updateProgress(buildId, 1.0f);

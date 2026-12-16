@@ -24,6 +24,9 @@
 #include <atomic>
 #include <cstring>
 #include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 #include <mutex>
 #include <unordered_map>
 #include <utility>
@@ -97,6 +100,9 @@ namespace {
     // result is kept (a cached shadow slot, a probe capture) draws again when it grew meanwhile
     uint32_t waitingDraws = 0;
 
+    // first draws after a variant switch that drew without their warm draw (spec S32 deviation 9)
+    uint32_t warmBackstopDraws = 0;
+
     // a capture frame's draws left out because the object was made for the window only: it has its
     // swapchain pipeline and none for the offscreen target (SokolObject::watchWindowOnlyDraws)
     bool watchingWindowOnly = false;
@@ -163,8 +169,20 @@ bool SokolObject::isWarm(sg_pipeline pipeline, int index, WarmShader shaderTable
         return true;
     if (key == 0)
         key = SokolAsyncCreate::requestWarmDraw(pipeline, bind);
-    if (!SokolAsyncCreate::isWarm(key) || !SokolAsyncCreate::beginFirstDraw(warmShader))
+    const uint32_t typeBit = 1u << index;
+    // an object that was on screen and switched variants: its warm draw was made ahead with the
+    // bindings its load gives it (prewarmWith); one that could not be known then (a texture its
+    // load binds otherwise) does not hide the object meanwhile, which draws and pays the driver's
+    // compile once (spec S32 deviation 9). Never while the worker draws the program
+    const bool switched = shaderTable == WarmShader::BASE && shader.id == switchShader && (switchTypes & typeBit);
+    if (!SokolAsyncCreate::isWarm(key) && !switched)
         return false;
+    if (!SokolAsyncCreate::beginFirstDraw(warmShader))
+        return false;
+    if (!SokolAsyncCreate::isWarm(key))
+        warmBackstopDraws++;
+    if (shaderTable == WarmShader::BASE)
+        switchTypes &= ~typeBit;
     warmed = pipeline.id;
     key = 0;
     return true;
@@ -234,7 +252,7 @@ SokolObject::LoadingDesc::LoadingDesc(){
     loadingDescs++;
 }
 
-SokolObject::LoadingDesc::LoadingDesc(const LoadingDesc& other): desc(other.desc), shaderIdentity(other.shaderIdentity){
+SokolObject::LoadingDesc::LoadingDesc(const LoadingDesc& other): desc(other.desc), shaderIdentity(other.shaderIdentity), shaderRender(other.shaderRender){
     loadingDescs++;
 }
 
@@ -607,7 +625,13 @@ namespace {
 
 void SokolObject::setShader(ShaderRender* shader){
     loadingDesc().shader = shader->backend.get();
+    // a load on another shader than the one prewarmWith switched to
+    if (loadingDesc().shader.id != switchShader){
+        switchShader = SG_INVALID_ID;
+        switchTypes = 0;
+    }
     loadDesc.make().shaderIdentity = shader->identity;
+    loadDesc.make().shaderRender = shader;
     shaderInputs = 0;
     for (const ShaderStage& stage : shader->shaderData.stages){
         if (stage.type != ShaderStageType::VERTEX)
@@ -825,16 +849,58 @@ bool SokolObject::isReady() const{
     return true;
 }
 
+// The bindings this object will have on another variant of its shader, for that variant's warm
+// draws: each texture and sampler at the new shader's slot of its name (a variant drops or adds
+// resources, so the slots of the others move), from the object's own bindings at the current
+// shader's slot of that name, and over those what the load binds (predicted: the load's own
+// binding into a scratch object) for the textures a load binds
+sg_bindings SokolObject::bindingsFor(ShaderData& target, ShaderData* current, const SokolObject* predicted) const{
+    sg_bindings out = bind;
+    if (!current && !predicted)
+        return out;
+    for (const ShaderStage& stage : target.stages){
+        for (const ShaderTexture& texture : stage.textures){
+            const std::pair<int, int> slot = target.getTextureIndexByName(texture.name);
+            if (slot.first < 0 || slot.first >= SG_MAX_VIEW_BINDSLOTS)
+                continue;
+            const bool hasSampler = slot.second >= 0 && slot.second < SG_MAX_SAMPLER_BINDSLOTS;
+            if (predicted && predicted->bind.views[slot.first].id != SG_INVALID_ID){
+                out.views[slot.first] = predicted->bind.views[slot.first];
+                if (hasSampler)
+                    out.samplers[slot.second] = predicted->bind.samplers[slot.second];
+                continue;
+            }
+            const std::pair<int, int> from = current ? current->getTextureIndexByName(texture.name) : std::pair<int, int>(-1, -1);
+            const bool hadView = from.first >= 0 && from.first < SG_MAX_VIEW_BINDSLOTS;
+            out.views[slot.first] = hadView ? bind.views[from.first] : sg_view{SG_INVALID_ID};
+            if (hasSampler){
+                const bool hadSampler = hadView && from.second >= 0 && from.second < SG_MAX_SAMPLER_BINDSLOTS;
+                out.samplers[slot.second] = hadSampler ? bind.samplers[from.second] : sg_sampler{SG_INVALID_ID};
+            }
+        }
+    }
+    return out;
+}
+
 // The pipelines this object will have on another variant of its shader (spec S32 R4, R8), made
-// ahead with its description and warmed with its bindings: it keeps drawing until they are ready,
-// and once it loads again on that variant its pipelines are these (interned), so it switches
-// without a frame left empty. Held until destroy()
-bool SokolObject::prewarmWith(ShaderRender* shader){
+// ahead with its description and warmed with the bindings it will have on it (bindingsFor): it
+// keeps drawing until they are ready, and once it loads again on that variant its pipelines are
+// these (interned), so it switches without a frame left empty. Held until destroy()
+bool SokolObject::prewarmWith(ShaderRender* shader, ShaderData* current, const SokolObject* predicted){
     if (immediatePipelines || !shader)
         return true;
     const sg_shader target = shader->backend.get();
     if (!base || target.id == SG_INVALID_ID || target.id == this->shader.id || sg_query_shader_state(target) != SG_RESOURCESTATE_VALID)
         return true;
+    // the types it draws now, which the reload will draw on the new variant (spec S32 deviation 9)
+    if (switchShader != target.id){
+        switchShader = target.id;
+        switchTypes = 0;
+    }
+    for (int index = 0; index < PIPELINE_TYPES; index++){
+        if (pipelines[index].id != SG_INVALID_ID && sg_query_pipeline_state(pipelines[index]) == SG_RESOURCESTATE_VALID)
+            switchTypes |= 1u << index;
+    }
     // A variant with other vertex inputs (the right variant of an object that loaded on a
     // stand-in: a_tangent where the stand-in had a_color) needs the layout its own load binds.
     // Made on this one, its pipelines read inputs no buffer feeds: zero on GL, undefined on
@@ -852,6 +918,7 @@ bool SokolObject::prewarmWith(ShaderRender* shader){
         }
     }
     const bool warmDraws = SokolAsyncCreate::warmDrawsActive();
+    const sg_bindings warmBindings = warmDraws ? bindingsFor(shader->shaderData, current, predicted) : sg_bindings{};
     bool ready = true;
     for (int index = 0; index < PIPELINE_TYPES; index++){
         if (pipelines[index].id == SG_INVALID_ID || sg_query_pipeline_state(pipelines[index]) != SG_RESOURCESTATE_VALID)
@@ -874,7 +941,7 @@ bool SokolObject::prewarmWith(ShaderRender* shader){
         if (state == SG_RESOURCESTATE_ALLOC){
             ready = false;
         }else if (state == SG_RESOURCESTATE_VALID && warmDraws &&
-                !SokolAsyncCreate::isWarm(SokolAsyncCreate::requestWarmDraw(entry->pipeline, bind))){
+                !SokolAsyncCreate::isWarm(SokolAsyncCreate::requestWarmDraw(entry->pipeline, warmBindings))){
             ready = false;
         }
         // (a failed one is not waited for: the load shows it)
@@ -892,6 +959,10 @@ bool SokolObject::isDrawWaiting() const{
 
 uint32_t SokolObject::getWaitingDrawCount(){
     return waitingDraws;
+}
+
+uint32_t SokolObject::getWarmBackstopDrawCount(){
+    return warmBackstopDraws;
 }
 
 void SokolObject::tagSubmission(){
@@ -1200,6 +1271,10 @@ sg_pipeline& SokolObject::pipelineOf(PipelineType pipType){
 // the shader declares drew nothing on NVIDIA once earlier draws had left garbage there.
 // The callers bind every input (RenderSystem::bindUnfedMorphInputs); one left out is
 // reported here, and counted for the tests.
+// The warning names what a reader needs to find the load: the inputs by name, the shader variant
+// (its name carries the variant's properties, 'Ist' instancing, 'Aui' automatic instancing...) and
+// the object and load path of the scope it ran in (LoadOwner). One per load, as before: loads run
+// when an object changes, not every frame, and the tests count them.
 void SokolObject::checkVertexInputs(){
     uint32_t unfed = 0;
     for (int slot = 0; slot < SG_MAX_VERTEX_ATTRIBUTES; slot++){
@@ -1208,8 +1283,89 @@ void SokolObject::checkVertexInputs(){
     }
     if (unfed){
         unfedVertexInputLoads++;
-        Log::warn("A pipeline leaves vertex inputs of its shader (locations mask 0x%x) without a buffer: undefined on Vulkan", unfed);
+        const ShaderRender* shaderRender = loadDesc ? loadDesc->shaderRender : nullptr;
+        std::string inputs = shaderRender ? describeVertexInputs(shaderRender->shaderData, unfed) : std::string();
+        std::string variant;
+        if (shaderRender){
+            for (const ShaderStage& stage : shaderRender->shaderData.stages){
+                if (stage.type == ShaderStageType::VERTEX)
+                    variant = stage.name;
+            }
+        }
+        const LoadOwner* owner = currentLoadOwner();
+        std::string object = (owner && owner->describe) ? owner->describe(*owner) : std::string();
+        Log::warn("A pipeline leaves vertex inputs of its shader without a buffer (undefined on Vulkan, invalid on Metal and D3D11): "
+                  "%s (locations mask 0x%x) of shader %s, loading %s%s%s",
+                  inputs.empty() ? "?" : inputs.c_str(), unfed, variant.empty() ? "?" : variant.c_str(),
+                  object.empty() ? "an object of no load scope" : object.c_str(),
+                  (owner && owner->path && owner->path[0]) ? " in the " : "",
+                  (owner && owner->path && owner->path[0]) ? owner->path : "");
     }
+}
+
+const SokolObject::LoadOwner*& SokolObject::currentLoadOwner(){
+    thread_local const LoadOwner* owner = nullptr;
+    return owner;
+}
+
+const SokolObject::LoadOwner* SokolObject::swapLoadOwner(const LoadOwner* owner){
+    const LoadOwner*& current = currentLoadOwner();
+    const LoadOwner* previous = current;
+    current = owner;
+    return previous;
+}
+
+std::string SokolObject::describeVertexInputs(const ShaderData& shaderData, uint32_t locations){
+    // the vertex stage's inputs at those locations, by location
+    std::vector<std::pair<int, std::string>> named;
+    uint32_t unnamed = locations;
+    for (const ShaderStage& stage : shaderData.stages){
+        if (stage.type != ShaderStageType::VERTEX)
+            continue;
+        for (const ShaderAttr& attr : stage.attributes){
+            if (attr.location >= 0 && attr.location < 32 && (locations & (1u << attr.location)) && (unnamed & (1u << attr.location))){
+                named.emplace_back(attr.location, attr.name);
+                unnamed &= ~(1u << attr.location);
+            }
+        }
+    }
+    for (int location = 0; location < 32; location++){
+        if (unnamed & (1u << location))
+            named.emplace_back(location, "location " + std::to_string(location));
+    }
+    std::sort(named.begin(), named.end());
+
+    // a name's stem and number ("i_matrix_col", 1): runs of one stem counting up join
+    auto split = [](const std::string& name, std::string& stem, int& number){
+        size_t digits = name.size();
+        while (digits > 0 && name[digits - 1] >= '0' && name[digits - 1] <= '9')
+            digits--;
+        stem = name.substr(0, digits);
+        number = (digits < name.size() && name.size() - digits < 9) ? std::stoi(name.substr(digits)) : -1;
+    };
+    std::string text;
+    size_t i = 0;
+    while (i < named.size()){
+        std::string stem;
+        int first = -1;
+        split(named[i].second, stem, first);
+        size_t end = i + 1;
+        int last = first;
+        while (first >= 0 && end < named.size() && named[end].first == named[end - 1].first + 1){
+            std::string nextStem;
+            int next = -1;
+            split(named[end].second, nextStem, next);
+            if (nextStem != stem || next != last + 1)
+                break;
+            last = next;
+            end++;
+        }
+        if (!text.empty())
+            text += ", ";
+        text += (end - i > 1) ? stem + std::to_string(first) + ".." + std::to_string(last) : named[i].second;
+        i = end;
+    }
+    return text;
 }
 
 bool SokolObject::endLoad(uint32_t types, const RenderState& state, int samples){

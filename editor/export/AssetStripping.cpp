@@ -105,11 +105,15 @@ bool editor::AssetStrippingPlan::isStrippable(const std::string& projectRelative
 }
 
 std::string editor::AssetStrippingPlan::leftOutReason(const std::string& projectRelative) const {
-    if (const std::string* glob = buildglob::firstMatch(settings.exclude, projectRelative)) return "excluded: " + *glob;
+    if (const std::string* glob = excludedBy(settings, projectRelative)) return "excluded: " + *glob;
     if (outsideRestriction(projectRelative)) return "not in " + restriction->bundles;
     if (!referencedOnly() || kept.count(projectRelative) || !isStrippable(projectRelative, assetsDir)) return "";
     if (buildglob::firstMatch(settings.alwaysInclude, projectRelative)) return "";
     return "unreferenced";
+}
+
+const std::string* editor::AssetStrippingPlan::excludedBy(const AssetStrippingSettings& settings, const std::string& projectRelative) {
+    return buildglob::firstMatch(settings.exclude, projectRelative);
 }
 
 void editor::AssetStrippingPlan::keep(const std::string& projectRelative) {

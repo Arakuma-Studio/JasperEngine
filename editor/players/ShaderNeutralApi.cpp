@@ -35,7 +35,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"MinMaxGradient", 0xd41b5db4u},
         {"Ease", 0x9897fd4eu},
         {"LayerMask", 0xc0bc567fu},
-        {"Input", 0xf69d1bb9u},
+        {"Input", 0x42e0f06fu},
         {"InputActionEvent", 0x0f075b4cu},
         {"InputBinding", 0xca780f92u},
         {"InputAction", 0x82b8c81bu},
@@ -84,7 +84,8 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"MeshOverlapHit", 0xc182acc9u},
         {"MeshRaycastHit", 0x79d628f8u},
         // (ambience-zones.md's setAmbience and getAmbience reviewed: which Sound Events play, nothing drawn)
-        {"Audio", 0x1cfd746fu},
+        // (#1201's getMusicSmoothPosition and getMusicSmoothTime reviewed: a position table and a number, nothing drawn)
+        {"Audio", 0xaf9ba62du},
         {"SoundHandle", 0x3606cf71u},
         // (S97's effects, Audio Source slots, load state and Load Type, Spatial Blend, AudioSystem.unload
         // reviewed: what a voice plays and how it is held; a slot is a child with a Transform and an
@@ -162,6 +163,14 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         // which Play Automatically and the device's tier reach without a script; the export cooks
         // a 3D title's programs and meshes at every Realtime tier and bakes every language)
         {"TitleArt", 0x6b2b23a2u},
+        // the native bridge (native-bridge.md): call, callAsync, has, on, off, setMock, clearMock,
+        // emitMock and pending move JSON values (numbers, strings, booleans, tables) between Lua and
+        // platform code or a Lua mock, and give back a NativeCall, an integer handle, a boolean or
+        // nothing; NativeCall's id, plugin, method, result, errorCode, errorMessage, isDone,
+        // cancel, resolve and reject read or finish one such call. No object of the engine is handed
+        // out, so neither can reach a shader, a material or a mesh
+        {"Native", 0x76b9dbdcu},
+        {"NativeCall", 0xc06a05f6u},
     };
     return classes;
 }

@@ -317,6 +317,86 @@ TEST_F(TextureRebindGpu, ASkysLightingStaysWhenACookComesInThatTheCpuCannotRead)
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// #995: a cook of new pixels swapped in, in the GPU's format with the CPU copy a six-file cube's
+// faces carry: the sky's lighting is made again of the copy, so the surface ends as it is drawn
+// with those pixels from the start (the lit surface, not the sky's own BC1-rounded pixels)
+TEST_F(TextureRebindGpu, ASkysLightingTakesTheCopyOfACookOfNewPixels){
+    JASPER_REQUIRE_GPU();
+    if (!SystemRender::getTextureFormatSupport()(GpuTextureFormat::BC1))
+        GTEST_SKIP() << "the device samples no BC1";
+    auto makeStage = [](Stage& stage, const std::string& path, std::shared_ptr<Skybox>& sky, std::shared_ptr<Primitive>& plane){
+        sky = std::make_shared<Skybox>(&stage.scene);
+        sky->setTextures(path, path, path, path, path, path);
+        plane = std::make_shared<Primitive>(&stage.scene);
+        plane->createPlane(3.0f, 3.0f);
+        Material material;
+        material.baseColorFactor = Vector4(0.9f, 0.9f, 0.9f, 1.0f);
+        material.metallicFactor = 0.0f;
+        material.roughnessFactor = 0.8f;
+        plane->setMaterial(material);
+        stage.scene.getComponent<MeshComponent>(plane->getEntity()).receiveIBL = true;
+    };
+    auto surfaceOf = [](const std::vector<uint8_t>& rgba){
+        const int width = (int)GpuEnvironment::target().getWidth();
+        const int height = (int)GpuEnvironment::target().getHeight();
+        std::vector<uint8_t> middle;
+        for (int y = height / 2 - 8; y < height / 2 + 8; y++)
+            middle.insert(middle.end(), rgba.begin() + (std::ptrdiff_t)(y * width + width / 2 - 8) * 4,
+                          rgba.begin() + (std::ptrdiff_t)(y * width + width / 2 + 8) * 4);
+        return middle;
+    };
+    std::vector<uint8_t> reference;
+    {
+        Stage stage;
+        scene = &stage.scene;
+        std::shared_ptr<Skybox> sky;
+        std::shared_ptr<Primitive> plane;
+        makeStage(stage, png("sky-copy-final", GREY_BRIGHT), sky, plane);
+        ASSERT_TRUE(settled());
+        reference = surfaceOf(readTextureRebindTarget());
+    }
+    Stage stage;
+    scene = &stage.scene;
+    const std::string path = png("sky-copy-first", GREY_DARK);
+    std::shared_ptr<Skybox> sky;
+    std::shared_ptr<Primitive> plane;
+    makeStage(stage, path, sky, plane);
+    ASSERT_TRUE(settled());
+    const std::vector<uint8_t> before = surfaceOf(readTextureRebindTarget());
+    ASSERT_GT(rebindMeanDifference(before, reference), 1.0) << "the two images light the surface alike (the case shows nothing)";
+
+    // the cook: BC1 blocks of the bright grey (nothing plain to read) and the bright RGBA8 copy
+    std::vector<std::string> ids = TextureDataPool::findIdsUsingFile(FileData::getSystemPath(path));
+    ASSERT_FALSE(ids.empty());
+    const uint16_t grey565 = (uint16_t)(((GREY_BRIGHT.r >> 3) << 11) | ((GREY_BRIGHT.g >> 2) << 5) | (GREY_BRIGHT.b >> 3));
+    std::vector<uint8_t> blocks(4 * 4 * 8, 0);
+    for (size_t b = 0; b < blocks.size(); b += 8){
+        blocks[b] = blocks[b + 2] = (uint8_t)(grey565 & 0xFF);
+        blocks[b + 1] = blocks[b + 3] = (uint8_t)(grey565 >> 8);
+    }
+    std::vector<uint8_t> bright(16 * 16 * 4);
+    for (size_t i = 0; i < bright.size(); i += 4){
+        bright[i] = GREY_BRIGHT.r;
+        bright[i + 1] = GREY_BRIGHT.g;
+        bright[i + 2] = GREY_BRIGHT.b;
+        bright[i + 3] = 255;
+    }
+    auto copy = std::make_shared<std::array<TextureData, 6>>();
+    for (int f = 0; f < 6; f++)
+        copy->at(f).setLevels(GpuTextureFormat::RGBA8, true, 1, 16, 16, {bright});
+    auto faces = std::make_shared<std::array<TextureData, 6>>();
+    for (int f = 0; f < 6; f++)
+        faces->at(f).setLevels(GpuTextureFormat::BC1, true, 1, 16, 16, {blocks});
+    faces->at(0).setCpuCopy(copy);
+    TextureDataPool::replace(ids[0], faces);
+    TexturePool::invalidate(ids[0]);
+    ASSERT_TRUE(settled());
+    const std::vector<uint8_t> after = surfaceOf(readTextureRebindTarget());
+    EXPECT_LT(rebindMeanDifference(after, reference), 1.0) << "the surface is not lit by the new pixels (mean difference to the old lighting "
+                                                     << rebindMeanDifference(after, before) << ")";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 namespace {
     // a static reflection probe of six files of one image around a plane it lights, nothing else lighting it
     std::shared_ptr<ReflectionProbe> makeProbe(Stage& stage, const std::string& path){

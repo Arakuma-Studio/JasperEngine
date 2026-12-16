@@ -18,6 +18,9 @@ import hashlib
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import xcode_sync_sources as xs  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RMLUI = os.path.join(ROOT, "engine", "libs", "rmlui")
 PROJECT = os.path.join(ROOT, "engine", "workspaces", "xcode", "JasperEngine.xcodeproj", "project.pbxproj")
@@ -52,14 +55,6 @@ def group_children(lines, group_id):
                         if lines[k].strip() == ");":
                             return j, k
     raise SystemExit("group not found in project.pbxproj: " + group_id)
-
-
-def insert_after_line(lines, anchor, new_lines):
-    for i, line in enumerate(lines):
-        if anchor in line:
-            lines[i + 1:i + 1] = new_lines
-            return
-    raise SystemExit("anchor not found in project.pbxproj: " + anchor)
 
 
 def main():
@@ -102,16 +97,16 @@ def main():
         path = directory + "/" + name
         ref = object_id("ref", path)
         builds = [object_id("build-ios", path), object_id("build-macos", path)]
-        insert_after_line(lines, FILE_REF_ANCHOR, [
+        xs.insert_beside(lines, FILE_REF_ANCHOR, [
             "\t\t" + ref + " /* " + name + " */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = " +
             name + "; sourceTree = \"<group>\"; };"])
-        insert_after_line(lines, BUILD_FILE_ANCHOR, [
+        xs.insert_beside(lines, BUILD_FILE_ANCHOR, [
             "\t\t" + build + " /* " + name + " in Sources */ = {isa = PBXBuildFile; fileRef = " + ref + " /* " + name + " */; };"
             for build in builds])
         for anchor, build in zip(SOURCES_ANCHORS, builds):
-            insert_after_line(lines, anchor, ["\t\t\t\t" + build + " /* " + name + " in Sources */,"])
+            xs.insert_beside(lines, anchor, ["\t\t\t\t" + build + " /* " + name + " in Sources */,"])
         begin, end = group_children(lines, group)
-        lines.insert(end, "\t\t\t\t" + ref + " /* " + name + " */,")
+        xs.insert_entry(lines, end, "\t\t\t\t" + ref + " /* " + name + " */,")
         print("added " + path)
 
     with open(PROJECT, "w", encoding="utf-8") as f:

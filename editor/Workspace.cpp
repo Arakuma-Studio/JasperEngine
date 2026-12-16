@@ -41,7 +41,9 @@ std::vector<TabEntry> decodeTabs(const YAML::Node& node) {
         if (!tabNode.IsMap() || !tabNode["type"] || !tabNode["filepath"]) continue;
         TabType type;
         if (!stringToTabType(tabNode["type"].as<std::string>(), type)) continue;
-        tabs.push_back({type, tabNode["filepath"].as<std::string>()});
+        const std::string filepath = tabNode["filepath"].as<std::string>();
+        // a scene tab is a project path, with '/' whatever wrote it
+        tabs.push_back({type, type == TabType::SCENE ? FileUtils::portablePath(filepath) : filepath});
     }
     return tabs;
 }
@@ -123,7 +125,7 @@ fs::path Workspace::getWorkspaceFile(const fs::path& projectPath) {
 }
 
 std::string Workspace::sceneKey(const fs::path& sceneFilepath) {
-    return sceneFilepath.lexically_normal().generic_string();
+    return FileUtils::portablePath(sceneFilepath.lexically_normal().generic_string());
 }
 
 void Workspace::clear() {

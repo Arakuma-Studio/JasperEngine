@@ -34,6 +34,8 @@ namespace jasperengine{
 
 namespace jasperengine::editor{
 
+    struct ModelImportNodes;
+
     class ModelLoadCmd: public Command{
 
     private:
@@ -114,6 +116,50 @@ namespace jasperengine::editor{
         };
         std::vector<ParkedEntity> parkedEntities;
         std::vector<MovedPart> movedParts;
+        // A reimport (keepParts): the model's GameObjects stand for the new import's nodes of the
+        // same name and reload in place, as reopening the scene does, so everything the scene set
+        // on them stays. A part's position, rotation or scale still at the old file's value
+        // (oldRest, read from the parse the part was loaded from) takes the new file's once the
+        // load ends (MeshSystem::takePartTransform); a redo puts `after` back, an undo `before`.
+        // A node the new file adds gets a GameObject; a part whose node is gone is removed (what
+        // the user hung on it moves to the model), and the Console says which.
+        struct KeptPart {
+            Entity part = NULL_ENTITY;
+            bool hierarchy = false;
+            Matrix4 oldRest;
+            LocalPose before;
+            LocalPose after;
+        };
+        std::shared_ptr<const ModelImportNodes> keptNodes;
+        // the parse the parts were loaded from, taken on the first run (an undo leaves the model without one)
+        std::shared_ptr<tinygltf::Model> pairedFrom;
+        // decided by each run: the reload pairs the parts (else it rebuilds them)
+        bool pairingParts = false;
+        bool keptPartsTaken = false;
+        std::vector<KeptPart> keptParts;
+        // the parent changes the pairing made, undone in reverse
+        struct PartMove {
+            Entity entity = NULL_ENTITY;
+            Entity oldParent = NULL_ENTITY;
+            LocalPose pose;
+        };
+        std::vector<PartMove> partMoves;
+        std::vector<Entity> pairedParts;
+        std::vector<Entity> createdParts;
+        std::vector<std::string> removedPartNames;
+        std::vector<std::string> movedChildNames;
+        // a reimport that rebuilds the parts (nodes changed on a model with skins or clips): how
+        // many held a value the scene set, which the rebuild drops (said once, and in an export's report)
+        int droppedPartValues = 0;
+        bool canPairParts(const ModelComponent& model) const;
+        bool pairParts(SceneProject* sceneProject, ModelComponent& model);
+        void recordKeptParts(Scene* scene, const ModelComponent& model);
+        // whether the load changed what the scene stores of the parts
+        bool takeKeptParts(Scene* scene, const ModelComponent& model);
+        void restoreKeptParts(Scene* scene);
+        // a run that fails before its load ends: the pairing taken back
+        void unpairParts(Scene* scene);
+        void reportReimport(Scene* scene, const ModelComponent& model);
         // An action of the user's (a track of an entity Animation, a tween) whose target is a model
         // node: kept out of the rebuild's delete (an action is a virtual child of its target) and
         // pointed at the rebuilt node of the same glTF node; undo gives it its old target back
@@ -226,6 +272,10 @@ namespace jasperengine::editor{
         // A new model keeps these Transform values of its GameObject: the file's scene root (a
         // collapsed root's own values, spec S94 F51) fills only the others
         void keepTransform(bool position, bool rotation, bool scale);
+        // A reimport of the loaded file (Project::reloadModelFile), `nodes` the new import's: the
+        // model's GameObjects are kept by node name (KeptPart), and the scene stays saved when
+        // nothing it stores changed
+        void keepParts(std::shared_ptr<const ModelImportNodes> nodes);
         // Terrain object placement: created quiet, under `parent`, with a local transform
         ModelLoadCmd(Project* project, uint32_t sceneId, const std::string& entityName, Entity parent, const Vector3& position, const Quaternion& rotation, const Vector3& scale, const std::string& modelPath);
         ~ModelLoadCmd() override;
@@ -249,6 +299,19 @@ namespace jasperengine::editor{
         // file. Null when `property` is not one of them.
         static bool isLoadOption(const std::string& property);
         static Command* setLoadOption(Project* project, uint32_t sceneId, Entity entity, const std::string& property, bool value);
+        // Removed Parts (#1061): the Model's removedParts set to `parts`, with the reload that applies
+        // it in the same undo step (the other parts keep their GameObjects and what the scene set on
+        // them; a part taken off the list comes back with the file's values). Null with `error` (the
+        // reason and what to do) when the list cannot apply: a prefab instance, a merged or baked
+        // model, a kept skin's bone, the last mesh, a part the model's own clips animate
+        static Command* setRemovedParts(Project* project, uint32_t sceneId, Entity entity, const std::vector<std::string>& parts,
+                                        std::string& error);
+        // The Model whose file node GameObject `part` stands for (its nearest Model above it), with
+        // the node's path in the list's terms; NULL_ENTITY for a GameObject that is no node of a loaded model
+        static Entity findModelPart(Scene* scene, Entity part, std::string* path = nullptr, int* node = nullptr);
+        // Keep Only This Part: the model's list gains every node but `part`, the nodes holding it and
+        // the nodes under it (setRemovedParts: one undo step, the same refusals)
+        static Command* keepOnlyPart(Project* project, uint32_t sceneId, Entity part, std::string& error);
     };
 
 }

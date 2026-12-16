@@ -167,6 +167,9 @@ void ModelCookQueue::attach(Project* newProject){
         std::lock_guard<std::mutex> lock(mutex);
         entries.clear();
         reloads.clear();
+        geometryChanges.clear();
+        waitNoted.clear();
+        newWaits.clear();
         progressDone = progressTotal = 0;
         scanned = false;
     }
@@ -210,8 +213,7 @@ bool ModelCookQueue::cookedEntry(const std::string& assetPath, CookedModelEntry&
         return false;
     const ModelCookState& state = it->second.state;
     // the file must still be what was cooked (a save the watcher has not delivered yet)
-    std::error_code ec;
-    if ((uint64_t)fs::file_size(state.sourceFile, ec) != state.sourceSize || ec || fileTime(state.sourceFile) != state.sourceTime)
+    if (!sourceIsCooked(state))
         return false;
     out = CookedModelEntry();
     out.file = cache.artifactPath(state.record.key).string();
@@ -220,6 +222,60 @@ bool ModelCookQueue::cookedEntry(const std::string& assetPath, CookedModelEntry&
     // the editor always keeps the CPU copy (picking, colliders, bakes)
     out.keepCpuData = true;
     return true;
+}
+
+bool ModelCookQueue::waitsForCook(const std::string& assetPath){
+    if (!project || !isModelSource(assetPath))
+        return false;
+    bool recook = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        auto it = entries.find({assetPath, (int)ModelFamily::Desktop});
+        if (it != entries.end() && !it->second.queued && !it->second.job){
+            const ModelCookState& state = it->second.state;
+            // landed and current (its cooked file loads), failed or not cookable (the source loads, as
+            // it did), or cancelled (status bar; a stale cook not queued again): the gate opens. A cook
+            // whose source changed since (a reimport the watcher has not reported yet) comes again first.
+            if (state.status != ModelCookStatus::Cooked || state.stale || sourceIsCooked(state))
+                return false;
+            recook = true;
+        }else if (it != entries.end() &&
+                  (it->second.state.status == ModelCookStatus::Failed || it->second.state.status == ModelCookStatus::Source)){
+            return false;
+        }
+    }
+    auto known = geometryChanges.find(assetPath);
+    if (known == geometryChanges.end()){
+        // what the cook does to the vertices: a scale, or a lossy quantization of the positions
+        ModelImportSettings settings;
+        bool changes = false;
+        if (modelSettingsOf(*project, assetPath, settings, nullptr)){
+            const ResolvedModelSettings resolved = settings.resolve(ModelFamily::Desktop, project->getModelSettings());
+            changes = resolved.scaleFactor != 1.0f || resolved.meshCompression == MeshCompression::Low ||
+                      resolved.meshCompression == MeshCompression::Medium || resolved.meshCompression == MeshCompression::High;
+        }
+        known = geometryChanges.emplace(assetPath, changes).first;
+    }
+    if (!known->second)
+        return false;
+    if (recook)
+        invalidate(assetPath);
+    // first in the queue: a cached cook comes back within its frame or two
+    request(assetPath, ModelFamily::Desktop, Selected);
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        auto it = entries.find({assetPath, (int)ModelFamily::Desktop});
+        if (it == entries.end() || (!it->second.queued && !it->second.job))
+            return false;
+    }
+    if (waitNoted.insert(assetPath).second)
+        newWaits.push_back(assetPath);
+    return true;
+}
+
+bool ModelCookQueue::sourceIsCooked(const ModelCookState& state){
+    std::error_code ec;
+    return (uint64_t)fs::file_size(state.sourceFile, ec) == state.sourceSize && !ec && fileTime(state.sourceFile) == state.sourceTime;
 }
 
 void ModelCookQueue::request(const std::string& assetPath, ModelFamily family, int priority){
@@ -265,6 +321,7 @@ void ModelCookQueue::requestAll(const std::vector<ModelFamily>& families, int pr
 }
 
 void ModelCookQueue::invalidate(const std::string& assetPath){
+    geometryChanges.erase(assetPath);   // its settings may have changed
     std::lock_guard<std::mutex> lock(mutex);
     for (auto& [key, entry] : entries){
         if (key.first != assetPath)
@@ -375,6 +432,11 @@ bool ModelCookQueue::update(){
     collectJobs();
     startJobs();
     reloadShown();
+    // the models that started waiting for their cook (waitsForCook), in one line
+    if (!newWaits.empty()){
+        Out::info("%zu model(s) wait for their import cook before they show (first: %s)", newWaits.size(), newWaits.front().c_str());
+        newWaits.clear();
+    }
     return isBusy();
 }
 

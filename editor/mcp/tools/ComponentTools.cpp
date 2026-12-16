@@ -729,7 +729,8 @@ void setPropertiesTool(const CallPtr& call) {
     auto* multi = new MultiPropertyCmd();
     if (!McpValues::appendChangeCommands(project, scene, entities, changes, *multi, error)) {
         delete multi;
-        call->fail(error);
+        // the call is one undo step: a refused value refuses all of them (#1005)
+        call->fail("Nothing was changed: " + error);
         return;
     }
     const uint32_t sceneId = scene->id;
@@ -769,6 +770,21 @@ void setPropertiesTool(const CallPtr& call) {
             for (Entity part : parts) refs += (refs.empty() ? "" : ", ") + McpRefs::entityPath(current, part);
             warnings.push_back("\"" + McpRefs::entityPath(current, entity) + "\" draws " + std::to_string(parts.size()) +
                                " part(s) (" + refs + "): set the mesh on them, or use the Model API in Lua");
+        }
+    }
+    // Removed Parts (#1061): an entry no node of the file matches is kept (a later file may have it), and said
+    if (std::any_of(changes.begin(), changes.end(), [](const McpValues::Change& c) {
+            return c.component == ComponentType::ModelComponent && c.property == "removedParts"; })) {
+        for (Entity entity : entities) {
+            const ModelComponent* model = current->scene->findComponent<ModelComponent>(entity);
+            if (!model || !model->gltfModel) continue;
+            const std::vector<std::string> unmatched = MeshSystem::resolveRemovedParts(*model->gltfModel, model->removedParts).unmatched;
+            if (unmatched.empty()) continue;
+            std::string list;
+            for (const std::string& path : unmatched) list += (list.empty() ? "\"" : ", \"") + path + "\"";
+            warnings.push_back("\"" + McpRefs::entityPath(current, entity) + "\": no node of " + model->filename.str() + " matches " +
+                               list + " (kept: it leaves the node out once the file has it); get_model_info's mesh_nodes[].path "
+                               "names the nodes");
         }
     }
     // S92 R18: a screen document draws in the scene's shared target, so its own count does nothing

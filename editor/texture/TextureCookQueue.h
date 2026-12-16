@@ -146,6 +146,13 @@ namespace jasperengine::editor {
         // whether an open scene reads the texture on the CPU now (its terrains' height and
         // density maps): its cooks are CPU-readable while one does, as an export's are. Main thread.
         bool isReadOnCpu(const std::string& assetPath) const;
+        // The engine found a face of a six-file cube cooked without IBL's CPU copy (CookedTextures::
+        // requireCpuCopy: a sky referenced it after its cook): it is cooked again with the copy.
+        // Any thread; applied by update().
+        void requireCpuCopy(const std::string& assetPath);
+        // whether an open scene's Skybox or Reflection Probe has it as a face of six files: its cooks
+        // carry IBL's CPU copy while one does, as an export's do. Main thread.
+        bool isCubeFaceInOpenScene(const std::string& assetPath) const;
         // stops every queued and running cook (the status bar's cancel)
         void cancelAll();
 
@@ -263,6 +270,8 @@ namespace jasperengine::editor {
         // cooks that failed on a file still being written, and when they go again (update())
         std::vector<std::pair<std::pair<std::string, int>, std::chrono::steady_clock::time_point>> rereads;
         std::set<std::string> cpuRecooks;       // their next cook goes CPU-readable
+        std::vector<std::string> copyRequests;  // cube faces found without IBL's CPU copy, for update()
+        std::set<std::string> copyRecooks;      // their next cook carries the copy
         std::set<std::string> cleanupWarned;    // "<asset>|<guard>": said on the Console (S46 R33)
         uint64_t sequence = 0;              // request order among equal priorities
         int progressDone = 0;
