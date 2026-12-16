@@ -228,6 +228,7 @@ namespace jasperengine::editor {
         int m_androidInternetAccessIndex = 0;
         bool m_androidAllowBackup = true;
         bool m_androidFullscreen = true;
+        bool m_androidEndProcessOnQuit = true;
 
         // Native Plugins being edited (Project Settings > Native Plugins); plist entries as rows
         std::vector<std::string> m_gradleDependencies;
