@@ -10,6 +10,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -23,6 +24,8 @@ namespace jasperengine::editor {
             exporter.walkTree(root, visit, ec);
         }
         static std::filesystem::path treeListFailure(const Exporter& exporter) { return exporter.treeListFailure; }
+        // the export's wait for the model cooks its reloads need (#1138)
+        static void waitForModelCooks(Exporter& exporter, const std::function<int()>& waiting) { exporter.waitForModelCooks(waiting); }
         using TreeStep = Exporter::TreeStep;
 
         // a source export's Android Studio project written into targetDir (its workspaces/ and

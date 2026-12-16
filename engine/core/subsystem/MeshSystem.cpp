@@ -2084,11 +2084,29 @@ bool MeshSystem::normalizeGLTF(tinygltf::Model& model, const std::string& filena
     return false;
 }
 
+namespace {
+    std::atomic<bool> modelCookGateSet{false};
+    std::mutex modelCookGateMutex;
+    std::function<bool(const std::string&)> modelCookGate;
+    // with a cook gate (the editor): the file each parse read (readGLTFFile), so a load never builds
+    // a model from a parse of another file than the one it reads now (#1138)
+    std::mutex parsedFromMutex;
+    std::unordered_map<const tinygltf::Model*, std::string> parsedFrom;
+
+    void rememberModelParse(const tinygltf::Model* model, const std::string& read){
+        if (model && modelCookGateSet.load()){
+            std::lock_guard<std::mutex> lock(parsedFromMutex);
+            parsedFrom[model] = read;
+        }
+    }
+}
+
 bool MeshSystem::readGLTFFile(tinygltf::TinyGLTF& loader, tinygltf::Model* model, std::string* err, std::string* warn, const std::string& filename){
     std::string ext = FileData::getFilePathExtension(filename);
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c){ return static_cast<char>(std::tolower(c)); });
     // a cooked .glb or an FBX's import: read from there, resolved against the source's directory
     const std::string read = getImportedModelPath(filename);
+    rememberModelParse(model, read);
     if (read != filename){
         std::vector<unsigned char> data;
         if (!readWholeFile(&data, err, read, nullptr) || data.empty()){
@@ -2588,6 +2606,47 @@ bool MeshSystem::isModelImportPending(const std::string& filename){
     return gate && gate(filename);
 }
 
+void MeshSystem::setModelCookGate(std::function<bool(const std::string& filename)> gate){
+    std::lock_guard<std::mutex> lock(modelCookGateMutex);
+    modelCookGateSet.store(static_cast<bool>(gate));
+    modelCookGate = std::move(gate);
+}
+
+bool MeshSystem::isModelCookPending(const std::string& filename){
+    if (!modelCookGateSet.load() || filename.empty()){
+        return false;
+    }
+    // the cooks' key, as CookedModels::find takes it
+    const std::string key = CookedTextures::normalize(filename);
+    if (key.empty()){
+        return false;
+    }
+    std::function<bool(const std::string&)> gate;
+    {
+        std::lock_guard<std::mutex> lock(modelCookGateMutex);
+        gate = modelCookGate;
+    }
+    return gate && gate(key);
+}
+
+// A parse of another file than the one a load of `filename` reads now: a model's source pooled (a
+// hot reload's adoption, an earlier load) before its cook landed. Never built into its meshes (#1138).
+static bool isStaleModelParse(const std::shared_ptr<tinygltf::Model>& parsed, const std::string& filename){
+    if (!parsed || !modelCookGateSet.load()){
+        return false;
+    }
+    std::string read;
+    {
+        std::lock_guard<std::mutex> lock(parsedFromMutex);
+        auto it = parsedFrom.find(parsed.get());
+        if (it == parsedFrom.end()){
+            return false;
+        }
+        read = it->second;
+    }
+    return read != MeshSystem::getImportedModelPath(filename);
+}
+
 std::shared_ptr<MeshSystem::AsyncModelLoadResult> MeshSystem::pollOrStartAsyncModelLoad(const Scene* scene, const std::string& filename, bool obj){
     const std::string key = getAsyncModelLoadKey(scene, filename);
     const uint64_t buildId = std::hash<std::string>{}(key);
@@ -2609,12 +2668,15 @@ std::shared_ptr<MeshSystem::AsyncModelLoadResult> MeshSystem::pollOrStartAsyncMo
             request.onFailure = [buildId](const std::string&) {
                 ResourceProgress::failBuild(buildId);
             };
+            const std::string read = request.path;
             pendingModelLoads[key] = AssetIOService::instance().submitRead(request,
-                [filename, obj, buildId](std::vector<uint8_t>&& bytes) {
+                [filename, obj, buildId, read](std::vector<uint8_t>&& bytes) {
                     if (const int delay = modelLoadTestDelayMs.load(); delay > 0){
                         std::this_thread::sleep_for(std::chrono::milliseconds(delay));
                     }
-                    return MeshSystem::loadModelFileOnWorker(filename, obj, buildId, bytes);
+                    std::shared_ptr<AsyncModelLoadResult> result = MeshSystem::loadModelFileOnWorker(filename, obj, buildId, bytes);
+                    if (result) rememberModelParse(result->gltfModel.get(), read);
+                    return result;
                 }
             );
 
@@ -2687,9 +2749,11 @@ std::shared_ptr<MeshSystem::ModelReload> MeshSystem::parseModelForReload(const s
     // the whole file (the I/O service's read, with its retry window for a file being replaced)
     std::vector<uint8_t> bytes;
     std::string readError;
-    if (!AssetIOService::readFile(reload->obj ? filename : getImportedModelPath(filename), 0, 0, bytes, readError))
+    const std::string read = reload->obj ? filename : getImportedModelPath(filename);
+    if (!AssetIOService::readFile(read, 0, 0, bytes, readError))
         throw std::runtime_error(readError);
     reload->result = loadModelFileOnWorker(filename, reload->obj, 0, bytes);
+    if (reload->result) rememberModelParse(reload->result->gltfModel.get(), read);
     if (!reload->result || !reload->result->success){
         const std::string error = reload->result && !reload->result->err.empty() ? reload->result->err : std::string("the model could not be parsed");
         throw std::runtime_error(error);
@@ -6913,7 +6977,15 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
         }
         // Async loader already produced a parsed model; reuse it (and cache it).
         auto cached = ModelPool::getGLTF(poolKey);
-        if (cached){
+        if (isStaleModelParse(cached, filename) || isStaleModelParse(asyncResult->gltfModel, filename)){
+            // a parse of the file this load no longer reads (its source, its cook since landed): the
+            // file it reads now, here (#1138)
+            model.gltfModel = parseGLTFModel(filename);
+            if (!model.gltfModel){
+                return false;
+            }
+            ModelPool::replaceGLTF(poolKey, model.gltfModel);
+        }else if (cached){
             model.gltfModel = cached; // textures already pooled by the original load
         }else{
             model.gltfModel = asyncResult->gltfModel;
@@ -6931,7 +7003,9 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
         // downscaled) parses its own copy: it neither takes nor publishes the pooled model.
         const bool sharePool = (g_imageDecodeMaxDimension == 0);
         auto cached = sharePool ? ModelPool::getGLTF(poolKey) : nullptr;
-        if (cached){
+        // (a pooled parse of the file this load no longer reads is replaced, not used)
+        const bool stale = isStaleModelParse(cached, filename);
+        if (cached && !stale){
             model.gltfModel = cached;
         }else{
             model.gltfModel = parseGLTFModel(filename);
@@ -6944,7 +7018,11 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
             // Only cache full-resolution parses. A downscaled preview decode must not be reused
             // as the full-resolution model in the user's scene.
             if (maxImageDim == 0 && sharePool) {
-                ModelPool::addGLTF(poolKey, model.gltfModel);
+                if (stale) {
+                    ModelPool::replaceGLTF(poolKey, model.gltfModel);
+                } else {
+                    ModelPool::addGLTF(poolKey, model.gltfModel);
+                }
             }
         }
     }
@@ -9540,6 +9618,12 @@ bool MeshSystem::createOrUpdateModel(Entity entity, ModelComponent& model, MeshC
             // lands (retryFailedModelLoads), so nothing is logged now
             if (isModelImportPending(model.filename)){
                 model.needUpdateModel = false;
+                return false;
+            }
+            // Nor one whose cook changes its geometry, until the cook lands or fails: its source would
+            // draw at another size and give the meshes bounds a save writes (#1138). The update stays
+            // asked for, so the model counts as loading and loads the frame the gate opens.
+            if (isModelCookPending(model.filename)){
                 return false;
             }
 
