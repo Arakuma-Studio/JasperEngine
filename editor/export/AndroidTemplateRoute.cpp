@@ -113,15 +113,17 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
     // a release bundle's native debug metadata of every library the build packages, as AGP extracts it (the engine's
     // comes with the native build; the C++ runtime's is made here, from the NDK's copy before the strip)
     if (!androidDebugMetadata.empty()) {
+        // (at the level the engine's was made at: Project Settings > Android > Debug Symbols)
+        const std::string& level = own.debugSymbols;
         for (const std::string& abi : androidAbis) {
-            const fs::path out = config.targetDir / "android-debug-metadata" / abi / "libc++_shared.so.dbg";
+            const fs::path out = config.targetDir / "android-debug-metadata" / abi / androidnative::debugMetadataFile(androidnative::CXX_SHARED, level);
             fs::create_directories(out.parent_path(), ec);
-            if (!commandRunner.run(androidnative::debugMetadataArguments(*androidTools, androidnative::cxxShared(*androidTools, abi), out),
+            if (!commandRunner.run(androidnative::debugMetadataArguments(*androidTools, androidnative::cxxShared(*androidTools, abi), out, level),
                                    config.targetDir)) {
                 setError(isCancelled() ? "Build cancelled" : "llvm-objcopy failed on the " + abi + " libc++_shared.so");
                 return false;
             }
-            package.bundleMetadata[androidnative::debugMetadataPath(abi, "libc++_shared.so")] = out;
+            package.bundleMetadata[androidnative::debugMetadataPath(abi, androidnative::CXX_SHARED, level)] = out;
         }
     }
     package.projectPath = project->getProjectPath();
@@ -163,7 +165,7 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
         fs::remove_all(unstripped, ec);
         for (const std::string& abi : abis) {
             fs::create_directories(unstripped / abi, ec);
-            fs::copy_file(config.targetDir / "build" / "symbols" / abi / androidnative::LIBRARY, unstripped / abi / androidnative::LIBRARY, ec);
+            fs::copy_file(androidSymbolsDir() / abi / androidnative::LIBRARY, unstripped / abi / androidnative::LIBRARY, ec);
             if (!ec) fs::copy_file(androidnative::cxxShared(*androidTools, abi), unstripped / abi / "libc++_shared.so", ec);
             if (ec) {
                 setError("the full Gradle build's libraries: " + ec.message());
@@ -197,6 +199,7 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
     }
     if (!config.androidFullGradle)
         Out::info("Android template repack: %.2f s", std::chrono::duration<double>(std::chrono::steady_clock::now() - repackStarted).count());
+    for (BuildWarning& warning : platform::bundleSymbolsSizeWarnings(outputs)) warnings.push_back(std::move(warning));
     std::set<std::string> warned;
     for (const BuildWarning& warning : warnings)
         if (warned.insert(warning.code + "\n" + warning.message).second) warn(warning.code, warning.message);

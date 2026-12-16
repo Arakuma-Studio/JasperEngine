@@ -55,6 +55,7 @@ bool editor::Exporter::fallBackFromPrebuiltEngine(const std::string& reason) {
     prebuiltEngineDir.clear();
     Out::warning("Engine library: %s; building the engine in the shared compile tree", reason.c_str());
     std::lock_guard<std::mutex> lock(progressMutex);
+    progress.abandonedLogId = Out::lastLogId();
     result.engineLibrary = "local";
     result.engineLibraryReasons = {reason};
     if (config.engineLibrary == EngineLibraryMode::Auto) result.fallbacks.push_back({"engine_library", "prebuilt", "local", reason});

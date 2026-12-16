@@ -297,7 +297,8 @@ Never write a music manager: use the music system. It plays one track that survi
   motion) apply to the playing track and the ones after it; `get_play_state` `audio.music` shows `volume` and `pitch`.
 - **Stingers:** `Audio.playStinger(x, "beat"|"bar"|"now")` lands on the music's next beat or bar.
 - **Callbacks:** `Audio.onMusicBeat:add(tag, function(bar, beat) end)`, `Audio.onMusicSection`; per frame, not
-  sample-exact. `Audio.getMusic()`, `getMusicTime()`, `getMusicPosition()`.
+  sample-exact. `Audio.getMusic()`, `getMusicTime()`, `getMusicPosition()`; for a beat animation
+  `getMusicSmoothPosition()` / `getMusicSmoothTime()` (smooth between mix callbacks; visuals only, never schedule from them).
 - **Check it** in a capture: `music` lines (`play`, `section`, `stinger` with `boundary_sample`) in `audio_session report`.
 
 Menu to gameplay, on the bar with the combat mix:

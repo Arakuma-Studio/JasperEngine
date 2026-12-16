@@ -432,10 +432,6 @@ std::string stripAnsi(const std::string& line) {
 // the editor's one parser of build output lines (util/BuildDiagnostics.h)
 using Diagnostic = BuildDiagnostic;
 
-bool parseDiagnostic(const std::string& line, Diagnostic& out) {
-    return BuildDiagnostics::parse(line, out);
-}
-
 // ------------------------------------------------------------------ build runs
 
 // A log file opened once beneath the project (util/SafeWrite.h: no link on the way followed) and
@@ -484,9 +480,7 @@ struct BuildRun {
     std::unique_ptr<Exporter> exporter;
     jobs::Task<void> worker;              // generate_shaders: Exporter::generateShaders on the process channel
     uint64_t logCursor = 0;
-    std::vector<Diagnostic> diagnostics;
-    size_t errorCount = 0;
-    size_t warningCount = 0;
+    BuildRunDiagnostics diagnostics;     // the build's own: an attempt it retried is dropped (Exporter abandonedLogId)
     LogFile logFile;
     fs::path logPath;
     ExportResult result;                  // a player build's report (taken before the exporter goes)
@@ -527,25 +521,13 @@ void consumeLog(BuildRun& run, const LogEntry& entry) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         run.job->log(prefix + line);
         if (run.logFile) run.logFile.write(prefix + line + "\n");
-        Diagnostic d;
-        if (parseDiagnostic(line, d)) {
-            if (d.severity == "error") run.errorCount++;
-            else run.warningCount++;
-            const bool duplicate = std::any_of(run.diagnostics.begin(), run.diagnostics.end(), [&d](const Diagnostic& o) {
-                return o.file == d.file && o.line == d.line && o.message == d.message;
-            });
-            const size_t errorsKept = static_cast<size_t>(std::count_if(run.diagnostics.begin(), run.diagnostics.end(),
-                [](const Diagnostic& o) { return o.severity == "error"; }));
-            if (!duplicate && ((d.severity == "error" && errorsKept < 50) || (d.severity == "warning" && run.diagnostics.size() - errorsKept < 20))) {
-                run.diagnostics.push_back(d);
-            }
-        }
+        run.diagnostics.add(line, entry.id);
     }
 }
 
 Json diagnosticsJson(const BuildRun& run, const std::string& severity) {
     Json list = Json::array();
-    for (const Diagnostic& d : run.diagnostics) {
+    for (const Diagnostic& d : run.diagnostics.kept()) {
         if (d.severity != severity) continue;
         Json item = {{"file", d.file}, {"line", d.line}, {"message", d.message}};
         if (d.column > 0) item["column"] = d.column;
@@ -668,8 +650,8 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
         {"mode", r.shadersOnly ? "shaders" : modeName(r.mode)},
         {"errors", diagnosticsJson(r, "error")},
         {"warnings", diagnosticsJson(r, "warning")},
-        {"error_count", r.errorCount},
-        {"warning_count", r.warningCount},
+        {"error_count", r.diagnostics.errorCount()},
+        {"warning_count", r.diagnostics.warningCount()},
         {"log_file", FileUtils::pathToGenericUtf8(r.logPath)}
     };
     const fs::path outputDir = r.shadersOnly || r.mode == ExportMode::SourceCode ? r.config.targetDir : r.config.destinationDir;
@@ -792,7 +774,7 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
             result["how_to_build"] = "cmake -S \"" + FileUtils::pathToGenericUtf8(outputDir) + "\" -B \"" + FileUtils::pathToGenericUtf8(outputDir / "build") +
                                      "\" -DCMAKE_BUILD_TYPE=Release && cmake --build \"" + FileUtils::pathToGenericUtf8(outputDir / "build") + "\"";
         }
-        if (r.warningCount) message += " " + std::to_string(r.warningCount) + " compiler warning(s).";
+        if (r.diagnostics.warningCount()) message += " " + std::to_string(r.diagnostics.warningCount()) + " compiler warning(s).";
         if (!r.result.warnings.empty()) message += " " + std::to_string(r.result.warnings.size()) + " build warning(s): see warnings.";
         if (r.deploy) {
             result["device"] = builddevice::resultJson(*r.deploy);
@@ -820,14 +802,10 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
     } else {
         std::string message = progress.errorMessage.empty() ? "Build failed." : progress.errorMessage;
         if (!message.empty() && message.back() != '.') message += ".";
-        // the exporter's message names its first error already (Exporter::failBuild)
-        if (r.errorCount && progress.errors.empty()) {
-            message += " " + std::to_string(r.errorCount) + " compiler error(s), first: ";
-            for (const Diagnostic& d : r.diagnostics) {
-                if (d.severity != "error") continue;
-                message += (d.file.empty() ? std::string() : d.file + ":" + std::to_string(d.line) + ": ") + d.message;
-                break;
-            }
+        // the exporter's message names its first error already (Exporter::failBuild); an attempt it retried is no cause
+        if (progress.errors.empty()) message += r.diagnostics.errorSummary();
+        for (const BuildFallback& f : r.result.fallbacks) {
+            if (f.step == "engine_library") message += " (Before this, the prebuilt engine library was not used: " + f.reason + "; the engine was built from source.)";
         }
         result["step"] = progress.currentStep;
         r.job->fail(message, result);
@@ -860,6 +838,7 @@ void watchRun(std::shared_ptr<BuildRun> run) {
         std::string step = progress.currentStep;
         if (!progress.detailLine.empty() && progress.detailLine.size() < 160) step += " " + stripAnsi(progress.detailLine);
         r.job->setProgress(progress.overallProgress, step);
+        r.diagnostics.dropUpTo(progress.abandonedLogId);
         if (progress.finished || progress.failed) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
     }
@@ -1321,14 +1300,6 @@ void buildProjectTool(const CallPtr& call) {
         config.cmakeCxxCompiler = build.cxxCompiler;
         config.cmakeGenerator = build.generator;
         config.buildJobs = build.buildJobs;
-        if (args.contains("build_jobs") && args["build_jobs"].is_number_integer()) {
-            const long long jobs = args["build_jobs"].get<long long>();
-            if (jobs < 0 || jobs > 1024) {
-                call->fail("build_jobs must be 0 (automatic) to 1024.");
-                return;
-            }
-            config.buildJobs = static_cast<unsigned int>(jobs);
-        }
     } else if (mode == ExportMode::Web) {
         config.emsdkPath = AppSettings::getEmsdkPath();
         const EmsdkInfo emsdk = Exporter::detectEmsdk(config.emsdkPath);
@@ -1344,6 +1315,22 @@ void buildProjectTool(const CallPtr& call) {
             call->fail(refusal + ".");
             return;
         }
+    }
+
+    // ---- build jobs, for every mode that compiles (player, desktop and web are all Player builds):
+    // the argument, else the preference read above (0: automatic)
+    if (mode != ExportMode::SourceCode) {
+        if (args.contains("build_jobs") && args["build_jobs"].is_number_integer()) {
+            const long long jobs = args["build_jobs"].get<long long>();
+            if (jobs < 0 || jobs > 1024) {
+                call->fail("build_jobs must be 0 (automatic) to 1024.");
+                return;
+            }
+            config.buildJobs = static_cast<unsigned int>(jobs);
+        }
+        const std::string jobsText = config.buildJobs ? std::to_string(config.buildJobs)
+                                   : "automatic (" + std::to_string(Generator::getAutomaticParallelBuildJobs()) + ")";
+        Out::info("MCP: build jobs %s", jobsText.c_str());
     }
 
     // ---- shaders: Build Settings > Shaders, one project undo step (ShaderOverridesCmd, saves project.yaml)

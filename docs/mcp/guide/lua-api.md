@@ -661,6 +661,10 @@ Functions:
 | `Input.isGamepadConnected(id)`, `Input.getGamepadName(id)`, `Input.isGamepadButtonPressed(id, button)`, `Input.getGamepadAxis(id, axis)`, `Input.numGamepads()`, `Input.getGamepadId(index)` | gamepad |
 | `Input.getModifiers()` | bitmask of `Input.MODIFIER_*` |
 | `Input.deviceOrientation` (property) | `DeviceOrientation.*`: how the device is held; `Unknown` on desktops and flat Android devices |
+| `Input.acceleration` (property) | `Vector3`, the accelerometer in g (x right, y up, z toward you; face up `(0, 0, -1)`), turned with `Screen.orientation` while `Input.compensateSensors`. The first read starts the sensor and reads `(0, 0, 0)` until its first sample: calibrate once `Input.accelerationEventCount > 0`. `(0, 0, 0)` without an accelerometer |
+| `Input.accelerationEventCount` (property) | integer, accelerometer samples this frame (starts the sensor too) |
+| `Input.hasAccelerometer` (property) | bool: false on desktops and on the web until a sample comes |
+| `Input.compensateSensors` (property) | bool, default true (Unity's): `acceleration` turned with the screen orientation; false: the device's frame |
 
 Unity-style polling with edges, touches and input actions (details: `jasper://docs/input`).
 `key` is an `Input.KEY_*` code or a control name (`"space"`, `"a"`, `"left_shift"`,
@@ -1511,7 +1515,11 @@ ignoreListenerPause = false}`; the playing track again does nothing; false for a
 `Audio.stopMusic([fade [, {sync}]])`, `Audio.advanceMusic()` -> bool (the section ends at its next loop end),
 `Audio.playStinger(eventOrClip [, sync = "beat"])` -> `SoundHandle` (on the next beat or bar, owned by the music),
 `Audio.getMusic()` -> string, `Audio.getMusicTime()` -> seconds, `Audio.getMusicPosition()` -> `{section, bar, beat,
-beatFraction, bpm, beatsPerBar}` or nil (no music or no tempo). `Audio.setMusicVolume(volume [, seconds])` and
+beatFraction, bpm, beatsPerBar}` or nil (no music or no tempo). For visuals that follow the beat (a pulse, a
+progress bar) read `Audio.getMusicSmoothPosition()` / `Audio.getMusicSmoothTime()`: the same values moving smoothly
+between the device's mix callbacks (the exact ones step by a device block, 120 ms on some phones). Never schedule
+from them: they trail the mix by up to one block, are not latency-compensated (`AudioSystem.getOutputLatency()`), and
+equal the exact ones on the deterministic and null drivers. `Audio.setMusicVolume(volume [, seconds])` and
 `Audio.setMusicPitch(pitch [, seconds])` change the music live (a duck, a slow motion): on the playing track and every
 later one, reached linearly over unscaled `seconds` (default 0); the pitch moves the beats, the callbacks and
 `getMusicTime` with it. `Audio.getMusicVolume()`, `Audio.getMusicPitch()` (1 and 1 at each Play's start). `Audio.onMusicBeat` (bar, beat) and
@@ -1522,6 +1530,7 @@ with one warning.
 ```lua run
 assert(Audio.getMusic() == "")
 assert(Audio.getMusicPosition() == nil)
+assert(Audio.getMusicSmoothPosition() == nil and Audio.getMusicSmoothTime() == 0)
 assert(Audio.advanceMusic() == false)
 Audio.setMusicPitch(0.82)
 assert(math.abs(Audio.getMusicPitch() - 0.82) < 1e-6)
@@ -2802,7 +2811,9 @@ intervalMs, loop)`, plus Action: `start()`, `pause()`, `stop()`, `isRunning()`,
 `findAnimation(name)`, `playAnimation(indexOrName [, fadeTime])`, `stopAnimations(fadeTime)`,
 `getBone(indexOrName)`, `getMorphWeight(indexOrName)`, `setMorphWeight(indexOrName, w)`,
 `resetToBindPose()`, `enabled` (rw), `filename` (ro, the file it loaded), `preserveHierarchy` (rw: set it
-before `loadModel` to give every node of the file its own GameObject), `getAnimationCount()`,
+before `loadModel` to give every node of the file its own GameObject), `removedParts` (rw, a table of node paths
+such as `{"Car/Spoiler"}`: set it before `loadModel` and those nodes and everything under them get no GameObject and
+no mesh; the file is still read whole), `getAnimationCount()`,
 `getPoseAnimator()` (the model's PoseAnimator, added when missing),
 `getHumanoidInfo()` (`{humanoid, animationType ("generic"/"humanoid"), humanScale, missing = {slot names},
 extraMapped, error?}`: its Avatar; nil without bones), `rootBoneSource` (rw: the GameObject, set as a GameObject or its id, whose
