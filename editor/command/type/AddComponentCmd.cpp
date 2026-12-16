@@ -5,6 +5,7 @@
 #include "preset/Preset.h"
 #include "component/SplineComponent.h"
 #include "component/TrailRendererComponent.h"
+#include "component/ImageComponent.h"
 #include "component/ActionComponent.h"
 #include "component/ParticleSystemComponent.h"
 #include "component/RectTransformComponent.h"
@@ -129,6 +130,16 @@ bool editor::AddComponentCmd::execute() {
             if (componentType == ComponentType::Light2DComponent){
                 if (Light2DComponent* light = scene->findComponent<Light2DComponent>(entity)){
                     light->height = Light2DComponent::NEW_HEIGHT;
+                }
+            }
+
+            // an Image added in the editor (Add Component, add_component, one a component needs)
+            // starts as a created one: Unity's, its children not inset nor clipped (#982)
+            const bool imageAdded = componentType == ComponentType::ImageComponent ||
+                std::find(required.begin(), required.end(), std::make_pair(entity, ComponentType::ImageComponent)) != required.end();
+            if (imageAdded){
+                if (ImageComponent* image = scene->findComponent<ImageComponent>(entity)){
+                    ProjectUtils::setupNewImage(*image);
                 }
             }
 

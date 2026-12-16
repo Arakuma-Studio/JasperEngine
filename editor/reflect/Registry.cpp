@@ -149,6 +149,7 @@ namespace {
         &kAreaEffector2DDesc,
         &kSurfaceEffectorDesc,
         &kSurfaceEffector2DDesc,
+        &kSliderDesc,
     };
     static_assert(std::size(kAll) == static_cast<size_t>(LAST_COMPONENT_TYPE) + 1, "a ComponentType without a description");
 
@@ -286,6 +287,7 @@ namespace {
         &kAreaEffector2DDesc,
         &kSurfaceEffectorDesc,
         &kSurfaceEffector2DDesc,
+        &kSliderDesc,
     };
 
     // the order a GameObject lists its components in (Catalog::findComponents: the exported code)
@@ -421,6 +423,7 @@ namespace {
         &kAreaEffector2DDesc,
         &kSurfaceEffectorDesc,
         &kSurfaceEffector2DDesc,
+        &kSliderDesc,
     };
 
     constexpr const EnumDesc* kEnums[] = {
@@ -439,7 +442,7 @@ namespace {
         &enums::kTerrainMacroMode, &enums::kTerrainCliffProjection, &enums::kMaterialPassOrder, &enums::kMaterialStencilCompare,
         &enums::kMaterialStencilOp, &enums::kParticleEmitterShape, &enums::kPivotPreset, &enums::kPrimitiveType,
         &enums::kProgressbarType, &enums::kReflectionProbeMode, &enums::kReflectionProbeUpdateMode, &enums::kRigidbodyMotionQuality,
-        &enums::kButtonTransition, &enums::kNavigationMode, &enums::kScriptType, &enums::kScrollbarType, &enums::kShadowCaster2DShape, &enums::kShadowUpdateMode,
+        &enums::kButtonTransition, &enums::kNavigationMode, &enums::kScriptType, &enums::kScrollbarType, &enums::kSliderDirection, &enums::kShadowCaster2DShape, &enums::kShadowUpdateMode,
         &enums::kTextureAlphaBorder, &enums::kTextureFilter, &enums::kTextureWrap, &enums::kUIDocumentRenderMode,
         &enums::kUIDocumentUpdateMode, &enums::kTextHorizontalAlignment, &enums::kTextVerticalAlignment,
         &enums::kUIEventState, &enums::kWindingOrder,

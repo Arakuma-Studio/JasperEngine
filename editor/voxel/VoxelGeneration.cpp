@@ -423,10 +423,10 @@ void VoxelGeneration::run(const std::function<bool()>& cancelled, const std::fun
     if (!data.request.dryRun) data.result.contentHash = voxel::contentHash(store);
 }
 
-VoxelGenerateResult VoxelGeneration::finish(Scene* scene, VoxelGenerateUndo* undo) {
+VoxelGenerateResult VoxelGeneration::finish(Scene* scene, VoxelGenerateUndo* undo, bool cancelled) {
     State& data = *state;
     VoxelGenerateResult out = data.result;
-    if (data.cancelled.load()) {
+    if (cancelled || data.cancelled.load()) {
         out.ok = false;
         out.error = "cancelled";
         out.message = "the generation was cancelled and nothing changed";

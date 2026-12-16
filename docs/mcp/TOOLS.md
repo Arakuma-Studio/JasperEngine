@@ -785,7 +785,7 @@ GameObject > Create: parent, name, transform, components, values ({component: {p
 | `scene` | integer or string |  |  |
 | `select` | boolean |  | Default: `true`. |
 | `targets` | array of integer or string |  |  |
-| `type` | `"empty"` \| `"bare"` \| `"cube"` \| `"plane"` \| `"quad"` \| `"wall"` \| `"mirror"` \| `"sphere"` \| `"cylinder"` \| `"cone"` \| `"capsule"` \| `"torus"` \| `"model"` \| `"terrain"` \| `"water"` \| `"camera"` \| `"directional_light"` \| `"point_light"` \| `"spot_light"` \| `"skybox"` \| `"fog"` \| `"local_volumetric_fog"` \| `"fog_zone"` \| `"post_processing_volume"` \| `"volumetric_clouds"` \| `"decal_projector"` \| `"reflection_probe"` \| `"particle_system"` \| `"force_field"` \| `"fluid_simulation"` \| `"video_player"` \| `"video_background"` \| `"points"` \| `"line_renderer"` \| `"trail_renderer"` \| `"mesh_polygon"` \| `"sprite"` \| `"tilemap"` \| `"free_tilemap"` \| `"light_2d"` \| `"shadow_caster_2d"` \| `"rigidbody2d"` \| `"rigidbody"` \| `"joint2d"` \| `"joint3d"` \| `"audio_source"` \| `"audio_source_3d"` \| `"image"` \| `"text"` \| `"button"` \| `"scrollbar"` \| `"progressbar"` \| `"input_field"` \| `"onscreen_stick"` \| `"onscreen_button"` \| `"touch_area"` \| `"panel"` \| `"polygon"` \| `"layout_group"` \| `"canvas_group"` \| `"safe_area"` \| `"ui_document"` \| `"animation"` \| `"sprite_animation"` \| `"position_tween"` \| `"rotation_tween"` \| `"scale_tween"` \| `"color_tween"` \| `"alpha_tween"` \| `"translate_tracks"` \| `"rotate_tracks"` \| `"scale_tracks"` \| `"morph_tracks"` \| `"lattice_tracks"` \| `"lattice"` |  | Default: `"empty"`. |
+| `type` | `"empty"` \| `"bare"` \| `"cube"` \| `"plane"` \| `"quad"` \| `"wall"` \| `"mirror"` \| `"sphere"` \| `"cylinder"` \| `"cone"` \| `"capsule"` \| `"torus"` \| `"model"` \| `"terrain"` \| `"water"` \| `"camera"` \| `"directional_light"` \| `"point_light"` \| `"spot_light"` \| `"skybox"` \| `"fog"` \| `"local_volumetric_fog"` \| `"fog_zone"` \| `"post_processing_volume"` \| `"volumetric_clouds"` \| `"decal_projector"` \| `"reflection_probe"` \| `"particle_system"` \| `"force_field"` \| `"fluid_simulation"` \| `"video_player"` \| `"video_background"` \| `"points"` \| `"line_renderer"` \| `"trail_renderer"` \| `"mesh_polygon"` \| `"sprite"` \| `"tilemap"` \| `"free_tilemap"` \| `"light_2d"` \| `"shadow_caster_2d"` \| `"rigidbody2d"` \| `"rigidbody"` \| `"joint2d"` \| `"joint3d"` \| `"audio_source"` \| `"audio_source_3d"` \| `"image"` \| `"text"` \| `"button"` \| `"scrollbar"` \| `"progressbar"` \| `"slider"` \| `"input_field"` \| `"onscreen_stick"` \| `"onscreen_button"` \| `"touch_area"` \| `"panel"` \| `"polygon"` \| `"layout_group"` \| `"canvas_group"` \| `"safe_area"` \| `"ui_document"` \| `"animation"` \| `"sprite_animation"` \| `"position_tween"` \| `"rotation_tween"` \| `"scale_tween"` \| `"color_tween"` \| `"alpha_tween"` \| `"translate_tracks"` \| `"rotate_tracks"` \| `"scale_tracks"` \| `"morph_tracks"` \| `"lattice_tracks"` \| `"lattice"` |  | Default: `"empty"`. |
 | `values` | object |  |  |
 
 
@@ -2123,22 +2123,23 @@ Sets how clips play, ship and where they came from, in their .meta: gain, trims,
 
 Group: `audio` (listed once `tool_groups` enables it, callable either way)
 
-You can't hear: a Play's capture as numbers. status; arm: whether the next Play captures; report: loudness, peaks, groups, numbered events and markers, an image; check: verdicts, what limits each, the fix. jasper://docs/sound.
+You can't hear: a Play's capture as numbers. status; arm: whether the next Play captures; report: loudness, peaks, groups, numbered events and markers, an image; check: verdicts, what limits each, the fix; microphone: its state, feed a test source. jasper://docs/sound.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `action` | `"status"` \| `"arm"` \| `"report"` \| `"check"` | yes |  |
-| `baseline` | string |  | A name or a session. |
+| `action` | `"status"` \| `"arm"` \| `"report"` \| `"check"` \| `"microphone"` | yes |  |
+| `baseline` | string |  |  |
 | `capture` | boolean |  | arm. |
-| `checks` | array of string |  | Default all. |
+| `checks` | array of string |  |  |
 | `end` | number |  | s. |
-| `events_limit` | integer |  | Default 200. |
+| `events_limit` | integer |  |  |
 | `expect` | array of object {align, entity, offset_ms, on, sound, within_ms} |  | What must sound. |
 | `fail_on` | `"fail"` \| `"warn"` |  | Error at this verdict or worse. |
+| `feed` | object |  |  |
 | `image` | boolean |  | Default report yes, check no. |
 | `max_seconds` | integer |  | arm. |
 | `max_width` | integer |  |  |
-| `save_baseline` | string |  | A name. |
+| `save_baseline` | string |  |  |
 | `session` | string |  | Default last; current, an id or a directory. |
 | `start` | number |  | s. |
 | `stems` | boolean |  | arm. |
@@ -3425,7 +3426,7 @@ Unity's Ragdoll Wizard on a character root: a Rigidbody, collider and swing-twis
 
 Group: `core`
 
-A UI tree from one root node {type, name, layout, text, font_size, font, text_color, outline {width, color}, shadow {offset, color, softness}, color, colors, texture, value, placeholder, direction, multiline, properties, children}. Types: panel (text = title), image, text, button (text = label, select_on_enable), input_field, progress_bar (value 0-1), scrollbar, layout_group (direction), container, polygon, safe_area (Screen.safeArea), world_marker (marker {target, offscreen}: over a world target); Input touch controls: onscreen_stick, onscreen_button, touch_area. layout {anchor, size, position, pivot, margins}: px, y DOWN from the parent's top-left; an anchor (top_left, center, top_wide, ..., stretch) pins to the parent (screen for roots), position offsets; stretch + margins [l,t,r,b] fills. Colors linear. canvas_group: true | {alpha, ...}.
+A UI tree from one root node {type, name, layout, text, font_size, font, text_color, outline {width, color}, shadow {offset, color, softness}, color, colors, texture, value, placeholder, direction, multiline, properties, children}. Types: panel (text = title), image, text, button (text = label, select_on_enable), input_field, progress_bar (0-1), scrollbar, slider (min, max, whole_numbers), layout_group (direction), container, polygon, safe_area, world_marker (marker {target, offscreen}: over a world target); Input touch controls: onscreen_stick, onscreen_button, touch_area. layout {anchor, size, position, pivot, margins}: px, y DOWN from the parent's top-left; an anchor (top_left, center, top_wide, ..., stretch) pins to the parent, position offsets; stretch + margins [l,t,r,b] fills. Colors linear. canvas_group: true | {alpha, ...}.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
