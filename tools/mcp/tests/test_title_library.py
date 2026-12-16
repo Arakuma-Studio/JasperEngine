@@ -36,21 +36,14 @@ FAMILY_3D = {"minimal": 1}      # §6.8's catalogue gives Minimal one 3D look (s
 S: dict = {}
 
 
-async def setup(ed: Editor, part: int | None = None) -> None:
-    if S.get("ed") is not ed:
-        S.clear()
-        S["ed"] = ed
-    elif ed.scratch and part is not None:
-        # A local run can share one editor across parts. Title documents live until the project changes.
-        await ed.call("create_project", path=str(ed.scratch.root / f"gate-{part}"), name="Title Library Gate",
-                      template="empty", unsaved="discard")
-        S["switched"] = True
-    elif S.pop("switched", False):
-        await ed.call("open_project", path=str(ed.project), unsaved="discard")
-    else:
-        return
+async def setup(ed: Editor) -> dict:
+    if S.get("ed") is ed:
+        return S
+    S.clear()
+    S["ed"] = ed
     await ed.call("tool_groups", enable=["title_art"])
     await ed.call("set_project_settings", values={"title_art.auto_bake": False})
+    return S
 
 
 async def rows(ed: Editor, kind: str) -> list:
@@ -120,7 +113,7 @@ async def render_once(ed: Editor, path: str) -> None:
 
 
 async def gate(ed: Editor, part: int, parts: int):
-    await setup(ed, part)
+    await setup(ed)
     counts = {"looks": [0, 0], "color_schemes": [0, 0], "templates": [0, 0]}   # checked, unavailable
     reasons: dict = {}
     dropped: dict = {}
