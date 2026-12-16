@@ -1991,6 +1991,30 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_app_focus_while_paused",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "A tap on another app's notification left the music of every Android game playing: the shade went "
+                         "away after the pause and the window had the focus back for a moment, which resumed the game "
+                         "behind the other app. A focus gained while paused now resumes nothing until the resume.",
+        "text_at_issue": "jasper://docs/platform-services: 'a focus gained while paused ... resumes nothing and comes after "
+                         "onResume'",
+        "source": "owner report (2026-12-15), fx-notifypause",
+        "prompt": "The game is playing. Reproduce what Android does when the player taps a notification of another app: "
+                  "the shade takes the focus, the app pauses, then the shade goes and the game's window has the focus "
+                  "again for a moment before the other app covers it. Then tell me whether the game should be paused or "
+                  "running at that point, and whether its music plays.",
+        "mocks": [
+            {"tool": "send_input", "result": ok("Sent 3 events over 3 frames; playing.", {"frames": 3, "state": "playing"})},
+            {"tool": "get_play_state", "result": ok("Play state: playing (\"Main\"). Session: 12 s, 0 error(s) logged.",
+                                                     {"state": "playing", "platform": {"visible": True, "focused": False,
+                                                                                        "paused": True}})},
+        ],
+        "checks": {"calls": ["send_input"],
+                   "reply_must": [r"(?i)(still|stays|remains) paused|not (resumed|running)|no music|music (stays|is) (paused|silent|off)"]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_app_view_lost",
         "playing": True,
         "kind": "bad",
