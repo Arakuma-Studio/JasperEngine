@@ -255,13 +255,19 @@ async def test_reimport_of_a_scale_factor_model_keeps_its_cooked_size(ed: Editor
     # the reimport ended and would reload the copies again)
     fbx.write_text(text + "\n; touched\n")
     await ed.call("sync_files", paths=[fbx.relative_to(ed.project).as_posix()])
-    await ed.call("reimport_models", paths=[fbx.relative_to(ed.project).as_posix()], wait=False)
+    started = await ed.call("reimport_models", paths=[fbx.relative_to(ed.project).as_posix()], wait=False)
+    ed.check(started.get("job_id") and started.get("status") == "running", f"wait false returns a running job: {started!r}")
     info = await ed.call("get_model_info", scene=sid, entity=model)
     if info.get("bounds"):
         near(info["bounds"]["local"]["size"], size, "the size right after the reimport")
     await ed.call("save_scene", scene=sid, allow_data_loss=True)
     ed.check_eq(sorted(bounds_lines(path.read_text(encoding="utf-8"))), sorted(before), "a save right after the reimport")
 
+    job = await ed.call("get_job", job_id=started["job_id"])
+    while job["status"] == "running":
+        await ed.call("wait", frames=1)
+        job = await ed.call("get_job", job_id=started["job_id"])
+    ed.check_eq(job["status"], "succeeded", f"the reimport job: {job!r}")
     near((await model_info(ed, model, scene=sid))["bounds"]["local"]["size"], size, "the size once the new cook landed")
     await ed.call("wait", frames=10)
     await ed.call("save_scene", scene=sid, allow_data_loss=True)

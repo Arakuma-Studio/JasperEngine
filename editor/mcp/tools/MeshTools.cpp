@@ -16,6 +16,7 @@
 #include "mcp/McpRefs.h"
 #include "mcp/McpRegistry.h"
 #include "mcp/McpSchema.h"
+#include "mcp/McpValues.h"
 
 #include "EditorHost.h"
 #include "Project.h"
@@ -26,6 +27,7 @@
 #include "model/ModelAudit.h"
 #include "model/ModelSettingsEdit.h"
 #include "pose/PoseRigProvider.h"
+#include "reload/HotReloadService.h"
 #include "util/FileUtils.h"
 #include "util/FbxImporter.h"
 #include "window/ProjectWindow.h"
@@ -38,6 +40,7 @@
 #include <set>
 #include <thread>
 #include <tuple>
+#include <utility>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -180,14 +183,57 @@ bool settingsEditArg(const CallPtr& call, const Json& settings, const Json& rese
     return true;
 }
 
-// Polls the cook queue off the main thread until these cooks are terminal, then builds the
-// result on the main thread: the job ends there
+// A cook can finish before its FBX reload reaches the scene. The reload can itself ask for an
+// import. Check the same state as get_model_info on the live copies, since a scene or a copy
+// can go away while the job runs. Main thread, only the files of this job.
+bool fbxReloadsPending(Project* project, const std::vector<fs::path>& files) {
+    if (!HotReloadService::get().idleFor(files)) return true;
+    for (const fs::path& file : files)
+        if (project->isModelImportPending(file)) return true;
+    for (SceneProject* sp : project->getScenesAndPrefabStages()) {
+        if (!sp->scene || !sp->scene->isComponentRegistered<ModelComponent>()) continue;
+        auto models = sp->scene->getComponentArray<ModelComponent>();
+        for (size_t i = 0; i < models->size(); i++) {
+            const ModelComponent& model = models->getComponentFromIndex(i);
+            if (model.filename.empty() || !std::binary_search(files.begin(), files.end(), project->resolveAssetPath(model.filename))) continue;
+            if (McpValues::isModelLoading(project, sp->id, models->getEntity(i))) return true;
+        }
+    }
+    return false;
+}
+
+void finishModelCookJob(const JobPtr& job, std::vector<fs::path> files, std::function<void(const JobPtr&)> finish) {
+    if (job->cancelRequested()) {
+        job->markCancelled("Cancelled: the cooks go on in the background.");
+        return;
+    }
+    // Only the editor runs scene reloads. A command-line host can run posted tasks inline.
+    if (!files.empty() && getEditorHost().drawsScenes()) {
+        Project* project = ModelCookQueue::get().getProject();
+        if (!project || !project->isInsideAssetsPath(files.front())) {
+            job->markCancelled();
+            return;
+        }
+        if (fbxReloadsPending(project, files)) {
+            // Let the frame apply the reload before checking again. wait=false returns the job
+            // immediately and get_job observes the same completion as a waiting call.
+            getEditorHost().enqueueMainThreadTask([job, files = std::move(files), finish = std::move(finish)]() mutable {
+                finishModelCookJob(job, std::move(files), std::move(finish));
+            });
+            return;
+        }
+    }
+    finish(job);
+}
+
+// Poll the cook queue off the main thread. The reloads and the result belong to the main thread.
 void finishWhenCooked(const JobPtr& job, const std::vector<std::string>& paths, const std::vector<ModelFamily>& families,
-                      std::function<void(const JobPtr&)> finish, std::function<bool()> alsoPending = nullptr) {
-    std::thread([job, paths, families, finish, alsoPending]() {
+                      std::function<void(const JobPtr&)> finish, std::vector<fs::path> fbxPaths = {}) {
+    std::sort(fbxPaths.begin(), fbxPaths.end());
+    std::thread([job, paths, families, finish = std::move(finish), fbxPaths = std::move(fbxPaths)]() mutable {
         ModelCookQueue& queue = ModelCookQueue::get();
         while (!job->cancelRequested()) {
-            bool pending = alsoPending && alsoPending();
+            bool pending = false;
             int done = 0;
             for (const std::string& path : paths)
                 for (ModelFamily family : families) {
@@ -198,12 +244,8 @@ void finishWhenCooked(const JobPtr& job, const std::vector<std::string>& paths, 
             if (!pending) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
-        editor::getEditorHost().enqueueMainThreadTask([job, finish]() {
-            if (job->cancelRequested()) {
-                job->markCancelled("Cancelled: the cooks go on in the background.");
-                return;
-            }
-            finish(job);
+        getEditorHost().enqueueMainThreadTask([job, finish = std::move(finish), fbxPaths = std::move(fbxPaths)]() mutable {
+            finishModelCookJob(job, std::move(fbxPaths), std::move(finish));
         });
     }).detach();
 }
@@ -490,11 +532,7 @@ void setModelImportSettingsTool(const CallPtr& call) {
             }
             if (failed) job->fail(text, result);
             else job->succeed(text, result);
-        }, [project, fbxPaths]() {
-            for (const fs::path& fbx : fbxPaths)
-                if (project->isModelImportPending(fbx)) return true;
-            return false;
-        });
+        }, fbxPaths);
         replyWhenJobDone(call, job, args.value("wait", true), 300.0, [](const McpJob& finished) {
             Json data = finished.result();
             data["job_id"] = finished.id();
@@ -530,9 +568,12 @@ void reimportModelsTool(const CallPtr& call) {
             }
         }
         if (families.empty()) families = {ModelFamily::Desktop};
+        std::vector<fs::path> fbxPaths;
         for (const std::string& path : paths) {
             // an explicit reimport: the model takes the current humanoid naming rules
-            PoseRigProvider::adoptNameRules(project, project->getAssetsPath() / FileUtils::pathFromUtf8(path));
+            const fs::path absolute = project->resolveAssetPath(FileUtils::pathFromUtf8(path));
+            PoseRigProvider::adoptNameRules(project, absolute);
+            if (FbxImporter::isFbxFile(absolute)) fbxPaths.push_back(absolute);
             queue.invalidate(path);
             for (ModelFamily family : families) queue.request(path, family, ModelCookQueue::Selected);
         }
@@ -545,7 +586,7 @@ void reimportModelsTool(const CallPtr& call) {
                                      (failed ? ", " + std::to_string(failed) + " failed (each record names its error)." : ".");
             if (failed) job->fail(text, {{"models", models}});
             else job->succeed(text, {{"models", models}});
-        });
+        }, std::move(fbxPaths));
         replyWhenJobDone(call, job, args.value("wait", true), 300.0, [](const McpJob& finished) {
             Json data = finished.result();
             data["job_id"] = finished.id();
