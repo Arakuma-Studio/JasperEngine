@@ -22,14 +22,18 @@
 
 using namespace jasperengine;
 
-Scene scene;
-UIDocument form(&scene);
+// Made by init: Android runs init again in the same process when the activity is made again (a
+// relaunch: tools/android-emulator-test.sh --task-relaunch), on a new engine run, so the first run's
+// scene is left behind rather than filled a second time
+Scene* scene = nullptr;
 
 JASPERENGINE_INIT void init(){
+    scene = new Scene();
+    UIDocument* form = new UIDocument(scene);
     Engine::setCanvasSize(1000, 480);
-    Engine::setScene(&scene);
+    Engine::setScene(scene);
 
-    form.setFilename("form/form.html");
+    form->setFilename("form/form.html");
     ScriptEntry entry;
     entry.type = ScriptType::LUA;
     entry.path = "FormUI.lua";
@@ -37,6 +41,6 @@ JASPERENGINE_INIT void init(){
     entry.enabled = true;
     ScriptComponent scripts;
     scripts.scripts.push_back(entry);
-    form.addComponent<ScriptComponent>(scripts);
-    LuaBinding::initializeLuaScripts(&scene);
+    form->addComponent<ScriptComponent>(scripts);
+    LuaBinding::initializeLuaScripts(scene);
 }

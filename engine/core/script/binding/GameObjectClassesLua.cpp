@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "LuaBinding.h"
+#include "LuaComponentSetters.h"
 #include "script/binding/LocalizationArgsLua.h"
 #include "component/MeshComponent.h"
 #include "component/Transform.h"
@@ -88,6 +89,7 @@
 #include "Button.h"
 #include "Panel.h"
 #include "Scrollbar.h"
+#include "Slider.h"
 #include "Progressbar.h"
 #include "InputField.h"
 #include "object/ui/OnScreenControls.h"
@@ -3346,6 +3348,40 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("loadModel", &Model::loadModel)
         .addProperty("filename", &Model::getFilename)
         .addProperty("preserveHierarchy", &Model::isPreserveHierarchy, &Model::setPreserveHierarchy)
+        // Removed Parts (#1061): a table of node paths, read by the next load (set it before loadModel)
+        .addProperty("removedParts",
+            +[](const Model* self, lua_State* L) -> luabridge::LuaRef {
+                luabridge::LuaRef table = luabridge::newTable(L);
+                const std::vector<std::string> parts = self->getRemovedParts();
+                for (size_t i = 0; i < parts.size(); i++) table[(int)i + 1] = parts[i];
+                return table;
+            },
+            +[](Model* self, lua_State* L) {
+                // read off the stack without a LuaRef: luaL_error longjmps over its destructor
+                const int index = lua_gettop(L);
+                if (!lua_istable(L, index)){
+                    luaL_error(L, "Model.removedParts: a table of node paths (strings)");
+                    return;
+                }
+                const lua_Integer count = (lua_Integer)lua_rawlen(L, index);
+                // checked before any C++ object holds memory, for the same reason
+                for (lua_Integer i = 1; i <= count; i++){
+                    lua_rawgeti(L, index, i);
+                    const bool text = lua_type(L, -1) == LUA_TSTRING;
+                    lua_pop(L, 1);
+                    if (!text){
+                        luaL_error(L, "Model.removedParts: element %d is not a string (a node path)", (int)i);
+                        return;
+                    }
+                }
+                std::vector<std::string> parts;
+                for (lua_Integer i = 1; i <= count; i++){
+                    lua_rawgeti(L, index, i);
+                    parts.emplace_back(lua_tostring(L, -1));
+                    lua_pop(L, 1);
+                }
+                self->setRemovedParts(parts);
+            })
         // Wear on Skeleton: the GameObject whose Model's bones the skins use (set: a GameObject or its id); nil: its own
         .addProperty("rootBoneSource",
             +[](const Model* self, lua_State* L) -> luabridge::LuaRef {
@@ -4077,19 +4113,40 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .deriveClass<RectTransform, GameObject>("RectTransform")
         .addConstructor(sceneconstructors::ofScene<RectTransform>(), sceneconstructors::ofEntity<RectTransform>())
         .addProperty("enabled", &RectTransform::isEnabled, &RectTransform::setEnabled)
-        .addFunction("setSize", &RectTransform::setSize)
-        .addProperty("width", &RectTransform::getWidth, &RectTransform::setWidth)
-        .addProperty("height", &RectTransform::getHeight, &RectTransform::setHeight)
+        // whole UI units: a Lua number is rounded to the nearest (luaRoundedValue)
+        .addFunction("setSize", +[](RectTransform* self, double width, double height, lua_State* L) {
+            const unsigned int w = luaRoundedValue<unsigned int>(L, width, "width");
+            self->setSize(w, luaRoundedValue<unsigned int>(L, height, "height"));
+        })
+        .addProperty("width", &RectTransform::getWidth, +[](RectTransform* self, double value, lua_State* L) {
+            self->setWidth(luaRoundedValue<unsigned int>(L, value, "width"));
+        })
+        .addProperty("height", &RectTransform::getHeight, +[](RectTransform* self, double value, lua_State* L) {
+            self->setHeight(luaRoundedValue<unsigned int>(L, value, "height"));
+        })
         .addFunction("setAnchorPoints", &RectTransform::setAnchorPoints)
         .addProperty("anchorPointLeft", &RectTransform::getAnchorPointLeft, &RectTransform::setAnchorPointLeft)
         .addProperty("anchorPointTop", &RectTransform::getAnchorPointTop, &RectTransform::setAnchorPointTop)
         .addProperty("anchorPointRight", &RectTransform::getAnchorPointRight, &RectTransform::setAnchorPointRight)
         .addProperty("anchorPointBottom", &RectTransform::getAnchorPointBottom, &RectTransform::setAnchorPointBottom)
-        .addFunction("setAnchorOffsets", &RectTransform::setAnchorOffsets)
-        .addProperty("anchorOffsetLeft", &RectTransform::getAnchorOffsetLeft, &RectTransform::setAnchorOffsetLeft)
-        .addProperty("anchorOffsetTop", &RectTransform::getAnchorOffsetTop, &RectTransform::setAnchorOffsetTop)
-        .addProperty("anchorOffsetRight", &RectTransform::getAnchorOffsetRight, &RectTransform::setAnchorOffsetRight)
-        .addProperty("anchorOffsetBottom", &RectTransform::getAnchorOffsetBottom, &RectTransform::setAnchorOffsetBottom)
+        .addFunction("setAnchorOffsets", +[](RectTransform* self, double left, double top, double right, double bottom, lua_State* L) {
+            const int l = luaRoundedValue<int>(L, left, "anchorOffsetLeft");
+            const int t = luaRoundedValue<int>(L, top, "anchorOffsetTop");
+            const int r = luaRoundedValue<int>(L, right, "anchorOffsetRight");
+            self->setAnchorOffsets(l, t, r, luaRoundedValue<int>(L, bottom, "anchorOffsetBottom"));
+        })
+        .addProperty("anchorOffsetLeft", &RectTransform::getAnchorOffsetLeft, +[](RectTransform* self, double value, lua_State* L) {
+            self->setAnchorOffsetLeft(luaRoundedValue<int>(L, value, "anchorOffsetLeft"));
+        })
+        .addProperty("anchorOffsetTop", &RectTransform::getAnchorOffsetTop, +[](RectTransform* self, double value, lua_State* L) {
+            self->setAnchorOffsetTop(luaRoundedValue<int>(L, value, "anchorOffsetTop"));
+        })
+        .addProperty("anchorOffsetRight", &RectTransform::getAnchorOffsetRight, +[](RectTransform* self, double value, lua_State* L) {
+            self->setAnchorOffsetRight(luaRoundedValue<int>(L, value, "anchorOffsetRight"));
+        })
+        .addProperty("anchorOffsetBottom", &RectTransform::getAnchorOffsetBottom, +[](RectTransform* self, double value, lua_State* L) {
+            self->setAnchorOffsetBottom(luaRoundedValue<int>(L, value, "anchorOffsetBottom"));
+        })
         .addProperty("positionXOffset", &RectTransform::getPositionXOffset, &RectTransform::setPositionXOffset)
         .addProperty("positionYOffset", &RectTransform::getPositionYOffset, &RectTransform::setPositionYOffset)
         .addProperty("positionOffset", &RectTransform::getPositionOffset, &RectTransform::setPositionOffset)
@@ -4294,8 +4351,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .deriveClass<Text, RectTransform>("Text")
         .addConstructor(sceneconstructors::ofScene<Text>(), sceneconstructors::ofEntity<Text>())
         // the box, laid out first when the text, font or size changed (S94 F25)
-        .addProperty("width", &Text::getWidth, +[](Text* self, unsigned int width) { self->setWidth(width); })
-        .addProperty("height", &Text::getHeight, +[](Text* self, unsigned int height) { self->setHeight(height); })
+        .addProperty("width", &Text::getWidth, +[](Text* self, double width, lua_State* L) { self->setWidth(luaRoundedValue<unsigned int>(L, width, "width")); })
+        .addProperty("height", &Text::getHeight, +[](Text* self, double height, lua_State* L) { self->setHeight(luaRoundedValue<unsigned int>(L, height, "height")); })
         .addFunction("updateLayout", &Text::updateLayout)
         .addProperty("anchorHorizontal", &Text::getAnchorHorizontal, &Text::setAnchorHorizontal)
         .addProperty("anchorVertical", &Text::getAnchorVertical, &Text::setAnchorVertical)
@@ -4567,6 +4624,10 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             luabridge::overload<const Texture&>(&Image::setTexture))
         .addFunction("getTexture", &Image::getTexture)
         .addProperty("textureScaleFactor", &Image::getTextureScaleFactor, &Image::setTextureScaleFactor)
+        // #981, #982 (an Image made here starts with both true: the layout scripts had before)
+        .addProperty("pixelsPerUnitMultiplier", &Image::getPixelsPerUnitMultiplier, &Image::setPixelsPerUnitMultiplier)
+        .addProperty("childrenInsideMargins", &Image::isChildrenInsideMargins, &Image::setChildrenInsideMargins)
+        .addProperty("clipChildren", &Image::isClipChildren, &Image::setClipChildren)
         .addProperty("color", &Image::getColor, (void(Image::*)(Vector4))&Image::setColor)
         .addFunction("setColor", 
             luabridge::overload<const float, const float, const float>(&Image::setColor),
@@ -4772,6 +4833,22 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             luabridge::overload<int>(&Progressbar::setFillMargin),
             luabridge::overload<int, int, int, int>(&Progressbar::setFillMargin))
         .addFunction("getProgressbarComponent", &Progressbar::getComponent<ProgressbarComponent>)
+        .endClass();
+
+    luabridge::getGlobalNamespace(L)
+        .deriveClass<Slider, RectTransform>("Slider")
+        .addConstructor(sceneconstructors::ofScene<Slider>(), sceneconstructors::ofEntity<Slider>())
+        .addProperty("value", &Slider::getValue, &Slider::setValue)
+        .addFunction("setValueWithoutNotify", &Slider::setValueWithoutNotify)
+        .addProperty("normalizedValue", &Slider::getNormalizedValue, &Slider::setNormalizedValue)
+        .addProperty("minValue", &Slider::getMinValue, &Slider::setMinValue)
+        .addProperty("maxValue", &Slider::getMaxValue, &Slider::setMaxValue)
+        .addProperty("wholeNumbers", &Slider::isWholeNumbers, &Slider::setWholeNumbers)
+        .addProperty("direction", &Slider::getDirection, &Slider::setDirection)
+        .addProperty("interactable", &Slider::isInteractable, &Slider::setInteractable)
+        .addProperty("fillRect", &Slider::getFillRect, &Slider::setFillRect)
+        .addProperty("handleRect", &Slider::getHandleRect, &Slider::setHandleRect)
+        .addFunction("getSliderComponent", &Slider::getComponent<SliderComponent>)
         .endClass();
 
     luabridge::getGlobalNamespace(L)

@@ -36,6 +36,7 @@
 #include "window/CanvasScalerFields.h"
 #include "audio/LoudnessMonitor.h"
 #include "command/type/AudioSettingsCmd.h"
+#include "audio/AudioCookSettings.h"
 #include "audio/AudioMixer.h"
 #include "subsystem/AudioSystem.h"
 #include "EditorHost.h"
@@ -249,6 +250,7 @@ enum class ProjectCategory {
     Dialogue,
     Time,
     PresetManager,   // scene-check-presets-build-content R25 (ProjectSettingsPresets.cpp)
+    UI,              // #984: Default Font
     Count
 };
 
@@ -842,6 +844,10 @@ static const char* const buildMethodLabels[] = {"Auto", "Prebuilt Player", "Comp
 // the default first (AndroidFormat: aab), the universal APK last (an explicit choice)
 static const char* const androidPackageFormats[] = {"aab", "apk-per-abi", "apk"};
 static const char* const androidPackageFormatLabels[] = {"App Bundle (AAB, Google Play)", "One APK per ABI", "Universal APK (every ABI)"};
+// Unity's Debug Symbols words (Android Build Settings), with what Google Play then shows
+static const char* const androidDebugSymbols[] = {"full", "symbol_table", "none"};
+static const char* const androidDebugSymbolsLabels[] = {"Debugging (full: function names, files and lines)",
+                                                        "Public (symbol table: function names)", "Disabled (none)"};
 static const char* const iosExportMethods[] = {"development", "ad-hoc", "app-store", "enterprise"};
 
 template<size_t N>
@@ -1094,6 +1100,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_scalingModeIndex = findScalingIndex(project->getScalingMode());
     m_pixelsPerUnit = project->getPixelsPerUnit();
     m_bitmapTextCacheMiB = project->getBitmapTextCacheMiB();
+    m_uiDefaultFont = project->getUIDefaultFont();
     m_uiScale = project->getUIScale();
     m_textureStrategyIndex = findTextureStrategyIndex(project->getTextureStrategy());
     m_vsyncEnabled = project->isVSyncEnabled();
@@ -1184,6 +1191,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     snprintf(m_applicationVersionBuffer, sizeof(m_applicationVersionBuffer), "%s", application.version.c_str());
     m_applicationBuild = static_cast<int>(application.build);
     m_allowInsecureHttp = application.allowInsecureHttp;
+    snprintf(m_microphoneUsageBuffer, sizeof(m_microphoneUsageBuffer), "%s", application.microphoneUsageDescription.c_str());
 
     const WebProjectSettings& web = project->getWebProjectSettings();
     snprintf(m_webApplicationNameBuffer, sizeof(m_webApplicationNameBuffer), "%s", web.applicationName.c_str());
@@ -1248,6 +1256,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_androidAllowBackup = android.allowBackup;
     m_androidFullscreen = android.fullscreen;
     m_androidPackageFormatIndex = indexOfName(androidPackageFormats, android.packageFormat);
+    m_androidDebugSymbolsIndex = indexOfName(androidDebugSymbols, android.debugSymbols);
     m_androidKeystorePath = android.keystorePath;
     snprintf(m_androidKeystoreAliasBuffer, sizeof(m_androidKeystoreAliasBuffer), "%s", android.keystoreAlias.c_str());
     snprintf(m_androidDebugPackageSuffixBuffer, sizeof(m_androidDebugPackageSuffixBuffer), "%s", android.debugPackageSuffix.c_str());
@@ -1422,6 +1431,7 @@ void ProjectSettingsWindow::drawSettings() {
         case ProjectCategory::Time: drawTimeSettings(); break;
         case ProjectCategory::Dialogue: drawDialogueSettings(); break;
         case ProjectCategory::PresetManager: drawPresetManagerSettings(); break;
+        case ProjectCategory::UI: drawUISettings(); break;
         default: break;
     }
     settingsui::endPage();
@@ -2021,6 +2031,16 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 ImGui::Checkbox("##AllowInsecureHttp", &m_allowInsecureHttp);
                 endSettingsRow("Plain http:// URLs other than localhost. Off: they fail with insecure_http on every platform; "
                     "exports set Android cleartext and iOS ATS to match.");
+            }
+            if (settingsui::beginRow("player.microphone_usage_description")) {
+                if (projectBeginSettingsRow("Microphone Usage Description", m_microphoneUsageBuffer[0] != 0)) {
+                    m_microphoneUsageBuffer[0] = 0;
+                }
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                ImGui::InputTextWithHint("##MicrophoneUsageDescription", "Empty: no microphone", m_microphoneUsageBuffer, sizeof(m_microphoneUsageBuffer));
+                endSettingsRow("Why the game records the player (iOS and macOS show it in their prompt). Set, it also turns the "
+                    "microphone on for Android, Windows, Linux and the Web, which show no text: exports add RECORD_AUDIO and "
+                    "the Apple usage string. Empty: no microphone anywhere, editor Play included (Microphone answers not_declared).");
             }
 
             ImGui::EndTable();
@@ -4249,6 +4269,41 @@ void ProjectSettingsWindow::drawTimeSettings() {
     endSettingsPanel();
 }
 
+void ProjectSettingsWindow::drawUISettings() {
+    if (beginSettingsPanel("##UISettingsPanel")) {
+        if (beginSettingsTable("##SettingsTable")) {
+            if (settingsui::beginRow("ui.default_font")) {
+                if (projectBeginSettingsRow("Default Font", !m_uiDefaultFont.empty()))
+                    m_uiDefaultFont.clear();
+                const ImGuiStyle& style = ImGui::GetStyle();
+                const float browseWidth = ImGui::CalcTextSize("Browse").x + style.FramePadding.x * 2.0f;
+                const float clearWidth = ImGui::CalcTextSize("Clear").x + style.FramePadding.x * 2.0f;
+                const float pathWidth = std::max(1.0f, ImGui::GetContentRegionAvail().x - browseWidth - clearWidth - style.ItemSpacing.x * 2.0f - helpMarkerWidth());
+                Widgets::pathDisplay("##UIDefaultFontPath", m_uiDefaultFont.empty() ? fs::path("<Engine font>") : fs::path(m_uiDefaultFont),
+                                     Vector2(pathWidth, ImGui::GetFrameHeight()));
+                ImGui::SameLine();
+                if (ImGui::Button("Browse##uidefaultfont")) {
+                    const std::string selected = FileDialogs::openFileDialog(m_project->getAssetsPath().string(), FILE_DIALOG_FONT, false);
+                    if (!selected.empty()) {
+                        std::string path, error;
+                        if (m_project->normalizeUIDefaultFont(selected, path, error)) m_uiDefaultFont = path;
+                        else Out::error("Default Font: %s", error.c_str());
+                    }
+                }
+                ImGui::SameLine();
+                ImGui::BeginDisabled(m_uiDefaultFont.empty());
+                if (ImGui::Button("Clear##uidefaultfont")) m_uiDefaultFont.clear();
+                ImGui::EndDisabled();
+                endSettingsRow("The font of every Text that names none (TextMesh Pro's Default Font Asset): a Text's own font comes first, "
+                    "then the game language's font (Localization), then this, then the engine font. Every open scene follows a change; "
+                    "builds ship it. TrueType or OpenType only.");
+            }
+            ImGui::EndTable();
+        }
+    }
+    endSettingsPanel();
+}
+
 void ProjectSettingsWindow::drawLocalizationSettings() {
     if (beginSettingsPanel("##LocalizationSettingsPanel")) {
         if (beginSettingsTable("##SettingsTable")) {
@@ -5749,6 +5804,16 @@ void ProjectSettingsWindow::drawAndroidSettings() {
                        "Universal APK: one installable file with every selected ABI's libraries (several times the download).");
     }
 
+    if (settingsui::beginRow("android.debug_symbols")) {
+        if (projectBeginSettingsRow("Debug Symbols", m_androidDebugSymbolsIndex != 0)) m_androidDebugSymbolsIndex = 0;
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        ImGui::Combo("##AndroidDebugSymbols", &m_androidDebugSymbolsIndex, androidDebugSymbolsLabels, IM_ARRAYSIZE(androidDebugSymbolsLabels));
+        endSettingsRow("What a release App Bundle carries for Google Play's crash reports. Debugging: function names, files and lines "
+                       "(the largest upload). Public: function names. Disabled: addresses only. Every build keeps the full symbols "
+                       "in .jasperengine/symbols, which Publish copies. No effect on a prebuilt player's build: its bundle carries no "
+                       "symbols (the player's are a download of their own), nor on APKs and Development Builds.");
+    }
+
     if (settingsui::beginRow("android.keystore_path")) {
         drawProjectFilePathSetting(m_project, "Keystore", "The keystore that signs release builds. Its passwords are asked when you build "
             "(or JASPER_ANDROID_KS_PASS / JASPER_ANDROID_KEY_PASS) and never saved. None: the debug keystore signs it.",
@@ -7203,6 +7268,8 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->setScalingMode(scalingModeValues[m_scalingModeIndex]);
     m_project->setPixelsPerUnit(m_pixelsPerUnit);
     m_project->setBitmapTextCacheMiB(m_bitmapTextCacheMiB);
+    if (m_project->getUIDefaultFont() != m_uiDefaultFont)
+        m_project->setUIDefaultFont(m_uiDefaultFont);
     if (m_project->getUIScale() != m_uiScale)
         m_project->setUIScale(m_uiScale);
     m_project->setTextureStrategy(textureStrategyValues[m_textureStrategyIndex]);
@@ -7263,6 +7330,17 @@ bool ProjectSettingsWindow::applySettings() {
     }
     application.build = static_cast<unsigned int>(std::max(1, m_applicationBuild));
     application.allowInsecureHttp = m_allowInsecureHttp;
+    // Microphone Usage Description: one undoable step of the project history (it decides what exports declare)
+    {
+        std::string usage = application.microphoneUsageDescription;
+        applyTextBuffer(usage, m_microphoneUsageBuffer);
+        if (usage != application.microphoneUsageDescription) {
+            auto* command = new ProjectSettingsValuesCmd(m_project, {{"player.microphone_usage_description", mcp::Json(usage)}},
+                                                         "Change Microphone Usage Description");
+            command->setNoMerge();
+            m_project->getProjectCommandHistory()->addCommand(command);
+        }
+    }
 
     m_project->setScriptDirs(m_scriptDirs);
     if (m_cxxStandardIndex < 0 || m_cxxStandardIndex >= cxxStandardCount) {
@@ -7428,6 +7506,7 @@ bool ProjectSettingsWindow::applySettings() {
     android.allowBackup = m_androidAllowBackup;
     android.fullscreen = m_androidFullscreen;
     android.packageFormat = androidPackageFormats[std::clamp(m_androidPackageFormatIndex, 0, static_cast<int>(IM_ARRAYSIZE(androidPackageFormats)) - 1)];
+    android.debugSymbols = androidDebugSymbols[std::clamp(m_androidDebugSymbolsIndex, 0, static_cast<int>(IM_ARRAYSIZE(androidDebugSymbols)) - 1)];
     android.keystorePath = m_androidKeystorePath;
     applyTextBuffer(android.keystoreAlias, m_androidKeystoreAliasBuffer);
     if (isAndroidPackageSuffixValid(m_androidDebugPackageSuffixBuffer) || m_androidDebugPackageSuffixBuffer[0] == '\0')

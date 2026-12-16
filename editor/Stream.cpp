@@ -3,7 +3,9 @@
 
 #include "preset/Preset.h"
 #include "Stream.h"
+#include "audio/AudioCookSettings.h"
 #include "util/BuildGlob.h"
+#include "export/AndroidNativeBuild.h"
 #include "export/SizeBudget.h"
 #include "pixelart/PixelColor.h"
 #include "pixelart/ScreenTransition.h"
@@ -2873,6 +2875,9 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     // absent = Follow Game Canvas (projects from before the Canvas Scaler stay unchanged)
     if (project->getUIScale() != CanvasScalerSettings())
         root["uiScale"] = encodeCanvasScaler(project->getUIScale());
+    // absent = the engine font (#984)
+    if (!project->getUIDefaultFont().empty())
+        root["uiDefaultFont"] = project->getUIDefaultFont();
     root["textureStrategy"] = textureStrategyToString(project->getTextureStrategy());
     root["vsync"] = project->isVSyncEnabled();
     // absent = on (projects from before Dynamic Batching)
@@ -3415,6 +3420,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (application.version != defaultApplication.version) applicationNode["version"] = application.version;
         if (application.build != defaultApplication.build) applicationNode["build"] = application.build;
         if (application.allowInsecureHttp != defaultApplication.allowInsecureHttp) applicationNode["allowInsecureHttp"] = application.allowInsecureHttp;
+        if (!application.microphoneUsageDescription.empty()) applicationNode["microphoneUsageDescription"] = application.microphoneUsageDescription;
         if (applicationNode.size() != 0) root["application"] = applicationNode;
     }
 
@@ -3577,6 +3583,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
             androidNode["keystore"] = keystoreNode;
         }
         if (!android.debugPackageSuffix.empty()) androidNode["debugPackageSuffix"] = android.debugPackageSuffix;
+        if (android.debugSymbols != defaults.debugSymbols) androidNode["debugSymbols"] = android.debugSymbols;
         encodeStringList(androidNode, "gradleDependencies", android.gradleDependencies);
         encodeStringList(androidNode, "gradleRepositories", android.gradleRepositories);
         encodeStringList(androidNode, "gradleProperties", android.gradleProperties);
@@ -3883,6 +3890,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
     }
 
     project->setUIScale(decodeCanvasScaler(node["uiScale"]));
+    project->setUIDefaultFont(node["uiDefaultFont"] && node["uiDefaultFont"].IsScalar() ? node["uiDefaultFont"].Scalar() : std::string());
 
     if (node["textureStrategy"]) {
         project->setTextureStrategy(decodeEnum(node, "textureStrategy", StreamSchema::textureStrategy()));
@@ -4681,6 +4689,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         if (applicationNode["version"]) application.version = applicationNode["version"].as<std::string>();
         if (applicationNode["build"]) application.build = std::max(1u, YamlNumbers::as<unsigned int>(applicationNode["build"]));
         if (applicationNode["allowInsecureHttp"].IsDefined()) application.allowInsecureHttp = YamlNumbers::as<bool>(applicationNode["allowInsecureHttp"]);
+        if (applicationNode["microphoneUsageDescription"]) application.microphoneUsageDescription = applicationNode["microphoneUsageDescription"].as<std::string>();
     }
 
     if (node["web"] && node["web"].IsMap()) {
@@ -4852,6 +4861,12 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             if (androidNode["keystore"]["alias"]) android.keystoreAlias = androidNode["keystore"]["alias"].as<std::string>();
         }
         if (androidNode["debugPackageSuffix"]) android.debugPackageSuffix = androidNode["debugPackageSuffix"].as<std::string>();
+        if (androidNode["debugSymbols"]) {
+            // full, symbol_table or none; anything else builds as full, which keeps every symbol Play can read
+            const std::string level = androidNode["debugSymbols"].as<std::string>();
+            if (androidnative::isDebugSymbolsLevel(level)) android.debugSymbols = level;
+            else Out::warning("project.yaml: android.debugSymbols '%s' is not full, symbol_table or none: full is used", level.c_str());
+        }
         android.gradleDependencies = decodeStringList(androidNode["gradleDependencies"]);
         android.gradleRepositories = decodeStringList(androidNode["gradleRepositories"]);
         android.gradleProperties = decodeStringList(androidNode["gradleProperties"]);

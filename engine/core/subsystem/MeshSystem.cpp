@@ -3853,6 +3853,245 @@ int MeshSystem::getCollapsedRootNode(const tinygltf::Model& gltf) {
     return node;
 }
 
+MeshSystem::RemovedParts MeshSystem::resolveRemovedParts(const std::vector<std::string>& names, const std::vector<std::vector<int>>& children,
+                                                         int collapsedRoot, const std::vector<std::string>& parts) {
+    RemovedParts out;
+    const size_t count = names.size();
+    out.nodes.assign(count, false);
+    if (parts.empty()) {
+        return out;
+    }
+    std::vector<std::string> paths;
+    std::vector<int> parents;
+    anim::modelNodeLayout(names, children, collapsedRoot, paths, parents);
+    std::unordered_map<std::string, int> byPath;
+    std::unordered_map<std::string, int> byName;
+    std::unordered_map<std::string, int> nameCount;
+    for (size_t i = 0; i < count; i++) {
+        if (!paths[i].empty()) byPath.emplace(paths[i], static_cast<int>(i));
+        const std::string name = names[i].empty() ? "Node " + std::to_string(i) : names[i];
+        nameCount[name]++;
+        byName[name] = static_cast<int>(i);
+    }
+    std::vector<bool> roots(count, false);
+    for (const std::string& part : parts) {
+        int node = -1;
+        auto path = part.empty() ? byPath.end() : byPath.find(part);
+        if (path != byPath.end()) {
+            node = path->second;
+        } else if (!part.empty()) {
+            // a node the file has once is found by its name wherever it moved (a reimport pairs parts so)
+            const std::string leaf = part.substr(part.find_last_of('/') == std::string::npos ? 0 : part.find_last_of('/') + 1);
+            auto counted = nameCount.find(leaf);
+            if (counted != nameCount.end() && counted->second == 1) node = byName[leaf];
+        }
+        out.matched.push_back(node);
+        if (node < 0) {
+            out.unmatched.push_back(part);
+        } else {
+            roots[static_cast<size_t>(node)] = true;
+        }
+    }
+    // a node goes with every node above it that an entry names (the parents are loop free)
+    for (size_t i = 0; i < count; i++) {
+        for (int current = static_cast<int>(i); current >= 0; current = parents[static_cast<size_t>(current)]) {
+            if (roots[static_cast<size_t>(current)]) {
+                out.nodes[i] = true;
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+MeshSystem::RemovedParts MeshSystem::resolveRemovedParts(const tinygltf::Model& gltf, const std::vector<std::string>& parts) {
+    std::vector<std::string> names;
+    std::vector<std::vector<int>> children;
+    names.reserve(gltf.nodes.size());
+    children.reserve(gltf.nodes.size());
+    for (const tinygltf::Node& node : gltf.nodes) {
+        names.push_back(node.name);
+        children.push_back(node.children);
+    }
+    return resolveRemovedParts(names, children, getCollapsedRootNode(gltf), parts);
+}
+
+std::string MeshSystem::getModelNodePath(const tinygltf::Model& gltf, int nodeIdx) {
+    if (!isValidGLTFIndex(nodeIdx, gltf.nodes)) {
+        return std::string();
+    }
+    return anim::modelNodePaths(gltf)[static_cast<size_t>(nodeIdx)];
+}
+
+std::vector<std::string> MeshSystem::removedPartsKeepingOnly(const tinygltf::Model& gltf, int nodeIdx) {
+    std::vector<std::string> out;
+    if (!isValidGLTFIndex(nodeIdx, gltf.nodes)) {
+        return out;
+    }
+    std::vector<std::string> names;
+    std::vector<std::vector<int>> children;
+    for (const tinygltf::Node& node : gltf.nodes) {
+        names.push_back(node.name);
+        children.push_back(node.children);
+    }
+    const int collapsedRoot = getCollapsedRootNode(gltf);
+    std::vector<std::string> paths;
+    std::vector<int> parents;
+    anim::modelNodeLayout(names, children, collapsedRoot, paths, parents);
+    const size_t count = names.size();
+    std::vector<bool> kept(count, false);
+    // the part, the nodes holding it, and every node under it (the parents are loop free)
+    for (int current = nodeIdx; current >= 0; current = parents[static_cast<size_t>(current)]) {
+        kept[static_cast<size_t>(current)] = true;
+    }
+    for (size_t i = 0; i < count; i++) {
+        for (int current = static_cast<int>(i); current >= 0; current = parents[static_cast<size_t>(current)]) {
+            if (current == nodeIdx) {
+                kept[i] = true;
+                break;
+            }
+        }
+    }
+    for (size_t i = 0; i < count; i++) {
+        const int parent = parents[i];
+        // the model itself (a collapsed root) is never an entry
+        if (kept[i] || static_cast<int>(i) == collapsedRoot || paths[i].empty()) continue;
+        if (parent < 0 || kept[static_cast<size_t>(parent)]) out.push_back(paths[i]);
+    }
+    return out;
+}
+
+std::string MeshSystem::removedPartsRefusal(const tinygltf::Model& gltf, const ModelComponent& model,
+                                            const std::vector<bool>& removed, bool clipEntities) {
+    auto isRemoved = [&removed](int node) {
+        return node >= 0 && static_cast<size_t>(node) < removed.size() && removed[static_cast<size_t>(node)];
+    };
+    if (std::find(removed.begin(), removed.end(), true) == removed.end()) {
+        return std::string();
+    }
+    const std::vector<std::string> paths = anim::modelNodePaths(gltf);
+    auto named = [&](int node) {
+        const std::string& path = paths[static_cast<size_t>(node)];
+        return "\"" + (path.empty() ? gltf.nodes[static_cast<size_t>(node)].name : path) + "\"";
+    };
+    const int collapsedRoot = getCollapsedRootNode(gltf);
+    if (isRemoved(collapsedRoot)) {
+        return named(collapsedRoot) + " is the model's own root (Collapse Single Root): delete the model instead";
+    }
+    if (model.mergeStaticMeshes) {
+        return "the model bakes its meshes into its own GameObject (Merge Static Meshes): turn Merge Static Meshes off first";
+    }
+    // a loaded model without part GameObjects draws its one mesh from its own GameObject
+    if (!model.loadedFilename.empty() && model.meshNodesMapping.empty() && model.nodesIdMapping.empty()) {
+        return "the model draws its mesh from its own GameObject and has no parts: turn Preserve Hierarchy on first";
+    }
+    bool keptMesh = false;
+    for (size_t i = 0; i < gltf.nodes.size() && !keptMesh; i++) {
+        keptMesh = gltf.nodes[i].mesh >= 0 && !isRemoved(static_cast<int>(i));
+    }
+    if (!keptMesh) {
+        return "it would leave the model no mesh: delete the model instead, or hide the part (set_entity_state active false)";
+    }
+    // a skin drawn by a part that stays needs every one of its bones
+    const bool hierarchy = !model.nodesIdMapping.empty();
+    for (size_t skinIndex = 0; skinIndex < gltf.skins.size(); skinIndex++) {
+        int keptUser = -1;
+        for (size_t i = 0; i < gltf.nodes.size() && keptUser < 0; i++) {
+            if (gltf.nodes[i].skin == static_cast<int>(skinIndex) && gltf.nodes[i].mesh >= 0 && !isRemoved(static_cast<int>(i))) {
+                keptUser = static_cast<int>(i);
+            }
+        }
+        for (int joint : gltf.skins[skinIndex].joints) {
+            if (!isRemoved(joint) || !isValidGLTFIndex(joint, gltf.nodes)) continue;
+            if (keptUser >= 0) {
+                return named(joint) + " is a bone of the skinned mesh " + named(keptUser) + ", which stays: remove that mesh too, "
+                       "or hide the part instead (set_entity_state active false)";
+            }
+            if (!hierarchy) {
+                return named(joint) + " is a bone of the model's skeleton, which this layout builds whole: hide the part "
+                       "instead (set_entity_state active false), or turn Preserve Hierarchy on first";
+            }
+        }
+    }
+    // the model's own clip GameObjects keep tracks pointing at the parts
+    if (clipEntities) {
+        for (size_t a = 0; a < gltf.animations.size(); a++) {
+            for (const tinygltf::AnimationChannel& channel : gltf.animations[a].channels) {
+                if (!isRemoved(channel.target_node)) continue;
+                const std::string& clip = gltf.animations[a].name;
+                return named(channel.target_node) + " is animated by the model's clip \"" +
+                       (clip.empty() ? "Animation " + std::to_string(a) : clip) + "\": hide the part instead (set_entity_state "
+                       "active false), or let an Animation Player play the clips (model.animationEntities false) first";
+            }
+        }
+    }
+    return std::string();
+}
+
+void MeshSystem::logRemovedPartsOnce(const std::string& filename, const std::string& text) {
+    if (removedPartsLogged.insert(filename + "\n" + text).second) {
+        Log::warn("%s", text.c_str());
+    }
+}
+
+std::vector<bool> MeshSystem::loadRemovedParts(Entity entity, const ModelComponent& model, const std::string& filename,
+                                               bool useChildEntities, bool skipEntities) {
+    if (model.removedParts.empty() || !model.gltfModel) {
+        return std::vector<bool>();
+    }
+    RemovedParts parts = resolveRemovedParts(*model.gltfModel, model.removedParts);
+    const std::string name = "Model \"" + scene->getEntityName(entity) + "\" (" + filename + ")";
+    auto list = [](const std::vector<std::string>& items) {
+        std::string text;
+        for (const std::string& item : items) text += (text.empty() ? "\"" : ", \"") + item + "\"";
+        return text;
+    };
+    if (!parts.unmatched.empty()) {
+        logRemovedPartsOnce(filename, name + ": no node of the file matches its Removed Parts " + list(parts.unmatched) +
+                                      ": kept, they leave the node out again when the file has it");
+    }
+    if (!parts.any()) {
+        return std::vector<bool>();
+    }
+    if (!useChildEntities) {
+        logRemovedPartsOnce(filename, name + ": its Removed Parts are not applied: the model draws its meshes from its own "
+                                      "GameObject (Merge Static Meshes, or a lone mesh): turn Merge Static Meshes off, or "
+                                      "Preserve Hierarchy on");
+        return std::vector<bool>();
+    }
+    // the bones and meshes rules (the clip GameObjects of a fresh load lose the removed parts' tracks)
+    const std::string refusal = removedPartsRefusal(*model.gltfModel, model, parts.nodes, false);
+    if (!refusal.empty()) {
+        logRemovedPartsOnce(filename, name + ": its Removed Parts are not applied: " + refusal);
+        return std::vector<bool>();
+    }
+    if (skipEntities) {
+        // GameObjects a scene saved for removed nodes (an editor without Removed Parts saved it
+        // again) stay what they are: shown, until the list is set again
+        std::vector<std::string> stale;
+        const std::vector<std::string> paths = anim::modelNodePaths(*model.gltfModel);
+        for (size_t i = 0; i < parts.nodes.size(); i++) {
+            if (!parts.nodes[i]) continue;
+            Entity saved = NULL_ENTITY;
+            for (const auto* mapping : {&model.nodesIdMapping, &model.meshNodesMapping}) {
+                auto found = mapping->find(static_cast<int>(i));
+                if (found != mapping->end() && scene->isEntityCreated(found->second)) saved = found->second;
+            }
+            if (saved != NULL_ENTITY) {
+                parts.nodes[i] = false;
+                stale.push_back(paths[i]);
+            }
+        }
+        if (!stale.empty()) {
+            logRemovedPartsOnce(filename, name + ": the scene has GameObjects for " + list(stale) + ", which its Removed Parts "
+                                          "leave out (an editor without Removed Parts saved the scene again): they are shown. "
+                                          "To remove them again, set model.removedParts again (MCP set_properties); to keep "
+                                          "them, take them off the list");
+        }
+    }
+    return parts.nodes;
+}
+
 bool MeshSystem::getSubmeshSource(Entity meshEntity, unsigned int submesh, SubmeshSource& out) const {
     out = SubmeshSource();
     const MeshComponent* mesh = scene->findComponent<MeshComponent>(meshEntity);
@@ -4271,7 +4510,8 @@ Matrix4 MeshSystem::getGLTFInverseBindMatrix(const ModelComponent& model, int sk
 }
 
 bool MeshSystem::buildGLTFNodeHierarchy(Entity entity, ModelComponent& model,
-                                        const std::map<int, int>& nodesParent, int collapsedRoot){
+                                        const std::map<int, int>& nodesParent, int collapsedRoot,
+                                        const std::vector<bool>& removed){
     if (!model.gltfModel)
         return false;
 
@@ -4293,7 +4533,7 @@ bool MeshSystem::buildGLTFNodeHierarchy(Entity entity, ModelComponent& model,
         // a collapsed root is the model entity: a GameObject of its own only holds its mesh, at
         // identity (nodesParent already hangs its children from the model)
         const bool collapsed = static_cast<int>(i) == collapsedRoot;
-        if (collapsed && node.mesh < 0) {
+        if ((collapsed && node.mesh < 0) || (i < removed.size() && removed[i])) {
             continue;
         }
         // a model's entities are the file's content: user ids whatever the scene's default pool (S98 D9);
@@ -6869,6 +7109,23 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
         ResourceProgress::updateProgress(buildId, 0.4f); // Transform processing done
     }
 
+    // Removed Parts (#1061): the nodes the model leaves out get no GameObject and none of their
+    // meshes is built. Taken after the layout and the root's placement, which stay the file's.
+    const std::vector<bool> removedNodes = (preview || placedCopy) ? std::vector<bool>() :
+        loadRemovedParts(entity, model, filename, useChildEntities, skipEntities);
+    if (!removedNodes.empty()) {
+        meshNodes.erase(std::remove_if(meshNodes.begin(), meshNodes.end(), [&](int nodeIdx) {
+            return nodeIdx >= 0 && static_cast<size_t>(nodeIdx) < removedNodes.size() && removedNodes[nodeIdx];
+        }), meshNodes.end());
+        meshNode = meshNodes.empty() ? -1 : meshNodes[0];
+        for (int nodeIdx : meshNodes) {
+            if (model.gltfModel->nodes[nodeIdx].skin >= 0) { meshNode = nodeIdx; break; }
+        }
+    }
+    auto isRemovedNode = [&removedNodes](int nodeIdx) {
+        return nodeIdx >= 0 && static_cast<size_t>(nodeIdx) < removedNodes.size() && removedNodes[nodeIdx];
+    };
+
     // Count total primitives to detect empty models early.
     unsigned int totalSubmeshes = 0;
     for (int nodeIdx : meshNodes) {
@@ -6944,7 +7201,7 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
     // Creating node meshes may reallocate the MeshComponent array. Do it only after the root mesh
     // setup above; the child path does not dereference that root reference again.
     if (useNodeHierarchy && !skipEntities &&
-            !buildGLTFNodeHierarchy(entity, model, nodesParent, collapsedRoot)) {
+            !buildGLTFNodeHierarchy(entity, model, nodesParent, collapsedRoot, removedNodes)) {
         Log::error("Cannot create GLTF node hierarchy: %s", filename.c_str());
         if (asyncLoad)
             ResourceProgress::failBuild(buildId);
@@ -7958,6 +8215,10 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
                         }
                     }
 
+                    // a removed part's channel moves nothing (the model root is not its target)
+                    if (foundTrack && isRemovedNode(channel.target_node)) {
+                        foundTrack = false;
+                    }
                     if (foundTrack) {
                         auto targetNode = model.nodesIdMapping.find(channel.target_node);
                         // a collapsed root moves the model entity; its weights stay its mesh's

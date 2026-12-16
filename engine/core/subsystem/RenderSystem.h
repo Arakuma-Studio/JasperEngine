@@ -1180,6 +1180,16 @@ namespace jasperengine{
 		bool hasFog = false;
 		bool hasIBL = false;
 		bool hasReflectionProbes = false;
+		// cubeFaceCopyState's requests: by cube id, the image generation last asked about or
+		// reported and how many requests (kept for the scene's life: a cook that kept coming back
+		// without the copy cannot turn into a cycle of recooks)
+		struct CubeCopyAsk {
+			uint32_t generation = 0;
+			int requests = 0;
+			bool reported = false;
+		};
+		static constexpr int MAX_CUBE_COPY_ASKS = 3;
+		std::unordered_map<std::string, CubeCopyAsk> cubeCopyAsks;
 		// the scene has a Water Excluder / a Water Wake (enabled or not): the water variants'
 		// 'Wex' / 'Wwk' (MeshShaderEnvironment), and the GPU side of WaterInteractionSystem
 		bool hasWaterExcluders = false;
@@ -1830,6 +1840,15 @@ namespace jasperengine{
 		uint64_t shadowEpoch = 1;
 		// drawCameras() calls, the clock of cameraShadows' lastUsed
 		uint64_t drawCount = 0;
+		// drawn engine frames since the scene last drew (ticked only while it is out of the
+		// engine's draw list: tickUndrawn)
+		uint32_t undrawnFrames = 0;
+		uint32_t undrawnReleases = 0;
+		// the frame view's render targets, which its next draw makes again, and the scene's
+		// shadow atlases and Canvas Group layers (tickUndrawn)
+		void releaseUndrawnTargets();
+		// the frame view's effect targets that exist now (getSceneInputDetails)
+		uint32_t countViewTargets();
 		// layers holding shadow casters this epoch, and those holding casters that depend on
 		// the camera drawing them (terrain cut, billboards, instance lists culled from it)
 		uint32_t shadowCasterLayers = 0;
@@ -2070,6 +2089,7 @@ namespace jasperengine{
 			bool oit = false;
 			bool oitFallback = false;
 			int oitDraws = 0;
+			bool skyIbl = false;     // the Skybox's environment maps light the meshes (made from its faces)
 		};
 		LightingStats getLightingStats() const;
 		// the shadow quality tier the scene renders with
@@ -3024,6 +3044,12 @@ namespace jasperengine{
 		bool loadAndProcessFog();
 		void releaseSkyEnvironment(SkyboxComponent& sky);
 		void updateSkyEnvironment(SkyboxComponent& sky);
+		// A six-file cube whose faces IBL cannot read: Wait while the editor cooks them again with
+		// their CPU copy (one request an image generation, at most MAX_CUBE_COPY_ASKS a cube id),
+		// Report the first time it cannot (no editor, the bound reached), Quiet after that for the
+		// same image (#995)
+		enum class CubeCopyState { Wait, Report, Quiet };
+		CubeCopyState cubeFaceCopyState(const Texture& texture, const std::string& id, uint32_t generation);
 		void updateReflectionProbes(double dt);
 		void renderReflectionProbeCapture();
 		void loadProbeFilter();
@@ -5033,6 +5059,9 @@ namespace jasperengine{
 			uint32_t colorRecopies = 0;    // last frame: of them, taken again for readers over other readers
 			uint32_t targets = 0;          // depth and copy targets alive (the editor's views included)
 			uint32_t targetsCreated = 0;   // depth and copy targets made since the scene started (reuse keeps it)
+			uint32_t viewTargets = 0;      // the frame view's effect targets alive (SSAO, SSR, post, atmosphere, ...)
+			bool shadowAtlases = false;    // the scene's shadow atlases are made
+			uint32_t undrawnReleases = 0;  // times the scene gave its targets back undrawn (tickUndrawn)
 			bool depthPrograms = false;    // every mesh keeps a depth program for the scene depth
 			bool colorRedirect = false;    // the exported scene camera draws offscreen for the copy now
 		};
@@ -5048,6 +5077,17 @@ namespace jasperengine{
 		};
 
 		SceneInputDetails getSceneInputDetails();
+
+		// A scene out of the engine's draw list (a removed layer, a replaced main scene) gives
+		// back its render targets after this many drawn engine frames without a draw of its own:
+		// the scene inputs' KEEP_DRAWS (releaseSceneInputTargets), so a layer removed and added
+		// back within it makes nothing again. What a re-add cannot make again the same (probe
+		// captures, the sky's environment, baked lighting, water ripples) and its cameras' own
+		// textures stay.
+		static constexpr uint32_t UNDRAWN_RELEASE_FRAMES = 180;
+		// Engine: a drawn frame passed without this scene drawing; true once its targets are given
+		// back (it then leaves the engine's parked scenes)
+		bool tickUndrawn();
 		// what the last frame's water reflection passes were
 		PlanarReflectionStats getPlanarReflectionStats() const{ return lastPlanarReflectionStats; }
 	private:

@@ -21,6 +21,7 @@
 #include "math/Vector4.h"
 
 #include "Log.h"
+#include "audio/Microphone.h"
 #include "memory/MemoryStats.h"
 #include "debug/DebugOverlay.h"
 #include "System.h"
@@ -78,6 +79,7 @@
 #include "object/ui/Panel.h"
 #include "object/ui/Scrollbar.h"
 #include "object/ui/Progressbar.h"
+#include "object/ui/Slider.h"
 #include "object/ui/InputField.h"
 #include "object/ui/OnScreenControls.h"
 #if JASPERENGINE_VOXEL
@@ -2215,6 +2217,8 @@ void LuaBinding::cleanup(){
     DebugOverlay::removeOwnedCommands();
     // no coroutine thread or timer reference may outlive the state
     ScriptScheduler::clear();
+    // nor a microphone callback
+    Microphone::forgetCallbacks();
     releaseProfilerState();
     clearScriptChunks(luastate);
     clearModuleForks();
@@ -2225,6 +2229,9 @@ void LuaBinding::cleanup(){
         lua_close(luastate);
         luastate = NULL;
     }
+    // the instances of the closed state: the next state hands out their refs again (a second engine
+    // run in the same process, a test case's fresh state)
+    ScriptRuntime::forgetLuaInstances();
 }
 
 void LuaBinding::recreateLuaState(){
@@ -2331,6 +2338,7 @@ bool LuaBinding::pushEntityHandleByType(lua_State* L, jasperengine::Scene* scene
     DISPATCH_TYPE(Panel, "panel");
     DISPATCH_TYPE(Scrollbar, "scrollbar");
     DISPATCH_TYPE(Progressbar, "progressbar");
+    DISPATCH_TYPE(Slider, "slider");
     DISPATCH_TYPE(InputField, "inputfield");
     DISPATCH_TYPE(OnScreenStick, "onscreenstick");
     DISPATCH_TYPE(OnScreenButton, "onscreenbutton");

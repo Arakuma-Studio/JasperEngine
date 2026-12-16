@@ -5,6 +5,7 @@
 
 #include "System.h"
 #include "Project.h"
+#include "math/Vector3.h"
 #include <cstdarg>
 #include <deque>
 #include <string>
@@ -25,6 +26,9 @@ namespace jasperengine::editor{
         std::string language;
         // the Game view's fixed resolution's dpi (0: none, the host's); a device's own wins
         float dpi = 0.0f;
+        // the device's accelerometer in g, its own frame (Input.acceleration before
+        // compensateSensors): lying face up until the Game view's Tilt moves it
+        Vector3 acceleration = Vector3(0.0f, 0.0f, -1.0f);
     };
 
     // A System.openURL call made in the editor (MCP get_play_state.platform.opened_urls)
@@ -83,6 +87,9 @@ namespace jasperengine::editor{
         static void setSimulatedLanguage(const std::string& language);
         // Screen.dpi of a Game view resolution preset (0 = the host's)
         static void setSimulatedDpi(float dpi);
+        // the Game view's Tilt: the simulated device's accelerometer (g, device frame), sent to the
+        // game at once while it reads Input.acceleration
+        static void setSimulatedAcceleration(const Vector3& acceleration);
         static const PlatformSimulation& getSimulation();
         // the orientation of the layout the engine's view has now (App, before setSizes)
         static void setShownOrientation(ScreenOrientation orientation);
@@ -179,6 +186,10 @@ namespace jasperengine::editor{
         void applyOrientationPolicy(ScreenOrientation requested, uint8_t allowedMask) override;
         ScreenOrientation getScreenOrientation() override;
         DeviceOrientation getDeviceOrientation() override;
+        // a simulated device has an accelerometer; its first read gets the Tilt's value
+        bool hasAccelerometer() override;
+        void setAccelerometerActive(bool active) override;
+        int getDisplayRotation() override;
 
     };
 

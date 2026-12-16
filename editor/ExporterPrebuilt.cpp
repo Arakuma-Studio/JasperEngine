@@ -1313,11 +1313,16 @@ bool editor::Exporter::finalizeMacOS() {
     const ApplePrivacy::Composed privacy = ApplePrivacy::compose(project->getProjectPath(), settings->getApplePrivacy(), "macos");
     warnPrivacy("macOS", privacy.warnings);
     macBundle.privacyManifest = ApplePrivacy::toXml(privacy.manifest);
-    // then App Transport Security, as the source export writes them (Player > Allow Insecure HTTP)
-    macBundle.customizePlist = [entries = mac.plistEntries, insecure = settings->getApplicationSettings().allowInsecureHttp](std::string& plist) {
+    // then App Transport Security, as the source export writes them (Player > Allow Insecure HTTP), and the
+    // microphone's usage string with the hardened runtime's audio-input entitlement only for a game that
+    // declares microphone use (Player > Microphone Usage Description)
+    macBundle.customizePlist = [entries = mac.plistEntries, insecure = settings->getApplicationSettings().allowInsecureHttp,
+                                usage = microphoneUsage()](std::string& plist) {
+        applyMicrophoneUsage(plist, usage);
         applyNativePlistEntries(plist, entries, "");
         writeAppTransportSecurity(plist, insecure);
     };
+    if (!microphoneUsage().empty()) macBundle.entitlements = platform::microphoneEntitlements();
     std::string error;
     std::vector<BuildWarning> warnings;
     if (!platform::finishMacBundle(bundle, macBundle, warnings, error)) {
@@ -1491,6 +1496,8 @@ bool editor::Exporter::finalizeAndroid() {
     platform::AndroidPackage package;
     const AndroidProjectSettings& android = settings->getAndroidProjectSettings();
     package.settings = android;
+    // Player > Microphone Usage Description: RECORD_AUDIO only for a game that declares microphone use
+    warnUndeclaredRecordAudio();
     package.presentation = settings->getPresentationSettings();
     package.label = settings->getApplicationName(android.applicationName);
     if (package.label.empty()) package.label = project->getName();
@@ -1552,6 +1559,7 @@ bool editor::Exporter::finalizeAndroid() {
         }
         outputs.push_back(package.output);
     }
+    for (BuildWarning& warning : platform::bundleSymbolsSizeWarnings(outputs)) warnings.push_back(std::move(warning));
     // one warning per kind, though each package of a per-ABI build gives its own
     std::set<std::string> warned;
     for (const BuildWarning& warning : warnings)

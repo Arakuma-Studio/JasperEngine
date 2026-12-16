@@ -31,6 +31,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import xcode_sync_sources as xs  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CMAKE = os.path.join(ROOT, "engine", "CMakeLists.txt")
 PROJECT = os.path.join(ROOT, "engine", "workspaces", "xcode", "JasperEngine.xcodeproj", "project.pbxproj")
@@ -48,6 +51,8 @@ HEADER_DIRECTORIES = ["core/component"]
 # platform layer and its Objective-C helper (JasperNative.h, which plugin code imports)
 APPLE_ENGINE_SOURCES = ["platform/apple/HttpBackendApple.mm", "platform/apple/AVFoundationBackend.mm",
                         "platform/apple/NativePlatformApple.mm", "platform/apple/JasperNative.m",
+                        # the microphone's platform layer (the iOS session bridge is the export's)
+                        "platform/apple/MicrophoneApple.mm",
                         # the project compiles no Title Art module (engine/core/titleart): its stub
                         # (S81 R51; CMake picks it when JASPERENGINE_TITLE_ART is OFF)
                         "core/subsystem/TitleArtRuntimeNone.cpp"]
@@ -63,6 +68,8 @@ LIBRARIES = [
 # AudioToolbox: miniaudio's Core Audio backend)
 APP_TARGETS = ["JasperEngine iOS", "JasperEngine macOS"]
 APP_FRAMEWORKS = ["AVFoundation", "AudioToolbox", "CoreMedia", "CoreVideo"]
+# and the ones only one app target needs (CoreMotion: Input.acceleration on iOS)
+TARGET_FRAMEWORKS = {"JasperEngine iOS": ["CoreMotion"]}
 # the group of the project's system framework references (GameController.framework is in it)
 FRAMEWORK_GROUP_ANCHOR = "GameController.framework"
 
@@ -254,9 +261,8 @@ def group_for_directory(lines, objects, group_dirs, directory):
         "\t\t\tsourceTree = \"<group>\";",
         "\t\t};",
     ]
-    # before the parent group's definition (inside the PBXGroup section)
-    at = objects[parent]["line"]
-    lines[at:at] = block
+    # into the PBXGroup section, where its key picks (xcode_sync_sources.py's rule)
+    xs.insert_entry(lines, objects[parent]["line"], "\n".join(block))
     reparse(lines, objects)
     add_child(lines, objects, parent, gid, name)
     group_dirs[gid] = target
@@ -274,18 +280,18 @@ def add_child(lines, objects, gid, child, comment, key="children"):
         if lines[k].strip() == key + " = (":
             for e in range(k, obj["end"] + 1):
                 if lines[e].strip() == ");":
-                    lines.insert(e, "\t\t\t\t%s /* %s */," % (child, comment))
+                    xs.insert_entry(lines, e, "%s /* %s */," % (child, comment))
                     reparse(lines, objects)
                     return
     raise SystemExit("no %s list in %s" % (key, gid))
 
 
 def insert_object(lines, objects, isa, line):
-    """a one-line object at the end of its isa section"""
+    """a one-line object into its isa section, where its key picks (xcode_sync_sources.py's rule)"""
     end_marker = "/* End %s section */" % isa
     for i, text in enumerate(lines):
         if text == end_marker:
-            lines.insert(i, line)
+            xs.insert_entry(lines, i, line)
             reparse(lines, objects)
             return
     raise SystemExit("no %s section" % isa)
@@ -301,7 +307,7 @@ def missing_frameworks(objects):
         if len(phases) != 1:
             raise SystemExit("expected one Frameworks phase in %s, found %d" % (target.get("comment"), len(phases)))
         linked = {objects.get(objects.get(b, {}).get("fileRef"), {}).get("comment") for b in objects[phases[0]]["files"]}
-        for framework in APP_FRAMEWORKS:
+        for framework in APP_FRAMEWORKS + TARGET_FRAMEWORKS.get(target.get("comment"), []):
             if framework + ".framework" not in linked:
                 result.append((framework, target.get("comment"), phases[0]))
     return result
@@ -338,7 +344,8 @@ def main():
     frameworks = missing_frameworks(objects)
     if not missing and not frameworks:
         print("Xcode project lists every engine source of engine/CMakeLists.txt (and of the LIBRARIES), "
-              "and the app targets link " + ", ".join(APP_FRAMEWORKS))
+              "and the app targets link " + ", ".join(APP_FRAMEWORKS) + " (and their own: " +
+              ", ".join("%s %s" % (t, "/".join(f)) for t, f in TARGET_FRAMEWORKS.items()) + ")")
         return 0
     if check:
         print("missing from the Xcode project (run python3 tools/xcode_sync_engine.py):")

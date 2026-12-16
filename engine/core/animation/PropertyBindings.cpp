@@ -64,6 +64,7 @@
 #include "component/ParticleSystemComponent.h"
 #include "component/PointsComponent.h"
 #include "component/ProgressbarComponent.h"
+#include "component/SliderComponent.h"
 #include "component/RagdollComponent.h"
 #include "component/RectTransformComponent.h"
 #include "component/Rigidbody2DComponent.h"
@@ -215,6 +216,8 @@ namespace {
     void audioDirty(Scene*, Entity, AudioSourceComponent& audio){ audio.needUpdate = true; }
     void buttonDirty(Scene*, Entity, ButtonComponent& button){ button.needUpdateButton = true; }
     void progressbarDirty(Scene*, Entity, ProgressbarComponent& bar){ bar.needUpdateProgressbar = true; }
+    // an animated value is clamped by the update, no onValueChanged (Unity's animated m_Value)
+    void sliderDirty(Scene*, Entity, SliderComponent& slider){ slider.needUpdateSlider = true; }
 
     // the anchor preset and usingAnchors an anchor write changes (put back when a preview ends)
     bool snapshotLayoutAnchors(Scene* scene, Entity entity, const PropertyParams&, float* out){
@@ -657,6 +660,7 @@ namespace {
         }
 
         rows.push_back(fieldRow<ProgressbarComponent, float, &ProgressbarComponent::value, &progressbarDirty>("progressbar", "value", "Value", "m_Value", F));
+        rows.push_back(fieldRow<SliderComponent, float, &SliderComponent::value, &sliderDirty>("slider", "value", "Value", "m_Value", F));
 
         // meshes, sprites, models' mesh nodes, tilemaps: per submesh material values (Sprite.color
         // is submeshes[0].material.baseColorFactor)

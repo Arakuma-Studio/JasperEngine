@@ -65,8 +65,9 @@ namespace jasperengine::editor {
         static std::shared_ptr<VoxelGeneration> prepare(Scene* scene, Entity owner, const VoxelGenerateRequest& request, VoxelGenerateResult& result);
         // Any thread. cancelled is polled between blocks: true leaves everything as it was.
         void run(const std::function<bool()>& cancelled, const std::function<void(float)>& progress);
-        // Main thread. Applies it, unless a dry run or cancelled, and reports the numbers.
-        VoxelGenerateResult finish(Scene* scene, VoxelGenerateUndo* undo);
+        // Main thread. Applies it, unless a dry run or cancelled, and reports the numbers. cancelled: the
+        // caller's stop, read once here, so a stop that came after run ended still applies nothing.
+        VoxelGenerateResult finish(Scene* scene, VoxelGenerateUndo* undo, bool cancelled = false);
         // Puts an undo state back, or forward with the state finish returned
         static void applyUndo(Scene* scene, Entity owner, const VoxelGenerateUndo& undo, bool undoing);
 

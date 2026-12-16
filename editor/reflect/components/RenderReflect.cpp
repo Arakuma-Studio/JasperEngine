@@ -372,6 +372,10 @@ namespace {
         JE_FIELD(ModelComponent, animationEntities),
         // read by the next load or reload, like animationEntities (an edit reloads in the same step)
         JE_FIELD(ModelComponent, preserveHierarchy, .label = "Preserve Hierarchy"),
+        // Removed Parts (#1061): read by the next load or reload, like preserveHierarchy (an edit
+        // reloads in the same step, ModelLoadCmd::setRemovedParts); the Model Inspector draws it itself
+        JE_FIELD(ModelComponent, removedParts, .ops = &ops::Array<std::string>, .flags = Hidden | OmitIfDefault | ListWhole,
+                 .label = "Removed Parts"),
         JE_FIELD(ModelComponent, skeleton, .ops = &ops::Entity, .updateFlags = kMeshReload),
         // Wear on Skeleton: MeshSystem binds the skins to the source's bones at its next update
         JE_FIELD(ModelComponent, rootBoneSource, .ops = &ops::Entity, .flags = OmitIfDefault, .label = "Root Bone Source",
@@ -740,7 +744,7 @@ const ComponentDesc kMeshDesc{
 namespace {
 
     // the keys its codec reads
-    constexpr const char* kModelKnownKeys[] = {"animationEntities", "animations", "bonesIdMapping", "bonesNameMapping", "enabled", "filename", "mergeStaticMeshes", "meshNodesMapping", "nodesIdMapping", "preserveHierarchy", "rootBoneSource", "skeleton"};
+    constexpr const char* kModelKnownKeys[] = {"animationEntities", "animations", "bonesIdMapping", "bonesNameMapping", "enabled", "filename", "mergeStaticMeshes", "meshNodesMapping", "nodesIdMapping", "preserveHierarchy", "removedParts", "rootBoneSource", "skeleton"};
 
 }
 

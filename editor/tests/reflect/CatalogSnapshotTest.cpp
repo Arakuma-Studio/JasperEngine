@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
 #include <map>
@@ -237,6 +238,58 @@ TEST(ReflectRegistry, CatalogSnapshot) {
     std::string text;
     for (const std::string& line : differences) text += "\n  " + line;
     EXPECT_TRUE(differences.empty()) << "Catalog differs from the snapshot taken before reflection:" << text;
+}
+
+// #1005: the names an unknown-property error lists are the names set_properties takes, each once,
+// the whole properties before their parts (a reader cut short still sees every top-level name),
+// for every component type
+TEST(ReflectRegistry, UnknownPropertyListIsTheSettableNames) {
+    Scene scene;
+    std::vector<Entity> entities;
+    for (int t = 0; t <= static_cast<int>(LAST_COMPONENT_TYPE); t++) {
+        const ComponentType type = static_cast<ComponentType>(t);
+        SCOPED_TRACE(Catalog::getComponentName(type));
+        const Entity entity = scene.createEntity();
+        entities.push_back(entity);
+        ProjectUtils::addEntityComponent(&scene, entity, type, entities, YAML::Node());
+        SceneProject sceneProject;
+        sceneProject.scene = &scene;
+        const std::string text = mcp::McpValues::propertyNamesText(&sceneProject, entity, type, SIZE_MAX);
+        std::vector<std::string> listed;
+        if (text != "(none)") {
+            for (size_t start = 0;;) {
+                const size_t comma = text.find(", ", start);
+                listed.push_back(text.substr(start, comma == std::string::npos ? std::string::npos : comma - start));
+                if (comma == std::string::npos) break;
+                start = comma + 2;
+            }
+        }
+        std::vector<std::string> sorted = listed;
+        std::sort(sorted.begin(), sorted.end());
+        EXPECT_EQ(std::adjacent_find(sorted.begin(), sorted.end()), sorted.end()) << "a name twice: " << text;
+        std::vector<std::string> settable;
+        for (const auto& [name, property] : Catalog::findEntityProperties(&scene, entity, type)) settable.push_back(name);
+        if (type == ComponentType::MeshComponent) {
+            // (the submeshes past the used count are left out)
+            for (const std::string& name : listed) {
+                EXPECT_TRUE(std::binary_search(settable.begin(), settable.end(), name)) << name << " is not settable";
+            }
+        } else {
+            EXPECT_EQ(sorted, settable) << "listed: " << text;
+        }
+        const auto isPart = [](const std::string& name) { return name.find_first_of(".[") != std::string::npos; };
+        const auto firstPart = std::find_if(listed.begin(), listed.end(), isPart);
+        EXPECT_TRUE(std::all_of(firstPart, listed.end(), isPart)) << "a whole property after a part: " << text;
+    }
+    // a cut list says how many it left out
+    const Entity line = scene.createEntity();
+    entities.push_back(line);
+    ProjectUtils::addEntityComponent(&scene, line, ComponentType::LineRendererComponent, entities, YAML::Node());
+    SceneProject sceneProject;
+    sceneProject.scene = &scene;
+    const size_t all = Catalog::findEntityProperties(&scene, line, ComponentType::LineRendererComponent).size();
+    const std::string cut = mcp::McpValues::propertyNamesText(&sceneProject, line, ComponentType::LineRendererComponent, 3);
+    EXPECT_NE(cut.find(", and " + std::to_string(all - 3) + " more (get_entity lists them)"), std::string::npos) << cut;
 }
 
 }

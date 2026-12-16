@@ -392,6 +392,19 @@ namespace jasperengine {
         virtual ScreenOrientation getScreenOrientation();
         // How the device is held; Unknown where nothing reports it (desktops)
         virtual DeviceOrientation getDeviceOrientation();
+        // Input.acceleration's platform part (docs/specs/input-device-awareness.md, "Device
+        // motion"): whether the device has an accelerometer, asked without starting it
+        virtual bool hasAccelerometer();
+        // Input starts the sensor at the first read and stops it when the game stops reading, the
+        // app pauses or Play ends: nothing runs before. Samples go to Engine::systemAcceleration
+        // (g, device frame, Unity's convention: PlatformRules::accelerationFromReaction)
+        virtual void setAccelerometerActive(bool active);
+        // while it is active, before each running frame's input latch: the samples since the last
+        // call (a platform whose samples come as events sends them there instead)
+        virtual void pollAccelerometer();
+        // the degrees the interface is shown counterclockwise from the device's natural
+        // orientation (Input.compensateSensors); the base: 0
+        virtual int getDisplayRotation();
         // Engine.targetFrameRate / vSyncCount: Engine computes the pacing, the platform applies
         // the swap interval and mobile frame rate (its loop reads Engine::getFramePacing for the limiter)
         virtual void applyFramePacing(const FramePacing& pacing);
