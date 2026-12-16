@@ -10,6 +10,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -23,6 +24,8 @@ namespace jasperengine::editor {
             exporter.walkTree(root, visit, ec);
         }
         static std::filesystem::path treeListFailure(const Exporter& exporter) { return exporter.treeListFailure; }
+        // the export's wait for the model cooks its reloads need (#1138)
+        static void waitForModelCooks(Exporter& exporter, const std::function<int()>& waiting) { exporter.waitForModelCooks(waiting); }
         using TreeStep = Exporter::TreeStep;
 
         // a source export's Android Studio project written into targetDir (its workspaces/ and
@@ -89,6 +92,25 @@ namespace jasperengine::editor {
             exporter.config.targetDir = targetDir;
             exporter.config.developmentBuild = development;
             const bool ok = exporter.writeAppleProjectSettings();
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
+        // the shader step of an export of `project` into targetDir: an Android Compile build's
+        // (androidCompile), else a Desktop Compile build's, with `backends`, `keys` and the export's
+        // default shader format; the export's error on failure
+        static bool buildShaders(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, const std::set<ShaderBackend>& backends,
+                                 const std::set<ShaderKey>& keys, bool androidCompile, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = androidCompile ? ExportMode::Player : ExportMode::Desktop;
+            exporter.config.targetDir = targetDir;
+            exporter.config.selectedBackends = backends;
+            exporter.config.selectedShaderKeys = keys;
+            exporter.config.shaderOutputFormat = ExportConfig().shaderOutputFormat;
+            exporter.androidCompile = androidCompile;
+            const bool ok = exporter.buildAndSaveShaders();
+            exporter.androidCompile = false;
             error = exporter.getProgress().errorMessage;
             return ok;
         }

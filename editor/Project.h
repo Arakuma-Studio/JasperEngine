@@ -2953,6 +2953,8 @@ namespace jasperengine::editor{
         std::filesystem::path getImportedModelPath(const std::filesystem::path& fbxPath) const;
         // Stops the reimports while an export reads the scenes
         void setFbxImportsPaused(bool paused);
+        // reimports whose reload waits for the model's cook (#1138): an export waits for them first. Any thread
+        int countModelReloadsWaitingForCook();
         // For exports: applies the reloads of imports done before, fails while one of their models loads
         bool flushFbxReloads(std::string& error);
         // What a reimport's reload of a placed model dropped (parts no longer in the file, values the
