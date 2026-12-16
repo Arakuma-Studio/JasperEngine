@@ -863,6 +863,8 @@ namespace jasperengine{
 
 
 		friend class AtmosphereRenderer;
+		// the submesh caches' tests call updateSubmeshBounds from two threads (ModelCapacityGpuTest)
+		friend struct RenderSystemTestAccess;
 	private:
 		enum class TransparentRenderType{
 			MESH,
