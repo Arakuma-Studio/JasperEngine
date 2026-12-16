@@ -204,7 +204,7 @@ struct TitleArtRenderHost::Backend {
 
 TitleArtRenderHost::TitleArtRenderHost() = default;
 TitleArtRenderHost::~TitleArtRenderHost() {
-    idleTrimTimer.cancel();
+    if (idleTrimTimer) scheduler().cancel(idleTrimTimer);
 }
 
 TitleArtRenderHost& TitleArtRenderHost::editor() {
@@ -403,7 +403,7 @@ const titleart::RendererStats* TitleArtRenderHost::stats() const {
 }
 
 void TitleArtRenderHost::armIdleTrim() {
-    if (idleTrimTimer.active() || !backend) return;
+    if (!backend || scheduler().isActive(idleTrimTimer)) return;
     idleTrimRenders = backend->renderer.rendersBegun();
     idleTrimTimer = scheduler().after(IDLE_TRIM_SECONDS, [this]() {
         idleTrimTimer = TimerHandle();
@@ -419,7 +419,7 @@ void TitleArtRenderHost::trim() {
 }
 
 void TitleArtRenderHost::reset() {
-    idleTrimTimer.cancel();
+    if (idleTrimTimer) scheduler().cancel(idleTrimTimer);
     idleTrimTimer = TimerHandle();
     // the preview jobs begun with this resolver read it on their later steps: they go first
     TitlePreviewQueue::editor().cancelEverything();
