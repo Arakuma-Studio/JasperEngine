@@ -970,6 +970,35 @@ TEST_F(PixelPerfectGpu, ParticleCentres){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// A warm program can draw the sprite snapped before its vertex buffer carries the snap pivot.
+// The next mesh update changes the layout and asks for another program. A loading screen must
+// not uncover the scene between the two.
+TEST_F(PixelPerfectGpu, SpritesAreNotLoadedUntilTheirSnapPivotsAre){
+    JASPER_REQUIRE_GPU();
+    GpuEnvironment::setView(320, 180, 320, 180, Scaling::LETTERBOX);
+    Sprite& hero = sprite("pixelart|snap-load", pixelArtTexture(8, 8, &whiteTexel), 8, 8, 40.0f, 40.0f);
+    ASSERT_TRUE(render());
+    const MeshComponent& mesh = scene.getComponent<MeshComponent>(hero.getEntity());
+    ASSERT_TRUE(mesh.loaded);
+    ASSERT_GT(mesh.numSubmeshes, 0u);
+    const uint64_t snapped = mesh.submeshes[0].shaderProperties | ShaderPool::getPixelSnapProperty(ShaderType::MESH);
+    const auto warm = ShaderPool::get(ShaderType::MESH, snapped);
+    ASSERT_TRUE(SystemRender::waitGpuCreationIdle(30000));
+    ASSERT_TRUE(warm->isCreated());
+
+    PixelPerfectCamera ppc = pixelPerfect(320, 180);
+    ppc.setKeepProjectCanvas(true);
+    GpuEnvironment::drawFrames(1);
+    RenderSystem& system = *scene.getSystem<RenderSystem>();
+    EXPECT_FALSE(system.isAllLoaded()) << "the sprite's layout is still the one before snapping";
+    ASSERT_TRUE(render());
+    EXPECT_TRUE(system.isAllLoaded());
+    EXPECT_NE(mesh.batchAttributes & MeshBatchAttribute_SnapPivot, 0);
+    EXPECT_NE(mesh.submeshes[0].shaderProperties &
+              ShaderPool::getSpriteBatchProperty(ShaderType::MESH, ShaderPool::SpriteBatchInput::SNAP_PIVOT), 0u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // A scene that starts snapping makes its particles' render again with their snapped variant: until
 // that render is made the scene is not loaded (a wait for the loads ended a frame early, and the
 // frames after it drew no particle while the variant built)
