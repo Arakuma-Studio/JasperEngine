@@ -317,12 +317,17 @@ TEST(ModelCapacityGpu, SubmeshBoundsLoadOnAStrandAndTheMainThreadAtOnce){
                 EXPECT_TRUE(GpuEnvironment::runFrames([scene](){ return scene->getSystem<RenderSystem>()->isAllLoaded(); }));
                 const MeshComponent& mesh = scene->getComponent<MeshComponent>(model->getEntity());
                 EXPECT_EQ(mesh.numSubmeshes, 40u);
-                // each plate's own box: x from -4 + p to its 0.8 further
+                // each submesh the box of one plate (x from -4 + p to 0.8 further), every plate once
+                // (the submeshes are not in the plates' order)
+                std::vector<float> starts;
                 for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
                     const AABB& bounds = mesh.submeshes[s].localBounds;
-                    EXPECT_NEAR(bounds.getMinimum().x, -4.0f + (float)s, 1e-4f) << "plate " << s;
-                    EXPECT_NEAR(bounds.getMaximum().x, -3.2f + (float)s, 1e-4f) << "plate " << s;
+                    EXPECT_NEAR(bounds.getMaximum().x - bounds.getMinimum().x, 0.8f, 1e-4f) << "submesh " << s;
+                    starts.push_back(bounds.getMinimum().x);
                 }
+                std::sort(starts.begin(), starts.end());
+                for (size_t p = 0; p < starts.size(); p++)
+                    EXPECT_NEAR(starts[p], -4.0f + (float)p, 1e-4f) << "plate " << p;
             }
             // (before the scene it is in goes)
             delete model;
