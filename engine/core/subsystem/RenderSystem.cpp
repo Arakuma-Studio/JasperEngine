@@ -10613,11 +10613,18 @@ void RenderSystem::updateSubmeshBounds(MeshComponent& mesh){
     if (mesh.numSubmeshes < 2)
         return;
 
+    // shared by every scene's meshes, and meshes load on more than one thread (a scene loading
+    // thread, a preview strand's Engine::executeSceneOnce): only under its lock. A map changed by
+    // two threads at once crashed the editor (merge queue run 49696148894)
+    static std::mutex cacheMutex;
     static std::unordered_map<SubmeshGeometryKey, AABB, SubmeshGeometryHash> cache;
     static uint64_t cacheContext = 0;
-    if (cacheContext != SystemRender::getContextId()){
-        cache.clear();
-        cacheContext = SystemRender::getContextId();
+    {
+        std::lock_guard<std::mutex> lock(cacheMutex);
+        if (cacheContext != SystemRender::getContextId()){
+            cache.clear();
+            cacheContext = SystemRender::getContextId();
+        }
     }
 
     std::map<std::string, Buffer*> buffers;
@@ -10643,10 +10650,13 @@ void RenderSystem::updateSubmeshBounds(MeshComponent& mesh){
             continue;
         const SubmeshGeometryKey key{position.buffer->getRender()->backend.get().id, (uint32_t)position.attribute->getOffset(),
                                      index.buffer->getRender()->backend.get().id, (uint32_t)index.attribute->getOffset(), index.attribute->getCount()};
-        auto cached = cache.find(key);
-        if (cached != cache.end()){
-            submesh.localBounds = cached->second;
-            continue;
+        {
+            std::lock_guard<std::mutex> lock(cacheMutex);
+            auto cached = cache.find(key);
+            if (cached != cache.end()){
+                submesh.localBounds = cached->second;
+                continue;
+            }
         }
         AABB bounds;
         const unsigned int vertexCount = position.attribute->getCount();
@@ -10658,8 +10668,10 @@ void RenderSystem::updateSubmeshBounds(MeshComponent& mesh){
                 bounds.merge(position.buffer->getVector3(position.attribute, v));
         }
         submesh.localBounds = bounds;
-        if (key.positionBuffer != SG_INVALID_ID && key.indexBuffer != SG_INVALID_ID)
+        if (key.positionBuffer != SG_INVALID_ID && key.indexBuffer != SG_INVALID_ID){
+            std::lock_guard<std::mutex> lock(cacheMutex);
             cache[key] = bounds;
+        }
     }
 }
 
@@ -10673,11 +10685,16 @@ ShadowIndexBuffer::~ShadowIndexBuffer(){
 }
 
 std::shared_ptr<ShadowIndexBuffer> RenderSystem::shadowIndexBuffer(MeshComponent& mesh, Submesh& submesh){
+    // (shared across threads, as updateSubmeshBounds' cache: only under its lock)
+    static std::mutex sharedMutex;
     static std::unordered_map<SubmeshGeometryKey, std::weak_ptr<ShadowIndexBuffer>, SubmeshGeometryHash> shared;
     static uint64_t sharedContext = 0;
-    if (sharedContext != SystemRender::getContextId()){
-        shared.clear();
-        sharedContext = SystemRender::getContextId();
+    {
+        std::lock_guard<std::mutex> lock(sharedMutex);
+        if (sharedContext != SystemRender::getContextId()){
+            shared.clear();
+            sharedContext = SystemRender::getContextId();
+        }
     }
     std::shared_ptr<ShadowIndexBuffer> result = std::make_shared<ShadowIndexBuffer>();
 
@@ -10701,10 +10718,13 @@ std::shared_ptr<ShadowIndexBuffer> RenderSystem::shadowIndexBuffer(MeshComponent
 
     const SubmeshGeometryKey key{position.buffer->getRender()->backend.get().id, (uint32_t)position.attribute->getOffset(),
                                  index.buffer->getRender()->backend.get().id, (uint32_t)index.attribute->getOffset(), index.attribute->getCount()};
-    auto found = shared.find(key);
-    if (found != shared.end()){
-        if (std::shared_ptr<ShadowIndexBuffer> existing = found->second.lock())
-            return existing;
+    {
+        std::lock_guard<std::mutex> lock(sharedMutex);
+        auto found = shared.find(key);
+        if (found != shared.end()){
+            if (std::shared_ptr<ShadowIndexBuffer> existing = found->second.lock())
+                return existing;
+        }
     }
 
     const unsigned int vertexCount = position.attribute->getCount();
@@ -10757,7 +10777,10 @@ std::shared_ptr<ShadowIndexBuffer> RenderSystem::shadowIndexBuffer(MeshComponent
             return std::make_shared<ShadowIndexBuffer>();
     }
     result->count = count;
-    shared[key] = result;
+    {
+        std::lock_guard<std::mutex> lock(sharedMutex);
+        shared[key] = result;
+    }
     return result;
 }
 

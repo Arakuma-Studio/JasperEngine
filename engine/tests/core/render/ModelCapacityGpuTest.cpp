@@ -35,6 +35,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -73,7 +75,8 @@ namespace {
 
     // A model as ProjectWindow's thumbnail strand makes its preview: loaded off the main thread at
     // 256 px and drawn there, the frames going on, the preview freed on the main thread. What
-    // `look` is given to see runs once it was drawn.
+    // `look` is given to see runs once it was drawn. `onTheMainThread` adds to the scene the main
+    // thread draws meanwhile (its meshes load while the strand loads the preview's).
     struct Preview {
         Scene scene{EntityPool::System};
         Camera camera{&scene};
@@ -82,11 +85,13 @@ namespace {
     };
 
     template <typename Look>
-    void previewOnAStrand(const std::string& file, Look look){
+    void previewOnAStrand(const std::string& file, Look look, const std::function<void(Scene&)>& onTheMainThread = {}){
         Scene frames;
         Camera camera(&frames);
         camera.activate();
         Engine::setScene(&frames);
+        if (onTheMainThread)
+            onTheMainThread(frames);
 
         Preview* preview = nullptr;
         std::atomic<bool> finished{false};
@@ -288,6 +293,47 @@ TEST(ModelCapacityGpu, APreviewOffTheMainThreadKeepsEveryPrimitive){
         expectWholePrimitives(mesh, "AnisotropyStrengthTest");
     });
     EXPECT_EQ(log.count(D_LOG_WARN, "left out"), 0u);
+}
+
+// The bounds of a mesh's submeshes are kept in one cache for every scene, and meshes load on more
+// than one thread: a preview strand loads its 50 submeshes while the main thread loads a scene's
+// 40. The cache was a map without a lock: the editor crashed in it (merge queue run 49696148894,
+// RenderSystem::updateSubmeshBounds reading a node of a half-changed bucket). Under TSan the
+// unlocked map is a reported race; either way both meshes keep every submesh's own bounds
+TEST(ModelCapacityGpu, SubmeshBoundsLoadOnAStrandAndTheMainThreadAtOnce){
+    JASPER_REQUIRE_GPU();
+    TempDir dir;
+    const std::string plates = writePlates(dir, "plates", 40);
+    const LogCapture log;
+    for (int round = 0; round < 3; round++){
+        SCOPED_TRACE("round " + std::to_string(round));
+        Model* model = nullptr;
+        previewOnAStrand(khronosFile("AnisotropyStrengthTest"), [&](Preview& preview){
+            const MeshComponent& previewMesh = preview.scene.getComponent<MeshComponent>(preview.model.getEntity());
+            EXPECT_EQ(previewMesh.numSubmeshes, 50u);
+            EXPECT_NE(model, nullptr);
+            if (model){
+                Scene* scene = model->getScene();
+                EXPECT_TRUE(GpuEnvironment::runFrames([scene](){ return scene->getSystem<RenderSystem>()->isAllLoaded(); }));
+                const MeshComponent& mesh = scene->getComponent<MeshComponent>(model->getEntity());
+                EXPECT_EQ(mesh.numSubmeshes, 40u);
+                // each plate's own box: x from -4 + p to its 0.8 further
+                for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
+                    const AABB& bounds = mesh.submeshes[s].localBounds;
+                    EXPECT_NEAR(bounds.getMinimum().x, -4.0f + (float)s, 1e-4f) << "plate " << s;
+                    EXPECT_NEAR(bounds.getMaximum().x, -3.2f + (float)s, 1e-4f) << "plate " << s;
+                }
+            }
+            // (before the scene it is in goes)
+            delete model;
+            model = nullptr;
+        }, [&](Scene& frames){
+            model = new Model(&frames);
+            EXPECT_TRUE(model->loadModel(plates));
+        });
+        delete model;
+    }
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
 }
 
 namespace {
