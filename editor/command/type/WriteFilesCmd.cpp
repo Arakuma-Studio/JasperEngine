@@ -13,6 +13,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <system_error>
 #include <unordered_set>
 
 using namespace jasperengine;
@@ -147,6 +148,7 @@ void editor::WriteFilesCmd::removeCreatedDirs() {
 
 bool editor::WriteFilesCmd::execute() {
     lastFailure.clear();
+    failedPath.clear();
     if (!captured) {
         previous.clear();
         for (const Item& item : items) {
@@ -161,9 +163,23 @@ bool editor::WriteFilesCmd::execute() {
             previous.push_back(std::move(prev));
         }
         captured = true;
+    } else {
+        // Redo needs both names free before it touches any item. Rolling back a late refusal
+        // would delete a replacement asset and lose edits made to the other files since undo.
+        for (size_t i = 0; i < items.size(); i++) {
+            if (previous[i].createdMeta.empty()) continue;
+            for (const fs::path& target : {items[i].path, AssetTypes::metaPathFor(items[i].path)}) {
+                std::error_code ec;
+                const auto status = fs::symlink_status(target, ec);
+                if (status.type() == fs::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory)) continue;
+                failedPath = target;
+                fail("can't write " + FileUtils::pathToGenericUtf8(target) + ": " +
+                     (ec ? ec.message() : "it already exists") + "; nothing was written");
+                return false;
+            }
+        }
     }
     createdDirs.clear();
-    failedPath.clear();
     size_t metasWritten = 0;
     // on a failure at item `failed`: items [0, touched) back to their previous state, the
     // directories created removed
