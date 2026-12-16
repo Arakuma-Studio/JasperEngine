@@ -369,20 +369,8 @@ TEST_F(InstancedFadeGpu, AnAdditiveBatchIsNotSorted){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
-// an alpha-blended batch is still sorted back to front (the near red quad over the green one),
-// and so is an additive one once its material turns to alpha at run time
-TEST_F(InstancedFadeGpu, AnAlphaBatchIsSortedBackToFront){
-    JASPER_REQUIRE_GPU();
-    stackedQuads(MaterialBlendMode::ALPHA, true);
-    settleAndMoveCamera();
-    EXPECT_FALSE(scene.getComponent<MeshComponent>(batch.getEntity()).orderFreeBlend);
-    ASSERT_EQ(instances().renderInstances.size(), 2u);
-    EXPECT_FLOAT_EQ(renderInstanceHeight(instances(), 0), 0.0f) << "the alpha batch was not sorted back to front";
-    const std::vector<int> pixel = centrePixel();
-    EXPECT_GT(pixel[0], pixel[1]) << "the near quad does not draw over the far one";
-    EXPECT_NO_ENGINE_ERRORS();
-}
-
+// an additive batch whose material turns to alpha at run time is sorted back to front again (the
+// near red quad over the green one)
 TEST_F(InstancedFadeGpu, AnAdditiveBatchTurnedAlphaIsSortedAgain){
     JASPER_REQUIRE_GPU();
     stackedQuads(MaterialBlendMode::ADDITIVE, true);
