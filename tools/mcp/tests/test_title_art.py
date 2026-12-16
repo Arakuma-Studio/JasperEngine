@@ -32,7 +32,7 @@ async def setup(ed: Editor) -> dict:
         return S
     S.clear()
     S["ed"] = ed
-    await ed.call("tool_groups", enable=["title_art", "editor_tools"])
+    await ed.call("tool_groups", enable=["title_art", "editor_tools", "editor_ux"])
     # bakes only when a test asks (Auto Bake is tested on its own)
     await ed.call("set_project_settings", values={"title_art.auto_bake": False})
     status = await ed.call("editor_status")
@@ -630,7 +630,6 @@ async def test_preview_budget(ed: Editor):
     estimates does). The 4 ms and the predictions' convergence on the measured costs are
     wall-clock measurements: the benchmark run enforces them (harness.over_budget)."""
     await setup(ed)
-    await ed.call("tool_groups", enable=["editor_ux"])
     folder = "assets/titles/budget"
     paths = [f"{folder}/title{i:02d}.titleart" for i in range(20)]
     thumbs = ed.project / ".jasperengine" / "thumbs"
