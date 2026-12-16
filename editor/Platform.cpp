@@ -8,6 +8,7 @@
 #include "EditorHost.h"
 #include "Engine.h"
 #include "HostServices.h"
+#include "Input.h"
 #include "mcp/McpServer.h"
 #include "util/PlatformRules.h"
 #include "window/DeviceProfiles.h"
@@ -183,6 +184,13 @@ void editor::Platform::setSimulatedLanguage(const std::string& language){
 
 void editor::Platform::setSimulatedDpi(float dpi){
     simulation.dpi = (std::isfinite(dpi) && dpi > 0.0f) ? dpi : 0.0f;
+}
+
+void editor::Platform::setSimulatedAcceleration(const Vector3& acceleration){
+    if (!std::isfinite(acceleration.x) || !std::isfinite(acceleration.y) || !std::isfinite(acceleration.z)) return;
+    simulation.acceleration = acceleration;
+    if (Input::isAccelerometerActive())
+        Engine::systemAcceleration(acceleration.x, acceleration.y, acceleration.z);
 }
 
 const editor::PlatformSimulation& editor::Platform::getSimulation(){
@@ -442,6 +450,22 @@ void editor::Platform::applyOrientationPolicy(ScreenOrientation requested, uint8
 ScreenOrientation editor::Platform::getScreenOrientation(){
     if (simulation.device) return shownOrientation;
     return System::getScreenOrientation();
+}
+
+bool editor::Platform::hasAccelerometer(){
+    return simulation.device != nullptr;
+}
+
+void editor::Platform::setAccelerometerActive(bool active){
+    // the sensor's first sample: the Tilt's value, unless the Play has one already (send_input's,
+    // kept when the game reads again after a pause in its reads)
+    if (active && simulation.device && !Input::hasAccelerationSample())
+        Engine::systemAcceleration(simulation.acceleration.x, simulation.acceleration.y, simulation.acceleration.z);
+}
+
+int editor::Platform::getDisplayRotation(){
+    // simulated devices are natural-portrait phones and tablets
+    return simulation.device ? PlatformRules::rotationOf(getScreenOrientation()) : 0;
 }
 
 DeviceOrientation editor::Platform::getDeviceOrientation(){

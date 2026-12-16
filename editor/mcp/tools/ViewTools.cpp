@@ -1250,6 +1250,15 @@ void screenshotTool(const CallPtr& call) {
                                                                                            : project->getSelectedSceneId();
             if (project->isNoCameraRendering(shown)) result.info["next"] = McpValues::noCameraNext(project->getScene(shown));
         }
+        // #1007: the first image of the playing game after a send_input says what ran in between
+        // (the agent saw it as the moment of the input), said once, after a frame check's fix
+        if (result.info.value("view", std::string()) == "game" && result.info.value("playing", false)) {
+            const std::string drift = w3::takeInputDriftNext(call->ctx());
+            if (!drift.empty()) {
+                const std::string before = result.info.value("next", std::string());
+                result.info["next"] = before.empty() ? drift : before + "\n" + drift;
+            }
+        }
         if (result.info.value("view", std::string()) == "game" && !result.info.contains("next") && gw &&
             !gw->getFixedResolution(fixedWidth, fixedHeight, fixedDpi) && (asked == 0 || result.info.value("source_width", 0) < asked)) {
             result.info["next"] = "The image is the Game view's size (" + std::to_string(result.info.value("source_width", 0)) + "x" +

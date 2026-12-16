@@ -602,6 +602,40 @@ TEST(TextureCook, CubeCrossesCookSixFacesAndACpuCopy){
     EXPECT_EQ(info.faces, 6u);
 }
 
+// #995: a face of a six-file sky keeps its block-compressed GPU cook and carries the one-face
+// RGBA8 copy IBL reads, under its own key; the same face without the flag has no copy
+TEST(TextureCook, SkyFacesKeepTheirFormatAndCarryACpuCopy){
+    CookBench bench("cook-sky-face");
+    const fs::path file = bench.source("photo", 512);
+    const TextureImportSettings settings = cookSettings(TextureImportType::Default, TextureCookQuality::Normal);
+    const TextureCookResult plain = bench.cook(file, settings, TextureFamily::Desktop);
+    ASSERT_TRUE(plain.ok) << plain.error;
+    EXPECT_EQ(plain.record.cpuBytes, 0u);
+
+    TextureCookRequest request;
+    request.source = file;
+    request.assetPath = file.filename().generic_string();
+    request.settings = settings;
+    request.family = TextureFamily::Desktop;
+    request.cpuCopy = true;
+    const TextureCookResult face = TextureCooker::cook(bench.cache, request, nullptr);
+    ASSERT_TRUE(face.ok) << face.error;
+    EXPECT_NE(face.record.key, plain.record.key);
+    EXPECT_EQ(face.record.format, plain.record.format) << "the GPU format is the settings' own";
+    EXPECT_EQ(face.record.faces, 1);
+    EXPECT_EQ(face.record.flags & TEXTURE_FLAG_CPU_READABLE, 0u);
+    EXPECT_GT(face.record.cpuBytes, 0u);
+    std::vector<uint8_t> cpu;
+    ASSERT_TRUE(bench.cache.readArtifact(face.record.key, cpu, ".cpu.ktx2"));
+    Ktx2Info info;
+    std::string error;
+    ASSERT_TRUE(Ktx2::parseInfo(cpu, cpu.size(), info, error)) << error;
+    EXPECT_EQ(info.format, GpuTextureFormat::RGBA8);
+    EXPECT_EQ(info.faces, 1u);
+    EXPECT_EQ(info.width, 256u) << "IBL's copy is at most 256 px";
+    EXPECT_EQ(info.keyValues.at("JE.flags"), "cpu");
+}
+
 TEST(TextureCook, SpecularConvolutionWritesGgxChain){
     // docs/specs/baked-probes-and-indirect.md R27: a cube with Convolution Type Specular cooks every level
     CookBench bench("cook-ggx");

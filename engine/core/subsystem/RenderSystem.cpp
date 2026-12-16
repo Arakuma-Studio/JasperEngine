@@ -41,6 +41,7 @@
 #include "System.h"
 #include "render/Render.h"
 #include "render/ObjectRender.h"
+#include "manager/SceneManager.h"
 #include "render/SystemRender.h"
 #include "render/UIDrawColor.h"
 #include "render/PipelineState.h"
@@ -59,6 +60,7 @@
 #include "pool/TexturePool.h"
 #include "pool/MeshBufferPool.h"
 #include "math/Vector3.h"
+#include "texture/CookedTextures.h"
 #include "texture/IBLEnvironment.h"
 #include "texture/MipChain.h"
 #include "util/Angle.h"
@@ -3286,6 +3288,30 @@ void RenderSystem::releaseSkyEnvironment(SkyboxComponent& sky){
     sky.envMapsLoaded = false;
 }
 
+RenderSystem::CubeCopyState RenderSystem::cubeFaceCopyState(const Texture& texture, const std::string& id, uint32_t generation){
+    CubeCopyAsk& ask = cubeCopyAsks[id];
+    if (ask.reported && ask.generation == generation)
+        return CubeCopyState::Quiet;
+    // faces cooked before a sky referenced them carry no CPU copy: the editor cooks them again with
+    // it, and its swap (a new image generation) brings IBL its pixels
+    const bool sixFiles = texture.getNumFaces() == 6 && !texture.getPath(1).empty();
+    if (sixFiles && CookedTextures::hasCpuCopyHandler()){
+        if (ask.requests > 0 && ask.generation == generation && !ask.reported)
+            return CubeCopyState::Wait;     // the request for this image is in flight
+        if (ask.requests < MAX_CUBE_COPY_ASKS){
+            ask.generation = generation;
+            ask.requests++;
+            ask.reported = false;
+            for (size_t f = 0; f < 6; f++)
+                CookedTextures::requireCpuCopy(texture.getPath(f));
+            return CubeCopyState::Wait;
+        }
+    }
+    ask.generation = generation;
+    ask.reported = true;
+    return CubeCopyState::Report;
+}
+
 // generates (or regenerates) the IBL environment maps from the sky texture,
 // must run while the texture pixels are still on CPU (before the sky GPU upload)
 void RenderSystem::updateSkyEnvironment(SkyboxComponent& sky){
@@ -3347,6 +3373,14 @@ void RenderSystem::updateSkyEnvironment(SkyboxComponent& sky){
         if (sky.envMapsLoaded && sky.environmentId == texId && !IBLEnvironment::canGenerate(*(texResult.data))){
             sky.needUpdateEnvironment = false;
             return;
+        }
+        // faces IBL cannot read: wait for the editor's cook with their copy, else one error (generate's)
+        if (!IBLEnvironment::canGenerate(*(texResult.data))){
+            const CubeCopyState copies = cubeFaceCopyState(sky.texture, texId, imageGeneration);
+            if (copies != CubeCopyState::Report){
+                sky.needUpdateEnvironment = false;
+                return;
+            }
         }
 
         releaseSkyEnvironment(sky);
@@ -3598,6 +3632,13 @@ void RenderSystem::updateReflectionProbes(double dt){
                     runtime.retryDelay = 0.0f;
                     probe.needUpdate = false;
                     continue;
+                }
+                if (!IBLEnvironment::canGenerate(*loadResult.data)){
+                    // as a sky's (updateSkyEnvironment): its retry asks again only for new pixels
+                    if (cubeFaceCopyState(source, textureId, imageGeneration) != CubeCopyState::Report){
+                        runtime.retryDelay = 1.0f;
+                        continue;
+                    }
                 }
                 auto irradiance = std::make_shared<TextureRender>();
                 auto prefiltered = std::make_shared<TextureRender>();
@@ -8024,6 +8065,32 @@ void RenderSystem::setDisableFixedResolution(bool disableFixedResolution){
     this->disableFixedResolution = disableFixedResolution;
 }
 
+// what the unfed vertex input warning names of a component's load (ObjectRender::LoadOwner): the
+// entity's name and id, and its scene's name when SceneManager knows it (a game's or the editor's
+// Play scenes)
+static std::string describeRenderLoadEntity(const ObjectRender::LoadOwner& owner){
+    const Scene* scene = static_cast<const Scene*>(owner.object);
+    if (!scene)
+        return std::string();
+    const Entity entity = (Entity)owner.id;
+    std::string text = (entity != NULL_ENTITY && scene->isEntityCreated(entity))
+        ? "'" + scene->getEntityName(entity) + "' (entity " + std::to_string(entity) + ")"
+        : std::string("an object of no GameObject");
+    const std::string sceneName = SceneManager::getSceneNameOf(scene);
+    if (!sceneName.empty())
+        text += " of scene '" + sceneName + "'";
+    return text;
+}
+
+ObjectRender::LoadOwner RenderSystem::entityLoadOwner(const char* path, const Scene* scene, Entity entity){
+    ObjectRender::LoadOwner owner;
+    owner.path = path;
+    owner.describe = describeRenderLoadEntity;
+    owner.object = scene;
+    owner.id = (uint32_t)entity;
+    return owner;
+}
+
 bool RenderSystem::bindSubmeshTextures(MeshComponent& mesh, Submesh& submesh, ShaderData& shaderData, ObjectRender& render,
                                        ShaderLibraryBindings& libraryBindings, const PbrMap* pbrMaps, uint64_t meshProperties){
     // what the variant enables, from the property bits (see ShaderPool::getMeshProperties)
@@ -8066,6 +8133,8 @@ bool RenderSystem::bindSubmeshTextures(MeshComponent& mesh, Submesh& submesh, Sh
 }
 
 bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelines, InstancedMeshComponent* instmesh, TerrainComponent* terrain){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("mesh", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
     // a ready variant draws for one still being built or created (spec S32 R8)
     bool standIn = false;
 
@@ -8916,6 +8985,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         }
 
         mesh.submeshes[i].libraryBindings.postColorBlend = postColorBlendOf(colorState, mesh.submeshes[i].manifest != nullptr);
+        loadOwner.path = "mesh";
         if (!render.endLoad(pipelines, colorState, msaaPipelineSamples)){
             return false;
         }
@@ -9105,6 +9175,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
                 if (pipelines & PIP_RTT) depthPipelines |= PIP_ZPREPASS_RTT;
                 if (pipelines & (PIP_MSAA | PIP_MSAA_NODEPTH)) depthPipelines |= PIP_ZPREPASS_MSAA;
             }
+            loadOwner.path = "mesh depth (shadows, depth pre-pass)";
             if (!depthRender.endLoad(depthPipelines, depthState, msaaPipelineSamples)){
                 fallBackFromDepthNormals(variant.depthProperties);
                 return false;
@@ -9257,6 +9328,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
             CullingMode gbufferCullingMode = colorState.cullingMode;
             bool gbufferFaceCulling = (mesh.submeshes[i].textureShadow)? false : colorState.faceCulling;
 
+            loadOwner.path = "mesh G-buffer";
             if (!gbufferRender.endLoad(PIP_GBUFFER, gbufferFaceCulling, true, gbufferCullingMode, mesh.windingOrder)){
                 return false;
             }
@@ -9274,6 +9346,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         }
 
         // the batch variants, on the layouts just loaded (GPU Instancing, spec S55)
+        loadOwner.path = "mesh batch (GPU instancing)";
         loadSubmeshBatchVariants(mesh, mesh.submeshes[i], pipelines, colorState, needDepthPass ? depthPipelines : 0, depthState,
                                  allDepthAttributes, msaaPipelineSamples, buffers, bufferNameToRender, bufferStride, batchPending);
         if (SubmeshBatchVariants* batch = mesh.submeshes[i].batch.get()){
@@ -10919,6 +10992,8 @@ void RenderSystem::releaseSubmeshExtraPass(Submesh& submesh, bool keepShader){
 bool RenderSystem::loadSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsigned int submeshIndex, const SubmeshShaderInputs& submeshInputs,
                                         const MeshShaderEnvironment& environment, uint16_t pipelines, BufferMap& buffers,
                                         BufferRenderMap& bufferNameToRender, BufferStrideMap& bufferStride, InstancedMeshComponent* instmesh){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("mesh extra pass", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
     Submesh& submesh = mesh.submeshes[submeshIndex];
     if (!hasExtraPass(submesh, submeshInputs.terrain)){
         // nothing is kept for a submesh without one
@@ -11197,6 +11272,8 @@ void RenderSystem::drawSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsi
 // beside the extra pass it loads like, for the binding helpers this file keeps to itself
 bool RenderSystem::loadOutlineRender(Entity entity, MeshComponent& mesh, unsigned int submeshIndex, InstancedMeshComponent* instmesh,
                                      OutlineRender& outline){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("outline", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
     Submesh& submesh = mesh.submeshes[submeshIndex];
     SubmeshExtraPass& extra = outline.pass;
 
@@ -16303,6 +16380,8 @@ void RenderSystem::prepareMeshForDataReload(Entity entity, MeshComponent& mesh){
 }
 
 bool RenderSystem::loadUI(Entity entity, UIComponent& ui, uint16_t pipelines, bool isText){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("UI", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
 
     if (!Engine::isViewLoaded()) 
         return false;
@@ -16596,6 +16675,8 @@ void RenderSystem::destroyUI(Entity entity, UIComponent& ui){
 }
 
 bool RenderSystem::loadPoints(Entity entity, PointsComponent& points, uint16_t pipelines){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("points", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
 
     if (!Engine::isViewLoaded()) 
         return false;
@@ -16905,6 +16986,8 @@ void RenderSystem::updateLinesGeometry(Entity entity, LineRendererComponent& lin
 
 template<typename T>
 bool RenderSystem::loadRibbonRender(Entity entity, T& component, uint16_t pipelines, uint64_t ribbonVariant, BufferUsage usage){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("line or trail ribbon", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
     (void)entity;
     ObjectRender& render = component.render;
 
@@ -17252,6 +17335,8 @@ bool RenderSystem::drawTrail(Entity entity, TrailRendererComponent& trail, Trans
 }
 
 bool RenderSystem::loadLines(Entity entity, LineRendererComponent& lines, uint16_t pipelines){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("lines", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
 
     if (!Engine::isViewLoaded()) 
         return false;
@@ -17668,6 +17753,8 @@ namespace {
 }
 
 bool RenderSystem::loadSky(Entity entity, SkyboxComponent& sky, uint16_t pipelines){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("sky", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
 
     if (!Engine::isViewLoaded()) 
         return false;	
@@ -26550,3 +26637,4 @@ void RenderSystem::drawVfxScreen(const Rect& viewport, PipelineType pip, int msa
 }
 
 #endif // JASPERENGINE_VFX_ENABLED
+

@@ -10,9 +10,11 @@
 #include "input/InputScheme.h"
 #include "input/InputControlNames.h"
 #include "subsystem/GamepadCursor.h"
+#include "util/PlatformRules.h"
 
 #include <array>
 #include <algorithm>
+#include <climits>
 #include <cmath>
 
 using namespace jasperengine;
@@ -184,6 +186,18 @@ namespace {
         std::string frameText;
         char pendingPressed[CONTROL_NAME_SIZE] = {};
         char framePressed[CONTROL_NAME_SIZE] = {};
+
+        // the accelerometer: device-frame samples (g) and the sensor's state
+        Vector3 pendingAcceleration;
+        Vector3 frameAcceleration;
+        int pendingAccelerationSamples = 0;
+        int frameAccelerationSamples = 0;
+        bool accelerationSampleSeen = false;
+        bool compensateSensors = true;
+        bool accelerometerActive = false;
+        bool accelerometerResume = false;   // it ran when the app paused
+        bool sensorsPaused = false;
+        double accelerometerReadAt = 0.0;   // the input clock at the last read
     };
 
     InputState& state(){
@@ -715,6 +729,13 @@ void Input::releaseGameHeld(const std::vector<int>& keptFingers){
 void Input::reset(){
     resetFrameState();
     InputState& s = state();
+    if (s.accelerometerActive && System::hasInstance())
+        System::instance().setAccelerometerActive(false);
+    s.accelerometerActive = false;
+    s.accelerometerResume = false;
+    s.sensorsPaused = false;
+    s.accelerationSampleSeen = false;
+    s.compensateSensors = true;
     s.multiTouchEnabled = true;
     s.penPressure = -1.0f;
     s.inputFrame = 1;
@@ -786,6 +807,12 @@ void Input::beginFrame(){
     }
     std::copy(std::begin(s.pendingPressed), std::end(s.pendingPressed), s.framePressed);
     s.pendingPressed[0] = '\0';
+
+    // the accelerometer is a level: a window without a sample keeps the last one
+    if (s.pendingAccelerationSamples > 0)
+        s.frameAcceleration = s.pendingAcceleration;
+    s.frameAccelerationSamples = s.pendingAccelerationSamples;
+    s.pendingAccelerationSamples = 0;
 
     // the frame's touches: the fingers down now, then the ends carried from the last latch, then
     // the ones lifted in the window (one that also began in it is BEGAN now and ends next latch)
@@ -866,6 +893,16 @@ void Input::beginFrame(double unscaledDeltaTime, const InputSuppression& suppres
     if (s.inFrame)
         s.inputFrame++;
     s.inFrame = true;
+    // the accelerometer's samples go into the window this latch takes; a game that stopped
+    // reading it lets it stop
+    if (s.accelerometerActive && System::hasInstance()){
+        if (s.inputTime - s.accelerometerReadAt > ACCELEROMETER_IDLE_SECONDS){
+            s.accelerometerActive = false;
+            System::instance().setAccelerometerActive(false);
+        }else{
+            System::instance().pollAccelerometer();
+        }
+    }
     beginFrame();
     // the window's input scheme and its one change event, before the actions (a callback sees it)
     InputSchemeTracker::latch();
@@ -956,6 +993,9 @@ void Input::resetFrameState(){
     s.frameText.clear();
     s.pendingPressed[0] = '\0';
     s.framePressed[0] = '\0';
+
+    s.pendingAcceleration = s.frameAcceleration = Vector3(0.0f, 0.0f, 0.0f);
+    s.pendingAccelerationSamples = s.frameAccelerationSamples = 0;
 }
 
 void Input::clearPendingDeltas(){
@@ -1259,6 +1299,96 @@ int Input::getModifiers(){
 
 DeviceOrientation Input::getDeviceOrientation(){
     return System::hasInstance() ? System::instance().getDeviceOrientation() : DeviceOrientation::Unknown;
+}
+
+// ---- the accelerometer
+
+namespace {
+
+    // a read: the sensor starts at the first one (and keeps running while the game reads it)
+    void noteAccelerometerRead(){
+        InputState& s = state();
+        s.accelerometerReadAt = s.inputTime;
+        if (s.accelerometerActive || !System::hasInstance())
+            return;
+        if (s.sensorsPaused){
+            s.accelerometerResume = true;
+            return;
+        }
+        s.accelerometerActive = true;
+        System::instance().setAccelerometerActive(true);
+    }
+
+}
+
+void Input::addAccelerationSample(const Vector3& deviceG){
+    InputState& s = state();
+    s.pendingAcceleration = deviceG;
+    if (s.pendingAccelerationSamples < INT_MAX)
+        s.pendingAccelerationSamples++;
+    s.accelerationSampleSeen = true;
+}
+
+Vector3 Input::getAcceleration(){
+    noteAccelerometerRead();
+    return peekAcceleration();
+}
+
+int Input::getAccelerationEventCount(){
+    noteAccelerometerRead();
+    return state().frameAccelerationSamples;
+}
+
+bool Input::hasAccelerometer(){
+    return state().accelerationSampleSeen || (System::hasInstance() && System::instance().hasAccelerometer());
+}
+
+bool Input::hasAccelerationSample(){
+    return state().accelerationSampleSeen;
+}
+
+void Input::setCompensateSensors(bool compensate){
+    state().compensateSensors = compensate;
+}
+
+bool Input::getCompensateSensors(){
+    return state().compensateSensors;
+}
+
+Vector3 Input::getDeviceAcceleration(){
+    return state().frameAcceleration;
+}
+
+Vector3 Input::peekAcceleration(){
+    const InputState& s = state();
+    const int rotation = System::hasInstance() ? System::instance().getDisplayRotation() : 0;
+    return PlatformRules::compensateAcceleration(s.frameAcceleration, rotation, s.compensateSensors);
+}
+
+bool Input::isAccelerometerActive(){
+    return state().accelerometerActive;
+}
+
+void Input::pauseSensors(bool paused){
+    InputState& s = state();
+    if (paused == s.sensorsPaused)
+        return;
+    s.sensorsPaused = paused;
+    if (!System::hasInstance())
+        return;
+    if (paused){
+        s.accelerometerResume = s.accelerometerActive;
+        if (s.accelerometerActive){
+            s.accelerometerActive = false;
+            System::instance().setAccelerometerActive(false);
+        }
+    }else if (s.accelerometerResume){
+        s.accelerometerResume = false;
+        s.accelerometerActive = true;
+        // the idle time counts from the resume (the input clock stood still while paused)
+        s.accelerometerReadAt = s.inputTime;
+        System::instance().setAccelerometerActive(true);
+    }
 }
 
 int Input::getHeldModifierKeys(){

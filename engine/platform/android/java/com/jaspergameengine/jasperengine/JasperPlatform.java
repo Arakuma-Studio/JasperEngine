@@ -35,7 +35,9 @@ import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.Locale;
+import java.util.Map;
 
 // Platform services of the engine (System.openURL, the locale, app and device information,
 // vibration, Screen.orientation, Input.deviceOrientation), called from the native game thread
@@ -60,12 +62,35 @@ public final class JasperPlatform {
 	public static volatile int safeAreaRevision = 0;
 	public static volatile int[] safeAreaInfo = new int[]{0, 0, 0, 0, 0};
 
-	private static View.OnLayoutChangeListener safeAreaListener;
-	// every layout pass of the window (a half turn re-lays the window out with the cutout on the
-	// other side but leaves the content's bounds as they were)
-	private static ViewTreeObserver.OnGlobalLayoutListener safeAreaGlobalListener;
-	private static OrientationEventListener orientationListener;
-	private static DisplayManager.DisplayListener displayListener;
+	// What one activity registered, removed through that activity only: a relaunch (a launcher's
+	// intent with CLEAR_TASK) creates the new activity before the old one's onDestroy, and the old
+	// one must take neither the new one's listeners nor ask its own PowerManager or DisplayManager to
+	// remove listeners they never had (IllegalArgumentException: Listener was not added)
+	private static final class Listeners {
+		View content;
+		View.OnLayoutChangeListener safeArea;
+		// every layout pass of the window (a half turn re-lays the window out with the cutout on the
+		// other side but leaves the content's bounds as they were)
+		ViewTreeObserver.OnGlobalLayoutListener safeAreaGlobal;
+		OrientationEventListener orientation;
+		DisplayManager displays;
+		DisplayManager.DisplayListener display;
+		// the rotation read again after a display change (see onDisplayChanged)
+		Handler handler;
+		Runnable reread;
+		int rereadsLeft;
+		// a PowerManager.OnThermalStatusChangedListener (API 29), and the PowerManager it was added to
+		PowerManager power;
+		Object thermal;
+	}
+
+	// after a display change the rotation is read every ROTATION_REREAD_MS for ROTATION_REREADS
+	// reads (2 s): the activity's view of the display follows the display's own change
+	private static final int ROTATION_REREAD_MS = 100;
+	private static final int ROTATION_REREADS = 20;
+
+	// each live activity's (the UI thread's: the lifecycle calls)
+	private static final Map<Activity, Listeners> listeners = new IdentityHashMap<>();
 	private static boolean warnedNetworkPermission = false;
 
 	// ---- thermal and memory state (Device.thermalState, Device.onLowMemory; spec S56)
@@ -76,8 +101,6 @@ public final class JasperPlatform {
 	// onTrimMemory calls at TRIM_MEMORY_RUNNING_LOW and above (MainActivity), counted for the
 	// game thread, which handles each new one as a low-memory warning
 	public static volatile int trimMemoryCount = 0;
-	// a PowerManager.OnThermalStatusChangedListener (API 29), registered while the activity lives
-	private static Object thermalListener;
 
 	private JasperPlatform() {
 	}
@@ -93,7 +116,7 @@ public final class JasperPlatform {
 	// The API 29+ calls, only reached behind an SDK_INT check
 	@android.annotation.TargetApi(29)
 	private static final class Thermal {
-		static void register(Activity activity) {
+		static void register(Activity activity, Listeners own) {
 			PowerManager power = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
 			if (power == null) return;
 			thermalState = thermalStateOf(power.getCurrentThermalStatus());
@@ -104,15 +127,16 @@ public final class JasperPlatform {
 				}
 			};
 			power.addThermalStatusListener(activity.getMainExecutor(), listener);
-			thermalListener = listener;
+			own.power = power;
+			own.thermal = listener;
 		}
 
-		static void unregister(Activity activity) {
-			PowerManager power = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
-			if (power != null && thermalListener != null) {
-				power.removeThermalStatusListener((PowerManager.OnThermalStatusChangedListener) thermalListener);
+		static void unregister(Listeners own) {
+			if (own.power != null && own.thermal != null) {
+				own.power.removeThermalStatusListener((PowerManager.OnThermalStatusChangedListener) own.thermal);
 			}
-			thermalListener = null;
+			own.power = null;
+			own.thermal = null;
 		}
 
 		// the status now and, from API 30, the forecast of 10 s ahead (1 is where SEVERE
@@ -149,33 +173,38 @@ public final class JasperPlatform {
 	// ---- lifecycle (MainActivity)
 
 	public static void onCreate(final Activity activity) {
-		updateDisplayRotation(activity);
+		final Listeners own = new Listeners();
+		listeners.put(activity, own);
+		updateDisplayRotation(activity, "create");
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
 			try {
-				Thermal.register(activity);
+				Thermal.register(activity, own);
 			} catch (RuntimeException e) {
 				Log.w(TAG, "thermal listener: " + e);
 			}
 		}
 		final View content = activity.findViewById(android.R.id.content);
 		if (content != null) {
-			safeAreaListener = new View.OnLayoutChangeListener() {
+			own.content = content;
+			own.safeArea = new View.OnLayoutChangeListener() {
 				@Override
 				public void onLayoutChange(View v, int left, int top, int right, int bottom,
 				                           int oldLeft, int oldTop, int oldRight, int oldBottom) {
 					updateSafeAreaInfo(activity);
 				}
 			};
-			content.addOnLayoutChangeListener(safeAreaListener);
-			safeAreaGlobalListener = new ViewTreeObserver.OnGlobalLayoutListener() {
+			content.addOnLayoutChangeListener(own.safeArea);
+			own.safeAreaGlobal = new ViewTreeObserver.OnGlobalLayoutListener() {
 				@Override
 				public void onGlobalLayout() {
+					// a rotation re-lays the window out once the activity has the new turn
+					updateDisplayRotation(activity, "layout");
 					updateSafeAreaInfo(activity);
 				}
 			};
-			activity.getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(safeAreaGlobalListener);
+			activity.getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(own.safeAreaGlobal);
 		}
-		orientationListener = new OrientationEventListener(activity) {
+		own.orientation = new OrientationEventListener(activity) {
 			@Override
 			public void onOrientationChanged(int degrees) {
 				deviceDegrees = degrees == OrientationEventListener.ORIENTATION_UNKNOWN ? -1 : degrees;
@@ -183,11 +212,28 @@ public final class JasperPlatform {
 		};
 		DisplayManager displays = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
 		if (displays != null) {
-			displayListener = new DisplayManager.DisplayListener() {
+			own.displays = displays;
+			own.handler = new Handler(Looper.getMainLooper());
+			own.reread = new Runnable() {
+				@Override public void run() {
+					updateDisplayRotation(activity, "reread");
+					if (--own.rereadsLeft > 0) own.handler.postDelayed(this, ROTATION_REREAD_MS);
+				}
+			};
+			own.display = new DisplayManager.DisplayListener() {
 				@Override public void onDisplayAdded(int displayId) {}
 				@Override public void onDisplayRemoved(int displayId) {}
 				@Override public void onDisplayChanged(int displayId) {
-					updateDisplayRotation(activity);
+					updateDisplayRotation(activity, "display change");
+					// The activity's Display reports the rotation "corresponding to the activity"
+					// (Display.getRotation), which can reach the activity after this callback: here it
+					// may still be the previous turn. It is read again in onConfigurationChanged (a
+					// quarter turn) and on every layout pass, and, as the fallback for a half turn on a
+					// window that gets neither a configuration change nor a layout pass (a display with
+					// no cutout), every ROTATION_REREAD_MS for 2 s after the change
+					own.rereadsLeft = ROTATION_REREADS;
+					own.handler.removeCallbacks(own.reread);
+					own.handler.postDelayed(own.reread, ROTATION_REREAD_MS);
 					// the cutout moves with a rotation: read again once the window has its new insets
 					View decor = activity.getWindow().getDecorView();
 					if (decor != null) {
@@ -199,45 +245,53 @@ public final class JasperPlatform {
 					}
 				}
 			};
-			displays.registerDisplayListener(displayListener, new Handler(Looper.getMainLooper()));
+			displays.registerDisplayListener(own.display, new Handler(Looper.getMainLooper()));
 		}
 	}
 
+	// a quarter turn is a configuration change (configChanges keeps the activity): its view of the
+	// display has the new rotation here
+	public static void onConfigurationChanged(Activity activity) {
+		updateDisplayRotation(activity, "configuration change");
+	}
+
 	public static void onResume(Activity activity) {
-		updateDisplayRotation(activity);
-		if (orientationListener != null && orientationListener.canDetectOrientation()) {
-			orientationListener.enable();
+		updateDisplayRotation(activity, "resume");
+		Listeners own = listeners.get(activity);
+		if (own != null && own.orientation != null && own.orientation.canDetectOrientation()) {
+			own.orientation.enable();
 		}
 	}
 
 	public static void onPause(Activity activity) {
-		if (orientationListener != null) {
-			orientationListener.disable();
+		Listeners own = listeners.get(activity);
+		if (own != null && own.orientation != null) {
+			own.orientation.disable();
 		}
 		deviceDegrees = -1;
 	}
 
+	// Only this activity's listeners, through what they were added to
 	public static void onDestroy(Activity activity) {
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Thermal.unregister(activity);
-		View content = activity.findViewById(android.R.id.content);
-		if (content != null && safeAreaListener != null) {
-			content.removeOnLayoutChangeListener(safeAreaListener);
+		Listeners own = listeners.remove(activity);
+		if (own == null) return;
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Thermal.unregister(own);
+		if (own.content != null && own.safeArea != null) {
+			own.content.removeOnLayoutChangeListener(own.safeArea);
 		}
-		safeAreaListener = null;
-		if (safeAreaGlobalListener != null) {
+		if (own.safeAreaGlobal != null) {
 			ViewTreeObserver observer = activity.getWindow().getDecorView().getViewTreeObserver();
-			if (observer.isAlive()) observer.removeOnGlobalLayoutListener(safeAreaGlobalListener);
+			if (observer.isAlive()) observer.removeOnGlobalLayoutListener(own.safeAreaGlobal);
 		}
-		safeAreaGlobalListener = null;
-		if (orientationListener != null) {
-			orientationListener.disable();
-			orientationListener = null;
+		if (own.orientation != null) {
+			own.orientation.disable();
 		}
-		DisplayManager displays = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
-		if (displays != null && displayListener != null) {
-			displays.unregisterDisplayListener(displayListener);
+		if (own.displays != null && own.display != null) {
+			own.displays.unregisterDisplayListener(own.display);
 		}
-		displayListener = null;
+		if (own.handler != null && own.reread != null) {
+			own.handler.removeCallbacks(own.reread);
+		}
 	}
 
 	// UI thread (the layout listener): see safeAreaInfo
@@ -286,13 +340,19 @@ public final class JasperPlatform {
 		return activity.getWindowManager().getDefaultDisplay();
 	}
 
-	private static void updateDisplayRotation(Activity activity) {
+	// `source` names which read delivered a change (a debug line: which of the rereads a device needs)
+	private static void updateDisplayRotation(Activity activity, String source) {
 		try {
+			int rotation;
 			switch (display(activity).getRotation()) {
-				case Surface.ROTATION_90: displayRotation = 90; break;
-				case Surface.ROTATION_180: displayRotation = 180; break;
-				case Surface.ROTATION_270: displayRotation = 270; break;
-				default: displayRotation = 0; break;
+				case Surface.ROTATION_90: rotation = 90; break;
+				case Surface.ROTATION_180: rotation = 180; break;
+				case Surface.ROTATION_270: rotation = 270; break;
+				default: rotation = 0; break;
+			}
+			if (rotation != displayRotation) {
+				Log.d(TAG, "display rotation " + rotation + " read in " + source);
+				displayRotation = rotation;
 			}
 		} catch (RuntimeException e) {
 			Log.e(TAG, "Failed to read the display rotation", e);

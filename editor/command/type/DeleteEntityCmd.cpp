@@ -7,6 +7,7 @@
 #include "component/FogComponent.h"
 #include "component/LightComponent.h"
 #include "component/Transform.h"
+#include "component/ModelComponent.h"
 #include "component/PrefabComponent.h"
 #include "pose/PoseEditSession.h"
 
@@ -19,6 +20,7 @@
 #include "component/VideoPlayerComponent.h"
 #include "component/SkyboxComponent.h"
 #include "util/ProjectUtils.h"
+#include "subsystem/MeshSystem.h"
 #include "util/BackgroundRelease.h"
 #include "util/EntityClipboard.h"
 #include "util/ScriptReferences.h"
@@ -614,13 +616,29 @@ bool editor::DeleteEntityCmd::execute(){
                                           (lockedParent == model || scene->isParentOf(model, lockedParent)));
             const std::string name = scene->getEntityName(it->entity);
             const std::string modelName = ofModel ? scene->getEntityName(model) : std::string();
+            // the node's path in the file, which the model's Removed Parts name (#1061)
+            std::string nodePath;
+            if (ofModel){
+                const ModelComponent& modelComponent = scene->getComponent<ModelComponent>(model);
+                for (const auto* mapping : {&modelComponent.nodesIdMapping, &modelComponent.meshNodesMapping}) {
+                    for (const auto& [node, mapped] : *mapping) {
+                        if (mapped == it->entity && modelComponent.gltfModel && nodePath.empty()) {
+                            nodePath = MeshSystem::getModelNodePath(*modelComponent.gltfModel, node);
+                        }
+                    }
+                }
+            }
+            const std::string leaveOut = nodePath.empty() ? std::string() :
+                "Leave it out of this model (its GameObject and meshes go, the file stays as it is): MCP set_properties "
+                "{model: {removedParts: [\"" + nodePath + "\"]}} on \"" + modelName + "\", added to the paths it lists. ";
             if (part){
                 Out::warning("Cannot delete \"%s\" (%u): it is part of the model \"%s\" (%u), whose imported parts go only with "
-                             "the whole model. Hide it instead: untick its Active box (MCP set_entity_state {active: false}); "
-                             "or delete \"%s\".", name.c_str(), it->entity, modelName.c_str(), model, modelName.c_str());
+                             "the whole model. %sHide it instead: untick its Active box (MCP set_entity_state {active: false}); "
+                             "or delete \"%s\".", name.c_str(), it->entity, modelName.c_str(), model, leaveOut.c_str(), modelName.c_str());
             } else if (ofModel){
                 Out::warning("Cannot delete \"%s\" (%u): it is a node of the model \"%s\" (%u) and goes only with the whole "
-                             "model: delete \"%s\".", name.c_str(), it->entity, modelName.c_str(), model, modelName.c_str());
+                             "model. %sOr delete \"%s\".", name.c_str(), it->entity, modelName.c_str(), model, leaveOut.c_str(),
+                             modelName.c_str());
             } else {
                 Out::warning("Cannot delete entity '%u'. It is a locked child of another component.", it->entity);
             }
