@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 // audio_session (docs/specs/S35-agent-audio.md R19-R25): an agent cannot hear, so it reads a Play's
-// capture back as numbers and a picture, and turns it into verdicts.
+// capture back as numbers and a picture, and turns it into verdicts. Its microphone action reads the
+// Microphone's state and feeds it a generated source in place of a device
+// (docs/specs/microphone-capture.md R21).
 
 #include "McpTools.h"
 
@@ -22,14 +24,19 @@
 #include "audio/AudioQa.h"
 #include "audio/AudioSessionReader.h"
 #include "audio/AudioTimelineImage.h"
+#include "audio/Microphone.h"
+#include "audio/MicrophoneReport.h"
 #include "command/CommandHistory.h"
 #include "command/type/WriteFilesCmd.h"
 #include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
+#include "pool/SoundPool.h"
 #include "settings/SettingsRegistry.h"
 #include "subsystem/AudioSystem.h"
 #include "util/ProjectFileWrites.h"
 #include "util/QaChecks.h"
+
+#include "soloud_wav.h"
 
 #include <algorithm>
 #include <map>
@@ -109,6 +116,78 @@ void armAction(const CallPtr& call) {
     call->ctx().project()->armAudioCapture(arm);
     call->ok(arm.capture ? "The next play start or restart captures its audio on the deterministic driver: the device is muted." : "The next Play does not capture.",
              Json{{"armed", {{"capture", arm.capture}, {"max_seconds", arm.maxSeconds}, {"stems", arm.stems}}}});
+}
+
+// the microphone's state; feed: a sine or a project sound in place of the device for the rest of the
+// Play, and what its prompt answers (permission). Levels and lengths only: never samples
+void microphoneAction(const CallPtr& call) {
+    const Json& args = call->args();
+    Project* project = call->ctx().project();
+    const bool changes = args.contains("feed");
+    if (changes && !project->isAnyScenePlaying()) {
+        call->fail("feed acts on a Play: start one (play), then call again.");
+        return;
+    }
+    if (changes && !Microphone::isDeclared()) {
+        call->fail("This project declares no microphone use: set player.microphone_usage_description (set_project_settings), "
+                   "then restart the Play.");
+        return;
+    }
+    if (args.contains("feed")) {
+        const Json& feedArg = args["feed"];
+        if (!feedArg.is_object()) {
+            call->fail("feed is {hz, level, seconds} (a sine, default 440, 0.5, no end) or {sound} (a project sound), and "
+                       "permission (granted, denied or undetermined: what its prompt answers).");
+            return;
+        }
+        const bool tone = feedArg.contains("hz") || feedArg.contains("level") || feedArg.contains("seconds") || feedArg.contains("sound") ||
+                          !feedArg.contains("permission");
+        Microphone::TestFeed feed;
+        feed.frequency = feedArg.value("hz", feed.frequency);
+        feed.level = feedArg.value("level", feed.level);
+        feed.seconds = feedArg.value("seconds", feed.seconds);
+        if (!(feed.frequency > 0.0 && feed.frequency <= 20000.0) || !(feed.level >= 0.0f && feed.level <= 1.0f) || feed.seconds < 0.0) {
+            call->fail("feed.hz is from 1 to 20000, feed.level from 0 to 1, feed.seconds 0 (no end) or more.");
+            return;
+        }
+        if (feedArg.contains("sound")) {
+            const std::string sound = feedArg.value("sound", std::string());
+            std::shared_ptr<SoLoud::AudioSource> decoded;
+            try {
+                decoded = SoundPool::decode(SoundPool::key(sound, AudioLoadType::DecompressOnLoad), sound);
+            } catch (const std::exception& e) {
+                call->fail("feed.sound \"" + sound + "\" did not load: " + e.what());
+                return;
+            }
+            auto* wav = dynamic_cast<SoLoud::Wav*>(decoded.get());
+            if (!wav || wav->mSampleCount == 0) {
+                call->fail("feed.sound \"" + sound + "\" has no samples.");
+                return;
+            }
+            // its first channel (SoLoud keeps the channels one after the other)
+            feed.samples.assign(wav->mData, wav->mData + wav->mSampleCount);
+            feed.samplesRate = (uint32_t)wav->mBaseSamplerate;
+        }
+        if (tone) Microphone::feedTestSource(feed);
+    }
+    if (args.contains("feed") && args["feed"].contains("permission")) {
+        const std::string permission = args["feed"].value("permission", std::string());
+        if (permission == "granted") Microphone::setTestPermission(MicrophonePermission::Granted);
+        else if (permission == "denied") Microphone::setTestPermission(MicrophonePermission::Denied);
+        else if (permission == "undetermined") Microphone::setTestPermission(MicrophonePermission::Undetermined);
+        else {
+            call->fail("feed.permission is granted, denied or undetermined.");
+            return;
+        }
+    }
+    const Microphone::Status status = Microphone::getStatus();
+    Json data = microphoneReport(status);
+    std::string text = std::string("Microphone ") + (status.declared ? "declared" : "not declared") + ", permission " + data["permission"].get<std::string>() +
+                       ", source " + status.source + (status.recording ? ", recording " : ", not recording ") +
+                       numberText(data["seconds"]) + " s, level " + numberText(data["level"]) + ", " + std::to_string(status.clips.size()) + " clip(s).";
+    if (!status.declared) data["next"] = "set_project_settings player.microphone_usage_description, then play";
+    else if (!Microphone::isTestSource() && project->isAnyScenePlaying()) data["next"] = "audio_session action microphone, feed {hz, level} (a test tone) or {sound}: a Play here opens no real microphone";
+    call->ok(text, data);
 }
 
 struct SessionWork {
@@ -386,8 +465,12 @@ void audioSessionTool(const CallPtr& call) {
         armAction(call);
         return;
     }
+    if (action == "microphone") {
+        microphoneAction(call);
+        return;
+    }
     if (action != "report" && action != "check") {
-        call->fail("action is status, arm, report or check.");
+        call->fail("action is status, arm, report, check or microphone.");
         return;
     }
 
@@ -444,23 +527,25 @@ void registerAudioSessionTools(McpRegistry& registry) {
     tool.title = "Audio Session";
     tool.description =
         "You can't hear: a Play's capture as numbers. status; arm: whether the next Play captures; report: loudness, "
-        "peaks, groups, numbered events and markers, an image; check: verdicts, what limits each, the fix. jasper://docs/sound.";
+        "peaks, groups, numbered events and markers, an image; check: verdicts, what limits each, the fix; microphone: "
+        "its state, feed a test source. jasper://docs/sound.";
     tool.inputSchema = object({
-        {"action", stringEnum("", {"status", "arm", "report", "check"})},
+        {"action", stringEnum("", {"status", "arm", "report", "check", "microphone"})},
         {"session", string("Default last; current, an id or a directory.")},
         {"start", number("s.")},
         {"end", number("s.")},
-        {"events_limit", integer("Default 200.")},
+        {"events_limit", integer("")},
         {"image", boolean("Default report yes, check no.")},
         {"max_width", integer("")},
         {"capture", boolean("arm.")},
         {"max_seconds", integer("arm.")},
         {"stems", boolean("arm.")},
-        {"checks", array(string(""), "Default all.")},
+        {"checks", array(string(""), "")},
         {"expect", expect},
-        {"baseline", string("A name or a session.")},
-        {"save_baseline", string("A name.")},
-        {"fail_on", stringEnum("Error at this verdict or worse.", {"fail", "warn"})}
+        {"baseline", string("")},
+        {"save_baseline", string("")},
+        {"fail_on", stringEnum("Error at this verdict or worse.", {"fail", "warn"})},
+        {"feed", anyObject("")}
     }, {"action"});
     tool.writesFiles = [](const Json& args) { return args.contains("save_baseline"); };
     tool.activity = ToolActivity::Read;

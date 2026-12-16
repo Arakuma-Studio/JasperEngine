@@ -395,6 +395,7 @@ public class MainActivity extends GameActivity {
 	@Override
 	public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
 		super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+		JasperPlatform.onRequestPermissionsResult(this, requestCode);
 		if (!engineDeferred) JasperNative.dispatchRequestPermissionsResult(requestCode, permissions, grantResults);
 	}
 
@@ -413,7 +414,9 @@ public class MainActivity extends GameActivity {
 	@Override
 	public void onConfigurationChanged(Configuration newConfig) {
 		super.onConfigurationChanged(newConfig);
-		if (!engineDeferred) JasperNative.dispatchConfigurationChanged(newConfig);
+		if (engineDeferred) return;
+		JasperPlatform.onConfigurationChanged(this);
+		JasperNative.dispatchConfigurationChanged(newConfig);
 	}
 
 	// Device.onLowMemory (spec S56): RUNNING_LOW and above, and every level of an app in the

@@ -944,6 +944,61 @@ def sorted_inserts(entries, first, indent, lines):
             for offset, new in at.items()]
 
 
+# The other sync scripts edit the project as a list of lines: the same rule for them.
+SECTION_OBJECT = re.compile(r"\t\t[0-9A-Za-z_]")
+
+
+def container_of(lines, index):
+    """(entries [(key, index of the entry's last line)], index of the line before the first entry, indentation)
+    of the isa section or list that holds lines[index]: an entry of it, a list's ");" or a section's End line"""
+    line = lines[index]
+    if line.startswith("/* End ") or (SECTION_OBJECT.match(line) and not line.startswith("\t\t\t")):
+        begin = index
+        while not lines[begin].startswith("/* Begin "):
+            begin -= 1
+        if lines[begin].replace("Begin", "End", 1) not in lines[begin:]:
+            raise SyncError("project.pbxproj: %s has no end" % lines[begin])
+        end = lines.index(lines[begin].replace("Begin", "End", 1), begin)
+        entries, i = [], begin + 1
+        while i < end:
+            if not lines[i].strip():
+                i += 1
+                continue
+            last = i
+            if not lines[i].rstrip().endswith("};"):
+                last = lines.index("\t\t};", i)
+            entries.append((sort_key("\n".join(lines[i:last + 1])), last))
+            i = last + 1
+        return entries, begin, "\t\t"
+    close = index
+    while lines[close].strip() != ");":
+        close += 1
+    opener = index if lines[index].rstrip().endswith("= (") else close
+    while not lines[opener].rstrip().endswith("= ("):
+        opener -= 1
+    items = range(opener + 1, close)
+    if any(not lines[i].rstrip().endswith(",") for i in items):
+        raise SyncError("project.pbxproj:%d: a list item that is not on a line of its own" % (opener + 1))
+    return [(sort_key(lines[i]), i) for i in items], opener, re.match(r"[ \t]*", lines[close]).group(0) + "\t"
+
+
+def insert_entry(lines, index, entry):
+    """puts entry (an object's lines, or a list item, joined by newlines) into the section or list that holds
+    lines[index] (container_of), where its key picks (sorted_inserts)"""
+    entries, first, indent = container_of(lines, index)
+    [(at, _, text)] = sorted_inserts(entries, first, indent, [entry.strip()])
+    lines[at + 1:at + 1] = text.split("\n")[1:]
+
+
+def insert_beside(lines, anchor, new_lines):
+    """each of new_lines into the section or list of the line holding anchor, where its key picks"""
+    for new in new_lines:
+        index = next((i for i, line in enumerate(lines) if anchor in line), None)
+        if index is None:
+            raise SystemExit("anchor not found in project.pbxproj: " + anchor)
+        insert_entry(lines, index, new)
+
+
 class Editor:
     """text edits of a project.pbxproj, planned against one parse and applied together"""
 

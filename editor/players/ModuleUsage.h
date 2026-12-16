@@ -23,7 +23,10 @@
 // - C++ scripts (their code can use anything): every module.
 //
 // The video module (the HTML UI's <video>) is needed with the HTML UI when a document has a
-// <video> element, a script names video or the media API. The runtime shader compiler is needed
+// <video> element, or a script makes one or names what one plays (a "video" or "<video" string, a
+// video MIME type or file) or names the media API (but its names also bound, always built, on other
+// classes: paused, load, volume ...), or a Video Player. A string reaches a member when it is that
+// member's name, and markup in a string is read as a document's. The runtime shader compiler is needed
 // when a script can ask for a shader variant the export did not cook: it names a shader-relevant
 // entry point (ShaderNeutralApi), a script property has a shader-relevant type, or a script makes
 // a dynamic access. Navigation follows Project Settings > Navigation > Include in Builds; the sound
@@ -111,8 +114,8 @@ namespace jasperengine::editor {
 
     class ModuleUsageDetector {
     public:
-        // what a project ships: its scenes and prefabs as the export loaded them, every .lua of
-        // the project, every HTML UI document, its C++ scripts and settings
+        // what a project ships: its scenes and prefabs as the export loaded them, the .lua files and
+        // HTML UI documents the export copies (Exporter::shipsProjectFile), its C++ scripts and settings
         static ModuleScan collect(Project* project);
         // Documents that can run Lua in script tags or event attributes. The shader
         // collector and the module scan must both see their switches.

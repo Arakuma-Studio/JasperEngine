@@ -87,9 +87,9 @@ models.
 - `create_entity` applies `model.animationEntities` and `model.preserveHierarchy` before the first
   load. Writing either later reloads the model in the same undo step.
 - `model.removedParts` (node paths, `mesh_nodes[].path`) leaves those nodes and everything under them out
-  of this model: no GameObject, mesh, material or texture object. The file is still read whole. Setting it
-  reloads the model in one undo step; the other parts keep their values. `[]` brings every part back with
-  the file's values. A path the file lacks is kept. Refused in a prefab instance (set it in the prefab), on
+  of this model: no GameObject, mesh, material or texture object. The file is still read whole. Setting it,
+  or `delete_entities` on a part, reloads the model in one undo step; the other parts keep their values. `[]`
+  brings every part back with the file's values. A path the file lacks is kept. Refused in a prefab instance (set it in the prefab), on
   a merged model, for a bone a remaining skin needs, for the last mesh, and for a part the model's own clips animate.
 - `first_frame_differs` lists clips whose root or hips start away from the file's nodes.
 - An FBX of a skeleton and takes only (Unity's `Model@Clip.fbx`) imports as a clip source:

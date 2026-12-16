@@ -302,6 +302,9 @@ and timers); C++ timers: [cpp-scripting.md](mcp/guide/cpp-scripting.md).
 | `Time.deltaTime`, `unscaledDeltaTime`, `fixedDeltaTime`, `fixedUnscaledDeltaTime` | `Time.deltaTime`, `Time.unscaledDeltaTime`, `Time.fixedDeltaTime`, `Time.fixedUnscaledDeltaTime` (also `Engine.deltatime`, `Engine.unscaledDeltatime`, `Engine.updateTime`) |
 | `Time.time`, `fixedTime`, `unscaledTime`, `realtimeSinceStartup`, `timeSinceLevelLoad`, `frameCount` | the same names on `Time` (`Engine.gameTime`, `Engine.frameCount`) |
 | `Time.timeScale`, `maximumDeltaTime`, `captureDeltaTime`, `smoothDeltaTime`, `inFixedTimeStep` | the same names on `Time` (`Engine.timeScale`, `Engine.maxDeltatime`, `Engine.fixedDeltatime`: a fixed frame delta, not the fixed step) |
+| Image (Sliced) `pixelsPerUnitMultiplier` | `image.pixelsPerUnitMultiplier`: the patch margins draw at margin / it; a port puts sprite PPU / Canvas Reference PPU x Unity's multiplier there ([mcp/guide/ui.md](mcp/guide/ui.md)) |
+| RectMask2D / Mask over an Image's children | `image.clipChildren` (Clip Children, at the patch margins); an Image the editor makes clips nothing, as Unity's |
+| TMP Settings > Default Font Asset | Project Settings > UI > Default Font (`ui.default_font`, Lua `UI.defaultFont`) for every Text without a font |
 | Project Settings > Time > Fixed Timestep, Maximum Allowed Timestep | none (new): Project Settings > Time (`time.fixed_timestep`, `time.maximum_delta_time`), set before `init` in builds and at Play start, back to the defaults at Play stop; beyond Unity, a scene's Fixed Timestep (Inspector > Scene > Time, `fixed_timestep`, Lua `scene.fixedTimestep`) applies while it is the main scene |
 | Time settings: Maximum Allowed Timestep (no fixed step dropped within it) | `Time.maximumDeltaTime`: the fixed steps a frame runs at most, whatever the time scale; `Time.maximumFixedStepsPerFrame` above 0 lowers that cap (steps past it: `Time.droppedFixedSteps`) |
 | (no Unity equivalent) | Project Settings > Time > Smooth Start Frames, `Time.smoothStartFrames`: the frames after a scene load capped at the fixed step |
@@ -405,6 +408,7 @@ Details: [mcp/guide/ui.md](mcp/guide/ui.md) (Buttons, Keyboard, gamepad and TV n
 | `ISelectHandler.OnSelect`, `IDeselectHandler`, `IMoveHandler` (`AxisEventData.moveDir`), `ISubmitHandler`, `ICancelHandler` | script methods `onSelect(e)`, `onDeselect(e)`, `onMove(e)` (`e.moveDir`), `onSubmit(e)`, `onCancel(e)` |
 | StandaloneInputModule: Submit (Enter, keypad Enter, Space, joystick button 0), Cancel (Escape, joystick button 1), Horizontal/Vertical | the same keys and gamepad A, B, d-pad and left stick, plus Tab / Shift+Tab and Android TV's remote |
 | A pointer click selects a Selectable | only while its scene has a selection (a clicked HUD button never takes Space or the arrows from the game) |
+| `Slider` (`value`, `minValue`, `maxValue`, `wholeNumbers`, `direction`, `normalizedValue`, `fillRect`, `handleRect`, `interactable`, `onValueChanged`, `SetValueWithoutNotify`); GameObject > UI > Slider | the Slider component (`slider`), Lua `Slider` with the same names (`setValueWithoutNotify`), `SliderDirection.LEFT_TO_RIGHT` ...; GameObject > UI > Slider, `create_ui` type `slider`; no keyboard or gamepad navigation ([mcp/guide/ui.md](mcp/guide/ui.md)) |
 
 ## UI (Canvas Group)
 

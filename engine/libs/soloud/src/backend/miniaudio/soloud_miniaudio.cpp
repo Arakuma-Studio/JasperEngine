@@ -22,6 +22,7 @@ misrepresented as being the original software.
 distribution.
 */
 #include <stdlib.h>
+#include <string.h>
 
 #include "soloud.h"
 
@@ -38,6 +39,12 @@ namespace SoLoud
     {
         return NOT_IMPLEMENTED;
     }
+
+    // JasperEngine patch: the capture device (soloud.h)
+    int miniaudio_capture_devices(void (*)(void *, const char *, int), void *) { return CAPTURE_NOT_IMPLEMENTED; }
+    int miniaudio_capture_open(const char *, unsigned int, captureCallback, void *, unsigned int *) { return CAPTURE_NOT_IMPLEMENTED; }
+    int miniaudio_capture_lost() { return 0; }
+    void miniaudio_capture_close() {}
 }
 
 #else
@@ -50,6 +57,7 @@ namespace SoLoud
 #define MA_NO_MP3
 #include "miniaudio.h"
 #include <math.h>
+#include <atomic>
 
 namespace SoLoud
 {
@@ -127,6 +135,150 @@ namespace SoLoud
         ma_device_start(&gDevice);
         aSoloud->mBackendString = "MiniAudio";
         return 0;
+    }
+
+    // JasperEngine patch: one capture device (soloud.h), on a context of its own so the playback
+    // device is left as it is. On iOS that context leaves the audio session's category alone: the
+    // engine switches it for the time it captures and back (engine/platform/apple).
+    static ma_context gCaptureContext;
+    static ma_device gCaptureDevice;
+    static bool gCaptureOpen = false;
+    // set before the device starts and cleared after it is closed: the capture thread reads them
+    // only between the two
+    static captureCallback gCaptureCallback = NULL;
+    static void *gCaptureUserData = NULL;
+    static std::atomic<int> gCaptureLost{0};
+    static std::atomic<int> gCaptureClosing{0};
+
+    static void soloud_miniaudio_capture_data(ma_device *, void *, const void *pInput, ma_uint32 frameCount)
+    {
+        if (pInput != NULL && gCaptureCallback != NULL)
+            gCaptureCallback(gCaptureUserData, (const float *)pInput, frameCount);
+    }
+
+    static void soloud_miniaudio_capture_notification(const ma_device_notification *pNotification)
+    {
+        if (gCaptureClosing)
+            return;
+        if (pNotification->type == ma_device_notification_type_stopped ||
+            pNotification->type == ma_device_notification_type_interruption_began)
+            gCaptureLost = 1;
+    }
+
+    static ma_result soloud_miniaudio_capture_context()
+    {
+        ma_context_config config = ma_context_config_init();
+#if defined(__APPLE__) && TARGET_OS_IOS
+        config.coreaudio.sessionCategory = ma_ios_session_category_none;
+#endif
+        return ma_context_init(NULL, 0, &config, &gCaptureContext);
+    }
+
+    int miniaudio_capture_devices(void (*aEach)(void *, const char *, int), void *aUserData)
+    {
+        ma_context context;
+        ma_context_config config = ma_context_config_init();
+#if defined(__APPLE__) && TARGET_OS_IOS
+        config.coreaudio.sessionCategory = ma_ios_session_category_none;
+#endif
+        if (ma_context_init(NULL, 0, &config, &context) != MA_SUCCESS)
+            return CAPTURE_FAILED;
+        ma_device_info *infos = NULL;
+        ma_uint32 count = 0;
+        const ma_result listed = ma_context_get_devices(&context, NULL, NULL, &infos, &count);
+        if (listed == MA_SUCCESS)
+        {
+            for (int pass = 0; pass < 2; pass++)
+                for (ma_uint32 i = 0; i < count; i++)
+                    if ((infos[i].isDefault != 0) == (pass == 0))
+                        aEach(aUserData, infos[i].name, pass == 0 ? 1 : 0);
+        }
+        ma_context_uninit(&context);
+        return listed == MA_SUCCESS ? CAPTURE_OK : CAPTURE_FAILED;
+    }
+
+    void miniaudio_capture_close()
+    {
+        if (!gCaptureOpen)
+            return;
+        gCaptureClosing = 1;
+        ma_device_uninit(&gCaptureDevice);
+        ma_context_uninit(&gCaptureContext);
+        gCaptureOpen = false;
+        gCaptureCallback = NULL;
+        gCaptureUserData = NULL;
+        gCaptureClosing = 0;
+    }
+
+    int miniaudio_capture_open(const char *aDevice, unsigned int aSamplerate, captureCallback aCallback, void *aUserData,
+                               unsigned int *aOpenedSamplerate)
+    {
+        miniaudio_capture_close();
+        if (soloud_miniaudio_capture_context() != MA_SUCCESS)
+            return CAPTURE_FAILED;
+
+        ma_device_id id;
+        bool named = aDevice != NULL && aDevice[0] != 0;
+        if (named)
+        {
+            ma_device_info *infos = NULL;
+            ma_uint32 count = 0;
+            bool found = false;
+            if (ma_context_get_devices(&gCaptureContext, NULL, NULL, &infos, &count) == MA_SUCCESS)
+            {
+                for (ma_uint32 i = 0; i < count && !found; i++)
+                {
+                    if (strcmp(infos[i].name, aDevice) == 0)
+                    {
+                        id = infos[i].id;
+                        found = true;
+                    }
+                }
+            }
+            if (!found)
+            {
+                ma_context_uninit(&gCaptureContext);
+                return CAPTURE_NO_DEVICE;
+            }
+        }
+
+        ma_device_config config = ma_device_config_init(ma_device_type_capture);
+        config.capture.pDeviceID = named ? &id : NULL;
+        config.capture.format = ma_format_f32;
+        config.capture.channels = 1;
+        config.sampleRate = aSamplerate;
+        config.dataCallback = soloud_miniaudio_capture_data;
+        config.notificationCallback = soloud_miniaudio_capture_notification;
+
+        gCaptureCallback = aCallback;
+        gCaptureUserData = aUserData;
+        gCaptureLost = 0;
+        const ma_result opened = ma_device_init(&gCaptureContext, &config, &gCaptureDevice);
+        if (opened != MA_SUCCESS)
+        {
+            ma_context_uninit(&gCaptureContext);
+            gCaptureCallback = NULL;
+            gCaptureUserData = NULL;
+            if (opened == MA_ACCESS_DENIED)
+                return CAPTURE_DENIED;
+            if (opened == MA_NO_DEVICE || opened == MA_DOES_NOT_EXIST)
+                return CAPTURE_NO_DEVICE;
+            return CAPTURE_FAILED;
+        }
+        gCaptureOpen = true;
+        if (ma_device_start(&gCaptureDevice) != MA_SUCCESS)
+        {
+            miniaudio_capture_close();
+            return CAPTURE_FAILED;
+        }
+        if (aOpenedSamplerate)
+            *aOpenedSamplerate = gCaptureDevice.sampleRate;
+        return CAPTURE_OK;
+    }
+
+    int miniaudio_capture_lost()
+    {
+        return gCaptureLost;
     }
 };
 #endif

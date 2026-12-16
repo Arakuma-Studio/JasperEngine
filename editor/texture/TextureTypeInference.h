@@ -30,7 +30,8 @@ namespace jasperengine::editor {
 
     // SourceFile: the reference reads the source file itself (HTML UI images, terrain surface layers)
     // Lookup: a shader reads its texels exactly (a palette, a lookup table): lossless, no mips
-    enum class TextureSlot : uint8_t { Color, Normal, Occlusion, LinearData, Sprite, UI, CpuReadable, Cube, SourceFile, Lookup };
+    // CubeFace: a face of a six-file cube (Skybox, Reflection Probe): IBL reads its pixels on the CPU
+    enum class TextureSlot : uint8_t { Color, Normal, Occlusion, LinearData, Sprite, UI, CpuReadable, Cube, SourceFile, Lookup, CubeFace };
 
     // one reference, classified
     struct TextureReferenceUse {
@@ -48,6 +49,10 @@ namespace jasperengine::editor {
         // R3: a reference reads the pixels on the CPU
         bool cpuReadable = false;
         std::string cpuReason;
+        // a face of a six-file cube: its cook keeps the GPU format and carries the small RGBA8 copy
+        // IBL reads (a one-file cube's cook has its own)
+        bool cpuCopy = false;
+        std::string cpuCopyReason;
         // a reference reads the source file itself (terrain layers, HTML UI images, a glTF's
         // external images): exports ship the source
         bool readsSource = false;

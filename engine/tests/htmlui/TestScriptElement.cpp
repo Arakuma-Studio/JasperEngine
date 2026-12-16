@@ -7,15 +7,25 @@
 
 #include "TestScriptCommon.h"
 
+#include "HtmlUIClock.h"
 #include "RmlRenderer.h"
 #include "htmlui/HtmlUIInspector.h"
 #include "subsystem/UIDocumentSystem.h"
 #include "object/Camera.h"
+#include "object/ui/UIElementInternal.h"
 #include "texture/Framebuffer.h"
 
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ID.h>
+#include <RmlUi/Core/Property.h>
+#include <RmlUi/Core/Transform.h>
+
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <optional>
 
 using namespace jasperengine;
 using namespace jasperengine::test;
@@ -78,6 +88,63 @@ namespace {
             return std::string();
         }
     };
+
+    // A HUD's elements; a frame of the document is kept when nothing it records changed (S92 R1)
+    class ScriptElementSameValueTest : public ScriptElementHtmlTest {
+    protected:
+        void SetUp() override{
+            ScriptElementHtmlTest::SetUp();
+            if (HasFatalFailure())
+                return;
+            document->getBody().setInnerHTML(
+                "<div id=\"b\" class=\"btn\">Go</div>"
+                "<div id=\"hud\" class=\"shown\"><p id=\"label\">12</p>"
+                "<div id=\"bar\" style=\"width: 40px; height: 4px; background-color: #ffffff;\"></div>"
+                "<div id=\"knob\" style=\"width: 8px; height: 8px; background-color: #ff0000; transform: translateX(10px);\"></div></div>");
+            EXPECT_LUA("doc:addStyleSheet('.hide { display: none; }', 'same-value')");
+            update();
+        }
+
+        uint32_t drawnFrameKept(){
+            GpuEnvironment::drawFrames(1);
+            return document->getRenderStats().framesKept;
+        }
+
+        // frames until one is kept (nothing changed since the last drawn one)
+        bool settle(){
+            for (int i = 0; i < 60; i++){
+                if (drawnFrameKept() == 1)
+                    return true;
+            }
+            return false;
+        }
+
+        // the same-value calls of a HUD, frame after frame: every frame stays the kept one
+        void expectKeptWhile(const char* what, const std::function<void()>& calls){
+            ASSERT_TRUE(settle()) << what << ": the document never settled";
+            for (int frame = 0; frame < 5; frame++){
+                calls();
+                EXPECT_EQ(drawnFrameKept(), 1u) << what << ", frame " << frame;
+            }
+        }
+
+        // the element's inline transform: a set that was skipped leaves the same one
+        const Rml::Transform* inlineTransform(const UIElement& element){
+            Rml::Element* rml = UIElementAccess::get(element);
+            if (!rml)
+                return nullptr;
+            const auto found = rml->GetLocalStyleProperties().find(Rml::PropertyId::Transform);
+            if (found == rml->GetLocalStyleProperties().end() || found->second.value.GetType() != Rml::Variant::TRANSFORMPTR)
+                return nullptr;
+            return found->second.value.Get<Rml::TransformPtr>().get();
+        }
+    };
+
+    // the first number after "(" of a computed transform ("translateX(75px)": 75)
+    float firstTransformNumber(const std::string& transform){
+        const size_t open = transform.find('(');
+        return open == std::string::npos ? -1.0f : std::strtof(transform.c_str() + open + 1, nullptr);
+    }
 
     std::vector<std::string> ids(const std::vector<UIElement>& elements){
         std::vector<std::string> result;
@@ -605,4 +672,120 @@ TEST_F(ScriptElementTest, PassiveListenerOption){
         }
     }
     EXPECT_EQ(seen, 2);
+}
+
+// A HUD that sets every frame what an element already has keeps its frames (a game project's
+// performance audit): a class already in that state, a style already the element's inline value, the text already
+// its one text node. RmlUi already skipped an unchanged class; the style and the text dirtied the element.
+TEST_F(ScriptElementSameValueTest, SameClassKeepsTheFrame){
+    UIElement hud = document->getElementById("hud");
+    ASSERT_TRUE(hud.isValid());
+    expectKeptWhile("class", [&]{
+        hud.setClass("shown", true);
+        hud.setClass("hide", false);
+        EXPECT_LUA("local el = doc:getElementById('hud'); el:setClass('shown', true); el.classList:add('shown'); el.classList:remove('hide')");
+    });
+    hud.setClass("hide", true);
+    EXPECT_EQ(drawnFrameKept(), 0u) << "a class that changes draws again";
+}
+
+TEST_F(ScriptElementSameValueTest, SameTextKeepsTheFrame){
+    UIElement label = document->getElementById("label");
+    ASSERT_TRUE(label.isValid());
+    ASSERT_EQ(label.getTextContent(), "12");
+    const Rml::Element* node = UIElementAccess::get(label)->GetFirstChild();
+    expectKeptWhile("text", [&]{
+        label.setTextContent("12");
+        EXPECT_LUA("doc:getElementById('label').textContent = '12'");
+    });
+    EXPECT_EQ(UIElementAccess::get(label)->GetFirstChild(), node) << "the text node was made again";
+    label.setTextContent("13");
+    EXPECT_EQ(drawnFrameKept(), 0u) << "a text that changes draws again";
+    EXPECT_EQ(label.getTextContent(), "13");
+    EXPECT_LUA("doc:getElementById('label').textContent = '14'");
+    EXPECT_EQ(label.getTextContent(), "14");
+}
+
+TEST_F(ScriptElementSameValueTest, SameStyleKeepsTheFrame){
+    UIElement bar = document->getElementById("bar");
+    ASSERT_TRUE(bar.isValid());
+    expectKeptWhile("style", [&]{
+        EXPECT_TRUE(bar.setStyleProperty("width", "40px"));
+        // the same parsed value, written another way
+        EXPECT_TRUE(bar.setStyleProperty("width", "40.0px"));
+        EXPECT_LUA("local el = doc:getElementById('bar'); el:setStyleProperty('height', '4px'); el.style.width = '40px'; "
+                   "el.style.backgroundColor = '#fff'");
+    });
+    EXPECT_TRUE(bar.setStyleProperty("width", "41px"));
+    EXPECT_EQ(drawnFrameKept(), 0u) << "a style that changes draws again";
+    EXPECT_EQ(bar.getStyle("width"), "41px");
+
+    // a value only the stylesheet holds still becomes the inline one
+    UIElement button = document->getElementById("b");
+    ASSERT_TRUE(button.isValid());
+    EXPECT_EQ(button.getCssText().find("padding-left"), std::string::npos) << button.getCssText();
+    EXPECT_TRUE(button.setStyleProperty("padding-left", "4px"));
+    EXPECT_NE(button.getCssText().find("padding-left"), std::string::npos) << button.getCssText();
+}
+
+// A transform is compared by its primitives (RmlUi holds it by pointer): the same one is no change; the
+// same matrix written with other primitives is still set
+TEST_F(ScriptElementSameValueTest, SameTransformKeepsTheFrame){
+    UIElement knob = document->getElementById("knob");
+    ASSERT_TRUE(knob.isValid());
+    const Rml::Transform* held = inlineTransform(knob);
+    ASSERT_NE(held, nullptr);
+    expectKeptWhile("transform", [&]{
+        EXPECT_TRUE(knob.setStyleProperty("transform", "translateX(10px)"));
+        EXPECT_LUA("doc:getElementById('knob').style.transform = 'translateX(10px)'");
+    });
+    EXPECT_EQ(inlineTransform(knob), held) << "the same transform was set again";
+    EXPECT_TRUE(knob.setStyleProperty("transform", "translate(10px, 0px)"));
+    EXPECT_NE(inlineTransform(knob), held) << "other primitives of the same matrix were skipped";
+    held = inlineTransform(knob);
+    EXPECT_TRUE(knob.setStyleProperty("transform", "translateX(11px)"));
+    EXPECT_NE(inlineTransform(knob), held);
+    EXPECT_EQ(drawnFrameKept(), 0u) << "a transform that changes draws again";
+}
+
+// The running transition's target set again is no change: it ends when it was going to, with one start
+// and one end. (An identical transform counted as changed, so this set restarted it with a full duration.)
+TEST_F(ScriptElementSameValueTest, SameTransformKeepsARunningTransition){
+    UIElement knob = document->getElementById("knob");
+    ASSERT_TRUE(knob.isValid());
+    int starts = 0, ends = 0, cancels = 0;
+    knob.addEventListener("transitionstart", [&](UIEvent&){ starts++; });
+    knob.addEventListener("transitionend", [&](UIEvent&){ ends++; });
+    knob.addEventListener("transitioncancel", [&](UIEvent&){ cancels++; });
+    struct Release { ~Release(){ HtmlUIClock::setFixedTime(std::nullopt); } } release;
+    const double t0 = 100.0;
+    // from translateX(10px) to 0, and that transition over before the one the test watches
+    HtmlUIClock::setFixedTime(t0 - 10.0);
+    knob.setStyle("transition", "transform 1s linear");
+    update();
+    EXPECT_TRUE(knob.setStyleProperty("transform", "translateX(0px)"));
+    update();
+    HtmlUIClock::setFixedTime(t0);
+    update();
+    update();
+    ASSERT_NEAR(firstTransformNumber(knob.getStyle("transform")), 0.0f, 0.01f) << knob.getStyle("transform");
+    starts = ends = cancels = 0;
+
+    EXPECT_TRUE(knob.setStyleProperty("transform", "translateX(100px)"));
+    update();
+    HtmlUIClock::setFixedTime(t0 + 0.5);
+    update();
+    EXPECT_NEAR(firstTransformNumber(knob.getStyle("transform")), 50.0f, 1.0f) << knob.getStyle("transform");
+    EXPECT_TRUE(knob.setStyleProperty("transform", "translateX(100px)"));
+    update();
+    HtmlUIClock::setFixedTime(t0 + 0.75);
+    update();
+    EXPECT_NEAR(firstTransformNumber(knob.getStyle("transform")), 75.0f, 1.0f) << "the transition restarted: " << knob.getStyle("transform");
+    HtmlUIClock::setFixedTime(t0 + 1.05);
+    update();
+    update();
+    EXPECT_NEAR(firstTransformNumber(knob.getStyle("transform")), 100.0f, 0.01f) << knob.getStyle("transform");
+    EXPECT_EQ(starts, 1);
+    EXPECT_EQ(ends, 1) << "the transition did not end at its time";
+    EXPECT_EQ(cancels, 0);
 }

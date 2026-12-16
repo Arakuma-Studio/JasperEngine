@@ -33,6 +33,8 @@
 #include <RmlUi/Core/StringUtilities.h>
 #include <RmlUi/Core/StyleSheetSpecification.h>
 #include <RmlUi/Core/StyleTypes.h>
+#include <RmlUi/Core/Transform.h>
+#include <RmlUi/Core/TransformPrimitive.h>
 
 // the accumulated transform of an element (RmlUi keeps TransformState private)
 #include "../../../libs/rmlui/Source/Core/TransformState.h"
@@ -179,6 +181,80 @@ namespace {
         return nullptr;
     }
 
+    // Structurally: the same primitives in the same order with the same values and units. Two spellings
+    // of one matrix (translateX(10px), translate(10px, 0)) differ, so a skip never hides a real change.
+    bool sameTransformPrimitive(const Rml::TransformPrimitive& a, const Rml::TransformPrimitive& b){
+        if (a.type != b.type)
+            return false;
+        switch (a.type){
+        case Rml::TransformPrimitive::MATRIX2D: return a.matrix_2d.values == b.matrix_2d.values;
+        case Rml::TransformPrimitive::MATRIX3D: return a.matrix_3d.values == b.matrix_3d.values;
+        case Rml::TransformPrimitive::TRANSLATEX: return a.translate_x.values == b.translate_x.values;
+        case Rml::TransformPrimitive::TRANSLATEY: return a.translate_y.values == b.translate_y.values;
+        case Rml::TransformPrimitive::TRANSLATEZ: return a.translate_z.values == b.translate_z.values;
+        case Rml::TransformPrimitive::TRANSLATE2D: return a.translate_2d.values == b.translate_2d.values;
+        case Rml::TransformPrimitive::TRANSLATE3D: return a.translate_3d.values == b.translate_3d.values;
+        case Rml::TransformPrimitive::SCALEX: return a.scale_x.values == b.scale_x.values;
+        case Rml::TransformPrimitive::SCALEY: return a.scale_y.values == b.scale_y.values;
+        case Rml::TransformPrimitive::SCALEZ: return a.scale_z.values == b.scale_z.values;
+        case Rml::TransformPrimitive::SCALE2D: return a.scale_2d.values == b.scale_2d.values;
+        case Rml::TransformPrimitive::SCALE3D: return a.scale_3d.values == b.scale_3d.values;
+        case Rml::TransformPrimitive::ROTATEX: return a.rotate_x.values == b.rotate_x.values;
+        case Rml::TransformPrimitive::ROTATEY: return a.rotate_y.values == b.rotate_y.values;
+        case Rml::TransformPrimitive::ROTATEZ: return a.rotate_z.values == b.rotate_z.values;
+        case Rml::TransformPrimitive::ROTATE2D: return a.rotate_2d.values == b.rotate_2d.values;
+        case Rml::TransformPrimitive::ROTATE3D: return a.rotate_3d.values == b.rotate_3d.values;
+        case Rml::TransformPrimitive::SKEWX: return a.skew_x.values == b.skew_x.values;
+        case Rml::TransformPrimitive::SKEWY: return a.skew_y.values == b.skew_y.values;
+        case Rml::TransformPrimitive::SKEW2D: return a.skew_2d.values == b.skew_2d.values;
+        case Rml::TransformPrimitive::PERSPECTIVE: return a.perspective.values == b.perspective.values;
+        // only an interpolation makes one, never a declaration
+        case Rml::TransformPrimitive::DECOMPOSEDMATRIX4: return false;
+        }
+        return false;
+    }
+
+    // RmlUi compares a transform by its pointer, so a fresh parse never equals the inline one
+    bool sameInlineValue(Rml::PropertyId id, const Rml::Property& held, const Rml::Property& wanted){
+        if (held.unit != wanted.unit || held.important != wanted.important)
+            return false;
+        if (held.value == wanted.value)
+            return true;
+        if (id != Rml::PropertyId::Transform || held.value.GetType() != Rml::Variant::TRANSFORMPTR ||
+            wanted.value.GetType() != Rml::Variant::TRANSFORMPTR)
+            return false;
+        const Rml::TransformPtr a = held.value.Get<Rml::TransformPtr>();
+        const Rml::TransformPtr b = wanted.value.Get<Rml::TransformPtr>();
+        if (!a || !b)
+            return !a && !b;
+        const Rml::Transform::PrimitiveList& pa = a->GetPrimitives();
+        const Rml::Transform::PrimitiveList& pb = b->GetPrimitives();
+        if (pa.size() != pb.size())
+            return false;
+        for (size_t i = 0; i < pa.size(); i++){
+            if (!sameTransformPrimitive(pa[i], pb[i]))
+                return false;
+        }
+        return true;
+    }
+
+    // Every declared longhand is already the element's inline value: setting it again would dirty the
+    // style (and a layout, a repaint) for nothing. A value only the stylesheet holds is no inline one,
+    // and var() resolves at compute time, so neither is ever skipped.
+    bool declarationIsInline(Rml::Element* element, const Rml::PropertyDictionary& declared){
+        if (declared.GetProperties().empty() || !declared.GetCustomProperties().empty() || !declared.GetVarShorthands().empty())
+            return false;
+        const Rml::PropertyMap& inlined = element->GetLocalStyleProperties();
+        for (const auto& [id, property] : declared.GetProperties()){
+            if (property.unit == Rml::Unit::VAR_EXPRESSION || property.unit == Rml::Unit::SHORTHAND_PLACEHOLDER)
+                return false;
+            const auto held = inlined.find(id);
+            if (held == inlined.end() || !sameInlineValue(id, held->second, property))
+                return false;
+        }
+        return true;
+    }
+
 }
 
 UIElement::UIElement(){
@@ -251,6 +327,17 @@ void UIElement::setTextContent(const std::string& text){
     if (Rml::ElementText* textNode = rmlui_dynamic_cast<Rml::ElementText*>(element)){
         textNode->SetText(text);
         return;
+    }
+
+    // the same text in its one text node: rebuilding it would make new geometry, and the frame could not
+    // be kept, for nothing
+    const int children = element->GetNumChildren();
+    if (children == 0 && text.empty())
+        return;
+    if (children == 1){
+        const Rml::ElementText* only = rmlui_dynamic_cast<const Rml::ElementText*>(element->GetFirstChild());
+        if (only && only->GetText() == text)
+            return;
     }
 
     while (element->GetNumChildren() > 0){
@@ -388,7 +475,13 @@ bool UIElement::setStyleProperty(const std::string& name, const std::string& val
 
     // parsed here first, so a rejected declaration gives one warning naming the element
     Rml::PropertyDictionary properties;
-    if (!Rml::StyleSheetSpecification::ParsePropertyDeclaration(properties, name, value) || !element->SetProperty(name, value)){
+    if (!Rml::StyleSheetSpecification::ParsePropertyDeclaration(properties, name, value)){
+        Log::warn("[HTML UI] style '%s: %s' rejected on element %s", name.c_str(), value.c_str(), element->GetAddress().c_str());
+        return false;
+    }
+    if (declarationIsInline(element, properties))
+        return true;
+    if (!element->SetProperty(name, value)){
         Log::warn("[HTML UI] style '%s: %s' rejected on element %s", name.c_str(), value.c_str(), element->GetAddress().c_str());
         return false;
     }

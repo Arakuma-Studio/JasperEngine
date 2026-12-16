@@ -21,6 +21,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <fstream>
 #include <memory>
 #include <string>
@@ -272,6 +273,33 @@ TEST(AndroidProject, DevelopmentManifestDeclaresInternet) {
         ASSERT_TRUE(ExporterTestAccess::writeAndroidProjectSettings(exporter, project.get(), target, error, development)) << error;
         const std::string manifest = TestTempDir::read(target / "workspaces" / "androidstudio" / "app" / "src" / "main" / "AndroidManifest.xml");
         EXPECT_EQ(manifest.find("android.permission.INTERNET") != std::string::npos, development) << manifest;
+    }
+}
+
+// RECORD_AUDIO only for a game that declares microphone use (Player > Microphone Usage Description), once
+// even when the Android permission list has it too: the list every route declares (the prebuilt package,
+// the Gradle template, the source export, Exporter::androidManifestPermissions), and the source export's
+// manifest (docs/specs/microphone-capture.md R18, AC10)
+TEST(AndroidProject, AsksForTheMicrophoneOnlyWhenTheGameDeclaresIt) {
+    const std::string recordAudio = "android.permission.RECORD_AUDIO";
+    for (const bool declared : {false, true}) {
+        TestTempDir dir(declared ? "android-microphone" : "android-no-microphone");
+        auto project = androidIconsProjectIn(dir / "game");
+        if (declared) project->getApplicationSettings().microphoneUsageDescription = "The pet repeats what you say.";
+        AndroidProjectSettings android = project->getAndroidProjectSettings();
+        const std::vector<std::string> names = Exporter::androidManifestPermissions(*project, android, false, dir / "game", {}, false);
+        EXPECT_EQ(std::count(names.begin(), names.end(), recordAudio), declared ? 1 : 0) << (declared ? "declared" : "undeclared");
+        android.permissions.insert("record_audio");
+        const std::vector<std::string> listed = Exporter::androidManifestPermissions(*project, android, false, dir / "game", {}, false);
+        EXPECT_EQ(std::count(listed.begin(), listed.end(), recordAudio), 1) << "the list's own, once";
+
+        const fs::path target = dir / "export";
+        std::string error;
+        androidIconsTemplateIn(target);
+        Exporter exporter;
+        ASSERT_TRUE(ExporterTestAccess::writeAndroidProjectSettings(exporter, project.get(), target, error, false)) << error;
+        const std::string manifest = TestTempDir::read(target / "workspaces" / "androidstudio" / "app" / "src" / "main" / "AndroidManifest.xml");
+        EXPECT_EQ(manifest.find(recordAudio) != std::string::npos, declared) << manifest;
     }
 }
 

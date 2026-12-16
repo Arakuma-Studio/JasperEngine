@@ -398,6 +398,9 @@ namespace jasperengine{
                                                const std::vector<bool>& removed, bool clipEntities);
         // The path the list names node `nodeIdx` of `gltf` by (anim::modelNodePaths); empty when out of range
         static std::string getModelNodePath(const tinygltf::Model& gltf, int nodeIdx);
+        // Keep Only This Part: the entries that leave out every node but `nodeIdx`, the nodes above it
+        // (they hold it) and the nodes under it; the highest node of each branch left out, in file order
+        static std::vector<std::string> removedPartsKeepingOnly(const tinygltf::Model& gltf, int nodeIdx);
         // The one rule of a model's root values (spec S94 F51), for a new model and for a placed one
         // whose import collapsed its root: each of the GameObject's position, rotation and scale
         // still at its default (zero, identity, one) takes the root's value; one the scene set keeps

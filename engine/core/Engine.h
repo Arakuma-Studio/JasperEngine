@@ -360,6 +360,14 @@ namespace jasperengine {
         // this class's statics, leaves them in the exit handlers (Scene::~Scene)
         static std::vector<Scene*>& sceneList();
         static std::unordered_set<Scene*>& oneTimeScenes();
+        // Scenes taken out of the draw list (a removed layer, a replaced main scene, a retired
+        // one-shot) that may still hold render targets: each drawn frame ticks them until their
+        // RenderSystem gives the targets back (RenderSystem::UNDRAWN_RELEASE_FRAMES). Guarded by
+        // sceneListMutex; empty in a game that never removes a scene.
+        static std::vector<Scene*>& parkedScenes();
+        static void parkSceneLocked(Scene* scene);
+        static void unparkSceneLocked(Scene* scene);
+        static void tickParkedScenes();
 
         static Scene* mainScene;
         
@@ -617,6 +625,8 @@ namespace jasperengine {
         static void removeScene(Scene* scene);
         static void removeAllSceneLayers(bool removeOneTimeScenes);
         static void removeAllScenes();
+        // a Scene being deleted leaves the parked scenes (Scene::~Scene)
+        static void forgetParkedScene(Scene* scene);
 
         static bool isSceneRunning(Scene* scene);
         // a game whose build can draw a screen transition (S48): objects bake the composite
@@ -1280,6 +1290,9 @@ namespace jasperengine {
         static void systemGamepadButtonDown(int gamepad, int button);
         static void systemGamepadButtonUp(int gamepad, int button);
         static void systemGamepadAxisMove(int gamepad, int axis, float value);
+        // An accelerometer sample in g, in the device's frame and Unity's convention (face up
+        // (0, 0, -1); PlatformRules::accelerationFromReaction): Input.acceleration's
+        static void systemAcceleration(float x, float y, float z);
         // Back (docs/mcp/guide/html-ui.md "Back and menus"): Android's Back button, Escape and gamepad B
         // downs (not repeats), send_input app: back. An open <select> or modal <dialog> where the key
         // would go closes as today (not a Back); else the top menu document gets a cancelable `back`

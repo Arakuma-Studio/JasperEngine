@@ -935,6 +935,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
             "-framework AudioToolbox"
             "-framework CoreGraphics"
             "-framework CoreMedia"
+            "-framework CoreMotion"
             "-framework CoreVideo"
             "-framework Foundation"
             "-framework GameController"
@@ -1591,6 +1592,9 @@ set(JASPERENGINE_SRCS
     core/audio/AudioMixer.cpp
     core/audio/AudioMixerIO.cpp
     core/audio/AudioTap.cpp
+    core/audio/Microphone.cpp
+    core/audio/MicrophoneBuffer.cpp
+    core/audio/MicrophoneDevice.cpp
     core/audio/PitchShiftFilter.cpp
     core/audio/SoloudEngineFile.cpp
     core/audio/SourceEffects.cpp
@@ -1974,6 +1978,7 @@ set(JASPERENGINE_SRCS
     core/object/ui/Polygon.cpp
     core/object/ui/Scrollbar.cpp
     core/object/ui/Progressbar.cpp
+    core/object/ui/Slider.cpp
     core/object/ui/Text.cpp
     core/object/ui/InputField.cpp
     core/object/ui/RectTransform.cpp
@@ -2370,6 +2375,21 @@ else()
     set(JASPERENGINE_NATIVE_PLATFORM core/native/NativePlatformNone.cpp)
 endif()
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_NATIVE_PLATFORM})
+# The microphone's platform layer (core/audio/MicrophoneBackend.h): each platform's permission, the
+# browser's getUserMedia on the Web, miniaudio's capture device elsewhere. Outside JASPERENGINE_SRCS
+# like the HTTP backend: the Xcode workspace compiles the Apple file (tools/xcode_sync_engine.py).
+if(EMSCRIPTEN)
+    set(JASPERENGINE_MICROPHONE platform/emscripten/MicrophoneWeb.cpp)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")
+    set(JASPERENGINE_MICROPHONE platform/android/MicrophoneAndroid.cpp)
+elseif(APPLE)
+    set(JASPERENGINE_MICROPHONE platform/apple/MicrophoneApple.mm)
+    set_source_files_properties(platform/apple/MicrophoneApple.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+else()
+    # Windows, Linux and FreeBSD: no permission API
+    set(JASPERENGINE_MICROPHONE core/audio/MicrophoneDesktop.cpp)
+endif()
+list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_MICROPHONE})
 
 # The video module (docs/specs/S34-player-size.md R1): <video>, its decoders and its Lua API
 if(NOT JASPERENGINE_VIDEO)

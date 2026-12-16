@@ -44,6 +44,7 @@
 #include "component/ScaleTracksComponent.h"
 #include "component/ScaleTweenComponent.h"
 #include "component/ScrollbarComponent.h"
+#include "component/SliderComponent.h"
 #include "component/ShadowCaster2DComponent.h"
 #include "component/SkyboxComponent.h"
 #include "component/SpriteAnimationComponent.h"
@@ -696,6 +697,7 @@ const std::vector<editor::CreateMenuEntry>& editor::HierarchyWindow::getCreateMe
         {"UI", "Button", ICON_FA_SQUARE_CARET_RIGHT, T::BUTTON, "Button", CREATE_IN_ALL},
         {"UI", "Scrollbar", ICON_FA_ARROWS_UP_DOWN, T::SCROLLBAR, "Scrollbar", CREATE_IN_ALL},
         {"UI", "Progress Bar", ICON_FA_BARS_PROGRESS, T::PROGRESSBAR, "Progress Bar", CREATE_IN_ALL},
+        {"UI", "Slider", ICON_FA_SLIDERS, T::SLIDER, "Slider", CREATE_IN_ALL},
         {"UI", "Input Field", ICON_FA_I_CURSOR, T::INPUT_FIELD, "Input Field", CREATE_IN_ALL},
         {"UI", "Panel", ICON_FA_WINDOW_MAXIMIZE, T::PANEL, "Panel", CREATE_IN_ALL},
         {"UI", "Polygon", ICON_FA_DRAW_POLYGON, T::POLYGON, "Polygon", CREATE_IN_ALL},
@@ -1443,6 +1445,8 @@ std::string editor::HierarchyWindow::getObjectIcon(Signature signature, Scene* s
         return ICON_FA_ARROWS_UP_DOWN;
     }else if (signature.test(scene->getComponentId<ProgressbarComponent>())){
         return ICON_FA_BARS_PROGRESS;
+    }else if (signature.test(scene->getComponentId<SliderComponent>())){
+        return ICON_FA_SLIDERS;
     }else if (signature.test(scene->getComponentId<TextComponent>())){
         return ICON_FA_FONT;
     }else if (signature.test(scene->getComponentId<InputFieldComponent>())){
@@ -2653,10 +2657,24 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
             if (!entityDeleted && ImGui::MenuItem(ICON_FA_COPY "  Duplicate", shortcutText("edit.duplicate"), false, !node.isLocked)) {
                 CommandHandle::get(sceneId)->addCommandNoMerge(new DuplicateEntityCmd(project, sceneId, targets));
             }
-            if (!entityDeleted && ImGui::MenuItem(ICON_FA_TRASH "  Delete", shortcutText("edit.delete"), false, !node.isLocked)) {
+            // a model's part: Delete leaves it out of the model (its Removed Parts, #1061)
+            if (!entityDeleted && ImGui::MenuItem(ICON_FA_TRASH "  Delete", shortcutText("edit.delete"), false,
+                                                  !node.isLocked || (node.isModelNode && !node.isPlayCreated))) {
                 // One command for all of them: one snapshot pass and one undo step
                 if (!targets.empty()) {
                     CommandHandle::get(sceneId)->addCommandNoMerge(new DeleteEntityCmd(project, sceneId, targets));
+                }
+                entityDeleted = true;
+            }
+            const bool keepOnly = !entityDeleted && node.isModelNode && !node.isPlayCreated && ImGui::MenuItem(ICON_FA_FILTER "  Keep Only This Part");
+            if (!entityDeleted && node.isModelNode && !node.isPlayCreated) UIProbe::item("hierarchy.menu.keepOnlyPart");
+            if (keepOnly) {
+                std::string error;
+                Command* keep = ModelLoadCmd::keepOnlyPart(project, sceneId, node.id, error);
+                if (keep) {
+                    CommandHandle::get(sceneId)->addCommandNoMerge(keep);
+                } else {
+                    Out::warning("%s", error.c_str());
                 }
                 entityDeleted = true;
             }
@@ -3274,8 +3292,11 @@ namespace {
             row.hasTransform = hasTransform;
             row.isLocked = locks.get(entity) != NULL_ENTITY;
             row.canEditModelHierarchy = false;
+            row.isModelNode = false;
             row.hierarchyReason.clear();
             if (modelAncestor != NULL_ENTITY){
+                const ModelComponent& model = scene->getComponent<ModelComponent>(modelAncestor);
+                row.isModelNode = model.gltfModel && editor::ProjectUtils::isModelNode(model, entity);
                 row.isLocked = row.isLocked || editor::ProjectUtils::getModelBranchOwner(scene, entity) != NULL_ENTITY;
                 row.canEditModelHierarchy = editor::ProjectUtils::canEditModelBranch(scene, entity, &row.hierarchyReason);
             }

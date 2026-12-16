@@ -32,7 +32,7 @@ namespace {
         return mse <= 1e-12 ? 100.0 : 10.0 * std::log10(255.0 * 255.0 / mse);
     }
 
-    // a cube's RGBA8 copy at <= 256 px (what IBLEnvironment reads), one level, every face
+    // a cube's (or a cube face's) RGBA8 copy at <= 256 px (what IBLEnvironment reads), one level, every face
     std::vector<uint8_t> makeCpuCopy(const PreparedTexture& prepared, std::string& error){
         int level = 0;
         while (level + 1 < prepared.levelCount() && std::max(prepared.faces[0][level].width, prepared.faces[0][level].height) > 256)
@@ -67,7 +67,7 @@ namespace {
         desc.faces = (uint32_t)prepared.faces.size();
         desc.levels.push_back(faces);
         desc.keyValues["JE.type"] = "default";
-        desc.keyValues["JE.flags"] = "cpu,cube";
+        desc.keyValues["JE.flags"] = prepared.faces.size() == 6 ? "cpu,cube" : "cpu";
         std::vector<uint8_t> out;
         if (!Ktx2::write(desc, out, error, 9, zstdCompress))
             out.clear();
@@ -323,6 +323,8 @@ bool TextureCooker::plan(TextureCookCache& cache, const TextureCookRequest& requ
     }
     out.resolved.cpuReadable = request.cpuReadable || out.resolved.readable;
     out.resolved.cpuReason = request.cpuReadable ? request.cpuReason : (out.resolved.readable ? "Read/Write" : "");
+    // (a cube's cook carries its copy whatever the references say)
+    out.resolved.cpuCopy = request.cpuCopy && out.resolved.shape != TextureShape::Cube;
     const bool cube = out.resolved.shape == TextureShape::Cube;
     // a step of a 2D source: its output's analysis is what gets selected for (S46 R33)
     const bool step = !request.step.key.empty() && !cube;
@@ -477,8 +479,9 @@ TextureCookResult TextureCooker::cook(TextureCookCache& cache, const TextureCook
         return result;
     }
     std::vector<uint8_t> cpuCopy;
-    // (a prefiltered cube is bound as it is: nothing prefilters it on the CPU at load)
-    const bool needsCpuCopy = cube && !ggx && (gpuFormatInfo(plan.choice.format).compressed || plan.choice.codec != TextureCodec::Raw ||
+    // (a prefiltered cube is bound as it is: nothing prefilters it on the CPU at load; a face of six
+    // files has its copy for IBL as a one-file cube has)
+    const bool needsCpuCopy = (cube || plan.resolved.cpuCopy) && !ggx && (gpuFormatInfo(plan.choice.format).compressed || plan.choice.codec != TextureCodec::Raw ||
                                                prepared.layout != PreparedTexture::Layout::RGBA8);
     if (needsCpuCopy){
         cpuCopy = makeCpuCopy(prepared, result.error);
