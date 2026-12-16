@@ -61,7 +61,10 @@ namespace {
         return PlayerRuntimes::variants().front().modules;
     }
 
-    void checkContent(const Content& content, const std::string& where, std::vector<std::string>& findings) {
+    // `shaders`: where the content root holds the shaders (an Android Compile build's assets root is
+    // its asset root: shaders/)
+    void checkContent(const Content& content, const std::string& where, std::vector<std::string>& findings,
+                      const std::string& shaders = "assets/shaders/") {
         std::string text;
         if (!content.read("content-manifest.json", text)) {
             findings.push_back("missing " + where + "content-manifest.json");
@@ -85,7 +88,7 @@ namespace {
         for (const std::string& prefab : manifest.prefabs)
             if (!content.exists(prefab)) findings.push_back("missing prefab " + where + prefab);
         for (const std::string& shader : manifest.shaders)
-            if (!content.exists("assets/shaders/" + shader)) findings.push_back("missing shader " + where + "assets/shaders/" + shader);
+            if (!content.exists(shaders + shader)) findings.push_back("missing shader " + where + shaders + shader);
         for (const std::string& library : manifest.notices)
             if (!content.exists("licenses/" + library + "-LICENSE")) findings.push_back("missing notice " + where + "licenses/" + library + "-LICENSE");
         // S34 R3: a player variant runs only content whose modules it has
@@ -221,7 +224,7 @@ namespace {
                 out.assign(bytes.begin(), bytes.end());
                 return true;
             }};
-        checkContent(content, relative + "!" + assets, findings);
+        checkContent(content, relative + "!" + assets, findings, assets == assetsRoot ? "shaders/" : "assets/shaders/");
         if (bundle) {
             // bundles have no apksigner: jarsigner's signature block is what Google Play looks for
             const bool isSigned = std::any_of(names.begin(), names.end(), [](const std::string& name) {

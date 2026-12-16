@@ -1389,6 +1389,11 @@ void syncFilesTool(const CallPtr& call) {
     sync.rebuildModels = rebuildModels;
     sync.external = true;
     auto result = std::make_shared<Json>(syncFiles(call->ctx(), paths, full, sync));
+    // an explicit sync writes the metas deleted alone back, as the disk is now (no automatic refresh does)
+    if (project) {
+        project->refreshAssetDatabase(true);
+        project->getAssetDatabase().writeMissingMetas();
+    }
 
     auto finish = [call, result, serial](bool timedOut) {
         HotReloadService& reloads = HotReloadService::get();

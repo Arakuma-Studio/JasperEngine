@@ -396,8 +396,17 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   stacked start's intent. `--task-relaunch-at TEXT` waits for a game state first (a focused field the
   keyboard then types into). The run needs one MainActivity left, the same process, the cold start's
   rotation turns reporting a rotation on the survivor too and its screen (after clear-task, the cold
-  start's first scene); the nightly's
+  start's first scene, and its audio not paused by the old run's pause: the last `[android] lifecycle`
+  line); the nightly's
   Android emulator check (tools/ci/enginelib_link.py) runs all three.
+- `--notify-leave` leaves the game by a tap on another app's notification (its own opening Settings,
+  else the system's keyboard-layout one, which opens Settings: shade pulled, the notification found
+  with `uiautomator dump`; when no tap opens it, a simulated notification click: the shade down, `am
+  start` of the other app, the shade collapsed, SystemUI's order, said in the result) and back through the launcher: while the other app is in
+  front the engine's last `[android] lifecycle` line must say it is paused with its audio and the
+  scripts must hear no resume; back, one resume. The round trip's lifecycle lines go in
+  notify-leave.txt, the system's activity and focus events in notify-events.txt. It needs a system image
+  with SystemUI: `EMULATOR_TAG=default` (the Automated Test Device the other checks use has no shade).
 - `--expect` matches a `logcat -v tag` line: `W/JasperEngine: [render] text` checks the priority,
   the tag and the text. `--ordered` requires the order given, `--forbid` fails on a line,
   `--expect-file` reads expectations one per line. A `FATAL EXCEPTION`, a native crash of the
@@ -610,6 +619,9 @@ tools/build.sh exec linux tools/check-changed # inside the Linux image (no web o
   test unit includes one (`nearest_consumers`; on `main`'s dumps of 2026-11-20 it takes the core
   tree's sources that selected nothing from 620 of 2,175 to 240, the editor tree's from 1,659 of
   4,333 to 600; what is left registers itself, as the Lua bindings do, and no include reaches it).
+  A change inside a vendored library (`libs/<lib>/`, `engine/libs/<lib>/`, `editor/libs/<lib>/`) is
+  not walked through the library: the sources outside it that include any of its files stand for it,
+  and their units run as above (PR #1257's `libs/vorbis` patch had selected nothing).
   What `tools/lua_api` reads (the bindings, their stub fragments, the `engine/core` headers, its
   scripts) also runs the units that read the Lua API data it generates: those that include
   `lua_api_data.h` or `engine_api_suggestions.h`, or the header of a source that does

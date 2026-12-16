@@ -287,8 +287,13 @@ namespace jasperengine::editor {
         // Where the database knows a path by: project-relative, through the links the last scan found
         std::filesystem::path toRelative(const std::filesystem::path& path) const;
         const std::filesystem::path& getProjectPath() const { return projectPath; }
-        // A deleted meta whose file stays is due to be written again: the editor's poll walks the disk
-        bool isMetaRestoreDue() const;
+        // Writes the metas deleted while their files stayed (metasMissing), with the GUIDs the
+        // database kept for them; returns how many. Only the editor's own moments call it (an
+        // explicit sync, a save, a move or a commit, close()), never a refresh: a folder being
+        // deleted file by file looks the same as a meta deleted alone
+        size_t writeMissingMetas();
+        // The tracked files whose meta is gone, waiting for writeMissingMetas (project-relative)
+        std::vector<std::string> missingMetas() const;
 
         // The content hashes still being computed in the background (tests and the bench wait)
         void waitForBackgroundWork();
@@ -352,12 +357,11 @@ namespace jasperengine::editor {
         // refresh, whatever their stamp says (#704)
         mutable std::set<std::string> metasToReread;
         std::set<std::string> warnedReadOnly;                // the linked folders reported in the log
-        // key -> when refresh may write again the meta of a tracked file found without it, the
-        // file itself unchanged. Not at once: a folder deleted file by file (a file manager, rm -rf) may take the meta before the
-        // file, and a meta written back in between is left behind in a folder that cannot go. Only
-        // by a refresh that found nothing else changed in the file's folder, so a delete still
-        // going on there waits; close() writes what is still due.
-        std::map<std::string, std::chrono::steady_clock::time_point> metaRestores;
+        // keys of tracked sidecar files found without their meta: the GUID stays in memory and
+        // writeMissingMetas() writes it. No refresh does: a folder deleted file by file (a file
+        // manager, rm -rf) may take the meta before the file, and a meta written back in between is
+        // left behind in a folder that cannot go
+        std::set<std::string> metasMissing;
 
         // background content hashing
         // background content hashes and cache writes: one S06 strand (Background lane, FIFO,
@@ -485,8 +489,9 @@ namespace jasperengine::editor {
                             const std::unordered_set<std::string>* presentKeys = nullptr);
         // A new identity for a file that has none (R3), written to disk
         // `seen`: the file's stamp when the walk found it without identity (writeInFileIdentity)
+        // `previous`: the identity the session cache kept for it (its sub-asset GUIDs and former GUIDs)
         Entry identify(const std::string& relative, AssetType type, const std::string& preferredGuid,
-                       std::optional<SeenStamp> seen = std::nullopt);
+                       std::optional<SeenStamp> seen = std::nullopt, const Entry* previous = nullptr);
 
         void queueHash(const std::string& relative);
         void stopHashing();

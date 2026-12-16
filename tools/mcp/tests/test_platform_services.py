@@ -74,15 +74,19 @@ async def test_app_events_keep_the_documented_order(ed: Editor):
             "onApplicationFocus false", "onFocus false", "onApplicationPause true", "onPause",
             "onApplicationPause false", "onResume", "onApplicationFocus true", "onFocus true"])
 
-        # pausing a focused app loses the focus first; gaining it while paused resumes first
+        # pausing a focused app loses the focus first; a focus gained while paused is no resume (Android:
+        # the shade gone after a tap on another app's notification): the resume brings it after onResume
         await lua(ed, "platformLog = {}")
         await ed.call("send_input", events=[{"type": "app", "action": "pause"}])
         state = (await ed.call("get_play_state"))["platform"]
         ed.check(state["paused"] and not state["focused"], f"paused and unfocused: {state}")
         await ed.call("send_input", events=[{"type": "app", "action": "focus_gained"}, {"type": "app", "action": "low_memory"}])
+        state = (await ed.call("get_play_state"))["platform"]
+        ed.check(state["paused"] and not state["focused"], f"still paused and unfocused after the focus gain: {state}")
+        await ed.call("send_input", events=[{"type": "app", "action": "resume"}])
         ed.check_eq(await log_since_start(ed), [
-            "onApplicationFocus false", "onFocus false", "onApplicationPause true", "onPause",
-            "onApplicationPause false", "onResume", "onApplicationFocus true", "onFocus true", "onLowMemory"])
+            "onApplicationFocus false", "onFocus false", "onApplicationPause true", "onPause", "onLowMemory",
+            "onApplicationPause false", "onResume", "onApplicationFocus true", "onFocus true"])
         ed.check_eq(await lua(ed, "return Engine.isFocused"), [True])
 
         bad = await ed.call_raw("send_input", {"events": [{"type": "app", "action": "sleep"}]})

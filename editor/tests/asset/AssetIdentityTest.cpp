@@ -746,6 +746,36 @@ TEST(SubAssets, StableKeys) {
     EXPECT_EQ(after.at("mesh:Keel"), before.at("mesh#2"));
 }
 
+// A model's meta deleted alone and the editor gone without close() (a crash) before anything wrote it
+// again: the next open gives it the identity the session cache kept, its GUID and every sub-asset
+// GUID, a carried one (not derived from the key) included, so references to its meshes still resolve
+TEST(SubAssets, CrashAfterAMetaDeletedAloneKeepsEverySubAssetGuid) {
+    AssetTestDir dir;
+    assetIdentityWrite(dir.path / "assets/ship.gltf", assetIdentityGltf({"Hull", "Mast", ""}));
+    AssetDatabase database;
+    database.setBackgroundHashing(false);
+    database.open(dir.path, "assets");
+    // the unnamed mesh named: mesh:Keel carries mesh#2's GUID (by index), not one derived from its key
+    assetIdentityWrite(dir.path / "assets/ship.gltf", assetIdentityGltf({"Hull", "Mast", "Keel"}, " "));
+    touchLater(dir.path / "assets/ship.gltf");
+    database.refresh();
+    const Guid ship = database.getAssetGuid("assets/ship.gltf");
+    const std::map<std::string, Guid> before = subAssetGuids(database, "assets/ship.gltf");
+    ASSERT_EQ(before.size(), 4u);
+    ASSERT_NE(before.at("mesh:Keel"), Guid::derive(ship, "mesh:Keel"));
+
+    fs::remove(dir.path / "assets/ship.gltf.meta");
+    database.refresh();
+    ASSERT_FALSE(fs::exists(dir.path / "assets/ship.gltf.meta"));
+
+    AssetDatabase afterCrash;
+    afterCrash.setBackgroundHashing(false);
+    afterCrash.open(dir.path, "assets");
+    EXPECT_EQ(afterCrash.getAssetGuid("assets/ship.gltf"), ship);
+    EXPECT_EQ(subAssetGuids(afterCrash, "assets/ship.gltf"), before);
+    EXPECT_TRUE(fs::exists(dir.path / "assets/ship.gltf.meta"));
+}
+
 // AC9: path fallback for non-prefab types only (PREFABS.md §3)
 TEST(AssetResolve, PathFallbackNonPrefab) {
     AssetTestDir dir;

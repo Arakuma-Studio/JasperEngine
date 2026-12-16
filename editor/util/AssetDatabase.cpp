@@ -4,7 +4,6 @@
 #include "localization/StringTableDocument.h"
 #include "AssetDatabase.h"
 #ifdef JASPERENGINE_TEST_RECEIPTS
-    #include "../../engine/tests/core/support/ManualClock.h"
     #include "../tests/asset/LinkedEntryLimit.h"
 #endif
 #include "io/AtomicFile.h"
@@ -620,12 +619,6 @@ struct editor::AssetDatabase::LinkTable {
 };
 
 namespace {
-#ifdef JASPERENGINE_TEST_RECEIPTS
-    using MetaRestoreClock = jasperengine::test::ManualClock;
-#else
-    using MetaRestoreClock = std::chrono::steady_clock;
-#endif
-
     size_t linkedEntryLimit() {
 #ifdef JASPERENGINE_TEST_RECEIPTS
         if (editor::test::LinkedEntryLimit::active) return editor::test::LinkedEntryLimit::active;
@@ -652,10 +645,43 @@ namespace {
     }
 }
 
-bool editor::AssetDatabase::isMetaRestoreDue() const {
+size_t editor::AssetDatabase::writeMissingMetas() {
     std::lock_guard<std::recursive_mutex> lock(mutex);
-    const auto now = MetaRestoreClock::now();
-    return std::any_of(metaRestores.begin(), metaRestores.end(), [now](const auto& pending) { return pending.second <= now; });
+    size_t written = 0;
+    for (auto it = metasMissing.begin(); it != metasMissing.end();) {
+        auto known = byPath.find(*it);
+        // as the disk is now: a file gone since, or a meta back, needs nothing
+        if (known == byPath.end() || !fileExists(known->second.path) || fileExists(AssetTypes::metaPathFor(known->second.path).generic_string())) {
+            it = metasMissing.erase(it);
+            continue;
+        }
+        Entry& entry = known->second;
+        const bool ok = writeIdentity(entry);
+        stampAfterIdentityWrite(entry, ok);
+        noteIdentityWrite(entry, ok);
+        if (!ok) {
+            // kept for the next moment that writes (a read-only folder says so in the log)
+            ++it;
+            continue;
+        }
+        written++;
+        it = metasMissing.erase(it);
+    }
+    if (written) {
+        version++;
+        requestCacheSave();
+    }
+    return written;
+}
+
+std::vector<std::string> editor::AssetDatabase::missingMetas() const {
+    std::lock_guard<std::recursive_mutex> lock(mutex);
+    std::vector<std::string> paths;
+    for (const std::string& k : metasMissing) {
+        auto known = byPath.find(k);
+        if (known != byPath.end()) paths.push_back(known->second.path);
+    }
+    return paths;
 }
 
 std::shared_ptr<const editor::AssetDatabase::LinkTable> editor::AssetDatabase::linkTable() const {
@@ -1676,14 +1702,16 @@ bool editor::AssetDatabase::refreshSubAssets(Entry& entry, const Entry* previous
 }
 
 editor::AssetDatabase::Entry editor::AssetDatabase::identify(const std::string& relative, AssetType type, const std::string& preferredGuid,
-                                                            std::optional<SeenStamp> seen) {
+                                                            std::optional<SeenStamp> seen, const Entry* previous) {
     Entry entry;
     entry.path = relative;
     entry.type = type;
     statFile(relative, entry.writeTime, entry.size);
     // R3: the legacy GUID when nothing uses it, so two machines upgrading the same commit agree
     entry.guid = freshGuid(preferredGuid);
-    refreshSubAssets(entry, nullptr);
+    // the identity the cache kept, when it is that GUID's (open's adoption): the same meta again
+    if (previous && previous->guid == entry.guid) entry.formerGuids = previous->formerGuids;
+    refreshSubAssets(entry, previous && previous->guid == entry.guid ? previous : nullptr);
     bool yielded = false;
     bool written = writeIdentity(entry, true, &yielded, seen);
     if (yielded) {
@@ -2413,9 +2441,29 @@ void editor::AssetDatabase::open(const fs::path& path, const fs::path& assetsDir
             continue;
         }
         const AssetType type = AssetTypes::find(relative, assetsDir)->type;
-        const std::string preferred = legacyFiles.count(relative) ? legacyGuid(relative) : std::string();
+        std::string preferred = legacyFiles.count(relative) ? legacyGuid(relative) : std::string();
+        // its meta gone since the last session (a crash before it was written again, or deleted while
+        // the editor was closed), the file as the cache knew it: the identity the cache kept (GUID,
+        // sub-asset and former GUIDs), unless another file holds any of them now (a copy that came
+        // with the meta, then lost it, gets a new one)
+        const Entry* adopted = nullptr;
+        if (AssetTypes::info(type).identity == AssetIdentity::Sidecar) {
+            auto cachedIt = cached.find(relativeKeyOf(relative));
+            fs::file_time_type time{};
+            uint64_t size = 0;
+            statFile(relative, time, size);
+            if (cachedIt != cached.end() && cachedIt->second.type == type && cachedIt->second.writeTime == time &&
+                cachedIt->second.size == size && !guidInUse(cachedIt->second.guid) &&
+                std::none_of(cachedIt->second.subAssets.begin(), cachedIt->second.subAssets.end(),
+                             [&](const SubAsset& sub) { return guidInUse(sub.guid); }) &&
+                std::none_of(cachedIt->second.formerGuids.begin(), cachedIt->second.formerGuids.end(),
+                             [&](const Guid& former) { return guidInUse(former); })) {
+                preferred = cachedIt->second.guid.str();
+                adopted = &cachedIt->second;
+            }
+        }
         const auto seen = seenStamps.find(relative);
-        Entry entry = identify(relative, type, preferred, seen != seenStamps.end() ? seen->second : std::nullopt);
+        Entry entry = identify(relative, type, preferred, seen != seenStamps.end() ? seen->second : std::nullopt, adopted);
         // the redirect maps change only with sub-assets (the next identity's collision check
         // reads them); rebuilding them per file made a first open quadratic
         const bool redirects = !entry.subAssets.empty() || !entry.formerGuids.empty();
@@ -2461,14 +2509,16 @@ void editor::AssetDatabase::open(const fs::path& path, const fs::path& assetsDir
 void editor::AssetDatabase::close() {
     stopHashing();
     std::lock_guard<std::recursive_mutex> lock(mutex);
-    // a meta still waiting to be written again: without it the next open() gives the file a new GUID
-    for (const auto& [k, due] : metaRestores) {
+    // a meta still waiting to be written again: the next open() would otherwise go by the cache alone
+    for (const std::string& k : metasMissing) {
         auto it = byPath.find(k);
-        if (it != byPath.end() && fileExists(it->second.path) && !fileExists(AssetTypes::metaPathFor(it->second.path).generic_string())) {
-            writeIdentity(it->second);
+        if (it != byPath.end() && fileExists(it->second.path) && !fileExists(AssetTypes::metaPathFor(it->second.path).generic_string()) &&
+            writeIdentity(it->second)) {
+            noteIdentityWrite(it->second, true);
+            cacheDirty = true;
         }
     }
-    metaRestores.clear();
+    metasMissing.clear();
     const bool dirty = cacheDirty.exchange(false);
     if (dirty && !projectPath.empty()) {
         saveCache();
@@ -2549,8 +2599,6 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
     bool dirty = false;
     forgetWritableFolders();
     installLinks(scan.links);
-    const auto now = MetaRestoreClock::now();
-    constexpr std::chrono::seconds metaRestoreDelay{1};
     // the identity a tracked file lost written again: it is still the same asset
     auto restoreIdentity = [&](const std::string& relative, const Entry& known, bool fileSame, bool overwriteFileGuid, std::optional<SeenStamp> seen) {
         Entry updated = known;
@@ -2584,9 +2632,8 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
         insert(std::move(updated));
         if (!fileSame) queueHash(relative);
     };
-    // metaRestores: the files still without their metas, and those of them due now
-    std::unordered_set<std::string> metaRestoresWaiting;
-    std::vector<std::string> metaRestoresDue;
+    // the files this walk found still without their metas (metasMissing)
+    std::unordered_set<std::string> stillMissing;
 
     const std::vector<std::string>& metas = scan.metas;
     std::unordered_set<std::string> present;
@@ -2636,13 +2683,11 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
             continue;
         }
         if (sidecar && known.hasMeta && !metaPresent && fileSame) {
-            // its meta deleted, the file still there as it was: written again later (metaRestores).
-            // A file written again without it (a tool replacing the file) gets it at once below
-            metaRestoresWaiting.insert(k);
-            auto pending = metaRestores.try_emplace(k, now + metaRestoreDelay);
-            if (!pending.second && pending.first->second <= now) {
-                metaRestoresDue.push_back(relative);
-            }
+            // its meta deleted, the file still there as it was: the GUID stays in memory until the
+            // editor writes it (writeMissingMetas); a refresh writes nothing into a folder that may be
+            // being deleted file by file. A file written again without it: the same, below
+            stillMissing.insert(k);
+            metasMissing.insert(k);
             continue;
         }
         dirty = true;
@@ -2671,6 +2716,23 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
                                     byPath.count(owner->second) && fileExists(byPath.at(owner->second).path);
         // (a walk older than the file's deletion: the next one finds it gone)
         if (!identified && !fileExists(relative)) {
+            continue;
+        }
+        if (!identified && sidecar && known.hasMeta && !metaPresent) {
+            // written again without its meta (a tool replacing the file): still the same asset, its
+            // GUID in memory until the editor writes the meta (writeMissingMetas)
+            Entry updated = known;
+            updated.writeTime = time;
+            updated.size = size;
+            if (!fileSame) {
+                updated.hasContentHash = false;
+                refreshSubAssets(updated, &known);
+            }
+            stillMissing.insert(k);
+            metasMissing.insert(k);
+            changes.push_back({Change::Type::Modified, updated.guid.str(), relative, {}});
+            insert(std::move(updated));
+            if (!fileSame) queueHash(relative);
             continue;
         }
         if (!identified || copiedClipGuid) {
@@ -2815,35 +2877,9 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
         changes.push_back({Change::Type::Removed, guid.str(), entry.path, {}});
     }
 
-    // the metas of files gone since, or back, are not written
-    for (auto it = metaRestores.begin(); it != metaRestores.end();) {
-        it = metaRestoresWaiting.count(it->first) ? std::next(it) : metaRestores.erase(it);
-    }
-    const size_t walkChanges = changes.size();
-    for (const std::string& relative : metaRestoresDue) {
-        const std::string k = relativeKeyOf(relative);
-        auto known = byPath.find(k);
-        if (known == byPath.end()) {
-            continue;
-        }
-        // something else changed in its folder: a delete may still be going on there
-        const std::string folder = relativeKeyOf(fs::path(relative).parent_path().generic_string()) + "/";
-        const auto under = [&](const fs::path& path) { return !path.empty() && relativeKeyOf(path.generic_string()).rfind(folder, 0) == 0; };
-        if (std::any_of(changes.begin(), changes.begin() + static_cast<std::ptrdiff_t>(walkChanges),
-                        [&](const Change& change) { return under(change.path) || under(change.oldPath); })) {
-            metaRestores[k] = now + metaRestoreDelay;
-            continue;
-        }
-        // as the disk is now, not as the walk saw it: the file gone or the meta back is the next walk's
-        if (!fileExists(relative) || fileExists(AssetTypes::metaPathFor(relative).generic_string())) {
-            continue;
-        }
-        metaRestores.erase(k);
-        dirty = true;
-        fs::file_time_type time{};
-        uint64_t size = 0;
-        statFile(relative, time, size);
-        restoreIdentity(relative, known->second, time == known->second.writeTime && size == known->second.size, false, std::nullopt);
+    // the files gone since, or whose metas are back, need nothing written
+    for (auto it = metasMissing.begin(); it != metasMissing.end();) {
+        it = stillMissing.count(*it) ? std::next(it) : metasMissing.erase(it);
     }
     // what was known of an asset whose meta is no longer an orphan is not needed
     for (auto it = orphanLast.begin(); it != orphanLast.end();) {

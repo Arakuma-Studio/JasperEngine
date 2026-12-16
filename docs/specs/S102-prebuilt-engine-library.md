@@ -808,3 +808,16 @@ with measurements.
   line). 32-bit ABIs stay exact: below API 24 bionic's large-file declarations, which lua, basisu and tinyxml2 compile
   against, change with the level. Apple's `toolchain-target Darwin|iOS <deployment target>` stays exact: the engine's
   CMake sets the deployment target itself (12.0, 15.0), so a game's configure never differs there.
+- **(u) A release build says what the prebuilt library costs, and the nightly holds that cost.** (m)'s size cost reached a
+  game port: on the same commit (nightly-20261215, arm64-v8a, their measurement) its library was 79,691,936 bytes linked
+  against the full archive, 73,896,584 compiled locally with the archive's 16 modules, 70,437,504 with its own 14. Ours, the
+  engine alone: 57,652,024 linked against the archive against 51,856,008 compiled with ThinLTO (+3.48 MB of code that only
+  cross-module optimisation removes, +2.26 MB of unwind and exception tables of the 28,854 functions it keeps out of line).
+  So a Release (not Development) build that linked a prebuilt library carries a note in its result (build_project's
+  `notes`, the Build window, the CLI's `note:` lines; a note, not a warning, so the default route does not fail a project
+  that fails on warnings), written with its build report (`Exporter::writeBuildReport`, every Compile route: desktop, web,
+  Android and the iOS Xcode export): the archive's modules the game does not need, by name, the missing optimisation
+  across the engine (the figure is this one measurement), and Compile Locally with its cost. And the nightly's
+  prebuilt-enginelib-android job links the engine alone against each full archive and holds the stripped library within
+  `tools/ci/enginelib-size-budget.json`'s recorded ratio (plus 2 %) of the same commit's published full player
+  (`tools/ci/enginelib_link.py --size-check`). "auto" stays the prebuilt library for release and Development builds.

@@ -598,6 +598,12 @@ namespace jasperengine{
         // game, where the check costs nothing.
         static void setModelImportGate(std::function<bool(const std::string& filename)> gate);
         static bool isModelImportPending(const std::string& filename);
+        // The editor's answer for any model about to load: true while the cook it draws from changes
+        // its geometry (Scale Factor, lossy compression) and has not landed, so the model does not
+        // load its source at another size (#1138). Asked every frame while true (the model stays
+        // loading); none in a game.
+        static void setModelCookGate(std::function<bool(const std::string& filename)> gate);
+        static bool isModelCookPending(const std::string& filename);
         void cancelAsyncModelLoads();
         static void cancelAllAsyncModelLoads();
         bool isAsyncModelLoadPending(Entity entity, const std::string& filename) const;

@@ -2107,6 +2107,10 @@ set(JASPERENGINE_SRCS
     core/script/binding/ParticleClassesLua.cpp
     core/script/binding/FoliageLua.cpp
     core/script/binding/GameObjectClassesLua.cpp
+    core/script/binding/GameObjectClassesLua2Meshes.cpp
+    core/script/binding/GameObjectClassesLua3Ui.cpp
+    core/script/binding/GameObjectClassesLua4Animation.cpp
+    core/script/binding/GameObjectClassesLua5Physics.cpp
     core/script/binding/TitleArtClassesLua.cpp
     core/script/binding/ProfilerClassesLua.cpp
     core/script/binding/DebugClassesLua.cpp
@@ -2145,6 +2149,7 @@ set(JASPERENGINE_SRCS
     core/script/binding/HtmlUIAnimeLua.cpp
     core/script/binding/CoroutineClassesLua.cpp
     core/script/binding/ScriptClassesLua.cpp
+    core/script/binding/ComponentWrappersLua.cpp
     core/shader/RuntimeShaderCompiler.cpp
     core/shader/ShaderData.cpp
     core/shader/ShaderDataSerializer.cpp
@@ -2715,6 +2720,10 @@ jasperengine_skip_unity_build(
         core/pool/VertexAnimationPool.cpp
         core/pose/HumanoidMap.cpp
         core/script/binding/GameObjectClassesLua.cpp
+        core/script/binding/GameObjectClassesLua2Meshes.cpp
+        core/script/binding/GameObjectClassesLua3Ui.cpp
+        core/script/binding/GameObjectClassesLua4Animation.cpp
+        core/script/binding/GameObjectClassesLua5Physics.cpp
         core/script/binding/IOClassesLua.cpp
         core/script/binding/NativeClassesLua.cpp
         core/script/binding/NetClassesLua.cpp

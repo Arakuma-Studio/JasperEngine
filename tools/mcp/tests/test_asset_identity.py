@@ -380,7 +380,8 @@ async def test_unsaved_path_follows_the_file(ed: Editor):
 
 async def test_a_folder_deleted_file_by_file_leaves_no_meta(ed: Editor):
     """A folder deleted file by file, a meta before its file (a file manager, rm -rf): the editor does
-    not write that meta again in between, so the folder goes. A meta deleted alone comes back with its GUID."""
+    not write that meta again in between, so the folder goes. A meta deleted alone comes back with its
+    GUID at the next explicit sync (no automatic refresh writes it)."""
     folder = ed.project / "assets/deleted_by_hand"
     kept = ed.project / "assets/kept_by_hand/kept.png"
     for path in (folder / "icon.png", folder / "other.png", kept):
@@ -402,15 +403,12 @@ async def test_a_folder_deleted_file_by_file_leaves_no_meta(ed: Editor):
     except OSError as error:
         ed.check(False, f"the folder did not go: {error}, holding {sorted(p.name for p in folder.iterdir())}")
 
-    # a meta deleted alone: written again (no event comes for it), with its GUID
+    # a meta deleted alone: kept in memory by the automatic refreshes, written again with its GUID
+    # by an explicit sync
     guid = meta_guid(ed, "assets/kept_by_hand/kept.png")
     metas[2].unlink()
-    # Do not force a refresh here. The editor must restore the orphaned meta by itself.
-    for _ in range(600):
-        if metas[2].exists():
-            break
-        await ed.call("wait", frames=4)
-    ed.check(metas[2].exists(), "a meta deleted alone was not written again")
+    await ed.call("sync_files")
+    ed.check(metas[2].exists(), "a meta deleted alone was not written again by sync_files")
     ed.check_eq(meta_guid(ed, "assets/kept_by_hand/kept.png"), guid, "the meta written again has another GUID")
     ed.check(not folder.exists(), "the deleted folder came back")
 

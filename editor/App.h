@@ -147,6 +147,12 @@ namespace jasperengine::editor{
         // ThreeButton labels (Unity's Save / Discard Changes / Cancel dialog renames them)
         std::string yesLabel = "Yes";
         std::string noLabel = "No";
+        // an optional checkbox under the message (empty label: none), its tooltip, and what MCP's
+        // view of the alert adds for an agent, which answers with the value shown
+        std::string checkboxLabel;
+        std::string checkboxTooltip;
+        std::string checkboxAgentNote;
+        bool checkboxValue = true;
         std::function<void()> onYes = nullptr;
         std::function<void()> onNo = nullptr;
         std::function<void()> onCancel = nullptr;
@@ -702,6 +708,8 @@ namespace jasperengine::editor{
         // A file is only referenceable from inside the assets root
         void registerOutsideAssetsAlert(const std::string& path);
         void registerConfirmAlert(std::string title, std::string message, std::function<void()> onYes, std::function<void()> onNo = nullptr) override;
+        void registerCheckboxConfirmAlert(std::string title, std::string message, ConfirmCheckbox checkbox, std::function<void(bool)> onYes,
+                                  std::function<void()> onNo = nullptr) override;
         void registerThreeButtonAlert(std::string title, std::string message, std::function<void()> onYes, std::function<void()> onNo = nullptr, std::function<void()> onCancel = nullptr) override;
         void registerSaveDiscardAlert(std::string title, std::string message, std::function<void()> onSave, std::function<void()> onDiscard = nullptr, std::function<void()> onCancel = nullptr) override;
         void openPrefabAsset(const std::filesystem::path& path, uint32_t contextSceneId = 0, uint32_t contextRoot = 0, bool inContext = true) override;

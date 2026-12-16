@@ -13,6 +13,7 @@ does not. test_sites_table_is_complete reads the sources, so a new modal must be
 from __future__ import annotations
 
 import functools
+import json
 import re
 import shutil
 from pathlib import Path
@@ -650,6 +651,34 @@ async def test_file_picker_from_a_command(ed: Editor):
     r = await ed.call("run_command", id="assets.import")
     await ed.call("respond_dialog", choice="cancel")
     ed.check_eq(await dialog(ed), None, "cancelled")
+
+
+@clean
+async def test_unity_import_mirror_checkbox(ed: Editor):
+    """#986: Assets > Import Unity Animation... asks first, with a Mirror X checkbox (on) an agent sees in the
+    dialog; turned off with a real click, the clip comes in with Unity's X (a 2D rig's)"""
+    walk = REPO / "editor" / "tests" / "fixtures" / "unity" / "Project" / "Assets" / "Animations" / "Walk.anim"
+    label = "Mirror X (convert Unity's left-handed 3D)"
+    r = await ed.call("run_command", id="assets.importUnityAnimation")
+    ed.check_eq(r["dialog"]["kind"], "file_picker", f"the menu opens a picker: {r}")
+    await ed.call("respond_dialog", values={"path": str(walk)})
+    d = await wait_dialog(ed, "Import Unity Animation")
+    ed.check(d and d["kind"] == "alert", f"then the confirm: {d}")
+    ed.check_in(f'"{label}": on', d["message"], "the checkbox and its value")
+    ed.check_in("mirror_x", d["message"], "how an agent chooses the other value")
+    await ui(ed).click_item(label)
+    d = await frame_dialog(ed, "Import Unity Animation")
+    ed.check(d and f'"{label}": off' in d["message"], f"the click turned it off: {d}")
+    await ed.call("respond_dialog", choice="yes")
+    await ed.call("find_ui_item", label="##frame pacer")
+    found = [p for p in ed.project.rglob("Walk.anim") if ".jasperengine" not in p.parts]
+    ed.check_eq(len(found), 1, f"imported once: {found}")
+    tracks = json.loads(found[0].read_text())["tracks"]
+    hips = [t for t in tracks if t.get("path") == "Hips" and t.get("channel") == "position"]
+    ed.check_eq(len(hips), 1, tracks)
+    ed.check_eq(round(max(k["value"][0] for k in hips[0]["keys"]), 4), 1.0, "Unity's X, not mirrored")
+    await ed.call("undo", scope="project")
+    ed.check(not found[0].exists(), "one project undo step")
 
 
 @clean
