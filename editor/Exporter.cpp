@@ -110,6 +110,7 @@
 #include "model/ModelExport.h"
 #include "cook/BuildReportHistory.h"
 #include "players/PlayerRuntimes.h"
+#include "export/AndroidNativeBuild.h"
 #include "export/EngineLibrary.h"
 #include "cook/Reachability.h"
 #include "export/SizeBudget.h"
@@ -6781,7 +6782,8 @@ bool editor::Exporter::writeAndroidProjectSettings() {
             "minSdkVersion 21", "targetSdkVersion 36", "versionCode 1", "versionName \"1.0\"",
             "                abiFilters \"arm64-v8a\"\n"
             "                abiFilters \"armeabi-v7a\"\n"
-            "                abiFilters \"x86_64\"", "    buildTypes {\n", "        debug {\n", "        release {\n"}) {
+            "                abiFilters \"x86_64\"", "    buildTypes {\n", "        debug {\n", "        release {\n",
+            androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE}) {
         if (gradle.find(marker) == std::string::npos) {
             setError("Incompatible Android Gradle export template: missing " + std::string(marker));
             return false;
@@ -6793,6 +6795,8 @@ bool editor::Exporter::writeAndroidProjectSettings() {
         "applicationId \"" + escapeGradleString(settings->getApplicationIdentifier(android.packageName)) + "\"");
     replaceAll(gradle, "minSdkVersion 21", "minSdkVersion " + std::to_string(android.minSdk));
     replaceAll(gradle, "targetSdkVersion 36", "targetSdkVersion " + std::to_string(android.targetSdk));
+    // Project Settings > Android > Debug Symbols: what the release bundle carries for Google Play
+    replaceAll(gradle, androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE, androidnative::gradleDebugSymbolLevelLine(android.debugSymbols));
     replaceAll(gradle, "versionCode 1", "versionCode " + std::to_string(settings->getApplicationVersionCode(android.versionCode)));
     replaceAll(gradle, "versionName \"1.0\"",
         "versionName \"" + escapeGradleString(settings->getApplicationVersion(android.versionName)) + "\"");
@@ -7930,8 +7934,8 @@ bool editor::Exporter::applyIosOrientations(std::string& plist, const Presentati
 }
 
 const std::vector<std::string>& editor::Exporter::appleEngineFrameworks(bool ios) {
-    static const std::vector<std::string> iosFrameworks = {"AVFoundation", "AudioToolbox", "CoreGraphics", "CoreMedia", "CoreVideo", "Foundation",
-                                                           "GameController", "Metal", "MetalKit", "QuartzCore", "UIKit"};
+    static const std::vector<std::string> iosFrameworks = {"AVFoundation", "AudioToolbox", "CoreGraphics", "CoreMedia", "CoreMotion", "CoreVideo",
+                                                           "Foundation", "GameController", "Metal", "MetalKit", "QuartzCore", "UIKit"};
     static const std::vector<std::string> macosFrameworks = {"AVFoundation", "AppKit", "AudioToolbox", "CoreAudio", "CoreGraphics", "CoreMedia",
                                                              "CoreVideo", "Foundation", "GameController", "Metal", "MetalKit", "QuartzCore"};
     return ios ? iosFrameworks : macosFrameworks;
