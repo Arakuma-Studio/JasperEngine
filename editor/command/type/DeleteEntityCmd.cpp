@@ -7,6 +7,7 @@
 #include "component/FogComponent.h"
 #include "component/LightComponent.h"
 #include "component/Transform.h"
+#include "component/ModelComponent.h"
 #include "component/PrefabComponent.h"
 #include "pose/PoseEditSession.h"
 
@@ -19,14 +20,17 @@
 #include "component/VideoPlayerComponent.h"
 #include "component/SkyboxComponent.h"
 #include "util/ProjectUtils.h"
+#include "subsystem/MeshSystem.h"
 #include "util/BackgroundRelease.h"
 #include "util/EntityClipboard.h"
 #include "util/ScriptReferences.h"
 #include "command/type/PropertyCmd.h"
+#include "command/type/ModelLoadCmd.h"
 #include "component/ScriptComponent.h"
 
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -579,6 +583,16 @@ bool editor::DeleteEntityCmd::execute(){
 
     // indexed once: a scan of the scene's models for each entity made deleting many quadratic
     const editor::LockedParentIndex lockedParents(sceneProject->scene);
+    // #1061: the parts of models asked for, by model in the order met: each model's Removed Parts
+    // gain them (the first execute; a redo runs the same commands)
+    struct PendingPart { Entity part; std::string path; std::string name; };
+    std::vector<std::pair<Entity, std::vector<PendingPart>>> pendingParts;
+    auto goesWith = [&](Entity model) {
+        for (Entity requested : requestedEntities) {
+            if (requested == model || sceneProject->scene->isParentOf(requested, model)) return true;
+        }
+        return false;
+    };
     detachedLabels.clear();
     auto it = entities.begin();
     while (it != entities.end()) {
@@ -605,6 +619,25 @@ bool editor::DeleteEntityCmd::execute(){
                 || entitiesToDeleteSet.count(modelOwner);
         }
 
+        if (!canDelete && !allowLockedRoots && isRequestedEntity(it->entity)){
+            // #1061: a node of a loaded model asked for leaves its model (the model's Removed Parts);
+            // one whose model goes too goes with it
+            std::string path;
+            const Entity model = ModelLoadCmd::findModelPart(sceneProject->scene, it->entity, &path);
+            if (model != NULL_ENTITY && !path.empty()){
+                if (!goesWith(model)){
+                    auto pending = std::find_if(pendingParts.begin(), pendingParts.end(), [model](const auto& entry) { return entry.first == model; });
+                    if (pending == pendingParts.end()){
+                        pendingParts.emplace_back(model, std::vector<PendingPart>());
+                        pending = std::prev(pendingParts.end());
+                    }
+                    pending->second.push_back({it->entity, path, sceneProject->scene->getEntityName(it->entity)});
+                }
+                it = entities.erase(it);
+                continue;
+            }
+        }
+
         if (!canDelete){
             // #1061: a model's own GameObjects name their model and what can be done instead
             Scene* scene = sceneProject->scene;
@@ -614,13 +647,29 @@ bool editor::DeleteEntityCmd::execute(){
                                           (lockedParent == model || scene->isParentOf(model, lockedParent)));
             const std::string name = scene->getEntityName(it->entity);
             const std::string modelName = ofModel ? scene->getEntityName(model) : std::string();
+            // the node's path in the file, which the model's Removed Parts name (#1061)
+            std::string nodePath;
+            if (ofModel){
+                const ModelComponent& modelComponent = scene->getComponent<ModelComponent>(model);
+                for (const auto* mapping : {&modelComponent.nodesIdMapping, &modelComponent.meshNodesMapping}) {
+                    for (const auto& [node, mapped] : *mapping) {
+                        if (mapped == it->entity && modelComponent.gltfModel && nodePath.empty()) {
+                            nodePath = MeshSystem::getModelNodePath(*modelComponent.gltfModel, node);
+                        }
+                    }
+                }
+            }
+            const std::string leaveOut = nodePath.empty() ? std::string() :
+                "Leave it out of this model (its GameObject and meshes go, the file stays as it is): MCP set_properties "
+                "{model: {removedParts: [\"" + nodePath + "\"]}} on \"" + modelName + "\", added to the paths it lists. ";
             if (part){
                 Out::warning("Cannot delete \"%s\" (%u): it is part of the model \"%s\" (%u), whose imported parts go only with "
-                             "the whole model. Hide it instead: untick its Active box (MCP set_entity_state {active: false}); "
-                             "or delete \"%s\".", name.c_str(), it->entity, modelName.c_str(), model, modelName.c_str());
+                             "the whole model. %sHide it instead: untick its Active box (MCP set_entity_state {active: false}); "
+                             "or delete \"%s\".", name.c_str(), it->entity, modelName.c_str(), model, leaveOut.c_str(), modelName.c_str());
             } else if (ofModel){
                 Out::warning("Cannot delete \"%s\" (%u): it is a node of the model \"%s\" (%u) and goes only with the whole "
-                             "model: delete \"%s\".", name.c_str(), it->entity, modelName.c_str(), model, modelName.c_str());
+                             "model. %sOr delete \"%s\".", name.c_str(), it->entity, modelName.c_str(), model, leaveOut.c_str(),
+                             modelName.c_str());
             } else {
                 Out::warning("Cannot delete entity '%u'. It is a locked child of another component.", it->entity);
             }
@@ -632,8 +681,36 @@ bool editor::DeleteEntityCmd::execute(){
         }
     }
 
+    if (!partRemovalsBuilt){
+        partRemovalsBuilt = true;
+        for (const auto& [model, parts] : pendingParts){
+            std::vector<std::string> list = sceneProject->scene->getComponent<ModelComponent>(model).removedParts;
+            for (const PendingPart& part : parts){
+                if (std::find(list.begin(), list.end(), part.path) == list.end()) list.push_back(part.path);
+            }
+            std::string error;
+            Command* removal = ModelLoadCmd::setRemovedParts(project, sceneId, model, list, error);
+            if (!removal){
+                // the list's refusal: the reason and the way on
+                for (const PendingPart& part : parts){
+                    Out::warning("Cannot delete \"%s\" (%u), a part of the model \"%s\" (%u): %s", part.name.c_str(), part.part,
+                                 sceneProject->scene->getEntityName(model).c_str(), model, error.c_str());
+                }
+                continue;
+            }
+            partRemovals.emplace_back(removal);
+            for (const PendingPart& part : parts){
+                removedModelParts.push_back({part.part, model, part.path});
+            }
+        }
+    }
+
     if (entities.empty()){
-        return false;
+        if (partRemovals.empty()){
+            return false;
+        }
+        lastSelected = project->getSelectedEntities(sceneId);
+        return runPartRemovals();
     }
 
     for (const auto& detached : detachedLabels){
@@ -758,6 +835,37 @@ bool editor::DeleteEntityCmd::execute(){
     // a delete leaves no holes behind it (ComponentArray): the next step finds packed arrays
     scene->compactComponents();
 
+    // the models' parts asked for, after the GameObjects (the reloads pair what is left)
+    if (!partRemovals.empty() && !runPartRemovals()){
+        Out::warning("%s: the models' parts could not be left out (the other GameObjects were deleted)", describe().c_str());
+    }
+    return true;
+}
+
+bool editor::DeleteEntityCmd::runPartRemovals(){
+    partRemovalsRun = 0;
+    for (std::unique_ptr<Command>& removal : partRemovals){
+        if (!removal->execute()){
+            for (size_t i = partRemovalsRun; i-- > 0;){
+                partRemovals[i]->undo();
+            }
+            partRemovalsRun = 0;
+            return false;
+        }
+        partRemovalsRun++;
+    }
+    // the parts that went leave the selection
+    SceneProject* sceneProject = project->getScene(sceneId);
+    if (sceneProject && sceneProject->scene){
+        std::vector<Entity> selected = project->getSelectedEntities(sceneId);
+        const size_t before = selected.size();
+        selected.erase(std::remove_if(selected.begin(), selected.end(), [&](Entity entity) {
+            return !sceneProject->scene->isEntityCreated(entity);
+        }), selected.end());
+        if (selected.size() != before){
+            project->replaceSelectedEntities(sceneId, selected);
+        }
+    }
     return true;
 }
 
@@ -822,6 +930,17 @@ void editor::DeleteEntityCmd::unsetDeletedReferences(SceneProject* sceneProject)
 
 void editor::DeleteEntityCmd::undo(){
     SceneProject* sceneProject = project->getScene(sceneId);
+    // the models' parts first: they were left out last
+    for (size_t i = partRemovalsRun; i-- > 0;){
+        partRemovals[i]->undo();
+    }
+    partRemovalsRun = 0;
+    if (entities.empty()){
+        if (!lastSelected.empty()){
+            project->replaceSelectedEntities(sceneId, lastSelected);
+        }
+        return;
+    }
     if (snapshotsShared) {
         // Decoding is not only reads: it runs once the clipboard's worker is done with them
         EntityClipboard::finishPendingWrite();
@@ -1040,7 +1159,11 @@ void editor::DeleteEntityCmd::undo(){
 
 bool editor::DeleteEntityCmd::mergeWith(editor::Command* otherCommand){
     DeleteEntityCmd* otherCmd = dynamic_cast<DeleteEntityCmd*>(otherCommand);
-    if (otherCmd != nullptr){
+    // a delete that left models' parts out is a step of its own
+    if (otherCmd != nullptr && !partRemovals.empty()){
+        return false;
+    }
+    if (otherCmd != nullptr && otherCmd->partRemovals.empty()){
         if (project == otherCmd->project && sceneId == otherCmd->sceneId && allowLockedRoots == otherCmd->allowLockedRoots &&
             prefabMemberDelete == otherCmd->prefabMemberDelete){
 
@@ -1103,6 +1226,10 @@ size_t editor::DeleteEntityCmd::memoryBytes() const{
     for (const auto& [entity, node] : preEncoded) {
         bytes += yamlFootprint(node);
     }
+    for (const std::unique_ptr<Command>& removal : partRemovals) {
+        bytes += removal->memoryBytes();
+    }
+    bytes += removedModelParts.capacity() * sizeof(RemovedModelPart);
     for (const PrefabInstanceSnapshot& instance : prefabInstanceSnapshots) {
         bytes += sizeof(instance) + instance.members.size() * sizeof(Prefab::EntityMember);
     }

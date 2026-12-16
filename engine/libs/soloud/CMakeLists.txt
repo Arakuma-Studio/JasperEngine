@@ -85,6 +85,11 @@
 # libvorbis would end such a file short as well (by reading lib/block.c vorbis_synthesis_blockin: it adopts each
 # page's granule and strips the excess at end of stream), so this is a lenient reading of what FFmpeg's muxer
 # writes, chosen because the frames are in the file; a seek still takes its position from the first page it reads.
+# One capture device beside the playback one, through the same miniaudio (include/soloud.h CAPTURE_RESULT and
+# miniaudio_capture_*, src/backend/miniaudio/soloud_miniaudio.cpp): the engine's Microphone
+# (docs/specs/microphone-capture.md R14). Its own context, which on iOS leaves the audio session's category
+# alone (the engine switches it while it records); mono float frames to a callback on miniaudio's thread; a
+# device that stopped by itself or an interruption is reported lost. Without WITH_MINIAUDIO: CAPTURE_NOT_IMPLEMENTED.
 
 include_directories ("${CMAKE_CURRENT_SOURCE_DIR}/include")
 

@@ -20,6 +20,7 @@
 #include "component/ProgressbarComponent.h"
 #include "component/SafeAreaComponent.h"
 #include "component/ScrollbarComponent.h"
+#include "component/SliderComponent.h"
 #include "component/TextComponent.h"
 #include "component/TextEffectComponent.h"
 #include "component/Transform.h"
@@ -129,27 +130,36 @@ bool UISystem::createImagePatches(ImageComponent& img, UIComponent& ui, RectTran
 
     Attribute* atrVertex = ui.buffer.getAttribute(AttributeType::POSITION);
 
+    // the corners on screen: the margins over Pixels Per Unit Multiplier (#981); the UVs below cut
+    // the texture at the margins as they are
+    const float w = static_cast<float>(layout.width);
+    const float h = static_cast<float>(layout.height);
+    const float left = screenPatchMargin(img, img.patchMarginLeft);
+    const float right = w - screenPatchMargin(img, img.patchMarginRight);
+    const float top = screenPatchMargin(img, img.patchMarginTop);
+    const float bottom = h - screenPatchMargin(img, img.patchMarginBottom);
+
     ui.buffer.addVector3(atrVertex, Vector3(0, 0, 0)); //0
-    ui.buffer.addVector3(atrVertex, Vector3(layout.width, 0, 0)); //1
-    ui.buffer.addVector3(atrVertex, Vector3(layout.width,  layout.height, 0)); //2
-    ui.buffer.addVector3(atrVertex, Vector3(0,  layout.height, 0)); //3
+    ui.buffer.addVector3(atrVertex, Vector3(w, 0, 0)); //1
+    ui.buffer.addVector3(atrVertex, Vector3(w, h, 0)); //2
+    ui.buffer.addVector3(atrVertex, Vector3(0, h, 0)); //3
 
-    ui.buffer.addVector3(atrVertex, Vector3(img.patchMarginLeft, img.patchMarginTop, 0)); //4
-    ui.buffer.addVector3(atrVertex, Vector3(layout.width-img.patchMarginRight, img.patchMarginTop, 0)); //5
-    ui.buffer.addVector3(atrVertex, Vector3(layout.width-img.patchMarginRight,  layout.height-img.patchMarginBottom, 0)); //6
-    ui.buffer.addVector3(atrVertex, Vector3(img.patchMarginLeft,  layout.height-img.patchMarginBottom, 0)); //7
+    ui.buffer.addVector3(atrVertex, Vector3(left, top, 0)); //4
+    ui.buffer.addVector3(atrVertex, Vector3(right, top, 0)); //5
+    ui.buffer.addVector3(atrVertex, Vector3(right, bottom, 0)); //6
+    ui.buffer.addVector3(atrVertex, Vector3(left, bottom, 0)); //7
 
-    ui.buffer.addVector3(atrVertex, Vector3(img.patchMarginLeft, 0, 0)); //8
-    ui.buffer.addVector3(atrVertex, Vector3(0, img.patchMarginTop, 0)); //9
+    ui.buffer.addVector3(atrVertex, Vector3(left, 0, 0)); //8
+    ui.buffer.addVector3(atrVertex, Vector3(0, top, 0)); //9
 
-    ui.buffer.addVector3(atrVertex, Vector3(layout.width-img.patchMarginRight, 0, 0)); //10
-    ui.buffer.addVector3(atrVertex, Vector3(layout.width, img.patchMarginTop, 0)); //11
+    ui.buffer.addVector3(atrVertex, Vector3(right, 0, 0)); //10
+    ui.buffer.addVector3(atrVertex, Vector3(w, top, 0)); //11
 
-    ui.buffer.addVector3(atrVertex, Vector3(layout.width-img.patchMarginRight, layout.height, 0)); //12
-    ui.buffer.addVector3(atrVertex, Vector3(layout.width, layout.height-img.patchMarginBottom, 0)); //13
+    ui.buffer.addVector3(atrVertex, Vector3(right, h, 0)); //12
+    ui.buffer.addVector3(atrVertex, Vector3(w, bottom, 0)); //13
 
-    ui.buffer.addVector3(atrVertex, Vector3(img.patchMarginLeft, layout.height, 0)); //14
-    ui.buffer.addVector3(atrVertex, Vector3(0, layout.height-img.patchMarginBottom, 0)); //15
+    ui.buffer.addVector3(atrVertex, Vector3(left, h, 0)); //14
+    ui.buffer.addVector3(atrVertex, Vector3(0, bottom, 0)); //15
 
     Attribute* atrTexcoord = ui.buffer.getAttribute(AttributeType::TEXCOORD1);
 
@@ -248,6 +258,10 @@ static bool hasTextOutlineOrShadow(const TextComponent& text){
 }
 
 STBTextOptions UISystem::getTextOptions(const TextComponent& text) const{
+    return getTextOptions(text, getTextRasterScale());
+}
+
+STBTextOptions UISystem::getTextOptions(const TextComponent& text, float canvasScale) const{
     STBTextOptions options;
     // a bitmap font's scale is in its quads and its outline in its pixels (S51 D3, R10)
     if (text.loaded ? (bool)text.bitmapText : pixelart::isBitmapFontPath(text.font[0]))
@@ -256,7 +270,7 @@ STBTextOptions UISystem::getTextOptions(const TextComponent& text) const{
     options.emSize = text.fontSizeUnit == TextFontSizeUnit::EM;
 
     // whole raster pixels, so a resize reuses an atlas once the size settles
-    const float scale = getTextRasterScale();
+    const float scale = canvasScale;
     float rasterSize = fontSize;
     if (scale != 1.0f)
         rasterSize = std::max(1.0f, std::round(fontSize * scale));
@@ -291,12 +305,17 @@ std::string UISystem::getFontId(const TextComponent& text) const{
 
 namespace {
 
-    // game-ui-localization.md R14: a Text without a font uses the game language's first font
+    // a Text without a font: the game language's first font (game-ui-localization.md R14), else
+    // the project's Default Font (#984) unless it failed to load, else "" (the engine font)
     std::string primaryFontOf(const TextComponent& text){
-        if (!text.font[0].empty() || !Localization::isActive())
+        if (!text.font[0].empty())
             return text.font[0];
-        const std::vector<std::string> fonts = Localization::getLanguageFonts(Localization::getLanguage());
-        return fonts.empty() ? std::string() : fonts.front();
+        if (Localization::isActive()){
+            const std::vector<std::string> fonts = Localization::getLanguageFonts(Localization::getLanguage());
+            if (!fonts.empty())
+                return fonts.front();
+        }
+        return UISystem::getUsableDefaultFont();
     }
 
 }
@@ -377,6 +396,18 @@ bool UISystem::loadFontAtlas(TextComponent& text, UIComponent& ui, RectTransform
 
         const std::string primary = primaryFontOf(text);
         text.stbtext = FontPool::get(fontId, primary, fallbacks, effectiveFontSize(text), options);
+        // a Default Font that cannot be opened (deleted, moved outside the editor): one warning,
+        // then every Text without a font takes the engine font (#984)
+        if (text.stbtext && !text.stbtext->isLoaded() && !primary.empty() && primary == defaultFont){
+            FontPool::release(text.stbtext);
+            Log::warn("Default Font \"%s\" cannot be loaded: Texts without a font use the engine font", primary.c_str());
+            defaultFontFailed = true;
+            defaultFontGeneration++;
+            fontId = getFontId(text, options);
+            text.stbtext = FontPool::get(fontId);
+            if (!text.stbtext)
+                text.stbtext = FontPool::get(fontId, primaryFontOf(text), fallbacks, effectiveFontSize(text), options);
+        }
         if (!text.stbtext) {
             Log::error("Cannot load font atlas from: %s", primary.c_str());
             return false;
@@ -852,6 +883,159 @@ void UISystem::createScrollbarObjects(Entity entity, ScrollbarComponent& scrollb
     }
 }
 
+namespace {
+
+    // a part of a Slider: a RectTransform (and an Image when it draws) that leaves the pointer
+    // to the Slider, placed by anchor points and offsets (left, top, right, bottom)
+    Entity createSliderPart(Scene* scene, Entity parent, const char* name, bool image, Vector4 color,
+                            const Vector4& anchors, const Vector4& offsets){
+        const Entity part = scene->createEntity();
+        scene->addComponent<Transform>(part);
+        scene->addComponent<RectTransformComponent>(part);
+        if (image){
+            scene->addComponent<UIComponent>(part);
+            scene->addComponent<ImageComponent>(part);
+            scene->getComponent<UIComponent>(part).color = color;
+        }
+        scene->addEntityChild(parent, part, false);
+        scene->setEntityName(part, name);
+
+        RectTransformComponent& layout = scene->getComponent<RectTransformComponent>(part);
+        layout.ignoreEvents = true;
+        layout.usingAnchors = true;
+        layout.anchorPreset = AnchorPreset::NONE;
+        layout.anchorPointLeft = anchors.x;
+        layout.anchorPointTop = anchors.y;
+        layout.anchorPointRight = anchors.z;
+        layout.anchorPointBottom = anchors.w;
+        layout.anchorOffsetLeft = static_cast<int>(offsets.x);
+        layout.anchorOffsetTop = static_cast<int>(offsets.y);
+        layout.anchorOffsetRight = static_cast<int>(offsets.z);
+        layout.anchorOffsetBottom = static_cast<int>(offsets.w);
+        return part;
+    }
+
+    bool isSliderPart(Scene* scene, Entity part){
+        return part != NULL_ENTITY && scene->isEntityCreated(part) && scene->findComponent<RectTransformComponent>(part);
+    }
+
+}
+
+std::vector<Entity> UISystem::createSliderObjects(Entity entity, SliderComponent& slider){
+    std::vector<Entity> created;
+    if (!isSliderPart(scene, slider.fillRect)) slider.fillRect = NULL_ENTITY;
+    if (!isSliderPart(scene, slider.handleRect)) slider.handleRect = NULL_ENTITY;
+    if (slider.fillRect != NULL_ENTITY && slider.handleRect != NULL_ENTITY)
+        return created;
+
+    // Unity's GameObject > UI > Slider, its axis turned for a vertical one: a track across the
+    // middle half, the fill inset 5 at its start and 15 at its end (it ends under the handle's
+    // centre), the 20-wide handle sliding 10 inside both ends
+    const bool vertical = slider.direction == SliderDirection::BOTTOM_TO_TOP || slider.direction == SliderDirection::TOP_TO_BOTTOM;
+    const bool reversed = slider.direction == SliderDirection::RIGHT_TO_LEFT || slider.direction == SliderDirection::BOTTOM_TO_TOP;
+    const Vector4 track = vertical ? Vector4(0.25f, 0.0f, 0.75f, 1.0f) : Vector4(0.0f, 0.25f, 1.0f, 0.75f);
+    // insets (start, end) along the axis as offsets (left, top, right, bottom)
+    auto inset = [&](float start, float end){
+        const float low = reversed ? end : start;
+        const float high = reversed ? start : end;
+        return vertical ? Vector4(0.0f, low, 0.0f, -high) : Vector4(low, 0.0f, -high, 0.0f);
+    };
+    auto across = [&](float half){
+        return vertical ? Vector4(0.0f, -half, 0.0f, half) : Vector4(-half, 0.0f, half, 0.0f);
+    };
+
+    if (slider.fillRect == NULL_ENTITY && slider.handleRect == NULL_ENTITY){
+        created.push_back(createSliderPart(scene, entity, "Background", true, Vector4(0.6f, 0.6f, 0.6f, 1.0f), track, Vector4(0, 0, 0, 0)));
+    }
+    if (slider.fillRect == NULL_ENTITY){
+        const Entity area = createSliderPart(scene, entity, "Fill Area", false, Vector4(1, 1, 1, 1), track, inset(5.0f, 15.0f));
+        slider.fillRect = createSliderPart(scene, area, "Fill", true, Vector4(0.3f, 0.7f, 0.4f, 1.0f), Vector4(0, 0, 0, 1), across(5.0f));
+        created.push_back(area);
+        created.push_back(slider.fillRect);
+    }
+    if (slider.handleRect == NULL_ENTITY){
+        const Entity area = createSliderPart(scene, entity, "Handle Slide Area", false, Vector4(1, 1, 1, 1), Vector4(0, 0, 1, 1), inset(10.0f, 10.0f));
+        slider.handleRect = createSliderPart(scene, area, "Handle", true, Vector4(1, 1, 1, 1), Vector4(0, 0, 0, 1), across(10.0f));
+        created.push_back(area);
+        created.push_back(slider.handleRect);
+    }
+    slider.needUpdateSlider = true;
+    return created;
+}
+
+float UISystem::clampSliderValue(const SliderComponent& slider, float value){
+    // Unity's Mathf.Clamp (the minimum first), then Mathf.Round (halves to even)
+    if (std::isnan(value) || value < slider.minValue){
+        value = slider.minValue;
+    }else if (value > slider.maxValue){
+        value = slider.maxValue;
+    }
+    if (slider.wholeNumbers){
+        value = std::nearbyint(value);
+    }
+    return value;
+}
+
+float UISystem::getSliderNormalizedValue(const SliderComponent& slider){
+    const float range = slider.maxValue - slider.minValue;
+    if (std::abs(range) <= std::numeric_limits<float>::epsilon() * std::max(1.0f, std::abs(slider.maxValue))){
+        return 0.0f;
+    }
+    return std::clamp((slider.value - slider.minValue) / range, 0.0f, 1.0f);
+}
+
+bool UISystem::setSliderValue(Entity entity, float value, bool sendCallback){
+    SliderComponent* slider = scene->findComponent<SliderComponent>(entity);
+    if (!slider){
+        return false;
+    }
+    const float clamped = clampSliderValue(*slider, value);
+    // the only guard against a handler that sets the value again (Unity's): an equal value
+    // calls nothing
+    if (clamped == slider->value){
+        return false;
+    }
+    slider->value = clamped;
+    slider->needUpdateSlider = true;
+    scene->markChanged<SliderComponent>(entity);
+    if (sendCallback){
+        slider->onValueChanged.call(clamped);
+    }
+    return true;
+}
+
+void UISystem::updateSlider(SliderComponent& slider){
+    // a raw write (Inspector, MCP, a scene file) is clamped without a callback, as Unity's OnValidate
+    slider.value = clampSliderValue(slider, slider.value);
+    const float normalized = getSliderNormalizedValue(slider);
+    const bool vertical = slider.direction == SliderDirection::BOTTOM_TO_TOP || slider.direction == SliderDirection::TOP_TO_BOTTOM;
+    // along the axis from the top left: Bottom To Top and Right To Left start at the far end
+    const bool fromFarEnd = slider.direction == SliderDirection::RIGHT_TO_LEFT || slider.direction == SliderDirection::BOTTOM_TO_TOP;
+    const float at = fromFarEnd ? 1.0f - normalized : normalized;
+
+    auto place = [&](Entity part, float low, float high){
+        RectTransformComponent* layout = part != NULL_ENTITY ? scene->findComponent<RectTransformComponent>(part) : nullptr;
+        if (!layout){
+            return;
+        }
+        if (vertical){
+            layout->anchorPointLeft = 0.0f;
+            layout->anchorPointRight = 1.0f;
+            layout->anchorPointTop = low;
+            layout->anchorPointBottom = high;
+        }else{
+            layout->anchorPointLeft = low;
+            layout->anchorPointRight = high;
+            layout->anchorPointTop = 0.0f;
+            layout->anchorPointBottom = 1.0f;
+        }
+        layout->anchorPreset = AnchorPreset::NONE;
+        layout->usingAnchors = true;
+    };
+    place(slider.fillRect, fromFarEnd ? at : 0.0f, fromFarEnd ? 1.0f : at);
+    place(slider.handleRect, at, at);
+}
+
 void UISystem::createProgressbarObjects(Entity entity, ProgressbarComponent& progressbar){
     if (progressbar.fill != NULL_ENTITY && !scene->findComponent<ImageComponent>(progressbar.fill)){
         progressbar.fill = NULL_ENTITY;
@@ -1239,33 +1423,39 @@ void UISystem::updateButton(Entity entity, ButtonComponent& button, ImageCompone
 }
 
 void UISystem::updatePanel(Entity entity, PanelComponent& panel, ImageComponent& img, UIComponent& ui, RectTransformComponent& layout){
+    // the patch margins as drawn (Pixels Per Unit Multiplier, #981)
+    const unsigned int marginLeft = drawnPatchMargin(img, img.patchMarginLeft);
+    const unsigned int marginRight = drawnPatchMargin(img, img.patchMarginRight);
+    const unsigned int marginTop = drawnPatchMargin(img, img.patchMarginTop);
+    const unsigned int marginBottom = drawnPatchMargin(img, img.patchMarginBottom);
+
     if (panel.minWidth > layout.width){
         panel.minWidth = layout.width;
     }
     if (panel.minHeight > layout.height){
         panel.minHeight = layout.height;
     }
-    if (panel.minWidth < (img.patchMarginLeft + img.patchMarginRight + 1)){
-        panel.minWidth = static_cast<unsigned int>(img.patchMarginLeft + img.patchMarginRight + 1);
+    if (panel.minWidth < (marginLeft + marginRight + 1)){
+        panel.minWidth = static_cast<unsigned int>(marginLeft + marginRight + 1);
     }
-    if (panel.minHeight < (img.patchMarginTop + img.patchMarginBottom + 1)){
-        panel.minHeight = static_cast<unsigned int>(img.patchMarginTop + img.patchMarginBottom + 1);
+    if (panel.minHeight < (marginTop + marginBottom + 1)){
+        panel.minHeight = static_cast<unsigned int>(marginTop + marginBottom + 1);
     }
 
     if (panel.headerimage != NULL_ENTITY && scene->findComponent<RectTransformComponent>(panel.headerimage)){
         RectTransformComponent& headerimagelayout = scene->getComponent<RectTransformComponent>(panel.headerimage);
 
         if (panel.defaultHeaderMargin){
-            panel.headerMarginLeft = img.patchMarginLeft;
-            panel.headerMarginRight = img.patchMarginRight;
-            panel.headerMarginTop = img.patchMarginBottom;
-            panel.headerMarginBottom = img.patchMarginBottom;
+            panel.headerMarginLeft = marginLeft;
+            panel.headerMarginRight = marginRight;
+            panel.headerMarginTop = marginBottom;
+            panel.headerMarginBottom = marginBottom;
         }
 
         headerimagelayout.anchorOffsetLeft = panel.headerMarginLeft;
         headerimagelayout.anchorOffsetTop = panel.headerMarginTop;
         headerimagelayout.anchorOffsetRight = -panel.headerMarginRight;
-        headerimagelayout.anchorOffsetBottom = img.patchMarginTop - panel.headerMarginBottom;
+        headerimagelayout.anchorOffsetBottom = marginTop - panel.headerMarginBottom;
     }
 
     if (panel.headertext != NULL_ENTITY && scene->findComponent<TextComponent>(panel.headertext)){
@@ -1590,6 +1780,12 @@ InputFieldComponent* UISystem::findInputFieldForTextChild(Entity textEntity) con
 }
 
 void UISystem::updateInputField(Entity entity, InputFieldComponent& inputfield, ImageComponent& img, UIComponent& ui, RectTransformComponent& layout){
+    // the patch margins as drawn (Pixels Per Unit Multiplier, #981)
+    const unsigned int marginLeft = drawnPatchMargin(img, img.patchMarginLeft);
+    const unsigned int marginRight = drawnPatchMargin(img, img.patchMarginRight);
+    const unsigned int marginTop = drawnPatchMargin(img, img.patchMarginTop);
+    const unsigned int marginBottom = drawnPatchMargin(img, img.patchMarginBottom);
+
     if (inputfield.text == NULL_ENTITY || !scene->findComponent<TextComponent>(inputfield.text)){
         return;
     }
@@ -1621,12 +1817,12 @@ void UISystem::updateInputField(Entity entity, InputFieldComponent& inputfield, 
     textui.color = storedColor;
 
     if (layout.height == 0){
-        layout.height = textlayout.height + img.patchMarginTop + img.patchMarginBottom;
+        layout.height = textlayout.height + marginTop + marginBottom;
         layout.needUpdateSizes = true;
     }
 
-    int heightArea = layout.height - img.patchMarginTop - img.patchMarginBottom;
-    int widthArea = layout.width - img.patchMarginRight - img.patchMarginLeft - inputfield.cursorWidth;
+    int heightArea = layout.height - marginTop - marginBottom;
+    int widthArea = layout.width - marginRight - marginLeft - inputfield.cursorWidth;
 
     float cursorPixelX = inputFieldCursorPixelX(text, inputfield.cursorIndex);
     if (cursorPixelX - inputfield.scrollOffset > widthArea){
@@ -1642,8 +1838,8 @@ void UISystem::updateInputField(Entity entity, InputFieldComponent& inputfield, 
         inputfield.scrollOffset = 0;
     }
 
-    float textX = static_cast<float>(img.patchMarginLeft) - inputfield.scrollOffset;
-    float textY = static_cast<float>(img.patchMarginTop) + (heightArea / 2.0f) - (textlayout.height / 2.0f);
+    float textX = static_cast<float>(marginLeft) - inputfield.scrollOffset;
+    float textY = static_cast<float>(marginTop) + (heightArea / 2.0f) - (textlayout.height / 2.0f);
 
     Vector3 textPosition = Vector3(textX, textY, 0);
     if (texttransform.position != textPosition){
@@ -1721,7 +1917,7 @@ void UISystem::updateInputField(Entity entity, InputFieldComponent& inputfield, 
             cursor.points.push_back({Vector3(inputfield.cursorWidth, cursorHeight, 0), Vector4(1.0, 1.0, 1.0, 1.0)});
 
             float cursorX = textX + cursorPixelX;
-            float cursorY = static_cast<float>(img.patchMarginTop) + (heightArea / 2.0f) - (cursorHeight / 2.0f);
+            float cursorY = static_cast<float>(marginTop) + (heightArea / 2.0f) - (cursorHeight / 2.0f);
 
             cursorui.color = inputfield.cursorColor;
             cursortransform.position = Vector3(cursorX, cursorY, 0.0);
@@ -1761,7 +1957,10 @@ void UISystem::blinkCursorInputField(double dt, InputFieldComponent& inputfield,
 }
 
 void UISystem::setInputFieldCursorFromLocalX(InputFieldComponent& inputfield, TextComponent& text, ImageComponent& img, float localX, bool extendSelection){
-    float clickTextX = localX - img.patchMarginLeft + inputfield.scrollOffset;
+    // the patch margins as drawn (Pixels Per Unit Multiplier, #981)
+    const unsigned int marginLeft = drawnPatchMargin(img, img.patchMarginLeft);
+
+    float clickTextX = localX - marginLeft + inputfield.scrollOffset;
     inputfield.cursorIndex = inputFieldFindCursorIndexFromX(text, clickTextX);
     if (!extendSelection){
         inputfield.selectionAnchor = inputfield.cursorIndex;
@@ -2278,12 +2477,17 @@ Rect UISystem::getAnchorReferenceRect(const RectTransformComponent& layout, cons
         boxRect = parentcontainer->boxes[layout.containerBoxIndex].rect;
     }
 
+    // Children Inside Margins (#982): the parent Image's patch margins, as drawn (#981), inset the box
     ImageComponent* parentimage = scene->findComponent<ImageComponent>(layoutParent);
-    if (parentimage && !layout.ignoreScissor){
-        boxRect.setX(boxRect.getX() + parentimage->patchMarginLeft);
-        boxRect.setWidth(boxRect.getWidth() - parentimage->patchMarginRight - parentimage->patchMarginLeft);
-        boxRect.setY(boxRect.getY() + parentimage->patchMarginTop);
-        boxRect.setHeight(boxRect.getHeight() - parentimage->patchMarginBottom - parentimage->patchMarginTop);
+    if (parentimage && parentimage->childrenInsideMargins && !layout.ignoreScissor){
+        const float left = screenPatchMargin(*parentimage, parentimage->patchMarginLeft);
+        const float right = screenPatchMargin(*parentimage, parentimage->patchMarginRight);
+        const float top = screenPatchMargin(*parentimage, parentimage->patchMarginTop);
+        const float bottom = screenPatchMargin(*parentimage, parentimage->patchMarginBottom);
+        boxRect.setX(boxRect.getX() + left);
+        boxRect.setWidth(boxRect.getWidth() - right - left);
+        boxRect.setY(boxRect.getY() + top);
+        boxRect.setHeight(boxRect.getHeight() - bottom - top);
     }
 
     if (worldPosition){
@@ -2331,8 +2535,17 @@ void UISystem::applySafeArea(SafeAreaComponent& safeArea, RectTransformComponent
     };
     const float anchorLeft = safeArea.left ? fraction(safeLeft, reference.getX(), reference.getWidth()) : 0.0f;
     const float anchorTop = followTop ? fraction(safeTop, reference.getY(), reference.getHeight()) : 0.0f;
-    const float anchorRight = safeArea.right ? fraction(safeRight, reference.getX(), reference.getWidth()) : 1.0f;
-    const float anchorBottom = followBottom ? fraction(safeBottom, reference.getY(), reference.getHeight()) : 1.0f;
+    // a far edge the safe area does not inset is the reference's own when the reference ends at the
+    // canvas's: a UI size with a fraction (6186.67) over its parent's whole-unit rect (6187) gave
+    // 0.99995, not 1 (#1139)
+    auto farFraction = [&](float value, float origin, float size, float canvasEdge){
+        const float end = origin + size;
+        if (value >= canvasEdge - 0.01f && end >= canvasEdge && end - canvasEdge < 1.0f)
+            return 1.0f;
+        return fraction(value, origin, size);
+    };
+    const float anchorRight = safeArea.right ? farFraction(safeRight, reference.getX(), reference.getWidth(), canvasWidth) : 1.0f;
+    const float anchorBottom = followBottom ? farFraction(safeBottom, reference.getY(), reference.getHeight(), canvasHeight) : 1.0f;
 
     layout.usingAnchors = true;
     layout.anchorPreset = AnchorPreset::NONE;
@@ -2364,13 +2577,15 @@ void UISystem::clearAnchorReferenceSize(){
     viewReferenceHeight = 0;
     storedReferenceWidth = 0;
     storedReferenceHeight = 0;
+    storedTextScale = 0.0f;
     this->anchorReferenceWidth = 0;
     this->anchorReferenceHeight = 0;
 }
 
-void UISystem::setStoredReferenceSize(float width, float height){
+void UISystem::setStoredReferenceSize(float width, float height, float textScale){
     storedReferenceWidth = width;
     storedReferenceHeight = height;
+    storedTextScale = textScale;
     if (storedLayoutDepth > 0){
         anchorReferenceWidth = hasViewOnlyLayout() && width > 0.0f ? width : viewReferenceWidth;
         anchorReferenceHeight = hasViewOnlyLayout() && height > 0.0f ? height : viewReferenceHeight;
@@ -2398,11 +2613,68 @@ bool UISystem::hasInsetSafeAreaPanel(){
            safe.getHeight() != Screen::getSafeAreaCanvasHeight();
 }
 
+// A Text sized to its content (no anchors) is as wide as its glyphs laid out at its raster size, the
+// font size times the Canvas Scaler factor in whole pixels: a raster pixel is 2.6 UI units at a
+// portrait view's 0.39, so its width and the offsets that follow from it changed with the view (400
+// to 403, #1139). The stored layout measures it at the stored factor without drawing it again.
+bool UISystem::applyStoredTextSizes(){
+    viewTextSizes.clear();
+    if (!(storedTextScale > 0.0f) || !scene->isUIScaled())
+        return false;
+    auto texts = scene->getComponentArray<TextComponent>();
+    for (size_t i = 0; i < texts->size(); i++){
+        TextComponent& text = texts->getComponentFromIndex(i);
+        const Entity entity = texts->getEntity(i);
+        RectTransformComponent* layout = scene->findComponent<RectTransformComponent>(entity);
+        if (!layout || layout->usingAnchors || (text.fixedWidth && text.fixedHeight) || !text.loaded || !text.stbtext || text.bitmapText)
+            continue;
+        const STBTextOptions stored = getTextOptions(text, storedTextScale);
+        if (stored.rasterScale == text.rasterScale && stored.sdfPadding == text.sdfPadding)
+            continue;
+        // what createOrUpdateText draws: an Input Field's placeholder or mask, Edit mode's message
+        std::string drawn = text.text;
+        if (InputFieldComponent* inputfield = findInputFieldForTextChild(entity)){
+            const Entity field = scene->getComponent<Transform>(entity).parent;
+            const UIComponent* fieldUi = scene->findComponent<UIComponent>(field);
+            if (drawn.empty() && !inputfield->placeholder.empty() && !(fieldUi && fieldUi->focused))
+                drawn = inputfield->placeholder;
+            else if (inputfield->password && !drawn.empty())
+                drawn = inputFieldMaskText(drawn, inputfield->passwordChar);
+        }
+        if (!text.localizedPreview.empty())
+            drawn = text.localizedPreview;
+        unsigned int width = layout->width;
+        unsigned int height = layout->height;
+        text.stbtext->measureBox(drawn, effectiveFontSize(text), stored.rasterScale, stored.sdfPadding, width, height,
+                                 text.fixedWidth, text.fixedHeight, text.multiline);
+        if (width == layout->width && height == layout->height)
+            continue;
+        viewTextSizes.push_back({entity, layout->width, layout->height, text.buildCount});
+        layout->width = width;
+        layout->height = height;
+    }
+    return !viewTextSizes.empty();
+}
+
+void UISystem::restoreViewTextSizes(){
+    for (const ViewTextSize& size : viewTextSizes){
+        TextComponent* text = scene->findComponent<TextComponent>(size.entity);
+        RectTransformComponent* layout = scene->findComponent<RectTransformComponent>(size.entity);
+        // (drawn again meanwhile: its size is the new one)
+        if (!text || !layout || text->buildCount != size.buildCount)
+            continue;
+        layout->width = size.width;
+        layout->height = size.height;
+    }
+    viewTextSizes.clear();
+}
+
 void UISystem::pushStoredLayout(){
     if (storedLayoutDepth++ > 0)
         return;
     neutralSafeArea = true;
-    storedLayoutMoved = storedLayoutDiffers();
+    const bool textsMoved = applyStoredTextSizes();
+    storedLayoutMoved = storedLayoutDiffers() || textsMoved;
     if (!storedLayoutMoved)
         return;
     if (hasViewOnlyLayout()){
@@ -2428,6 +2700,7 @@ void UISystem::popStoredLayout(){
         update(0);
     }
     neutralSafeArea = false;
+    restoreViewTextSizes();
     anchorReferenceWidth = viewReferenceWidth;
     anchorReferenceHeight = viewReferenceHeight;
     relayoutForReference();
@@ -2830,6 +3103,30 @@ void UISystem::updateTextEffects(double dt){
     }
 }
 
+std::string UISystem::defaultFont;
+bool UISystem::defaultFontFailed = false;
+uint64_t UISystem::defaultFontGeneration = 1;
+
+void UISystem::setDefaultFont(const std::string& path){
+    if (path == defaultFont && !defaultFontFailed)
+        return;
+    defaultFont = path;
+    defaultFontFailed = false;
+    defaultFontGeneration++;
+}
+
+const std::string& UISystem::getDefaultFont(){
+    return defaultFont;
+}
+
+std::string UISystem::getUsableDefaultFont(){
+    return defaultFontFailed ? std::string() : defaultFont;
+}
+
+uint64_t UISystem::getDefaultFontGeneration(){
+    return defaultFontGeneration;
+}
+
 void UISystem::setReducedMotion(bool reducedMotion){
     UISystem::reducedMotion = reducedMotion;
 }
@@ -3169,6 +3466,12 @@ void UISystem::createOrUpdateUiComponent(RectTransformComponent& layout, Entity 
                 if (languageChanged && text.font[0].empty() && text.loaded)
                     text.needReloadAtlas = true;
             }
+            // the project's Default Font changed (or failed): a Text without a font follows it
+            if (text.defaultFontGeneration != defaultFontGeneration){
+                text.defaultFontGeneration = defaultFontGeneration;
+                if (text.font[0].empty() && text.loaded)
+                    text.needReloadAtlas = true;
+            }
 
             // a Text Effect needs a colour per vertex: another buffer layout and shader variant
             const bool vertexColor = scene->findComponent<TextEffectComponent>(entity) != nullptr;
@@ -3199,6 +3502,16 @@ void UISystem::createOrUpdateUiComponent(RectTransformComponent& layout, Entity 
             if (noGeometry) polygon.needUpdatePolygon = true;
 
             createOrUpdatePolygon(polygon, ui, layout);
+        }
+
+        // Sliders: their parts draw, the root has no Image (Unity's)
+        if (signature.test(scene->getComponentId<SliderComponent>())){
+            SliderComponent& slider = scene->getComponent<SliderComponent>(entity);
+
+            if (slider.needUpdateSlider){
+                slider.needUpdateSlider = false;
+                updateSlider(slider);
+            }
         }
 
         // Images
@@ -3320,10 +3633,16 @@ Rect UISystem::fitOnPanel(Rect uiRect, Entity parentPanel){
     RectTransformComponent& panellayout =  scene->getComponent<RectTransformComponent>(parentPanel);
     ImageComponent& panelimage =  scene->getComponent<ImageComponent>(parentPanel);
 
-    float x = paneltransform.worldPosition.x + (panelimage.patchMarginLeft * paneltransform.worldScale.x);
-    float y = paneltransform.worldPosition.y + (panelimage.patchMarginTop * paneltransform.worldScale.y);
-    float width = (panellayout.width - (panelimage.patchMarginLeft + panelimage.patchMarginRight)) * paneltransform.worldScale.x;
-    float height = (panellayout.height - (panelimage.patchMarginTop + panelimage.patchMarginBottom)) * paneltransform.worldScale.y;
+    // the patch margins as drawn (Pixels Per Unit Multiplier, #981)
+    const unsigned int marginLeft = drawnPatchMargin(panelimage, panelimage.patchMarginLeft);
+    const unsigned int marginRight = drawnPatchMargin(panelimage, panelimage.patchMarginRight);
+    const unsigned int marginTop = drawnPatchMargin(panelimage, panelimage.patchMarginTop);
+    const unsigned int marginBottom = drawnPatchMargin(panelimage, panelimage.patchMarginBottom);
+
+    float x = paneltransform.worldPosition.x + (marginLeft * paneltransform.worldScale.x);
+    float y = paneltransform.worldPosition.y + (marginTop * paneltransform.worldScale.y);
+    float width = (panellayout.width - (marginLeft + marginRight)) * paneltransform.worldScale.x;
+    float height = (panellayout.height - (marginTop + marginBottom)) * paneltransform.worldScale.y;
 
     return uiRect.fitOnRect(Rect(x, y, width, height));
 }
@@ -4167,7 +4486,7 @@ void UISystem::onComponentRemoved(Entity entity, ComponentId componentId) {
         for (auto& pair : pointers) {
             UIPointerState& state = pair.second;
             for (Entity* target : {&state.hit, &state.hover, &state.rawPress, &state.press, &state.drag, &state.widget,
-                                   &state.buttonPressed, &state.panelGesture, &state.scrollbar, &state.inputFieldSelecting}) {
+                                   &state.buttonPressed, &state.panelGesture, &state.trackDrag, &state.inputFieldSelecting}) {
                 if (*target == entity)
                     *target = NULL_ENTITY;
             }
@@ -4655,6 +4974,11 @@ bool UISystem::isInteractable(Entity entity) const{
             return false;
         }
     }
+    if (const SliderComponent* slider = scene->findComponent<SliderComponent>(entity)){
+        if (!slider->interactable){
+            return false;
+        }
+    }
     return true;
 }
 
@@ -4689,7 +5013,7 @@ void UISystem::processInteractabilityLost(){
         for (const auto& pair : pointers){
             const UIPointerState& state = pair.second;
             if (state.down && (state.widget == entity || state.buttonPressed == entity || state.panelGesture == entity ||
-                               state.scrollbar == entity || state.inputFieldSelecting == entity || state.control == entity)){
+                               state.trackDrag == entity || state.inputFieldSelecting == entity || state.control == entity)){
                 pressing.push_back(pair.first);
             }
         }

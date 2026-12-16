@@ -344,6 +344,46 @@ Counts: FIXED 3 (AU2, AU3, S5 audio), PARTIAL 3 (AU1, AU5, AU6), MISSING 1 (AU4)
 - **REQ-46** A slot (REQ-24) is stored as an ordinary child entity, so an engine without S97 loads
   it as a child GameObject with an Audio Source. Downgrades lose nothing.
 
+### Functional — the Pitch Shifter (#975)
+
+Added after the Dou port (#975): its voice groups (NORMAL, DEMON, RAD) use Unity's Pitch Shifter
+mixer effect, and the microphone voice repeater (#968) plays a captured voice back shifted on one
+Audio Source.
+
+- **REQ-48 The effect.** The catalogue gains `pitchshift` (label "Pitch Shifter", Unity's name),
+  with one parameter: `pitch` (0.5 to 2.0, default 1.0, Linear curve, as Unity moves it), plus the
+  common `wet` and `bypass`. It changes the pitch and keeps the duration: the output has as many
+  frames as the input, and its delay stays bounded. Unity's FFT size, Overlap and Max channels have
+  no equivalent (D10) and are not parameters.
+- **REQ-49 Groups and sources.** A mixer group holds it, and so does an Audio Source's own list
+  (`perSource`). Both run the same filter (D1).
+- **REQ-50 Off is free.** At `pitch` 1 (within 0.001) or `wet` 0 it leaves the signal untouched,
+  sample for sample, with no delay. A source voice started there plays the sample directly (REQ-4).
+  On a group it only copies its input into its delay line, so that a later pitch starts from the
+  recent sound; moving to and from the off values crossfades over 10 ms. Bypassed, it leaves its
+  slot empty, as every effect does. Once its input has been silent for longer than its delay line, it
+  only scans the input.
+- **REQ-51 Latency.** While it shifts, its delay moves between about 4 frames and 47 ms. Its average
+  delay (18.5 ms pitched down; 15.5 ms + 10 ms × (pitch − 1) pitched up) counts in
+  `AudioMixer::getGroupLatencyFrames`, so `audio_mixer get` `latency_ms` and
+  `AudioSystem.getOutputLatency` include it. On an Audio Source its tail (REQ-47) is its longest
+  delay, 47 ms, and 0 at its off values: what its delay line holds plays out when the sound ends.
+- **REQ-52 Budget.** No allocation while it mixes: its delay line and search windows are sized when
+  its instance is made, on the main thread, for twice the larger of the rate it is given and 48 kHz.
+  A higher rate shortens its windows instead. Channels past the second pass untouched. It runs on
+  every export target with the existing drivers and no SIMD requirement. `je-bench-audio` measures
+  it per 512-frame stereo block at 48 kHz, beside the Reverb effect.
+- **REQ-53 Surfaces.** The table row reaches the Audio Mixer window's Add Effect menu, the Audio
+  Source Inspector's Add Effect menu (both with undo through their existing commands), Lua
+  (`AudioMixerEffect` and `AudioSourceEffect` `setParameter("pitch", value [, seconds])`), MCP
+  `audio_mixer` ops and `set_properties` effects. The guide's effects table gets a row that says
+  what it is for, its delay, its off values and that music and chords warble. One eval case: an
+  agent asked for a deeper voice that keeps its length uses `pitchshift`, not an Audio Source's
+  `pitch`.
+- **REQ-54 Data.** `pitchshift` is a new value of the effect `type` string in `.mixer` files and in
+  an Audio Source's `effects`. It needs no version bump: an engine without it keeps the effect in
+  the file, inactive, with a warning (the unknown-type rule), and plays the sound unshifted.
+
 ## 6. Design constraints & decisions
 
 - **D1 One effect catalogue.** Source effects reuse `AudioEffects` (types, parameter tables,
@@ -394,6 +434,23 @@ Counts: FIXED 3 (AU2, AU3, S5 audio), PARTIAL 3 (AU1, AU5, AU6), MISSING 1 (AU4)
 - **D9 Load Type precedence.** The source's explicit Load Type wins over the clip's, because old
   scenes set it per source; the clip's setting wins over Auto. This supersedes S36 §4.2 "No per-clip
   load type"; the implementer adds a line to S36's Deviations.
+- **D10 The Pitch Shifter is in the time domain.** Two taps read a delay line at the pitch's speed.
+  The reading tap's delay sweeps over 25 ms; then the other tap takes over through a 10 ms crossfade
+  (smoothstep gains). The new tap's start is moved by up to ±6 ms (a period of 83 Hz) to where its
+  last 10 ms of input best match the reading tap's, by normalised cross-correlation: a coarse search
+  on every 4th frame of the channels' sum, then a frame-by-frame refinement. Lined-up taps carry the
+  same waveform, so voiced sound does not comb. Interpolation is Catmull-Rom. The method is pitch
+  shifting by delay-line modulation (U. Zölzer (ed.), DAFX: Digital Audio Effects, Wiley, the
+  time-segment processing chapter) with its splices lined up as the overlap-add of SOLA (S. Roucos
+  and A. Wilgus, "High quality time-scale modification for speech", ICASSP 1985) and WSOLA
+  (W. Verhelst and M. Roelands, "An overlap-add technique based on waveform similarity (WSOLA) for
+  high quality time-scale modification of speech", ICASSP 1993) line up theirs. The code is
+  written from that method; nothing is copied or vendored. A phase vocoder (STFT; what Unity's FFT
+  size and Overlap suggest) costs about ten times as much per block and was rejected for the mobile
+  and web budget. Known artefacts: pitched down, a consonant shorter than a sweep can be softened
+  (the method drops a share of the input at its splices); pitched up, one can repeat; music and
+  chords warble, most at 0.5, where Unity's FFT shifter smears instead. Formant preservation is not
+  done.
 
 ## 7. Acceptance criteria
 
@@ -435,6 +492,10 @@ narrowly: `UNIT_SUITE=editor UNIT_TEST_ARGS=--gtest_filter=<Suite>.*`,
 | AC28 | REQ-41, REQ-43, REQ-31, REQ-32 | `tools/lua_api/tests/test_lua_api.py` (it also runs the guide's Lua blocks, the D4 sketch among them); `tools/mcp/gen_tool_docs.py --check`; `tool_budget.py --check tools/mcp/budget.json`; the three eval cases pass on an Orquester account, each with its fail-without run recorded; `python3 tools/check_event_clears.py` |
 | AC30 | REQ-47 | `AudioSourceEffectTails.AnEchoRingsOutAfterTheSoundEnds`, `.AReverbRingsOutAfterTheSoundEnds`, `.StopAndDestroyCutATail`, `.ATailFollowsTheSourcesVolumeAndPause`, `.ATailFollowsItsGroupsMuteVolumeAndPause`, `.AFilterOnlySourceEndsAsWithoutEffects` (`editor/tests/engine/subsystem/AudioSourceEffectsTest.cpp`); `SoloudEffectTails.*` (`engine/tests/core/audio/SoloudPatchesTest.cpp`): the handle ends at the dry end, the tail plays to its frame, a voice without a tail ends at the same frame as before, a tail is the voice held and the voice taken |
 | AC29 | REQ-44, REQ-45 | `ReflectParity.*` with the new keys; `ReflectRegistry.CatalogSnapshot`; `AudioSourceSerializationTest.AbsentS97KeysAreTheirDefaults` (extend `AudioMixerTest.cpp:1054`); a compiled-export smoke (`SMOKE_METHOD=compile tools/smoke-test.sh`) of a scratch project with a filtered slot |
+| AC31 | REQ-48, REQ-50, REQ-52 | `PitchShiftFilter.*` (`engine/tests/core/audio/PitchShiftFilterTest.cpp`): a sine and a ten-harmonic voice at 0.5, 0.75, 1.4, 1.85 and 2.0 are heard at the ratio ±1 % (autocorrelation), mono and stereo, at 22.05 and 44.1 kHz too; a tone burst starts and ends within the longest delay, and 20 s of tone end within it; at pitch 1, at 1.0005 and at wet 0 the output is the input, byte for byte; back at 1 it is the input again after its crossfade; no allocation over sweeps of pitch, block size (1 to 4096), channels and rate; the block size does not change the output; silence past its delay line costs no tap work; non-finite input leaves no trace; lined-up splices keep a voice's level within 1 dB. Red: the binary does not build without the effect |
+| AC32 | REQ-49, REQ-50, REQ-51, REQ-53, REQ-54 | `AudioMixerIOTest.APitchShifterIsAKnownEffectAndKeepsVersionOne`; `AudioMixerRuntimeTest.APitchShifterGroupKeepsTheSpeedAndReportsItsDelay` (a 220 Hz clip through a group at 0.5 is heard at 110 Hz ±1 % and still plays; the group's latency is its average delay, 0 at pitch 1 and bypassed); `AudioLuaTest.LuaMovesAPitchShiftersPitchOverTime`; `AudioSourceEffects.APitchShifterMovesTheSourcesPitchAndKeepsItsSpeed` and `EmptyOrBypassedPlaysTheSampleDirectly` (a source's pitch shifter at 1 makes no wrapper); `AudioSourceEffectTails.APitchShifterPlaysOutWhatItHolds` (the delayed end of a shot is heard after the sound ended, nothing after its longest delay). Red: main parses `pitchshift` as an unknown type, plays the clip unshifted and reports no delay |
+| AC33 | REQ-53 | `test_audio_mixer.py::test_pitch_shifter_group` (add by Unity's name, `latency_ms`, the valid parameters in an error, undo) and `test_audio_source_effects.py::test_set_properties_refuses_what_a_source_cannot_hold` (a source holds one); the eval case `guard_pitch_shifter_keeps_the_speed`; screenshots of both Add Effect menus from a scratch project |
+| AC34 | REQ-52 | `je-bench-audio`: `pitchshift_*_block_us` beside `reverb_block_us`, gated in `tools/perf/bench-thresholds.json` |
 
 ## 8. Dependencies & conflicts
 
@@ -611,3 +672,8 @@ REQ-18 to REQ-23, REQ-31.
   (`ReflectParity`, `CatalogSnapshot`, `AbsentS97KeysAreTheirDefaults`, a compiled-export smoke with a filtered
   slot). The cooked loader repairs slots too. The three eval cases have their static checks only: the paid eval
   has not run.
+
+## Related
+
+- Microphone capture (device input, not the mix: issue #968) is its own spec: `docs/specs/microphone-capture.md`.
+  Its clips are SoundPool memory clips (`microphone:<name>`), pinned until released, outside REQ-8's cache budget.

@@ -3,7 +3,9 @@
 
 #include "preset/Preset.h"
 #include "Stream.h"
+#include "audio/AudioCookSettings.h"
 #include "util/BuildGlob.h"
+#include "export/AndroidNativeBuild.h"
 #include "export/SizeBudget.h"
 #include "pixelart/PixelColor.h"
 #include "pixelart/ScreenTransition.h"
@@ -2873,6 +2875,9 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     // absent = Follow Game Canvas (projects from before the Canvas Scaler stay unchanged)
     if (project->getUIScale() != CanvasScalerSettings())
         root["uiScale"] = encodeCanvasScaler(project->getUIScale());
+    // absent = the engine font (#984)
+    if (!project->getUIDefaultFont().empty())
+        root["uiDefaultFont"] = project->getUIDefaultFont();
     root["textureStrategy"] = textureStrategyToString(project->getTextureStrategy());
     root["vsync"] = project->isVSyncEnabled();
     // absent = on (projects from before Dynamic Batching)
@@ -3415,6 +3420,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (application.version != defaultApplication.version) applicationNode["version"] = application.version;
         if (application.build != defaultApplication.build) applicationNode["build"] = application.build;
         if (application.allowInsecureHttp != defaultApplication.allowInsecureHttp) applicationNode["allowInsecureHttp"] = application.allowInsecureHttp;
+        if (!application.microphoneUsageDescription.empty()) applicationNode["microphoneUsageDescription"] = application.microphoneUsageDescription;
         if (applicationNode.size() != 0) root["application"] = applicationNode;
     }
 
@@ -3577,6 +3583,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
             androidNode["keystore"] = keystoreNode;
         }
         if (!android.debugPackageSuffix.empty()) androidNode["debugPackageSuffix"] = android.debugPackageSuffix;
+        if (android.debugSymbols != defaults.debugSymbols) androidNode["debugSymbols"] = android.debugSymbols;
         encodeStringList(androidNode, "gradleDependencies", android.gradleDependencies);
         encodeStringList(androidNode, "gradleRepositories", android.gradleRepositories);
         encodeStringList(androidNode, "gradleProperties", android.gradleProperties);
@@ -3820,7 +3827,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
                 continue;
             }
             appendUnresolved();
-            appendScene(sceneProject.filepath.string());
+            appendScene(portablePath(sceneProject.filepath));
         }
         appendUnresolved();
     }
@@ -3883,6 +3890,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
     }
 
     project->setUIScale(decodeCanvasScaler(node["uiScale"]));
+    project->setUIDefaultFont(node["uiDefaultFont"] && node["uiDefaultFont"].IsScalar() ? node["uiDefaultFont"].Scalar() : std::string());
 
     if (node["textureStrategy"]) {
         project->setTextureStrategy(decodeEnum(node, "textureStrategy", StreamSchema::textureStrategy()));
@@ -4681,6 +4689,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         if (applicationNode["version"]) application.version = applicationNode["version"].as<std::string>();
         if (applicationNode["build"]) application.build = std::max(1u, YamlNumbers::as<unsigned int>(applicationNode["build"]));
         if (applicationNode["allowInsecureHttp"].IsDefined()) application.allowInsecureHttp = YamlNumbers::as<bool>(applicationNode["allowInsecureHttp"]);
+        if (applicationNode["microphoneUsageDescription"]) application.microphoneUsageDescription = applicationNode["microphoneUsageDescription"].as<std::string>();
     }
 
     if (node["web"] && node["web"].IsMap()) {
@@ -4852,6 +4861,12 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             if (androidNode["keystore"]["alias"]) android.keystoreAlias = androidNode["keystore"]["alias"].as<std::string>();
         }
         if (androidNode["debugPackageSuffix"]) android.debugPackageSuffix = androidNode["debugPackageSuffix"].as<std::string>();
+        if (androidNode["debugSymbols"]) {
+            // full, symbol_table or none; anything else builds as full, which keeps every symbol Play can read
+            const std::string level = androidNode["debugSymbols"].as<std::string>();
+            if (androidnative::isDebugSymbolsLevel(level)) android.debugSymbols = level;
+            else Out::warning("project.yaml: android.debugSymbols '%s' is not full, symbol_table or none: full is used", level.c_str());
+        }
         android.gradleDependencies = decodeStringList(androidNode["gradleDependencies"]);
         android.gradleRepositories = decodeStringList(androidNode["gradleRepositories"]);
         android.gradleProperties = decodeStringList(androidNode["gradleProperties"]);
@@ -5133,7 +5148,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
                 continue;
             }
 
-            std::string relStr = sceneNode["filepath"].as<std::string>();
+            // with '/' whatever wrote it: an older Windows editor wrote backslashes (FileUtils::portablePath)
+            std::string relStr = portablePath(sceneNode["filepath"].as<std::string>());
             const size_t position = listPosition++;
             // S04: a scene file moved since is found by its GUID
             if (sceneNode["filepathGuid"] && !fs::exists(project->getProjectPath() / relStr)) {
@@ -6577,7 +6593,7 @@ YAML::Node editor::Stream::encodeScriptProperty(const ScriptProperty& prop) {
             auto encodePrefab = [](const PrefabAsset& prefab) {
                 YAML::Node value(YAML::NodeType::Map);
                 if (!prefab.getGuid().empty()) value["guid"] = prefab.getGuid();
-                if (!prefab.getPath().empty()) value["path"] = prefab.getPath();
+                if (!prefab.getPath().empty()) value["path"] = Stream::portablePath(prefab.getPath());
                 return value;
             };
             node["value"] = encodePrefab(prop.getValue<PrefabAsset>());
@@ -6589,7 +6605,7 @@ YAML::Node editor::Stream::encodeScriptProperty(const ScriptProperty& prop) {
             auto encodeAsset = [](const AssetRef& ref) {
                 YAML::Node value(YAML::NodeType::Map);
                 if (!ref.guid.isNull()) value["guid"] = ref.guid.str();
-                if (!ref.path.empty()) value["path"] = ref.path;
+                if (!ref.path.empty()) value["path"] = Stream::portablePath(ref.path);
                 return value;
             };
             if (!prop.assetType.empty()) node["assetType"] = prop.assetType;
@@ -6669,7 +6685,7 @@ ScriptProperty editor::Stream::decodeScriptProperty(const YAML::Node& node) {
                         return PrefabAsset();
                     }
                     return PrefabAsset(value["guid"] ? value["guid"].as<std::string>() : std::string(),
-                                       value["path"] ? value["path"].as<std::string>() : std::string());
+                                       value["path"] ? Stream::portablePath(value["path"].as<std::string>()) : std::string());
                 };
                 prop.value = decodePrefab(node["value"]);
                 prop.defaultValue = decodePrefab(node["defaultValue"]);
@@ -6680,7 +6696,7 @@ ScriptProperty editor::Stream::decodeScriptProperty(const YAML::Node& node) {
                     if (!value || !value.IsMap()) {
                         return AssetRef();
                     }
-                    return AssetRef(value["path"] ? value["path"].as<std::string>() : std::string(),
+                    return AssetRef(value["path"] ? Stream::portablePath(value["path"].as<std::string>()) : std::string(),
                                     value["guid"] ? Guid::parse(value["guid"].as<std::string>()) : Guid());
                 };
                 prop.value = decodeAsset(node["value"]);

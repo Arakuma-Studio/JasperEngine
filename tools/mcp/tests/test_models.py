@@ -15,8 +15,12 @@
 - F51: Collapse Single Root (#992): a new project collapses an FBX's one top node into the Model, so a
   Model created at a Unity scene's transform draws there; turning it on for a placed model reports what
   moved and which paths no longer resolve, and one undo restores the full hierarchy where it was.
+- #1138: a model whose import Scale Factor its cook applies waits for that cook, so opening and saving
+  its scene leaves the file as it was.
 - A reimport of an FBX keeps the Transform a scene set on a part of a placed model and leaves the saved
   scene saved (the arcade port's report: no issue).
+- #1061: model.removedParts and delete_entities on a part leave parts out of one instance (no
+  GameObject), kept through a reopen, listed by get_model_info; a prefab instance refuses it.
 - OBJ materials: set_model keeps a submesh's .material link (its values, reported truthfully) when
   the file changes, and needs a Mesh (#567); a value written into a linked material says it unlinked
   it and how to keep the link (#568); create_entity's material values survive the async OBJ load
@@ -175,6 +179,109 @@ async def test_model_bounds_in_edit_mode(ed: Editor):
     await ed.call("delete_entities", entities=[box])
 
 
+async def test_scale_factor_model_waits_for_its_cook(ed: Editor):
+    """#1138: a model's import Scale Factor is its cook's, and the editor loaded the uncooked file until
+    that cook landed: drawn and measured 1/Scale Factor its size, and a save meanwhile rewrote its meshes'
+    bounds. It waits for its cook now. In a fresh editor (its cook queue empty, as when a project opens)
+    the model has no size until its cook lands, then the cooked one, never the source's; opening the scene marks nothing
+    unsaved; an edit undone and two saves leave the file as it was."""
+    def near(got, want, what):
+        ed.check(all(abs(g - w) < 0.01 * abs(w) for g, w in zip(got, want)), f"{what}: {got} (want {want})")
+
+    incoming = ed.scratch.root / "incoming-scaled"
+    incoming.mkdir(parents=True, exist_ok=True)
+    (incoming / "scaled.gltf").write_bytes(BOX.read_bytes())
+    await ed.call("import_files", sources=[str(incoming / "scaled.gltf")], to_dir="assets/models")
+    await ed.call("set_model_import_settings", paths=["assets/models/scaled.gltf"], settings={"scale_factor": 100}, timeout=600)
+    sid = (await ed.call("create_scene", name="Scaled", type="3D", path="scenes/Scaled"))["scene"]["id"]
+    model = (await ed.call("create_entity", scene=sid, type="model", name="Scaled", model="assets/models/scaled.gltf"))["entity_id"]
+    near((await model_info(ed, model, scene=sid))["bounds"]["local"]["size"], [100, 100, 100], "the cooked size")
+    await ed.call("save_scene", scene=sid)
+    await ed.call("close_scene", scene=sid, unsaved="discard")
+    rel = next(p.relative_to(ed.project) for p in ed.project.rglob("Scaled.scene") if ".jasperengine" not in p.parts)
+    saved = (ed.project / rel).read_text(encoding="utf-8")
+
+    async with Editor(project=ed.project) as fresh:
+        fid = (await fresh.call("open_scene", scene=rel.as_posix()))["scene"]["id"]
+        # until its cook lands the model has no meshes (no bounds); the first bounds it has are the cooked ones
+        deadline = time.monotonic() + 120
+        while True:
+            info = await fresh.call("get_model_info", scene=fid, entity="Scaled")
+            if info.get("bounds"):
+                near(info["bounds"]["local"]["size"], [100, 100, 100], "the first size it reports")
+                break
+            ed.check(time.monotonic() < deadline, "the model loads once its cook lands")
+            await asyncio.sleep(0.05)
+        status = await fresh.call("editor_status")
+        ed.check(fid not in status["unsaved"]["scene_ids"], f"opening the scene changes nothing: {status['unsaved']}")
+        made = (await fresh.call("create_entity", scene=fid, type="empty", name="Scratch"))["entity_id"]
+        await fresh.call("delete_entities", scene=fid, entities=[made])
+        await fresh.call("save_scene", scene=fid, allow_data_loss=True)
+        path = fresh.project / rel
+        ed.check_eq(path.read_text(encoding="utf-8"), saved, "an edit undone and a save leave the scene as it was")
+        await fresh.call("save_scene", scene=fid, allow_data_loss=True)
+        ed.check_eq(path.read_text(encoding="utf-8"), saved, "and a second save")
+
+
+def bounds_lines(text: str) -> list[str]:
+    """The scene's bounds values (aabb / verticesAABB min and max), in order"""
+    return [line.strip() for line in text.splitlines() if line.strip().startswith(("min: [", "max: ["))]
+
+
+async def test_reimport_of_a_scale_factor_model_keeps_its_cooked_size(ed: Editor):
+    """#1138 by the reimport door: after a reimport of a model whose Scale Factor its cook applies, its
+    placed copy keeps the previous cook until the new one lands, so a save right
+    after the reimport and one after the cook landed write the bounds the scene had, and the size the
+    model reports is the cooked one throughout, with wait=false and with wait=true."""
+    def near(got, want, what):
+        ed.check(all(abs(g - w) < 0.01 * max(abs(w), 1e-3) for g, w in zip(got, want)), f"{what}: {got} (want {want})")
+
+    incoming = ed.scratch.root / "incoming-scaled-fbx"
+    incoming.mkdir(parents=True, exist_ok=True)
+    text = FIXTURE.read_text()
+    (incoming / "scaled.fbx").write_text(text)
+    await ed.call("import_files", sources=[str(incoming / "scaled.fbx")], to_dir="assets/models")
+    await ed.call("set_model_import_settings", paths=["assets/models/scaled.fbx"], settings={"scale_factor": 100}, timeout=600)
+    sid = (await ed.call("create_scene", name="ScaledFbx", type="3D", path="scenes/ScaledFbx"))["scene"]["id"]
+    model = (await ed.call("create_entity", scene=sid, type="model", name="ScaledFbx", model="assets/models/scaled.fbx"))["entity_id"]
+    size = (await model_info(ed, model, scene=sid))["bounds"]["local"]["size"]
+    await ed.call("save_scene", scene=sid)
+    path = next(p for p in ed.project.rglob("ScaledFbx.scene") if ".jasperengine" not in p.parts)
+    before = bounds_lines(path.read_text(encoding="utf-8"))
+    ed.check(before, "the saved scene has its model's bounds")
+
+    fbx = next(p for p in ed.project.rglob("scaled.fbx") if ".jasperengine" not in p.parts)
+    # (sync_files: the editor takes the write now, not when its watcher delivers it, which may be after
+    # the reimport ended and would reload the copies again)
+    fbx.write_text(text + "\n; touched\n")
+    await ed.call("sync_files", paths=[fbx.relative_to(ed.project).as_posix()])
+    await ed.call("reimport_models", paths=[fbx.relative_to(ed.project).as_posix()], wait=False)
+    info = await ed.call("get_model_info", scene=sid, entity=model)
+    if info.get("bounds"):
+        near(info["bounds"]["local"]["size"], size, "the size right after the reimport")
+    await ed.call("save_scene", scene=sid, allow_data_loss=True)
+    ed.check_eq(sorted(bounds_lines(path.read_text(encoding="utf-8"))), sorted(before), "a save right after the reimport")
+
+    near((await model_info(ed, model, scene=sid))["bounds"]["local"]["size"], size, "the size once the new cook landed")
+    await ed.call("wait", frames=10)
+    await ed.call("save_scene", scene=sid, allow_data_loss=True)
+    ed.check_eq(sorted(bounds_lines(path.read_text(encoding="utf-8"))), sorted(before), "a save once the new cook landed")
+
+    # reimport_models(wait=true): the size and the saved bounds stay the cooked ones
+    # (sync_files: a write in the same clock tick as the call, or one the file watcher has not delivered
+    # yet, is picked up by the settle after the call, and reloads the copy after the reimport ended)
+    fbx.write_text(text + "\n; touched again\n")
+    await ed.call("sync_files", paths=[fbx.relative_to(ed.project).as_posix()])
+    await ed.call("reimport_models", paths=[fbx.relative_to(ed.project).as_posix()], wait=True, timeout=600)
+    info = await ed.call("get_model_info", scene=sid, entity=model)
+    if info.get("bounds"):
+        near(info["bounds"]["local"]["size"], size, "the size when reimport_models(wait=true) returns")
+    near((await model_info(ed, model, scene=sid))["bounds"]["local"]["size"], size, "the size once it loaded")
+    await ed.call("save_scene", scene=sid, allow_data_loss=True)
+    ed.check_eq(sorted(bounds_lines(path.read_text(encoding="utf-8"))), sorted(before), "a save right after reimport_models(wait=true)")
+    await ed.call("close_scene", scene=sid, unsaved="discard")
+
+
 async def test_node_material_error_names_root(ed: Editor):
     shark = (await ed.call("create_entity", type="model", name="Shark", model="assets/models/shark.fbx",
                            values={"model": {"preserveHierarchy": False}}))["entity_id"]
@@ -195,7 +302,7 @@ async def test_node_material_error_names_root(ed: Editor):
 
 
 async def test_delete_model_part_names_the_model(ed: Editor):
-    """#1061: delete_entities on an imported part of a model fails naming the model and what works:
+    """#1061: delete_entities on the only mesh part of a model fails naming the model and what works:
     the part made inactive (kept when the scene is saved and reopened), or the whole model deleted."""
     sid = (await ed.call("create_scene", name="Parts", type="3D", path="scenes/Parts"))["scene"]["id"]
     crate = (await ed.call("create_entity", scene=sid, type="model", name="Crate", model="assets/models/box.gltf"))["entity_id"]
@@ -457,6 +564,70 @@ async def test_reimport_keeps_a_placed_part(ed: Editor):
     position = await part_position()
     ed.check(abs(position[0] - 4.8) < 1e-3, f"the x the scene set stays after the reimport: {position!r}")
     ed.check(not await modified(), "nothing the scene stores changed: it stays saved")
+    await ed.call("close_scene", scene=sid, unsaved="discard")
+
+
+async def test_model_removed_parts(ed: Editor):
+    """#1061: a model's Removed Parts (model.removedParts) leave a part out of one instance: no GameObject, the file
+    unchanged, kept through a save and reopen; get_model_info lists them, a path the file lacks is kept and said,
+    [] brings the part back; delete_entities on a part names the route; a prefab instance refuses with the way on."""
+    models = ed.project / "assets" / "models"
+    models.mkdir(parents=True, exist_ok=True)   # (run alone, without test_setup)
+    (models / "parts.fbx").write_text(arcade_fbx("parts"))
+    await ed.call("sync_files", paths=["assets/models/parts.fbx"])
+    sid = (await ed.call("create_scene", name="Parts", type="3D", path="scenes/RemovedParts"))["scene"]["id"]
+    model = (await ed.call("create_entity", scene=sid, type="model", name="Arcade", model="assets/models/parts.fbx",
+                           values={"model": {"preserveHierarchy": False}}))["entity_id"]
+    await model_info(ed, model, scene=sid)
+
+    async def part_names():
+        children = (await ed.call("get_entity", scene=sid, entity=model, detail="summary"))["children"]
+        return {c["name"]: c["id"] for c in children}
+
+    parts = await part_names()
+    ed.check("Plane" in parts and "Arcades" in parts, f"both parts: {parts!r}")
+    info = await model_info(ed, model, scene=sid)
+    plane = next(n for n in info["mesh_nodes"] if n["name"] == "Plane")
+    path = plane["path"]
+    ed.check(path.endswith("Plane"), f"mesh_nodes[].path names the node: {plane!r}")
+
+    # Delete on a part leaves it out of its model, one undo step
+    got = await ed.call("delete_entities", scene=sid, entities=[parts["Plane"]])
+    ed.check_eq([p["path"] for p in got.get("removed_parts", [])], [path], f"{got!r}")
+    ed.check_eq(got.get("deleted"), [], "nothing else was deleted")
+    ed.check_in("removedParts", got.get("next", ""), "the next names the way back")
+    ed.check("Plane" not in await part_names(), "the part has no GameObject")
+    await ed.call("undo")
+    ed.check("Plane" in await part_names(), "one undo brings it back")
+    ed.check("removed_parts" not in await model_info(ed, model, scene=sid), "and empties the list")
+
+    await ed.call("set_properties", scene=sid, entity=model, values={"model": {"removedParts": [path]}})
+    ed.check("Plane" not in await part_names(), "the part has no GameObject")
+    info = await model_info(ed, model, scene=sid)
+    ed.check_eq(info.get("removed_parts"), [{"path": path, "in_file": True}], f"{info!r}")
+    ed.check(next(n for n in info["mesh_nodes"] if n["name"] == "Plane").get("removed") is True, f"{info['mesh_nodes']!r}")
+
+    await ed.call("save_scene", scene=sid)
+    await ed.call("close_scene", scene=sid, unsaved="discard")
+    sid = (await ed.call("open_scene", scene="scenes/RemovedParts.scene"))["scene"]["id"]
+    await model_info(ed, model, scene=sid)
+    ed.check("Plane" not in await part_names(), "still out after a reopen")
+    ed.check("Arcades" in await part_names(), "the other part is there")
+
+    got = await ed.call("set_properties", scene=sid, entity=model, values={"model": {"removedParts": [path, "Nope"]}})
+    ed.check(any("\"Nope\"" in w for w in got.get("warnings", [])), f"a path the file lacks is said: {got!r}")
+    info = await model_info(ed, model, scene=sid)
+    ed.check_eq(info.get("removed_parts"), [{"path": path, "in_file": True}, {"path": "Nope", "in_file": False}], "and kept")
+
+    await ed.call("set_properties", scene=sid, entity=model, values={"model": {"removedParts": []}})
+    ed.check("Plane" in await part_names(), "[] brings the part back")
+    await ed.call("undo")
+    ed.check("Plane" not in await part_names(), "one undo")
+
+    await ed.call("create_prefab", scene=sid, entity=model, path="prefabs/PartsArcade.prefab")
+    msg = await ed.check_error("set_properties", scene=sid, entity=model, values={"model": {"removedParts": []}},
+                               contains="prefab_mode")
+    ed.check_in("instance of the prefab", msg)
     await ed.call("close_scene", scene=sid, unsaved="discard")
 
 

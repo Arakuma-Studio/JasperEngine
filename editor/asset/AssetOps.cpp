@@ -387,6 +387,8 @@ std::vector<AssetOps::TextReference> AssetOps::textReferencesInto(Project& proje
 
 Result AssetOps::move(Project& project, const fs::path& from, const fs::path& to) {
     Result result;
+    // a meta deleted alone (kept in memory) goes with its file, or the file would lose its GUID
+    project.getAssetDatabase().writeMissingMetas();
     std::error_code ec;
     if (!fs::exists(from, ec)) {
         result.error = from.string() + " does not exist";
@@ -438,6 +440,10 @@ Result AssetOps::move(Project& project, const fs::path& from, const fs::path& to
     }
     // the scene list and the open tabs name scene files by path
     if (project.moveSceneFileHints(from, to)) {
+        addWritten(result, project, project.getProjectPath() / "project.yaml");
+    }
+    // Project Settings > UI > Default Font names its file by path (#984)
+    if (project.moveUIDefaultFontHint(from, to)) {
         addWritten(result, project, project.getProjectPath() / "project.yaml");
     }
     finish(project, result);
@@ -588,6 +594,8 @@ namespace {
 Result AssetOps::copy(Project& project, const fs::path& from, const fs::path& to, std::map<std::string, std::string>* copyGuids,
                       std::map<std::string, SceneCopy>* copyScenes) {
     Result result;
+    // a meta deleted alone (kept in memory) is copied with its file
+    project.getAssetDatabase().writeMissingMetas();
     std::error_code ec;
     if (!fs::exists(from, ec)) {
         result.error = from.string() + " does not exist";
@@ -654,6 +662,8 @@ Result AssetOps::removeCopy(Project& project, const fs::path& path) {
 
 Result AssetOps::remove(Project& project, const fs::path& path, fs::path& trashPath) {
     Result result;
+    // a meta deleted alone (kept in memory) goes with its file, or the file would lose its GUID
+    project.getAssetDatabase().writeMissingMetas();
     std::error_code ec;
     if (!fs::exists(path, ec)) {
         result.error = path.string() + " does not exist";

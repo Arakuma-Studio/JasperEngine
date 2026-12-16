@@ -111,6 +111,9 @@ namespace {
             }
             case AudioEffectType::Flanger:
                 return attr("delay");
+            case AudioEffectType::PitchShift:
+                // no decay: what its delay line still holds when the sound ends (REQ-51)
+                return (double)AudioEffects::pitchShiftTail(attr("pitch"), attrs[0]);
             default:
                 return 0.0;
         }

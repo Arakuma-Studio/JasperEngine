@@ -159,6 +159,11 @@ namespace jasperengine::editor {
         // R7: why configure refused the archive, from its output (the first differing input of a
         // fingerprint mismatch; "" when it did not refuse)
         static std::string fingerprintMismatch(const std::vector<std::string>& configureLines);
+        // What a release build that linked the prebuilt engine library `id` should know (a build result's note):
+        // the archive's modules this game does not use, by name (archiveModules minus gameModules), that it is
+        // linked without optimisation across the engine, and Compile Locally with its cost
+        static std::string prebuiltCostNote(const std::string& id, const std::vector<std::string>& archiveModules,
+                                            const std::vector<std::string>& gameModules);
         // the archive id's arch of an Android ABI (arm64-v8a -> arm64; tools/players/package_enginelib.py)
         static std::string androidArch(const std::string& abi);
 

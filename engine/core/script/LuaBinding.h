@@ -100,6 +100,11 @@ namespace jasperengine {
         static void registerNetClasses(lua_State *L);
         static void registerNativeClasses(lua_State *L);
         static void registerGameObjectClasses(lua_State *L);
+        // its parts (GameObjectClassesLua2Meshes.cpp ...): one unit each, for the compiler's memory
+        static void registerGameObjectMeshClasses(lua_State *L);
+        static void registerGameObjectUiClasses(lua_State *L);
+        static void registerGameObjectAnimationClasses(lua_State *L);
+        static void registerGameObjectPhysicsClasses(lua_State *L);
         static void registerUtilClasses(lua_State *L);
         static void registerThreadClasses(lua_State *L);
         static void registerProfilerClasses(lua_State *L);
@@ -197,8 +202,6 @@ namespace jasperengine {
 
         // For editor scripts use
         static std::string normalizePtrTypeName(std::string value);
-        template <typename T>
-        static bool pushEntityHandleTyped(lua_State* L, Scene* scene, Entity entity);
 
         static bool createLuaScriptInstance(lua_State* L, Scene* scene, Entity entity, ScriptEntry& scriptEntry);
         static void resolveLuaScriptReferences(lua_State* L, Scene* scene, ScriptEntry& scriptEntry);
@@ -323,8 +326,25 @@ namespace jasperengine {
         // Pushes the Lua instance of a script entry; false (nothing pushed) without one
         static bool pushScriptInstance(lua_State* L, const ScriptEntry& entry);
 
+        // A Lua wrapper class over a GameObject (lua-api.md 1.2, 4): `has` tells whether the
+        // GameObject has the wrapper's component (null: the wrapper is of the GameObject itself:
+        // EntityHandle, GameObject, Primitive); `push` pushes the wrapper (nil and false on failure);
+        // `addsComponent`: constructing it over a GameObject without the component adds one, so a
+        // typed reference checks `has` first (pushEntityHandleByType)
+        struct LuaWrapperType {
+            const char* name;
+            bool (*has)(Scene* scene, Entity entity);
+            bool (*push)(lua_State* L, Scene* scene, Entity entity);
+            bool addsComponent;
+        };
+        // every wrapper class this build binds (binding/ComponentWrappersLua.cpp)
+        static const std::vector<LuaWrapperType>& getWrapperTypes();
+        // by its exact name, or ignoring case; null when none
+        static const LuaWrapperType* findWrapperType(const std::string& name, bool ignoreCase = false);
+
         // Pushes the wrapper of that type name (case-insensitive, "Sprite", "camera"...) for the
-        // GameObject; an unknown name gives an EntityHandle (with a warning)
+        // GameObject; an unknown name gives an EntityHandle (with a warning), and so does a wrapper
+        // whose construction would add its missing component: a reference never changes the scene
         static bool pushEntityHandleByType(lua_State* L, Scene* scene, Entity entity, const std::string& ptrTypeName);
         // Pushes what a script sees for a GameObject: its Lua script instance of class
         // `className` (its first one when empty), else a handle typed after className

@@ -1559,6 +1559,12 @@ jobs:
           --archives build/enginelib-archives --players-dir build/players --compare-local --no-run' &&
           tools/ci/logged.sh enginelib-android-emulator 'python3 tools/ci/enginelib_link.py --platform android
           --archives build/enginelib-archives --run-only'
+      # the prebuilt-linked engine within its recorded size of the same commit's from-source player (a ratchet:
+      # tools/ci/enginelib-size-budget.json)
+      - name: The prebuilt-linked engine against the from-source player, size
+        run: >-
+          tools/ci/logged.sh enginelib-android-size 'tools/build.sh exec android python3 tools/ci/enginelib_link.py --platform android
+          --archives build/enginelib-archives --players-dir build/players --size-check'
       - uses: ./.github/actions/ccache-save
         if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:

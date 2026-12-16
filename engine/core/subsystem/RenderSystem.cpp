@@ -41,6 +41,7 @@
 #include "System.h"
 #include "render/Render.h"
 #include "render/ObjectRender.h"
+#include "manager/SceneManager.h"
 #include "render/SystemRender.h"
 #include "render/UIDrawColor.h"
 #include "render/PipelineState.h"
@@ -59,6 +60,7 @@
 #include "pool/TexturePool.h"
 #include "pool/MeshBufferPool.h"
 #include "math/Vector3.h"
+#include "texture/CookedTextures.h"
 #include "texture/IBLEnvironment.h"
 #include "texture/MipChain.h"
 #include "util/Angle.h"
@@ -1013,6 +1015,17 @@ namespace {
         return camera.depthTest && camera.transparentSort;
     }
 
+    // the order an Instanced Mesh's instances draw in where the camera sorts: the sort its code
+    // set (particle.sort, whatever the alignment), else back to front when it blends unless its
+    // blend commutes (kept as listed then), else Auto: nearest first
+    InstanceSortMode instanceSortMode(const InstancedMeshComponent& instmesh, const MeshComponent& mesh){
+        if (instmesh.particle.sort != InstanceSortMode::Auto)
+            return instmesh.particle.sort;
+        if (mesh.isTransparent())
+            return mesh.orderFreeBlend ? InstanceSortMode::Keep : InstanceSortMode::ByDistance;
+        return InstanceSortMode::Auto;
+    }
+
     float readSpotMaskTexel(TextureData& source, int x, int y, bool useAlpha){
         x = std::clamp(x, 0, source.getWidth() - 1);
         y = std::clamp(y, 0, source.getHeight() - 1);
@@ -1886,6 +1899,12 @@ void RenderSystem::updateSpotMaskAtlas(int numLights){
                 0.1f, 10.0f);
             return true;
         };
+
+        // the atlas reads the mask's pixels on the CPU: no other Texture of the image (a
+        // material's GPU-only use) releases them from under it while it holds the mask
+        if (!light.spotMask.isKeepCpuData()){
+            light.spotMask.setKeepCpuData(true);
+        }
 
         std::shared_ptr<std::array<TextureData, 6>> pooledSource = TextureDataPool::get(sourceId);
         bool hasSource = acceptSource(pooledSource);
@@ -3280,6 +3299,30 @@ void RenderSystem::releaseSkyEnvironment(SkyboxComponent& sky){
     sky.envMapsLoaded = false;
 }
 
+RenderSystem::CubeCopyState RenderSystem::cubeFaceCopyState(const Texture& texture, const std::string& id, uint32_t generation){
+    CubeCopyAsk& ask = cubeCopyAsks[id];
+    if (ask.reported && ask.generation == generation)
+        return CubeCopyState::Quiet;
+    // faces cooked before a sky referenced them carry no CPU copy: the editor cooks them again with
+    // it, and its swap (a new image generation) brings IBL its pixels
+    const bool sixFiles = texture.getNumFaces() == 6 && !texture.getPath(1).empty();
+    if (sixFiles && CookedTextures::hasCpuCopyHandler()){
+        if (ask.requests > 0 && ask.generation == generation && !ask.reported)
+            return CubeCopyState::Wait;     // the request for this image is in flight
+        if (ask.requests < MAX_CUBE_COPY_ASKS){
+            ask.generation = generation;
+            ask.requests++;
+            ask.reported = false;
+            for (size_t f = 0; f < 6; f++)
+                CookedTextures::requireCpuCopy(texture.getPath(f));
+            return CubeCopyState::Wait;
+        }
+    }
+    ask.generation = generation;
+    ask.reported = true;
+    return CubeCopyState::Report;
+}
+
 // generates (or regenerates) the IBL environment maps from the sky texture,
 // must run while the texture pixels are still on CPU (before the sky GPU upload)
 void RenderSystem::updateSkyEnvironment(SkyboxComponent& sky){
@@ -3341,6 +3384,14 @@ void RenderSystem::updateSkyEnvironment(SkyboxComponent& sky){
         if (sky.envMapsLoaded && sky.environmentId == texId && !IBLEnvironment::canGenerate(*(texResult.data))){
             sky.needUpdateEnvironment = false;
             return;
+        }
+        // faces IBL cannot read: wait for the editor's cook with their copy, else one error (generate's)
+        if (!IBLEnvironment::canGenerate(*(texResult.data))){
+            const CubeCopyState copies = cubeFaceCopyState(sky.texture, texId, imageGeneration);
+            if (copies != CubeCopyState::Report){
+                sky.needUpdateEnvironment = false;
+                return;
+            }
         }
 
         releaseSkyEnvironment(sky);
@@ -3592,6 +3643,13 @@ void RenderSystem::updateReflectionProbes(double dt){
                     runtime.retryDelay = 0.0f;
                     probe.needUpdate = false;
                     continue;
+                }
+                if (!IBLEnvironment::canGenerate(*loadResult.data)){
+                    // as a sky's (updateSkyEnvironment): its retry asks again only for new pixels
+                    if (cubeFaceCopyState(source, textureId, imageGeneration) != CubeCopyState::Report){
+                        runtime.retryDelay = 1.0f;
+                        continue;
+                    }
                 }
                 auto irradiance = std::make_shared<TextureRender>();
                 auto prefiltered = std::make_shared<TextureRender>();
@@ -8018,6 +8076,32 @@ void RenderSystem::setDisableFixedResolution(bool disableFixedResolution){
     this->disableFixedResolution = disableFixedResolution;
 }
 
+// what the unfed vertex input warning names of a component's load (ObjectRender::LoadOwner): the
+// entity's name and id, and its scene's name when SceneManager knows it (a game's or the editor's
+// Play scenes)
+static std::string describeRenderLoadEntity(const ObjectRender::LoadOwner& owner){
+    const Scene* scene = static_cast<const Scene*>(owner.object);
+    if (!scene)
+        return std::string();
+    const Entity entity = (Entity)owner.id;
+    std::string text = (entity != NULL_ENTITY && scene->isEntityCreated(entity))
+        ? "'" + scene->getEntityName(entity) + "' (entity " + std::to_string(entity) + ")"
+        : std::string("an object of no GameObject");
+    const std::string sceneName = SceneManager::getSceneNameOf(scene);
+    if (!sceneName.empty())
+        text += " of scene '" + sceneName + "'";
+    return text;
+}
+
+ObjectRender::LoadOwner RenderSystem::entityLoadOwner(const char* path, const Scene* scene, Entity entity){
+    ObjectRender::LoadOwner owner;
+    owner.path = path;
+    owner.describe = describeRenderLoadEntity;
+    owner.object = scene;
+    owner.id = (uint32_t)entity;
+    return owner;
+}
+
 bool RenderSystem::bindSubmeshTextures(MeshComponent& mesh, Submesh& submesh, ShaderData& shaderData, ObjectRender& render,
                                        ShaderLibraryBindings& libraryBindings, const PbrMap* pbrMaps, uint64_t meshProperties){
     // what the variant enables, from the property bits (see ShaderPool::getMeshProperties)
@@ -8060,6 +8144,8 @@ bool RenderSystem::bindSubmeshTextures(MeshComponent& mesh, Submesh& submesh, Sh
 }
 
 bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelines, InstancedMeshComponent* instmesh, TerrainComponent* terrain){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("mesh", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
     // a ready variant draws for one still being built or created (spec S32 R8)
     bool standIn = false;
 
@@ -8087,6 +8173,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
     // is what a save writes). This also clears a stale value when a model is reloaded with
     // OPAQUE/MASK materials.
     mesh.derivedTransparent = false;
+    mesh.orderFreeBlend = false;
 
     std::map<std::string, Buffer*> buffers;
     std::map<std::string, BufferRender*> bufferNameToRender;
@@ -8288,6 +8375,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
     mesh.skipsDepthPrepass = false;
     bool hasTransparentSubmesh = false;
     bool hasOpaqueSubmesh = false;
+    bool orderFreeBlend = mesh.numSubmeshes > 0;
 
     std::vector<const Buffer*> attributeBuffers;
     for (auto const& buf : buffers){
@@ -8489,9 +8577,16 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
                 // what the low-level build errors mean, once per mesh: the variant cannot exist
                 if (shaderInputs.instanced && shaderInputs.morphTarget &&
                         ShaderPool::isShaderBuildFailed(ShaderType::MESH, mesh.submeshes[i].shaderProperties, 0)){
+                    // (loadMesh runs on more than one thread: the set only under its lock)
+                    static std::mutex reportedMutex;
                     static std::set<std::string> reported;
                     const std::string name = scene->getEntityName(entity);
-                    if (reported.insert(name + "|" + std::to_string(mesh.submeshes[i].shaderProperties)).second){
+                    bool first = false;
+                    {
+                        std::lock_guard<std::mutex> lock(reportedMutex);
+                        first = reported.insert(name + "|" + std::to_string(mesh.submeshes[i].shaderProperties)).second;
+                    }
+                    if (first){
                         Log::error("'%s' does not draw: instancing with blend shapes needs more vertex inputs than the 16 a GPU has. "
                                    "Remove its Instanced Mesh, or bake its blend shapes into the model.", name.c_str());
                     }
@@ -8805,6 +8900,12 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         if (transparentQueue){
             mesh.derivedTransparent = true;
         }
+        // adding or multiplying colour commutes (and so does the coverage offscreen targets keep
+        // in alpha); a depth or stencil write, or a pass of its own, would make the order show
+        const bool commutingBlend = colorState.blend == BlendMode::ADDITIVE || colorState.blend == BlendMode::MULTIPLY;
+        if (!commutingBlend || colorState.depthWrite || colorState.stencilEnabled || hasExtraPass(mesh.submeshes[i], terrain != nullptr)){
+            orderFreeBlend = false;
+        }
         // the material's sort priority plus the shader's @state priority= offset
         const int priority = mesh.submeshes[i].material.sortPriority + (manifestState ? manifestState->priority : 0);
         mesh.submeshes[i].sortPriority = priority;
@@ -8910,6 +9011,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         }
 
         mesh.submeshes[i].libraryBindings.postColorBlend = postColorBlendOf(colorState, mesh.submeshes[i].manifest != nullptr);
+        loadOwner.path = "mesh";
         if (!render.endLoad(pipelines, colorState, msaaPipelineSamples)){
             return false;
         }
@@ -9099,6 +9201,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
                 if (pipelines & PIP_RTT) depthPipelines |= PIP_ZPREPASS_RTT;
                 if (pipelines & (PIP_MSAA | PIP_MSAA_NODEPTH)) depthPipelines |= PIP_ZPREPASS_MSAA;
             }
+            loadOwner.path = "mesh depth (shadows, depth pre-pass)";
             if (!depthRender.endLoad(depthPipelines, depthState, msaaPipelineSamples)){
                 fallBackFromDepthNormals(variant.depthProperties);
                 return false;
@@ -9251,6 +9354,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
             CullingMode gbufferCullingMode = colorState.cullingMode;
             bool gbufferFaceCulling = (mesh.submeshes[i].textureShadow)? false : colorState.faceCulling;
 
+            loadOwner.path = "mesh G-buffer";
             if (!gbufferRender.endLoad(PIP_GBUFFER, gbufferFaceCulling, true, gbufferCullingMode, mesh.windingOrder)){
                 return false;
             }
@@ -9268,6 +9372,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         }
 
         // the batch variants, on the layouts just loaded (GPU Instancing, spec S55)
+        loadOwner.path = "mesh batch (GPU instancing)";
         loadSubmeshBatchVariants(mesh, mesh.submeshes[i], pipelines, colorState, needDepthPass ? depthPipelines : 0, depthState,
                                  allDepthAttributes, msaaPipelineSamples, buffers, bufferNameToRender, bufferStride, batchPending);
         if (SubmeshBatchVariants* batch = mesh.submeshes[i].batch.get()){
@@ -9276,6 +9381,12 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         }
     }
     attempt.succeeded = true;
+    mesh.orderFreeBlend = orderFreeBlend;
+    // its instances were listed before this load said it blends: sorted once now, not at the
+    // camera's next move
+    if (instmesh && instanceSortMode(*instmesh, mesh) == InstanceSortMode::ByDistance){
+        instmesh->needUpdateInstances = true;
+    }
 
     // what its shaders read of the scene (phase 3): the camera passes drawing it make them
     uint32_t sceneInputs = 0;
@@ -10534,11 +10645,18 @@ void RenderSystem::updateSubmeshBounds(MeshComponent& mesh){
     if (mesh.numSubmeshes < 2)
         return;
 
+    // shared by every scene's meshes, and meshes load on more than one thread (a scene loading
+    // thread, a preview strand's Engine::executeSceneOnce): only under its lock. A map changed by
+    // two threads at once crashed the editor (merge queue run 49696148894)
+    static std::mutex cacheMutex;
     static std::unordered_map<SubmeshGeometryKey, AABB, SubmeshGeometryHash> cache;
     static uint64_t cacheContext = 0;
-    if (cacheContext != SystemRender::getContextId()){
-        cache.clear();
-        cacheContext = SystemRender::getContextId();
+    {
+        std::lock_guard<std::mutex> lock(cacheMutex);
+        if (cacheContext != SystemRender::getContextId()){
+            cache.clear();
+            cacheContext = SystemRender::getContextId();
+        }
     }
 
     std::map<std::string, Buffer*> buffers;
@@ -10564,10 +10682,13 @@ void RenderSystem::updateSubmeshBounds(MeshComponent& mesh){
             continue;
         const SubmeshGeometryKey key{position.buffer->getRender()->backend.get().id, (uint32_t)position.attribute->getOffset(),
                                      index.buffer->getRender()->backend.get().id, (uint32_t)index.attribute->getOffset(), index.attribute->getCount()};
-        auto cached = cache.find(key);
-        if (cached != cache.end()){
-            submesh.localBounds = cached->second;
-            continue;
+        {
+            std::lock_guard<std::mutex> lock(cacheMutex);
+            auto cached = cache.find(key);
+            if (cached != cache.end()){
+                submesh.localBounds = cached->second;
+                continue;
+            }
         }
         AABB bounds;
         const unsigned int vertexCount = position.attribute->getCount();
@@ -10579,8 +10700,10 @@ void RenderSystem::updateSubmeshBounds(MeshComponent& mesh){
                 bounds.merge(position.buffer->getVector3(position.attribute, v));
         }
         submesh.localBounds = bounds;
-        if (key.positionBuffer != SG_INVALID_ID && key.indexBuffer != SG_INVALID_ID)
+        if (key.positionBuffer != SG_INVALID_ID && key.indexBuffer != SG_INVALID_ID){
+            std::lock_guard<std::mutex> lock(cacheMutex);
             cache[key] = bounds;
+        }
     }
 }
 
@@ -10594,11 +10717,16 @@ ShadowIndexBuffer::~ShadowIndexBuffer(){
 }
 
 std::shared_ptr<ShadowIndexBuffer> RenderSystem::shadowIndexBuffer(MeshComponent& mesh, Submesh& submesh){
+    // (shared across threads, as updateSubmeshBounds' cache: only under its lock)
+    static std::mutex sharedMutex;
     static std::unordered_map<SubmeshGeometryKey, std::weak_ptr<ShadowIndexBuffer>, SubmeshGeometryHash> shared;
     static uint64_t sharedContext = 0;
-    if (sharedContext != SystemRender::getContextId()){
-        shared.clear();
-        sharedContext = SystemRender::getContextId();
+    {
+        std::lock_guard<std::mutex> lock(sharedMutex);
+        if (sharedContext != SystemRender::getContextId()){
+            shared.clear();
+            sharedContext = SystemRender::getContextId();
+        }
     }
     std::shared_ptr<ShadowIndexBuffer> result = std::make_shared<ShadowIndexBuffer>();
 
@@ -10622,10 +10750,13 @@ std::shared_ptr<ShadowIndexBuffer> RenderSystem::shadowIndexBuffer(MeshComponent
 
     const SubmeshGeometryKey key{position.buffer->getRender()->backend.get().id, (uint32_t)position.attribute->getOffset(),
                                  index.buffer->getRender()->backend.get().id, (uint32_t)index.attribute->getOffset(), index.attribute->getCount()};
-    auto found = shared.find(key);
-    if (found != shared.end()){
-        if (std::shared_ptr<ShadowIndexBuffer> existing = found->second.lock())
-            return existing;
+    {
+        std::lock_guard<std::mutex> lock(sharedMutex);
+        auto found = shared.find(key);
+        if (found != shared.end()){
+            if (std::shared_ptr<ShadowIndexBuffer> existing = found->second.lock())
+                return existing;
+        }
     }
 
     const unsigned int vertexCount = position.attribute->getCount();
@@ -10680,7 +10811,10 @@ std::shared_ptr<ShadowIndexBuffer> RenderSystem::shadowIndexBuffer(MeshComponent
     result->count = count;
     for (unsigned int v : remapped)
         result->vertexEnd = std::max(result->vertexEnd, v + 1);
-    shared[key] = result;
+    {
+        std::lock_guard<std::mutex> lock(sharedMutex);
+        shared[key] = result;
+    }
     return result;
 }
 
@@ -10915,6 +11049,8 @@ void RenderSystem::releaseSubmeshExtraPass(Submesh& submesh, bool keepShader){
 bool RenderSystem::loadSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsigned int submeshIndex, const SubmeshShaderInputs& submeshInputs,
                                         const MeshShaderEnvironment& environment, uint16_t pipelines, BufferMap& buffers,
                                         BufferRenderMap& bufferNameToRender, BufferStrideMap& bufferStride, InstancedMeshComponent* instmesh){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("mesh extra pass", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
     Submesh& submesh = mesh.submeshes[submeshIndex];
     if (!hasExtraPass(submesh, submeshInputs.terrain)){
         // nothing is kept for a submesh without one
@@ -11193,6 +11329,8 @@ void RenderSystem::drawSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsi
 // beside the extra pass it loads like, for the binding helpers this file keeps to itself
 bool RenderSystem::loadOutlineRender(Entity entity, MeshComponent& mesh, unsigned int submeshIndex, InstancedMeshComponent* instmesh,
                                      OutlineRender& outline){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("outline", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
     Submesh& submesh = mesh.submeshes[submeshIndex];
     SubmeshExtraPass& extra = outline.pass;
 
@@ -11642,10 +11780,10 @@ void RenderSystem::buildInstanceViews(CameraComponent& mainCamera, Transform& ma
             continue;
         }
 
-        // the main camera keeps the order where it is the layering: blended batches, 2D and a
-        // Particle System's own order or distance sort (sortInstancedMesh made it)
-        const bool particleOrder = instmesh.particle.alignment != InstanceAlignment::None && instmesh.particle.sort != InstanceSortMode::Auto;
-        InstanceOrder order = (mesh->isTransparent() || particleOrder || !sortsByDistance(mainCamera)) ? InstanceOrder::KEEP : InstanceOrder::NEAREST;
+        // the main camera keeps the order where it is the layering: blended batches, 2D and an
+        // order or distance sort of its own (sortInstancedMesh made it)
+        const bool ownOrder = instanceSortMode(instmesh, *mesh) != InstanceSortMode::Auto;
+        InstanceOrder order = (ownOrder || !sortsByDistance(mainCamera)) ? InstanceOrder::KEEP : InstanceOrder::NEAREST;
         const Vector3& eye = mainCameraTransform.worldPosition;
         const InstanceRenderData* instances = instmesh.renderInstances.data();
         const InstanceVatRenderData* vat = rendershared::instanceVatData(instmesh);
@@ -14454,6 +14592,11 @@ RenderSystem::SceneInputDetails RenderSystem::getSceneInputDetails(){
     for (const auto& entry : secondaryViews)
         usage.targets += (uint32_t)entry.second->sceneInputTargets.size();
 #endif
+    usage.targetsCreated = sceneInputStats.targetsCreated;
+    usage.viewTargets = countViewTargets();
+    usage.undrawnReleases = undrawnReleases;
+    usage.shadowAtlases = shadowAtlasFramebuffer.isCreated() || shadowPointAtlasFramebuffer.isCreated() ||
+                          shadowStaticAtlas.isCreated() || shadowStaticPointAtlas.isCreated();
     usage.depthPrograms = sceneDepthPrograms;
     usage.colorRedirect = sceneColorRedirect;
     return usage;
@@ -14596,12 +14739,116 @@ RenderSystem::SceneInputTarget* RenderSystem::ensureSceneInputTarget(bool color,
 
 void RenderSystem::releaseSceneInputTargets(RenderView& view, bool all){
     // kept while a camera keeps drawing a requiring object, freed some seconds after the
-    // last such pass (an object out of view for a moment keeps them)
-    static const uint64_t KEEP_DRAWS = 180;
+    // last such pass (an object out of view for a moment keeps them); a scene not drawn at all
+    // gives them back after as many frames (tickUndrawn)
+    static const uint64_t KEEP_DRAWS = UNDRAWN_RELEASE_FRAMES;
     view.sceneInputTargets.erase(std::remove_if(view.sceneInputTargets.begin(), view.sceneInputTargets.end(),
         [&](const std::unique_ptr<SceneInputTarget>& target){
             return all || drawCount > target->lastUsed + KEEP_DRAWS;
         }), view.sceneInputTargets.end());
+}
+
+bool RenderSystem::tickUndrawn(){
+    // (a scene drawn through an editor view meanwhile counts from that draw: draw, drawView)
+    if (++undrawnFrames < UNDRAWN_RELEASE_FRAMES)
+        return false;
+    releaseUndrawnTargets();
+    undrawnReleases++;
+    return true;
+}
+
+// What a scene out of the draw list gives back: the targets each pass makes when it needs them
+// (the pass that draws again makes them again, at the same size). Its cameras' own textures stay
+// (a UI Image may still show the last frame), and so does what a draw cannot make again the
+// same: probe captures, the sky's environment, baked lighting, water ripples, the colour LUTs,
+// the programs. Temporal history (CORTAO, the atmosphere's) starts again as after a camera cut.
+void RenderSystem::releaseUndrawnTargets(){
+    RenderView& view = primaryView;
+    releaseSceneInputTargets(view, true);
+    view.sceneColorRedirect.destroy();
+
+    view.ssaoDepthFramebuffer.destroy();
+    view.ssaoFramebuffer.destroy();
+    view.ssaoBlurFramebuffer.destroy();
+    view.cortao.reset();
+    view.currentSSAOTexture = nullptr;
+
+    // (releaseSSRTargets reads rv(), the frame view between frames)
+#ifdef JASPERENGINE_EDITOR
+    RenderView* drawing = activeView;
+    activeView = &primaryView;
+#endif
+    releaseSSRTargets();
+#ifdef JASPERENGINE_EDITOR
+    activeView = drawing;
+#endif
+
+    if (view.lightingTargets){
+        view.lightingTargets->contactMask.destroyFramebuffer();
+        view.lightingTargets->oit.destroyFramebuffer();
+        view.lightingTargets.reset();
+    }
+
+    view.fixedResFramebuffer.destroy();
+    view.fixedResWidth = 0;
+    view.fixedResHeight = 0;
+    for (Framebuffer& framebuffer : view.postProcessFramebuffer)
+        framebuffer.destroy();
+    view.postScaledTargets.clear();
+    view.postProcessWidth = 0;
+    view.postProcessHeight = 0;
+    view.postSceneFramebuffer.destroy();
+    view.postSceneWidth = 0;
+    view.postSceneHeight = 0;
+    if (frameBlurredScene && view.blurTargets.isCreated() &&
+            (frameBlurredScene == &view.blurTargets.up[0].getRender().getColorTexture() ||
+             frameBlurredScene == &view.blurTargets.down[0].getRender().getColorTexture()))
+        frameBlurredScene = nullptr;
+    view.bloomTargets.destroy();
+    view.blurTargets.destroy();
+    view.halationTargets.destroy();
+    view.dofTargets.destroy();
+    view.msaaFramebuffer.destroy();
+    view.msaaWidth = 0;
+    view.msaaHeight = 0;
+    view.msaaSamples = 1;
+    view.msaaResolveFramebuffer.destroy();
+
+    view.atmosphere.destroy();
+    releaseWaterReflections(view, true);
+
+    // the cameras' shadow maps and the atlases (their generations move: the next draw redraws
+    // them, the static casters' cache included)
+    passShadows = nullptr;
+    cameraShadows.clear();
+    view.shadows.release();
+    releaseShadowAtlases();
+
+    // the FLATTEN Canvas Group layers (their composite program stays)
+    for (auto& layer : canvasLayers)
+        layer->framebuffer.destroy();
+    canvasLayers.clear();
+    passCanvasLayers.clear();
+}
+
+uint32_t RenderSystem::countViewTargets(){
+    RenderView& view = primaryView;
+    uint32_t count = 0;
+    for (Framebuffer* framebuffer : {&view.ssaoDepthFramebuffer, &view.ssaoFramebuffer, &view.ssaoBlurFramebuffer,
+            &view.gbufferFramebuffer, &view.sceneColorFramebuffer, &view.ssrFramebuffer, &view.ssrBlurFramebuffer,
+            &view.fixedResFramebuffer, &view.postSceneFramebuffer, &view.postProcessFramebuffer[0],
+            &view.postProcessFramebuffer[1], &view.postProcessFramebuffer[2], &view.msaaFramebuffer,
+            &view.msaaResolveFramebuffer, &view.sceneColorRedirect})
+        count += framebuffer->isCreated() ? 1u : 0u;
+    count += (uint32_t)view.postScaledTargets.size();
+    for (const PostChainTargets* chain : {&view.bloomTargets, &view.blurTargets, &view.halationTargets, &view.dofTargets})
+        count += chain->isCreated() ? 1u : 0u;
+    count += view.cortao ? 1u : 0u;
+    count += view.lightingTargets ? 1u : 0u;
+    count += (uint32_t)view.waterReflections.size();
+    count += (uint32_t)canvasLayers.size();
+    count += (uint32_t)cameraShadows.size();
+    return count;
 }
 
 bool RenderSystem::ensureSceneColorRedirect(unsigned int width, unsigned int height){
@@ -16152,9 +16399,12 @@ void RenderSystem::destroyMesh(Entity entity, MeshComponent& mesh, bool clearAss
         }
 
         if (instmesh){
-            //Destroy instmesh buffer
+            // the frame's instance bytes go; the layout stays: the Instanced Mesh owns it
+            // (MeshSystem::onComponentAdded made it once), not the mesh's load, so a structural
+            // reload (prepareMeshForDataReload) drew the instanced variant with its instance
+            // inputs unfed
             if (!preserveAssets){
-                instmesh->buffer.clearAll();
+                instmesh->buffer.setData(nullptr, 0);
             }
             instmesh->buffer.getRender()->destroyBuffer();
             instmesh->vatBuffer.getRender()->destroyBuffer();
@@ -16321,6 +16571,8 @@ void RenderSystem::prepareMeshForDataReload(Entity entity, MeshComponent& mesh){
 }
 
 bool RenderSystem::loadUI(Entity entity, UIComponent& ui, uint16_t pipelines, bool isText){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("UI", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
 
     if (!Engine::isViewLoaded()) 
         return false;
@@ -16614,6 +16866,8 @@ void RenderSystem::destroyUI(Entity entity, UIComponent& ui){
 }
 
 bool RenderSystem::loadPoints(Entity entity, PointsComponent& points, uint16_t pipelines){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("points", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
 
     if (!Engine::isViewLoaded()) 
         return false;
@@ -16923,6 +17177,8 @@ void RenderSystem::updateLinesGeometry(Entity entity, LineRendererComponent& lin
 
 template<typename T>
 bool RenderSystem::loadRibbonRender(Entity entity, T& component, uint16_t pipelines, uint64_t ribbonVariant, BufferUsage usage){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("line or trail ribbon", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
     (void)entity;
     ObjectRender& render = component.render;
 
@@ -17270,6 +17526,8 @@ bool RenderSystem::drawTrail(Entity entity, TrailRendererComponent& trail, Trans
 }
 
 bool RenderSystem::loadLines(Entity entity, LineRendererComponent& lines, uint16_t pipelines){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("lines", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
 
     if (!Engine::isViewLoaded()) 
         return false;
@@ -17686,6 +17944,8 @@ namespace {
 }
 
 bool RenderSystem::loadSky(Entity entity, SkyboxComponent& sky, uint16_t pipelines){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("sky", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
 
     if (!Engine::isViewLoaded()) 
         return false;	
@@ -17965,10 +18225,13 @@ bool RenderSystem::applyPassScissor(Entity entity, Signature signature, Transfor
         }
     }
 
-    // an Image clips its children to its patch margins, except a Button's: its label is clipped by
-    // the Button's ancestors only (a short 9-patch button would cut its glyphs, as Unity never does)
-    if (signature.test(scene->getComponentId<ImageComponent>()) && !signature.test(scene->getComponentId<ButtonComponent>())){
-        ImageComponent& img = scene->getComponent<ImageComponent>(entity);
+    // an Image with Clip Children clips its children to its patch margins (#982), except a Button's:
+    // its label is clipped by the Button's ancestors only (a short 9-patch button would cut its
+    // glyphs, as Unity never does)
+    ImageComponent* clipping = signature.test(scene->getComponentId<ImageComponent>()) && !signature.test(scene->getComponentId<ButtonComponent>())
+        ? &scene->getComponent<ImageComponent>(entity) : nullptr;
+    if (clipping && clipping->clipChildren){
+        ImageComponent& img = *clipping;
 
         *scissor.rect = getScissorRect(layout, img, transform, colorPassViewport);
         // applied or not: a clipped away element still passes the empty rect down
@@ -17982,10 +18245,11 @@ bool RenderSystem::applyPassScissor(Entity entity, Signature signature, Transfor
 }
 
 Rect RenderSystem::getScissorRect(RectTransformComponent& layout, ImageComponent& img, Transform& transform, const Rect& passViewport){
-    float localLeft = (float) img.patchMarginLeft;
-    float localTop = (float) img.patchMarginTop;
-    float localRight = (float) layout.width - (float) img.patchMarginRight;
-    float localBottom = (float) layout.height - (float) img.patchMarginBottom;
+    // the margins as drawn (Pixels Per Unit Multiplier, #981)
+    float localLeft = screenPatchMargin(img, img.patchMarginLeft);
+    float localTop = screenPatchMargin(img, img.patchMarginTop);
+    float localRight = (float) layout.width - screenPatchMargin(img, img.patchMarginRight);
+    float localBottom = (float) layout.height - screenPatchMargin(img, img.patchMarginBottom);
 
     if (localRight < localLeft)
         localRight = localLeft;
@@ -20911,10 +21175,8 @@ void RenderSystem::updateInstancedMeshView(Entity entity, MeshComponent& mesh, I
             (inverseModel * fadeEyePosition) : fadeEyePosition;
     }
 
-    // a Particle System's sort mode: by distance (opaque too) or its own order
-    const InstanceSortMode particleSort = instmesh.particle.alignment != InstanceAlignment::None ? instmesh.particle.sort : InstanceSortMode::Auto;
-    bool sortTransparentInstances = batchSort && ((mesh.isTransparent() && particleSort == InstanceSortMode::Auto) ||
-                                                  particleSort == InstanceSortMode::ByDistance);
+    // back to front from the main camera (blended, or By Distance also when opaque)
+    bool sortTransparentInstances = batchSort && instanceSortMode(instmesh, mesh) == InstanceSortMode::ByDistance;
     // instances that face or scale with the camera are rebuilt when it moves
     const bool cameraBound = instmesh.instancedBillboard || instmesh.particle.cameraDependent();
 
@@ -22470,6 +22732,7 @@ void RenderSystem::render2DShadows(){
 }
 
 void RenderSystem::draw(){
+    undrawnFrames = 0;
     // the main view's next frame: its fades move on, the last frame's detail level stats are done
     advanceLodView(primaryView.lodView, primaryView.lodClock);
     primaryView.lodStatsDone = primaryView.lodStats;
@@ -23087,11 +23350,16 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         return SystemRender::getUniformSkippedDraws() + SystemRender::getDescriptorSkippedDraws() +
                ObjectRender::getWaitingDrawCount() + unavailableDepthDraws + batcher.getStats().runsSkipped;
     };
+    // A render-to-texture scene camera shares its view with the display's UI-only pass (the
+    // default camera, drawsWorldThrough). Only the camera that draws the view's world may release
+    // its effects' targets or reset their stats, else that pass frees what the world pass just drew
+    // and makes it again next frame (#1197).
+    const bool ownsView = isMainCamera && (passWorld || !primaryPass || pass.entity == scene->getFrameCamera());
     bool gbufferComplete = true;
     bool useSSR = false;
     FramebufferRender* ssrDestination = nullptr;
     // the view's SSR stats are this frame's: none until its G-buffer pass runs (get_render_stats)
-    if (isMainCamera)
+    if (ownsView)
         rv().ssr.stats.valid = false;
     if (isMainCamera && passWorld && scene->isSSREnabled() && (target || pass.renderToTexture || useFixedRes || useUber || swapchainRedirect)){
         loadSSR();
@@ -23126,7 +23394,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     TextureRender* ssrReflection = nullptr;
     // the SSR targets of a view that draws no SSR go (SSR off; a pass without SSR's conditions),
     // a layer scene's too
-    if (isMainCamera && !useSSR)
+    if (ownsView && !useSSR)
         releaseSSRTargets();
 
     // Reuse packed opaque depth from the G-buffer only when the visible geometry
@@ -23197,7 +23465,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     passPrepassNormals = !gbufferMatches && (useCavity || (useCortao && prepassNormalsReady));
     passNormalsDepth = nullptr;
     passNormalsTexture = nullptr;
-    if (cavityHeld && isMainCamera && !passPrepassNormals)
+    if (cavityHeld && ownsView && !passPrepassNormals)
         releaseCavityTargets(rv());
 
     // what the uber pass reads: the scene colour pass or SSR write it (the fixed-resolution
@@ -23296,10 +23564,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // image or a letterboxed view can all differ from the window and from one another.
     TextureRender* postDepth = nullptr;
     TextureRender* postVisibility = nullptr;
-    // A render-to-texture main camera can also have a UI-only display pass.
-    // Only the camera that owns this view may invalidate its history and stats.
-    const bool ownsSSAO = isMainCamera && (passWorld || !primaryPass || pass.entity == scene->getFrameCamera());
-    if (ownsSSAO){
+    // (the display's UI-only pass leaves the world pass's AO history and stats: ownsView)
+    if (ownsView){
         SSAOFrameStats& stats = rv().ssaoStats;
         stats = {};
         stats.valid = true;
@@ -24592,7 +24858,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
 
     // what the frame's own view drew of Cavity (get_post_processing_status; destroyCavity left
     // the default while it is off)
-    if (cavityHeld && isMainCamera && &rv() == &primaryView){
+    if (cavityHeld && ownsView && &rv() == &primaryView){
         cavityStatus = CavityStatus();
         if (useCavity){
             const PostProcessingSettings& settings = postSettings();
@@ -24655,7 +24921,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     if (usePostProcess){
         chainResult = renderPostProcess(postDestination, uberReadsChain, postDepth, postVisibility);
     }
-    if (ownsSSAO && rv().ssaoStats.active){
+    if (ownsView && rv().ssaoStats.active){
         SSAOFrameStats& stats = rv().ssaoStats;
         stats.receivers = ObjectRender::getTaggedSubmissionCount() - receiversBefore;
         if (!stats.receivers && !*stats.reason)
@@ -24663,7 +24929,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     }
     // The Scene and Game cameras can use different post settings. Keep the
     // overlap hint with the frame that actually received both effects.
-    if (ownsSSAO && useCavity && rv().ssaoStats.active && rv().ssaoStats.receivers){
+    if (ownsView && useCavity && rv().ssaoStats.active && rv().ssaoStats.receivers){
         const auto& post = postSettings();
         rv().ssaoStats.cavityValleys = !post.cavityDebug &&
             ((post.cavityType != CavityType::WORLD && post.cavityScreenValley > 0.0f) ||
@@ -25913,14 +26179,14 @@ void RenderSystem::buildViewInstances(RenderView& view, CameraComponent& camera,
             count = (instmesh.renderBounds.size() < instmesh.numVisible) ? 0 : instmesh.numVisible;
         }
 
-        // blended batches go back to front from this camera, 2D keeps its layering; a Particle
-        // System keeps its own order (the age sorts) or sorts by distance (also when opaque)
-        const InstanceSortMode particleSort = instmesh.particle.alignment != InstanceAlignment::None ? instmesh.particle.sort : InstanceSortMode::Auto;
+        // blended batches go back to front from this camera, 2D keeps its layering; a Keep sort
+        // or a commuting blend keeps the list's order, By Distance sorts also when opaque
+        const InstanceSortMode sortMode = instanceSortMode(instmesh, *mesh);
         InstanceOrder order = InstanceOrder::NEAREST;
         Vector3 direction = Vector3::ZERO;
-        if (!sortsByDistance(camera) || particleSort == InstanceSortMode::Keep){
+        if (!sortsByDistance(camera) || sortMode == InstanceSortMode::Keep){
             order = InstanceOrder::KEEP;
-        }else if (mesh->isTransparent() || particleSort == InstanceSortMode::ByDistance){
+        }else if (sortMode == InstanceSortMode::ByDistance){
             order = InstanceOrder::BACK_TO_FRONT;
             direction = towardCamera;
         }
@@ -26034,6 +26300,7 @@ void RenderSystem::renderViewMirrors(RenderView& view, CameraComponent& camera){
 }
 
 void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
+    undrawnFrames = 0;
     if (!Engine::isViewLoaded() || !desc.target)
         return;
     if (desc.viewRect.getWidth() <= 0.0f || desc.viewRect.getHeight() <= 0.0f)
@@ -26564,3 +26831,4 @@ void RenderSystem::drawVfxScreen(const Rect& viewport, PipelineType pip, int msa
 }
 
 #endif // JASPERENGINE_VFX_ENABLED
+

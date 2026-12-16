@@ -45,6 +45,7 @@
 #include "audio/AudioMarkers.h"
 #include "subsystem/CameraControlSystem.h"
 #include "audio/AudioMixer.h"
+#include "audio/Microphone.h"
 #if JASPERENGINE_SOUND_LAYER
 #include "audio/MusicPlayer.h"
 #include "object/sound/Audio.h"
@@ -145,6 +146,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -172,6 +174,46 @@ std::vector<Scene*>& Engine::sceneList(){
 std::unordered_set<Scene*>& Engine::oneTimeScenes(){
     static auto* value = new std::unordered_set<Scene*>();
     return *value;
+}
+
+std::vector<Scene*>& Engine::parkedScenes(){
+    static auto* value = new std::vector<Scene*>();
+    return *value;
+}
+
+namespace {
+    // whether parkedScenes() holds any: the frame looks at the list only then
+    std::atomic<bool> engineHasParkedScenes{false};
+}
+
+void Engine::parkSceneLocked(Scene* scene){
+    if (!scene || std::find(parkedScenes().begin(), parkedScenes().end(), scene) != parkedScenes().end())
+        return;
+    parkedScenes().push_back(scene);
+    engineHasParkedScenes.store(true, std::memory_order_relaxed);
+}
+
+void Engine::unparkSceneLocked(Scene* scene){
+    parkedScenes().erase(std::remove(parkedScenes().begin(), parkedScenes().end(), scene), parkedScenes().end());
+    engineHasParkedScenes.store(!parkedScenes().empty(), std::memory_order_relaxed);
+}
+
+void Engine::forgetParkedScene(Scene* scene){
+    std::lock_guard<std::mutex> lock(sceneListMutex());
+    unparkSceneLocked(scene);
+}
+
+// A drawn frame's tick of the scenes out of the draw list: one that stays undrawn long enough
+// gives back its render targets, then leaves the list (RenderSystem::tickUndrawn)
+void Engine::tickParkedScenes(){
+    if (!engineHasParkedScenes.load(std::memory_order_relaxed))
+        return;
+    std::lock_guard<std::mutex> lock(sceneListMutex());
+    std::vector<Scene*>& parked = parkedScenes();
+    parked.erase(std::remove_if(parked.begin(), parked.end(), [](Scene* scene){
+        return scene->getSystem<RenderSystem>()->tickUndrawn();
+    }), parked.end());
+    engineHasParkedScenes.store(!parked.empty(), std::memory_order_relaxed);
 }
 
 std::mutex& Engine::sceneListMutex(){
@@ -395,6 +437,10 @@ namespace {
     bool focusLossSeen = false;
     // systemPause's own focus loss: the pause asks instead ("app_paused")
     bool focusLossFromPause = false;
+    // the window got the focus back while the OS held the pause (Android: the notification shade
+    // gone after a tap on one of another app's notifications, before that app covers the game):
+    // no resume, but the focus systemResume brings after onResume
+    bool focusGainWhilePaused = false;
     // the first frame of a Play warns once when nothing subscribes
     bool pauseRequestCheckPending = true;
 
@@ -422,7 +468,13 @@ void Engine::setScene(Scene* scene){
 
         mainChanged = mainScene != scene;
         if (mainScene){
-            sceneList().erase(std::remove(sceneList().begin(), sceneList().end(), mainScene), sceneList().end());
+            auto listed = std::remove(sceneList().begin(), sceneList().end(), mainScene);
+            // (only a scene still listed: after setScene(nullptr) mainScene names one already out,
+            // which may be deleted since)
+            const bool wasListed = listed != sceneList().end();
+            sceneList().erase(listed, sceneList().end());
+            if (wasListed && mainScene != scene)
+                parkSceneLocked(mainScene);
         }
 
         if (scene){
@@ -432,6 +484,7 @@ void Engine::setScene(Scene* scene){
             //main scene is allways first scene
             sceneList().insert(sceneList().begin(), scene);
             mainScene = scene;
+            unparkSceneLocked(scene);
         }
     }
 
@@ -483,6 +536,7 @@ void Engine::addSceneLayer(Scene* scene){
         if (scene && (it == sceneList().end())) {
             sceneList().push_back(scene);
             linked = true;
+            unparkSceneLocked(scene);
         }
     }
 
@@ -509,6 +563,7 @@ void Engine::executeSceneOnce(Scene* scene) {
             if (it == sceneList().end()) {
                 sceneList().push_back(scene);
                 linked = true;
+                unparkSceneLocked(scene);
             }
         }
     }
@@ -536,6 +591,7 @@ void Engine::removeScene(Scene* scene){
             if (it != sceneList().end()) {
                 sceneList().erase(it);
                 unlinked = true;
+                parkSceneLocked(scene);
             }
 
             if (mainScene == scene){
@@ -578,6 +634,7 @@ void Engine::removeAllSceneLayers(bool removeOneTimeScenes){
                         return false;
 
                     // Remove all other scenes
+                    parkSceneLocked(scene);
                     return true;
                 }),
             sceneList().end()
@@ -607,6 +664,8 @@ void Engine::removeAllScenes(){
     {
         std::lock_guard<std::mutex> lock(sceneListMutex());
 
+        for (Scene* scene : sceneList())
+            parkSceneLocked(scene);
         sceneList().clear();
         mainScene = NULL;
         oneTimeScenes().clear();
@@ -2462,8 +2521,13 @@ void Engine::systemInit(int argc, char* argv[], System* system, bool startProjec
     lastTime = 0;
     updateTimeCount = 0;
     viewLoaded = false;
+    // a run before this one in the process (Android: an activity made again) may have ended paused:
+    // the mixer's platform pause is the process's, and this run's resume would find nothing to undo
+    if (paused)
+        AudioSystem::setPlatformPaused(false);
     paused = false;
     osPaused = false;
+    focusGainWhilePaused = false;
     nativePaused = false;
     focused = true;
     visible = true;
@@ -2929,6 +2993,9 @@ void Engine::runFrame(bool draw){
     const bool audioHeld = paused || simulationHeld || gameTimeHeld || (!onUpdate.isEnabled() && AudioSystem::getOutputMode() == AudioOutputMode::Deterministic);
     // (a hit-stop does not reach the audio: its scaled values follow the unfrozen delta)
     AudioMixer::update(audioHeld ? 0.0 : unfrozenDeltatime, audioHeld ? 0.0 : frameTime);
+    // the microphone's permission answers, a recording that ended, the test source's frames (one
+    // test when nothing records or waits)
+    Microphone::update(unscaledDeltatime);
 
     // timers: what other threads posted, then the real clock (runs paused or loading too)
     Scheduler& scheduler = Scheduler::game();
@@ -3327,6 +3394,10 @@ void Engine::runFrame(bool draw){
         }
     }
 
+    // the scenes out of the draw list age by drawn frames; nothing to do while there are none
+    if (draw)
+        tickParkedScenes();
+
     {
         JE_PROFILE_SCOPE("Commit");
         SystemRender::commit();
@@ -3371,6 +3442,7 @@ void Engine::runFrame(bool draw){
                 auto sceneIt = std::find(sceneList().begin(), sceneList().end(), scene);
                 if (sceneIt != sceneList().end()) {
                     sceneList().erase(sceneIt);
+                    parkSceneLocked(scene);
                 }
             }
 
@@ -3663,6 +3735,8 @@ void Engine::systemShutdown(){
     MediaCache::shutdown();
     // native calls end without their callbacks, the event handlers go
     NativeBridge::shutdown();
+    // the recording stops and its clips and Lua callbacks go
+    Microphone::shutdown(Microphone::StopReason::PlayStopped);
     MainThreadQueue::clear();
     LuaBinding::cleanup();
 
@@ -3705,6 +3779,10 @@ void Engine::systemPause(){
     focusLossFromPause = false;
     osPaused = true;
     applyPause();
+    // the accelerometer does not drain the battery in the background
+    Input::pauseSensors(true);
+    // mobile OSes stop a background app's capture: the game hears of it on resume (Microphone.onStopped)
+    Microphone::onPause();
     // Pause On Focus Loss: a pause no focus loss announced asks once (after onPause)
     if (!focusLossSeen){
         focusLossSeen = true;
@@ -3717,6 +3795,12 @@ void Engine::systemResume(){
     if (input::InputRecorder::isActive()) input::InputRecorder::record(input::RecordedEvent::of(input::RecordKind::Resume));
     osPaused = false;
     applyPause();
+    Input::pauseSensors(false);
+    // coming back: the resume goes first (OnApplicationPause(false), then OnApplicationFocus(true))
+    if (focusGainWhilePaused){
+        focusGainWhilePaused = false;
+        systemFocus(true);
+    }
 }
 
 void Engine::setNativePause(bool held){
@@ -3774,12 +3858,13 @@ void Engine::applyPause(){
 }
 
 void Engine::systemFocus(bool hasFocus){
+    // only the OS's resume ends its pause: a focus that comes and goes meanwhile is kept for it
+    if (osPaused){
+        focusGainWhilePaused = hasFocus;
+        return;
+    }
     if (hasFocus == focused) return;
     if (input::InputRecorder::isActive()) input::InputRecorder::record(input::RecordedEvent::of(hasFocus ? input::RecordKind::FocusGained : input::RecordKind::FocusLost));
-    // coming back: the resume goes first (OnApplicationPause(false), then OnApplicationFocus(true))
-    if (hasFocus && osPaused){
-        systemResume();
-    }
     focused = hasFocus;
     {
         const diag::journal::Field fields[] = {{"focused", hasFocus}};
@@ -3888,6 +3973,7 @@ void Engine::applySimulatedSafeArea(){
 
 void Engine::resetApplicationState(){
     osPaused = false;
+    focusGainWhilePaused = false;
     nativePaused = false;
     if (paused){
         paused = false;
@@ -5377,6 +5463,12 @@ void Engine::systemGamepadAxisMove(int gamepad, int axis, float value){
     }
     gamepadUI.gameAxes[id] = value;
     Engine::onGamepadAxisMove.call(gamepad, axis, value);
+}
+
+void Engine::systemAcceleration(float x, float y, float z){
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return;
+    if (input::InputRecorder::isActive() && !input::InputRecorder::record(input::accelerationRecord(x, y, z))) return;
+    Input::addAccelerationSample(Vector3(x, y, z));
 }
 
 const char* Engine::backSourceName(BackSource source){

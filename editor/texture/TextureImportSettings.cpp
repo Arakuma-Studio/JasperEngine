@@ -486,6 +486,8 @@ std::string ResolvedTextureSettings::canonical() const{
         out << ",\"removeSunDisc\":1";
     if (convolution != TextureConvolution::None)
         out << ",\"convolution\":\"" << textureConvolutionName(convolution) << "\"";
+    if (cpuCopy)
+        out << ",\"cpuCopy\":1";
     out << "}";
     return out.str();
 }

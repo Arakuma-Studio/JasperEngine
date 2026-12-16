@@ -651,6 +651,52 @@ TEST_F(SafeAreaTest, ComponentInAScaledUIKeepsTheScreenFractions) {
     EXPECT_NEAR((float)layout.height, ui.y * 925.0f / 1000.0f, 1.0f);
 }
 
+// #1139: a scaled UI whose height has a fraction (2161.08) lays a stretched root out a whole unit
+// taller (2162); a Safe Area panel in it, without insets, ends at the root's edge: anchor 1, not
+// 2161.08 / 2162 (a portrait Game view saved 0.9999461 for 1)
+TEST_F(SafeAreaTest, ComponentInAFractionalUIEndsAtItsParentsEdge) {
+    view(1000, 2001, 500, 1000, Scaling::FITWIDTH);
+    Scene scene;
+    const Entity camera = scene.createEntity();
+    scene.addComponent<Transform>(camera, Transform());
+    CameraComponent cameraComponent;
+    cameraComponent.type = CameraType::CAMERA_UI;
+    scene.addComponent<CameraComponent>(camera, cameraComponent);
+    scene.setCamera(camera);
+    CanvasScalerSettings scaler;
+    scaler.mode = UIScaleMode::ScaleWithScreenSize;
+    scaler.referenceResolution = Vector2(1080, 1920);
+    scaler.screenMatchMode = ScreenMatchMode::Expand;
+    scene.setCanvasScaler(scaler);
+    scene.setCanvasScalerUseProjectDefault(false);
+    scene.updateCameraSize();
+    ASSERT_TRUE(scene.isUIScaled());
+    UISystem* ui = scene.getSystem<UISystem>().get();
+    const float uiHeight = ui->getCanvasSize().y;
+    ASSERT_GT(std::ceil(uiHeight) - uiHeight, 0.01f) << "a UI height with a fraction: " << uiHeight;
+
+    Entity root = uiElement(scene, NULL_ENTITY, 10, 10);
+    RectTransformComponent& rootLayout = scene.getComponent<RectTransformComponent>(root);
+    rootLayout.usingAnchors = true;
+    rootLayout.anchorPointRight = 1.0f;
+    rootLayout.anchorPointBottom = 1.0f;
+    Entity panel = uiElement(scene, root, 10, 10);
+    scene.addComponent<SafeAreaComponent>(panel, SafeAreaComponent());
+    ui->update(0);
+    // the panel reads its parent's world rect: placed by this update, its matrix by the next
+    Transform& rootTransform = scene.getComponent<Transform>(root);
+    rootTransform.modelMatrix = Matrix4::translateMatrix(rootTransform.position);
+    ui->update(0);
+
+    ASSERT_EQ(rootLayout.height, (unsigned int)std::ceil(uiHeight));
+    const RectTransformComponent& layout = scene.getComponent<RectTransformComponent>(panel);
+    EXPECT_EQ(layout.anchorPointLeft, 0.0f);
+    EXPECT_EQ(layout.anchorPointTop, 0.0f);
+    EXPECT_EQ(layout.anchorPointRight, 1.0f);
+    EXPECT_EQ(layout.anchorPointBottom, 1.0f);
+    EXPECT_EQ(layout.height, rootLayout.height);
+}
+
 TEST_F(SafeAreaTest, ComponentUnderASmallerParentClamps) {
     view(1000, 2000, 500, 1000, Scaling::FITWIDTH);
     Screen::setPlatformSafeArea(EdgeInsets(20, 100, 40, 50));

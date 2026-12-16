@@ -30,7 +30,8 @@ namespace jasperengine::editor {
 
     // SourceFile: the reference reads the source file itself (HTML UI images, terrain surface layers)
     // Lookup: a shader reads its texels exactly (a palette, a lookup table): lossless, no mips
-    enum class TextureSlot : uint8_t { Color, Normal, Occlusion, LinearData, Sprite, UI, CpuReadable, Cube, SourceFile, Lookup };
+    // CubeFace: a face of a six-file cube (Skybox, Reflection Probe): IBL reads its pixels on the CPU
+    enum class TextureSlot : uint8_t { Color, Normal, Occlusion, LinearData, Sprite, UI, CpuReadable, Cube, SourceFile, Lookup, CubeFace };
 
     // one reference, classified
     struct TextureReferenceUse {
@@ -48,6 +49,10 @@ namespace jasperengine::editor {
         // R3: a reference reads the pixels on the CPU
         bool cpuReadable = false;
         std::string cpuReason;
+        // a face of a six-file cube: its cook keeps the GPU format and carries the small RGBA8 copy
+        // IBL reads (a one-file cube's cook has its own)
+        bool cpuCopy = false;
+        std::string cpuCopyReason;
         // a reference reads the source file itself (terrain layers, HTML UI images, a glTF's
         // external images): exports ship the source
         bool readsSource = false;
@@ -103,8 +108,9 @@ namespace jasperengine::editor {
         // sprite strip, linear data, colour), and Cube and Lookup when the line says so
         static std::vector<TextureSlot> manifestTextureSlots(const ShaderManifestTexture& texture);
 
-        // R2's warning: a reference that does not fit the stored type ("a colour slot binds this
-        // normal map: ...")
+        // R2's warning: references that do not fit the stored type, one line per kind with the
+        // first reference, the count of the others and the type that ends it ("a normal slot
+        // binds this default texture: ... (and 22 more reference(s)); its type normal ends it, ...")
         static std::vector<std::string> conflicts(TextureImportType type, const TextureInference& references);
         // the type of a slot ("normal" for Normal ...), for messages
         static const char* slotName(TextureSlot slot);

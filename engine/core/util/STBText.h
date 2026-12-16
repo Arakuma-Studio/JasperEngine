@@ -125,6 +125,9 @@ namespace jasperengine {
         STBText(const STBText&) = delete;
         STBText& operator=(const STBText&) = delete;
 
+        // false when load() could not open the primary font
+        bool isLoaded() const { return fontLoaded; }
+
         float getAscent();
         float getDescent();
         float getLineGap();
@@ -150,6 +153,12 @@ namespace jasperengine {
                         std::vector<CharExtent>& charExtents,
                         unsigned int& width, unsigned int& height, bool fixedWidth, bool fixedHeight, bool multiline, bool invert,
                         std::vector<TextGlyphInfo>* glyphInfo = nullptr);
+        // the box createText gives the text when its glyphs are laid out at another raster scale and SDF
+        // padding (getTextOptions at another canvas scale), without a raster or an atlas: what a save
+        // writes for a Text sized to its content, whatever scale the view draws it at (#1139). Only the
+        // sizes that are not fixed change; the font's own scale stays as loaded.
+        void measureBox(const std::string& text, unsigned int fontSize, float rasterScale, int sdfPadding,
+                        unsigned int& width, unsigned int& height, bool fixedWidth, bool fixedHeight, bool multiline);
 
         // S93 Auto Size: the size of the text laid out at another font size, without a glyph
         // raster or an atlas: its widest line's advances and its lines' height (text pixels);

@@ -736,6 +736,10 @@ namespace jasperengine{
         // drawn in the transparent queue (the derived value with autoTransparency, else the
         // authored one)
         bool isTransparent() const { return autoTransparency ? derivedTransparent : transparent; }
+        // set at load (runtime): every submesh blends additive or multiply with no depth write, no
+        // stencil and no extra pass, so the order its instances draw in cannot change the picture
+        // and an Instanced Mesh's Auto sort leaves them unsorted
+        bool orderFreeBlend = false;
         // what its arrays hold outside the component (ComponentArray::arrayHeapBytes)
         size_t arrayHeapBytes() const {
             size_t bytes = submeshes.storageBytes() + eBuffers.storageBytes() + bonesMatrix.storageBytes();

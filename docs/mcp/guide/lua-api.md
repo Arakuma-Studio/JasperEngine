@@ -222,18 +222,14 @@ A changed `default` reaches values the scenes store only under `scripting.change
 A data class name wins over a script of the same name. The Inspector shows a list as rows with Add (+),
 reorder and Remove, and a Data Asset field as a picker of the class's assets.
 
-Wrapper class names accepted as `type` (case-insensitive): `GameObject`, `Camera`, `Light`,
-`Light2D`, `ShadowCaster2D`, `CapsuleShadowCaster`, `Mesh`, `Primitive`, `Mirror`, `Terrain`, `Tilemap`, `Model`,
-`MeshPolygon`, `Points`, `LineRenderer`, `TrailRenderer`, `Sprite`, `AudioSource`, `RectTransform`,
-`LayoutGroup`, `Polygon`, `Text`, `Image`, `Button`, `Panel`, `Scrollbar`, `Progressbar`,
-`InputField`, `Bone`, `Fog`, `FogZone`, `PostProcessingVolume`, `LocalVolumetricFog`, `VolumetricClouds`, `Skybox`, `ReflectionProbe`, `FluidSimulation`, `Rigidbody2D`, `Joint2D`, `CharacterController2D`,
-`Rigidbody`, `Joint3D`, `CharacterController`, `Action`, `Tween`, `AlphaTween`, `ColorTween`, `PositionTween`,
-`RotationTween`, `ScaleTween`, `Animation`, `ParticleSystem`, `SpriteAnimation`,
-`KeyframeTracks`, `MorphTracks`, `LatticeTracks`, `RotateTracks`, `ScaleTracks`, `TranslateTracks`, `Spline`, `SplineExtrude`,
-`SplineInstantiate`, `SplineAnimate`, `EntityHandle`.
+Wrapper class names accepted as `type` (case-insensitive): every wrapper class over a GameObject (section 4):
+the names `getComponent` takes (`Camera`, `Sprite`, `Animator`, `Rigidbody2D`...), and `GameObject`,
+`Primitive` and `EntityHandle`.
 An unknown name falls back to `EntityHandle` (with a warning in the log).
 
-The wrapper only wraps the entity; it does not check the entity really has that component.
+The wrapper only wraps the entity; it does not check the entity really has that component. A wrapper
+that would add its component when made (`Animator`, `Grid`, `CanvasGroup`, `SortingGroup`...) is an
+`EntityHandle` instead (with a warning in the log) for a GameObject without it: a reference never changes the scene.
 Pick the type that matches the referenced object (a sprite -> `"Sprite"`, a label -> `"Text"`,
 a sound -> `"AudioSource"`).
 
@@ -365,6 +361,7 @@ RegisterEvent(self, self.scene:getPhysicsSystem().beginContact2D, "onBeginContac
 | `Image(...):getUIComponent()` (any UI element) | `onClick` (released over the element while interactable: a button's click), `onDoubleClick`, `onPointerDown`, `onPointerUp`, `onPointerMove`, `onPointerEnter`, `onPointerLeave`, `onDragStart`, `onDrag`, `onDragEnd` | `x, y` |
 | same | `onGetFocus`, `onLostFocus` | none |
 | `Scrollbar(...):getScrollbarComponent()` | `onChange` | `step` |
+| `Slider(...):getSliderComponent()` | `onValueChanged` (a drag, or `slider.value` changing it) | `value` |
 | `Panel(...):getPanelComponent()` | `onMove` / `onResize` | none / `width, height` |
 | `InputField(...):getInputFieldComponent()` | `onChange`, `onSubmit` | none |
 | `Action(...):getActionComponent()` (any Action/Tween/Animation entity) | `onStart`, `onPause`, `onStop`, `onStep` | none |
@@ -661,6 +658,10 @@ Functions:
 | `Input.isGamepadConnected(id)`, `Input.getGamepadName(id)`, `Input.isGamepadButtonPressed(id, button)`, `Input.getGamepadAxis(id, axis)`, `Input.numGamepads()`, `Input.getGamepadId(index)` | gamepad |
 | `Input.getModifiers()` | bitmask of `Input.MODIFIER_*` |
 | `Input.deviceOrientation` (property) | `DeviceOrientation.*`: how the device is held; `Unknown` on desktops and flat Android devices |
+| `Input.acceleration` (property) | `Vector3`, the accelerometer in g (x right, y up, z toward you; face up `(0, 0, -1)`), turned with `Screen.orientation` while `Input.compensateSensors`. The first read starts the sensor and reads `(0, 0, 0)` until its first sample: calibrate once `Input.accelerationEventCount > 0`. `(0, 0, 0)` without an accelerometer |
+| `Input.accelerationEventCount` (property) | integer, accelerometer samples this frame (starts the sensor too) |
+| `Input.hasAccelerometer` (property) | bool: false on desktops and on the web until a sample comes |
+| `Input.compensateSensors` (property) | bool, default true (Unity's): `acceleration` turned with the screen orientation; false: the device's frame |
 
 Unity-style polling with edges, touches and input actions (details: `jasper://docs/input`).
 `key` is an `Input.KEY_*` code or a control name (`"space"`, `"a"`, `"left_shift"`,
@@ -1503,6 +1504,23 @@ Audio.mark("doc test")
 assert(type(Audio.isCapturing()) == "boolean")
 ```
 
+`Microphone` (static, Unity's Microphone; off until Project Settings > Player > Microphone Usage
+Description is set, then on every platform): `Microphone.permission` ("granted", "denied", "undetermined",
+"not_declared", "unavailable"); `Microphone.requestPermission(function(granted, permission) end)` shows the OS
+prompt when undetermined and answers on a later frame; `Microphone.start({device, seconds = 10 (at most
+`Microphone.maxSeconds`, 60), loop = false, sampleRate = 0 (the output's)})` -> true, or false and the reason;
+`Microphone.stop()`; `isRecording`, `position` (frames), `seconds`, `sampleRate`, `level` and `peak` (0..1, the
+last few milliseconds: a threshold on `level` tells speech from silence), `devices`, `stopReason`;
+`Microphone.onStopped = function(reason) end` ("full", "paused", "device_lost"); `Microphone.createClip(name
+[, fromSeconds [, lengthSeconds]])` -> "microphone:<name>" for `AudioSource:loadSound` (its `pitch` plays it higher
+and shorter), or nil and the reason; `Microphone.releaseClip(name)`. Rules: `jasper://docs/audio` 8.
+
+```lua run
+assert(type(Microphone.permission) == "string")
+assert(Microphone.isRecording == false)
+assert(Microphone.maxSeconds == 60)
+```
+
 The music (one track that survives scene loads; `jasper://docs/sound` Music): `Audio.playMusic(eventOrClip [, opts])`
 -> bool (a clip, or a Sound Event played as a playlist; `opts = {crossfade = 0 (s, equal power), sync = "now" | "beat"
 | "bar" | "section_end" (the playing track's next one), snapshot = "Combat" (reached at the switch), snapshotSeconds
@@ -1511,7 +1529,11 @@ ignoreListenerPause = false}`; the playing track again does nothing; false for a
 `Audio.stopMusic([fade [, {sync}]])`, `Audio.advanceMusic()` -> bool (the section ends at its next loop end),
 `Audio.playStinger(eventOrClip [, sync = "beat"])` -> `SoundHandle` (on the next beat or bar, owned by the music),
 `Audio.getMusic()` -> string, `Audio.getMusicTime()` -> seconds, `Audio.getMusicPosition()` -> `{section, bar, beat,
-beatFraction, bpm, beatsPerBar}` or nil (no music or no tempo). `Audio.setMusicVolume(volume [, seconds])` and
+beatFraction, bpm, beatsPerBar}` or nil (no music or no tempo). For visuals that follow the beat (a pulse, a
+progress bar) read `Audio.getMusicSmoothPosition()` / `Audio.getMusicSmoothTime()`: the same values moving smoothly
+between the device's mix callbacks (the exact ones step by a device block, 120 ms on some phones). Never schedule
+from them: they trail the mix by up to one block, are not latency-compensated (`AudioSystem.getOutputLatency()`), and
+equal the exact ones on the deterministic and null drivers. `Audio.setMusicVolume(volume [, seconds])` and
 `Audio.setMusicPitch(pitch [, seconds])` change the music live (a duck, a slow motion): on the playing track and every
 later one, reached linearly over unscaled `seconds` (default 0); the pitch moves the beats, the callbacks and
 `getMusicTime` with it. `Audio.getMusicVolume()`, `Audio.getMusicPitch()` (1 and 1 at each Play's start). `Audio.onMusicBeat` (bar, beat) and
@@ -1522,6 +1544,7 @@ with one warning.
 ```lua run
 assert(Audio.getMusic() == "")
 assert(Audio.getMusicPosition() == nil)
+assert(Audio.getMusicSmoothPosition() == nil and Audio.getMusicSmoothTime() == 0)
 assert(Audio.advanceMusic() == false)
 Audio.setMusicPitch(0.82)
 assert(math.abs(Audio.getMusicPitch() - 0.82) < 1e-6)
@@ -1799,6 +1822,8 @@ or `(r,g,b,a)`.
 `UI.canvasToUI(scene, Vector2)` / `UI.uiToCanvas(scene, Vector2)`: game canvas pixels (`Input`,
 touches) to a scene's UI units and back (they differ when its Canvas Scaler scales the UI);
 `UI.reducedMotion` (rw, default false): Text Effects skip their motion layers.
+`UI.defaultFont` (rw): Project Settings > UI > Default Font, the .ttf/.otf of every Text without a font
+("" the engine font); a change reaches them at once and is not saved.
 `UI.getSelected(scene)` (a GameObject or nil) / `UI.setSelected(scene, obj)` (nil deselects; false
 when it cannot be selected): the scene's keyboard/gamepad selection, Unity's
 `EventSystem.currentSelectedGameObject` / `SetSelectedGameObject` (jasper://docs/ui).
@@ -2429,7 +2454,7 @@ EntityHandle
  |   |   |- Primitive -> Mirror
  |   |   |- Sprite, Tilemap, Model, MeshPolygon, Terrain
  |   |- RectTransform
- |       |- Text, Polygon, LayoutGroup
+ |       |- Text, Polygon, LayoutGroup, Slider
  |       |- Image -> Button, Panel, Scrollbar, Progressbar, InputField
  |- AudioSource, PoseAnimator, AnimationPlayer, VertexAnimator, Rigidbody2D, Joint2D, Rigidbody, Fog, VolumetricClouds, Skybox
  |- Action -> Tween (AlphaTween, ColorTween, PositionTween, RotationTween, ScaleTween),
@@ -2478,7 +2503,7 @@ from the end of its unload's `onDestroy` calls; storing, comparing and printing 
 | `getScriptInChildren(className [, includeInactive])` | method: this GameObject first, then its descendants (pre-order); inactive GameObjects only with `includeInactive` |
 | `getScriptsInChildren(className [, includeInactive])` | method: list |
 | `getScriptInParent(className [, includeInactive])` | method: this GameObject, then its parents upward |
-| `hasComponent(className)`, `getComponent(className)` | methods: by a component wrapper's name (`"Mesh"`, `"Camera"`, `"Rigidbody2D"`): whether it has that component; that wrapper, or nil without it (Unity's `GetComponent<T>()`). An unknown name errors |
+| `hasComponent(className)`, `getComponent(className)` | methods: by a component wrapper's name (`"Mesh"`, `"Camera"`, `"Animator"`: every wrapper class of this section but `GameObject`, `Primitive` and `EntityHandle`): whether it has that component; that wrapper, or nil without it (Unity's `GetComponent<T>()`). An unknown name errors |
 
 Script instances (`self`) have the same seven methods for their own GameObject:
 `self:getScript("Weapon")`. Lua scripts only (C++ scripts are not reachable from Lua); a
@@ -2802,7 +2827,9 @@ intervalMs, loop)`, plus Action: `start()`, `pause()`, `stop()`, `isRunning()`,
 `findAnimation(name)`, `playAnimation(indexOrName [, fadeTime])`, `stopAnimations(fadeTime)`,
 `getBone(indexOrName)`, `getMorphWeight(indexOrName)`, `setMorphWeight(indexOrName, w)`,
 `resetToBindPose()`, `enabled` (rw), `filename` (ro, the file it loaded), `preserveHierarchy` (rw: set it
-before `loadModel` to give every node of the file its own GameObject), `getAnimationCount()`,
+before `loadModel` to give every node of the file its own GameObject), `removedParts` (rw, a table of node paths
+such as `{"Car/Spoiler"}`: set it before `loadModel` and those nodes and everything under them get no GameObject and
+no mesh; the file is still read whole), `getAnimationCount()`,
 `getPoseAnimator()` (the model's PoseAnimator, added when missing),
 `getHumanoidInfo()` (`{humanoid, animationType ("generic"/"humanoid"), humanScale, missing = {slot names},
 extraMapped, error?}`: its Avatar; nil without bones), `rootBoneSource` (rw: the GameObject, set as a GameObject or its id, whose
@@ -3519,13 +3546,14 @@ normal map (sprites by default) are lit the same at any height; Lit materials ke
 3D Lit, Unity and Godot: a map made for the engine's old 2D (DirectX) behaviour needs its green
 channel flipped.
 
-### 4.11 UI: RectTransform, Text, Image, Button, Panel, Scrollbar, Progressbar, InputField
+### 4.11 UI: RectTransform, Text, Image, Button, Panel, Scrollbar, Slider, Progressbar, InputField
 
 RectTransform (GameObject) rw: `width`, `height`, `anchorPreset` (`AnchorPreset.*`),
 `anchorPointLeft/Top/Right/Bottom`, `anchorOffsetLeft/Top/Right/Bottom`,
 `positionXOffset`, `positionYOffset`, `positionOffset` (Vector2), `pivot` (Vector2),
 `usingAnchors`, `ignoreScissor`, `enabled`; methods `setSize(w, h)`,
-`setAnchorPoints(l, t, r, b)`, `setAnchorOffsets(l, t, r, b)`, `setPivot(x, y)`,
+`setAnchorPoints(l, t, r, b)`, `setAnchorOffsets(l, t, r, b)`, `setPivot(x, y)` (sizes and
+offsets are whole units: a fraction rounds to the nearest, a size below 0 is an error),
 `getSafeAreaComponent()` (the Safe Area component driving it, or nil: `SafeAreaComponent`
 rw `left`, `top`, `right`, `bottom`, `includeExtraInsets`, `enabled`; its anchors, offsets and
 size are driven while it is there).
@@ -3541,11 +3569,12 @@ UI position: use `positionXOffset`/`positionYOffset` (as in the bundled example)
 | `Text` | `text`, `font`, `fontSize`, `color` (Vector4), `alpha`, `multiline`, `fixedWidth`, `fixedHeight`, `maxTextSize`, `flipY`, `anchorHorizontal` / `anchorVertical` (`TextAnchor.Left`, `Center`, `Right` / `Top`, `Middle`, `Bottom`, `Baseline`, `Capline`, `Midline`; `pivotBaseline`, `pivotCentered` deprecated aliases), `fontSizeUnit` (`TextFontSizeUnit.PixelHeight` or `Em`), `width`/`height` (laid out on read after `setText`); outline/shadow (TMP underlay; UI units, colours sRGB): `outlineWidth`, `outlineColor`, `shadowEnabled`, `shadowColor`, `shadowOffset` (Vector2, right-down), `shadowSoftness`, `shadowDilate`; `visibleCharacters` (-1 all); TMP alignment of the lines inside the fixed box (the anchor places the box): `horizontalAlignment` (`TextHorizontalAlignment`: `LEFT`, `CENTER`, `RIGHT`, `JUSTIFIED`), `verticalAlignment` (`TextVerticalAlignment`: `TOP`, `MIDDLE`, `BOTTOM`, `BASELINE`); TMP Auto Size: `autoSize`, `fontSizeMin`, `fontSizeMax` (the largest whole size that fits the fixed width and height; a bitmap font: the largest multiple of its native size); bitmap fonts (`jasper://docs/pixel-fonts`): `outlineNeighbors` (4 or 8), ro `pixelScale` (0 for a vector font), `effectiveFontSize` (the size drawn: Auto Size's fit, a bitmap font's multiple) | `setColor(r,g,b[,a])`, `setFont(path)`, `setFixedSize(w,h)`, `getNumChars()`, `getCharPosition(i)`, `getLineHeight()`, `updateLayout()` |
 | `BitmapFont` | `BitmapFont.load(path)` (nil and the reason when it does not load); ro `nativeSize`, `lineHeight`, `baseline`, `glyphCount`, `colored` | `hasGlyph(char)`, `advance(char)`, `measure(text[, scale])` -> width, height (whole pixels, a Text's layout) |
 | `TextEffect(scene, entity)` (adds the component) | `enabled`, `autoPlay`, `loop`, `useUnscaledTime` (default true), `startIndex`, `length` (-1 to the end), `forWords`; events `onComplete`, `onCharacterRevealed(index)` | `getLayer(i)` (1..4, a `TextEffectLayerRef` whose fields write through: `type` (`TextEffectType.Wave`/`Bounce`/`Shake`/`Pulse`/`Typewriter`/`FadeIn`/`Grow`/`Unfold`/`Rainbow`/`Gradient`/`None`), `enabled`, `amplitude`, `duration`, `spread`, `phaseStep`, `frequency`, `charactersPerSecond`, `fadeTime`, `gradient` (list of `TextEffectGradientStop` {`color` sRGB Vector4, `position`}), `mix` (`TextEffectMix.Multiply`/`Add`/`Replace`), `saturation`, `lightness`), `setLayer(i, layerOrTable)`, `play()`, `stop()` (plain text), `finish()`, `restart()`, `isFinished()`, `isPlaying()` (`jasper://docs/ui`) |
-| `Image` | `color` (Vector4), `alpha`, `textureScaleFactor`, `flipY`, `patchMarginLeft/Right/Top/Bottom` | `setTexture(path)`, `setColor(r,g,b[,a])`, `setPatchMargin(m)` / `(l,r,t,b)`, `getUIComponent()` |
+| `Image` | `color` (Vector4), `alpha`, `textureScaleFactor`, `flipY`, `patchMarginLeft/Right/Top/Bottom`, `pixelsPerUnitMultiplier` (corners drawn at margin / it), `childrenInsideMargins`, `clipChildren` (true for an Image made here: `jasper://docs/ui`) | `setTexture(path)`, `setColor(r,g,b[,a])`, `setPatchMargin(m)` / `(l,r,t,b)`, `getUIComponent()` |
 | `Button` (Image) | `label`, `labelColor`, `labelFont`, `labelFontSize`, `colorNormal`, `colorHovered`, `colorPressed`, `colorSelected`, `colorDisabled`, `disabled`, `interactable`, `color` (with a tinting transition: Normal's), `onClick`; `transition` (`ButtonTransition.*`), `fadeDuration`, `scaleHovered/Pressed/Selected`; `navigationMode` (`NavigationMode.*`), `wrapAround`, `selectOnUp/Down/Left/Right` (GameObject or nil), `selectOnEnable`; ro `selected`, `state` (`SelectionState.*`) | `getButtonComponent()`, `getLabelObject()`, `setTextureNormal/Hovered/Pressed/Selected/Disabled(path)`, `setTexture(path)` (with a swapping transition: Normal's), `setColorNormal(r,g,b[,a])` (and Hovered/Pressed/Selected/Disabled), `setLabelColor(r,g,b,a)`, `select()`, `findSelectableOnUp/Down/Left/Right()` (jasper://docs/ui) |
 | `Panel` (Image) | `title`, `titleColor`, `titleFont`, `titleFontSize`, `headerColor`, `minWidth`, `minHeight`, `canMove`, `canResize`, `canBringToFront` | `getPanelComponent()`, `setMinSize(w,h)` |
 | `Scrollbar` (Image) | `type` (`ScrollbarType.*`), `barSize`, `step`, `barColor`, `barAlpha` | `getScrollbarComponent()`, `setBarTexture(path)` |
 | `Progressbar` (Image) | `type`, `value` (0..1), `fillColor`, `fillAlpha` | `getProgressbarComponent()`, `setFillTexture(path)` |
+| `Slider` (RectTransform; `Slider(scene)` makes Unity's children) | `value` (clamped; `onValueChanged` when it changed), `normalizedValue`, `minValue`, `maxValue`, `wholeNumbers`, `direction` (`SliderDirection.*`), `interactable`, `fillRect`, `handleRect` (entities) | `setValueWithoutNotify(v)`, `getSliderComponent()` (jasper://docs/ui) |
 | `InputField` (Image) | `text`, `disabled`, `textColor`, `textFont`, `fontSize`, `maxTextSize`, `placeholder`, `placeholderColor`, `password`, `passwordChar`, `cursorIndex`, `cursorColor`, `selectionColor`, `cursorBlink`, `cursorWidth`; on the component: `keyboardType` (`InputFieldKeyboardType.EMAIL_ADDRESS`, ...: the phone keyboard), `characterLimit` (0 = none) | `getInputFieldComponent()`, `getTextObject()`, `setSelection(...)` |
 | `OnScreenStick` (Image) | `enabled`, `mode` (`OnScreenStickMode.*`), `background`, `handle` (entities), `handleRange`, `deadZone`, `moveThreshold`, `axes` (`OnScreenStickAxes.*`), `snapX`, `snapY`, `hideWhenReleased`, `clampToArea`, `horizontalAction`, `verticalAction`, `visibility`; ro `value` (Vector2, y up), `pressed`, `pointerId`; events `onValueChanged(x, y)`, `onPress`, `onRelease` | `getOnScreenStickComponent()` |
 | `OnScreenButton` (Image) | `enabled`, `action`, `value`, `pressWhenPointerEnters`, `releaseWhenPointerLeaves`, `visibility`; ro `pressed`; events `onPress`, `onRelease` | `getOnScreenButtonComponent()` |
@@ -3557,7 +3586,8 @@ without the component adds it.
 Component structs returned by `get*Component()` expose the event objects of section 1.3 and
 some raw fields (`ButtonComponent.pressed`, `hovered` ro; `disabled` rw;
 `ProgressbarComponent.value` rw; `InputFieldComponent.text` ro). Prefer the wrapper
-properties for changes; raw component writes need the matching `needUpdate*` flag.
+properties for changes; raw component writes need the matching `needUpdate*` flag, except
+`ScrollbarComponent`, `ProgressbarComponent` and `SliderComponent`, whose field writes set it.
 A Button's `colorDisabled` defaults to Unity's disabledColor (sRGB 200, 200, 200, 128): it also
 shows under a non-interactable Canvas Group.
 
@@ -4658,6 +4688,7 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `CanvasGroupRenderMode` | `PER_ELEMENT`, `FLATTEN` |
 | `AlphaTweenTarget` | `AUTO`, `COLOR`, `CANVAS_GROUP` |
 | `ScrollbarType`, `ProgressbarType` | `VERTICAL`, `HORIZONTAL` |
+| `SliderDirection` | `LEFT_TO_RIGHT`, `RIGHT_TO_LEFT`, `BOTTOM_TO_TOP`, `TOP_TO_BOTTOM` |
 | `OnScreenStickMode` | `FIXED`, `FLOATING`, `DYNAMIC` |
 | `OnScreenStickAxes` | `BOTH`, `HORIZONTAL`, `VERTICAL` |
 | `OnScreenVisibility` | `ALWAYS`, `TOUCH_DEVICES_ONLY`, `TOUCH_SCHEME` |

@@ -12,11 +12,14 @@
 #include "Scene.h"
 #include "manager/SceneManager.h"
 #include "Project.h"
+#include "Stream.h"
 #include "System.h"
+#include "Workspace.h"
 #include "cook/GameConfig.h"
 #include "debug/ConsoleCommands.h"
 #include "net/Http.h"
 #include "player/GameRunner.h"
+#include "audio/Microphone.h"
 #include "player/PlayerConfig.h"
 #include "registry/PhysicsLayers.h"
 #include "render/LightingTiers.h"
@@ -25,6 +28,8 @@
 #include "subsystem/GamepadCursor.h"
 
 #include <string>
+
+#include "yaml-cpp/yaml.h"
 
 namespace GameConfigTest_cpp {
 
@@ -258,6 +263,36 @@ TEST(GameConfig, AnOlderGameJsonKeepsTheEngineDefaults) {
     player::PlayerConfig budget;
     budget.imageCacheMiB = 0;
     EXPECT_EQ(budget.toJson()["htmlUi"]["imageCacheMiB"], 0);
+}
+
+// Player > Microphone Usage Description reaches a game as audio.microphone, written only when set: a
+// game.json without it (an older editor's, or a game that declares no microphone) has no microphone,
+// and applying it declares nothing (docs/specs/microphone-capture.md R16)
+TEST(GameConfig, CarriesTheMicrophoneDeclarationOnlyWhenSet) {
+    Project project;
+    editor::cook::GameConfigTarget target;
+    target.fallbackName = "game";
+    const player::PlayerConfig undeclared = editor::cook::makeGameConfig(project, target);
+    EXPECT_FALSE(undeclared.toJson()["audio"].contains("microphone"));
+    EXPECT_FALSE(throughJson(undeclared).audioMicrophone);
+    player::applyAudio(throughJson(undeclared));
+    EXPECT_FALSE(Microphone::isDeclared());
+    EXPECT_EQ(Microphone::getPermission(), MicrophonePermission::NotDeclared);
+
+    // project.yaml: an optional key, absent by default (no version bump)
+    const YAML::Node plain = Stream::encodeProject(&project);
+    EXPECT_FALSE(plain["application"] && plain["application"]["microphoneUsageDescription"]);
+    project.getApplicationSettings().microphoneUsageDescription = "The pet repeats what you say.";
+    {
+        Project loaded;
+        Stream::decodeProject(&loaded, YAML::Load(YAML::Dump(Stream::encodeProject(&project))), Workspace());
+        EXPECT_EQ(loaded.getApplicationSettings().microphoneUsageDescription, "The pet repeats what you say.");
+    }
+    const player::PlayerConfig declared = throughJson(editor::cook::makeGameConfig(project, target));
+    EXPECT_TRUE(declared.audioMicrophone);
+    player::applyAudio(declared);
+    EXPECT_TRUE(Microphone::isDeclared());
+    Microphone::setDeclared(false);
 }
 
 TEST(GameConfig, ASourceExportNamesNativePluginsPerTarget) {

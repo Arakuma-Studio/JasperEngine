@@ -8,17 +8,26 @@
 #include "Engine.h"
 #include "LogCapture.h"
 #include "Scene.h"
+#include "audio/AudioMixer.h"
 #include "component/ScriptComponent.h"
 #include "log/Logger.h"
 #include "object/ui/Image.h"
+#include "script/LuaBinding.h"
+#include "script/LuaReload.h"
 #include "script/ScriptBase.h"
 #include "script/ScriptMessages.h"
 #include "script/ScriptRuntime.h"
+#include "support/JobsTestSystem.h"
 #include "support/JobsTestUtil.h"
+
+#include "lua.hpp"
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
+#include <string>
 #include <vector>
 
 namespace EngineLifecycleTest_cpp {
@@ -147,6 +156,93 @@ TEST(EngineVisibility, ChangeEventsOnceAndResets){
     Engine::onVisibilityChanged.remove(engineLifecycleCallbackTag);
 }
 
+namespace {
+
+    // what the game hears of the app's lifecycle, in order
+    struct LifecycleEvents {
+        std::vector<std::string> events;
+        LifecycleEvents(){
+            Engine::resetApplicationState();
+            Engine::onPause.add(engineLifecycleCallbackTag, [this]() { events.push_back("pause"); });
+            Engine::onResume.add(engineLifecycleCallbackTag, [this]() { events.push_back("resume"); });
+            Engine::onFocus.add(engineLifecycleCallbackTag, [this](bool focused) { events.push_back(focused ? "focus" : "blur"); });
+        }
+        ~LifecycleEvents(){
+            Engine::onPause.remove(engineLifecycleCallbackTag);
+            Engine::onResume.remove(engineLifecycleCallbackTag);
+            Engine::onFocus.remove(engineLifecycleCallbackTag);
+            Engine::resetApplicationState();
+        }
+    };
+
+}
+
+// Android, leaving through a notification of another app: the shade takes the focus, the tap
+// pauses, the shade goes and the game's window has the focus back for a moment, then the other
+// app covers it (onStop). That focus is no resume: the game stays paused, its audio too, until
+// onResume, which brings the focus gained meanwhile after it
+TEST(EngineLifecycle, FocusGainWhilePausedWaitsForTheResume){
+    LifecycleEvents lifecycle;
+    Engine::systemFocusChanged(false);
+    Engine::systemFocus(false);
+    Engine::systemPause();
+    EXPECT_EQ(lifecycle.events, (std::vector<std::string>{"blur", "pause"}));
+
+    Engine::systemFocusChanged(true);
+    Engine::systemFocus(true);
+    // onStop: a pause again changes nothing
+    Engine::systemPause();
+    EXPECT_TRUE(Engine::isPaused());
+    EXPECT_TRUE(AudioMixer::isPlatformPaused());
+    EXPECT_FALSE(Engine::isFocused());
+    EXPECT_EQ(lifecycle.events, (std::vector<std::string>{"blur", "pause"}));
+
+    // back: onResume, then the focus the window got while paused; a gain after it adds nothing
+    Engine::systemResume();
+    Engine::systemFocusChanged(true);
+    Engine::systemFocus(true);
+    EXPECT_FALSE(Engine::isPaused());
+    EXPECT_FALSE(AudioMixer::isPlatformPaused());
+    EXPECT_TRUE(Engine::isFocused());
+    EXPECT_EQ(lifecycle.events, (std::vector<std::string>{"blur", "pause", "resume", "focus"}));
+}
+
+// the focus the paused window got for a moment and lost again is not brought by the resume: the
+// next gain is
+TEST(EngineLifecycle, FocusLostAgainWhilePausedIsNotBroughtByTheResume){
+    LifecycleEvents lifecycle;
+    Engine::systemPause();
+    Engine::systemFocus(true);
+    Engine::systemFocus(false);
+    Engine::systemResume();
+    EXPECT_FALSE(Engine::isPaused());
+    EXPECT_FALSE(Engine::isFocused());
+    EXPECT_EQ(lifecycle.events, (std::vector<std::string>{"blur", "pause", "resume"}));
+
+    Engine::systemFocus(true);
+    EXPECT_EQ(lifecycle.events, (std::vector<std::string>{"blur", "pause", "resume", "focus"}));
+}
+
+// the usual return (onResume, then the focus) and a dialog over a running game are as before: one
+// resume, one focus; a focus change alone pauses nothing
+TEST(EngineLifecycle, ResumeThenFocusAndFocusAloneAreUnchanged){
+    LifecycleEvents lifecycle;
+    Engine::systemPause();
+    Engine::systemResume();
+    Engine::systemResume();
+    Engine::systemFocus(true);
+    EXPECT_FALSE(Engine::isPaused());
+    EXPECT_FALSE(AudioMixer::isPlatformPaused());
+    EXPECT_EQ(lifecycle.events, (std::vector<std::string>{"blur", "pause", "resume", "focus"}));
+
+    lifecycle.events.clear();
+    Engine::systemFocus(false);
+    EXPECT_FALSE(Engine::isPaused());
+    Engine::systemFocus(true);
+    EXPECT_FALSE(Engine::isPaused());
+    EXPECT_EQ(lifecycle.events, (std::vector<std::string>{"blur", "focus"}));
+}
+
 // A macOS launch that fails before systemViewLoaded quits through applicationWillTerminate, which
 // calls systemViewDestroyed: nothing may run then (no onViewDestroyed, no sg_shutdown without
 // sg_setup). In a child process: the destroy without the guard tears the render system down.
@@ -181,6 +277,141 @@ TEST(EngineLifecycle, LoadingThreadScopeOnTheMainThreadNeverWaits){
         });
         std::_Exit(mainThreadAllAlong && !Engine::isViewLoaded() ? 0 : 1);
     }, ::testing::ExitedWithCode(0), "");
+}
+
+namespace {
+
+    // A Lua instance is a registry ref of the run's state; the next run's state numbers its instances
+    // again. The run ends (Engine::systemShutdown): the runtime forgets the run's Lua instances (a
+    // kept one made the next run skip the init of a new instance with the same ref: Android's second
+    // run in the same process, its HTML form never focused), and keeps a C++ one (the game's object,
+    // known until its scene is deleted). Exit 0 when so; 2: not set up; 3: the Lua state was kept;
+    // 4: the C++ one was dropped.
+    void runAndShutdownWithALuaInstance(){
+        Scene* scene = new Scene();
+        Image* image = new Image(scene);
+        const Entity entity = image->getEntity();
+        // (a ref the next run's Lua state hands out again)
+        void* luaInstance = reinterpret_cast<void*>(static_cast<intptr_t>(7));
+        ExitScript* cppScript = new ExitScript(scene, entity);
+        ScriptEntry lua;
+        lua.type = ScriptType::LUA;
+        lua.className = "Form";
+        lua.enabled = true;
+        lua.instance = luaInstance;
+        ScriptEntry cpp;
+        cpp.type = ScriptType::CPP;
+        cpp.className = "ExitScript";
+        cpp.enabled = true;
+        cpp.instance = cppScript;
+        cpp.cppScript = ScriptMessages::asScriptBase(cppScript);
+        cpp.cppMessageMask = ScriptMessages::cppMask<ExitScript>();
+        ScriptComponent scripts;
+        scripts.scripts.push_back(lua);
+        scripts.scripts.push_back(cpp);
+        scene->addComponent<ScriptComponent>(entity, scripts);
+        Engine::setScene(scene);
+        ScriptRuntime::awakeScene(scene);
+        if (ScriptRuntime::getState(luaInstance) == nullptr || ScriptRuntime::getState(cppScript) == nullptr)
+            std::_Exit(2);
+        Engine::systemShutdown();
+        if (ScriptRuntime::getState(luaInstance) != nullptr)
+            std::_Exit(3);
+        if (ScriptRuntime::getState(cppScript) == nullptr)
+            std::_Exit(4);
+        std::_Exit(0);
+    }
+
+    // The engine runs a scene with a Lua script, the run ends (onApplicationQuit and the unload, then
+    // the Lua state closes: Engine::systemShutdown's order) and the next run, in the same process
+    // with a fresh state, runs another scene with the same script. Its init must run: its instance
+    // gets the same registry ref as the first run's, whose finished state the runtime kept (on
+    // Android a relaunch in the same process: its HTML form never focused). Exit 0 when the second
+    // init ran; 2: not set up; 3: the second run's init did not run.
+    void runLuaScriptInTwoRuns(){
+        auto loadScript = [](){
+            lua_State* L = LuaBinding::getLuaState();
+            if (!L)
+                std::_Exit(2);
+            static const char* code = "local Flag = {} function Flag:init() initRuns = (initRuns or 0) + 1 end return Flag";
+            const std::string chunk = lua_reload::chunkName("Flag.lua");
+            if (luaL_loadbuffer(L, code, std::strlen(code), chunk.c_str()) != LUA_OK)
+                std::_Exit(2);
+            LuaBinding::setScriptChunk(L, "Flag.lua", -1);
+            lua_pop(L, 1);
+        };
+        auto runScene = [](){
+            Scene* scene = new Scene();
+            Image* image = new Image(scene);
+            ScriptEntry entry;
+            entry.type = ScriptType::LUA;
+            entry.path = "Flag.lua";
+            entry.className = "Flag";
+            entry.enabled = true;
+            ScriptComponent scripts;
+            scripts.scripts.push_back(entry);
+            scene->addComponent<ScriptComponent>(image->getEntity(), scripts);
+            LuaBinding::initializeLuaScripts(scene);
+            // (the game's: they outlive the run, as a native game's globals do)
+            return scene;
+        };
+        auto initRuns = [](){
+            lua_State* L = LuaBinding::getLuaState();
+            lua_getglobal(L, "initRuns");
+            const lua_Integer runs = lua_tointeger(L, -1);
+            lua_pop(L, 1);
+            return runs;
+        };
+        loadScript();
+        runScene();
+        if (initRuns() != 1)
+            std::_Exit(2);
+        // the first run ends
+        ScriptRuntime::quitAll();
+        LuaBinding::recreateLuaState();
+        // the second, in the same process
+        loadScript();
+        runScene();
+        std::_Exit(initRuns() == 1 ? 0 : 3);
+    }
+
+
+    // The first run ends paused (Android: CLEAR_TASK, the old activity paused and destroyed); the second
+    // run in the same process starts unpaused, focused, and with its audio playing: the mixer's platform
+    // pause is a process static the first run's pause set. Exit 0 when so; 2: not set up; 3: the
+    // mixer stayed paused; 4: the engine stayed paused or unfocused.
+    void secondRunAfterAPausedRun(){
+        Engine::systemPause();
+        if (!Engine::isPaused() || !AudioMixer::isPlatformPaused())
+            std::_Exit(2);
+        char name[] = "core-tests";
+        char* argv[] = {name, nullptr};
+        Engine::systemInit(1, argv, new testsupport::JobsTestSystem(), false);
+        if (AudioMixer::isPlatformPaused())
+            std::_Exit(3);
+        std::_Exit(!Engine::isPaused() && Engine::isFocused() ? 0 : 4);
+    }
+}
+
+// A second engine run in the same process runs its Lua scripts' init (the first run's instance states
+// are not taken for the new instances with the same refs)
+TEST(EngineLifecycle, SecondRunInitsItsLuaScripts){
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(runLuaScriptInTwoRuns(), ::testing::ExitedWithCode(0), "");
+}
+
+// A second engine run after a first one that ended paused plays its audio (Android's CLEAR_TASK
+// relaunch came back silent)
+TEST(EngineLifecycle, SecondRunAfterAPausedRunIsNotPaused){
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(secondRunAfterAPausedRun(), ::testing::ExitedWithCode(0), "");
+}
+
+// Android runs the engine again in the same process when its activity is made again (a relaunch):
+// the first run's Lua instances must not be known to the second
+TEST(EngineLifecycle, ShutdownForgetsTheRunsLuaInstances){
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(runAndShutdownWithALuaInstance(), ::testing::ExitedWithCode(0), "");
 }
 
 // A native game keeps its Scene and Image as globals (engine/project/main.cpp): made before the engine

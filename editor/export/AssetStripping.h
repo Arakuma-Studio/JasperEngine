@@ -59,6 +59,9 @@ namespace jasperengine::editor {
         bool referencedOnly() const { return settings.mode == AssetStrippingMode::ReferencedOnly; }
         // "" when the file ships, else "unreferenced", "excluded: <glob>" or "not in bundle '<name>'"
         std::string leftOutReason(const std::string& projectRelative) const;
+        // the Exclude From Build glob that leaves the file out under either mode (nullptr: none);
+        // what Exporter::shipsProjectFile reads before a plan is made
+        static const std::string* excludedBy(const AssetStrippingSettings& settings, const std::string& projectRelative);
         // a reference found after the closure (an FBX import's linked textures)
         void keep(const std::string& projectRelative);
         const std::set<std::string>& referenced() const { return kept; }

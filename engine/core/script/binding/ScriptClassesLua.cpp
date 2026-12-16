@@ -23,63 +23,11 @@
 #include "manager/SceneManager.h"
 #include "registry/EntityCloner.h"
 #include "object/sound/AudioSourceSlots.h"
-#include "component/SpringBonesComponent.h"
 #include "component/Transform.h"
 #include "component/ScriptComponent.h"
-#include "component/ActionComponent.h"
-#include "component/AnimationComponent.h"
-#include "component/AudioSourceComponent.h"
-#include "component/BoneComponent.h"
-#include "component/ButtonComponent.h"
-#include "component/CameraComponent.h"
-#include "component/FluidSimulationComponent.h"
-#include "component/FogComponent.h"
-#include "component/FogZoneComponent.h"
-#include "component/PostProcessingVolumeComponent.h"
-#include "component/ImageComponent.h"
-#include "component/InputFieldComponent.h"
-#include "component/OnScreenControlComponents.h"
-#include "component/LatticeComponent.h"
-#include "component/LayoutGroupComponent.h"
-#include "component/Light2DComponent.h"
-#include "component/LightComponent.h"
-#include "component/LineRendererComponent.h"
-#include "component/MeshComponent.h"
-#include "component/MeshPolygonComponent.h"
-#include "component/MirrorComponent.h"
-#include "component/ModelComponent.h"
-#include "component/PanelComponent.h"
-#include "component/ParticleSystemComponent.h"
-#include "component/PointsComponent.h"
-#include "component/PolygonComponent.h"
-#include "component/ProgressbarComponent.h"
-#include "component/RectTransformComponent.h"
-#include "component/ReflectionProbeComponent.h"
-#include "component/ScrollbarComponent.h"
-#include "component/ShadowCaster2DComponent.h"
-#include "component/SkyboxComponent.h"
-#include "component/SpriteAnimationComponent.h"
-#include "component/SpriteComponent.h"
-#include "component/TerrainComponent.h"
-#include "component/TextComponent.h"
-#include "component/TilemapComponent.h"
-#include "component/GridComponent.h"
-#include "component/TilemapLayerComponent.h"
-#include "component/TweenComponent.h"
-#include "component/UIDocumentComponent.h"
-#ifdef JASPERENGINE_PHYSICS_2D
-#include "component/Rigidbody2DComponent.h"
-#include "component/Joint2DComponent.h"
-#endif
-#ifdef JASPERENGINE_PHYSICS_3D
-#include "component/RigidbodyComponent.h"
-#include "component/Joint3DComponent.h"
-#endif
 
 #include <algorithm>
 #include <cstring>
-#include <functional>
-#include <cctype>
 #include <cstdio>
 #include <string>
 #include <unordered_set>
@@ -247,93 +195,9 @@ namespace {
         }
     }
 
-    // A wrapper class name (lua-api.md 1.2) and whether a GameObject has its component
-    struct WrapperType {
-        const char* name;
-        std::function<bool(Scene*, Entity)> has;
-    };
-
-    template<typename T>
-    std::function<bool(Scene*, Entity)> hasComponent() {
-        return [](Scene* scene, Entity entity) { return scene->findComponent<T>(entity) != nullptr; };
-    }
-
-    const std::vector<WrapperType>& wrapperTypes() {
-        static const std::vector<WrapperType> types = {
-            {"Camera", hasComponent<CameraComponent>()},
-            {"Light", hasComponent<LightComponent>()},
-            {"Light2D", hasComponent<Light2DComponent>()},
-            {"ShadowCaster2D", hasComponent<ShadowCaster2DComponent>()},
-            {"CapsuleShadowCaster", hasComponent<CapsuleShadowCasterComponent>()},
-            {"Mesh", hasComponent<MeshComponent>()},
-            {"Model", hasComponent<ModelComponent>()},
-            {"Sprite", hasComponent<SpriteComponent>()},
-            {"Terrain", hasComponent<TerrainComponent>()},
-            {"Tilemap", hasComponent<TilemapComponent>()},
-            {"TilemapLayer", hasComponent<TilemapLayerComponent>()},
-            {"Grid", hasComponent<GridComponent>()},
-            {"Lattice", hasComponent<LatticeComponent>()},
-            {"SpringBones", hasComponent<SpringBonesComponent>()},
-            {"Mirror", hasComponent<MirrorComponent>()},
-            {"MeshPolygon", hasComponent<MeshPolygonComponent>()},
-            {"Points", hasComponent<PointsComponent>()},
-            {"LineRenderer", hasComponent<LineRendererComponent>()},
-            {"AudioSource", hasComponent<AudioSourceComponent>()},
-            {"RectTransform", hasComponent<RectTransformComponent>()},
-            {"LayoutGroup", hasComponent<LayoutGroupComponent>()},
-            {"Polygon", hasComponent<PolygonComponent>()},
-            {"Text", hasComponent<TextComponent>()},
-            {"Image", hasComponent<ImageComponent>()},
-            {"Button", hasComponent<ButtonComponent>()},
-            {"Panel", hasComponent<PanelComponent>()},
-            {"Scrollbar", hasComponent<ScrollbarComponent>()},
-            {"Progressbar", hasComponent<ProgressbarComponent>()},
-            {"InputField", hasComponent<InputFieldComponent>()},
-            {"OnScreenStick", hasComponent<OnScreenStickComponent>()},
-            {"OnScreenButton", hasComponent<OnScreenButtonComponent>()},
-            {"TouchArea", hasComponent<TouchAreaComponent>()},
-            {"UIDocument", hasComponent<UIDocumentComponent>()},
-            {"Bone", hasComponent<BoneComponent>()},
-            {"Fog", hasComponent<FogComponent>()},
-            {"FogZone", hasComponent<FogZoneComponent>()},
-            {"PostProcessingVolume", hasComponent<PostProcessingVolumeComponent>()},
-            {"Skybox", hasComponent<SkyboxComponent>()},
-            {"ReflectionProbe", hasComponent<ReflectionProbeComponent>()},
-            {"FluidSimulation", hasComponent<FluidSimulationComponent>()},
-#ifdef JASPERENGINE_PHYSICS_2D
-            {"Rigidbody2D", hasComponent<Rigidbody2DComponent>()},
-            {"Joint2D", hasComponent<Joint2DComponent>()},
-#endif
-#ifdef JASPERENGINE_PHYSICS_3D
-            {"Rigidbody", hasComponent<RigidbodyComponent>()},
-            {"Joint3D", hasComponent<Joint3DComponent>()},
-#endif
-            {"Action", hasComponent<ActionComponent>()},
-            {"Tween", hasComponent<TweenComponent>()},
-            {"Animation", hasComponent<AnimationComponent>()},
-            {"ParticleSystem", hasComponent<ParticleSystemComponent>()},
-            {"SpriteAnimation", hasComponent<SpriteAnimationComponent>()},
-        };
-        return types;
-    }
-
-    const WrapperType* findWrapperType(const std::string& name) {
-        for (const WrapperType& type : wrapperTypes()) {
-            if (name == type.name) return &type;
-        }
-        return nullptr;
-    }
+    using WrapperType = LuaBinding::LuaWrapperType;
 
     using ComponentTypeError = char[320];
-
-    bool sameIgnoringCase(const char* a, const char* b) {
-        for (; *a && *b; a++, b++) {
-            if (std::tolower(static_cast<unsigned char>(*a)) != std::tolower(static_cast<unsigned char>(*b))) {
-                return false;
-            }
-        }
-        return *a == *b;
-    }
 
     // hasComponent / getComponent's className: a component wrapper's name (lua-api.md 1.2); null
     // with the error naming the fix in `error` (raised by the caller once nothing owns memory)
@@ -343,17 +207,22 @@ namespace {
             return nullptr;
         }
         const char* name = lua_tostring(L, index);
-        if (const WrapperType* type = findWrapperType(name)) {
+        const WrapperType* type = LuaBinding::findWrapperType(name);
+        if (type && type->has) {
             return type;
         }
-        for (const WrapperType& type : wrapperTypes()) {
-            if (sameIgnoringCase(name, type.name)) {
-                std::snprintf(error, sizeof(ComponentTypeError), "%s: unknown component type '%s', did you mean \"%s\"?", caller, name, type.name);
-                return nullptr;
-            }
+        if (type) {
+            std::snprintf(error, sizeof(ComponentTypeError), "%s: '%s' is not a component type: it wraps the GameObject itself (a component "
+                          "wrapper's name: \"Mesh\", \"Camera\", \"Animator\"...)", caller, name);
+            return nullptr;
+        }
+        const WrapperType* other = LuaBinding::findWrapperType(name, true);
+        if (other && other->has) {
+            std::snprintf(error, sizeof(ComponentTypeError), "%s: unknown component type '%s', did you mean \"%s\"?", caller, name, other->name);
+            return nullptr;
         }
         std::snprintf(error, sizeof(ComponentTypeError),
-                      "%s: '%s' is not a component type: use a component wrapper's name (\"Mesh\", \"Camera\", \"Rigidbody2D\"...); "
+                      "%s: '%s' is not a component type: use a component wrapper's name (\"Mesh\", \"Camera\", \"Animator\"...); "
                       "for a Lua script class use getScript", caller, name);
         return nullptr;
     }
@@ -362,11 +231,11 @@ namespace {
         const char* caller = all ? "GameObject.findObjectsOfType" : "GameObject.findObjectOfType";
         const std::string className = classArg(L, 1, caller, false);
         const bool includeInactive = lua_toboolean(L, 2) != 0;
-        if (className == "GameObject" || className == "EntityHandle" || className == "Primitive") {
+        const WrapperType* wrapper = LuaBinding::findWrapperType(className);
+        if (wrapper && !wrapper->has) {
             return luaL_error(L, "%s: '%s' is not a component type (a Lua script class or a component wrapper such as \"Camera\")",
                               caller, className.c_str());
         }
-        const WrapperType* wrapper = findWrapperType(className);
         if (all) {
             lua_newtable(L);
         }
@@ -385,7 +254,7 @@ namespace {
                     if (!wrapper->has(scene, entity)) {
                         continue;
                     }
-                    LuaBinding::pushEntityHandleByType(L, scene, entity, className);
+                    wrapper->push(L, scene, entity);
                     if (!all) {
                         return 1;
                     }
@@ -477,7 +346,7 @@ int LuaBinding::luaGetComponent(lua_State* L) {
     if (!type) {
         return luaL_error(L, "%s", error);
     }
-    if (!scene->isEntityCreated(entity) || !type->has(scene, entity) || !pushEntityHandleByType(L, scene, entity, type->name)) {
+    if (!scene->isEntityCreated(entity) || !type->has(scene, entity) || !type->push(L, scene, entity)) {
         lua_pushnil(L);
     }
     return 1;

@@ -67,6 +67,8 @@ namespace jasperengine{
 
         // Files that already failed to load, so createOrUpdateModel stops retrying them.
         std::set<std::string> failedModelLoads;
+        // Removed Parts (#1061): what a load said about a model's list, said once (by model file and text)
+        std::set<std::string> removedPartsLogged;
 
         static void decodeGLTFImage(tinygltf::Image& image, size_t index, int maxDimension);
         static void decodeGLTFImagesParallel(tinygltf::Model& model, int maxDimension);
@@ -171,8 +173,13 @@ namespace jasperengine{
         Matrix4 getGLTFNodeMatrix(int nodeIndex, ModelComponent& model);
         Matrix4 getGLTFMeshGlobalMatrix(int nodeIndex, ModelComponent& model, std::map<int, int>& nodesParent);
         Matrix4 getGLTFInverseBindMatrix(const ModelComponent& model, int skinIndex, size_t jointIndex);
+        // `removed`: the nodes it makes no GameObject for (Removed Parts), by glTF index; empty: none
         bool buildGLTFNodeHierarchy(Entity entity, ModelComponent& model, const std::map<int, int>& nodesParent,
-                                    int collapsedRoot);
+                                    int collapsedRoot, const std::vector<bool>& removed = std::vector<bool>());
+        // The nodes of `model.removedParts` this load leaves out (empty: none), with what it says once
+        std::vector<bool> loadRemovedParts(Entity entity, const ModelComponent& model, const std::string& filename,
+                                           bool useChildEntities, bool skipEntities);
+        void logRemovedPartsOnce(const std::string& filename, const std::string& text);
         // Children left without a node stay in the scene, dropped from the mapping
         void remapMeshNodesByName(ModelComponent& model, const std::vector<int>& meshNodes);
         // A reload keeping a scene's GameObjects pairs its node and bone ones with the file's nodes
@@ -369,6 +376,33 @@ namespace jasperengine{
         // the model's (not the scene's only root, or a joint of a skin).
         static constexpr const char* GLTF_COLLAPSED_ROOT_KEY = "jasperengineModelRoot";
         static int getCollapsedRootNode(const tinygltf::Model& gltf);
+        // Removed Parts (#1061, ModelComponent::removedParts): which nodes a list leaves out, from
+        // the nodes' names, children and the collapsed root (-1: none). An entry is a node's path
+        // relative to the model root (anim::modelNodePaths), else a node name the file has once; it
+        // leaves out its node and every node under it. `nodes` is by glTF index; `unmatched` the
+        // entries no node matched (kept: a later file may have them); `matched` each entry's node or -1
+        struct RemovedParts {
+            std::vector<bool> nodes;
+            std::vector<int> matched;
+            std::vector<std::string> unmatched;
+            bool any() const {
+                for (bool node : nodes) if (node) return true;
+                return false;
+            }
+        };
+        static RemovedParts resolveRemovedParts(const std::vector<std::string>& names, const std::vector<std::vector<int>>& children,
+                                                int collapsedRoot, const std::vector<std::string>& parts);
+        static RemovedParts resolveRemovedParts(const tinygltf::Model& gltf, const std::vector<std::string>& parts);
+        // Why `removed` (resolveRemovedParts' nodes of `gltf`) cannot be left out of `model`, with what
+        // to do instead; empty when it can. `clipEntities`: the model's own clip GameObjects exist
+        // (their tracks point at the nodes' GameObjects). A load leaves the list out when it gets one.
+        static std::string removedPartsRefusal(const tinygltf::Model& gltf, const ModelComponent& model,
+                                               const std::vector<bool>& removed, bool clipEntities);
+        // The path the list names node `nodeIdx` of `gltf` by (anim::modelNodePaths); empty when out of range
+        static std::string getModelNodePath(const tinygltf::Model& gltf, int nodeIdx);
+        // Keep Only This Part: the entries that leave out every node but `nodeIdx`, the nodes above it
+        // (they hold it) and the nodes under it; the highest node of each branch left out, in file order
+        static std::vector<std::string> removedPartsKeepingOnly(const tinygltf::Model& gltf, int nodeIdx);
         // The one rule of a model's root values (spec S94 F51), for a new model and for a placed one
         // whose import collapsed its root: each of the GameObject's position, rotation and scale
         // still at its default (zero, identity, one) takes the root's value; one the scene set keeps
@@ -566,6 +600,12 @@ namespace jasperengine{
         // game, where the check costs nothing.
         static void setModelImportGate(std::function<bool(const std::string& filename)> gate);
         static bool isModelImportPending(const std::string& filename);
+        // The editor's answer for any model about to load: true while the cook it draws from changes
+        // its geometry (Scale Factor, lossy compression) and has not landed, so the model does not
+        // load its source at another size (#1138). Asked every frame while true (the model stays
+        // loading); none in a game.
+        static void setModelCookGate(std::function<bool(const std::string& filename)> gate);
+        static bool isModelCookPending(const std::string& filename);
         void cancelAsyncModelLoads();
         static void cancelAllAsyncModelLoads();
         bool isAsyncModelLoadPending(Entity entity, const std::string& filename) const;

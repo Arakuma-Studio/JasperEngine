@@ -7,7 +7,6 @@
 #include "Project.h"
 #include "ShippingTypes.h"
 #include "buildprofile/BuildProfile.h"
-#include "audio/AudioImport.h"
 #include "cook/BuildReport.h"
 #include "cook/LightBakeCook.h"
 #include "cook/SceneCooker.h"
@@ -33,6 +32,10 @@
 #include "io/ScopedFileLock.h"
 
 #include <memory>
+
+namespace jasperengine {
+    struct ClipImportSettings;
+}
 
 namespace jasperengine::voxel {
     class BaseSource;
@@ -283,6 +286,9 @@ namespace jasperengine::editor {
         // a failed build's errors (the first BuildErrorLog::kMaxKept, unique) and how many there were
         std::vector<BuildDiagnostic> errors;
         size_t errorCount = 0;
+        // the log of an attempt the export gave up and retried ends at this log id (the prebuilt engine library its
+        // configure refused, then the engine built from source): its errors are not the build's; 0 none
+        uint64_t abandonedLogId = 0;
     };
 
     // The Emscripten SDK a Web build uses. No emcmake wrapper (emcmake.bat would run through
@@ -485,6 +491,9 @@ namespace jasperengine::editor {
         bool selectPlayerVariant();
         // the modules a Compile build compiles: those Project Settings allow, of the needed ones
         std::vector<std::string> compiledModules() const;
+        // the modules the game itself needs (Strip Engine Code: what Project Settings allow and the content
+        // reaches), whatever a prebuilt engine library's variant holds
+        std::vector<std::string> neededModules() const;
         // those Project Settings allow (`settings`: the build's settings, a Build Profile's snapshot or the project)
         static std::vector<std::string> settingsModules(const Project& settings, const Project& project);
         void reportModules(const std::vector<std::string>& shipped);
@@ -499,6 +508,7 @@ namespace jasperengine::editor {
         // report the build finished, the fallback does once its own steps are done (the content
         // manifest, the executable a caller reads at once)
         bool holdFinish = false;
+        // the build tree's symbols/ (an Android Compile build's androidSymbolsDir), under .jasperengine/symbols
         bool keepBuildSymbols(const fs::path& executable);
         // R60 of docs/specs/content-bundles.md: a release build's binaries carry no symbols (R62: a
         // Development Build is not checked); a finding fails the build naming the file, what it
@@ -512,6 +522,9 @@ namespace jasperengine::editor {
         // per ABI: the stripped libraries the package carries, and a release bundle's debug metadata
         std::map<std::string, std::vector<fs::path>> androidLibraries;
         std::map<std::string, fs::path> androidDebugMetadata;
+        // each ABI's unstripped library (<abi>/), whichever engine library it linked: not buildTreeDir(),
+        // which names the prebuilt engine library's tree
+        fs::path androidSymbolsDir() const { return config.targetDir / "build" / "symbols"; }
         std::vector<std::string> androidAbis;
         // per ABI, its engine library archive or the shared tree (S102 R5)
         std::vector<AndroidAbiEngineLibrary> androidEngineLibraries;
@@ -615,6 +628,12 @@ namespace jasperengine::editor {
         void warnPrivacy(const std::string& platform, const std::vector<std::string>& warnings);
         // NSUserTrackingUsageDescription in ios.plist_entries or ios.plist_xml
         bool iosDeclaresTrackingUsage() const;
+        // the project's Microphone Usage Description ("" when it declares no microphone use)
+        const std::string& microphoneUsage() const;
+        // nativeRoot/ios/MICROPHONE_SESSION_FILE when the project declares microphone use, else none
+        // (an earlier export's goes); a record_audio permission without a declaration is a warning
+        bool writeMicrophoneSession(const fs::path& nativeRoot);
+        void warnUndeclaredRecordAudio();
         // where the content steps' shaderlib notices come from (copyEngine's copy, else the editor's)
         fs::path shaderlibSourceDir() const;
         // the engine sources a build's notices come from (the export's engine copy, or the editor's)
@@ -647,7 +666,18 @@ namespace jasperengine::editor {
         // System::getUserDataPath; the web's storage prefix): the build settings' Application
         // Identifier, else the project's name when the identifier is the default every project shares
         static std::string desktopDataIdentifier(const Project& settings, const std::string& projectName);
+        // Whether a project file (project-relative) ships in the lua or the assets tree, by the rules
+        // copyLua and copyAssets walk with: below the Lua root or the assets root, outside their
+        // non-asset top-level folders and the test root, never an editor-only script nor a match of
+        // Exclude From Build, nothing of plugins/native in the assets tree. What the module scan reads
+        // (ModuleUsageDetector::collect); a Build Profile and bundles filter on top of it
+        static bool shipsProjectFile(const Project& project, const fs::path& projectRelative);
     private:
+        // the per-file rules of the lua tree's walk (shipsProjectFile asks them too)
+        static bool luaTreeTakes(const fs::path& absolute, const fs::path& relPath, const fs::path& projectRoot,
+                                 bool luaRootIsProjectRoot, bool luaRootIsAssetsRoot);
+        // a walk's top-level folder that holds nothing of the build (S27 R31, the game tests' root)
+        static bool leavesOutTopLevel(const fs::path& treeRoot, const fs::path& relPath, const fs::path& testRoot);
         fs::path getBuildCacheDir() const;
         // The compile tree every project with this build's kit and engine settings shares (the
         // engine and vendored objects built once), in the user cache; docs/specs/S33-build-speed.md R11
@@ -704,6 +734,8 @@ namespace jasperengine::editor {
         // Test hook (JASPER_TEST_EXPORT_HOLD=<path>): waits before the scenes are read while <path> exists
         void holdForTest();
         bool loadAndCookAllScenes();
+        // its first step: returns once `waiting` (reloads waiting for their model cook) is 0, or on cancel
+        void waitForModelCooks(const std::function<int()>& waiting);
         // runs checkHtmlUIReferences(...) on htmlUIDocuments; setError on a broken reference
         bool checkHtmlUIReferences();
         // S37 R24: an event whose clip is missing is a build warning naming both
@@ -1027,6 +1059,18 @@ namespace jasperengine::editor {
         static std::string androidNetworkSecurityConfig(bool allowInsecureHttp);
         static void writeAppTransportSecurity(std::string& plist, bool allowInsecureHttp);
         static std::string escapeXml(const std::string& value);
+        // Player > Microphone Usage Description (docs/specs/microphone-capture.md R16-R19): what a build
+        // declares only when it is set. The Android permission keys with record_audio added; an Apple
+        // Info.plist's NSMicrophoneUsageDescription set to it, or removed (Native Plugins plist entries,
+        // applied after, may still set one); macOS's audio-input entitlement in an entitlements plist (or
+        // taken out); and the iOS session bridge (engine/platform/apple/ios/MicrophoneSessionIOS.m) that
+        // a declaring iOS game compiles
+        static std::set<std::string> androidPermissionsWithMicrophone(std::set<std::string> permissions, bool microphone);
+        static void applyMicrophoneUsage(std::string& plist, const std::string& usage);
+        static std::string applyMicrophoneEntitlement(std::string entitlements, bool microphone);
+        static std::string microphoneSessionSource();
+        // the bridge's file in an Xcode build's plugins/native/ios (written or removed)
+        static constexpr const char* MICROPHONE_SESSION_FILE = "JasperEngineMicrophone.m";
         // a prebuilt web page: the markers filled, the head additions of the Compile shell, the loader tag
         static std::string composeWebPage(std::string page, const std::string& title, const std::string& headInclude, bool resize,
                                           bool hideUi, bool favicon, int canvasWidth, int canvasHeight, bool threads,

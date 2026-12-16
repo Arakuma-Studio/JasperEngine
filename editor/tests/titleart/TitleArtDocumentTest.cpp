@@ -10,6 +10,7 @@
 #include "Project.h"
 #include "asset/AssetTypes.h"
 #include "command/CommandHistory.h"
+#include "mcp/tools/TitleArtToolsShared.h"
 #include "titleart/TitleArtDocument.h"
 #include "titleart/TitleArtIO.h"
 #include "util/AssetDatabase.h"
@@ -22,6 +23,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace TitleArtDocumentTest_cpp {
 
@@ -233,6 +235,80 @@ TEST_F(TitleArtDocumentTest, OpenFindsTheSharedDocument) {
     EXPECT_EQ(TitleArtDocument::find(created->absolutePath()), created);
     EXPECT_FALSE(TitleArtDocument::open(titleArtDocumentProject(), dir + "/missing.titleart", &error));
     EXPECT_FALSE(TitleArtDocument::open(titleArtDocumentProject(), dir + "/logo.controller", &error));
+}
+
+TEST_F(TitleArtDocumentTest, RevisionOutlivesTheDocumentObject) {
+    // `rev` is what expect_rev and compare "rev:<n>" name: a document nobody holds is closed, and
+    // opened again it must not start again at 1 (a stale read would then pass expect_rev)
+    const std::string dir = titleArtDocumentFolder("revmark");
+    std::shared_ptr<TitleArtDocument> document = titleArtDocumentCreate(dir + "/logo.titleart");
+    ASSERT_TRUE(document);
+    const fs::path file = document->absolutePath();
+    ASSERT_TRUE(document->edit(TitleArtDocumentJson{{"op", "set"}, {"layer", "Title"}, {"values", {{"opacity", 0.5}}}}).ok);
+    ASSERT_TRUE(document->edit(TitleArtDocumentJson{{"op", "set"}, {"layer", "Title"}, {"values", {{"text", "Jackpot"}}}}).ok);
+    const uint64_t rev = document->revision();
+    ASSERT_GE(rev, 3u);
+    document.reset();
+    EXPECT_FALSE(TitleArtDocument::find(file)) << "nobody holds it: closed";
+    std::string error;
+    document = TitleArtDocument::open(titleArtDocumentProject(), dir + "/logo.titleart", &error);
+    ASSERT_TRUE(document) << error;
+    EXPECT_EQ(document->revision(), rev) << "reopened on the text it last held, it keeps its rev";
+    TitleArtEditOptions current;
+    current.expectRev = (int64_t)rev;
+    const TitleOpsResult edited = document->edit(TitleArtDocumentJson{{"op", "set"}, {"layer", "Title"}, {"values", {{"opacity", 0.25}}}}, current);
+    EXPECT_TRUE(edited.ok) << edited.error();
+    EXPECT_EQ(document->revision(), rev + 1);
+    // changed while closed (here an undo; another editor alike): a new rev, and the read before it is stale
+    document.reset();
+    ASSERT_TRUE(titleArtDocumentHistory()->undo());
+    document = TitleArtDocument::open(titleArtDocumentProject(), dir + "/logo.titleart", &error);
+    ASSERT_TRUE(document) << error;
+    EXPECT_EQ(document->revision(), rev + 2) << "a text it did not last hold takes the next rev, even one it held before";
+    TitleArtEditOptions stale;
+    stale.expectRev = (int64_t)(rev + 1);
+    const TitleOpsResult refused = document->edit(TitleArtDocumentJson{{"op", "set"}, {"layer", "Title"}, {"values", {{"opacity", 0.75}}}}, stale);
+    EXPECT_FALSE(refused.ok);
+    ASSERT_FALSE(refused.problems.empty());
+    EXPECT_EQ(refused.problems[0].code, "rev_mismatch");
+    // a closed document's rev follows its file when the file moves
+    const uint64_t before = document->revision();
+    document.reset();
+    const fs::path movedDir = titleArtDocumentRoot() / "assets" / "revmark-moved";
+    fs::remove_all(movedDir);
+    fs::rename(titleArtDocumentRoot() / dir, movedDir);
+    TitleArtDocument::filesMoved(titleArtDocumentProject(), titleArtDocumentRoot() / dir, movedDir);
+    document = TitleArtDocument::open(titleArtDocumentProject(), "assets/revmark-moved/logo.titleart", &error);
+    ASSERT_TRUE(document) << error;
+    EXPECT_EQ(document->revision(), before) << "moved, not changed";
+}
+
+TEST_F(TitleArtDocumentTest, TitleToolsKeepNoDocumentOpen) {
+    // the MCP tools hold a document for their call only: a session that opens hundreds of titles
+    // (the library gate: about 842) must not keep them all (the editor was OOM-killed at 4.2 GB)
+    const std::string dir = titleArtDocumentFolder("tools");
+    std::vector<fs::path> files;
+    for (int i = 0; i < 64; i++) {
+        std::shared_ptr<TitleArtDocument> created = titleArtDocumentCreate(dir + "/t" + std::to_string(i) + ".titleart");
+        ASSERT_TRUE(created);
+        files.push_back(created->absolutePath());
+    }
+    std::vector<uint64_t> revs;
+    for (const fs::path& file : files) {
+        std::string error;
+        std::shared_ptr<TitleArtDocument> document = jasperengine::editor::mcp::titletools::openTitle(titleArtDocumentProject(), file, error);
+        ASSERT_TRUE(document) << error;
+        revs.push_back(document->revision());
+    }
+    size_t stillOpen = 0;
+    for (const fs::path& file : files) {
+        if (TitleArtDocument::find(file)) stillOpen++;
+    }
+    EXPECT_EQ(stillOpen, 0u) << "documents the tools opened and no one holds stay open";
+    std::string error;
+    std::shared_ptr<TitleArtDocument> again = jasperengine::editor::mcp::titletools::openTitle(titleArtDocumentProject(), files[0], error);
+    ASSERT_TRUE(again) << error;
+    EXPECT_EQ(again->revision(), revs[0]) << "and opened again it has the rev the tools reported";
 }
 
 // ---- the asset type (S80 R3) ----

@@ -127,6 +127,9 @@ namespace jasperengine{
         static void prefill(uint64_t key, std::shared_ptr<MeshLodData> data);
         // the simplify jobs started since the process began (tests, diagnostics)
         static uint64_t getBuildCount();
+        // Test seam: a second handle of the key's build (empty when none); held, it is the worker
+        // that ran the build and lets go of the task a moment after it finished
+        static jobs::TaskRef pendingBuildHandle(uint64_t key);
 
         // The levels of a cooked glTF primitive (JE_mesh_lods) in the primitive's index type, null
         // when it has none or they are unusable; recipe is the version they were built with

@@ -324,6 +324,7 @@ Json lightingStatsJson(const RenderSystem::LightingStats& stats, uint32_t tag){
         {"capsule_shadows", {{"active", stats.capsuleShadows}, {"casters", stats.capsuleCasters}, {"capsules", stats.capsules}}},
         {"contact_shadows", {{"active", stats.contactShadows}, {"width", stats.contactWidth}, {"height", stats.contactHeight}}},
         {"oit", {{"active", stats.oit}, {"fallback", stats.oitFallback}, {"draws", stats.oitDraws}}},
+        {"sky_ibl", stats.skyIbl},
         {"passes", passes},
     };
 }
