@@ -24,6 +24,7 @@
 #include "texture/TextureExport.h"
 #include "command/CommandHistory.h"
 #include "util/AssetDatabase.h"
+#include "util/FileUtils.h"
 #include "util/PngWriter.h"
 #include "util/ProjectFileWrites.h"
 
@@ -271,13 +272,14 @@ TEST(ProjectFileWritesIdentity, ANewFileIsAnAssetWhenTheWriteReturnsAndRedoKeeps
     struct HookReset {
         ~HookReset() { ProjectFileWrites::setSyncHook({}); }
     } hookReset;
-    const std::string relative = "assets/race/screen.tilerules";
-    const fs::path file = h.project->getProjectPath() / relative;
-    const fs::path meta = h.project->getProjectPath() / (relative + ".meta");
+    const std::string relative = "assets/race/écran.tilerules";
+    const fs::path path = FileUtils::pathFromUtf8(relative);
+    const fs::path file = h.project->getProjectPath() / path;
+    const fs::path meta = h.project->getProjectPath() / FileUtils::pathFromUtf8(relative + ".meta");
     const AssetDatabase& database = h.project->getAssetDatabase();
     // A previous file moved away carrying the GUID derived from this path. A new file here
     // needs a fresh GUID, so recomputing it on redo would actually break references.
-    const std::string occupied = AssetDatabase::legacyGuid(relative);
+    const std::string occupied = AssetDatabase::legacyGuid(path);
     fs::create_directories(file.parent_path());
     std::ofstream(file.parent_path() / "moved.tilerules") << "{}\n";
     std::ofstream(file.parent_path() / "moved.tilerules.meta") << "guid: " << occupied << "\n";

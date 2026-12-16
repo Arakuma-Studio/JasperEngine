@@ -279,7 +279,7 @@ void editor::ProjectFileWrites::identifyNewFiles(Project* project, const std::ve
         const fs::path relative = project->normalizeToProjectRelative(path);
         if (relative.empty() || relative.is_absolute() || *relative.begin() == "..") continue;
         // a file the database knows keeps what it has (a meta deleted alone is not written back here)
-        project->importUnseenAsset(relative.generic_string());
+        project->importUnseenAsset(FileUtils::pathToGenericUtf8(relative));
     }
 }
 
