@@ -36,6 +36,7 @@
 #include "window/CanvasScalerFields.h"
 #include "audio/LoudnessMonitor.h"
 #include "command/type/AudioSettingsCmd.h"
+#include "audio/AudioCookSettings.h"
 #include "audio/AudioMixer.h"
 #include "subsystem/AudioSystem.h"
 #include "EditorHost.h"
@@ -842,6 +843,10 @@ static const char* const buildMethodLabels[] = {"Auto", "Prebuilt Player", "Comp
 // the default first (AndroidFormat: aab), the universal APK last (an explicit choice)
 static const char* const androidPackageFormats[] = {"aab", "apk-per-abi", "apk"};
 static const char* const androidPackageFormatLabels[] = {"App Bundle (AAB, Google Play)", "One APK per ABI", "Universal APK (every ABI)"};
+// Unity's Debug Symbols words (Android Build Settings), with what Google Play then shows
+static const char* const androidDebugSymbols[] = {"full", "symbol_table", "none"};
+static const char* const androidDebugSymbolsLabels[] = {"Debugging (full: function names, files and lines)",
+                                                        "Public (symbol table: function names)", "Disabled (none)"};
 static const char* const iosExportMethods[] = {"development", "ad-hoc", "app-store", "enterprise"};
 
 template<size_t N>
@@ -1248,6 +1253,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_androidAllowBackup = android.allowBackup;
     m_androidFullscreen = android.fullscreen;
     m_androidPackageFormatIndex = indexOfName(androidPackageFormats, android.packageFormat);
+    m_androidDebugSymbolsIndex = indexOfName(androidDebugSymbols, android.debugSymbols);
     m_androidKeystorePath = android.keystorePath;
     snprintf(m_androidKeystoreAliasBuffer, sizeof(m_androidKeystoreAliasBuffer), "%s", android.keystoreAlias.c_str());
     snprintf(m_androidDebugPackageSuffixBuffer, sizeof(m_androidDebugPackageSuffixBuffer), "%s", android.debugPackageSuffix.c_str());
@@ -5749,6 +5755,16 @@ void ProjectSettingsWindow::drawAndroidSettings() {
                        "Universal APK: one installable file with every selected ABI's libraries (several times the download).");
     }
 
+    if (settingsui::beginRow("android.debug_symbols")) {
+        if (projectBeginSettingsRow("Debug Symbols", m_androidDebugSymbolsIndex != 0)) m_androidDebugSymbolsIndex = 0;
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        ImGui::Combo("##AndroidDebugSymbols", &m_androidDebugSymbolsIndex, androidDebugSymbolsLabels, IM_ARRAYSIZE(androidDebugSymbolsLabels));
+        endSettingsRow("What a release App Bundle carries for Google Play's crash reports. Debugging: function names, files and lines "
+                       "(the largest upload). Public: function names. Disabled: addresses only. Every build keeps the full symbols "
+                       "in .jasperengine/symbols, which Publish copies. No effect on a prebuilt player's build: its bundle carries no "
+                       "symbols (the player's are a download of their own), nor on APKs and Development Builds.");
+    }
+
     if (settingsui::beginRow("android.keystore_path")) {
         drawProjectFilePathSetting(m_project, "Keystore", "The keystore that signs release builds. Its passwords are asked when you build "
             "(or JASPER_ANDROID_KS_PASS / JASPER_ANDROID_KEY_PASS) and never saved. None: the debug keystore signs it.",
@@ -7428,6 +7444,7 @@ bool ProjectSettingsWindow::applySettings() {
     android.allowBackup = m_androidAllowBackup;
     android.fullscreen = m_androidFullscreen;
     android.packageFormat = androidPackageFormats[std::clamp(m_androidPackageFormatIndex, 0, static_cast<int>(IM_ARRAYSIZE(androidPackageFormats)) - 1)];
+    android.debugSymbols = androidDebugSymbols[std::clamp(m_androidDebugSymbolsIndex, 0, static_cast<int>(IM_ARRAYSIZE(androidDebugSymbols)) - 1)];
     android.keystorePath = m_androidKeystorePath;
     applyTextBuffer(android.keystoreAlias, m_androidKeystoreAliasBuffer);
     if (isAndroidPackageSuffixValid(m_androidDebugPackageSuffixBuffer) || m_androidDebugPackageSuffixBuffer[0] == '\0')
