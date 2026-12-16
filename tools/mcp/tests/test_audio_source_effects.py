@@ -151,3 +151,12 @@ async def test_audio_chorus_filter_alias(ed: Editor):
     ed.check_eq(fx["type"], "chorus", "source effect type")
     ed.check_eq(fx["params"]["feedback"], -0.5, "signed feedback")
     ed.check(abs(fx["params"]["delayMs"] - 54.2) < 1e-5, f"milliseconds {fx}")
+    await ed.call("play", action="start", auto_pause=False)
+    try:
+        values = (await ed.call("eval_lua", code="""
+            local fx = object('Doubled', 'AudioSource'):getEffect('chorus')
+            assert(fx:setParameter('depth', 0.39))
+            return fx:getParameter('wet2'), fx:getParameter('depth')"""))["values"]
+        ed.check(abs(values[0] - 0.708) < 1e-5 and abs(values[1] - 0.39) < 1e-5, f"source controls {values}")
+    finally:
+        await ed.call("play", action="stop")

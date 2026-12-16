@@ -97,6 +97,7 @@ Every effect also has `wet` (0..1, default 1; 0 = dry) and `bypass`. Values are 
 | `lofi` | `sampleRate` Hz (8000, 100..22000), `bitDepth` (8, 0.5..16) | |
 | `bassboost` | `boost` (4, 0..10) | |
 | `pitchshift` | `pitch` (1, 0.5..2) | Unity's Pitch Shifter: a deeper or higher voice at the same speed (an Audio Source's `pitch` changes both). Delays the group ~15-25 ms (`latency_ms`); at `pitch` 1 or `wet` 0 it is off: no cost, no delay. Clean on one voice; music and chords warble, most at 0.5 |
+| `chorus` | `dry` (0.7), `wet1`, `wet2`, `wet3` (0.1 each), all 0..1. `delayMs` (25, 1..100), `rate` Hz (0.8, 0.01..20), `depth` (0.25, 0..1), `feedback` (0, -0.95..0.95) | To double a voice, add after `pitchshift`. Three copies sweep around the delay in milliseconds, up to ±5 ms at full depth. Their levels add to the direct `dry` level before the common `wet` mix. Check the group and Master meters for clipping. Negative feedback inverts the repeats |
 | `duck` | `sidechainGroup` (a group name), `level` (0.5, 0..1), `attack` s (0.1), `release` s (0.5) | lowers this group while the side-chain group plays (dialogue over music) |
 | `limiter` | `threshold` dB (-1, -30..0), `release` s (0.1, 0.001..2), `lookahead` ms (0, 0..5), `truePeak` 0/1 (0) | peak limiter: a good last effect on Master. `lookahead` delays the group by that much so that the gain is down when a peak arrives; with `truePeak` 1 and at least 1.5 ms it holds `threshold` + 0.1 dB in true peak up to 24 dB over. Either one makes the file `version` 2. `audio_mixer get` gives `latency_ms` per group |
 
@@ -182,7 +183,7 @@ silent switch and stops the player's music), `ambient`, `solo_ambient`, `playbac
 | `spatialBlend` | 1 (a new Audio Source: 0) | Unity's Spatial Blend: 0 plays 2D (`pan`, no distance attenuation), 1 plays 3D from the GameObject's position, between them a mix of the two without Doppler. A source without a Transform plays 2D |
 | `slot` | 0 | 0: the GameObject's own Audio Source; 1, 2, ...: a further one, on a hidden child (below) |
 
-- **Effects on one source** (Unity's Audio Low Pass, High Pass, Echo, Distortion and Reverb
+- **Effects on one source** (Unity's Audio Low Pass, High Pass, Echo, Distortion, Chorus and Reverb
   Filter): to muffle, filter or echo one source (a radio, a voice behind a door), give that source
   `effects`; a group's effects are for every source routed through it. `add_component
   {"component": "Audio Low Pass Filter"}` adds one (and the Audio Source if missing), or
@@ -191,8 +192,9 @@ silent switch and stops the player's music), `ambient`, `solo_ambient`, `playbac
   source's voices (its clip, one-shots, its event's voices) before its group. A change of the list
   (add, remove, reorder, type) is heard from the next `play()`, values (`params`, `wet`, `bypass`)
   at once. With no effect on (none, all bypassed, a low-pass at 22000 Hz, a pitch shifter at 1) the
-  voice costs nothing more. An echo's delay longer than the one its voice started with is cut to it.
-  When the sound ends by itself, an echo or reverb rings out to its end (at most 10 s), and a pitch
+  voice costs nothing more. A Chorus at `wet` 0 or with `dry` 1 and all three taps at 0 is also off.
+  If every effect was off at the start, play again to hear an edit. An echo's delay longer than the one its voice started with is cut to it.
+  When the sound ends by itself, an echo, chorus or reverb rings out to its end (at most 10 s), and a pitch
   shifter plays what it still holds, from where the sound ended; `isPlaying` is already false,
   `stop()` cuts it.
 
