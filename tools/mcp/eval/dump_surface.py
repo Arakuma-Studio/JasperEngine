@@ -64,6 +64,7 @@ RECORD = {
     "project_settings_all": ("get_project_settings", {}),
     "search_api_rotate": ("search_engine_api", {"query": "GameObject rotate rotation"}),
     "search_api_events": ("search_engine_api", {"query": "RegisterEngineEvent onUpdate deltatime"}),
+    "search_api_register_event": ("search_engine_api", {"query": "RegisterEngineEvent"}),
     "search_api_profiling": ("search_engine_api", {"query": "profiler frame time draw calls stats"}),
     "search_source_drawcalls": ("search_engine_source", {"query": "drawCalls"}),
     "search_api_game_view": ("search_engine_api", {"query": "game view resolution aspect device"}),
