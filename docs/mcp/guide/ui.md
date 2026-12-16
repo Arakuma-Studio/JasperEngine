@@ -172,14 +172,40 @@ or a tool sets `step`. A Progressbar's `value` (0 to 1) works the same way.
 
 ## Clipping and anchors
 
-- An Image clips its children to its rect (inside its patch margins), except a Button's label. A
-  child that must reach outside sets `recttransform.ignoreScissor: true` (Ignore Scissor). An
+- Two Image fields decide what its 9-patch margins do to its children:
+  `image.childrenInsideMargins` (Children Inside Margins) lays them out against the rect inside the
+  margins, and `image.clipChildren` (Clip Children) cuts them to it. A Button never cuts its
+  children, so it has no Clip Children.
+  - An Image or Button made by GameObject > UI, Add Component, `create_entity` or `create_ui` has
+    both false, as in Unity: children are laid out against the whole rect and draw past its edge.
+  - A Panel, Input Field, Progress Bar or Scrollbar keeps both true (body, text and fill inside
+    the frame), and so does every Image a scene or prefab saved before held.
+  - An Image made from Lua (`Image(scene)`) also starts with both true, so old scripts lay out as
+    before. `image.childrenInsideMargins = false; image.clipChildren = false` makes it Unity's.
+  - Turn them off on an existing Image with `set_properties {"image": {"childrenInsideMargins": false,
+    "clipChildren": false}}`.
+- `recttransform.ignoreScissor: true` (Ignore Scissor) on a child skips its parent Image's margins
+  for both its layout and its clip, and it also drops the clip of every ancestor (a scrolled panel
+  above). To let one child overflow a 9-patch, prefer turning the Image's two fields off. An
   On-Screen Stick's `Background` and `Handle` have it from GameObject > UI and `create_entity`, so
   the knob at full tilt is whole; a scene or prefab saved before scene format 13 gets it on load.
+- `image.pixelsPerUnitMultiplier` (Pixels Per Unit Multiplier, default 1, at least 0.01): the
+  patch margins cut the texture as they are and draw on screen divided by it (2 halves the
+  corners, 0.5 doubles them). Children's margins and the clip follow the drawn size. A rect
+  smaller than its two corners draws them overlapping, as before.
+  - A Unity port puts sprite Pixels Per Unit / Canvas Reference Pixels Per Unit x Unity's
+    multiplier here. This is derived from Unity's manual (Image.pixelsPerUnitMultiplier;
+    CanvasScaler's Reference Pixels Per Unit: a sprite at that PPU draws one pixel per UI unit).
+    A sprite at PPU 100 under the default 100 with multiplier 1 is 1.
 - A RectTransform with an `anchorPreset` other than `none` places its anchor points and offsets
   itself at every layout. `set_properties` writing `anchorPoint*` or `anchorOffset*` turns the preset
   to `none` in the same undo step, so they hold; with a preset other than `none` in the same call it
   is refused. `set_rect_layout` (anchor, size, position, margins) sets them together.
+- Without `usingAnchors` (Use Anchors) a RectTransform recomputes its anchor offsets from its position
+  every frame. `set_properties` and `create_ui`'s `properties` writing `anchorPoint*` or
+  `anchorOffset*` turn it on in the same step; with `usingAnchors: false` in the same call they are
+  refused, and so is a `create_ui` node giving both `layout` and anchor fields. Lua's RectTransform
+  sizes and offsets take any number and round it to the nearest whole unit (`100 / 3` is 33).
 
 ## Keyboard, gamepad and TV navigation
 
@@ -311,6 +337,21 @@ Width), but a UI element's values are its layout at the project canvas: what the
 Tools that read or write values (`get_entity`, `set_properties`, `set_transform`, `create_ui`,
 `set_rect_layout`) use that layout and return `layout_canvas`; tools about what is on screen
 (`screenshot`, `inspect_ui`, `assert_ui`) use the view's and return its `canvas` or `viewport`.
+
+## Default font
+
+Project Settings > UI > Default Font (`set_project_settings {"values": {"ui.default_font":
+"fonts/Title.ttf"}}`, assets-relative; `""` the engine font) is the font of every Text whose
+`font` is empty. The order is the Text's own font, then the game language's font
+(Localization), then the Default Font, then the engine font. Every open scene follows a change
+at once, without becoming modified, and builds ship the file even when no Text names it.
+
+- It takes a TrueType or OpenType font; a bitmap font is named on each Text.
+- A Default Font that cannot be loaded (deleted outside the editor) logs one warning, and Texts
+  use the engine font.
+- A move in the Project window updates the setting.
+- Lua `UI.defaultFont` reads it and changes it for the running game (not saved).
+- HTML UI documents keep their CSS `font-family`.
 
 ## Input Field text in any language
 

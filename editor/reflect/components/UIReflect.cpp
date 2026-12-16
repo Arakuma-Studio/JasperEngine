@@ -393,6 +393,18 @@ namespace {
                  .step = 1.0f, .label = "Margin Bottom", .group = "Nine-patch rect"),
         JE_FIELD(ImageComponent, textureScaleFactor, .updateFlags = UpdateFlags_Image_Patches, .label = "Texture Scale",
                  .tooltip = "Increase or decrease texture area by a factor", .group = "Nine-patch rect"),
+        // #981, #982: appended (the YAML keys above keep their order); absent reads as today's
+        JE_FIELD(ImageComponent, pixelsPerUnitMultiplier, .flags = OmitIfDefault | Clamped, .updateFlags = UpdateFlags_Image_Patches,
+                 .min = 0.01f, .max = 1000.0f, .step = 0.01f,
+                 .tooltip = "The margins cut the texture as they are and draw on screen divided by this: 2 halves the corners, 0.5 doubles them "
+                            "(Unity's Pixels Per Unit Multiplier)",
+                 .group = "Nine-patch rect"),
+        JE_FIELD(ImageComponent, childrenInsideMargins, .flags = OmitIfDefault,
+                 .tooltip = "Children are laid out inside the patch margins. Off (Unity's Image): against the whole rect",
+                 .group = "Nine-patch rect"),
+        JE_FIELD(ImageComponent, clipChildren, .flags = OmitIfDefault,
+                 .tooltip = "Children are cut to the inside of the patch margins (a Button never cuts its children). Off (Unity's Image): not cut",
+                 .group = "Nine-patch rect"),
     };
 
     // ---------------------------------------------------------------- UI Document
