@@ -163,6 +163,14 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         // which Play Automatically and the device's tier reach without a script; the export cooks
         // a 3D title's programs and meshes at every Realtime tier and bakes every language)
         {"TitleArt", 0x6b2b23a2u},
+        // the native bridge (native-bridge.md): call, callAsync, has, on, off, setMock, clearMock,
+        // emitMock and pending move JSON values (numbers, strings, booleans, tables) between Lua and
+        // platform code or a Lua mock, and give back a NativeCall, an integer handle, a boolean or
+        // nothing; NativeCall's id, plugin, method, result, errorCode, errorMessage, isDone,
+        // cancel, resolve and reject read or finish one such call. No object of the engine is handed
+        // out, so neither can reach a shader, a material or a mesh
+        {"Native", 0x76b9dbdcu},
+        {"NativeCall", 0xc06a05f6u},
     };
     return classes;
 }

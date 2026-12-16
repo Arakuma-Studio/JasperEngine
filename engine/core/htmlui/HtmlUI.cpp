@@ -34,6 +34,8 @@
 #endif
 
 #include <algorithm>
+#include <memory>
+#include <set>
 #include <vector>
 
 using namespace jasperengine;
@@ -49,6 +51,37 @@ namespace {
 #endif
     HtmlUIContext* debuggerContext = nullptr;
     bool debuggerVisible = false;
+
+    // <video> without the video module: a plain element; the first one of each document (by its
+    // source; "" for those a script creates) says why nothing plays. Its elements are new/delete, not
+    // RmlUi's pool, which is gone when the instancer is released after Rml::Shutdown
+    class VideoStubInstancer : public Rml::ElementInstancer {
+    public:
+        Rml::ElementPtr InstanceElement(Rml::Element* parent, const Rml::String& tag, const Rml::XMLAttributes& attributes) override {
+            const Rml::ElementDocument* document = parent ? parent->GetOwnerDocument() : nullptr;
+            const std::string source = document ? document->GetSourceURL() : std::string();
+            if (warned.insert(source).second) {
+                Log::warn("[HTML UI] the video module is not compiled into this build (JASPERENGINE_VIDEO is off): <video> in %s draws nothing. "
+                          "The export keeps the module when the shipped files show a video use; Project Settings > Player > Strip Engine Code "
+                          "off keeps every module",
+                          source.empty() ? "an element a script created" : source.c_str());
+            }
+            (void)attributes;
+            return Rml::ElementPtr(new Rml::Element(tag));
+        }
+
+        void ReleaseElement(Rml::Element* element) override {
+            delete element;
+        }
+
+    private:
+        std::set<std::string> warned;
+    };
+
+    std::unique_ptr<VideoStubInstancer>& videoStubInstancer(){
+        static std::unique_ptr<VideoStubInstancer> instancer;
+        return instancer;
+    }
 
     // leaked (#1072): a context destroyed by the exit handlers, after this would have been, still finds it
     std::vector<HtmlUIContext*>& registeredContexts(){
@@ -109,6 +142,8 @@ bool HtmlUI::acquire(){
     UILottieElement::registerInstancer();
 #if JASPERENGINE_VIDEO
     UIVideoElement::registerInstancer();
+#else
+    registerVideoStubInstancer();
 #endif
     UIParticleSystemElement::registerInstancer();
     // text-effect (per-character animation): the fork's text effect provider
@@ -163,6 +198,7 @@ void HtmlUI::release(){
 #if JASPERENGINE_VIDEO
     UIVideoElement::releaseInstancer();
 #endif
+    videoStubInstancer().reset();
     UIParticleSystemElement::releaseInstancer();
     UIOnScreenControl::releaseInstancers();
     UIInputPrompt::releaseInstancer();
@@ -175,6 +211,11 @@ void HtmlUI::release(){
     Engine::onViewDestroyed.remove(viewDestroyedTag);
     // the shared images stay for the next documents: the cache hears a view loss from now on
     HtmlUIImageCache::get().watchViewLoss();
+}
+
+void HtmlUI::registerVideoStubInstancer(){
+    videoStubInstancer() = std::make_unique<VideoStubInstancer>();
+    Rml::Factory::RegisterElementInstancer("video", videoStubInstancer().get());
 }
 
 bool HtmlUI::isInitialized(){

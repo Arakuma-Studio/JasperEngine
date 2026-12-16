@@ -663,7 +663,18 @@ namespace jasperengine::editor {
         // System::getUserDataPath; the web's storage prefix): the build settings' Application
         // Identifier, else the project's name when the identifier is the default every project shares
         static std::string desktopDataIdentifier(const Project& settings, const std::string& projectName);
+        // Whether a project file (project-relative) ships in the lua or the assets tree, by the rules
+        // copyLua and copyAssets walk with: below the Lua root or the assets root, outside their
+        // non-asset top-level folders and the test root, never an editor-only script nor a match of
+        // Exclude From Build, nothing of plugins/native in the assets tree. What the module scan reads
+        // (ModuleUsageDetector::collect); a Build Profile and bundles filter on top of it
+        static bool shipsProjectFile(const Project& project, const fs::path& projectRelative);
     private:
+        // the per-file rules of the lua tree's walk (shipsProjectFile asks them too)
+        static bool luaTreeTakes(const fs::path& absolute, const fs::path& relPath, const fs::path& projectRoot,
+                                 bool luaRootIsProjectRoot, bool luaRootIsAssetsRoot);
+        // a walk's top-level folder that holds nothing of the build (S27 R31, the game tests' root)
+        static bool leavesOutTopLevel(const fs::path& treeRoot, const fs::path& relPath, const fs::path& testRoot);
         fs::path getBuildCacheDir() const;
         // The compile tree every project with this build's kit and engine settings shares (the
         // engine and vendored objects built once), in the user cache; docs/specs/S33-build-speed.md R11
