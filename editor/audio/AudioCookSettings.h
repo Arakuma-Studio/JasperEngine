@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include "audio/AudioCookValues.h"
+
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -20,19 +22,9 @@
 
 namespace jasperengine::editor {
 
-    // the export platforms the cook tells apart: Android and iOS share Mobile
-    enum class AudioPlatform : uint8_t { Desktop, Mobile, Web };
-    constexpr size_t kAudioPlatformCount = 3;
     const char* audioPlatformName(AudioPlatform platform);      // "desktop", "mobile", "web"
     const char* audioPlatformLabel(AudioPlatform platform);     // "Desktop", "Mobile", "Web"
     bool audioPlatformFromName(const std::string& name, AudioPlatform& out);
-
-    // Original ships the file as it is (a Force To Mono WAV still ships mono); Vorbis re-encodes it
-    // as Ogg Vorbis at the same path (SoLoud picks its decoder by the bytes, not the extension)
-    enum class AudioCompression : uint8_t { Original, Vorbis };
-    // Unity's Sample Rate Setting: Preserve keeps the file's rate; Optimize takes the lowest standard
-    // rate that keeps the clip's content (AudioCook); Override takes Sample Rate. Neither raises a rate.
-    enum class SampleRateSetting : uint8_t { Preserve, Optimize, Override };
 
     const char* audioCompressionName(AudioCompression value);   // "original", "vorbis"
     const char* audioCompressionLabel(AudioCompression value);  // "Original", "Vorbis"
@@ -45,16 +37,6 @@ namespace jasperengine::editor {
     // higher built-in would mostly end in "not smaller"
     constexpr int AUDIO_QUALITY_DEFAULT = 40;
     constexpr unsigned int AUDIO_SAMPLE_RATE_DEFAULT = 22050;
-
-    struct AudioCookValues {
-        std::optional<AudioCompression> compression;
-        std::optional<int> quality;                         // 0 .. 100
-        std::optional<SampleRateSetting> sampleRateSetting;
-        std::optional<unsigned int> sampleRate;             // one of audioSampleRates()
-
-        bool empty() const { return !compression && !quality && !sampleRateSetting && !sampleRate; }
-        bool operator==(const AudioCookValues&) const = default;
-    };
 
     // a clip's block for one platform: its values win only with override on
     struct AudioCookPlatform {

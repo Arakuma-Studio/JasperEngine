@@ -76,6 +76,10 @@ public:
     virtual void applyOrientationPolicy(jasperengine::ScreenOrientation requested, uint8_t allowedMask) override;
     virtual jasperengine::ScreenOrientation getScreenOrientation() override;
     virtual jasperengine::DeviceOrientation getDeviceOrientation() override;
+    virtual bool hasAccelerometer() override;
+    virtual void setAccelerometerActive(bool active) override;
+    virtual void pollAccelerometer() override;
+    virtual int getDisplayRotation() override;
     virtual void applyFramePacing(const jasperengine::FramePacing& pacing) override;
 
 protected:

@@ -64,6 +64,22 @@ async def test_read_docs(ed: Editor):
     ed.check(all(u in listed for u in sections), "sections are listed resources")
     hits = await ed.call("search_engine_api", query="RegisterEngineEvent", max_results=1)
     ed.check(any(h["doc"].startswith("jasper://docs/lua-api/") for h in hits["docs"]), f"doc hits point at sections: {hits['docs']!r}")
+    # a symbol's own reference comes before the guides that only name it: in a window of one, too
+    # (guides ahead of lua-api by name mention RegisterEngineEvent in examples)
+    one = (await ed.call("search_engine_api", query="RegisterEngineEvent", max_doc_results=1))["docs"]
+    ed.check(len(one) == 1 and one[0]["doc"].startswith("jasper://docs/lua-api/") and "RegisterEngineEvent(" in one[0]["text"],
+             f"the defining row first: {one!r}")
+    window = (await ed.call("search_engine_api", query="RegisterEngineEvent"))["docs"]
+    ed.check(window[0]["doc"].startswith("jasper://docs/lua-api/"), f"the reference leads the window: {window!r}")
+    ed.check(any(not h["doc"].startswith("jasper://docs/lua-api") for h in window), f"guides still follow: {window!r}")
+    # several words: a line that defines one of them (and holds them all) leads, a reference's first
+    both = (await ed.call("search_engine_api", query="Input getKey", max_doc_results=3))["docs"]
+    ed.check(both[0]["doc"].startswith("jasper://docs/lua-api") and "Input.getKey(" in both[0]["text"],
+             f"getKey's reference row first: {both!r}")
+    # nothing defines a prose word: the order stays the docs' (by name), as before
+    prose = (await ed.call("search_engine_api", query="however", max_doc_results=40))["docs"]
+    names = [h["doc"].removeprefix("jasper://docs/").split("/")[0] for h in prose]
+    ed.check(len(names) >= 2 and names == sorted(names), f"prose hits keep the docs' order: {names!r}")
     try:
         await ed.session.read_resource("jasper://docs/nope")
     except MCPError as e:

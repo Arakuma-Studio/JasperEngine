@@ -60,6 +60,7 @@
 #include "pool/TexturePool.h"
 #include "pool/MeshBufferPool.h"
 #include "math/Vector3.h"
+#include "texture/CookedTextures.h"
 #include "texture/IBLEnvironment.h"
 #include "texture/MipChain.h"
 #include "util/Angle.h"
@@ -3287,6 +3288,30 @@ void RenderSystem::releaseSkyEnvironment(SkyboxComponent& sky){
     sky.envMapsLoaded = false;
 }
 
+RenderSystem::CubeCopyState RenderSystem::cubeFaceCopyState(const Texture& texture, const std::string& id, uint32_t generation){
+    CubeCopyAsk& ask = cubeCopyAsks[id];
+    if (ask.reported && ask.generation == generation)
+        return CubeCopyState::Quiet;
+    // faces cooked before a sky referenced them carry no CPU copy: the editor cooks them again with
+    // it, and its swap (a new image generation) brings IBL its pixels
+    const bool sixFiles = texture.getNumFaces() == 6 && !texture.getPath(1).empty();
+    if (sixFiles && CookedTextures::hasCpuCopyHandler()){
+        if (ask.requests > 0 && ask.generation == generation && !ask.reported)
+            return CubeCopyState::Wait;     // the request for this image is in flight
+        if (ask.requests < MAX_CUBE_COPY_ASKS){
+            ask.generation = generation;
+            ask.requests++;
+            ask.reported = false;
+            for (size_t f = 0; f < 6; f++)
+                CookedTextures::requireCpuCopy(texture.getPath(f));
+            return CubeCopyState::Wait;
+        }
+    }
+    ask.generation = generation;
+    ask.reported = true;
+    return CubeCopyState::Report;
+}
+
 // generates (or regenerates) the IBL environment maps from the sky texture,
 // must run while the texture pixels are still on CPU (before the sky GPU upload)
 void RenderSystem::updateSkyEnvironment(SkyboxComponent& sky){
@@ -3348,6 +3373,14 @@ void RenderSystem::updateSkyEnvironment(SkyboxComponent& sky){
         if (sky.envMapsLoaded && sky.environmentId == texId && !IBLEnvironment::canGenerate(*(texResult.data))){
             sky.needUpdateEnvironment = false;
             return;
+        }
+        // faces IBL cannot read: wait for the editor's cook with their copy, else one error (generate's)
+        if (!IBLEnvironment::canGenerate(*(texResult.data))){
+            const CubeCopyState copies = cubeFaceCopyState(sky.texture, texId, imageGeneration);
+            if (copies != CubeCopyState::Report){
+                sky.needUpdateEnvironment = false;
+                return;
+            }
         }
 
         releaseSkyEnvironment(sky);
@@ -3599,6 +3632,13 @@ void RenderSystem::updateReflectionProbes(double dt){
                     runtime.retryDelay = 0.0f;
                     probe.needUpdate = false;
                     continue;
+                }
+                if (!IBLEnvironment::canGenerate(*loadResult.data)){
+                    // as a sky's (updateSkyEnvironment): its retry asks again only for new pixels
+                    if (cubeFaceCopyState(source, textureId, imageGeneration) != CubeCopyState::Report){
+                        runtime.retryDelay = 1.0f;
+                        continue;
+                    }
                 }
                 auto irradiance = std::make_shared<TextureRender>();
                 auto prefiltered = std::make_shared<TextureRender>();
@@ -26487,3 +26527,4 @@ void RenderSystem::drawVfxScreen(const Rect& viewport, PipelineType pip, int msa
 }
 
 #endif // JASPERENGINE_VFX_ENABLED
+

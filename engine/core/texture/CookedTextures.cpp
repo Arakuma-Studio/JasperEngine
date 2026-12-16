@@ -28,6 +28,7 @@ namespace {
         std::string providerFamily;
         CookedTextures::CpuReadHandler cpuReadHandler;
         std::unordered_map<std::string, std::string> cpuReadFailures;
+        CookedTextures::CpuCopyHandler cpuCopyHandler;
         bool loaded = false;
         // the content generation the index was read at: a mount reads it again
         uint64_t generation = 0;
@@ -187,6 +188,35 @@ void CookedTextures::requireCpuReadable(const std::string& sourcePath){
     // outside the lock, as find() calls the provider
     if (handler)
         handler(key);
+}
+
+void CookedTextures::setCpuCopyHandler(CpuCopyHandler handler){
+    CookedState& s = cookedState();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    s.cpuCopyHandler = std::move(handler);
+}
+
+bool CookedTextures::hasCpuCopyHandler(){
+    CookedState& s = cookedState();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    return (bool)s.cpuCopyHandler;
+}
+
+bool CookedTextures::requireCpuCopy(const std::string& sourcePath){
+    const std::string key = normalize(sourcePath);
+    if (key.empty())
+        return false;
+    CpuCopyHandler handler;
+    {
+        CookedState& s = cookedState();
+        std::lock_guard<std::mutex> lock(s.mutex);
+        if (!s.cpuCopyHandler)
+            return false;
+        handler = s.cpuCopyHandler;
+    }
+    // outside the lock, as find() calls the provider
+    handler(key);
+    return true;
 }
 
 bool CookedTextures::hasCpuReadHandler(){

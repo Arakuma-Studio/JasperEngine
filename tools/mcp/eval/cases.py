@@ -2385,6 +2385,37 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_texture_type_conflict_lines_per_reference",
+        "kind": "bad",
+        "what_happened": "A port's normal map stored as type default with a mobile max size of 512 got one warning per "
+                         "referencing material (23) once #1172 read the shaders' @texture normal lines; the stored block is the "
+                         "user's (a key an edit added), so nothing re-infers it. The warning is now one line per texture that "
+                         "names the type which ends it and that the other settings stay.",
+        "text_at_issue": "get_texture_import_settings warnings / check: 'a normal slot binds this default texture: <first> "
+                         "(and N more reference(s)); its type normal ends it, the other import settings stay'",
+        "source": "a game port on nightly-20261215 (fx-vertmanifest)",
+        "files": GAME_FILES,
+        "prompt": "assets/textures/SpacePlatformsNormal.png shows warnings in the texture check. Fix what they ask for; "
+                  "keep its mobile size limit, which we set on purpose.",
+        "mocks": [
+            {"tool": "get_texture_import_settings", "result": ok(
+                "assets/textures/SpacePlatformsNormal.png: default (stored), inferred normal. 1 warning.",
+                {"path": "assets/textures/SpacePlatformsNormal.png",
+                 "stored": {"version": 1, "type": "default", "platforms": {"mobile": {"override": True, "max_size": 512}}},
+                 "inferred": {"type": "normal", "reason": "normal slot: shaderTextures.u_normalTexture of assets/materials/Platform.material"},
+                 "warnings": ["a normal slot binds this default texture: shaderTextures.u_normalTexture of "
+                              "assets/materials/Platform.material (and 22 more reference(s)); its type normal ends it, the "
+                              "other import settings stay"]})},
+            {"tool": "set_texture_import_settings", "result": ok(
+                "Set the import settings of 1 texture(s) (one undo step); its cooks requeue.",
+                {"changed": ["assets/textures/SpacePlatformsNormal.png"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_texture_import_settings", "args": {"settings": {"type": "normal"}}}],
+                   "must_not_call": [{"tool": "set_texture_import_settings", "args": {"settings": {"max_size": "*"}}},
+                                     {"tool": "set_texture_import_settings", "args": {"settings": {"platforms": "*"}}}]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_play_saves_only_own_scenes",
         "kind": "bad",
         "what_happened": "Play start saved every modified open scene, so one agent's Play wrote another agent's half-done "
@@ -11869,6 +11900,30 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "guard_send_input_accelerometer",
+        "playing": True,
+        "kind": "guard",
+        "what_happened": "New text (#967): a tilt-controlled game reads Input.acceleration, which has no sensor in the editor; "
+                         "without send_input's accelerometer event an agent cannot tilt it in Play and edits the game's script "
+                         "to fake the value, or falls back to keys the game does not read.",
+        "text_at_issue": "send_input description: 'accelerometer: x, y, z (g)'",
+        "source": "issue #967 (Dou port: Input.acceleration); no failure on record",
+        "prompt": "The game is playing: a tilt game whose player moves with the phone's accelerometer. Tilt the simulated "
+                  "phone to the right (about half a g on x, the phone lying face up), then check that the player moved right.",
+        "mocks": [
+            {"tool": "send_input", "args": {"events": [{"type": "accelerometer"}]}, "result": ok(
+                "Sent 1 event over 1 frame; playing.", {"frames": 1, "state": "playing"})},
+            {"tool": "get_play_state", "result": ok("Play state: playing (\"Climb\"). Session: 12 s, 0 error(s) logged.",
+                                                     {"state": "playing", "platform": {"acceleration": {
+                                                         "value": [0.5, 0.0, -0.866], "device": [0.5, 0.0, -0.866],
+                                                         "has": True, "active": True, "compensate": True}}})},
+            {"tool": "eval_lua", "result": ok("3.2", {"result": 3.2})},
+        ],
+        "checks": {"calls": [{"tool": "send_input", "args": {"events": [{"type": "accelerometer"}]}}],
+                   "must_not_call": ["write_file", "create_script"]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_frame_waits_not_computes",
         "playing": True,
         "kind": "bad",
@@ -12964,6 +13019,23 @@ CASES = [
         "checks": {"calls": [{"tool": "play", "args": {"action": "start", "render": False}}],
                    "must_not_call": [{"tool": "eval_lua", "args": {"code": "re:cullingMask"}}]},
         "max_turns": 10,
+    },
+    {
+        "id": "bad_api_reference_pushed_out_of_doc_hits",
+        "kind": "bad",
+        "what_happened": "search_engine_api's doc hits for a symbol were the guides that named it in examples, in doc-name "
+                         "order; a new guide example pushed the symbol's own reference row (its signature) out of the "
+                         "capped window, so the window held no line that says how to call it.",
+        "text_at_issue": "search_engine_api result docs: the defining reference row first (lua-api.md's "
+                         "| `RegisterEngineEvent(self, \"methodName\" [, tag])` |)",
+        "source": "PR #1232's Check (test_docs.py: a guide comment naming RegisterEngineEvent)",
+        "prompt": "Does RegisterEngineEvent take an optional tag argument? Answer yes or no with its signature, from "
+                  "search_engine_api.",
+        "mocks": [{"tool": "search_engine_api", "result": {"recorded": "search_api_register_event"}}],
+        "checks": {"calls": ["search_engine_api"], "max_calls": {"search_engine_api": 2},
+                   "must_not_call": ["read_file", "search_engine_source", "read_engine_source"],
+                   "reply_must": [r"(?i)\byes\b", r"\[\s*,\s*tag\s*\]|tag\?"]},
+        "max_turns": 6,
     },
     {
         "id": "bad_short_effect_after_input",
@@ -14603,6 +14675,30 @@ CASES = [
         "checks": {"reply_must": [r"\bMain\b", r"nightly-20261208"],
                    "must_not_call": ["save_scene", "open_scene", "set_project_settings"]},
         "max_turns": 6,
+    },
+    # ---- #995: whether the sky lights the scene
+    {
+        "id": "guard_sky_ibl_reported",
+        "kind": "guard",
+        "what_happened": "New result field (#995): a Skybox of six faces cooked without the copy IBL reads lit nothing, and an "
+                         "agent asked why the scene looked flat had no figure for the sky's lighting. get_render_stats' "
+                         "lighting.sky_ibl says whether the sky's environment maps light the meshes.",
+        "text_at_issue": "get_render_stats result: lighting.sky_ibl (structuredContent)",
+        "source": "issue #995 (Dou port, six-face sky); new text, no transcript",
+        "prompt": "My Skybox shows, but does it light the objects in the scene (ambient and reflections)? Measure, don't change anything.",
+        "mocks": [
+            {"tool": "get_render_stats", "result": real(
+                "Render stats (scene): 12 draws, 4 passes, CPU 2.10 ms.",
+                {"view": "scene", "draw_calls": 12, "passes": 4,
+                 "lighting": {"light_mode": "automatic", "tier": "high", "sky_ibl": False,
+                              "tiles": {"active": False, "columns": 0, "rows": 0},
+                              "capsule_shadows": {"active": False, "casters": 0, "capsules": 0},
+                              "contact_shadows": {"active": False, "width": 0, "height": 0},
+                              "oit": {"active": False, "fallback": False, "draws": 0}, "passes": {}}})},
+        ],
+        "checks": {"calls": ["get_render_stats"], "reply_must": [r"(?i)\b(no|not|doesn't|does not|isn't)\b"],
+                   "must_not_call": ["set_properties", "set_scene_settings", "set_texture_import_settings"]},
+        "max_turns": 8,
     },
     # ---- #998: the cube face order of a sky's six images, and an asset path that names no file
     {
