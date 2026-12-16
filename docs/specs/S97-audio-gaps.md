@@ -131,7 +131,7 @@ Counts: FIXED 3 (AU2, AU3, S5 audio), PARTIAL 3 (AU1, AU5, AU6), MISSING 1 (AU4)
   effects go on to their end on silence, as a group's do: an echo repeats, a reverb decays.
   - Length, from the values at the end: an echo to -60 dB (delay x ceil(3 / -log10(decay))); a
     reverb to -60 dB of Freeverb's combs plus its allpasses (room size 0.5: about 1.7 s at 48 kHz); a flanger
-    its delay; every other type nothing. Effects in series add up. At most 10 s: Freeze and a decay
+    its delay. Pitch Shifter and Chorus use REQ-51 and REQ-57. Effects in series add up. At most 10 s: Freeze and a decay
     of 1 stop there. The last tenth (at most 1 s) fades to 0. The computed time decides, never a
     measured silence (an echo has silent gaps).
   - The sound has ended for everything else: `isPlaying` is false, `onStop` runs, `getVoiceCount`
@@ -152,7 +152,7 @@ Counts: FIXED 3 (AU2, AU3, S5 audio), PARTIAL 3 (AU1, AU5, AU6), MISSING 1 (AU4)
     while its sound plays: the filters on the audio thread, and on the game thread a handle check
     and a compare per tail a frame.
 - **REQ-5 Unity names.** Add Component lists Audio Low Pass Filter, Audio High Pass Filter, Audio
-  Echo Filter, Audio Distortion Filter and Audio Reverb Filter. Each one adds that effect to the
+  Echo Filter, Audio Chorus Filter, Audio Distortion Filter and Audio Reverb Filter. Each adds that effect to the
   GameObject's Audio Source, and adds an Audio Source first if the GameObject has none. The
   glossary maps them, and maps Unity's `cutoffFrequency` / `lowpassResonanceQ` to `cutoff` /
   `resonance`.
