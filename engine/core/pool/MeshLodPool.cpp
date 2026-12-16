@@ -552,6 +552,7 @@ std::shared_ptr<MeshLodData> MeshLodPool::buildLevels(const MeshLodSource& sourc
             }
         }
 
+        data->vertexEnd = std::max(data->vertexEnd, *std::max_element(levelIndices.begin(), levelIndices.end()) + 1);
         data->numLevels = l + 1;
         previousCount = count;
         previousError = error;
@@ -615,6 +616,7 @@ std::shared_ptr<MeshLodData> MeshLodPool::readGltfLevels(const tinygltf::Model& 
             const size_t index = readGltfIndex(bytes.data() + begin + i * stride, component);
             if (index >= vertexCount || (indexSize == 2 && index > 0xFFFF))
                 return nullptr;
+            data->vertexEnd = std::max(data->vertexEnd, (unsigned int)index + 1);
             if (indexSize == 4){
                 const uint32_t v = (uint32_t)index;
                 std::memcpy(data->indices.data() + offset + i * 4, &v, 4);
