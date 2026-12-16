@@ -586,6 +586,18 @@ TEST_F(EditCanvasProjectTest, SavedScaledLayoutIsTheProjectCanvasWhateverTheGame
     EXPECT_EQ(saved(), landscape) << "a save does not depend on the Game view";
     EXPECT_EQ(scene->getComponent<RectTransformComponent>(root).height, 6187u) << "the view keeps its layout after the save";
     EXPECT_FALSE(hud->isModified);
+
+    // Play this UI scene in place. Stop restores a project-sized snapshot over the portrait layout.
+    hud->playStateSnapshot = Stream::encodePlaySnapshot(nullptr, hud);
+    hud->playPrefabState = project->capturePlayPrefabState(hud);
+    const auto alive = scene->getEntityList();
+    hud->playStateEntities.insert(alive.begin(), alive.end());
+    ASSERT_TRUE(project->restorePlaySnapshot(hud));
+    ui->update(0);
+    const auto& restored = scene->getComponent<RectTransformComponent>(root);
+    EXPECT_EQ(restored.anchorOffsetBottom, 0);
+    EXPECT_EQ(restored.height, 6187u) << "Stop lays out the restored anchors in the portrait view";
+    EXPECT_EQ(saved(), landscape) << "saving after Stop keeps the entire scene file";
 }
 
 // #610 follow-up (#691): a Scene-view drag of a custom-anchored element made while the Game view's canvas
