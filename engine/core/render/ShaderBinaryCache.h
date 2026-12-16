@@ -16,8 +16,7 @@
 
 namespace jasperengine {
 
-    // A shader program's identity in the cache: a hash of every input of its compile (the stages'
-    // sources, the names sokol binds) and their total length, both verified when an entry is read
+    // Both the hash of the stages' sources and their total length are checked on read.
     struct ShaderCacheKey {
         uint64_t hash = 0;
         uint64_t length = 0;
@@ -28,17 +27,17 @@ namespace jasperengine {
         bool operator==(const ShaderCacheKey& other) const { return hash == other.hash && length == other.length; }
     };
 
-    // The on-device cache of compiled shader programs (spec S32 deviation 9): what a driver made of
+    // The on-device cache of compiled shader programs (spec S32 deviation 10): what a driver made of
     // a program (a GL program binary), kept so the next launch on the same device loads it instead
-    // of compiling. One directory per backend and device key (the driver, its version, the engine
-    // build) under the cache path; a key that changes (a driver or engine update) gets a new
+    // of compiling. One directory per backend and device key (driver, device, number of binary
+    // formats and cache layout) under the cache path. A changed key gets a new
     // directory and the old ones are removed. One file per program, written atomically (S03,
     // Durability::Cache), with a header the read verifies (key, length, checksum). The total stays
     // under a cap: the oldest entries go first.
     //
     // Thread safe: every call takes the cache's lock, the file IO included, so a clear() and a
     // write() or read() never interleave. Callers keep the IO off the render thread (SokolAsyncCreate:
-    // the creation worker, or a strand).
+    // the creation worker or the cache's IO thread).
     class JASPERENGINE_API ShaderBinaryCache {
     public:
         // its total, unless the caller gives another

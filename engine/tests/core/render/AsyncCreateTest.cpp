@@ -1490,7 +1490,7 @@ TEST_F(VariantSwitchGpu, ShadowsOffWithASlowCreationLeavesNoFrameEmpty){
 #endif
 
 #if defined(SOKOL_GLCORE) || defined(SOKOL_GLES3)
-// The compiled-shader cache on GL (spec S32 deviation 9): a program compiled from source is saved as
+// The compiled-shader cache on GL (spec S32 deviation 10): a program compiled from source is saved as
 // the driver's binary, and the next setup of the creation (a relaunch) loads it instead of compiling,
 // drawing the same image; off, every mode takes the path it took before the cache (no
 // glGetProgramBinary, no file); a binary the driver refuses is compiled again and replaced; a clear
@@ -1506,7 +1506,7 @@ namespace {
         return count;
     }
 
-    // the creation set up again with the cache in this state and an emptied cache, its scan done
+    // the creation set up again with the cache in this state, its scan done
     void restartWithCache(const char* mode, bool on){
         setCompiledShaderCache(on);
         restartCreation(mode);
@@ -1745,15 +1745,17 @@ TEST_F(AsyncCreateGpu, ACachedProgramIsReadWhileTheBackgroundLaneIsFull){
         }, jobs::SubmitOptions{jobs::Lane::Background, jobs::GateClass::Default, "test-blocker"}));
     }
     ShaderRender shader;
-    ASSERT_TRUE(shader.createShader(data));
+    // Release every blocker even if creation fails. They borrow release from this frame.
+    const bool submitted = shader.createShader(data);
     // published while the lane is still held (the 60 s only ends a red run that would wait forever)
     const auto start = std::chrono::steady_clock::now();
-    const bool published = SystemRender::waitGpuCreationIdle(60000) && shader.isCreated();
+    const bool published = submitted && SystemRender::waitGpuCreationIdle(60000) && shader.isCreated();
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     const bool laneStillHeld = !release.load();
     release.store(true);
     for (jobs::Task<void>& blocker : blockers)
         blocker.wait();
+    ASSERT_TRUE(submitted);
     EXPECT_TRUE(published && laneStillHeld) << "the cached program's read waited for the Background lane";
     std::printf("[bench] a cached program with the Background lane full: published in %.1f ms\n", ms);
     // the time is a wall-clock budget: enforced only where perfSlack() asks (the benchmark run)
@@ -1798,7 +1800,7 @@ TEST_F(AsyncCreateGpu, AClearAskedWhileWritesAreQueuedLeavesNothing){
 #if defined(SOKOL_VULKAN)
 // the device's pipeline cache is saved, read back when intact, and ignored (then replaced) when it
 // is damaged, another device's or cut short (R13, AC11)
-// the pipeline cache follows Cache Compiled Shaders (spec S32 deviation 9): off, none is made and
+// the pipeline cache follows Cache Compiled Shaders (spec S32 deviation 10): off, none is made and
 // nothing is saved; on, get_render_stats' cache names its file
 TEST_F(AsyncCreateGpu, ThePipelineCacheFollowsTheSetting){
     JASPER_REQUIRE_GPU();

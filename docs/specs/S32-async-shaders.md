@@ -768,7 +768,7 @@ public:
    counts those draws. Tests: the `VariantSwitchGpu` suite (`AsyncCreateTest.cpp`), with the warm draws
    held and released by the test (`SokolAsyncCreate::setWarmDrawsHeld`, GL only: llvmpipe runs none).
 
-9. **An on-device cache of compiled programs** (added 2026-12-11, the owner's decision: "ideally
+10. **An on-device cache of compiled programs** (added 2026-12-11, the owner's decision: "ideally
    for Android, but it has to be supported on every device, not just one"). This spec ruled it out
    (Out of scope: "GL program binaries (`glProgramBinary`). Mesa and the big desktop drivers already
    keep their own disk caches, and the worker context covers the rest"; Risks: "The driver caches

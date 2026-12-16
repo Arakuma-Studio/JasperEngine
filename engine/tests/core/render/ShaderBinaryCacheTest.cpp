@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The on-device cache of compiled shader programs (render/ShaderBinaryCache.h, spec S32 deviation 9):
+// The on-device cache of compiled shader programs (render/ShaderBinaryCache.h, spec S32 deviation 10):
 // an entry round-trips with its format, a damaged or foreign one reads as absent and goes, a scan
 // knows what a previous run wrote and removes other devices' directories and leftover temporaries,
 // the total stays under the cap (oldest first), and a clear empties it.

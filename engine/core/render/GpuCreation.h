@@ -32,7 +32,7 @@ namespace jasperengine {
         bool holdFirstSceneForWarmup = true;
         // keep what the driver compiled (GL program binaries, the Vulkan pipeline cache) in the
         // cache directory, so the next launch on this device loads it instead of compiling (spec
-        // S32 deviation 9). Off: every program is compiled from source, nothing is read or written
+        // S32 deviation 10). Off: every program is compiled from source, nothing is read or written
         // (a change sets the creation up again)
         bool cacheCompiledShaders = true;
 

@@ -163,7 +163,7 @@ For tests, `JASPER_ASYNC_SHADERS=sync|worker|parallel|deferred` forces a mode, a
 
 **Project Settings > Graphics > Shader Creation > Cache Compiled Shaders** (on): what the GPU driver
 compiles is kept in the cache folder, so the next launch on the same device loads it instead of
-compiling (spec S32 deviation 9). Nothing ships: each device builds its own.
+compiling (spec S32 deviation 10). Nothing ships: each device builds its own.
 
 | Backend | What is kept |
 |---|---|
@@ -174,9 +174,10 @@ compiling (spec S32 deviation 9). Nothing ships: each device builds its own.
 
 - Where a driver keeps its own disk cache (real Android phones, Mesa) a second launch is already
   fast, and the cache adds little; it helps drivers without one.
-- `<cache folder>/shadercache/<backend>-<device>/`, one file per program, 64 MB per backend (the
-  oldest go first); a driver or engine update starts a new folder and the old one is removed. A
-  damaged entry, or one the driver refuses, is compiled again (logged once).
+- GL stores one file per program in `<cache folder>/shadercache/<backend>-<device>/`. The oldest
+  entries go first when the cache reaches 64 MB. A driver or cache format change starts a new folder
+  and removes the old one. A damaged entry or one the driver refuses is compiled again. The first
+  driver refusal is logged.
 - Off (or the GPU quirk `gl_no_program_binary`, or a driver without binary formats): every program
   is compiled as before, and nothing is read or written.
 - The log: `[gpu] compiled-shader cache: on (<folder>)` or `off (<reason>)` at start, then

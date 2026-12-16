@@ -321,7 +321,7 @@ Marked `JasperEngine: an exit without sg_shutdown (PATCHES.md)`.
 Status: local; upstream may want it (any sokol user whose process exits without `sg_shutdown` while
 rendering on Metal). Every sokol update re-applies it.
 
-## Program binaries (the compiled-shader cache, spec S32 deviation 9)
+## Program binaries (the compiled-shader cache, spec S32 deviation 10)
 
 The engine keeps what a GL driver compiled (a program binary) in its cache directory and loads it at
 the next launch instead of compiling. The work is in our add-on, not in `sokol_gfx.h`'s creation: a

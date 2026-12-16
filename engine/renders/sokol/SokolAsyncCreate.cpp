@@ -18,6 +18,7 @@
 #include "profiler/Profile.h"
 #include "render/GpuWorkerContext.h"
 #include "render/ShaderBinaryCache.h"
+#include "thread/ThreadUtil.h"
 
 #include <algorithm>
 #include <atomic>
@@ -33,6 +34,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -196,7 +198,7 @@ namespace {
     public:
         void start(){
             stopping = false;
-            thread = std::thread([this](){ run(); });
+            worker = thread::spawnNamed("Shader Cache IO", [this](){ run(); }, thread::Priority::BelowNormal);
         }
         // the tasks asked for still run, then the thread ends
         void stop(){
@@ -205,10 +207,10 @@ namespace {
                 stopping = true;
             }
             wake.notify_all();
-            if (thread.joinable())
-                thread.join();
+            if (worker.joinable())
+                worker.join();
         }
-        bool running() const { return thread.joinable(); }
+        bool running() const { return worker.joinable(); }
         void push(std::function<void()> task){
             {
                 std::lock_guard<std::mutex> lock(mutex);
@@ -223,7 +225,6 @@ namespace {
 
     private:
         void run(){
-            JE_PROFILE_THREAD("Shader Cache IO");
             for (;;){
                 std::function<void()> task;
                 {
@@ -245,7 +246,7 @@ namespace {
             idle.notify_all();
         }
 
-        std::thread thread;
+        std::thread worker;
         std::mutex mutex;
         std::condition_variable wake;
         std::condition_variable idle;
@@ -317,7 +318,7 @@ namespace {
         bool vkCacheCleared = false;
 
         // the compiled-shader cache of GL program binaries (Cache Compiled Shaders, spec S32
-        // deviation 9): on for GL in the worker, parallel and deferred modes when the driver keeps
+        // deviation 10): on for GL in the worker, parallel and deferred modes when the driver keeps
         // binaries. Its file work runs on cacheIo (the scan, the render thread's reads, the
         // writes and a clear, in that order); the GL worker reads its own entries
         ShaderBinaryCache programCache;
@@ -880,7 +881,14 @@ namespace {
         std::string device = sgj_driver_version();
         device += "|" + SokolSystem::getDeviceName() + "|" + std::to_string(formats) + "|gl-program-binary-1";
         s.programCache.open(System::instance().getCachePath(), "gl", device);
-        s.cacheIo.start();
+        try{
+            s.cacheIo.start();
+        }catch (const std::system_error&){
+            // A device out of threads can still compile every program from source.
+            s.programCache.close();
+            s.programCacheReason = "the cache IO thread could not start";
+            return;
+        }
         ShaderBinaryCache* cache = &s.programCache;
         s.cacheIo.push([cache](){ cache->scan(); });
         s.programCacheOn = true;

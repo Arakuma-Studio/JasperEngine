@@ -92,7 +92,7 @@ void sgj_gl_discard(sgj_gl_program* prog);
 // glFinish on the calling thread's context: a program made on a worker context is complete
 // before the render thread's context uses it
 void sgj_gl_finish(void);
-// ---- GL family: program binaries (the compiled-shader cache, spec S32 deviation 9). On the
+// ---- GL family: program binaries (the compiled-shader cache, spec S32 deviation 10). On the
 // context that compiles (the worker's, or the render thread's)
 // the formats the context can return a program in (GL_NUM_PROGRAM_BINARY_FORMATS); 0 on WebGL2
 // (no program binaries) and where the driver keeps none (Mesa with its shader cache off)
