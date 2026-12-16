@@ -8564,9 +8564,16 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
                 // what the low-level build errors mean, once per mesh: the variant cannot exist
                 if (shaderInputs.instanced && shaderInputs.morphTarget &&
                         ShaderPool::isShaderBuildFailed(ShaderType::MESH, mesh.submeshes[i].shaderProperties, 0)){
+                    // (loadMesh runs on more than one thread: the set only under its lock)
+                    static std::mutex reportedMutex;
                     static std::set<std::string> reported;
                     const std::string name = scene->getEntityName(entity);
-                    if (reported.insert(name + "|" + std::to_string(mesh.submeshes[i].shaderProperties)).second){
+                    bool first = false;
+                    {
+                        std::lock_guard<std::mutex> lock(reportedMutex);
+                        first = reported.insert(name + "|" + std::to_string(mesh.submeshes[i].shaderProperties)).second;
+                    }
+                    if (first){
                         Log::error("'%s' does not draw: instancing with blend shapes needs more vertex inputs than the 16 a GPU has. "
                                    "Remove its Instanced Mesh, or bake its blend shapes into the model.", name.c_str());
                     }
