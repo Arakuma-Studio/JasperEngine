@@ -56,6 +56,7 @@
 #include "component/RectTransformComponent.h"
 #include "component/ReflectionProbeComponent.h"
 #include "component/ScrollbarComponent.h"
+#include "component/SliderComponent.h"
 #include "component/ShadowCaster2DComponent.h"
 #include "component/SkyboxComponent.h"
 #include "component/SpriteAnimationComponent.h"
@@ -288,6 +289,7 @@ namespace {
             {"Panel", hasComponent<PanelComponent>()},
             {"Scrollbar", hasComponent<ScrollbarComponent>()},
             {"Progressbar", hasComponent<ProgressbarComponent>()},
+            {"Slider", hasComponent<SliderComponent>()},
             {"InputField", hasComponent<InputFieldComponent>()},
             {"OnScreenStick", hasComponent<OnScreenStickComponent>()},
             {"OnScreenButton", hasComponent<OnScreenButtonComponent>()},

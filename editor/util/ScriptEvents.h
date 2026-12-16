@@ -14,6 +14,7 @@ namespace jasperengine::editor {
         UI,
         Button,
         Scrollbar,
+        Slider,
         Panel,
         InputField,
         Action,
