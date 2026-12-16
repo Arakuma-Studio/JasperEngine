@@ -17,11 +17,15 @@
 //   writes straight-alpha sRGB with a dither of under one code that never moves exact codes.
 // - Caches: per-layer node pixels in an LRU of RendererLimits::nodeCacheBytes keyed by (node hash,
 //   px_scale, region), plus the cascade of TitleArtHash.h; targets from the renderer's
-//   TitleTargetPool, within RendererLimits::poolBytes. A new SystemRender::getContextId() (device
-//   loss) drops the pool, the caches and the pipelines before the next begin().
+//   TitleTargetPool, within RendererLimits::poolBytes. Everything kept between renders (targets,
+//   uploads, 3D cubes, meshes and pictures, joined glyph atlases) counts against one budget of
+//   poolBytes (TitleGpuBudget), but for an environment build's transient source cube. A new
+//   SystemRender::getContextId() (device loss) drops the pool, the caches and the pipelines
+//   before the next begin().
 // - Determinism (R17): every random element is seeded from document data (`seed` + an element
 //   seed); nothing depends on ids, id order, timing, cache state or slicing.
-// - Idle (R49): with no job alive the renderer holds no targets after trim() and does no work.
+// - Idle (R49): with no job alive the renderer holds no GPU memory after trim() and does no work;
+//   idleFrame() trims once after TITLE_IDLE_TRIM_FRAMES frames without a render.
 // - Thread-safety: main thread.
 
 #pragma once
@@ -124,6 +128,9 @@ namespace jasperengine::titleart {
         const AssetResolver* assets = nullptr;      // fonts, images, SVGs (editor or player resolver)
     };
 
+    // frames without a render after which an idle renderer frees what it keeps (R49)
+    constexpr int TITLE_IDLE_TRIM_FRAMES = 120;
+
     struct RendererLimits {
         size_t poolBytes = 512u << 20;
         size_t nodeCacheBytes = 128u << 20;
@@ -152,8 +159,17 @@ namespace jasperengine::titleart {
         // render (a newer version, out of target memory) fails with error() and problems().
         std::unique_ptr<TitleRenderJob> begin(const RenderRequest& request);
         const RendererStats& stats() const;
-        // frees idle targets and the node cache
+        // frees idle targets and the node cache, and with no job alive everything the 3D renderer keeps
         void trim();
+        // R49: its owner calls it once a frame; after `frames` frames with no job alive and no
+        // render begun, it trims once
+        void idleFrame(int frames = TITLE_IDLE_TRIM_FRAMES);
+        // R44: the GPU bytes everything the renderer keeps holds (the pool's targets, the node
+        // cache's uploads, the 3D renderer's objects, joined glyph atlases): within poolBytes
+        // between renders, but for what a live job uses and an environment build's source cube
+        size_t keptGpuBytes() const;
+        // the one budget those count against (a live title's glyph atlas joins it)
+        const std::shared_ptr<TitleGpuBudget>& gpuBudget() const;
 
         // the text and geometry the 2D title passes draw from (TitleContent.h); a renderer starts
         // with the process default

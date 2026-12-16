@@ -375,6 +375,10 @@ const titleart::RendererStats* TitleArtRenderHost::stats() const {
     return backend ? &backend->renderer.stats() : nullptr;
 }
 
+void TitleArtRenderHost::idleFrame() {
+    if (backend) backend->renderer.idleFrame();
+}
+
 void TitleArtRenderHost::trim() {
     if (backend) backend->renderer.trim();
 }

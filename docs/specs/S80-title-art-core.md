@@ -400,7 +400,9 @@ nothing ops, did-you-mean errors); `synthesize_texture` (preview, then the same 
 - **R48.** Shaping and outlines of 64 CJK glyphs with two fallback fonts ≤ 6 ms CPU, cached per
   (font set, text, layout members).
 - **R49.** With no title previewed or baking, the renderer does no work and holds no targets
-  (0 passes, 0 bytes, checked by the module's counters).
+  (0 passes, 0 bytes, checked by the module's counters). Its owner calls `idleFrame()` once a
+  frame: after `TITLE_IDLE_TRIM_FRAMES` (120) frames with no job alive and no render begun it
+  trims once (the editor's host each editor frame; S81's scheduler keeps its Release Delay).
 
 ### Editor UX (human)
 
@@ -1021,6 +1023,20 @@ request depth (and MSAA where its tier says) through the same pool and hand plai
 back to the compositor. S81's Realtime intermediates and S86's bake targets come from this pool. A target unused for 3 complete renders is freed; the pool never exceeds
 `RendererLimits::poolBytes` (an acquire beyond it frees idle targets first, then fails the render
 with problem `out_of_target_memory`, never an exhaustion of the engine's GPU pools).
+
+**The one GPU budget** (R44, R49). `RendererLimits::poolBytes` is also the ceiling of everything a
+renderer keeps on the GPU between renders (`TitleGpuBudget`, TitleTargetPool.h): the pool's
+targets, the node cache's uploads (coverage, LUTs, pictures), the 3D renderer's environment cubes
+of every face size, meshes, pictures and gem copies, and the glyph atlases of the live titles it
+renders. Each holder stamps its items with one use clock; before a holder makes a new item, and
+at the end of every render, the budget frees the least recently used items across holders until
+what is kept fits, never an item the 3D call in progress or a live job's lent targets use. The one
+exception: an environment build's source (and reduce) cube passes the budget for the render that
+builds it and is freed at the build's end; a 2048 px bake cube peaks near the limit + 270 MB. Each
+holder's own cap stays (pool `poolBytes`, node cache `nodeCacheBytes`, 3 cubes of 1024 px and 1 of
+2048 px, 8 meshes, 4 pictures, a glyph atlas's 256 MB pool); before, those were the only limits and
+cubes of 512 and 256 px were never freed, so the sum could pass `poolBytes` by the 3D renderer's
+whole cache. `TitleArtRenderer::keptGpuBytes()` reads the total.
 
 **Regions of interest** (R13). For each node, bounds = content bounds (glyph and shape outline
 bounds after transform, image and SVG quads, generator `bounds(params)`; a group the union of its

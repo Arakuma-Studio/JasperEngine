@@ -10,6 +10,8 @@
 //   what it reads alive while the cache may drop it; least recently used entries go first when
 //   the bytes pass RendererLimits::nodeCacheBytes. Entries are immutable once inserted: a job
 //   inserts a result only when the step that completes it ran.
+// - Budget (R44, R49): the pool's targets, the cache's uploads and the 3D renderer's objects
+//   count against one TitleGpuBudget of RendererLimits::poolBytes (TitleTargetPool.h).
 // - Device loss (R19): reset() drops the pool's targets, every entry and every program; refs
 //   held by jobs then read null and their next GPU step fails with `device_lost`.
 // - Thread-safety: main thread.
@@ -24,6 +26,7 @@
 #include "titleart/render/TitleTargetPool.h"
 
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <memory>
 #include <string>
@@ -40,6 +43,7 @@ namespace jasperengine::titleart {
         bool positionFree = true;               // node pixels: valid at any whole-pixel offset
         std::array<float, 4> encoding{};        // scalar fields: their encoding descriptor
         float value = 0.0f;                     // results with a scalar of their own
+        uint64_t lastUse = 0;                   // the budget's use tick of its last find or insert
 
         TextureRender* texture() const;
         size_t measure() const;
@@ -48,6 +52,9 @@ namespace jasperengine::titleart {
     class JASPERENGINE_API TitleRenderCache {
     public:
         explicit TitleRenderCache(size_t limitBytes) : limit(limitBytes) {}
+        // stamps entries with `budget`'s use clock and counts its uploads against it (null: none)
+        void joinBudget(TitleGpuBudget* budget);
+        ~TitleRenderCache();
 
         // the entry of `key` (made most recently used), or null
         std::shared_ptr<TitleCacheEntry> find(uint64_t key);
@@ -58,6 +65,8 @@ namespace jasperengine::titleart {
         // it); false when the cache is empty
         bool evictOldest();
         size_t bytes() const { return total; }
+        // the bytes of its uploads (its targets are the pool's)
+        size_t uploadBytes() const { return uploads; }
         size_t size() const { return entries.size(); }
         void setLimit(size_t bytes) { limit = bytes; }
         uint64_t hits = 0, misses = 0;
@@ -65,10 +74,15 @@ namespace jasperengine::titleart {
     private:
         size_t limit;
         size_t total = 0;
+        size_t uploads = 0;
+        TitleGpuBudget* budget = nullptr;
+        int budgetId = 0;
         std::list<std::shared_ptr<TitleCacheEntry>> order;      // most recent first
         std::unordered_map<uint64_t, std::list<std::shared_ptr<TitleCacheEntry>>::iterator> entries;
 
         void evict();
+        void dropLast();
+        uint64_t nextUse() { return budget ? budget->tick() : 0; }
     };
 
     class JASPERENGINE_API TitleRenderServices {
@@ -78,6 +92,9 @@ namespace jasperengine::titleart {
 
         TitleGpu gpu;
         SokolTitleTargetAllocator allocator;
+        // R44, R49: everything the renderer keeps on the GPU, within limits.poolBytes (declared
+        // before its holders, which leave it as they go)
+        std::shared_ptr<TitleGpuBudget> budget;
         TitleTargetPool pool;
         TitleRenderCache cache;
         TitleArtCaps caps;                      // of the job being planned (formats are per request)
@@ -89,6 +106,11 @@ namespace jasperengine::titleart {
         bool simulatedLoss = false;             // tests: the next check sees a new context
         // S86's 3D layer renderer (three_d/Title3DRenderer.h), made by the first 3D layer planned
         std::shared_ptr<void> title3D;
+        // frees what title3D keeps (its cubes, meshes, pictures, copies); set with it
+        std::function<void()> trim3D;
+        // held by every job begin() made: a job is alive while its use count is above 1
+        std::shared_ptr<int> jobsAlive = std::make_shared<int>(0);
+        bool anyJobAlive() const { return jobsAlive.use_count() > 1; }
 
         // a target for a buffer kind of the current caps; empty with `error`
         TargetRef acquire(TitleBuffer buffer, int width, int height, std::string* error = nullptr);

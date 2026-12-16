@@ -119,6 +119,7 @@ namespace {
         std::shared_ptr<TitlePicture3D> picture;
         TitleUpload face, edge;
         uint64_t lastUse = 0;
+        size_t bytes = 0;
     };
 
     struct GpuMesh {
@@ -129,6 +130,7 @@ namespace {
         std::map<uint32_t, std::unique_ptr<LitObject>> objects;
         std::map<uint32_t, std::unique_ptr<LitObject>> lines;
         uint64_t lastUse = 0;
+        size_t bytes = 0;
 
         ~GpuMesh() {
             for (auto& [bits, o] : objects) o->object.destroy();
@@ -145,6 +147,7 @@ namespace {
         int face = 0, levels = 0;
         TextureRender texture;
         uint64_t lastUse = 0;
+        size_t bytes = 0;
         ~Cube() { texture.destroyTexture(); }
     };
 
@@ -206,6 +209,13 @@ struct Title3DRenderer::Impl {
     ColorFormat behindFormat = ColorFormat::RGBA16F;
     CameraRender pass;
     uint64_t clock = 0;
+    // the one title GPU budget (TitleTargetPool.h) and what a call in progress uses: items
+    // stamped since callStart, and the environments of its plan
+    TitleGpuBudget* budget = nullptr;
+    int budgetId = 0;
+    uint64_t callStart = UINT64_MAX;
+    const std::vector<Title3DEnvPlan>* callEnvironments = nullptr;
+    uint64_t behindUse = 0;
     // the render's first draws (TitleFirstDraws): it stops at the frame's second new program and
     // runs again on a later frame
     TitleDrawGate gate;
@@ -226,6 +236,86 @@ struct Title3DRenderer::Impl {
             placeholderCube.destroyTexture();
             placeholderNearest.destroyTexture();
         }
+    }
+
+    uint64_t tick() { return budget ? budget->tick() : ++clock; }
+
+    void makeRoom(size_t bytes) {
+        if (budget) budget->makeRoom(bytes);
+    }
+
+    static size_t cubeBytes(int face, int levels) {
+        size_t bytes = 0;
+        for (int l = 0; l < levels; l++) {
+            const size_t side = (size_t)std::max(1, face >> l);
+            bytes += side * side * 6 * 8;       // RGBA16F
+        }
+        return bytes;
+    }
+
+    size_t behindBytes() const {
+        if (behindWidth <= 0) return 0;
+        size_t level = (size_t)behindWidth * (size_t)behindHeight * colorFormatBytes(behindFormat);
+        size_t bytes = 0;
+        for (int l = 0; l < behindLevels; l++, level /= 4) bytes += level;
+        return bytes * 2;                       // the copy and its scratch twin (their texel views alias them)
+    }
+
+    size_t keptBytes() const {
+        size_t bytes = behindBytes();
+        // (a map slot may be empty while its item is being made: builds[key] before startBuild)
+        for (const auto& [k, c] : cubes) bytes += c ? c->bytes : 0;
+        for (const auto& [k, m] : meshes) bytes += m ? m->bytes : 0;
+        for (const auto& [k, p] : pictures) bytes += p ? p->bytes : 0;
+        // a build's made cube is kept once it ends: counted from its start
+        for (const auto& [k, b] : builds) bytes += b && b->made ? b->made->bytes : 0;
+        return bytes;
+    }
+
+    // whether the call in progress uses an item last stamped at `use` (of environment `key`)
+    bool inUse(uint64_t use, uint64_t key = 0) const {
+        if (use >= callStart) return true;
+        if (callEnvironments && key) {
+            for (const Title3DEnvPlan& e : *callEnvironments) {
+                if (e.key == key || (e.key ^ CPU_CUBE_KEY) == key) return true;
+            }
+        }
+        return false;
+    }
+
+    // the oldest item the budget may free now: 0 cube, 1 mesh, 2 picture, 3 the gem copies
+    bool oldestFree(int& kind, uint64_t& key, uint64_t& use) const {
+        use = UINT64_MAX;
+        for (const auto& [k, c] : cubes) {
+            if (c && c->lastUse < use && !inUse(c->lastUse, k)) { kind = 0; key = k; use = c->lastUse; }
+        }
+        for (const auto& [k, m] : meshes) {
+            if (m && m->lastUse < use && !inUse(m->lastUse)) { kind = 1; key = k; use = m->lastUse; }
+        }
+        for (const auto& [k, p] : pictures) {
+            if (p && p->lastUse < use && !inUse(p->lastUse)) { kind = 2; key = (uint64_t)(uintptr_t)k; use = p->lastUse; }
+        }
+        if (behindWidth > 0 && behindUse < use && !inUse(behindUse)) { kind = 3; key = 0; use = behindUse; }
+        return use != UINT64_MAX;
+    }
+
+    bool freeOldest() {
+        int kind = 0;
+        uint64_t key = 0, use = 0;
+        if (!oldestFree(kind, key, use)) return false;
+        if (kind == 0) cubes.erase(key);
+        else if (kind == 1) meshes.erase(key);
+        else if (kind == 2) pictures.erase(reinterpret_cast<const TitlePicture3D*>((uintptr_t)key));
+        else releaseBehind();
+        return true;
+    }
+
+    void trimAll() {
+        meshes.clear();
+        builds.clear();
+        cubes.clear();
+        pictures.clear();
+        releaseBehind();
     }
 
     void releaseBehind() {
@@ -355,6 +445,10 @@ struct Title3DRenderer::Impl {
         b->made->key = env.key;
         b->made->face = face;
         b->made->levels = levels;
+        // the made cube is kept and counts; the source (and reduce) cube is the budget's one
+        // exception, gone when the build ends
+        makeRoom(cubeBytes(face, levels));
+        b->made->bytes = cubeBytes(face, levels);
         if (!createCube(b->source) || !createCube(b->made->texture)) {
             error = "the title environment cube (" + std::to_string(face) + " px) could not be made";
             return nullptr;
@@ -546,7 +640,7 @@ struct Title3DRenderer::Impl {
     }
 
     Cube* store(std::unique_ptr<Cube> made, const std::vector<Title3DEnvPlan>& pinned) {
-        made->lastUse = ++clock;
+        made->lastUse = tick();
         Cube* out = made.get();
         const uint64_t key = made->key;
         cubes[key] = std::move(made);
@@ -595,6 +689,8 @@ struct Title3DRenderer::Impl {
         made->key = key;
         made->face = data.getWidth();
         made->levels = (int)data.getLevels().size();
+        for (const TextureLevel& level : data.getLevels()) made->bytes += level.size;
+        makeRoom(made->bytes);
         if (!made->texture.createTextureLevels(label, TextureType::TEXTURE_CUBE, data.getGpuFormat(), data.getWidth(), data.getHeight(), 6,
                                                data.getLevels(), TextureFilter::LINEAR_MIPMAP_LINEAR, TextureFilter::LINEAR,
                                                TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE)) {
@@ -607,7 +703,7 @@ struct Title3DRenderer::Impl {
     Cube* uploadCooked(const Title3DEnvPlan& env, std::string& error, Title3DStats& stats) {
         std::unique_ptr<Cube> made = uploadKtx2(*env.cooked, env.key, "cooked title environment", error);
         if (!made) return nullptr;
-        made->lastUse = ++clock;
+        made->lastUse = tick();
         Cube* out = made.get();
         cubes[env.key] = std::move(made);
         stats.cookedEnvironments++;
@@ -664,7 +760,7 @@ struct Title3DRenderer::Impl {
         const uint64_t key = env.cooked || gpu ? env.key : env.key ^ CPU_CUBE_KEY;
         auto it = cubes.find(key);
         if (it != cubes.end()) {
-            it->second->lastUse = ++clock;
+            it->second->lastUse = tick();
             return it->second.get();
         }
         if (env.cooked) return uploadCooked(env, error, stats);
@@ -696,18 +792,20 @@ struct Title3DRenderer::Impl {
     PictureGpu* picture(const std::shared_ptr<TitlePicture3D>& p, std::string& error) {
         auto it = pictures.find(p.get());
         if (it != pictures.end()) {
-            it->second->lastUse = ++clock;
+            it->second->lastUse = tick();
             return it->second.get();
         }
         auto g = std::make_unique<PictureGpu>();
         g->picture = p;
+        g->bytes = p->face.size() + p->edge.size();
+        makeRoom(g->bytes);
         if (!g->face.create("title 3d picture", p->width, p->height, ColorFormat::RGBA, p->face.data(), p->face.size(), TextureFilter::LINEAR) ||
             !g->edge.create("title 3d picture edges", p->edgeWidth, p->edgeHeight, ColorFormat::RGBA, p->edge.data(), p->edge.size(),
                             TextureFilter::LINEAR)) {
             error = "the 3D layer's picture could not be uploaded";
             return nullptr;
         }
-        g->lastUse = ++clock;
+        g->lastUse = tick();
         PictureGpu* out = g.get();
         pictures[p.get()] = std::move(g);
         while (pictures.size() > 4) {
@@ -724,12 +822,14 @@ struct Title3DRenderer::Impl {
         const TitleMesh& m = *plan.mesh;
         auto it = meshes.find(m.sourceHash);
         if (it != meshes.end() && it->second->mesh == plan.mesh) {
-            it->second->lastUse = ++clock;
+            it->second->lastUse = tick();
             return it->second.get();
         }
         auto g = std::make_unique<GpuMesh>();
         g->key = m.sourceHash;
         g->mesh = plan.mesh;
+        g->bytes = m.vertices.size() * sizeof(TitleMeshVertex) + (m.wideIndices ? m.indices32.size() * 4 : m.indices16.size() * 2) + m.wrap.size() * 2;
+        makeRoom(g->bytes);
         const bool ok =
             !m.vertices.empty() &&
             g->vertices.createBuffer((unsigned)(m.vertices.size() * sizeof(TitleMeshVertex)), (void*)m.vertices.data(), BufferType::VERTEX_BUFFER,
@@ -745,7 +845,7 @@ struct Title3DRenderer::Impl {
             return nullptr;
         }
         stats.meshUploads++;
-        g->lastUse = ++clock;
+        g->lastUse = tick();
         GpuMesh* out = g.get();
         meshes[m.sourceHash] = std::move(g);
         // a renderer keeps the meshes of its last few layers
@@ -879,10 +979,16 @@ struct Title3DRenderer::Impl {
 
     // the gem behind copy at `width` x `height` with every level (kept between renders of that size)
     bool ensureBehind(int width, int height, ColorFormat format, Title3DStats& stats) {
+        behindUse = tick();
         if (behindWidth == width && behindHeight == height && behindFormat == format) return true;
         releaseBehind();
         int levels = 1;
         while ((std::max(width, height) >> levels) > 0) levels++;
+        {
+            size_t level = (size_t)width * (size_t)height * colorFormatBytes(format), bytes = 0;
+            for (int l = 0; l < levels; l++, level /= 4) bytes += level;
+            makeRoom(bytes * 2);
+        }
         auto make = [&](TextureRender& t) {
             if (isFloatColorFormat(format)) stats.floatRenderTargets++;
             return t.createFramebufferTexture(TextureType::TEXTURE_2D, false, false, width, height, TextureFilter::LINEAR_MIPMAP_LINEAR,
@@ -908,7 +1014,9 @@ struct Title3DRenderer::Impl {
 
 Title3DRenderer::Title3DRenderer() : impl(std::make_unique<Impl>()) {}
 
-Title3DRenderer::~Title3DRenderer() = default;
+Title3DRenderer::~Title3DRenderer() {
+    joinBudget(nullptr);
+}
 
 bool Title3DRenderer::compressedLight(const Title3DPlan& plan, uint32_t testFlags) {
     const RenderFeatures& f = SystemRender::getFeatures();
@@ -1031,7 +1139,55 @@ std::vector<ShaderKey> Title3DRenderer::programKeys(const Title3DPlan& plan) {
     return keys;
 }
 
+namespace {
+
+    // what a call of the 3D renderer uses stays out of the budget's reach while it runs
+    struct Title3DCallScope {
+        uint64_t& start;
+        const std::vector<Title3DEnvPlan>*& environments;
+        uint64_t savedStart;
+        const std::vector<Title3DEnvPlan>* savedEnvironments;
+        Title3DCallScope(uint64_t& callStart, const std::vector<Title3DEnvPlan>*& callEnvironments, uint64_t now,
+                         const std::vector<Title3DEnvPlan>& plan)
+            : start(callStart), environments(callEnvironments), savedStart(callStart), savedEnvironments(callEnvironments) {
+            start = std::min(start, now);
+            environments = &plan;
+        }
+        ~Title3DCallScope() {
+            start = savedStart;
+            environments = savedEnvironments;
+        }
+    };
+
+}
+
+void Title3DRenderer::joinBudget(TitleGpuBudget* budget) {
+    if (impl->budget) impl->budget->remove(impl->budgetId);
+    impl->budget = budget;
+    impl->budgetId = 0;
+    if (!budget) return;
+    TitleGpuBudget::Holder holder;
+    Impl* im = impl.get();
+    holder.bytes = [im]() { return im->keptBytes(); };
+    holder.oldest = [im]() {
+        int kind = 0;
+        uint64_t key = 0, use = 0;
+        return im->oldestFree(kind, key, use) ? use : UINT64_MAX;
+    };
+    holder.freeOldest = [im]() { return im->freeOldest(); };
+    impl->budgetId = budget->add(std::move(holder));
+}
+
+size_t Title3DRenderer::keptBytes() const {
+    return impl->keptBytes();
+}
+
+void Title3DRenderer::trim() {
+    impl->trimAll();
+}
+
 bool Title3DRenderer::ready(const Title3DPlan& plan, uint32_t testFlags) {
+    Title3DCallScope scope(impl->callStart, impl->callEnvironments, impl->tick(), plan.environments);
     const bool compressed = compressedLight(plan, testFlags);
     const bool behind = behindActive(plan, testFlags);
     std::string error;
@@ -1108,6 +1264,7 @@ bool Title3DRenderer::ready(const Title3DPlan& plan, uint32_t testFlags) {
 
 bool Title3DRenderer::render(const Title3DPlan& plan, const TitleRectI& region, double pxScale, const std::vector<std::string>& parts,
                              TitleRenderServices& services, TitleTarget* out, uint32_t testFlags, std::string& error) {
+    Title3DCallScope scope(impl->callStart, impl->callEnvironments, impl->tick(), plan.environments);
     impl->gate.begin();
     impl->buildDeferred = false;
     const Title3DStats before = counters;
@@ -1679,6 +1836,14 @@ bool Title3DRenderer::renderPasses(const Title3DPlan& plan, const TitleRectI& re
 }
 
 Title3DRenderer& jasperengine::titleart::title3DRenderer(TitleRenderServices& services) {
-    if (!services.title3D) services.title3D = std::make_shared<Title3DRenderer>();
+    if (!services.title3D) {
+        auto made = std::make_shared<Title3DRenderer>();
+        made->joinBudget(services.budget.get());
+        std::weak_ptr<Title3DRenderer> weak = made;
+        services.trim3D = [weak]() {
+            if (std::shared_ptr<Title3DRenderer> r = weak.lock()) r->trim();
+        };
+        services.title3D = made;
+    }
     return *static_cast<Title3DRenderer*>(services.title3D.get());
 }

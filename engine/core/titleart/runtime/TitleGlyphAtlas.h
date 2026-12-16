@@ -100,6 +100,8 @@ namespace jasperengine::titleart {
         TitleGlyphAtlas& operator=(const TitleGlyphAtlas&) = delete;
 
         void setLimits(int pageSize, int maxPages);
+        // counts its pages against the renderer's one GPU budget (R44; TitleTargetPool.h)
+        void joinBudget(const std::shared_ptr<TitleGpuBudget>& budget);
         int pageSize() const { return pageSide; }
         int maxPages() const { return pageLimit; }
         int pageCount() const { return (int)pages.size(); }
@@ -168,6 +170,7 @@ namespace jasperengine::titleart {
 
         SokolTitleTargetAllocator allocator;
         TitleTargetPool targetPool;
+        std::weak_ptr<TitleGpuBudget> joinedBudget;
         TitleGpu gpuLayer;
         int pageSide = 1024;
         int pageLimit = 4;

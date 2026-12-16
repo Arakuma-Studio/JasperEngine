@@ -112,6 +112,8 @@ namespace jasperengine::editor {
         // the renderer's counters (null before the first render)
         const titleart::RendererStats* stats() const;
         void trim();
+        // once an editor frame: an idle renderer frees what it keeps (R49, TitleArtRenderer::idleFrame)
+        void idleFrame();
         // the project closed: drop the resolver and the renderer's caches
         void reset();
 
