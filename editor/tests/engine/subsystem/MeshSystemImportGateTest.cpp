@@ -18,6 +18,7 @@
 
 #include "Project.h"
 #include "model/ModelCookQueue.h"
+#include "util/FbxImporter.h"
 
 #include "Engine.h"
 #include "Scene.h"
@@ -250,15 +251,18 @@ TEST_F(MeshSystemImportGate, ACheckOfACurrentImportIsNoPendingReload) {
     const fs::path fbx = assets / "models" / "rig.fbx";
     fs::copy_file(editor::test::fixture("rigged_cube.fbx"), fbx);
 
-    auto project = std::make_unique<editor::Project>();
+    // useProjectPaths keeps a pointer until global teardown, including on an assertion failure.
+    static std::vector<std::unique_ptr<editor::Project>> projects;
+    auto& project = projects.emplace_back(std::make_unique<editor::Project>());
     project->setSkipProjectLock(true);
     editor::test::useProjectPaths(project.get());
     ASSERT_TRUE(project->loadProject(dir.path(), false));
     project->getAssetIndex().waitUntilReady();
-    // imported now, on a thread of its own (the main thread only queues an import)
-    bool imported = false;
-    std::thread([&]() { imported = project->importFbxModel(fbx); }).join();
-    ASSERT_TRUE(imported);
+    // The test host treats every thread as the main one, so importFbxModel would only queue the
+    // file. Drain the initial import, including any request made when the project opened.
+    std::thread([&]() { project->importFbxModels(); }).join();
+    ASSERT_EQ(editor::FbxImporter::getState(fbx, project->getImportedModelPath(fbx), assets), editor::FbxImporter::State::UpToDate);
+    ASSERT_FALSE(project->getModelImportProgress().active);
 
     editor::SceneProject* sceneProject = project->getScene(project->getSelectedSceneId());
     ASSERT_NE(sceneProject, nullptr);
@@ -270,6 +274,7 @@ TEST_F(MeshSystemImportGate, ACheckOfACurrentImportIsNoPendingReload) {
 
     // the import's reload applied (no copy loaded it) and the scenes' FBX files checked: the check is queued
     project->refreshFbxImports();
+    ASSERT_TRUE(project->getModelImportProgress().active) << "the periodic check must be queued";
     EXPECT_FALSE(project->isModelReloadPending("models/rig.fbx")) << "a check of a current import is no pending reload";
     EXPECT_FALSE(project->isModelImportPending(fbx));
     // a request is pending at once, though a check holds the file
@@ -280,8 +285,6 @@ TEST_F(MeshSystemImportGate, ACheckOfACurrentImportIsNoPendingReload) {
     sceneProject->entities.erase(std::remove(sceneProject->entities.begin(), sceneProject->entities.end(), entity), sceneProject->entities.end());
     sceneProject->scene->destroyEntity(entity);
     editor::test::closeProject(*project);
-    // useProjectPaths registered it: the tests' end releases it
-    (void)project.release();
 }
 
 }  // namespace MeshSystemImportGateTest_cpp

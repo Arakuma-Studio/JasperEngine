@@ -93,13 +93,27 @@ TEST(FbxImportQueue, ACheckIsPendingOnlyOnceItFindsAChange) {
     const fs::path current = dir.write("current.fbx", "a");
     const fs::path changed = dir.write("changed.fbx", "b");
     const fs::path asked = dir.write("asked.fbx", "c");
+    const fs::path during = dir.write("during.fbx", "d");
     FakeImporter importer;
     importer.needs[current] = FbxImportQueue::Need::None;
     importer.needs[changed] = FbxImportQueue::Need::Update;
     importer.needs[asked] = FbxImportQueue::Need::None;
+    importer.needs[during] = FbxImportQueue::Need::None;
     FbxImportQueue::Hooks hooks = importer.hooks();
-    // what isPending says while the changed file converts (its need is decided by then)
     FbxImportQueue* queuePtr = nullptr;
+    // Inject a request after the check leaves the queue, while the importer examines the file.
+    const auto need = hooks.need;
+    bool requestedWhileChecking = false;
+    hooks.need = [&](const fs::path& fbx) {
+        if (fbx == during) {
+            EXPECT_FALSE(queuePtr->isPending(fbx));
+            queuePtr->request(fbx);
+            EXPECT_TRUE(queuePtr->isPending(fbx));
+            requestedWhileChecking = true;
+        }
+        return need(fbx);
+    };
+    // what isPending says while the changed file converts (its need is decided by then)
     std::atomic<int> pendingWhileConverting{-1};
     const auto convert = hooks.convert;
     hooks.convert = [&](const fs::path& fbx, bool force) {
@@ -117,11 +131,14 @@ TEST(FbxImportQueue, ACheckIsPendingOnlyOnceItFindsAChange) {
     queue.request(asked, false, FbxImportQueue::Cause::Check);
     queue.request(asked);
     EXPECT_TRUE(queue.isPending(asked));
+    queue.request(during, false, FbxImportQueue::Cause::Check);
     queue.drain();
+    EXPECT_TRUE(requestedWhileChecking);
     EXPECT_EQ(pendingWhileConverting.load(), 1) << "a check that found a change is pending while it converts";
     EXPECT_EQ(importer.count(current), 0);
     EXPECT_EQ(importer.count(changed), 1);
-    for (const fs::path& fbx : {current, changed, asked}) EXPECT_FALSE(queue.isPending(fbx)) << fbx;
+    EXPECT_EQ(importer.count(during), 0);
+    for (const fs::path& fbx : {current, changed, asked, during}) EXPECT_FALSE(queue.isPending(fbx)) << fbx;
 }
 
 TEST(FbxImportQueue, RepeatedRequestsConvertOnce) {
