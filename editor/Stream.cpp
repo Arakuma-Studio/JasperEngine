@@ -3577,6 +3577,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
 
         if (android.allowBackup != defaults.allowBackup) androidNode["allowBackup"] = android.allowBackup;
         if (android.fullscreen != defaults.fullscreen) androidNode["fullscreen"] = android.fullscreen;
+        if (android.endProcessOnQuit != defaults.endProcessOnQuit) androidNode["endProcessOnQuit"] = android.endProcessOnQuit;
         if (android.packageFormat != defaults.packageFormat) androidNode["packageFormat"] = android.packageFormat;
         if (!android.keystorePath.empty() || !android.keystoreAlias.empty()) {
             YAML::Node keystoreNode;
@@ -4857,6 +4858,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         }
         if (androidNode["allowBackup"].IsDefined()) android.allowBackup = YamlNumbers::as<bool>(androidNode["allowBackup"]);
         if (androidNode["fullscreen"].IsDefined()) android.fullscreen = YamlNumbers::as<bool>(androidNode["fullscreen"]);
+        if (androidNode["endProcessOnQuit"].IsDefined()) android.endProcessOnQuit = YamlNumbers::as<bool>(androidNode["endProcessOnQuit"]);
         // android.keepScreenOn is dropped: exported games always kept the screen on (the native
         // window flag), which presentation.keepScreenOn (default true) keeps doing
         if (androidNode["packageFormat"]) {
