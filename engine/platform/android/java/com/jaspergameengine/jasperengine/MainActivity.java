@@ -4,12 +4,16 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.Application;
 import android.content.res.AssetManager;
 import android.content.res.Configuration;
 import android.os.Build.VERSION;
 import android.os.Build.VERSION_CODES;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -27,7 +31,10 @@ import com.jaspergameengine.bridge.JasperNative;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 
 public class MainActivity extends GameActivity {
 
@@ -100,6 +107,45 @@ public class MainActivity extends GameActivity {
 	private static native boolean routeFieldKeyNative(View.OnKeyListener field, View view, int keyCode, KeyEvent event,
 			int action, int repeatCount);
 	private static native void imeVisibilityNative(boolean visible);
+	// _exit(0) (AndroidMain.cpp)
+	private static native void endProcessNative();
+
+	// The app's activities that are not MainActivity (an SDK's ad or purchase screen), alive in the
+	// process: the process stays while one is, or Android would make it again in a new one. Counted
+	// from the first MainActivity on, main thread only
+	private static final Set<Activity> otherActivities = Collections.newSetFromMap(new IdentityHashMap<Activity, Boolean>());
+	private static boolean otherActivitiesCounted;
+
+	private static void countOtherActivities(Application application) {
+		if (otherActivitiesCounted) return;
+		otherActivitiesCounted = true;
+		application.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+			@Override public void onActivityCreated(Activity activity, Bundle state) {
+				if (!(activity instanceof MainActivity)) otherActivities.add(activity);
+			}
+			@Override public void onActivityDestroyed(Activity activity) { otherActivities.remove(activity); }
+			@Override public void onActivityStarted(Activity activity) {}
+			@Override public void onActivityResumed(Activity activity) {}
+			@Override public void onActivityPaused(Activity activity) {}
+			@Override public void onActivityStopped(Activity activity) {}
+			@Override public void onActivitySaveInstanceState(Activity activity, Bundle state) {}
+		});
+	}
+
+	// Player > Android > End Process On Quit (android.endProcessOnQuit, default on): a game that quit
+	// (Engine.quit: its activity finishes) ends its process once its engine run has ended, so every
+	// later launch starts in a new process. In a cached process the next launch would run the game's
+	// init again over what the first run left in its globals and statics. Null: the process ends;
+	// else why it stays. Main thread only
+	static String processStays(MainActivity ending, boolean ranEngine, boolean endProcessOnQuit) {
+		if (!endProcessOnQuit) return "End Process On Quit is off";
+		if (!ranEngine) return "this instance did not run the engine";
+		if (ending.isChangingConfigurations()) return "a configuration change makes it again";
+		if (!ending.isFinishing()) return "it is not finishing (the system may make it again with its saved state)";
+		if (!live.isEmpty()) return "another MainActivity is alive or waiting";
+		if (!otherActivities.isEmpty()) return "another activity of the app is alive (" + otherActivities.iterator().next().getClass().getName() + ")";
+		return null;
+	}
 
 	// GameTextInput's InputConnection listens to the game view's keys from the view's creation and,
 	// once the first text field gave the view focus, takes every key up, Back's too. Its listener
@@ -175,6 +221,7 @@ public class MainActivity extends GameActivity {
 
 	@Override
 	protected void onCreate(Bundle savedInstanceState) {
+		countOtherActivities(getApplication());
 		// before super.onCreate: GameActivity starts this instance's native thread there
 		final MainActivity owner = engineOwner;
 		final String id = Integer.toHexString(System.identityHashCode(this));
@@ -273,10 +320,36 @@ public class MainActivity extends GameActivity {
 		// after it, the engine run of the owner has ended (AndroidMain.cpp)
 		super.onDestroy();
 		live.remove(this);
-		if (engineOwner == this) {
+		final boolean ranEngine = engineOwner == this;
+		if (ranEngine) {
 			engineOwner = null;
 			startDeferredInstance();
 		}
+		endProcessAfterQuit(ranEngine);
+	}
+
+	// After the engine run (super.onDestroy waited for it) and the plugins' onDestroy. Posted: the
+	// system hears of this destroy first, and a start already queued on the main thread (a relaunch
+	// that raced the quit) makes its instance first, which keeps the process
+	private void endProcessAfterQuit(final boolean ranEngine) {
+		final boolean endProcessOnQuit = metaFlag("jasperengine.endProcessOnQuit", true);
+		final String id = Integer.toHexString(System.identityHashCode(this));
+		String stays = processStays(this, ranEngine, endProcessOnQuit);
+		if (stays != null) {
+			Log.i("JasperEngine", "MainActivity " + id + " destroyed: the process stays (" + stays + ")");
+			return;
+		}
+		new Handler(Looper.getMainLooper()).post(new Runnable() {
+			@Override public void run() {
+				String now = processStays(MainActivity.this, ranEngine, endProcessOnQuit);
+				if (now != null) {
+					Log.i("JasperEngine", "MainActivity " + id + " destroyed: the process stays (" + now + ")");
+					return;
+				}
+				Log.i("JasperEngine", "the game quit: its process ends (Player > Android > End Process On Quit)");
+				endProcessNative();
+			}
+		});
 	}
 
 	// A yielding instance: its intent goes to the running game's plugins as onNewIntent (as a real
