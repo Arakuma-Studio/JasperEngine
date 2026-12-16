@@ -386,6 +386,17 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   fails on a second line containing TEXT. `tools/test-projects/app-lifecycle` uses both (S95 AC-17:
   an HTML UI document keeps its DOM through the loss); its `main.cpp` says how to lose and restore
   the WebGL context of its web build by hand.
+- `--task-relaunch clear-task|stack|launcher` (repeatable) starts the activity again while it lives:
+  `am start -W -f 0x10008000` (NEW_TASK | CLEAR_TASK: the old instance finishes; the new one waits
+  with no native side and recreates, so the engine run ends and starts again), `-f 0x18000000 -d
+  jasperengine-test://relaunch` (NEW_TASK | MULTIPLE_TASK) or, after `--plain-start` (a start without
+  the launcher intent), Home and the launcher's `-a MAIN -c LAUNCHER -f 0x10200000`: a second instance
+  over a running one, which yields, so the running game goes on with one engine run and gets the
+  stacked start's intent. `--task-relaunch-at TEXT` waits for a game state first (a focused field the
+  keyboard then types into). The run needs one MainActivity left, the same process, the cold start's
+  rotation turns reporting a rotation on the survivor too and its screen (after clear-task, the cold
+  start's first scene); the nightly's
+  Android emulator check (tools/ci/enginelib_link.py) runs all three.
 - `--expect` matches a `logcat -v tag` line: `W/JasperEngine: [render] text` checks the priority,
   the tag and the text. `--ordered` requires the order given, `--forbid` fails on a line,
   `--expect-file` reads expectations one per line. A `FATAL EXCEPTION`, a native crash of the
@@ -1481,6 +1492,9 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   there within a day; the nightly's report opens or updates its issue. Full runs build it, a push
   does not (it keeps no cache). There are no iOS
   CMake toolchain files: `ios` builds the Xcode project, not CMake.
+- **A merge-queue entry plans the whole group**: its diff is `git merge-base origin/main <group head>`..head,
+  every PR ahead of it plus its own, not `merge_group.base_sha` (the previous entry), so the run of the
+  group's last entry covers everything the queue lands with it.
 - **MCP in the merge queue** is planned from the coverage map, not the whole suite: a regression the
   map misses is the nightly's to find. A planned file outside the CI suite (it needs the fixture
   project, or is `CI_EXCLUDED`) is listed under "not run in CI"; `MCP_SUITE=all` locally covers it.

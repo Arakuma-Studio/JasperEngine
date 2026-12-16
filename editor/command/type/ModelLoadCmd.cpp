@@ -789,6 +789,13 @@ bool editor::ModelLoadCmd::pairParts(SceneProject* sceneProject, ModelComponent&
     std::map<int, Entity> paired;
     std::vector<Entity> removed;
     const bool sameNodes = loaded.sameNodes(file);
+    // Removed Parts (#1061): the nodes the model leaves out get no GameObject, and a part standing
+    // for one goes (a removal set through set_properties, the reload that applies it)
+    const std::vector<bool> leftOut = MeshSystem::resolveRemovedParts(file.names, file.children, file.collapsedRoot, model.removedParts).nodes;
+    auto isLeftOut = [&leftOut](int idx) {
+        return idx >= 0 && static_cast<size_t>(idx) < leftOut.size() && leftOut[static_cast<size_t>(idx)];
+    };
+    std::unordered_set<Entity> leftOutParts;
     std::unordered_map<std::string, int> oldCount, newCount, newIndex;
     for (const std::string& name : loaded.names) oldCount[name]++;
     for (const std::string& name : file.names) newCount[name]++;
@@ -804,7 +811,10 @@ bool editor::ModelLoadCmd::pairParts(SceneProject* sceneProject, ModelComponent&
             auto found = newIndex.find(loaded.names[idx]);
             if (found != newIndex.end() && file.meshes[found->second] == loaded.meshes[idx]) target = found->second;
         }
-        if (target >= 0 && !paired.count(target)) {
+        if (target >= 0 && isLeftOut(target)) {
+            removed.push_back(part);
+            leftOutParts.insert(part);
+        } else if (target >= 0 && !paired.count(target)) {
             paired[target] = part;
         } else {
             removed.push_back(part);
@@ -856,7 +866,8 @@ bool editor::ModelLoadCmd::pairParts(SceneProject* sceneProject, ModelComponent&
     }
     std::vector<Entity> removedRoots;
     for (Entity part : removed) {
-        removedPartNames.push_back(scene->getEntityName(part));
+        // (what the list leaves out is no news of the reimport)
+        if (!leftOutParts.count(part)) removedPartNames.push_back(scene->getEntityName(part));
         if (!removedSet.count(scene->getComponent<Transform>(part).parent)) removedRoots.push_back(part);
     }
     std::sort(removedRoots.begin(), removedRoots.end(), [scene](Entity a, Entity b) {
@@ -884,7 +895,7 @@ bool editor::ModelLoadCmd::pairParts(SceneProject* sceneProject, ModelComponent&
     // a new node's GameObject (its values once the file is loaded), as buildGLTFNodeHierarchy makes it
     for (size_t i = 0; i < file.names.size(); i++) {
         const int idx = static_cast<int>(i);
-        if (paired.count(idx) || (idx == file.collapsedRoot && !file.meshes[i])) continue;
+        if (paired.count(idx) || (idx == file.collapsedRoot && !file.meshes[i]) || isLeftOut(idx)) continue;
         const Entity node = scene->createUserEntity();
         if (node == NULL_ENTITY) return false;
         scene->addComponent<Transform>(node);
@@ -1061,11 +1072,11 @@ bool editor::ModelLoadCmd::isLoadPending(uint32_t sceneId, Entity entity){
 }
 
 bool editor::ModelLoadCmd::isLoadOption(const std::string& property){
-    return property == "animationEntities" || property == "preserveHierarchy";
+    return property == "animationEntities" || property == "preserveHierarchy" || property == "removedParts";
 }
 
 editor::Command* editor::ModelLoadCmd::setLoadOption(Project* project, uint32_t sceneId, Entity entity, const std::string& property, bool value){
-    if (!isLoadOption(property)) {
+    if (property != "animationEntities" && property != "preserveHierarchy") {
         return nullptr;
     }
     SceneProject* sceneProject = project->getScene(sceneId);
@@ -1075,6 +1086,55 @@ editor::Command* editor::ModelLoadCmd::setLoadOption(Project* project, uint32_t 
     // the value, then the reload that reads it (its undo puts the old entities back, the value's the old value)
     if (model && !model->filename.empty()) {
         multi->addCommand(std::make_unique<ModelLoadCmd>(project, sceneId, entity, model->filename.str(), model->mergeStaticMeshes));
+    }
+    multi->setNoMerge();
+    return multi;
+}
+
+editor::Command* editor::ModelLoadCmd::setRemovedParts(Project* project, uint32_t sceneId, Entity entity,
+                                                      const std::vector<std::string>& parts, std::string& error){
+    SceneProject* sceneProject = project->getScene(sceneId);
+    Scene* scene = sceneProject ? sceneProject->scene : nullptr;
+    const ModelComponent* model = scene && scene->isEntityCreated(entity) ? scene->findComponent<ModelComponent>(entity) : nullptr;
+    if (!model) {
+        error = "removedParts: the GameObject has no Model.";
+        return nullptr;
+    }
+    const std::string name = "\"" + scene->getEntityName(entity) + "\"";
+    for (const std::string& part : parts) {
+        if (part.empty()) {
+            error = "removedParts: an empty path names the model itself: delete " + name + " instead.";
+            return nullptr;
+        }
+    }
+    // the parts of a prefab instance are the prefab's: the prefab leaves them out for every instance
+    PrefabObjectRef ref;
+    if (!project->isEditingPrefabAsset(sceneId, entity) && project->findPrefabObject(sceneId, entity, ref) && ref.instance) {
+        error = "removedParts: " + name + " is in an instance of the prefab " + ref.path.generic_string() +
+                ", whose parts are the prefab's: open the prefab (prefab_mode) and set it there, or hide a part here "
+                "(set_entity_state active false).";
+        return nullptr;
+    }
+    const bool loaded = !model->filename.empty() && model->gltfModel;
+    if (loaded) {
+        const MeshSystem::RemovedParts resolved = MeshSystem::resolveRemovedParts(*model->gltfModel, parts);
+        const bool clipEntities = model->animationEntities && !model->animations.empty();
+        const std::string refusal = MeshSystem::removedPartsRefusal(*model->gltfModel, *model, resolved.nodes, clipEntities);
+        if (!refusal.empty()) {
+            error = "removedParts of " + name + " refused: " + refusal + ".";
+            return nullptr;
+        }
+    }
+    auto* multi = new MultiPropertyCmd();
+    multi->addCommand(std::make_unique<PropertyCmd<std::vector<std::string>>>(project, sceneId, entity, ComponentType::ModelComponent,
+                                                                              "removedParts", parts));
+    // the value, then the reload that pairs the parts with the file's nodes and leaves the listed out
+    if (loaded) {
+        auto nodes = std::make_shared<ModelImportNodes>();
+        FbxImporter::readNodes(*model->gltfModel, *nodes);
+        auto load = std::make_unique<ModelLoadCmd>(project, sceneId, entity, model->filename.str(), model->mergeStaticMeshes);
+        load->keepParts(nodes);
+        multi->addCommand(std::move(load));
     }
     multi->setNoMerge();
     return multi;

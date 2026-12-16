@@ -67,6 +67,9 @@ namespace jasperengine::editor {
         // post-processing LUTs, spot light masks
         bool cpuReadable = false;
         std::string cpuReason;
+        // a face of a six-file cube (Skybox, Reflection Probe): the GPU format as the settings say,
+        // plus the <= 256 px RGBA8 copy IBL reads on the CPU
+        bool cpuCopy = false;
         // optional (S46 R33)
         TextureCookStep step;
         // the editor's own preview of the family under Preferences > Uncompressed Desktop Previews:

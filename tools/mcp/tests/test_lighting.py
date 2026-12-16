@@ -356,3 +356,59 @@ return Occlusion
                 "ssao_depth_pyramid": False, "ssao_debug": False, "ssao_bias": 0.0625}
     restored = await ed.call("get_scene_settings", scene=scene, names=list(expected))
     ed.check_eq(restored["settings"], expected, "Stop restores the authored AO settings")
+
+
+# ---- #995: a sky of six default-imported PNG faces lights the scene
+
+async def test_six_face_sky_with_default_imports_feeds_ibl(ed: Editor):
+    """A Skybox of six PNG faces imported with the defaults (cooked block-compressed before any sky
+    referenced them, the order a port of a game goes in) lights the meshes: get_render_stats'
+    lighting.sky_ibl turns true and the Console has no "Cannot generate IBL". The faces keep their
+    compressed cook; a second scene's sky of the same faces loads their cooks, copy and all."""
+    import pngdiff
+    ed.require_tools("reimport_textures", "get_texture_cook_report", "get_render_stats", "read_console")
+    names = ("px", "nx", "py", "ny", "pz", "nz")
+    colors = [(200, 120, 60), (60, 90, 200), (140, 190, 255), (70, 60, 40), (220, 200, 120), (90, 140, 90)]
+    faces = [f"assets/skyfaces/{name}.png" for name in names]
+    for path, color in zip(faces, colors):
+        (ed.project / path).parent.mkdir(parents=True, exist_ok=True)
+        (ed.project / path).write_bytes(pngdiff.encode(64, 64, bytes((*color, 255)) * (64 * 64)))
+    await ed.call("sync_files", paths=faces)
+    cooked = await ed.call("reimport_textures", paths=faces, platforms=["desktop"])
+    ed.check(harness.find_key(cooked, "textures"), f"the faces cooked: {cooked}")
+
+    async def sky_lights(scene: int, what: str) -> None:
+        lighting = await lighting_stats(ed, 10)
+        for _ in range(60):
+            if lighting.get("sky_ibl"):
+                break
+            lighting = await lighting_stats(ed, 10)
+        ed.check(lighting.get("sky_ibl") is True, f"{what}: the sky's IBL lights the meshes: {lighting}")
+        errors = [e["message"] for e in await ed.console_since() if "Cannot generate IBL" in e.get("message", "")]
+        ed.check_eq(errors, [], f"{what}: no IBL error on the Console")
+
+    await ed.console_since(None)
+    scene = await make_scene(ed, "SixFaceSky")
+    await entity(ed, scene, "sphere", "Ball", [0, 1, 0])
+    sky = await named(ed, scene, "Skybox")
+    await ed.call("set_properties", scene=scene, entity=sky, values={"skybox": {"texture": {"cube": dict(zip(names, faces))}}})
+    await sky_lights(scene, "faces cooked before the sky referenced them")
+
+    # the faces' cooks again, with IBL's copy, swapped in: still block-compressed
+    for _ in range(120):
+        report = await ed.call("get_texture_cook_report", paths=faces, platforms=["desktop"])
+        rows = [row["platforms"]["desktop"] for row in report["textures"]]
+        if len(rows) == 6 and all(r.get("status") == "cooked" for r in rows):
+            break
+        await ed.call("wait", frames=10)
+    for row in report["textures"]:
+        desktop = row["platforms"]["desktop"]
+        ed.check(desktop.get("status") == "cooked" and not desktop.get("cpu_readable") and desktop.get("format") != "RGBA8",
+                 f"{row['path']} keeps its block-compressed cook: {desktop}")
+    errors = [e["message"] for e in await ed.console_since() if "Cannot generate IBL" in e.get("message", "")]
+    ed.check_eq(errors, [], "no IBL error once the cooks with the copy swap in")
+
+    other = await make_scene(ed, "SixFaceSkyAgain")
+    other_sky = await named(ed, other, "Skybox")
+    await ed.call("set_properties", scene=other, entity=other_sky, values={"skybox": {"texture": {"cube": dict(zip(names, faces))}}})
+    await sky_lights(other, "a second sky of the same faces, loading their cooks")

@@ -14,6 +14,8 @@
 #include "shader/ShaderManifest.h"
 #include "texture/TextureTypeInference.h"
 
+#include "yaml-cpp/yaml.h"
+
 namespace TextureTypeInferenceTest_cpp {
 
 using namespace jasperengine;
@@ -299,6 +301,19 @@ TEST(TextureTypeInference, TypeFromUses){
 
     r = TextureTypeInference::fromUses({U{TextureSlot::Color, "sky"}, U{TextureSlot::Cube, "sky"}}, "sky.png");
     EXPECT_EQ(r.shape, TextureShape::Cube);
+    EXPECT_FALSE(r.cpuCopy) << "a one-file cube's cook has its copy whatever the references say";
+
+    // a face of a six-file sky: a 2D colour texture of the default type (nothing stored changes)
+    // whose cook carries IBL's CPU copy
+    r = TextureTypeInference::fromUses({U{TextureSlot::Color, "sky"}, U{TextureSlot::CubeFace, "sky"}}, "sky_px.png");
+    EXPECT_EQ(r.type, TextureImportType::Default);
+    EXPECT_EQ(r.shape, TextureShape::Tex2D);
+    EXPECT_FALSE(r.cpuReadable) << "the GPU cook stays block-compressed";
+    EXPECT_TRUE(r.cpuCopy);
+    EXPECT_NE(r.cpuCopyReason.find("sky"), std::string::npos) << r.cpuCopyReason;
+    EXPECT_EQ(YAML::Dump(TextureTypeInference::inferredSettings(r).serialize()),
+              YAML::Dump(TextureTypeInference::inferredSettings(TextureTypeInference::fromUses({U{TextureSlot::Color, "sky"}}, "sky_px.png")).serialize()))
+        << "the copy is decided at each cook, never stored";
 
     // read from the source by every reference: nothing to cook
     r = TextureTypeInference::fromUses({U{TextureSlot::UI, "page.html"}, U{TextureSlot::SourceFile, "page.html"}}, "logo.png");
@@ -322,6 +337,14 @@ TEST(TextureTypeInference, ConflictsAreWarnings){
     EXPECT_NE(conflicts[0].find("normal slot"), std::string::npos);
     EXPECT_TRUE(TextureTypeInference::conflicts(TextureImportType::Default,
                                                 TextureTypeInference::fromUses({U{TextureSlot::Color, "a"}}, "a.png")).empty());
+    // one line per kind, not per reference, naming the type that ends it (a port's default
+    // texture bound by 23 normal slots said it 23 times)
+    const TextureInference many = TextureTypeInference::fromUses({U{TextureSlot::Normal, "m1"}, U{TextureSlot::Normal, "m2"},
+                                                                  U{TextureSlot::Normal, "m3"}, U{TextureSlot::Color, "albedo"}}, "n.png");
+    conflicts = TextureTypeInference::conflicts(TextureImportType::Default, many);
+    ASSERT_EQ(conflicts.size(), 1u);
+    EXPECT_NE(conflicts[0].find("normal slot binds this default texture: m1 (and 2 more reference(s))"), std::string::npos) << conflicts[0];
+    EXPECT_NE(conflicts[0].find("its type normal ends it, the other import settings stay"), std::string::npos) << conflicts[0];
 }
 
 // T3 R52, AC44: a hole map is CPU readable and linear: never block compressed, like the height map
