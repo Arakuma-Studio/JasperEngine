@@ -35,6 +35,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace MeshSystemImportGateTest_cpp {
@@ -233,6 +234,53 @@ TEST_F(MeshSystemImportGate, AModelWaitsForTheCookThatGivesItItsSize) {
     cancelled.reset();
     editor::test::closeProject(*project);
     // useProjectPaths registered it: the tests' end releases it (deleted now, that would read freed memory)
+    (void)project.release();
+}
+
+// #1138's follow-up: every second the editor checks the open scenes' FBX files for a change
+// (Project::refreshFbxImports). A check of a current import is no import: the model's reload is not
+// pending meanwhile, so get_model_info.loading (Project::isModelReloadPending) does not say true
+// for a frame each second; a request is pending at once.
+TEST_F(MeshSystemImportGate, ACheckOfACurrentImportIsNoPendingReload) {
+    jasperengine::test::TestTempDir dir{"model-import-check"};
+    const fs::path assets = dir.path() / "assets";
+    fs::create_directories(assets / "models");
+    fs::create_directories(dir.path() / ".jasperengine");
+    std::ofstream(dir.path() / "project.yaml") << "name: importcheck\nassetsDir: assets\n";
+    const fs::path fbx = assets / "models" / "rig.fbx";
+    fs::copy_file(editor::test::fixture("rigged_cube.fbx"), fbx);
+
+    auto project = std::make_unique<editor::Project>();
+    project->setSkipProjectLock(true);
+    editor::test::useProjectPaths(project.get());
+    ASSERT_TRUE(project->loadProject(dir.path(), false));
+    project->getAssetIndex().waitUntilReady();
+    // imported now, on a thread of its own (the main thread only queues an import)
+    bool imported = false;
+    std::thread([&]() { imported = project->importFbxModel(fbx); }).join();
+    ASSERT_TRUE(imported);
+
+    editor::SceneProject* sceneProject = project->getScene(project->getSelectedSceneId());
+    ASSERT_NE(sceneProject, nullptr);
+    ASSERT_NE(sceneProject->scene, nullptr);
+    const Entity entity = sceneProject->scene->createUserEntity();
+    sceneProject->scene->addComponent<ModelComponent>(entity);
+    sceneProject->scene->getComponent<ModelComponent>(entity).filename = "models/rig.fbx";
+    sceneProject->entities.push_back(entity);
+
+    // the import's reload applied (no copy loaded it) and the scenes' FBX files checked: the check is queued
+    project->refreshFbxImports();
+    EXPECT_FALSE(project->isModelReloadPending("models/rig.fbx")) << "a check of a current import is no pending reload";
+    EXPECT_FALSE(project->isModelImportPending(fbx));
+    // a request is pending at once, though a check holds the file
+    project->requestModelImport(fbx);
+    EXPECT_TRUE(project->isModelImportPending(fbx));
+    EXPECT_TRUE(project->isModelReloadPending("models/rig.fbx"));
+
+    sceneProject->entities.erase(std::remove(sceneProject->entities.begin(), sceneProject->entities.end(), entity), sceneProject->entities.end());
+    sceneProject->scene->destroyEntity(entity);
+    editor::test::closeProject(*project);
+    // useProjectPaths registered it: the tests' end releases it
     (void)project.release();
 }
 

@@ -1923,7 +1923,9 @@ void editor::Project::refreshFbxImports() {
     // The scenes' FBX files that changed (hashing them is the queue's job); a failed one is tried
     // again once it changes
     for (const auto& entry : collectSceneModelFiles()) {
-        fbxImports->request(entry.first);
+        // only checked: no import is pending while the check finds the file current (#1138's follow-up:
+        // get_model_info.loading said true for a frame every second)
+        fbxImports->request(entry.first, false, FbxImportQueue::Cause::Check);
     }
 }
 
