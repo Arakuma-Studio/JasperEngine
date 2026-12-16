@@ -116,7 +116,7 @@ CASES = [
     {
         "id": "guard_compiled_shader_cache_stats",
         "kind": "guard",
-        "what_happened": "New tool text (spec S32 deviation 9): get_render_stats' shader_creation gains `cache` (the compiled-shader "
+        "what_happened": "New tool text (spec S32 deviation 10): get_render_stats' shader_creation gains `cache` (the compiled-shader "
                          "cache: hits, misses, rejected, entries, path, or why it is off). Asked whether the second launch loaded "
                          "its shaders from the cache, an agent should read that instead of timing launches or reading driver files.",
         "text_at_issue": "get_render_stats description 'shader_creation{mode,pending_*,max_main_ms,warmup,cache}'",

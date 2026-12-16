@@ -177,7 +177,7 @@ const char* semanticsNote(const std::string& semantics){
 // shaders and pipelines created off the render thread (spec S32 R28) and the warm-up list
 Json shaderCreationJson(){
     const GpuCreationStats creation = SystemRender::getGpuCreationStats();
-    // the compiled-shader cache (spec S32 deviation 9): the editor's own, under its cache path
+    // the compiled-shader cache (spec S32 deviation 10): the editor's own, under its cache path
     const ShaderCacheInfo cache = SystemRender::getShaderCacheInfo();
     Json cacheJson = {{"enabled", cache.enabled}, {"hits", cache.hits}, {"misses", cache.misses}, {"rejected", cache.rejected},
                       {"entries", cache.entries}, {"bytes", cache.bytes}, {"path", cache.path}};

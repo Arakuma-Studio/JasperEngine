@@ -84,7 +84,7 @@ async def test_render_stats_shader_creation(ed: Editor):
 
 
 async def test_compiled_shader_cache(ed: Editor):
-    """The compiled-shader cache (spec S32 deviation 9) in get_render_stats.shader_creation.cache: on llvmpipe with
+    """The compiled-shader cache (spec S32 deviation 10) in get_render_stats.shader_creation.cache: on llvmpipe with
     Mesa's cache it is on, its directory under the editor's cache path, the scene's programs counted; Clear Compiled
     Shader Cache (run_command) empties it; Cache Compiled Shaders off says why it is off."""
     await ball_scene(ed)

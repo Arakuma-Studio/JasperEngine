@@ -109,7 +109,7 @@ namespace jasperengine::editor {
         bool recordDuringPlay = false;       // the editor's Play records the warm-up list
         bool includeInBuilds = true;         // exports build and ship the list's variants
         bool holdFirstScene = true;          // a game's first scene waits for the list
-        bool cacheCompiledShaders = true;    // the compiled-shader cache (spec S32 deviation 9)
+        bool cacheCompiledShaders = true;    // the compiled-shader cache (spec S32 deviation 10)
 
         // the budget into its range (a hand-edited project.yaml)
         void clamp(){
