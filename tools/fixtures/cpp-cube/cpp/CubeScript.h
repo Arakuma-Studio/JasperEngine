@@ -13,4 +13,9 @@ public:
 
 private:
     bool logged = false;
+#ifdef __ANDROID__
+    int lastWidth = 0;
+    int lastHeight = 0;
+    int lastOrientation = 0;
+#endif
 };
