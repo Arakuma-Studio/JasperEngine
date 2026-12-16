@@ -597,8 +597,7 @@ TEST_F(EditCanvasProjectTest, SavedScaledLayoutIsTheProjectCanvasWhateverTheGame
     const auto& restored = scene->getComponent<RectTransformComponent>(root);
     EXPECT_EQ(restored.anchorOffsetBottom, 0);
     EXPECT_EQ(restored.height, 6187u) << "Stop lays out the restored anchors in the portrait view";
-    EXPECT_EQ(YAML::Dump(Stream::encodeEntity(root, scene, project.get(), hud)), YAML::Dump(stored))
-        << "saving after Stop keeps the whole stored hierarchy";
+    EXPECT_EQ(saved(), landscape) << "saving after Stop keeps the entire scene file";
 }
 
 // #610 follow-up (#691): a Scene-view drag of a custom-anchored element made while the Game view's canvas
