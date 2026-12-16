@@ -43,6 +43,20 @@ namespace {
         CloseHandle(process);
         return exited;
     }
+#else
+    bool writersGone(int reader, ProcessClock::time_point deadline) {
+        // macOS can miss POLLHUP when both writers exited before poll started.
+        // A nonblocking read distinguishes EOF from a live, idle writer.
+        char byte;
+        while (ProcessClock::now() < deadline) {
+            const auto count = ::read(reader, &byte, 1);
+            if (count >= 0) return count == 0;
+            if (errno == EINTR) continue;
+            if (errno != EAGAIN && errno != EWOULDBLOCK) return false;
+            if (!waitForPipe(reader, POLLIN | POLLHUP, deadline)) return false;
+        }
+        return false;
+    }
 #endif
 
     // CommandLineToArgvW's rules (and the C runtime's): what a Windows child reads back
@@ -184,9 +198,8 @@ TEST(ProcessExec, TimeoutKillsTree) {
     EXPECT_TRUE(processGone(child, deadline)) << "child " << child;
     EXPECT_TRUE(processGone(grandchild, deadline)) << "grandchild " << grandchild;
 #else
-    // Neither helper closes its copy during its lifetime. The kernel reports HUP
-    // only after both have exited, even if a container's init leaves zombies.
-    const bool exited = child > 0 && grandchild > 0 && waitForPipe(reader, POLLHUP, deadline);
+    // Both helpers inherit the writer and keep it until exit, even if init leaves zombies.
+    const bool exited = child > 0 && grandchild > 0 && writersGone(reader, deadline);
     ::close(reader);
     ASSERT_GT(child, 0);
     ASSERT_GT(grandchild, 0);
