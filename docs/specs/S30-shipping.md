@@ -1163,6 +1163,19 @@ follow-up stream, not S30.
 
 ### Integrator notes
 
+- Android: a game that quits (`Engine.quit`, `System.quit`: the activity finishes) now ends its
+  process once its engine run has ended (Player > Android > End Process On Quit,
+  `android.endProcessOnQuit`, default on). Before, Android kept the process cached and the next
+  launch ran the game's `init()` again over what the first run left in globals and statics (a
+  native game's `Scene scene;`: "Component added to same entity more than once", its scripts dead).
+  MainActivity ends it (`_exit(0)`, logged `the game quit: its process ends`; ApplicationExitInfo
+  records a self exit) only when the quitting activity ran the engine, is finishing and not
+  changing its configuration, and no other activity of the app is alive or waiting; Home, the task
+  switcher, a system kill or a configuration change never end it. Off: the process stays, as
+  before (for an SDK whose background work or Service needs it). The meta-data
+  `jasperengine.endProcessOnQuit` carries it on every route (the prebuilt player's manifest marker,
+  the SDK template, the source export's and Compile's manifest; `ANDROID_END_PROCESS_ON_QUIT` for
+  `tools/build.sh android`).
 - `tools/web/browser_gate.py` now **fails** a run that asked for `--screenshot` when the page gave
   none (`Page.captureScreenshot` timed out or returned nothing). Before, it skipped the image
   silently, and a baseline without `rgb` passed without any frame being checked. Gates of other

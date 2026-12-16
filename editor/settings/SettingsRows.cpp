@@ -2014,6 +2014,8 @@ std::vector<Setting> mcpSettingsTable() {
         }
         add(boolField("android.allow_backup", "Android allowBackup.", [](Project& p) -> bool& { return p.getAndroidProjectSettings().allowBackup; }));
         add(boolField("android.fullscreen", "Android fullscreen theme.", [](Project& p) -> bool& { return p.getAndroidProjectSettings().fullscreen; }));
+        add(boolField("android.end_process_on_quit", "End Process On Quit: a game that quits ends its Android process, so every launch starts fresh.",
+                      [](Project& p) -> bool& { return p.getAndroidProjectSettings().endProcessOnQuit; }));
         {
             Setting s;
             s.key = "android.internet_access";
@@ -5384,6 +5386,7 @@ const Placement placements[] = {
     {"android.permissions", "Player", "Android", "Permissions", "android"},
     {"android.allow_backup", "Player", "Android", "Application Options", "android allow backup"},
     {"android.fullscreen", "Player", "Android", "Screen Options", "android fullscreen"},
+    {"android.end_process_on_quit", "Player", "Android", "End Process On Quit", "android quit exit kill process cached relaunch"},
     {"sprite_atlas.mode", "2D", "Sprite Atlas", "Mode", "sprite atlas packer pages enabled for builds"},
     {"graphics.canvas_width", "Graphics", "", "Canvas Width", "reference resolution base resolution pixel art"},
     {"graphics.canvas_height", "Graphics", "", "Canvas Height", "reference resolution base resolution pixel art"},

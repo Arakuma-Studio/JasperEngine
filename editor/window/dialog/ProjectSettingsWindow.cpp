@@ -1255,6 +1255,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_androidInternetAccessIndex = android.internetAccess == AndroidInternetAccess::Require ? 1 : 0;
     m_androidAllowBackup = android.allowBackup;
     m_androidFullscreen = android.fullscreen;
+    m_androidEndProcessOnQuit = android.endProcessOnQuit;
     m_androidPackageFormatIndex = indexOfName(androidPackageFormats, android.packageFormat);
     m_androidDebugSymbolsIndex = indexOfName(androidDebugSymbols, android.debugSymbols);
     m_androidKeystorePath = android.keystorePath;
@@ -5803,6 +5804,18 @@ void ProjectSettingsWindow::drawAndroidSettings() {
         endSettingsRow("Android screen/window behavior.");
     }
 
+    if (settingsui::beginRow("android.end_process_on_quit")) {
+        if (projectBeginSettingsRow("End Process On Quit", m_androidEndProcessOnQuit != defaults.endProcessOnQuit)) {
+            m_androidEndProcessOnQuit = defaults.endProcessOnQuit;
+        }
+
+        ImGui::Checkbox("##EndProcessOnQuit", &m_androidEndProcessOnQuit);
+        ImGui::SetItemTooltip("On: once the game quits (Application.Quit), its process ends, so every launch starts fresh (init runs once a "
+                              "process). Background work of SDKs and any Service of the app end with it: turn it off if an SDK needs the "
+                              "process to stay. Home, the task switcher and a system kill never end it.");
+        endSettingsRow("What happens to the Android process after the game quits.");
+    }
+
     if (settingsui::beginRow("android.package_format")) {
         if (projectBeginSettingsRow("Package Format", m_androidPackageFormatIndex != 0)) m_androidPackageFormatIndex = 0;
         ImGui::SetNextItemWidth(-helpMarkerWidth());
@@ -7513,6 +7526,7 @@ bool ProjectSettingsWindow::applySettings() {
     android.manifestApplicationXml = m_manifestApplicationXml;
     android.allowBackup = m_androidAllowBackup;
     android.fullscreen = m_androidFullscreen;
+    android.endProcessOnQuit = m_androidEndProcessOnQuit;
     android.packageFormat = androidPackageFormats[std::clamp(m_androidPackageFormatIndex, 0, static_cast<int>(IM_ARRAYSIZE(androidPackageFormats)) - 1)];
     android.debugSymbols = androidDebugSymbols[std::clamp(m_androidDebugSymbolsIndex, 0, static_cast<int>(IM_ARRAYSIZE(androidDebugSymbols)) - 1)];
     android.keystorePath = m_androidKeystorePath;
