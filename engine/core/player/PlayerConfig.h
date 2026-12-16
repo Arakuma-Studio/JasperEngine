@@ -202,6 +202,9 @@ namespace jasperengine::player {
         std::string audioMusicGroup;
         // MiB unused clips stay cached (SoundPool::setUnusedBudget)
         int audioUnusedClipCacheMb = 16;
+        // Project Settings > Player > Microphone Usage Description is set: the game may use the
+        // microphone (Microphone::setDeclared); false answers every Microphone call not_declared
+        bool audioMicrophone = false;
 
         // the project's native plugins with code for other platforms only (NativeBridge::
         // setPlatformOnlyPlugins): a call to one fails with "unavailable", and its Lua mock

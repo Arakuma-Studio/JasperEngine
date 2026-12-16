@@ -5,6 +5,7 @@
 #include "pixelart/PixelColor.h"
 
 #include "audio/AudioMixer.h"
+#include "audio/Microphone.h"
 #include "pool/SoundPool.h"
 #include "subsystem/AudioSystem.h"
 
@@ -225,6 +226,8 @@ json PlayerConfig::toJson() const {
     out["audio"] = {{"mixer", audioMixer}, {"maxRealVoices", audioMaxRealVoices}, {"maxVoices", audioMaxVoices},
                     {"sampleRate", audioSampleRate}, {"outputStage", audioOutputStage}, {"iosSessionCategory", audioIosSession}, {"seed", audioSeed},
                     {"musicGroup", audioMusicGroup}, {"unusedClipCacheMb", audioUnusedClipCacheMb}};
+    // written only when on: an older player and a game.json without it have no microphone
+    if (audioMicrophone) out["audio"]["microphone"] = true;
     if (!nativePlatformOnly.empty()) out["nativePlatformOnly"] = nativePlatformOnly;
     if (!nativePlatformOnlyByTarget.empty()) out["nativePlatformOnlyByTarget"] = nativePlatformOnlyByTarget;
     if (hasPlayerSettings) {
@@ -543,6 +546,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.audioIosSession = audio->value("iosSessionCategory", config.audioIosSession);
             config.audioMusicGroup = audio->value("musicGroup", config.audioMusicGroup);
             config.audioUnusedClipCacheMb = audio->value("unusedClipCacheMb", config.audioUnusedClipCacheMb);
+            config.audioMicrophone = audio->value("microphone", config.audioMicrophone);
         }
         // absent (an older editor's game.json): development
         config.consoleCommands = in.value("consoleCommands", config.consoleCommands);
@@ -680,6 +684,7 @@ void applyAudio(const PlayerConfig& game) {
     if (!game.audioMixer.empty()) {
         AudioMixer::load(game.audioMixer);
     }
+    Microphone::setDeclared(game.audioMicrophone);
 }
 
 const GameScene* PlayerConfig::findScene(uint32_t id) const {

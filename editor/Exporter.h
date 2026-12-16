@@ -625,6 +625,12 @@ namespace jasperengine::editor {
         void warnPrivacy(const std::string& platform, const std::vector<std::string>& warnings);
         // NSUserTrackingUsageDescription in ios.plist_entries or ios.plist_xml
         bool iosDeclaresTrackingUsage() const;
+        // the project's Microphone Usage Description ("" when it declares no microphone use)
+        const std::string& microphoneUsage() const;
+        // nativeRoot/ios/MICROPHONE_SESSION_FILE when the project declares microphone use, else none
+        // (an earlier export's goes); a record_audio permission without a declaration is a warning
+        bool writeMicrophoneSession(const fs::path& nativeRoot);
+        void warnUndeclaredRecordAudio();
         // where the content steps' shaderlib notices come from (copyEngine's copy, else the editor's)
         fs::path shaderlibSourceDir() const;
         // the engine sources a build's notices come from (the export's engine copy, or the editor's)
@@ -1037,6 +1043,18 @@ namespace jasperengine::editor {
         static std::string androidNetworkSecurityConfig(bool allowInsecureHttp);
         static void writeAppTransportSecurity(std::string& plist, bool allowInsecureHttp);
         static std::string escapeXml(const std::string& value);
+        // Player > Microphone Usage Description (docs/specs/microphone-capture.md R16-R19): what a build
+        // declares only when it is set. The Android permission keys with record_audio added; an Apple
+        // Info.plist's NSMicrophoneUsageDescription set to it, or removed (Native Plugins plist entries,
+        // applied after, may still set one); macOS's audio-input entitlement in an entitlements plist (or
+        // taken out); and the iOS session bridge (engine/platform/apple/ios/MicrophoneSessionIOS.m) that
+        // a declaring iOS game compiles
+        static std::set<std::string> androidPermissionsWithMicrophone(std::set<std::string> permissions, bool microphone);
+        static void applyMicrophoneUsage(std::string& plist, const std::string& usage);
+        static std::string applyMicrophoneEntitlement(std::string entitlements, bool microphone);
+        static std::string microphoneSessionSource();
+        // the bridge's file in an Xcode build's plugins/native/ios (written or removed)
+        static constexpr const char* MICROPHONE_SESSION_FILE = "JasperEngineMicrophone.m";
         // a prebuilt web page: the markers filled, the head additions of the Compile shell, the loader tag
         static std::string composeWebPage(std::string page, const std::string& title, const std::string& headInclude, bool resize,
                                           bool hideUi, bool favicon, int canvasWidth, int canvasHeight, bool threads,
