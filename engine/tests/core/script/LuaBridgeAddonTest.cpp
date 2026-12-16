@@ -8,15 +8,19 @@
 // a table raises.
 
 #include "Scene.h"
+#include "component/AudioSourceComponent.h"
 #include "object/Points.h"
+#include "object/sound/AudioSource.h"
 #include "script/LuaBinding.h"
 #include "LogCapture.h"
 
 #include "lua.hpp"
 #include "LuaBridge.h"
+#include "soloud_wav.h"
 
 #include <gtest/gtest.h>
 
+#include <memory>
 #include <string>
 
 namespace LuaBridgeAddonTest_cpp {
@@ -55,6 +59,37 @@ TEST(LuaBridgeAddon, EnumWarnsOnNilAndRefusesOtherValues){
     ASSERT_EQ(warnings.size(), 2u);
     EXPECT_NE(warnings[0].message.find(":4:"), std::string::npos) << warnings[0].message;
     EXPECT_NE(warnings[1].message.find(":12:"), std::string::npos) << warnings[1].message;
+}
+
+TEST(LuaBridgeAddon, AudioSourceLoadStateIsAReadOnlyEnum){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    Scene scene;
+    // Exercise each return value without opening a device or waiting for a clip to load.
+    AudioSource loading(&scene), loaded(&scene), failed(&scene);
+    loading.getComponent<AudioSourceComponent>().loadRequested = true;
+    loaded.getComponent<AudioSourceComponent>().sample = std::make_shared<SoLoud::Wav>();
+    loaded.getComponent<AudioSourceComponent>().loaded = true;
+    failed.getComponent<AudioSourceComponent>().loadFailed = true;
+
+    const char* code = R"(
+        local scene, loading, loaded, failed = ...
+        local source = AudioSource(scene)
+        local ok, state = pcall(function() return source.loadState end)
+        assert(ok, "reading AudioSource.loadState failed")
+        assert(math.type(state) == "integer" and state == AudioLoadState.Unloaded)
+        assert(loading.loadState == AudioLoadState.Loading)
+        assert(loaded.loadState == AudioLoadState.Loaded)
+        assert(failed.loadState == AudioLoadState.Failed)
+        assert(not pcall(function() source.loadState = AudioLoadState.Loaded end), "read only")
+    )";
+    luabridge::StackRestore restore(L);
+    ASSERT_EQ(luaL_loadstring(L, code), LUA_OK) << lua_tostring(L, -1);
+    ASSERT_TRUE(luabridge::push(L, &scene));
+    ASSERT_TRUE(luabridge::push(L, &loading));
+    ASSERT_TRUE(luabridge::push(L, &loaded));
+    ASSERT_TRUE(luabridge::push(L, &failed));
+    ASSERT_EQ(lua_pcall(L, 4, 0, 0), LUA_OK) << lua_tostring(L, -1);
 }
 
 }  // namespace LuaBridgeAddonTest_cpp
