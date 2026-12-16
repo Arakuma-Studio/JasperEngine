@@ -100,6 +100,12 @@ void TitlePreviewQueue::cancelAll(TitlePreviewOwner owner) {
     for (uint64_t id : ids) cancel(id);
 }
 
+void TitlePreviewQueue::cancelEverything() {
+    byRequest.clear();
+    items.clear();
+    refreshCounts();
+}
+
 TitlePreviewState TitlePreviewQueue::state(uint64_t id) const {
     auto it = byRequest.find(id);
     return it != byRequest.end() ? it->second->state : TitlePreviewState::Unknown;

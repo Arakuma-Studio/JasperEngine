@@ -145,6 +145,9 @@ android {
         versionCode 1
         versionName "1.0"
         multiDexEnabled = true // avoid error 'Cannot fit requested classes in a single dex file'
+        // Player > Android > End Process On Quit (the export writes its manifest's value);
+        // JASPERENGINE_ANDROID_END_PROCESS_ON_QUIT: tools/build.sh android's ANDROID_END_PROCESS_ON_QUIT
+        manifestPlaceholders = [endProcessOnQuit: System.getenv("JASPERENGINE_ANDROID_END_PROCESS_ON_QUIT") ?: "true"]
         externalNativeBuild {
             cmake {
                 // no 32-bit x86: no player or export ships it
