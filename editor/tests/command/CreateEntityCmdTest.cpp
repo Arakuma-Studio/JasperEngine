@@ -24,6 +24,7 @@
 #include "asset/AssetOps.h"
 #include "component/ButtonComponent.h"
 #include "component/ImageComponent.h"
+#include "component/SliderComponent.h"
 #include "component/MeshComponent.h"
 #include "component/OnScreenControlComponents.h"
 #include "component/RectTransformComponent.h"
@@ -447,6 +448,19 @@ TEST_F(CreateEntityCmdTest, NewImagesAreUnityLikeThroughSaveAndReload) {
     const Entity button = create(EntityCreationType::BUTTON, "Button");
     EXPECT_EQ(flags(image), std::make_pair(false, false));
     EXPECT_EQ(flags(button), std::make_pair(false, false));
+    // a Slider's Background, Fill and Handle are Images the editor makes too (#1243)
+    const Entity slider = create(EntityCreationType::SLIDER, "Slider");
+    const SliderComponent& sliderComp = scene->scene->getComponent<SliderComponent>(slider);
+    int sliderImages = 0;
+    for (Entity part : scene->entities) {
+        const Transform* transform = scene->scene->findComponent<Transform>(part);
+        const bool inSlider = part == sliderComp.fillRect || part == sliderComp.handleRect ||
+                              (transform && transform->parent == slider);
+        if (!inSlider || !scene->scene->findComponent<ImageComponent>(part)) continue;
+        EXPECT_EQ(flags(part), std::make_pair(false, false)) << scene->scene->getEntityName(part);
+        sliderImages++;
+    }
+    EXPECT_EQ(sliderImages, 3) << "Background, Fill and Handle";
     for (EntityCreationType type : {EntityCreationType::PANEL, EntityCreationType::INPUT_FIELD, EntityCreationType::PROGRESSBAR,
                                     EntityCreationType::SCROLLBAR}) {
         EXPECT_EQ(flags(create(type, "Widget")), std::make_pair(true, true)) << static_cast<int>(type);

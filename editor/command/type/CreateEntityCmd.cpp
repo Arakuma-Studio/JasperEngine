@@ -468,6 +468,10 @@ bool editor::CreateEntityCmd::execute(){
         sliderComp.direction = sliderDirection;
         for (Entity part : scene->getSystem<UISystem>()->createSliderObjects(entity, sliderComp)){
             registerChildEntity(part, scene->getComponent<Transform>(part).parent);
+            // its Background, Fill and Handle are Images the editor makes: Unity's (#982)
+            if (ImageComponent* image = scene->findComponent<ImageComponent>(part)){
+                ProjectUtils::setupNewImage(*image);
+            }
         }
 
     }else if (type == EntityCreationType::INPUT_FIELD){
