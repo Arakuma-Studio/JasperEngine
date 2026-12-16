@@ -116,6 +116,8 @@ namespace jasperengine{
             uint64_t asked = 0;
             // a generator's job (loadGenerated): nothing it depends on
             bool generated = false;
+            // it takes the pixels before a draw can upload them and schedule their release
+            bool synchronousReader = false;
             // its ResourceProgress entry (a file's load; 0: none)
             uint64_t buildId = 0;
             // its age in a stalled wait's message
@@ -148,17 +150,19 @@ namespace jasperengine{
 
         static size_t getTextureFaces(std::array<TextureData,6>& data);
 
-        static std::array<TextureData,6> loadTextureInternal(const std::string& id, const std::array<std::string, 6>& paths, size_t numFaces, bool fixAlphaBorder, bool trackProgress);
+        static std::array<TextureData,6> loadTextureInternal(const std::string& id, const std::array<std::string, 6>& paths, size_t numFaces,
+                                                             bool fixAlphaBorder, bool trackProgress, const std::vector<CookedTextureEntry>& cooked);
         // the raw path: decoded faces through the import processing into levels
         static void prepareLevels(std::array<TextureData,6>& data, size_t numFaces, const std::string& path, bool fixAlphaBorder);
         // the drop (levels skipped at the top) a cooked texture loads with now
         static int levelDropFor(const std::string& id, const CookedTextureEntry& entry);
         // the cooked files of a load, when every face has one
-        static bool findCooked(const std::array<std::string, 6>& paths, size_t numFaces, std::vector<CookedTextureEntry>& entries);
+        static std::vector<CookedTextureEntry> findCooked(const std::array<std::string, 6>& paths, size_t numFaces);
         static std::string validateTextureFaces(std::array<TextureData,6>& data, size_t numFaces);
         // the async load: one asset read per file, decoded as Heavy Background jobs; a cooked
         // file reads its first bytes (metadata and the mip tail) first
-        static PendingTexture startAsyncLoad(const std::string& id, const std::array<std::string, 6>& paths, size_t numFaces, bool fixAlphaBorder);
+        static PendingTexture startAsyncLoad(const std::string& id, const std::array<std::string, 6>& paths, size_t numFaces, bool fixAlphaBorder,
+                                             const CookedTextureEntry* wholeImage = nullptr);
         // the second read of the cooked files a first read left short
         static PendingTexture startRestLoad(const std::string& id, LoadResult&& partial);
         // a finished load: in the map and the resident set (main thread)
@@ -195,6 +199,8 @@ namespace jasperengine{
         static void put(const std::string& id, std::shared_ptr<std::array<TextureData,6>> data);
 
         static TextureLoadResult loadFromFile(const std::string& id, const std::array<std::string, 6>& paths, size_t numFaces, bool fixAlphaBorder = false);
+        static TextureLoadResult loadFromFile(const std::string& id, const std::array<std::string, 6>& paths, size_t numFaces,
+                                              bool fixAlphaBorder, bool deferAstc);
 
         // Pixels made by a function instead of read from a file (a material lobe's map packed
         // from two glTF images, TexturePack). setGenerator registers it under the id;

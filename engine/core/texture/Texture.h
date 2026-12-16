@@ -85,7 +85,8 @@ namespace jasperengine{
             std::unique_ptr<ShownRender> takeShownRender();
             void keepShownRender(std::unique_ptr<ShownRender> previous);
             void releaseShownRender();
-            TextureRender* findRender(TextureRender* fallBackTexture);
+            TextureRender* findRender(TextureRender* fallBackTexture, bool deferAstc);
+            TextureLoadResult loadPixels(bool deferAstc);
 
             void reloadAlphaBorder(bool wasFixed);
             // after a sampler change: lets go of the texture of the previous pool key
@@ -146,6 +147,8 @@ namespace jasperengine{
             // (setDestroyedFramebufferFallback: RenderSystem's transparent black), else
             // fallBackTexture; with no fallBackTexture, its texture as it is
             TextureRender* getRender(TextureRender* fallBackTexture = NULL);
+            // Only a binding that retries next frame can defer a cooked ASTC fallback.
+            TextureRender* getRenderForBinding(TextureRender* fallBackTexture, bool deferAstc);
             // What getRender gave last (a framebuffer's texture), without asking again: nothing
             // loads, no framebuffer version is taken (a draw sort key reads it: the draw that binds
             // must still see a framebuffer that changed)
