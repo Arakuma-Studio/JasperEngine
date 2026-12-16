@@ -6,7 +6,7 @@ through the UI probe (Editor(ui_probe=True), editor/util/UIProbe.h), on a new pr
   them as one undo step and Delete removes them as one;
 - Esc while the mouse is down puts a dragged state back and adds no step (F19).
 
-Screenshots go to $JASPER_SHOTS_DIR when set (else the scratch directory).
+Set $JASPER_SHOTS_DIR to capture screenshots.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from ui_input import Ui
 
 CI = True
 EDITOR = {"create": True, "name": "Animator Selection", "xvfb": "harness", "ui_probe": True}
-TIMEOUT = 600
 
 CONTROLLER = "assets/anim/selection.controller"
 ORIGINAL_STATES = ["A", "B", "C"]
@@ -31,7 +30,9 @@ def centre(ui: Ui, rect: list[float]) -> tuple[int, int]:
 
 
 async def shot(ed: Editor, name: str) -> None:
-    shots = Path(os.environ["JASPER_SHOTS_DIR"]) if os.environ.get("JASPER_SHOTS_DIR") else ed.scratch.root / "shots"
+    if not os.environ.get("JASPER_SHOTS_DIR"):
+        return
+    shots = Path(os.environ["JASPER_SHOTS_DIR"])
     shots.mkdir(parents=True, exist_ok=True)
     await ed.call("wait", frames=4)
     await ed.screenshot("editor", path=str(shots / f"animator-selection-{name}.png"), max_width=1600)

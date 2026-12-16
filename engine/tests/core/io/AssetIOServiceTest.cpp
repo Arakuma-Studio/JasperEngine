@@ -7,10 +7,12 @@
 
 #include "io/AssetIOService.h"
 #include "jobs/JobSystem.h"
-#include "jobs/detail/TimedWait.h"
+#include "jobs/Primitives.h"
 #include "profiler/LoadTiming.h"
+#include "support/ManualClock.h"
 
 #include "AllocationCounter.h"
+#include "AssetIORetryClock.h"
 #include "JobsTestUtil.h"
 #include "TestPack.h"
 
@@ -18,13 +20,14 @@
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace AssetIOServiceTest_cpp {
@@ -198,58 +201,34 @@ TEST_P(AssetIO, ReadFailureResolvesOnFailure){
 }
 
 TEST_P(AssetIO, RetryHalfWrittenFile){
-    // the file appears (as a hot-reload rename does) after the read's first attempt failed: the
-    // writer waits for that attempt, and a wide window keeps a writer scheduled late inside it
+    // The writer renames the file into place between the failed attempt and the retry.
     const std::string path = dir.file("late.txt");
-    struct Hooks {
-        ~Hooks(){
-            AssetIOService::setRetryHookForTesting(nullptr);
-            AssetIOService::setRetryWindowForTesting(0);
+    jobs::Event missing, published;
+    AssetIORetryClock clock([&](const std::string& attempted){
+        if (attempted == path){
+            missing.set();
+            published.wait();
         }
-    } hooks;
-    std::mutex mutex;
-    std::condition_variable retried;
-    bool failedOnce = false;
-    AssetIOService::setRetryWindowForTesting(60000);
-    AssetIOService::setRetryHookForTesting([&](const std::string& attempted){
-        if (attempted != path)
-            return;
-        std::lock_guard<std::mutex> lock(mutex);
-        failedOnce = true;
-        retried.notify_all();
     });
     std::thread writer([&]{
-        {
-            std::unique_lock<std::mutex> lock(mutex);
-            // (a hang guard: the read retries until the file is there)
-            if (!jobs::detail::timedWait(retried, lock, std::chrono::seconds(30), [&]{ return failedOnce; }))
-                return;
-        }
+        missing.wait();
         dir.write("late.tmp", "arrived");
         fs::rename(dir.file("late.tmp"), path);
+        published.set();
     });
     AssetIOService::ReadRequest request;
     request.path = path;
     Task<std::string> task = service->submitRead(request, [](std::vector<uint8_t>&& bytes){ return assetIOServiceAsString(bytes); });
     finish(task);
+    missing.set(); // let the writer exit even if a failed read never retried
     writer.join();
     ASSERT_EQ(task.status(), TaskStatus::Completed);
     EXPECT_EQ(task.get(), "arrived");
 }
 
-namespace{
-    struct RetryHooks {
-        ~RetryHooks(){
-            AssetIOService::setRetryHookForTesting(nullptr);
-            AssetIOService::setRetryWindowForTesting(0);
-        }
-    };
-}
-
 TEST_P(AssetIO, CancelledReadOfMissingFileStopsRetrying){
     // the load is cancelled at the first failed attempt: the retry window (wide here, so a read
     // that ignores the cancel retries for its whole length) ends at once
-    RetryHooks hooks;
     const std::string path = dir.file("gone.png");
     AssetIOService::ReadRequest request;
     request.path = path;
@@ -257,8 +236,7 @@ TEST_P(AssetIO, CancelledReadOfMissingFileStopsRetrying){
     outcome.attach(request);
     CancelToken token = request.cancel;
     std::atomic<int> retries{0};
-    AssetIOService::setRetryWindowForTesting(20000);
-    AssetIOService::setRetryHookForTesting([&](const std::string& attempted){
+    AssetIORetryClock clock([&](const std::string& attempted){
         if (attempted != path)
             return;
         retries++;
@@ -284,12 +262,10 @@ TEST_P(AssetIO, CancelledReadOfMissingFileStopsRetrying){
 TEST_P(AssetIO, ReadFileInACancelledJobStopsRetrying){
     // the synchronous read of a job whose CancelToken is cancelled while the file is missing
     // (the shape of a terrain world's overview job when its world goes)
-    RetryHooks hooks;
     const std::string path = dir.file("tile.jtile");
     CancelToken token;
     std::atomic<int> retries{0};
-    AssetIOService::setRetryWindowForTesting(20000);
-    AssetIOService::setRetryHookForTesting([&](const std::string& attempted){
+    AssetIORetryClock clock([&](const std::string& attempted){
         if (attempted != path)
             return;
         retries++;
@@ -316,39 +292,35 @@ TEST_P(AssetIO, ReadFileInACancelledJobStopsRetrying){
 }
 
 TEST_P(AssetIO, ReadFileInAnUncancelledJobKeepsTheWindow){
-    RetryHooks hooks;
     const std::string path = dir.file("absent.jtile");
     CancelToken token;
     std::atomic<int> retries{0};
-    AssetIOService::setRetryWindowForTesting(100);
-    AssetIOService::setRetryHookForTesting([&](const std::string& attempted){
+    AssetIORetryClock clock([&](const std::string& attempted){
         if (attempted == path)
             retries++;
     });
     SubmitOptions options{Lane::Background, GateClass::Default, "read-in-job"};
     options.cancel = &token;
-    Task<double> task = system->submit([path]{
-        const auto start = std::chrono::steady_clock::now();
+    Task<void> task = system->submit([path]{
         std::vector<uint8_t> bytes;
         std::string error;
         EXPECT_FALSE(AssetIOService::readFile(path, 0, 0, bytes, error));
         EXPECT_FALSE(AssetIOService::isCancellation(error)) << error;
-        return testsupport::elapsedMs(start);
     }, options);
     finish(task);
     ASSERT_EQ(task.status(), TaskStatus::Completed);
-    EXPECT_GE(task.get(), 100.0) << "an uncancelled read gets the whole window";
+    EXPECT_EQ(clock.elapsed.load(), 200) << "an uncancelled read gets the whole window";
     EXPECT_GE(retries.load(), 2);
 }
 
 TEST_P(AssetIO, EmptyFileIsRetriedThenFails){
     AssetIOService::ReadRequest request;
     request.path = dir.write("empty.txt", "");
+    AssetIORetryClock clock;
     Task<int> task = service->submitRead(request, [](std::vector<uint8_t>&&){ return 1; });
-    const auto start = std::chrono::steady_clock::now();
     finish(task);
     EXPECT_EQ(task.status(), TaskStatus::Failed);
-    EXPECT_GE(testsupport::elapsedMs(start), 150.0) << "an empty file gets the retry window first";
+    EXPECT_EQ(clock.elapsed.load(), 200) << "an empty file gets the retry window first";
 }
 
 TEST_P(AssetIO, ReadsResourcePack){
@@ -390,6 +362,19 @@ protected:
     std::unique_ptr<JobSystem> system;
     std::unique_ptr<AssetIOService> service;
     TempDir dir;
+
+    // Waiting on a read directly can claim it on this thread, bypassing priority and the gate.
+    bool readersDone(DepList reads, double timeoutMs){
+        jobs::Event finished;
+        SubmitOptions options;
+        options.deps = DepPolicy::Always;
+        system->submit([&]{ finished.set(); }, options, reads);
+        if (finished.waitFor(timeoutMs)) return true;
+        // Don't leave a callback holding a reference to a failed test's locals.
+        service->stop();
+        system->shutdown();
+        return false;
+    }
 };
 
 TEST_F(AssetIOReaders, HigherPriorityReadsClaimedFirstUnderSaturatedQueue){
@@ -397,7 +382,7 @@ TEST_F(AssetIOReaders, HigherPriorityReadsClaimedFirstUnderSaturatedQueue){
     system->getGate().setMaxOverride(1);
     std::mutex mutex;
     std::vector<int> order;
-    std::vector<Task<void>> tasks;
+    std::vector<TaskRef> tasks;
     service->start(1);
     // the reader claims while the gate admits: hold the slot so the queue fills first
     ASSERT_TRUE(system->getGate().tryAcquire(GateClass::Default));
@@ -414,8 +399,7 @@ TEST_F(AssetIOReaders, HigherPriorityReadsClaimedFirstUnderSaturatedQueue){
     }
     EXPECT_EQ(service->stats().queuedByPriority[(size_t)IOPriority::Critical], 2u);
     system->getGate().release(GateClass::Default);
-    for (auto& task : tasks)
-        ASSERT_TRUE(testsupport::spinUntil([&]{ return task.isReady(); }, 10000.0));
+    ASSERT_TRUE(readersDone(tasks, 10000.0));
     ASSERT_EQ(order.size(), 8u);
     EXPECT_TRUE(std::is_sorted(order.begin(), order.end(), std::greater<int>())) << "highest priority first";
 }
@@ -462,32 +446,31 @@ TEST_F(AssetIOReaders, CancelRemovesQueuedReadByFlagIdentity){
     EXPECT_EQ(olderTask.status(), TaskStatus::Cancelled);
     EXPECT_EQ(olderOutcome.failed.load(), 1);
     system->getGate().release(GateClass::Default);
-    ASSERT_TRUE(testsupport::spinUntil([&]{ return newerTask.isReady(); }, 10000.0));
+    ASSERT_TRUE(readersDone({newerTask}, 10000.0));
     EXPECT_EQ(newerTask.get(), 2) << "the newer generation was not withdrawn";
     EXPECT_EQ(newerOutcome.submitted.load(), 1);
 }
 
 TEST_F(AssetIOReaders, CancelledClaimedReadIsDiscardedBeforeDecode){
     service->start(1);
-    // a large file so the read is in progress when the token is cancelled
     AssetIOService::ReadRequest request;
-    request.path = dir.write("big.bin", std::string(64 * 1024 * 1024, 'z'));
+    request.path = dir.file("claimed.bin");
     Outcome outcome;
     outcome.attach(request);
     CancelToken token = request.cancel;
     std::atomic<bool> decoded{false};
+    // Cancel a claimed read after the retry's cancellation check. The next open
+    // succeeds, so only the check between successful read and decode can discard it.
+    AssetIORetryClock clock({}, [&]{
+        dir.write("claimed.bin", "data");
+        token.cancel();
+    });
     Task<int> task = service->submitRead(request, [&](std::vector<uint8_t>&&){ decoded = true; return 1; });
-    ASSERT_TRUE(testsupport::spinUntil([&]{
-        for (const auto& read : service->stats().inFlight)
-            if (read.claimed) return true;
-        return task.isReady();
-    }, 10000.0));
-    token.cancel();
-    ASSERT_TRUE(testsupport::spinUntil([&]{ return task.isReady(); }, 10000.0));
-    if (outcome.failed.load() == 1){
-        EXPECT_EQ(task.status(), TaskStatus::Cancelled);
-        EXPECT_FALSE(decoded.load());
-    }
+    task.wait();
+    EXPECT_GT(clock.elapsed.load(), 0);
+    EXPECT_EQ(task.status(), TaskStatus::Cancelled);
+    EXPECT_FALSE(decoded.load());
+    EXPECT_EQ(outcome.failed.load(), 1);
     EXPECT_EQ(outcome.total(), 1);
 }
 
@@ -504,11 +487,12 @@ TEST_F(AssetIOReaders, CancelRacingAReaderClaimStillFinishes){
             Task<int> task = service->submitRead(request, [](std::vector<uint8_t>&&){ return 1; });
             testsupport::spinFor((double)(round % 64) * 5.0);
             task.cancel();
-            ASSERT_TRUE(testsupport::spinUntil([&]{ return task.isReady(); }, 10000.0));
+            task.wait(); // cancellation has claimed it, or it was already running
+            ASSERT_TRUE(task.isReady());
         }
         service->stop();
     });
-    EXPECT_TRUE(testsupport::spinUntil([&]{ return system->getGate().taken() == 0; }, 10000.0)) << "every slot came back";
+    EXPECT_EQ(system->getGate().taken(), 0) << "every slot came back";
 }
 
 TEST_F(AssetIOReaders, AWaitRunsAQueuedReadItself){
@@ -530,15 +514,13 @@ TEST_F(AssetIOReaders, ACancelledWaiterRunningAnotherLoadsReadLetsItFinish){
     // a job of another load waits on this read and runs it inline (no slot: no reader claims
     // it), then its own load is cancelled while this file is still missing: the read is this
     // load's, which nobody cancelled, so it keeps its window and finishes with the file
-    RetryHooks hooks;
     service->start(1);
     system->getGate().setMaxOverride(1);
     ASSERT_TRUE(system->getGate().tryAcquire(GateClass::Default));
     const std::string path = dir.file("late.txt");
     CancelToken waiterLoad;
     std::atomic<int> retries{0};
-    AssetIOService::setRetryWindowForTesting(60000);
-    AssetIOService::setRetryHookForTesting([&](const std::string& attempted){
+    AssetIORetryClock clock([&](const std::string& attempted){
         if (attempted != path || retries++ > 0)
             return;
         waiterLoad.cancel();
@@ -567,7 +549,8 @@ TEST_F(AssetIOReaders, DecodeHoldsAGateSlot){
     system->getGate().setMaxOverride(2);
     std::atomic<int> running{0};
     std::atomic<int> maximum{0};
-    std::vector<Task<void>> tasks;
+    jobs::Event occupied, release;
+    std::vector<TaskRef> tasks;
     for (int i = 0; i < 20; i++){
         AssetIOService::ReadRequest request;
         request.path = dir.write("g" + std::to_string(i), "x");
@@ -576,12 +559,19 @@ TEST_F(AssetIOReaders, DecodeHoldsAGateSlot){
             int seen = maximum.load();
             while (now > seen && !maximum.compare_exchange_weak(seen, now)){
             }
-            testsupport::spinFor(2000.0);
+            if (now == 2) occupied.set();
+            release.wait();
             running--;
         }));
+        if (i == 1){
+            EXPECT_TRUE(occupied.waitFor(20000.0));
+            // No other reads exist yet. Both slots must belong to these decodes.
+            EXPECT_EQ(system->getGate().taken(), 2);
+        }
     }
-    for (auto& task : tasks)
-        ASSERT_TRUE(testsupport::spinUntil([&]{ return task.isReady(); }, 20000.0));
+    release.set();
+    ASSERT_TRUE(readersDone(tasks, 20000.0));
+    for (const auto& task : tasks) EXPECT_EQ(task.status(), TaskStatus::Completed);
     EXPECT_LE(maximum.load(), 2);
     EXPECT_EQ(system->getGate().taken(), 0) << "every slot came back";
 }

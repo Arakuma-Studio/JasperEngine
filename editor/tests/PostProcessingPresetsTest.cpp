@@ -478,14 +478,19 @@ TEST(PostProcessingPresets, DataPresetRoundTrip) {
 
 // A bad data preset is refused with the reason and left out of the list: never fatal
 TEST(PostProcessingPresets, BadDataPresetsAreReported) {
+    const auto presetWith = [](const std::string& from, const std::string& to) {
+        std::string text = presetsTestJson("");
+        text.replace(text.find(from), from.size(), to);
+        return text;
+    };
     const std::pair<std::string, std::string> bad[] = {
         {"not json", "{"},
         {"unknown member", presetsTestJson(", \"colour\": 1")},
-        {"wrong format", "{\"format\": \"other\", \"version\": 1, \"id\": \"a\", \"name\": \"A\"}"},
-        {"newer version", "{\"format\": \"jasperengine.post_processing_preset\", \"version\": 2, \"id\": \"a\", \"name\": \"A\"}"},
+        {"wrong format", presetWith("jasperengine.post_processing_preset", "other")},
+        {"newer version", presetWith("\"version\": 1", "\"version\": 2")},
         {"bad id", presetsTestJson("", "Look/Upper")},
         {"no cost", "{\"format\": \"jasperengine.post_processing_preset\", \"version\": 1, \"id\": \"a\", \"name\": \"A\"}"},
-        {"unknown tier", presetsTestJson("").replace(presetsTestJson("").find("\"ultra\""), 7, "\"best\"")},
+        {"unknown tier", presetWith("\"ultra\"", "\"best\"")},
         {"unknown setting", presetsTestJson(", \"settings\": {\"bloom_strength\": 1}")},
         {"out of range", presetsTestJson(", \"settings\": {\"vignette_intensity\": 3}")},
         {"bad enum", presetsTestJson(", \"settings\": {\"tonemap\": \"filmic\"}")},

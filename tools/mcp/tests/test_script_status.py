@@ -5,9 +5,7 @@ goes "building" (fraction a number or null) then "up_to_date"; a bad edit ends "
 findings that carry file and line. editor_status carries the same block as "scripts".
 """
 
-import asyncio
 import shutil
-import time
 
 from harness import Editor, skip
 
@@ -46,19 +44,26 @@ void Spinner::onUpdate() {
 """
 
 
-async def status_until(ed: Editor, states: set[str], seconds: float, seen: list[str]) -> dict:
-    deadline = time.monotonic() + seconds
-    while True:
+async def status_until(ed: Editor, states: set[str], seen: list[str], cursor=None) -> dict:
+    # Each successful RPC resets the harness idle guard, even when the status never advances.
+    for _ in range(300):
         status = await ed.call("get_script_status")
         state = status["cpp"]["state"]
         if not seen or seen[-1] != state:
             seen.append(state)
         if state == "building":
-            fraction = status["cpp"].get("fraction", None)
+            fraction = status["cpp"]["fraction"]
             ed.check(fraction is None or 0.0 <= fraction <= 1.0, f"building fraction is a number in [0, 1] or null: {status['cpp']}")
-        if state in states or time.monotonic() > deadline:
+        if state in states or state in {"failed", "refused"}:
             return status
-        await asyncio.sleep(0.1)
+        if state == "building" and cursor is not None:
+            # Generator logs the result just before posting the status event.
+            event = await ed.call("wait_for_log", since=cursor,
+                                  regex="^Build (completed successfully|failed|cancelled|exception)|^CMake configuration failed")
+            cursor = event["next_cursor"] if event["timed_out"] else None
+        else:
+            await ed.call("wait", frames=1)
+    ed.fail(f"C++ status did not reach {states}: {status['cpp']} (states {seen})")
 
 
 async def test_cpp_status_states(ed: Editor):
@@ -78,21 +83,21 @@ async def test_cpp_status_states(ed: Editor):
                   header_content=HEADER, source_content=SOURCE)
     await ed.call("save_scene", scene=scene, path="scenes/Status.scene")
     seen: list[str] = []
-    status = await status_until(ed, {"stale"}, 20, seen)
+    status = await status_until(ed, {"stale"}, seen)
     ed.check_eq(status["cpp"]["state"], "stale", f"a new .cpp: stale ({seen})")
 
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
     r = await ed.call("reload_scripts", language="cpp", wait=False)
     ed.check(not r.get("notes") or not any("C++:" in n and "not" in n for n in r["notes"]), f"the rebuild started: {r}")
-    status = await status_until(ed, {"up_to_date", "failed", "refused"}, 1500, seen)
+    status = await status_until(ed, {"up_to_date"}, seen, cursor)
     ed.check_eq(status["cpp"]["state"], "up_to_date", f"built: {status['cpp']} (states {seen})")
     ed.check("building" in seen, f"the build was seen building: {seen}")
-    ed.check_eq(seen[seen.index("building"):][-1], "up_to_date", f"building -> up_to_date: {seen}")
 
     # a touch makes it stale again
     path = ed.project / "scripts/Spinner.cpp"
     path.write_text(path.read_text() + "\n// touched\n")
     seen = []
-    status = await status_until(ed, {"stale"}, 20, seen)
+    status = await status_until(ed, {"stale"}, seen)
     ed.check_eq(status["cpp"]["state"], "stale", f"touched: stale ({seen})")
 
     # a bad edit: failed, findings with file and line

@@ -18,10 +18,8 @@ const PAGES: { file: string; page: Page; lang: Lang }[] = [
 ];
 const built = (file: string, page: Page, lang: Lang) =>
     readFileSync(resolve(import.meta.dirname, '../..', file), 'utf8').replace('<!--app-->', render(page, lang));
-const page = (file: string) => {
-    const p = PAGES.find((x) => x.file === file)!;
-    return built(p.file, p.page, p.lang);
-};
+const rendered = new Map(PAGES.map(({ file, page, lang }) => [file, built(file, page, lang)] as const));
+const page = (file: string) => rendered.get(file)!;
 
 /** Every string of a dictionary, by its path; a function is called with a marker. */
 function leaves(dict: unknown, path = ''): Map<string, string> {
@@ -204,7 +202,8 @@ describe('the language switch', () => {
         ['download', 'en', ['/download/', '/es/download/']],
         ['download', 'es', ['/download/', '/es/download/']],
     ] as const)('on the %s page in %s links the same page in each language and marks the current one', (page, lang, hrefs) => {
-        const [toEn, toEs] = links(renderSwitch(page, lang));
+        const html = renderSwitch(page, lang);
+        const [toEn, toEs] = links(html);
         expect(toEn).toContain(`href="${hrefs[0]}"`);
         expect(toEs).toContain(`href="${hrefs[1]}"`);
         expect(toEn).toMatch(/hrefLang="en"|hreflang="en"/);
@@ -214,7 +213,6 @@ describe('the language switch', () => {
         expect(toEn!.includes('aria-current="true"')).toBe(lang === 'en');
         expect(toEs!.includes('aria-current="true"')).toBe(lang === 'es');
         // Each language is named in itself, in its own language.
-        const html = renderSwitch(page, lang);
         expect(html).toContain('English');
         expect(html).toContain('Español');
     });

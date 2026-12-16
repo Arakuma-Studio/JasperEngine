@@ -20,15 +20,26 @@ const render = (node: ReactNode) => renderToString(<I18nContext value={{ lang: '
 
 describe('Sponsors', () => {
     it('shows four sponsors once each, still', () => {
-        const html = render(<Sponsors list={list(4)} />);
+        const sponsors = list(4);
+        const html = render(<Sponsors list={sponsors} />);
         expect(count(html, '<img')).toBe(4);
+        expect(html).not.toContain('marquee__track');
+        for (const { href } of sponsors) expect(count(html, 'href="' + href + '"')).toBe(1);
+        expect(html).not.toContain('tabindex="-1"');
     });
 
     it('turns five sponsors into a marquee whose copies are hidden from assistive tech', () => {
-        const html = render(<Sponsors list={list(5)} />);
+        const sponsors = list(5);
+        const html = render(<Sponsors list={sponsors} />);
+        const links = [...html.matchAll(/<a\b[^>]+>/g)].map(([link]) => link);
+        // The animation finds its target by this selector.
+        expect(html).toContain('marquee__track');
         expect(count(html, '<img')).toBeGreaterThan(5);
-        // Each sponsor is reachable exactly once: the other copies are aria-hidden and out of the tab order.
-        expect(count(html, 'tabindex="-1"')).toBe(count(html, '<img') - 5);
+        expect(links).toHaveLength(count(html, '<img'));
+        // Only one link per sponsor belongs in the tab order.
+        const reachable = links.filter((link) => !link.includes('tabindex="-1"'));
+        expect(reachable).toHaveLength(5);
+        for (const { href } of sponsors) expect(reachable.some((link) => link.includes('href="' + href + '"'))).toBe(true);
     });
 
     it('renders the real list, Namespace today, as a still row', () => {

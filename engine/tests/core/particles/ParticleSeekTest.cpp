@@ -112,10 +112,13 @@ TEST(ParticleSeek, SeekRunsInBudgetedChunks){
     EmitterRuntime runtime;
     runtime.bind(effect);
     ParticlePreview preview;
-    preview.seek(runtime, input, 10.0);
-    int calls = 0;
-    while (!preview.update(runtime, input, 0.5)) calls++;
-    EXPECT_GT(calls, 1);
+    // A positive slice smaller than one tick of the clock still makes progress.
+    preview.seek(runtime, input, 1.0);
+    EXPECT_FALSE(preview.update(runtime, input, 0.000001));
+    EXPECT_GT(runtime.tickCount(), 0u);
+    EXPECT_FALSE(preview.update(runtime, input, 0.000001));
+    for (int tick = 2; tick < 30 && !preview.update(runtime, input, 0.5); ++tick) {}
+    EXPECT_EQ(runtime.tickCount(), 30u);
 }
 
 TEST(ParticleSeek, PrewarmShowsTheStateAtTheDuration){

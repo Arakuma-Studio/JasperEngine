@@ -9,7 +9,6 @@ Project-open refresh/error reporting and LuaLS compatibility remain separate bou
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import re
@@ -17,7 +16,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 import harness
@@ -172,26 +170,24 @@ async def capture(ed: Editor, label: str):
     return pngdiff.crop(pngdiff.decode(png), round(rect["x"]), round(rect["y"]), round(rect["width"]), round(rect["height"]))
 
 
-async def wait_project_copy(ed: Editor, project: Path, timeout: float = 240) -> Path:
-    """The editor writes the copy with the other tool files when it opens a project."""
-    copy = project / PROJECT_COPY
-    deadline = time.monotonic() + timeout
+async def advance(ed: Editor, frames: int) -> None:
+    """Keep all 60 Hz updates. Draw the initial layout and the frames read back by the test."""
+    await ed.call("wait", frames=1)
+    await ed.call("play", action="set", render=False)
+    try:
+        await ed.call("wait", frames=frames - 3)
+    finally:
+        await ed.call("play", action="set", render=True)
+    await ed.call("wait", frames=2)
+
+
+async def project_copy(ed: Editor, project: Path) -> Path:
+    """Project load writes the examples synchronously with its other tooling."""
     await ed.call("get_project_summary")
-    while time.monotonic() < deadline:
-        if (copy / "examples.json").exists() and all((copy / f).exists() for n in NAMES for f in example_files(n)):
-            return copy
-        await asyncio.sleep(0.5)
-    fail(f"the example library was not written into {copy} in {timeout:.0f}s")
+    copy = project / PROJECT_COPY
+    check((copy / "examples.json").exists() and all((copy / f).exists() for n in NAMES for f in example_files(n)),
+          f"the example library was not written into {copy}")
     return copy
-
-
-# ---------------------------------------------------------------------------------------- pngdiff
-
-
-# ---------------------------------------------------------------------------------------- library rules
-
-
-# ---------------------------------------------------------------------------------------- the project copy
 
 
 async def test_project_copy_follows_the_editor(ed: Editor):
@@ -204,7 +200,7 @@ async def test_project_copy_follows_the_editor(ed: Editor):
         # (an atomic save's temporary sibling may come and go while the live project is copied)
         shutil.copytree(ed.project, proj, ignore=shutil.ignore_patterns(".jasperengine", "*.je-tmp"))
         await ed.call("open_project", path=str(proj), unsaved="discard")
-        copy = await wait_project_copy(ed, proj)
+        copy = await project_copy(ed, proj)
         check((copy / "hud" / "hud.css").read_bytes() == (LIBRARY / "hud" / "hud.css").read_bytes(), "unicode path: hud.css")
 
         (copy / "hud" / "hud.css").write_text("/* edited */")
@@ -213,7 +209,7 @@ async def test_project_copy_follows_the_editor(ed: Editor):
         (copy / "shop" / "assets" / "items" / "retired.svg").write_text("<svg/>")
         await ed.call("open_project", path=str(ed.project), unsaved="discard")
         await ed.call("open_project", path=str(proj), unsaved="discard")
-        await wait_project_copy(ed, proj)
+        await project_copy(ed, proj)
         check((copy / "hud" / "hud.css").read_bytes() == (LIBRARY / "hud" / "hud.css").read_bytes(), "the edited file is restored")
         check(not (copy / "retired_example").exists(), "a folder the editor no longer has is removed")
         check(not (copy / "shop" / "assets" / "items" / "retired.svg").exists(), "a file the editor no longer has is removed")
@@ -247,7 +243,7 @@ async def test_lua_scripts_have_no_luals_diagnostics(ed: Editor):
     exe = _find_tool("lua-language-server")
     if not exe:
         skip("lua-language-server is not installed (https://github.com/LuaLS/lua-language-server/releases)")
-    await wait_project_copy(ed, ed.project)
+    await project_copy(ed, ed.project)
     (ed.project / LUA_DIR).mkdir(parents=True, exist_ok=True)
     for name in NAMES:
         shutil.copy(LIBRARY / name / ENTRIES[name]["lua"], ed.project / LUA_DIR / ENTRIES[name]["lua"])
@@ -485,7 +481,7 @@ async def settings_after(ed: Editor, n: str) -> None:
 
 
 async def dialogue_before(ed: Editor, n: str, first: bool) -> None:
-    await ed.call("wait", frames=240)
+    await advance(ed, 240)
     check(await lua(ed, f"return #{doc_lua(n)}:querySelectorAll('.choice')") == [3], "the line is typed and its choices shown")
 
 
@@ -553,7 +549,7 @@ async def toasts_before(ed: Editor, n: str, first: bool) -> None:
 
 
 async def toasts_after(ed: Editor, n: str) -> None:
-    await ed.call("wait", game_seconds=4)
+    await advance(ed, 240)
     check(await lua(ed, f"return #{doc_lua(n)}:querySelectorAll('.toast')") == [0], "they go after 3 seconds")
     await lua(ed, f"local t = script('{n}'); for i = 1, 7 do t:show('Toast ' .. i, 'error', 3) end")
     await ed.call("wait", frames=30)
@@ -567,7 +563,7 @@ async def loading_before(ed: Editor, n: str, first: bool) -> None:
 
 async def loading_after(ed: Editor, n: str) -> None:
     await ed.console_since(None, limit=1)
-    await ed.call("wait", game_seconds=2)
+    await advance(ed, 120)
     check("loading: done" in await console_messages(ed), "loading: done")
     check(await lua(ed, f"return {doc_lua(n)}:getElementById('press-key').offsetHeight > 0") == [True], "#press-key shows")
     await ed.call("send_input", events=[{"type": "key", "key": "space"}], frames_after=2)
@@ -604,7 +600,7 @@ async def video_menu_after(ed: Editor, n: str) -> None:
     label = (await lua(ed, f"return {doc_lua(n)}:getElementById('motion-label').textContent"))[0]
     check(label == "Pause background", f"playing again: {label!r}")
     # 3 s on: past the 4 s end, the loop wraps (no ended, no pause)
-    await ed.call("wait", frames=180)
+    await advance(ed, 180)
     m = await video_state(ed, n)
     check(not m["paused"] and not m["ended"] and abs(m["currentTime"] - (t0 + 3.0) % m["duration"]) < 1e-6,
           f"looped: {t0} + 3 s -> {m['currentTime']}")
@@ -666,7 +662,7 @@ async def chat_log_before(ed: Editor, n: str, first: bool) -> None:
 async def chat_log_after(ed: Editor, n: str) -> None:
     view = view_lua(n, "messages")
     await lua(ed, f"{doc_lua(n)}:getElementById('messages').scrollTop = 0")
-    await ed.call("wait", game_seconds=4.5)
+    await advance(ed, 270)
     values = await lua(ed, f"local v = {view}; local first, last = v:getVisibleRange(); return v.count, first, last")
     check(values[0] == 122 and values[1] == 1 and values[2] < 122, f"scrolled up, a new message leaves the view where it is: {values}")
 
@@ -720,7 +716,7 @@ def _make_tests(name: str) -> None:
                 await ed.call("play", action="start", scene=state["scene"], fixed_fps=60, auto_pause=True)
                 if name in RESTART_CSS:
                     await lua(ed, f"{doc_lua(name)}:reload{{mode = \"rebuild\"}}")
-                await ed.call("wait", frames=90)
+                await advance(ed, 90)
                 await before(ed, name, run == 0)
                 captures.append(await capture(ed, f"{name}.play{run}"))
                 if run == runs - 1:

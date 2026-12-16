@@ -687,8 +687,7 @@ MCP tests are in `tools/mcp/tests/test_vcs.py`. Each test builds its repository 
   post-decode sets `needUpdate`, so the first transform pass computes them. That pass runs when a Scene view draws, so what reads world values in Edit mode before it (Lua `getWorldPosition`, MCP, picking, bounds, a navigation bake) saw zeros right after a load (BF7: `test_pose_runtime.py`): the world values are now computed where decoded transforms arrive (`editor/util/WorldTransforms.h`: a scene's load, a decode, a Prefab registry, an instantiated Prefab), with `updateWorldTransforms` (engine `TransformPropagation.h`, the math `RenderSystem::updateTransform` uses). A stream that bumps the scene version too (S18) renumbers on merge.
 - **Test hooks**: `ProviderConfig::svnGlobalArgs` (the SVN tests pass `--username` for two users
   of one `file://` repository) and `VcsSettings::usePathOverride` / `pathOverride` (AC20 runs the
-  detection with an empty `PATH`), and `VcsSettings::pollMilliseconds` /
-  `lockPollMilliseconds` (sub-second cadences for AC8). None is reachable from the UI or MCP.
+  detection with an empty `PATH`). None is reachable from the UI or MCP.
 - **Windows**: the process runner's Windows path (CreateProcessW with `QuoteArgument`, a job
   object, an explicit handle list) is built by the Windows CI job; the gate of this stream ran on
   Linux (the build servers have no Windows host), so AC1's Windows half and AC19 on Windows are

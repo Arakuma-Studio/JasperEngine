@@ -19,12 +19,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 import build_cache
 import harness
 from harness import REPO, Editor, skip
+from job_result import wait_job
 
 PREBUILT_PLAYERS = ["glcore-release"]
 EDITOR = {"create": True, "name": "Navigation Export", "env": build_cache.player_env("glcore", "release")}
@@ -51,16 +51,6 @@ function Walker:onUpdate(dt)
 end
 return Walker
 """
-
-
-async def wait_job(ed: Editor, job: dict, timeout: float, poll: float = 3.0) -> dict:
-    deadline = time.monotonic() + timeout
-    while job.get("status") == "running":
-        if time.monotonic() > deadline:
-            ed.fail(f"job {job['job_id']} still running after {timeout}s: {job}")
-        await asyncio.sleep(poll)
-        job = await ed.call("get_job", job_id=job["job_id"], log_lines=10)
-    return job
 
 
 def build_text(job: dict) -> str:
@@ -93,8 +83,8 @@ async def test_desktop_export_ships_navmesh(ed: Editor):
 
     runtime = await build_cache.player_runtime(ed, "glcore", "release")
     out = ed.scratch.root / "export-navigation"
-    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
-    job = await wait_job(ed, job, TIMEOUT - 600)
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=30)
+    job = await wait_job(ed, job)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     ed.check_eq((job["result"]["method_used"], job["result"]["player_id"]), ("prebuilt", runtime.name), f"{job}")
     ed.check("navigation" in job["result"].get("modules", []), f"the build ships the navigation module: {job['result']}")
@@ -123,8 +113,8 @@ async def test_desktop_export_ships_navmesh(ed: Editor):
     await ed.call("set_transform", scene=scene, entity=block, position=[6, 1, 6])
     await ed.call("save_scene", scene=scene)
     stale = await ed.call("build_project", mode="desktop", output_dir=str(ed.scratch.root / "export-navigation-stale"),
-                          method="prebuilt", timeout_seconds=600)
-    stale = await wait_job(ed, stale, 1200)
+                          method="prebuilt", timeout_seconds=30)
+    stale = await wait_job(ed, stale)
     ed.check_eq(stale["status"], "succeeded", f"a stale navmesh warns, it does not fail the build: {stale}")
     text = build_text(stale)
     ed.check("NavMesh Surface 'Floor' is out of date" in text, f"the preflight warns: {text[-3000:]}")

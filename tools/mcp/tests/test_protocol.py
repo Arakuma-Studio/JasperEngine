@@ -12,7 +12,6 @@ import re
 import socket
 import stat
 import sys
-import time
 import uuid
 
 import yaml
@@ -77,7 +76,8 @@ async def test_unknown_tool(ed: Editor):
         r = await ed.call_raw(name, {})
         ed.check(r.is_error and name in r.text, f"unknown tool was not identified: {r.text[:300]}")
     except ProtocolError as error:
-        ed.check(name in str(error), f"unknown tool was rejected for the wrong reason: {error}")
+        # ProtocolError prefixes the request name even if the server omitted it.
+        ed.check(name in str(error.error), f"unknown tool was rejected for the wrong reason: {error}")
     await ed.ping()  # still alive
 
 
@@ -154,7 +154,7 @@ async def errors_suggest_names_and_advise_faults(calls_log):
             if lists not in text:
                 problems.append(f"{what}: names no next action ({lists!r}): {text!r}")
 
-        log = ed.scratch.root / "editor.log"
+        faults = []
         for raised, detail in FAULT_CASES:
             r = await ed.call_raw("selftest_echo", {"throw": raised, "text": "boom"})
             fault = (r.structured or {}).get("fault", "")
@@ -163,35 +163,31 @@ async def errors_suggest_names_and_advise_faults(calls_log):
             if not (r.is_error and fault and r.text.startswith(advice)):
                 problems.append(f"{raised}: not the fault advice: {r.text!r} {r.structured!r}")
                 continue
-            line = f"MCP fault {fault} in selftest_echo: {detail}"
-            for _ in range(100):   # the log is written by its own thread
-                if line in (log.read_text(errors="replace") if log.exists() else ""):
-                    break
-                await asyncio.sleep(0.1)
-            else:
-                text = log.read_text(errors="replace") if log.exists() else ""
-                problems.append(f"{raised}: editor.log lacks {line!r}; its fault lines: "
-                                f"{[entry for entry in text.splitlines() if 'MCP fault' in entry][-8:]}")
+            faults.append((raised, f"MCP fault {fault} in selftest_echo: {detail}"))
         r = await ed.call_raw("selftest_echo", {"throw": "runtime_error", "text": "boom"})
         if not (r.is_error and r.text.startswith("Tool selftest_echo failed: selftest boom")):
             problems.append(f"runtime_error: its message is not the error: {r.text!r}")
 
-        # the faults and the runtime_error, as the call log records them (its writer has its own thread)
-        expected = [("internal", raised) for raised, _ in FAULT_CASES] + [("error", "runtime_error")]
-        deadline = time.monotonic() + 30
-        while True:
-            rows = [row for row in call_log_lines(calls_log) if row.get("tool") == "selftest_echo"]
-            if len(rows) >= len(expected) or time.monotonic() > deadline:
-                break
-            await asyncio.sleep(0.05)
-        kinds = [(row.get("ok"), row.get("error_kind")) for row in rows]
-        if kinds != [(False, kind) for kind, _ in expected]:
-            problems.append(f"call log error kinds {kinds}, expected {[(False, kind) for kind, _ in expected]}")
-        logged = calls_log.read_bytes() if calls_log.exists() else b""
-        if b"boom" in logged or b"fault" in logged:
-            problems.append("a fault's text or id reached the call log")
-        ed.check(not problems, "\n".join(problems))
+        # Keep a link outside the scratch directory until shutdown drains both log writers.
+        log = calls_log.with_name("editor.log")
+        os.link(ed.scratch.root / "editor.log", log)
         await ed.ping()
+
+    text = log.read_text(errors="replace")
+    for raised, line in faults:
+        if line not in text:
+            problems.append(f"{raised}: editor.log lacks {line!r}; its fault lines: "
+                            f"{[entry for entry in text.splitlines() if 'MCP fault' in entry][-8:]}")
+    rows = [row for row in call_log_lines(calls_log) if row.get("tool") == "selftest_echo"]
+    kinds = [(row.get("ok"), row.get("error_kind")) for row in rows]
+    expected = [(False, "internal") for _ in FAULT_CASES] + [(False, "error")]
+    if kinds != expected:
+        problems.append(f"call log error kinds {kinds}, expected {expected}")
+    logged = calls_log.read_bytes() if calls_log.exists() else b""
+    if b"boom" in logged or b"fault" in logged:
+        problems.append("a fault's text or id reached the call log")
+    if problems:
+        raise TestFailure("\n".join(problems))
 
 
 # -- edits through commands -------------------------------------------------------
@@ -292,7 +288,7 @@ SHADER_CLOSE_ERRORS = re.compile(r"Shader build failed|Shader resource creation 
 async def test_close_new_project_logs_no_shader_error():
     """A new project closed over MCP (stdin closed) while its first shaders may still build logs no
     shader error (the close stops them, it does not fail them) and leaves no shader cache file in the
-    project. Closed at once and after a second and a half of frames."""
+    project. Closed at once and after the new scene has drawn its first frames."""
     for frames in (0, 6):
         async with RawEditor(create=True, name="Close Shaders") as raw:
             init = await raw.initialize()
@@ -300,10 +296,12 @@ async def test_close_new_project_logs_no_shader_error():
                 raw.fail(f"initialize failed: {init['error']}")
             raw.send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "editor_status", "arguments": {}}})
             await raw.response(2)
-            for i in range(frames):
-                raw.send({"jsonrpc": "2.0", "id": 10 + i, "method": "tools/call",
-                          "params": {"name": "wait", "arguments": {"seconds": 0.25}}})
-                await raw.response(10 + i)
+            if frames:
+                raw.send({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                          "params": {"name": "wait", "arguments": {"frames": frames}}})
+                result = (await raw.response(3))["result"]
+                if result.get("isError") or result["structuredContent"]["frames"] != frames:
+                    raw.fail(f"the new project did not run its first {frames} frames: {result}")
             code = await raw.close_stdin_and_wait(120)
             logs = {name: (raw.scratch.root / name).read_text(errors="replace") if (raw.scratch.root / name).exists() else ""
                     for name in ("editor.log", "editor.stderr.log")}
@@ -311,12 +309,13 @@ async def test_close_new_project_logs_no_shader_error():
             if bad:
                 first = next(text for text in logs.values() if SHADER_CLOSE_ERRORS.search(text))
                 at = SHADER_CLOSE_ERRORS.search(first).start()
-                raw.fail(f"closing a new project after {frames} wait(s) logged shader errors:\n" + "\n".join(bad[:10]) +
+                raw.fail(f"closing a new project after {frames} frames logged shader errors:\n" + "\n".join(bad[:10]) +
                          f"\n--- context ---\n{first[max(0, at - 2500):at + 2500]}")
             if code != 0:
                 raw.fail(f"the editor must exit cleanly after stdin closes, got {code!r}")
             # the shader cache lives in the user's cache folder, written whole: nothing of it in the project
-            stray = [str(p) for p in raw.scratch.project.rglob("*") if p.suffix == ".sdat" or ".tmp" in p.name]
+            stray = [str(p) for p in raw.scratch.project.rglob("*")
+                     if p.suffix == ".sdat" or ".tmp" in p.name or (p.suffix == ".je-tmp" and ".sdat." in p.name)]
             if stray:
                 raw.fail(f"shader cache files in the project after the close: {stray[:5]}")
 
@@ -437,7 +436,7 @@ def free_port() -> int:
 async def http_post(port: int, body, headers: dict | None = None, token: str | None = HTTP_TOKEN,
                     timeout: float = 120.0, before_close=None, method: str = "POST"):
     """One POST on its own connection: (status, lower-case headers, the JSON-RPC message or None).
-    before_close: await a condition, then hang up without reading (returns None)."""
+    before_close: close the request side once pending and await the server's EOF."""
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
     data = body if isinstance(body, bytes) else json.dumps(body).encode()
     lines = [f"{method} /mcp HTTP/1.1", f"Host: 127.0.0.1:{port}", "Content-Type: application/json",
@@ -449,11 +448,12 @@ async def http_post(port: int, body, headers: dict | None = None, token: str | N
     await writer.drain()
     if before_close is not None:
         try:
-            await before_close()
+            await asyncio.wait_for(before_close(), timeout)
+            writer.write_eof()
+            return await asyncio.wait_for(reader.read(), timeout)
         finally:
             writer.close()
             await writer.wait_closed()
-        return None
     raw = await asyncio.wait_for(reader.read(), timeout)
     writer.close()
     head, _, payload = raw.partition(b"\r\n\r\n")
@@ -484,15 +484,11 @@ def b64_header(value: str) -> str:
     return "=?base64?" + base64.b64encode(value.encode()).decode() + "?="
 
 
-async def wait_for_port(raw, port: int, timeout: float = 180.0) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        with contextlib.suppress(OSError):
-            _, w = await asyncio.open_connection("127.0.0.1", port)
-            w.close()
-            return
-        await asyncio.sleep(0.25)
-    raw.fail(f"the editor did not listen on HTTP port {port}")
+async def stdio_status(raw: RawEditor, request_id: int | str) -> dict:
+    # Unlike initialize, this crosses the editor thread after HTTP starts listening.
+    raw.send({"jsonrpc": "2.0", "id": request_id, "method": "tools/call",
+              "params": {"name": "editor_status", "arguments": {}}})
+    return (await raw.response(request_id))["result"]["structuredContent"]
 
 
 async def test_http_token_and_protocol_eras():
@@ -502,15 +498,9 @@ async def test_http_token_and_protocol_eras():
     if _env_flag("JASPER_FAKE"):
         skip("the fake server's HTTP transport has no token or header checks")
     port = free_port()
-    os.environ["JASPER_MCP_TRACE"] = "1"   # the cancel check reads the trace on stderr
-    try:
-        raw_cm = RawEditor(create=True, name="Protocol CI", extra_args=["--http-port", str(port)])
-        raw = await raw_cm.__aenter__()
-    finally:
-        os.environ.pop("JASPER_MCP_TRACE", None)
-    try:
+    async with RawEditor(create=True, name="Protocol CI", extra_args=["--http-port", str(port)]) as raw:
         await raw.initialize()
-        await wait_for_port(raw, port)
+        await stdio_status(raw, "http-ready")
         ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
 
         # the harness put the token in settings.yaml: it moved to mcp_http_token, owner-only
@@ -631,28 +621,23 @@ async def test_http_token_and_protocol_eras():
         async def pending_calls():
             nonlocal probe_id
             probe_id += 1
-            raw.send({"jsonrpc": "2.0", "id": probe_id, "method": "tools/call",
-                      "params": {"name": "editor_status", "arguments": {}}})
-            response = await raw.response(probe_id)
-            return response["result"]["structuredContent"]["waiting_calls"]
+            return (await stdio_status(raw, probe_id))["waiting_calls"]
 
         async def wait_for_pending():
-            deadline = time.monotonic() + 30
-            while time.monotonic() < deadline:
+            # Each status receipt crosses the editor thread.
+            for _ in range(120):
                 if await pending_calls() > 0:
                     return
-                await asyncio.sleep(0.01)
             raw.fail("the HTTP wait never entered the pending state")
 
         waiting = {"jsonrpc": "2.0", "id": "cancel-me", "method": "tools/call",
                    "params": modern_params(name="wait", arguments={"seconds": 60})}
-        await http_post(port, waiting, headers=modern_headers("tools/call", "wait"),
-                        before_close=wait_for_pending)
-        deadline = time.monotonic() + 30
-        while await pending_calls() != 0:
-            if time.monotonic() >= deadline:
-                raw.fail("closing the HTTP connection did not cancel its pending call")
-            await asyncio.sleep(0.01)
+        reply = await http_post(port, waiting, headers=modern_headers("tools/call", "wait"),
+                                before_close=wait_for_pending, timeout=30)
+        # EOF means the server saw the disconnect. One status may arrive before
+        # the editor tick that releases the wait. The next one must see it gone.
+        if reply or (await pending_calls() and await pending_calls()):
+            raw.fail("closing the HTTP connection did not cancel its pending call")
         status, _, _ = await http_post(port, call, headers=modern_headers("tools/call", "editor_status"))
         if status != 200:
             raw.fail(f"the server after a cancelled call: {status}")
@@ -681,11 +666,6 @@ async def test_http_token_and_protocol_eras():
                     r = await session.call_tool("editor_status", {}, progress_callback=on_progress)
                     if r.is_error:
                         raw.fail(f"initialize-era SDK failed to decode its SSE tool response: {r}")
-    except BaseException:
-        raw.failed = True
-        raise
-    finally:
-        await raw_cm.__aexit__(None, None, None)
 
 
 async def test_http_read_only_mode():
@@ -718,7 +698,7 @@ async def test_http_read_only_mode():
         harness.Scratch.make = original
     try:
         await raw.initialize()
-        await wait_for_port(raw, port)
+        await stdio_status(raw, "http-ready")
         raw.send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         stdio_tools = {t["name"] for t in (await raw.response(2))["result"]["tools"]}
         if "create_entity" not in stdio_tools or "batch" not in stdio_tools:
@@ -860,14 +840,20 @@ def call_log_lines(path) -> list[dict]:
     return rows
 
 
-async def call_log_wait(raw: RawEditor, path, count: int) -> list[dict]:
-    """The log once it holds `count` calls (the writer flushes on its own thread)."""
-    deadline = time.monotonic() + 30
-    while True:
-        rows = call_log_lines(path)
-        if len(rows) >= count or time.monotonic() > deadline:
-            return rows
-        await asyncio.sleep(0.05)
+async def call_log_wait(path, count: int) -> list[dict]:
+    """The live writer must publish calls before shutdown. This batch fits before rotation."""
+    # Follow the log from its first byte. A complete newline, not a file's
+    # existence or its size mid-write, tells us each call has been flushed.
+    tail = await asyncio.create_subprocess_exec("tail", "-n", "+1", "-F", str(path), stdout=asyncio.subprocess.PIPE)
+    try:
+        for _ in range(count):
+            if not await tail.stdout.readline():
+                break
+        return call_log_lines(path)
+    finally:
+        if tail.returncode is None:
+            tail.terminate()
+        await tail.wait()
 
 
 async def test_call_log():
@@ -900,7 +886,7 @@ async def test_call_log():
                 results.append((await raw.response(i))["result"])
             if results[1].get("isError") or not results[3].get("isError"):
                 raw.fail(f"create_entity should succeed, the unknown argument fail: {results[1]!r:.300} {results[3]!r:.300}")
-            rows = await call_log_wait(raw, log, len(calls))
+            rows = await asyncio.wait_for(call_log_wait(log, len(calls)), 30)
             ended = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=1)
             if len(rows) != len(calls):
                 raw.fail(f"{len(rows)} log lines for {len(calls)} calls: {rows}")
@@ -922,27 +908,29 @@ async def test_call_log():
 
             # past the cap: <file>.1 holds the older whole lines, the file the newer ones
             rotated = log.with_name(log.name + ".1")
-            next_id = 100
-            while not rotated.exists() and next_id < 200:
+            initial = rows
+            # One cap crossing. Batch the additional calls and drain the writer on shutdown.
+            extra = 10
+            for next_id in range(100, 100 + extra):
                 raw.send({"jsonrpc": "2.0", "id": next_id, "method": "tools/call", "params": {"name": "editor_status", "arguments": {}}})
                 await raw.response(next_id)
-                next_id += 1
-                await call_log_wait(raw, log, len(calls) + next_id - 100)
+            if await raw.close_stdin_and_wait() != 0:
+                raw.fail(f"rotation shutdown: {raw.exit_state()}")
             if not rotated.exists():
-                raw.fail(f"no {rotated.name} after {next_id - 100} more calls with a {CALL_LOG_CAP}-byte cap")
+                raw.fail(f"no {rotated.name} after {extra} more calls with a {CALL_LOG_CAP}-byte cap")
             for f in (rotated, log):
                 if f.stat().st_size > CALL_LOG_CAP:
                     raw.fail(f"{f.name} is {f.stat().st_size} bytes, over the {CALL_LOG_CAP}-byte cap")
             rows = call_log_lines(log)
-            if any(list(r) != CALL_LOG_FIELDS for r in rows) or rows[-1]["tool"] != "editor_status":
+            if len(rows) != len(calls) + extra or rows[:len(calls)] != initial:
+                raw.fail(f"lost or reordered calls at rotation: {rows}")
+            if any(list(r) != CALL_LOG_FIELDS or r["tool"] != "editor_status" for r in rows[len(calls):]):
                 raw.fail(f"rotated lines must stay whole calls: {rows}")
             if [r["ts"] for r in rows] != sorted(r["ts"] for r in rows):
                 raw.fail(f"{rotated.name} must hold the older calls")
             text = rotated.read_bytes() + log.read_bytes()
             if secret.encode() in text or b"bogus_" in text:
                 raw.fail("an argument reached the call log")
-        if secret.encode() in log.read_bytes():
-            raise TestFailure("an argument reached the call log at exit")
 
         # the MCP Server window's Log Calls To File, saved per user
         async with RawEditor(create=True, name="MCP Protocol",
@@ -951,7 +939,9 @@ async def test_call_log():
             raw.send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "editor_status", "arguments": {}}})
             await raw.response(2)
             default_log = raw.scratch.root / "mcp-calls.jsonl"
-            rows = await call_log_wait(raw, default_log, 1)
+            if await raw.close_stdin_and_wait() != 0:
+                raw.fail(f"default log shutdown: {raw.exit_state()}")
+            rows = call_log_lines(default_log)
             if [r.get("tool") for r in rows] != ["editor_status"]:
                 raw.fail(f"Log Calls To File should write {default_log.name} beside settings.yaml: {rows}")
     finally:

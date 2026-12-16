@@ -6,6 +6,7 @@
 // at the worker counts it applies to, from {0, 1, 2, 8}.
 
 #include "jobs/JobSystem.h"
+#include "jobs/detail/Scheduler.h"
 #include "thread/ThreadUtil.h"
 
 #include "AllocationCounter.h"
@@ -74,16 +75,15 @@ TEST_P(JobsBasics, GetRethrowsTheJobsException){
 }
 
 TEST_P(JobsBasics, DestroyingAHandleNeitherCancelsNorBlocks){
+    Event release, ran;
     JobSystem system(configFor(GetParam()));
-    std::atomic<bool> ran{false};
-    Event release;
     {
-        Task<void> task = system.submit([&]{ release.wait(); ran = true; });
+        Task<void> task = system.submit([&]{ release.wait(); ran.set(); });
     }
     release.set();
     if (system.isSingleThreaded())
         system.pump(10.0);
-    EXPECT_TRUE(testsupport::spinUntil([&]{ return ran.load(); }, 5000.0));
+    EXPECT_TRUE(ran.waitFor(5000.0));
 }
 
 TEST_P(JobsBasics, ThenPassesTheResult){
@@ -99,6 +99,7 @@ TEST_P(JobsSteal, IdleWorkersStealFromBusyLocal){
     constexpr int kChildren = 1000;
     std::atomic<int> done{0};
     std::atomic<int> onOtherThreads{0};
+    Event finished;
     Task<void> parent = system.submit([&]{
         const std::thread::id self = std::this_thread::get_id();
         std::vector<Task<void>> children;
@@ -107,15 +108,18 @@ TEST_P(JobsSteal, IdleWorkersStealFromBusyLocal){
             children.push_back(system.submit([&, self]{
                 if (std::this_thread::get_id() != self)
                     onOtherThreads++;
-                done++;
+                if (++done == kChildren) finished.set();
             }));
         }
-        // busy, not waiting (a wait would help run them here)
-        while (done.load() < kChildren)
-            std::this_thread::yield();
+        // Keep this worker occupied without helping its own children.
+        finished.wait();
     });
-    // polled: a wait would run the parent on this thread, outside the pool
-    ASSERT_TRUE(testsupport::spinUntil([&]{ return parent.isReady(); }, 10000.0));
+    // A task wait could run the parent on the caller.
+    if (!finished.waitFor(10000.0)){
+        finished.set();
+        system.shutdown();
+        FAIL() << "the idle workers never finished the children";
+    }
     parent.get();
     EXPECT_GE(onOtherThreads.load(), kChildren * 9 / 10);
     EXPECT_GT(system.stats().totals.stolen, 0u);
@@ -127,6 +131,7 @@ TEST_P(JobsPriorityLanes, HighBeforeNormalBeforeBackground){
     JobSystem system(configFor(GetParam()));
     std::mutex mutex;
     std::vector<Lane> order;
+    Event finished;
     std::vector<Task<void>> tasks;
     {
         WorkerBlocker blocker(system);
@@ -137,6 +142,7 @@ TEST_P(JobsPriorityLanes, HighBeforeNormalBeforeBackground){
             tasks.push_back(system.submit([&, lane]{
                 std::lock_guard<std::mutex> lock(mutex);
                 order.push_back(lane);
+                if (order.size() == 30) finished.set();
             }, options));
         }
         if (system.isSingleThreaded()){
@@ -144,9 +150,11 @@ TEST_P(JobsPriorityLanes, HighBeforeNormalBeforeBackground){
             system.pump(1000.0);
         }
     }
-    // polled: a wait would run a task inline, out of lane order
-    for (auto& task : tasks)
-        ASSERT_TRUE(testsupport::spinUntil([&]{ return task.isReady(); }, 5000.0));
+    // Let the worker choose every lane before waiting on any individual task.
+    const bool allDone = finished.waitFor(5000.0);
+    if (!allDone) system.shutdown();
+    ASSERT_TRUE(allDone);
+    for (auto& task : tasks) task.wait();
     ASSERT_EQ(order.size(), 30u);
     EXPECT_TRUE(std::is_sorted(order.begin(), order.end(), [](Lane a, Lane b){ return (int)a < (int)b; }));
 }
@@ -156,6 +164,7 @@ TEST(JobsPriority, BackgroundProgressGuarantee){
         Config config = configFor(workers);
         config.reserveForFrame = 2;
         JobSystem system(config);
+        Event saturated, progressed;
         std::atomic<bool> flooding{true};
         std::atomic<int> inFlight{0};
         // a saturating Normal flood: the queue never drains while the feeders run
@@ -167,22 +176,28 @@ TEST(JobsPriority, BackgroundProgressGuarantee){
                         std::this_thread::yield();
                         continue;
                     }
-                    inFlight++;
+                    if (++inFlight == workers * 32 + 1) saturated.set();
                     system.enqueueDetached([&]{ testsupport::spinFor(50.0); inFlight--; });
                 }
             });
         }
-        ASSERT_TRUE(testsupport::spinUntil([&]{ return inFlight.load() > workers * 32; }, 5000.0));
+        const bool flooded = saturated.waitFor(5000.0);
         SubmitOptions options;
         options.lane = Lane::Background;
         const auto start = std::chrono::steady_clock::now();
-        Task<double> background = system.submit([start]{ return testsupport::elapsedMs(start); }, options);
-        // poll: a wait would run it inline. Without the guarantee it waits for the flood to end,
-        // which only happens after this deadline: running at all is what the test pins.
-        ASSERT_TRUE(testsupport::spinUntil([&]{ return background.isReady(); }, 5000.0));
+        Task<double> background = system.submit([&]{
+            const double elapsed = testsupport::elapsedMs(start);
+            progressed.set();
+            return elapsed;
+        }, options);
+        // A task wait could run it inline. Stop the flood only after the worker ran.
+        const bool ran = progressed.waitFor(5000.0);
         flooding = false;
         for (auto& feeder : feeders)
             feeder.join();
+        system.shutdown(); // detached jobs still refer to inFlight
+        ASSERT_TRUE(flooded);
+        ASSERT_TRUE(ran);
         // the latency is a budget: a loaded runner alone misses 100 ms (docs/testing.md)
         const double latencyMs = background.get();
         std::printf("[bench] a Background job under a Normal flood on %d workers ran after %.2f ms (budget 100)\n", workers, latencyMs);
@@ -294,11 +309,14 @@ TEST_P(JobsDeps, AlwaysRunsAfterFailure){
 TEST_P(JobsDeps, DependentRunsAfterEveryDependency){
     JobSystem system(configFor(GetParam()));
     std::atomic<int> finished{0};
+    Event release;
     std::vector<TaskRef> deps;
     for (int i = 0; i < 16; i++)
-        deps.push_back(system.submit([&]{ testsupport::spinFor(100.0); finished++; }));
+        deps.push_back(system.submit([&]{ release.wait(); finished++; }));
     Task<int> joined = system.submit([&]{ return finished.load(); }, {}, deps);
+    release.set();
     EXPECT_EQ(joined.get(), 16);
+    for (const TaskRef& task : deps) task.wait();
 }
 
 TEST_P(JobsCancel, PendingNeverRuns){
@@ -326,25 +344,16 @@ TEST_P(JobsCancel, RunningSeesToken){
     CancelToken token;
     SubmitOptions options;
     options.cancel = &token;
-    std::atomic<bool> started{false};
+    Event started, release;
     Task<bool> task = system.submit([&]{
-        started = true;
-        const auto start = std::chrono::steady_clock::now();
-        while (!cancelRequested()){
-            if (testsupport::elapsedMs(start) > 5000.0)
-                return false;
-            std::this_thread::yield();
-        }
-        return true;
+        started.set();
+        release.wait();
+        return cancelRequested();
     }, options);
-    if (system.isSingleThreaded()){
-        token.cancel();
-        EXPECT_TRUE(task.get());
-        return;
-    }
-    ASSERT_TRUE(testsupport::spinUntil([&]{ return started.load(); }, 5000.0));
+    if (!system.isSingleThreaded()) started.wait();
     EXPECT_FALSE(cancelRequested()) << "outside a job nothing is cancelled";
     token.cancel();
+    release.set();
     EXPECT_TRUE(task.get()) << "the running job observed its token";
     EXPECT_EQ(task.status(), TaskStatus::Completed);
 }
@@ -372,7 +381,12 @@ TEST(JobsShutdown, PendingCancelledDetachedRun){
         system->enqueueDetached([&]{ detachedRan++; });
     }
     std::thread stopper([&]{ system->shutdown(); });
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    {
+        // Wait for shutdown's wake-up before letting the worker claim the queued tasks.
+        auto* scheduler = jobs::detail::schedulerOf(system.get());
+        std::unique_lock<std::mutex> lock(scheduler->sleepMutex);
+        scheduler->sleepCv.wait(lock, [&]{ return scheduler->stopWorkers.load(); });
+    }
     blocker->unblock();
     stopper.join();
     for (auto& task : tasks){
@@ -402,7 +416,7 @@ namespace{
         std::mutex mutex;
         std::vector<clockid_t> clocks;
         std::atomic<int> started{0};
-        Event release;
+        Event full, release;
         std::vector<Task<void>> holders;
         for (int i = 0; i < workers; i++){
             holders.push_back(system.submit([&]{
@@ -411,12 +425,11 @@ namespace{
                     std::lock_guard<std::mutex> lock(mutex);
                     clocks.push_back(clock);
                 }
-                started++;
+                if (++started == workers) full.set();
                 release.wait();
             }, {Lane::High, GateClass::Default, "cpu-clock"}));
         }
-        // polled: a wait would run a holder on this thread
-        const bool allStarted = testsupport::spinUntil([&]{ return started.load() == workers; }, 10000.0);
+        const bool allStarted = full.waitFor(10000.0);
         release.set();
         for (auto& holder : holders)
             holder.wait();
@@ -456,13 +469,21 @@ TEST(JobsIdle, IdleWorkersUseUnderOnePercentOfACore){
 TEST(JobsIdle, AParkedPoolWakesForNewWorkAtOnce){
     JobSystem system(configFor(8));
     for (int round = 0; round < 6; round++){
-        // long enough for every worker to have parked, and to have parked for long
-        std::this_thread::sleep_for(std::chrono::milliseconds(round % 2 ? 250 : 30));
+        // R2's idle backstop first reaches 128 ms after 127 ms. Probe early in
+        // that long park: at 250 ms the backstop alone could pass the wake budget.
+        std::this_thread::sleep_for(std::chrono::milliseconds(round % 2 ? 140 : 10));
+        Event woke;
         const auto submitted = std::chrono::steady_clock::now();
-        Task<void> task = system.submit([]{}, {round % 3 == 0 ? Lane::Background : Lane::Normal, GateClass::Default, "wake"});
-        // polled, so a worker has to wake for it
-        ASSERT_TRUE(testsupport::spinUntil([&]{ return task.isReady(); }, 10000.0));
-        const double latencyMs = testsupport::elapsedMs(submitted);
+        auto task = system.submit([&]{
+            // Measure the worker's start, excluding when the test thread runs again.
+            const double latency = testsupport::elapsedMs(submitted);
+            woke.set();
+            return latency;
+        }, {round % 3 == 0 ? Lane::Background : Lane::Normal, GateClass::Default, "wake"});
+        const bool ran = woke.waitFor(10000.0);
+        if (!ran) system.shutdown();
+        ASSERT_TRUE(ran);
+        const double latencyMs = task.get();
         EXPECT_LT(latencyMs, 50.0 * testsupport::timeScale()) << "round " << round << ": a parked worker took " << latencyMs << " ms to wake";
     }
 }
@@ -524,9 +545,14 @@ TEST(JobsSingleThread, BackgroundRespectsBudget){
     SubmitOptions options;
     options.lane = Lane::Background;
     std::vector<Task<void>> tasks;
+    bool measuring = true;
     for (int i = 0; i < 50; i++)
-        tasks.push_back(system.submit([&]{ testsupport::spinFor(1000.0); ran++; }, options));
+        tasks.push_back(system.submit([&]{
+            if (measuring) testsupport::spinFor(1000.0);
+            ran++;
+        }, options));
     system.pump(4.0);
+    measuring = false; // no more artificial load when draining the remaining tasks
     EXPECT_GE(ran.load(), 1);
     EXPECT_LE(ran.load(), 6);
     for (auto& task : tasks)
@@ -538,7 +564,6 @@ TEST(JobsSingleThread, NothingRunsWithoutAPumpOrAWait){
     std::atomic<int> ran{0};
     for (int i = 0; i < 10; i++)
         system.enqueueDetached([&]{ ran++; });
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
     EXPECT_EQ(ran.load(), 0);
     system.pump(4.0);
     EXPECT_EQ(ran.load(), 10);
@@ -574,14 +599,13 @@ TEST_P(JobsSerial, SerialQueueRunsInOrderOneAtATime){
 TEST_P(JobsSerial, SerialQueueCancelPendingDropsTheRest){
     JobSystem system(configFor(GetParam()));
     SerialQueue serial("tests-strand-cancel", Lane::Normal, GateClass::Default, &system);
-    Event release;
+    Event started, release;
     std::atomic<int> ran{0};
-    Task<void> first = serial.push([&]{ release.wait(); ran++; });
+    Task<void> first = serial.push([&]{ started.set(); release.wait(); ran++; });
     std::vector<Task<void>> rest;
     for (int i = 0; i < 10; i++)
         rest.push_back(serial.push([&]{ ran++; }));
-    if (!system.isSingleThreaded())
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    if (!system.isSingleThreaded()) started.wait();
     serial.cancelPending();
     release.set();
     serial.waitIdle();
@@ -593,6 +617,7 @@ TEST_P(JobsSerial, SerialQueueCancelPendingDropsTheRest){
 TEST_P(JobsChannelCap, ChannelRespectsItsCap){
     JobSystem system(configFor(GetParam()));
     JobChannel channel("tests-cap", 2, &system);
+    Event filled, release;
     std::atomic<int> running{0};
     std::atomic<int> maxRunning{0};
     std::vector<Task<void>> tasks;
@@ -602,10 +627,14 @@ TEST_P(JobsChannelCap, ChannelRespectsItsCap){
             int seen = maxRunning.load();
             while (now > seen && !maxRunning.compare_exchange_weak(seen, now)){
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            if (now == 2) filled.set();
+            release.wait();
             running--;
         }));
     }
+    // If admission regresses to one worker, release it and report the wrong maximum.
+    if (channel.getCap() >= 2 && system.stats().blockingThreads >= 2) filled.wait();
+    release.set();
     for (auto& task : tasks)
         task.wait();
     EXPECT_EQ(maxRunning.load(), 2);
@@ -623,6 +652,43 @@ TEST(JobsChannel, BlockingThreadsNeverRunComputeJobs){
     EXPECT_EQ(blockingName.get(), "blocking");
 }
 
+namespace{
+    // A channel wait never helps on a threaded pool. Its destructor waits until the
+    // worker has returned to the scheduler. Register the watcher before the work
+    // so it can be chosen first if both are queued when that worker wakes.
+    void parkBlockingWorker(JobSystem& system){
+        JobChannel warm("tests-warm", 1, &system);
+        warm.submit([]{}).get();
+    }
+
+    bool runsBesideWatcher(JobSystem& system, JobChannel& work, JobChannel& watch){
+        // Keep the build unfinished until the watcher starts, even if a worker
+        // picked it up between the submits.
+        Event first, watching, built;
+        auto job = work.submit([&]{ first.set(); watching.wait(); built.set(); });
+        auto watcher = watch.submit([&]{ first.set(); watching.set(); built.wait(); });
+
+        // Once either starts, the other is stranded exactly when it is still
+        // queued and every blocking thread is occupied. No new submit is coming.
+        first.wait();
+        const Stats stats = system.stats();
+        uint32_t queued = 0, running = 0;
+        for (const auto& channel : stats.channels){
+            queued += channel.queued;
+            running += channel.running;
+        }
+        const bool stranded = queued != 0 && running == stats.blockingThreads;
+        if (stranded){
+            // Break the deadlock only after recording it. The busy job stays held.
+            watching.set();
+            built.set();
+        }
+        job.get();
+        watcher.get();
+        return !stranded;
+    }
+}
+
 // A job of one channel that waits for a job of another, submitted right after it, with one
 // blocking thread idle (an earlier channel job ended): the editor's build_project submits the
 // export (process) and its watcher (build-watch) that way after a Play. Each submit must count
@@ -630,24 +696,13 @@ TEST(JobsChannel, BlockingThreadsNeverRunComputeJobs){
 // none is started for the second job, and the watcher can take the thread and wait forever.
 TEST(JobsChannel, SubmitsRightAfterEachOtherNeverShareOneIdleThread){
     JobSystem system(configFor(2));
-    JobChannel work("tests-work", 2, &system);
-    JobChannel watch("tests-watch", 2, &system);
     for (int round = 0; round < 6; round++){
-        // one blocking thread, idle
-        work.submit([]{}).wait();
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-
-        std::atomic<bool> done{false};
-        Task<void> job = work.submit([&]{ done = true; });
-        Task<bool> watcher = watch.submit([&]{
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-            while (!done && std::chrono::steady_clock::now() < deadline){
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
-            return done.load();
-        });
-        EXPECT_TRUE(watcher.get()) << "round " << round << ": the job never ran beside its watcher";
-        job.wait();
+        // Each channel's destructor waits for the worker to return to the pool
+        // before the next round takes its snapshot.
+        JobChannel watch("tests-watch", 2, &system);
+        JobChannel work("tests-work", 2, &system);
+        parkBlockingWorker(system);
+        EXPECT_TRUE(runsBesideWatcher(system, work, watch)) << "round " << round;
     }
 }
 
@@ -660,22 +715,14 @@ TEST(JobsChannel, AJobWaitingOnAnotherChannelsJobNeverStrandsIt){
     for (int round = 0; round < 60; round++){
         JobSystem system(configFor(2));
         JobChannel busy("tests-busy", 1, &system);
-        JobChannel builds("tests-builds", 1, &system);
         JobChannel watch("tests-watch", 1, &system);
-        Event release;
-        Task<void> hold = busy.submit([&]{ release.wait(); });
-        Task<void> warm = builds.submit([]{});
-        ASSERT_TRUE(testsupport::spinUntil([&]{ return warm.isReady(); }, 5000.0));
-        // the thread that ran it waits for work again
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-
-        std::atomic<bool> built{false};
-        Task<void> build = builds.submit([&]{ built = true; });
-        Task<bool> waiter = watch.submit([&]{ return testsupport::spinUntil([&]{ return built.load(); }, 500.0); });
-        ASSERT_TRUE(testsupport::spinUntil([&]{ return waiter.isReady(); }, 5000.0));
-        if (!waiter.get())
+        JobChannel builds("tests-builds", 1, &system);
+        Event started, release;
+        Task<void> hold = busy.submit([&]{ started.set(); release.wait(); });
+        started.wait();
+        parkBlockingWorker(system);
+        if (!runsBesideWatcher(system, builds, watch))
             stranded++;
-        ASSERT_TRUE(testsupport::spinUntil([&]{ return build.isReady(); }, 5000.0));
         release.set();
         hold.wait();
     }
@@ -698,9 +745,12 @@ TEST(JobsMain, IdentityQueries){
     EXPECT_TRUE(isMainThread());
     EXPECT_FALSE(isWorker());
     EXPECT_FALSE(isExecutingJob());
-    Task<bool> onWorker = system.submit([]{ return isWorker() && isExecutingJob() && !isMainThread(); });
-    // a wait may run it inline on the main thread; a poll lets a worker take it
-    ASSERT_TRUE(testsupport::spinUntil([&]{ return onWorker.isReady(); }, 5000.0));
+    Event started;
+    Task<bool> onWorker = system.submit([&]{ started.set(); return isWorker() && isExecutingJob() && !isMainThread(); });
+    if (!started.waitFor(5000.0)){
+        system.shutdown();
+        FAIL() << "the worker never took the job";
+    }
     EXPECT_TRUE(onWorker.get());
 }
 
@@ -730,13 +780,16 @@ TEST(JobsHooks, JobsReportBeginAndEnd){
 
 TEST(JobsStats, CountsAndOccupancy){
     JobSystem system(configFor(2));
-    Event release;
-    std::atomic<bool> started{false};
+    Event started, release;
     SubmitOptions options;
     options.name = "occupancy-probe";
     options.lane = Lane::Background;
-    Task<void> task = system.submit([&]{ started = true; release.wait(); }, options);
-    ASSERT_TRUE(testsupport::spinUntil([&]{ return started.load(); }, 5000.0));
+    Task<void> task = system.submit([&]{ started.set(); release.wait(); }, options);
+    if (!started.waitFor(5000.0)){
+        release.set();
+        task.wait();
+        FAIL() << "the worker never took the job";
+    }
     Stats stats = system.stats();
     EXPECT_EQ(stats.workers, 2);
     EXPECT_EQ(stats.lanes[(size_t)Lane::Background].running, 1u);
@@ -762,18 +815,21 @@ TEST(JobsStats, CountsAndOccupancy){
 
 TEST(JobsStats, AssetJobsCountWhileQueuedOrRunning){
     JobSystem system(configFor(1));
-    Event release;
-    std::atomic<bool> started{false};
+    Event started, release;
     SubmitOptions options;
     options.tags = Tag::Asset;
-    Task<void> running = system.submit([&]{ started = true; release.wait(); }, options);
-    ASSERT_TRUE(testsupport::spinUntil([&]{ return started.load(); }, 5000.0));
+    Task<void> running = system.submit([&]{ started.set(); release.wait(); }, options);
+    if (!started.waitFor(5000.0)){
+        release.set();
+        running.wait();
+        FAIL() << "the worker never took the job";
+    }
     Task<void> queued = system.submit([]{}, options);
     EXPECT_EQ(system.stats().assetJobs, 2u);
     release.set();
     running.wait();
     queued.wait();
-    EXPECT_TRUE(testsupport::spinUntil([&]{ return system.stats().assetJobs == 0; }, 5000.0));
+    EXPECT_EQ(system.stats().assetJobs, 0u);
 }
 
 // ---- AC10 allocation-free steady state
@@ -814,10 +870,26 @@ TEST_P(JobsAlloc, SteadyStateZero){
         for (int i = 0; i < kWindow; i++)
             steadyCycle(system, sink);
     }
-    ASSERT_TRUE(testsupport::spinUntil([&]{
-        const Stats stats = system.stats();
-        return stats.lanes[0].queued + stats.lanes[1].queued + stats.lanes[2].queued == 0;
-    }, 30000.0));
+    if (!system.isSingleThreaded()){
+        // Each worker must finish its local backlog and take a marker from the tail
+        // of the Normal queue. One marker alone could be stolen from a local batch.
+        Event drained, release;
+        std::atomic<int> arrived{0};
+        std::vector<Task<void>> markers;
+        const int workers = system.getWorkerCount();
+        for (int i = 0; i < workers; i++){
+            markers.push_back(system.submit([&]{
+                if (++arrived == workers) drained.set();
+                release.wait();
+            }));
+        }
+        const bool allDrained = drained.waitFor(30000.0);
+        release.set();
+        for (auto& marker : markers) marker.wait();
+        ASSERT_TRUE(allDrained);
+    }
+    const Stats stats = system.stats();
+    ASSERT_EQ(stats.lanes[0].queued + stats.lanes[1].queued + stats.lanes[2].queued, 0u);
     for (int i = 0; i < 2000; i++)
         steadyCycle(system, sink);
 

@@ -487,6 +487,12 @@ async def frames(ed: Editor, count: int = SETTLE_FRAMES) -> None:
         await ed.call("find_ui_item", label=FRAME_PACER)
 
 
+async def wait_for_idle(ed: Editor, after: int = 0) -> None:
+    """Wait for an idle transition without sending input to the editor."""
+    await ed.wait_for_stderr(lambda text: text.rfind("JASPER_TEST_EDITOR: idle", after) >
+                             text.rfind("JASPER_TEST_EDITOR: active", after))
+
+
 async def input_ready(ed: Editor, frames: int = LOADING_FRAMES) -> None:
     """Until the editor's windows take real input: the Loading progress modal is not up (it holds a
     press or a key that lands while it is). Editor frames apart; `frames` only guards a hang."""

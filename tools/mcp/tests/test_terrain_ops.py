@@ -152,9 +152,9 @@ async def test_hash_tracks_content(ed: Editor):
 
 async def test_pain_points(ed: Editor):
     sid, terrain = await new_terrain(ed, "Pain")
-    # outside the terrain: a query clamps to the edge and says so, never NaN
+    # An out-of-bounds query on the flat patch must return a finite height.
     sample = (await ed.call("sample_terrain", scene=sid, entity=terrain, points=[[1000, 1000]]))["samples"][0]
-    ed.check(sample["height"] == sample["height"], f"no NaN outside: {sample}")
+    ed.check_eq(sample["height"], 0.0, f"the flat patch stays at zero outside its bounds: {sample}")
     # a paint stroke leaves the height map's bytes alone
     before = (await hashes(ed, sid, terrain))["height"]
     await ed.call("edit_terrain", scene=sid, entity=terrain, ops=[{"op": "paint_layer", "layer": 1, "shape": CIRCLE}])

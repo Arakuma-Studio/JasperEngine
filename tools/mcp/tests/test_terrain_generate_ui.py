@@ -18,7 +18,9 @@ import ui_input
 from ui_input import Ui
 
 CI = True
-EDITOR = {"create": True, "name": "Terrain Generate UI", "xvfb": "harness", "ui_probe": True}
+HOLD = ".job-hold"
+EDITOR = {"create": True, "name": "Terrain Generate UI", "xvfb": "harness", "ui_probe": True,
+          "env": {"JASPER_TEST_JOB_HOLD": HOLD}}
 TIMEOUT = 1200
 
 WINDOW = "Terrain"
@@ -49,13 +51,13 @@ def map_files(ed: Editor) -> dict:
     return out
 
 
-async def scene_with_terrain(ed: Editor, name: str, resolution: int = 65):
+async def scene_with_terrain(ed: Editor, name: str):
     await ed.call("tool_groups", enable=["terrain"])
     made = await ed.call("create_scene", name=name, type="3D", path=f"scenes/{name}")
     sid = made["scene"] if "scene" in made else made["scene_id"]
     terrain = (await ed.call("create_entity", scene=sid, name="Ground", type="terrain",
                              values={"terrain": {"terrainSize": SIZE, "maxHeight": MAX_HEIGHT, "resolution": 8}}))["entity_id"]
-    await ed.call("set_terrain_maps", scene=sid, entity=terrain, heightmap={"generate": "flat", "resolution": resolution, "base_height": 0.25})
+    await ed.call("set_terrain_maps", scene=sid, entity=terrain, heightmap={"generate": "flat", "resolution": 65, "base_height": 0.25})
     await ed.call("select_entities", scene=sid, entities=[terrain])
     await ui_input.for_editor(ed).focus_window("terrain")
     return sid, terrain
@@ -152,17 +154,24 @@ async def test_apply_is_one_undo_step(ed: Editor):
 
 
 async def test_cancel_writes_nothing(ed: Editor):
-    """AC44: Cancel while it runs leaves files and heights as they were. A big map, so there is time to press it."""
+    """AC44: Cancelling an evaluated run leaves files and heights unchanged."""
     ui = Ui(ed)
-    sid, terrain = await scene_with_terrain(ed, "Cancel", resolution=2049)
+    sid, terrain = await scene_with_terrain(ed, "Cancel")
     await open_section(ed, ui)
     # T1's map files follow an edit a second later: a scene save writes what is pending first
     await ed.call("save_scene", scene=sid)
     files = map_files(ed)
     before = await ed.call("sample_terrain", scene=sid, entity=terrain, grid=8)
-    await ui.click(mid(ui, ed.ui_items()["terrain.generate.apply"]))
-    cancel = await ui.wait_probe("terrain.generate.cancel", frames=1200)
-    await ui.click(mid(ui, cancel))
+    # Hold the evaluated result at the handoff to the main thread. The Cancel
+    # button is already visible while queued, so wait for the worker's result.
+    hold = ed.project / HOLD
+    hold.touch()
+    try:
+        await ui.click(mid(ui, await ui.wait_probe("terrain.generate.apply")))
+        cancel = await ui.wait_probe("terrain.generate.cancel.evaluated", frames=1200)
+        await ui.click(mid(ui, cancel))
+    finally:
+        hold.unlink(missing_ok=True)
     status = await wait_status(ed, ui)
     ed.check(status.startswith("Cancelled"), status)
     await ed.call("save_scene", scene=sid)
@@ -178,7 +187,7 @@ async def test_settings_persist_across_a_reload(ed: Editor):
     await open_section(ed, ui)
     # Pick another preset and set a seed through the fields
     await ui.click(mid(ui, ed.ui_items()["terrain.generate.graph"]))
-    item = await ed.ui_rect("terrain.generate.preset.plains", timeout=20.0)
+    item = await ui.wait_probe("terrain.generate.preset.plains")
     ed.check(item, "the presets are listed")
     await ui.click(mid(ui, item))
     seed = ed.ui_items()["terrain.generate.seed"]

@@ -78,9 +78,11 @@ namespace {
             capture.root = system.root;
             swapped = jasperengine::SystemTestAccess::swap(&capture);
             Engine::pauseGameEvents(false);
-            Engine::setFixedDeltatime(1.0 / 60.0);
             Engine::setTimeScale(1.0f);
             Engine::setUpdateTime(1.0f / 60.0f);
+            // Start on a step boundary and use the exact same period for the frames.
+            Engine::restartGameClocks();
+            Engine::setFixedDeltatime(Engine::getUpdateTime());
             ScriptScheduler::clear();
             // the global Timer's timers (the C++ Scheduler)
             Scheduler::game().clear();
@@ -299,6 +301,7 @@ TEST_F(CoroutineTest, WaitFramesCountsFrames) {
 
 TEST_F(CoroutineTest, WaitForFixedUpdateResumesAfterTheStepEveryOtherFrameAt30Hz) {
     Engine::setUpdateTime(1.0f / 30.0f);
+    Engine::setFixedDeltatime(Engine::getUpdateTime() * 0.5);
     addScript("Fixed", R"(
         local M = {}
         function M:init()
@@ -402,8 +405,7 @@ TEST_F(CoroutineTest, FixedStepCapFollowsMaximumDeltaTime) {
     EXPECT_EQ(Engine::getFixedStepCap(), 3) << "a lower cap still applies";
     Engine::setTimeScale(1.0f);
 
-    // the drops emptied the accumulator: one 60 Hz frame leaves the part of a step every other test
-    // starts from (a 1/60 s double frame is a hair short of the 1/60 s float step)
+    // The drops emptied the accumulator. A 1/60 s double frame is just short of the float step.
     Engine::setUpdateTime(1.0f / 60.0f);
     Engine::setFixedDeltatime(1.0 / 60.0);
     steps = 0;

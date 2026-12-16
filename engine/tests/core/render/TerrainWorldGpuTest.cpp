@@ -28,7 +28,6 @@
 #include <gtest/gtest.h>
 
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -188,10 +187,13 @@ namespace {
 TEST_F(TerrainWorldGpu, OverviewFirstFrame) {
     makeWorld(-3, 2, 0);
     lookDown(0.0f, 0.0f, 120.0f);
+    // A pool size of zero selects the platform default. Freeze before the first
+    // pump so that resident pages cannot hide a missing overview (R10).
+    TerrainWorldRuntime* world = scene.getSystem<TerrainWorldSystem>()->ensureRuntime(terrain->getEntity());
+    ASSERT_NE(world, nullptr);
+    world->setFrozen(true);
     ASSERT_TRUE(settle(false));
-    // R10: before any page is up, the overview covers every present tile
-    runtime()->setFrozen(true);
-    jasperengine::test::GpuEnvironment::drawFrames(3);
+    ASSERT_EQ(runtime()->tiles().stats().residentPages, 0);
     EXPECT_EQ(magentaPixels(), 0);
     EXPECT_TRUE(runtime()->isReady());
 }
@@ -284,7 +286,6 @@ TEST_F(TerrainWorldGpu, DrawsPagesUploadedWithNoPumpBetweenFrames) {
     struct Release {
         ~Release() { TerrainWorldSystem::setPumpHeldForTesting(false); }
     } release;
-    TerrainWorldSystem::setPumpHeldForTesting(true);
     // one page, and a red overview so that the tiles it draws show apart from the pages
     makeWorld(-1, 0, 1, false, WorldColour{0.9f, 0.1f, 0.1f, 1.0f});
     lookDown(0.0f, 0.0f, 70.0f);
@@ -303,15 +304,9 @@ TEST_F(TerrainWorldGpu, DrawsPagesUploadedWithNoPumpBetweenFrames) {
         return stats.queue == 0 && stats.inFlight == 0 && stats.states[static_cast<int>(TileState::Resident)] == 1 &&
                stats.states[static_cast<int>(TileState::CpuReady)] > 0;
     };
-    // a pump before every frame until the page is up and the other tiles wait in memory (variants
-    // compiled off the render thread get a minute)
-    const auto start = std::chrono::steady_clock::now();
-    bool settled = false;
-    for (int i = 0; !settled && (i < 900 || std::chrono::steady_clock::now() - start < std::chrono::seconds(60)); i++) {
-        frame(true);
-        settled = onePage();
-    }
-    ASSERT_TRUE(settled) << "one page never came up with the rest in memory";
+    // Let the world stream until one page is resident and the rest wait in memory.
+    ASSERT_TRUE(jasperengine::test::GpuEnvironment::runFrames(onePage, 900)) << "one page never came up with the rest in memory";
+    TerrainWorldSystem::setPumpHeldForTesting(true);
     for (int i = 0; i < 3; i++) frame(true);
     const std::vector<uint8_t> before = pixels();
 

@@ -14,7 +14,6 @@
 #include "AppSettings.h"
 #include "Engine.h"
 #include "Project.h"
-#include "jobs/JobSystem.h"
 #include "pool/TextureDataPool.h"
 #include "render/SystemRender.h"
 #include "texture/CookedTextures.h"
@@ -28,10 +27,10 @@
 #include "support/TestTempDir.h"
 
 #include "TestSystem.h"
+#include "TextureLoadTestAccess.h"
 #include "json.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -39,7 +38,6 @@
 #include <map>
 #include <memory>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -192,6 +190,7 @@ TEST(ProjectTextureSources, ATitleBakeOnlyTheUiReadsShipsUncooked) {
         const fs::path out = h.root / folder / "assets";
         const TextureExportResult result = TextureExport::cookForExport(*h.project, inputs, {TextureFamily::Mobile}, out, 1, nullptr, nullptr);
         EXPECT_TRUE(result.ok) << result.error;
+        EXPECT_FALSE(result.cookedSources.count(png)) << "the HTML UI still needs the PNG when the scene uses its cook";
         const std::string index = projectAssetFilesReadBytes(out / CookedTextures::kCookedDir / textureFamilyName(TextureFamily::Mobile) / "index.json");
         return std::make_pair(inputs.count(png) ? inputs.at(png).inference : TextureInference(), index);
     };
@@ -330,8 +329,6 @@ TEST(ProjectTextureSources, SixFileSkyFacesShipTheCpuCopyIblReads) {
     TextureFormatSupport device;
     for (size_t format = 0; format < kGpuTextureFormatCount; format++)
         device.set((GpuTextureFormat)format, true);
-    SystemRender::setTextureFormatSupportOverride(&device);
-    const bool wasAsync = Engine::isAsyncLoading();
     for (TextureFamily family : families) {
         const fs::path cookedDir = out / CookedTextures::kCookedDir / textureFamilyName(family);
         std::ifstream in(cookedDir / "index.json", std::ios::binary);
@@ -362,10 +359,19 @@ TEST(ProjectTextureSources, SixFileSkyFacesShipTheCpuCopyIblReads) {
                 EXPECT_FALSE(table[path].cpuFile.empty()) << path << " ships no CPU copy for " << textureFamilyName(family);
             }
         }
-        std::map<std::string, CookedTextureEntry>* provided = &table;
-        CookedTextures::setProvider([provided](const std::string& path, CookedTextureEntry& entry) {
-            auto it = provided->find(path);
-            if (it == provided->end())
+        // A failing assertion must clear the provider before its table goes away.
+        struct RestoreLoading {
+            bool async = Engine::isAsyncLoading();
+            ~RestoreLoading() {
+                CookedTextures::setProvider(nullptr, "");
+                Engine::setAsyncLoading(async);
+                SystemRender::setTextureFormatSupportOverride(nullptr);
+            }
+        } restore;
+        SystemRender::setTextureFormatSupportOverride(&device);
+        CookedTextures::setProvider([&table](const std::string& path, CookedTextureEntry& entry) {
+            auto it = table.find(path);
+            if (it == table.end())
                 return false;
             entry = it->second;
             return true;
@@ -390,38 +396,30 @@ TEST(ProjectTextureSources, SixFileSkyFacesShipTheCpuCopyIblReads) {
                     heldCopies[setPaths[(size_t)f]] = std::exchange(table[setPaths[(size_t)f]].cpuFile, std::string());
             }
             const size_t errorsBefore = jasperengine::test::TestSystem::get().countLogs(D_LOG_ERROR);
-            TextureLoadResult loaded;
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-            do {
+            // remove() evicts only once the load result has let go of its pixels.
+            struct Evict {
+                const std::string& key;
+                ~Evict() { TextureDataPool::remove(key); }
+            } evict{id};
+            TextureLoadResult loaded = TextureDataPool::loadFromFile(id, paths, 6);
+            if (async) {
+                // For these small faces the combine task includes all mips and any CPU copies.
+                TextureLoadTestAccess::wait(id);
                 loaded = TextureDataPool::loadFromFile(id, paths, 6);
-                if (loaded.state == ResourceLoadState::Loading) {
-                    TextureDataPool::update();
-                    jobs::drainMainQueue();
-                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                }
-            } while (loaded.state == ResourceLoadState::Loading && std::chrono::steady_clock::now() < deadline);
-            if (set == "mixed") {
-                // faces of two sizes: no IBL from part of them, and no crash
-                if (loaded.state == ResourceLoadState::Finished && loaded.data) {
-                    EXPECT_FALSE(IBLEnvironment::canGenerate(*loaded.data)) << textureFamilyName(family);
-                }
-                TextureDataPool::remove(id);
-                continue;
             }
+            ASSERT_EQ(loaded.state, ResourceLoadState::Finished) << textureFamilyName(family) << ": " << set << ": " << loaded.errorMessage;
+            ASSERT_TRUE(loaded.data);
             if (set == "part") {
                 for (const auto& [path, cpuFile] : heldCopies)
                     table[path].cpuFile = cpuFile;
-                ASSERT_EQ(loaded.state, ResourceLoadState::Finished) << textureFamilyName(family) << ": " << loaded.errorMessage;
-                ASSERT_TRUE(loaded.data);
                 EXPECT_FALSE(loaded.data->at(0).getCpuCopy()) << "no copy joined from part of a sky";
-                EXPECT_FALSE(IBLEnvironment::canGenerate(*loaded.data));
                 EXPECT_EQ(jasperengine::test::TestSystem::get().countLogs(D_LOG_ERROR), errorsBefore)
                     << "a load with faces missing their copy logs nothing: " << textureFamilyName(family);
-                TextureDataPool::remove(id);
+            }
+            if (set != "sky") {
+                EXPECT_FALSE(IBLEnvironment::canGenerate(*loaded.data)) << textureFamilyName(family) << ": " << set;
                 continue;
             }
-            ASSERT_EQ(loaded.state, ResourceLoadState::Finished) << textureFamilyName(family) << ": " << loaded.errorMessage;
-            ASSERT_TRUE(loaded.data);
             // the load finishes with all six copies or none: IBL never sees part of a sky
             ASSERT_TRUE(IBLEnvironment::canGenerate(*loaded.data)) << "IBL cannot read the cooked faces for " << textureFamilyName(family);
             std::vector<float> linear;
@@ -435,12 +433,8 @@ TEST(ProjectTextureSources, SixFileSkyFacesShipTheCpuCopyIblReads) {
                         << "face " << f << " channel " << k << " of " << textureFamilyName(family);
                 }
             }
-            TextureDataPool::remove(id);
         }
-        CookedTextures::setProvider(nullptr, "");
     }
-    Engine::setAsyncLoading(wasAsync);
-    SystemRender::setTextureFormatSupportOverride(nullptr);
     editor::test::closeProject(project);
 }
 

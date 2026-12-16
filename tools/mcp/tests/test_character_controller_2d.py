@@ -95,7 +95,7 @@ async def test_play_walks_and_reports_runtime_state(ed: Editor):
     st = await ed.call("get_play_state")
     if st["state"] != "stopped":
         await ed.call("play", action="stop")
-    started = await ed.call("play", action="start", scene=s["scene"], auto_pause=True, fixed_fps=60)
+    started = await ed.call("play", action="start", scene=s["scene"], auto_pause=True, fixed_fps=60, render=False)
     ed.check_eq(started["state"], "playing", f"start: {started}")
     try:
         await ed.call("wait", frames=20)
@@ -117,4 +117,4 @@ async def test_play_walks_and_reports_runtime_state(ed: Editor):
         grounded = (await ed.call("eval_lua", code="return grounded"))["values"][0]
         ed.check_eq(grounded, True, "simpleMove returns isGrounded")
     finally:
-        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0, render=True)

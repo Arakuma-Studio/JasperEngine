@@ -64,11 +64,6 @@ async def shot(ed, name):
     return pngdiff.decode(data)
 
 
-async def settle(ed, frames=20):
-    # bindings reach the GPU (and a mesh its lattice variant) over a few editor frames
-    await ed.call("wait", frames=frames)
-
-
 # -- presets in the cage's proportions ------------------------------------------------
 
 
@@ -88,14 +83,12 @@ async def test_child_binding_replaces_inherited(ed: Editor):
                     ops=[{"op": "preset", "name": "shear", "axis": "y", "toward": "x", "amount": 0.4}])
     cage = made["lattice"]["id"]
     await ed.call("select_entities", scene=sid, entities=[])
-    await settle(ed)
     base = await shot(ed, "group-sheared")
 
     # A bound again with weight 1: the same picture (it was sheared twice before)
     got = await el(ed, lattice=cage, ops=[{"op": "bind", "target": a, "weight": 1}])
     ed.check_eq(got["ops"][0].get("overrides", {}).get("id"), group, f"bind reports the inherited binding it replaces: {got}")
     ed.check(any("replaces" in n for n in got.get("notes", [])), f"and says so: {got.get('notes')}")
-    await settle(ed)
     twice = await shot(ed, "group-a-bound-again")
     ok, fraction, _ = pngdiff.compare(base, twice, channel_tolerance=8, max_fraction=0.0005)
     ed.check(ok, f"a child bound again is not deformed twice ({fraction:.4%} of the pixels changed)")
@@ -103,12 +96,10 @@ async def test_child_binding_replaces_inherited(ed: Editor):
     # B with weight 0: excluded; the same as binding A alone
     got = await el(ed, lattice=cage, ops=[{"op": "bind", "target": b, "weight": 0}])
     ed.check(any("excluded" in n for n in got.get("notes", [])), f"weight 0 is reported as excluded: {got.get('notes')}")
-    await settle(ed)
     excluded = await shot(ed, "group-b-excluded")
     ok, _, _ = pngdiff.compare(base, excluded, channel_tolerance=8, max_fraction=0.0005)
     ed.check(not ok, "excluding B changes the picture")
     await el(ed, lattice=cage, ops=[{"op": "unbind", "target": b}, {"op": "unbind", "target": group}])
-    await settle(ed)
     alone = await shot(ed, "group-a-alone")
     ok, fraction, _ = pngdiff.compare(excluded, alone, channel_tolerance=8, max_fraction=0.0005)
     ed.check(ok, f"B excluded = only A bound ({fraction:.4%} of the pixels differ)")
@@ -141,7 +132,7 @@ async def test_follow_op(ed: Editor):
     ed.check(warning and 0 < warning["share"] < 0.5 and "extend" in warning["message"], f"follower_outside: {got['warnings']}")
     got = await el(ed, lattice=cage, outside="extend")
     ed.check_eq(got["warnings"], [], "extend reaches it")
-    await settle(ed, 3)
+    await ed.call("wait", frames=3)
     world = (await ed.call("get_entity", scene=sid, entity=prop))["world"]["position"]
     # the top face went from 1.0 to 0.8 (squash 0.4 of a unit box): the prop follows it down
     check_close(ed, world, [5, 1.0, 0], "the prop rides the squashed surface", tol=0.02)

@@ -124,8 +124,9 @@ TEST(DoubleClicks, TheOsClickCountWins) {
     ClickContext c;
     c.frame(1.0f / 60.0f);
     c.click(10.0, 100.0f, 100.0f, 1);
-    c.click(10.1, 100.0f, 100.0f, 2);
-    c.click(10.2, 100.0f, 100.0f, 3);
+    // These are farther apart than the fallback interval.
+    c.click(10.6, 100.0f, 100.0f, 2);
+    c.click(11.2, 100.0f, 100.0f, 3);
     EXPECT_EQ(c.run(0.25f, 8), (std::vector<int>{1, 2, 3}));
 }
 

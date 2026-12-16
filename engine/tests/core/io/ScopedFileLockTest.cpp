@@ -4,11 +4,11 @@
 // io::ScopedFileLock (docs/specs/S03-data-safety.md R10, R11, AC5)
 
 #include "io/ScopedFileLock.h"
+#include "jobs/Primitives.h"
 #include "support/TestTempDir.h"
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <fstream>
 #include <memory>
 #include <string>
@@ -115,15 +115,22 @@ TEST(ScopedFileLock, AWaiterOnADeletedFileLocksTheNewOne){
     const std::string inode = ":" + std::to_string((unsigned long long)info.st_ino) + " ";
 
     std::unique_ptr<io::ScopedFileLock> waiter;
-    std::thread waiting([&]() { waiter = std::make_unique<io::ScopedFileLock>(lockFile, io::ScopedFileLock::Mode::Exclusive, true); });
-    // the state, not a time: the waiter's blocked flock on that inode
+    jobs::Event starting, finished;
+    std::thread waiting([&]() {
+        starting.set();
+        waiter = std::make_unique<io::ScopedFileLock>(lockFile, io::ScopedFileLock::Mode::Exclusive, true);
+        finished.set();
+    });
+    starting.wait();
+    // A file-open notification alone can miss LOCK_NB. Check the contended
+    // syscall on the old inode. A waiter that returns early wakes us directly.
     bool blocked = false;
     for (int i = 0; i < 2000 && !blocked; i++){
         std::ifstream locks("/proc/locks");
         for (std::string line; std::getline(locks, line);){
             if (line.find("-> FLOCK") != std::string::npos && line.find(inode) != std::string::npos) blocked = true;
         }
-        if (!blocked) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        if (!blocked && finished.waitFor(5.0)) break;
     }
     if (!blocked){
         owner.reset();

@@ -1126,6 +1126,9 @@ class Runs(unittest.TestCase):
         self.assertTrue([c for c in self.calls() if c.startswith("linux")])
 
     def test_navigation_off_runs_its_script(self):
+        # The fake build.sh receives exec linux on the host. In-image execution would run the script itself.
+        self.addCleanup(setattr, cc, "in_image", cc.in_image)
+        cc.in_image = lambda: False
         nav = self.root / "engine/core/navigation/NavMesh.cpp"
         nav.parent.mkdir(parents=True, exist_ok=True)
         nav.write_text("int mesh;\n")
@@ -1515,6 +1518,9 @@ class RedControl(unittest.TestCase):
         self.assertFalse((self.root / "build/red-control/in-progress.json").exists())
 
     def test_red_when_the_fix_is_reverted_and_never_cached(self):
+        # A complete fake build on the host is cacheable. Inside the image the web step is left out.
+        self.addCleanup(setattr, cc, "in_image", cc.in_image)
+        cc.in_image = lambda: False
         code, out = self.run_main("--red-control")
         self.assertEqual(code, 0, out)
         # the pass first (with the change), then the same tests without it: the change reverted, the test kept
@@ -1589,8 +1595,7 @@ class RedControl(unittest.TestCase):
 
     def red_process(self, signal_name: str) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, "-I", str(HERE / "check_changed.py"), "--root", str(self.root), "--red-control",
-                               "--no-mcp"], env=dict(os.environ, RED_SIGNAL=signal_name), capture_output=True, text=True,
-                              timeout=300)
+                               "--no-mcp"], env=dict(os.environ, RED_SIGNAL=signal_name), capture_output=True, text=True)
 
     def test_restore_after_a_kill(self):
         r = self.red_process("KILL")                          # killed mid-revert: no finally

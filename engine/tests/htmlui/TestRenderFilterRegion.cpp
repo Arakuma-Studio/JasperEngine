@@ -325,22 +325,26 @@ TEST(RenderFilterRegion, DescendantFilterExtentInTheParentsRegion){
     JASPER_REQUIRE_GPU();
     const char* childFilters[] = {"drop-shadow(#2040e0 40px 40px 0px)", "drop-shadow(#2040e0 40px 40px 4px)", "drop-shadow(#2040e0 -36px 0px 2px)"};
     for (int samples : {1, 4}){
-        for (const char* parentFilter : {"brightness(1)", "grayscale(1)"}){
-            for (const char* childFilter : childFilters){
+        for (const char* childFilter : childFilters){
+            Frame reference;
+            ASSERT_TRUE(renderLayer(descendantDocument("none", childFilter), samples, reference));
+            for (const char* parentFilter : {"brightness(1)", "grayscale(1)"}){
                 SCOPED_TRACE(std::string(parentFilter) + " parent, " + childFilter + " child, " + std::to_string(samples) + " samples");
-                Frame filtered, reference;
+                Frame filtered;
                 ASSERT_TRUE(renderLayer(descendantDocument(parentFilter, childFilter), samples, filtered));
-                ASSERT_TRUE(renderLayer(descendantDocument("none", childFilter), samples, reference));
                 EXPECT_LE(maxAlphaDifference(filtered.rgba, reference.rgba), 1) << "the child's filter was cut by its parent's filter region";
                 if (std::string(parentFilter) == "brightness(1)") {
                     EXPECT_LE(maxDifference(filtered.rgba, 0, 0, reference.rgba, 0, 0, kSize, kSize), 1);
                 }
             }
-            // a blurred child at the parent's edge: its blur spreads 18 px beyond the parent's box
+        }
+        // a blurred child at the parent's edge: its blur spreads 18 px beyond the parent's box
+        Frame reference;
+        ASSERT_TRUE(renderLayer(descendantDocument("none", "blur(6px)", "left: 24px;"), samples, reference));
+        for (const char* parentFilter : {"brightness(1)", "grayscale(1)"}){
             SCOPED_TRACE(std::string(parentFilter) + " parent, blurred child at its edge");
-            Frame filtered, reference;
+            Frame filtered;
             ASSERT_TRUE(renderLayer(descendantDocument(parentFilter, "blur(6px)", "left: 24px;"), samples, filtered));
-            ASSERT_TRUE(renderLayer(descendantDocument("none", "blur(6px)", "left: 24px;"), samples, reference));
             EXPECT_LE(maxAlphaDifference(filtered.rgba, reference.rgba), 1) << "the child's blur was cut by its parent's filter region";
         }
     }

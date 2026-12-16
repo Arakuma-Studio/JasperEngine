@@ -10,13 +10,12 @@ in edit and play, settings changes and their undo, a painted grid wall a path de
 its undo), the overlay screenshot, and the Lua API in play (onDestinationReached fires).
 """
 
-import asyncio
 import os
-import time
 from pathlib import Path
 
 import pngdiff
 from harness import Editor, tool_meta
+from job_result import job_reply
 
 CI = True
 EDITOR = {"create": True, "name": "Navigation CI"}
@@ -60,15 +59,6 @@ async def bake(ed: Editor, s: dict, **args) -> dict:
     return await ed.call("bake_navigation", scene=s["scene"], **args)
 
 
-async def wait_job(ed: Editor, job_id: str, timeout: float) -> dict:
-    deadline = time.monotonic() + timeout
-    while True:
-        job = await ed.call("get_job", job_id=job_id)
-        if job["status"] != "running" or time.monotonic() > deadline:
-            return job
-        await asyncio.sleep(0.25)
-
-
 async def test_tools_listed_with_schemas(ed: Editor):
     """Each tool is in tools/list (group navigation) with an object schema; the group is hidden from
     a new session until tool_groups enables it (S75 AC19)."""
@@ -98,7 +88,7 @@ async def test_bake_job_and_info(ed: Editor):
     s = await setup(ed)
     started = await bake(ed, s, mode="full", wait=False)
     ed.check("job_id" in started, f"a job: {started}")
-    done = await wait_job(ed, started["job_id"], timeout=300)
+    done = (await job_reply(ed, started["job_id"])).structured
     ed.check_eq(done["status"], "succeeded", f"{done}")
     info = await ed.call("get_navigation_info", scene=s["scene"])
     surface = info["surfaces"][0]
@@ -190,7 +180,7 @@ async def test_visualize_screenshot(ed: Editor):
                                                    "path": {"from": [-15, 0, -15], "to": [15, 0, 15]}, "screenshot": True})
     ed.check(not r.is_error, r.text)
     ed.check(r.images, "a Scene view image")
-    ed.check("flat" not in r.text, f"no flat-image note: {r.text}")
+    ed.check("flat_colour" not in r.structured["image"], f"unexpected flat-image warning: {r.structured}")
     img = pngdiff.decode(r.images[0][0])
     ed.check(not pngdiff.flat(img), "the image is not one colour")
 
@@ -202,9 +192,9 @@ async def test_lua_api_in_play(ed: Editor):
     st = await ed.call("get_play_state")
     if st["state"] != "stopped":
         await ed.call("play", action="stop")
-    started = await ed.call("play", action="start", scene=s["scene"], fixed_fps=60)
-    ed.check_eq(started["state"], "playing", f"{started}")
+    started = await ed.call("play", action="start", scene=s["scene"], fixed_fps=60, render=False)
     try:
+        ed.check_eq(started["state"], "playing", f"{started}")
         got = await ed.call("eval_lua", code=(
             "local agent = NavMeshAgent(scene, entity('Walker')) "
             "arrivedCount = 0 "
@@ -212,7 +202,7 @@ async def test_lua_api_in_play(ed: Editor):
             "agent.speed = 6 agent.acceleration = 20 return agent:setDestination(Vector3(-15, 0, -3)), agent.isOnNavMesh"))
         ed.check_eq(got["values"], [True, True], f"{got}")
         # 12 m at 6 m/s (2 s of game time); a loaded host runs few frames a second
-        await ed.call("wait", seconds=400, game_seconds=30, **{"until": "return arrivedCount == 1"})
+        await ed.call("wait", game_seconds=30, until="return arrivedCount == 1")
         live = await ed.call("get_runtime_entity", entity=s["walker"], components=["navmeshagent"])
         agent = live["components"]["navmeshagent"]
         ed.check_eq(agent["pathStatus"], "complete", f"{agent}")
@@ -227,7 +217,7 @@ async def test_lua_api_in_play(ed: Editor):
         info = await ed.call("query_navigation", op="path", **{"from": [-15, 0, 15]}, to=[15, 0, -15])
         ed.check_eq(info["status"], "complete", f"query in play: {info}")
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", render=True)
 
 
 async def test_stop_mid_walk_keeps_the_edit_pose(ed: Editor):
@@ -242,19 +232,21 @@ async def test_stop_mid_walk_keeps_the_edit_pose(ed: Editor):
         return got["components"]["transform"]["position"]
 
     edit = await walker_position()
-    await ed.call("play", action="start", scene=s["scene"], fixed_fps=60)
+    await ed.call("play", action="start", scene=s["scene"], fixed_fps=60, render=False)
     try:
         got = await ed.call("eval_lua", code=(
             "local agent = NavMeshAgent(scene, entity('Walker')) agent.speed = 1 "
             "return agent:setDestination(Vector3(15, 0, 15))"))
         ed.check_eq(got["values"], [True], f"{got}")
         await ed.call("wait", frames=30)
+        live = await ed.call("get_runtime_entity", entity=s["walker"], components=["transform"])
+        moved = live["components"]["transform"]["position"]
+        ed.check(any(abs(moved[i] - edit[i]) > 1e-3 for i in (0, 2)), f"the Walker moved before Stop: {edit} -> {moved}")
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", render=True)
     # edit-mode frames: the Scene view draws (and its systems tick) for each shot
     for _ in range(5):
-        await ed.call_raw("screenshot", {"view": "scene", "max_width": 160})
-        await asyncio.sleep(0.2)
+        await ed.screenshot("scene", scene=s["scene"], max_width=160)
     after = await walker_position()
     ed.check(all(abs(a - b) < 1e-3 for a, b in zip(after, edit)), f"the edit position {edit} after Stop: {after}")
 
@@ -268,13 +260,14 @@ async def test_overlay_golden(ed: Editor):
     cam = {"scene": s["scene"], "position": [0.0, 45.0, 30.0], "target": [0.0, 0.0, 0.0],
            "display": {"show_grid_3d": False, "hide_light_icons": True}}
     await ed.call("set_scene_camera", cam)
-    await ed.call("visualize_navigation", scene=s["scene"], show={"navmesh": True, "tiles": True, "links": True},
-                  path={"from": [-15, 0, -15], "to": [15, 0, 15]})
+    path = {"from": [-15, 0, -15], "to": [15, 0, 15]}
+    await ed.call("visualize_navigation", scene=s["scene"], show={"navmesh": True, "tiles": True, "links": True}, path=path)
     shot = await ed.screenshot("scene", scene=s["scene"], max_width=640)
     img = pngdiff.decode(shot)
-    await ed.call("visualize_navigation", scene=s["scene"], show={"navmesh": False, "tiles": False})
-    plain = pngdiff.decode(await ed.screenshot("scene", scene=s["scene"], max_width=640))
-    same, fraction, _ = pngdiff.compare(img, plain, max_fraction=0.002)
+    # Keep the query path and tile setting fixed so only hiding the mesh can change the image.
+    await ed.call("visualize_navigation", scene=s["scene"], show={"navmesh": False}, path=path)
+    hidden = pngdiff.decode(await ed.screenshot("scene", scene=s["scene"], max_width=640))
+    same, fraction, _ = pngdiff.compare(img, hidden, max_fraction=0.002)
     ed.check(not same, f"the overlay draws ({fraction:.4f} of the pixels differ)")
     await ed.call("visualize_navigation", scene=s["scene"], show={"navmesh": True, "tiles": False})
     if os.environ.get("JASPER_UPDATE_GOLDEN") == "1":

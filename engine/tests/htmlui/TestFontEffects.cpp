@@ -392,7 +392,11 @@ TEST_F(RmlFontEffectsTest, SyntheticBold){
     EXPECT_NEAR(b.vertex(0, 4, 0).position.x - r.vertex(0, 4, 0).position.x, 0.0f, 1.0f);
 
     // a weight of 600 on a 400 face: < 300 lighter, no synthesis
-    EXPECT_EQ(width(handle("Roboto", 48, Rml::Style::FontWeight(600)), "Hello"), width(regular, "Hello"));
+    const auto semibold = handle("Roboto", 48, Rml::Style::FontWeight(600));
+    EXPECT_EQ(width(semibold, "Hello"), width(regular, "Hello"));
+    const Generated semiboldGlyph = generate(semibold, 0, "H");
+    ASSERT_EQ(semiboldGlyph.quads(), 1u);
+    EXPECT_EQ(semiboldGlyph.size(0, 0), r.size(0, 0));
 
     // with the real bold face: no synthesis
     ASSERT_TRUE(engine.LoadFontFace("fonts/Roboto-Bold.ttf", 0, false, Rml::Style::FontWeight::Auto));

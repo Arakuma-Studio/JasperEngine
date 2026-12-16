@@ -24,7 +24,6 @@ import pngdiff
 from harness import Editor, free_port
 
 CI = True
-TIMEOUT = 600
 PORT = free_port()
 TOKEN = "s106-check-level-token"
 EDITOR = {"create": True, "name": "CheckLevel", "extra_args": ["--http-port", str(PORT)],

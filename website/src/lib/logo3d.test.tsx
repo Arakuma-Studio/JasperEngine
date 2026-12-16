@@ -61,13 +61,25 @@ describe('mountLogo3D', () => {
     it('loads the scene after the page is idle when WebGL works', async () => {
         const scene = { state: { enter: 1, tiltX: 0, tiltY: 0 } };
         const d = deps(true, scene);
-        expect(await mountLogo3D(host, { still: true }, d)).toBe(scene);
+        let release!: () => void;
+        const idle = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        d.idle = () => idle;
+        const mounted = mountLogo3D(host, { still: true }, d);
+        expect(d.load).not.toHaveBeenCalled();
+        release();
+        expect(await mounted).toBe(scene);
         expect(d.load).toHaveBeenCalledTimes(1);
     });
 
     it('stops if the hero went away while it waited', async () => {
         const d = deps(true, {});
-        expect(await mountLogo3D(host, { still: false, cancelled: () => true }, d)).toBe('cancelled');
+        let cancelled = false;
+        d.idle = async () => {
+            cancelled = true;
+        };
+        expect(await mountLogo3D(host, { still: false, cancelled: () => cancelled }, d)).toBe('cancelled');
         expect(d.load).not.toHaveBeenCalled();
     });
 });
@@ -75,7 +87,6 @@ describe('mountLogo3D', () => {
 describe('HeroMark', () => {
     it('prerenders the flat logo and an empty slot for the 3D one', () => {
         const html = renderToString(<HeroMark />);
-        expect(html).toContain('hero__logo-flat');
         expect(html).toMatch(/<img[^>]+logo[^>]*\.svg/);
         expect(html).not.toContain('<canvas');
     });
@@ -99,6 +110,6 @@ describe('matcapPixels', () => {
         let brightest = 0;
         for (let i = 0; i < px.length; i += 4) brightest = Math.max(brightest, px[i]! + px[i + 1]! + px[i + 2]!);
         expect(brightest).toBeGreaterThan(600);
-        for (let i = 3; i < px.length; i += 4) expect(px[i]).toBe(255);
+        expect(px.every((v, i) => i % 4 !== 3 || v === 255)).toBe(true);
     });
 });

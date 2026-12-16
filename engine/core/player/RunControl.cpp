@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "RunControl.h"
+#ifdef JASPERENGINE_TEST_CLOCKS
+    #include "../../tests/core/support/ManualClock.h"
+#endif
 #include "player/InputScriptRun.h"
 #include "TestRunnerConfig.h"
 #if JASPERENGINE_TEST_RUNNER
@@ -38,6 +41,12 @@ namespace jasperengine::player {
 
 namespace {
 
+#ifdef JASPERENGINE_TEST_CLOCKS
+    using RunClock = test::ManualClock;
+#else
+    using RunClock = std::chrono::steady_clock;
+#endif
+
     struct State {
         bool audioCaptureBegun = false;
         LaunchOptions options;
@@ -45,12 +54,12 @@ namespace {
         bool counting = false;          // frames are being counted (from the ready frame with --after-ready)
         uint64_t counted = 0;
         uint64_t drawn = 0;
-        std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point started = RunClock::now();
         bool quit = false;
         int quitCode = EXIT_OK;
         bool screenshotWritten = false;
         // --screenshot-at: the launch (configure), and the next time not yet written
-        std::chrono::steady_clock::time_point launched = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point launched = RunClock::now();
         size_t nextTimedShot = 0;
         // --after-ready with --fixed-fps: the game's update events and clocks (scripts, timers)
         // start at the ready frame, so a run's frames are the same every time (how many frames
@@ -145,7 +154,7 @@ namespace {
     bool timedShotDue() {
         const State& s = state();
         if (!timedShotPending()) return false;
-        const double since = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.launched).count();
+        const double since = std::chrono::duration<double>(RunClock::now() - s.launched).count();
         return since >= s.options.screenshotsAt[s.nextTimedShot];
     }
 
@@ -180,7 +189,7 @@ namespace {
         int width = 0, height = 0;
         std::string error;
         const bool read = reader(rgba, width, height, error);
-        const double since = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.launched).count();
+        const double since = std::chrono::duration<double>(RunClock::now() - s.launched).count();
         while (timedShotPending() && since >= s.options.screenshotsAt[s.nextTimedShot]) {
             const size_t index = s.nextTimedShot++;
             const std::filesystem::path path = s.options.screenshotDir / ("at-" + std::to_string(index) + ".png");
@@ -206,11 +215,11 @@ void RunControl::reset() {
     s.counting = false;
     s.counted = 0;
     s.drawn = 0;
-    s.started = std::chrono::steady_clock::now();
+    s.started = RunClock::now();
     s.quit = false;
     s.quitCode = EXIT_OK;
     s.screenshotWritten = false;
-    s.launched = std::chrono::steady_clock::now();
+    s.launched = RunClock::now();
     s.nextTimedShot = 0;
     if (s.heldUntilReady || s.captureHeldGame) Engine::pauseGameEvents(false);
     s.heldUntilReady = false;
@@ -242,7 +251,7 @@ const LaunchOptions& RunControl::options() {
 
 void RunControl::engineStarted() {
     State& s = state();
-    s.started = std::chrono::steady_clock::now();
+    s.started = RunClock::now();
     InputScriptRun::engineStarted(s.options);
 #if JASPERENGINE_TEST_RUNNER
     if (s.options.runTests) PlayerTests::launch(s.options);
@@ -382,7 +391,7 @@ void RunControl::frameDrawn(bool readySignalled, const FrameReader& reader) {
             // the input script starts where the frames count: after the --command lines
             InputScriptRun::ready();
         } else {
-            const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.started).count();
+            const double waited = std::chrono::duration<double>(RunClock::now() - s.started).count();
             if (waited > s.options.readyTimeout) {
                 Log::error("Not ready after %.0f s (--ready-timeout): no frame logged \"Engine ready:\". Waiting for: %s",
                            s.options.readyTimeout, Engine::describeNotLoaded().c_str());
@@ -420,7 +429,7 @@ void RunControl::frameDrawn(bool readySignalled, const FrameReader& reader) {
 #endif
     if (s.captureWaiting) {
         // frames drawn while the capture waits for GPU creation: the game held, none counted
-        const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.captureWaitStarted).count();
+        const double waited = std::chrono::duration<double>(RunClock::now() - s.captureWaitStarted).count();
         const bool idle = gpuCreationIdle();
         if (!idle && waited < CAPTURE_WAIT_SECONDS) return;
         s.captureWaiting = false;
@@ -443,7 +452,7 @@ void RunControl::frameDrawn(bool readySignalled, const FrameReader& reader) {
             // (a game quitting by itself, with no frame named, is captured as it ends)
             if (due && target != 0 && !gpuCreationIdle()) {
                 s.captureWaiting = true;
-                s.captureWaitStarted = std::chrono::steady_clock::now();
+                s.captureWaitStarted = RunClock::now();
                 if (!Engine::areGameEventsPaused()) {
                     Engine::pauseGameEvents(true);
                     s.captureHeldGame = true;

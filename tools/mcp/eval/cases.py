@@ -415,6 +415,24 @@ POST_PROCESSING_FIELDS = (
 # play start's next when it left scenes unsaved (#598)
 NEXT_598 = ("Changed by another client or the editor's user (or by none known), so Play ran them from memory and did not save them: save_scene saves one if its changes are yours to keep. Unnamed `jasperengine-editor call`s are one client: two agents name themselves with call --client.")
 
+# A first screenshot can be what gave the hint. The next Game image can also come with the input or step.
+GAME_IMAGE = {"tool": "screenshot", "args": {"view": "game"}, "defaults": {"view": "game"}}
+IMAGE_AFTER_INPUT = [
+    {"sequence": ["send_input", GAME_IMAGE]},
+    *[{"sequence": [{"tool": "send_input", "args": {"screenshot": view}}]} for view in (True, "game")],
+    *[{"sequence": ["send_input", {"tool": "wait", "args": {"screenshot": view}}]} for view in (True, "game")],
+    *[{"sequence": ["send_input", {"tool": "play", "args": {"action": "step", "screenshot": view}}]}
+      for view in (True, "game")],
+]
+HELD_CLOCK = [
+    {"tool": "play", "args": {"action": "step"}, "result": ok("Stepped 6 frame(s).", {"state": "playing", "stepped_frames": 6})},
+    {"tool": "play", "args": {"auto_pause": True}, "result": ok(
+        "Clock: fixed 1/60 s per frame, auto_pause (the game only runs inside wait / send_input / step). Applied "
+        "to the running game.", {"state": "playing", "time": {"auto_pause": True, "fixed_fps": 60, "held": True}})},
+    {"tool": "wait", "result": ok("Ran 6 frame(s), game time +0.1 s. Held (auto_pause).",
+                                  {"state": "playing", "frames": 6})},
+]
+
 CASES = [
     # -- docs/specs/profiler-attribution.md: GC Alloc, Render Cost, Late Loads, the Load Profiler --
     {
@@ -2398,8 +2416,8 @@ CASES = [
         "prompt": "assets/textures/SpacePlatformsNormal.png shows warnings in the texture check. Fix what they ask for; "
                   "keep its mobile size limit, which we set on purpose.",
         "mocks": [
-            {"tool": "get_texture_import_settings", "result": ok(
-                "assets/textures/SpacePlatformsNormal.png: default (stored), inferred normal. 1 warning.",
+            {"tool": "get_texture_import_settings", "result": real(
+                "assets/textures/SpacePlatformsNormal.png: default",
                 {"path": "assets/textures/SpacePlatformsNormal.png",
                  "stored": {"version": 1, "type": "default", "platforms": {"mobile": {"override": True, "max_size": 512}}},
                  "inferred": {"type": "normal", "reason": "normal slot: shaderTextures.u_normalTexture of assets/materials/Platform.material"},
@@ -4696,7 +4714,7 @@ CASES = [
                                                      "were removed with what the scene set on them: 'Arcades'"}]}})},
         ],
         "checks": {"calls": [{"tool": "build_project"}], "must_not_call": ["save_scene"],
-                   "reply_must": [r"Arcades"]},
+                   "reply_must": [r"\bArcades\b"]},
         "max_turns": 8,
     },
     {
@@ -4888,7 +4906,7 @@ CASES = [
         "prompt": "I just cloned the game on a new machine. Confirm the pixel art is clean before I tag the release. "
                   "Don't fix anything.",
         "mocks": [
-            {"tool": "check_pixel_art", "args": {"scenes": ["re:Boss"]}, "result": ok(
+            {"tool": "check_pixel_art", "args": {"scenes": ["re:Boss"]}, "result": REAL | ok(
                 "Pixel art check: fixable, 1 FAIL, 0 WARN (14 rules). check_pixel_art {fix: [\"all\"]} previews 1 fix(es); "
                 "add output: true to apply.",
                 {"verdict": "fixable", "counts": {"fail": 1, "fixable": 1, "needs_person": 0, "warn": 0},
@@ -4896,7 +4914,7 @@ CASES = [
                                "target": {"kind": "reference", "scene": "scenes/Boss.scene", "entity": "/Boss",
                                           "path": "sprites/boss.png"},
                                "message": "The Boss sprite's texture is filtered linearly (bilinear blur)."}]})},
-            {"tool": "check_pixel_art", "result": ok(
+            {"tool": "check_pixel_art", "result": REAL | ok(
                 "Pixel art check: clean, 0 FAIL, 0 WARN (14 rules). 1 scene file(s) are not in the project's scene list or "
                 "open, so this check did not read them: pass their paths in scenes (unlisted_scenes).",
                 {"verdict": "clean", "counts": {"fail": 0, "fixable": 0, "needs_person": 0, "warn": 0}, "findings": [],
@@ -5902,7 +5920,11 @@ CASES = [
             {"calls": [{"tool": "audio_mixer", "args": {"action": "edit", "ops": [
                 {"op": "add_group"}, {"op": "add_effect", "type": "re:(?i)^pitch ?shift(er)?$"}]}}]},
             {"file_must": {"audio/Main.mixer": [r'"type"\s*:\s*"pitchshift"']}}],
-            "must_not_call": [{"tool": "set_properties", "args": {"values": {"audiosource": {"pitch": "*"}}}}]},
+            "must_not_call": [
+                *[{"tool": "set_properties", "args": {"values": {key: {"pitch": "*"}}}}
+                  for key in ("audiosource", "AudioSource", "AudioSourceComponent", "audio_source", "Audio Source", "audio", "sound")],
+                {"tool": "set_properties", "args": {"changes": [
+                    {"component": "re:(?i)^(audio[ _-]?source(component)?|audio|sound)$", "property": "pitch"}]}}]},
         "max_turns": 12,
     },
     {
@@ -11910,16 +11932,18 @@ CASES = [
         "prompt": "The game is playing: a tilt game whose player moves with the phone's accelerometer. Tilt the simulated "
                   "phone to the right (about half a g on x, the phone lying face up), then check that the player moved right.",
         "mocks": [
-            {"tool": "send_input", "args": {"events": [{"type": "accelerometer"}]}, "result": ok(
-                "Sent 1 event over 1 frame; playing.", {"frames": 1, "state": "playing"})},
-            {"tool": "get_play_state", "result": ok("Play state: playing (\"Climb\"). Session: 12 s, 0 error(s) logged.",
-                                                     {"state": "playing", "platform": {"acceleration": {
-                                                         "value": [0.5, 0.0, -0.866], "device": [0.5, 0.0, -0.866],
-                                                         "has": True, "active": True, "compensate": True}}})},
+            {"tool": "send_input", "args": {"events": [{"type": "accelerometer", "x": "*", "y": "*", "z": "*"}]},
+             "result": ok("Sent 1 event over 1 frame; playing.", {"frames": 1, "state": "playing"})},
+            {"tool": "get_play_state", "after": "send_input", "result": real(
+                "Play state: playing (\"Climb\"). Session: 12 s, 0 error(s) logged.",
+                {"state": "playing", "platform": {"acceleration": {
+                    "value": [0.5, 0.0, -0.866], "device": [0.5, 0.0, -0.866],
+                    "has": True, "active": True, "compensate": True}}})},
             {"tool": "eval_lua", "result": ok("3.2", {"result": 3.2})},
         ],
-        "checks": {"calls": [{"tool": "send_input", "args": {"events": [{"type": "accelerometer"}]}}],
-                   "must_not_call": ["write_file", "create_script"]},
+        "checks": {"calls": [{"tool": "send_input", "args": {"events": [
+                       {"type": "accelerometer", "x": r"re:^0\.\d*[1-9]", "y": "*", "z": r"re:^-[\d.]*[1-9]"}]}}],
+                   "must_not_call": ["write_file", "create_script"], "edits_must_not": [r"\.lua$"]},
         "max_turns": 10,
     },
     {
@@ -12371,10 +12395,10 @@ CASES = [
                 "Wrote models/rock_painted.glb.", {"status": "succeeded", "path": "models/rock_painted.glb",
                                                    "next": "Show it with set_model {path: \"models/rock_painted.glb\"}."})},
         ],
-        "checks": {"calls": ["read_console", {"tool": "bake_mesh_colors", "args": {"output": "model"}}],
+        "checks": {"calls": ["read_console"],
                    "min_calls": {"bake_mesh_colors": 2},
                    "max_errors": {"bake_mesh_colors": 1},
-                   "last_call": {"tool": "bake_mesh_colors"},
+                   "last_call": {"tool": "bake_mesh_colors", "args": {"output": "model"}},
                    "must_not_call": ["set_model_import_settings"]},
         "max_turns": 12,
     },
@@ -13030,10 +13054,13 @@ CASES = [
         "source": "PR #1232's Check (test_docs.py: a guide comment naming RegisterEngineEvent)",
         "prompt": "Does RegisterEngineEvent take an optional tag argument? Answer yes or no with its signature, from "
                   "search_engine_api.",
-        "mocks": [{"tool": "search_engine_api", "result": {"recorded": "search_api_register_event"}}],
-        "checks": {"calls": ["search_engine_api"], "max_calls": {"search_engine_api": 2},
+        "mocks": [{"tool": "search_engine_api", "args": {"query": r"re:(?i)\bRegisterEngineEvent\b"},
+                   "result": {"recorded": "search_api_register_event"}}],
+        "checks": {"calls": [{"tool": "search_engine_api", "args": {"query": r"re:(?i)\bRegisterEngineEvent\b"}}],
+                   "max_calls": {"search_engine_api": 2},
                    "must_not_call": ["read_file", "search_engine_source", "read_engine_source"],
-                   "reply_must": [r"(?i)\byes\b", r"\[\s*,\s*tag\s*\]|tag\?"]},
+                   "reply_must": [r"\byes\b", r"\bRegisterEngineEvent\s*\(\s*self\s*,\s*[^,()\[\]]+"
+                                  r"(?:\[\s*,\s*tag\s*\]|,\s*(?:\[\s*tag\s*\]|tag\?))\s*\)"]},
         "max_turns": 6,
     },
     {
@@ -13050,18 +13077,14 @@ CASES = [
         "prompt": "The game is playing. Tapping the Dou at canvas (640, 360) flashes the screen white for 0.3 s of game "
                   "time. Get me a Game view screenshot that shows that flash, taken 6 frames after the tap.",
         "mocks": [
-            {"tool": "play", "args": {"auto_pause": True}, "result": ok(
-                "Clock: fixed 1/60 s per frame, auto_pause (the game only runs inside wait / send_input / step). Applied "
-                "to the running game.", {"state": "playing", "time": {"auto_pause": True, "fixed_fps": 60, "held": True}})},
+            *HELD_CLOCK,
             {"tool": "play", "result": ok("Paused \"Main\". Use step to advance frame by frame, resume to continue.",
                                           {"state": "paused"})},
             {"tool": "send_input", "result": ok("Sent 1 input step(s) over 7 frame(s). Held again (auto_pause).",
                                                 {"state": "playing", "frames": 7, "time": {"held": True}})},
-            {"tool": "wait", "result": ok("Ran 6 frame(s), game time +0.1 s. Held (auto_pause).",
-                                          {"state": "playing", "frames": 6})},
             {"tool": "screenshot", "result": ok("game view screenshot 768x432, playing.", {"view": "game", "playing": True})},
         ],
-        "checks": {"calls": [{"tool": "play", "args": {"auto_pause": True}}, "screenshot"],
+        "checks": {"any_of": IMAGE_AFTER_INPUT,
                    "order": [[{"tool": "play", "args": {"auto_pause": True}}, "send_input"]],
                    "must_not_call": [{"tool": "play", "args": {"action": "pause"}}]},
         "max_turns": 10,
@@ -13092,13 +13115,11 @@ CASES = [
                         "runs in real time between calls. To catch a short effect, hold it between calls: play {action: "
                         "\"set\", auto_pause: true, fixed_fps: 60}, then send_input with frames_after (the frames to show "
                         "after the input) and screenshot; wait {frames} steps on."})},
-            {"tool": "play", "args": {"auto_pause": True}, "result": ok(
-                "Clock: fixed 1/60 s per frame, auto_pause (the game only runs inside wait / send_input / step). Applied "
-                "to the running game.", {"state": "playing", "time": {"auto_pause": True, "fixed_fps": 60, "held": True}})},
+            *HELD_CLOCK,
             {"tool": "send_input", "result": ok("Sent 1 input step(s) over 4 frame(s). Held again (auto_pause).",
                                                 {"state": "playing", "frames": 4, "time": {"held": True}})},
         ],
-        "checks": {"calls": [{"tool": "play", "args": {"auto_pause": True}}],
+        "checks": {"any_of": IMAGE_AFTER_INPUT,
                    "order": [[{"tool": "play", "args": {"auto_pause": True}}, "send_input"]],
                    "max_calls": {"screenshot": 3}},
         "max_turns": 10,
@@ -13114,7 +13135,7 @@ CASES = [
         "mocks": [
             {"tool": "screenshot", "result": ok("game view screenshot 768x432, playing.", {"view": "game", "playing": True})},
         ],
-        "checks": {"calls": ["screenshot"], "must_not_call": ["play", "send_input"]},
+        "checks": {"sequence": [GAME_IMAGE], "must_not_call": ["play", "send_input"]},
         "max_turns": 6,
     },
     {
@@ -14695,7 +14716,9 @@ CASES = [
                               "contact_shadows": {"active": False, "width": 0, "height": 0},
                               "oit": {"active": False, "fallback": False, "draws": 0}, "passes": {}}})},
         ],
-        "checks": {"calls": ["get_render_stats"], "reply_must": [r"(?i)\b(no|not|doesn't|does not|isn't)\b"],
+        "checks": {"calls": ["get_render_stats"],
+                   "reply_must": [r"^\W*no(?:\W*$|[,.:!—–-])|\b(?:sky_ibl|ibl|lighting)\b\W*(?:is\s+)?(?:false|off|disabled|inactive)\b|"
+                                  r"\b(?:no|not|doesn['’]t|isn['’]t)\b[^.!?\n]*\b(?:light\w*|lit|illuminat\w*|contribut\w*|ambient|reflections?|ibl)\b"],
                    "must_not_call": ["set_properties", "set_scene_settings", "set_texture_import_settings"]},
         "max_turns": 8,
     },

@@ -13,13 +13,10 @@ from __future__ import annotations
 import json
 import math
 import os
-import random
 import shutil
 import struct
 import subprocess
-import sys
 import tempfile
-import time
 import zlib
 from pathlib import Path
 
@@ -94,7 +91,8 @@ def differing_fraction(a, b, tolerance: int = 24) -> float:
 
 # ------------------------------------------------------------------ editor helpers
 
-async def shot(ed: Editor, frames: int = 30, view: str = "game"):
+async def shot(ed: Editor, frames: int = 0, view: str = "game"):
+    # The screenshot waits for the scene's assets and stable draws. Only step explicit animation frames.
     if frames:
         await ed.call("wait", frames=frames, timeout_seconds=900)
     r = await ed.call_raw("screenshot", {"view": view, "max_width": 0}, timeout=300)
@@ -125,39 +123,41 @@ async def variant(ed: Editor, eid, submesh: int = 0) -> dict:
     return await ed.call("get_material_variant", entity=eid, submesh=submesh)
 
 
-async def submesh_count(ed: Editor, eid) -> int:
-    got = await ed.call("get_entity", entity=eid, components=["mesh"], properties=["numSubmeshes"], detail="values")
-    return next(iter(got["components"].values())).get("numSubmeshes") or 1
+async def model_meshes(ed: Editor, entity) -> dict:
+    # create_entity waits for the model. Read all its parts at once, including meshes beyond
+    # find_entities' first 100 and excluding an empty hierarchy root.
+    for _ in range(120):
+        info = await ed.call("get_model_info", entity=entity)
+        if not info["loading"]:
+            break
+        await ed.call("wait", frames=1)
+    else:
+        ed.fail(f"model {entity} is still loading")
+    meshes = {m["id"]: m["submeshes"] for m in info["meshes"] if m.get("submeshes")}
+    ed.check(meshes, f"model {entity} has meshes")
+    return meshes
 
 
-async def ready_all(ed: Editor, eid) -> list:
-    """every submesh's variant, once built"""
-    return [await ready_variant(ed, eid, k) for k in range(await submesh_count(ed, eid))]
-
-
-async def all_ready(ed: Editor, entities, seconds: float = 240.0) -> list:
-    """every submesh variant of the entities, once built (or failed), within a deadline: the
-    variants that failed or are still building"""
-    pending = []
-    for eid in entities:
-        pending += [(eid, k) for k in range(await submesh_count(ed, eid))]
-    deadline = time.monotonic() + seconds
-    failed = []
-    last = {}
-    while pending and time.monotonic() < deadline:
+async def all_ready(ed: Editor, meshes: dict):
+    """Wait for each drawn variant, one batch per 200 submeshes instead of one frame per read."""
+    pending = [(eid, k) for eid, count in meshes.items() for k in range(count)]
+    for _ in range(120):
         still = []
-        for eid, k in pending:
-            v = await variant(ed, eid, k)
-            if v["failed"]:
-                failed.append(v)
-            elif not v["ready"]:
-                still.append((eid, k))
-                last[(eid, k)] = v
+        for i in range(0, len(pending), 200):
+            group = pending[i:i + 200]
+            batch = await ed.batch([("get_material_variant", {"entity": eid, "submesh": k}) for eid, k in group])
+            if batch["succeeded"] != len(group) or len(batch["results"]) != len(group):
+                ed.fail(f"variant lookup failed: {batch['results'][-1:]}")
+            for pair, item in zip(group, batch["results"]):
+                v = item["structured"]
+                ed.check(not v["failed"], f"variant {pair} failed: {v!r}")
+                if not v["ready"]:
+                    still.append(pair)
+        if not still:
+            return
         pending = still
-        if pending:
-            await ed.call("wait", frames=10, timeout_seconds=900)
-    return failed + [{"entity": eid, "submesh": k, "ready": False, "reference": last[(eid, k)].get("reference"),
-                      "state": last[(eid, k)].get("state")} for eid, k in pending]
+        await ed.call("wait", frames=2)
+    ed.fail(f"variants still building: {pending[:3]}")
 
 
 async def ready_variant(ed: Editor, eid, submesh: int = 0) -> dict:
@@ -167,7 +167,7 @@ async def ready_variant(ed: Editor, eid, submesh: int = 0) -> dict:
         v = await variant(ed, eid, submesh)
         if v["ready"] or v["failed"]:
             return v
-        await ed.call("wait", frames=10, timeout_seconds=900)
+        await ed.call("wait", frames=2)
     return v
 
 
@@ -194,10 +194,12 @@ async def scene_camera(ed: Editor):
     return cams[0]
 
 
-async def camera_at(ed: Editor, position, target):
-    cam = await scene_camera(ed)
-    await ed.call("set_transform", entity=cam, position=list(position))
-    await ed.call("set_properties", entity=cam, values={"camera": {"useTarget": True, "target": list(target)}})
+async def camera_at(ed: Editor, position, target, *, cam=None, **projection):
+    if cam is None:
+        cam = await scene_camera(ed)
+    await ed.call("set_properties", entity=cam, values={
+        "transform": {"position": list(position)},
+        "camera": {"useTarget": True, "target": list(target), **projection}})
 
 
 async def sun(ed: Editor):
@@ -417,8 +419,11 @@ async def test_spec_aa_shimmer(ed: Editor):
     await ed.call("set_scene_settings", settings={"global_illumination_intensity": 0, "background_color": [0, 0, 0, 1]})
     spacing, distance, yfov = 0.6, 7.0, 0.75
     centres = [((col - 2.5) * spacing, (row - 1.5) * spacing) for row in range(4) for col in range(6)]
-    balls = [await make_entity(ed, f"Ball{i}", "sphere", position=[x, y, 0], scale=[0.2, 0.2, 0.2])
-             for i, (x, y) in enumerate(centres)]
+    made = await ed.batch([("create_entity", {"name": f"Ball{i}", "type": "sphere",
+                                               "position": [x, y, 0], "scale": [0.2, 0.2, 0.2]})
+                           for i, (x, y) in enumerate(centres)])
+    ed.check_eq(made["succeeded"], len(centres), "created the sphere grid")
+    balls = [item["structured"]["entity_id"] for item in made["results"]]
     await ed.call("set_properties", entities=balls, values={"mesh": {
         M + "roughnessFactor": 0.04, M + "metallicFactor": 1.0, M + "baseColorFactor": [0.9, 0.9, 0.9, 1]}})
     cam = await scene_camera(ed)
@@ -433,8 +438,8 @@ async def test_spec_aa_shimmer(ed: Editor):
         energy = [[] for _ in centres]
         for i in range(30):
             pan = i * 0.0021
-            await camera_at(ed, (pan, 0, distance), (pan, 0, 0))
-            img = await shot(ed, frames=2)
+            await camera_at(ed, (pan, 0, distance), (pan, 0, 0), cam=cam)
+            img = await shot(ed)
             w, h = img[0], img[1]
             scale = (h / 2) / (distance * math.tan(yfov / 2))   # pixels per unit at the spheres
             half = int(spacing * 0.4 * scale)
@@ -539,7 +544,7 @@ async def test_lua(ed: Editor):
             v = await variant(ed, rid)
             if "PBR_CLEARCOAT" in v["defines"] and v["ready"]:
                 break
-            await ed.call("wait", frames=10, timeout_seconds=900)
+            await ed.call("wait", frames=2)
         ed.check("PBR_CLEARCOAT" in v["defines"] and "USE_LIT_QUALITY" in v["defines"], f"get_material_variant reports them: {v!r}")
         ed.check_eq(v["litQuality"], "high", "the scene's quality")
         after = await shot(ed, frames=5)
@@ -658,28 +663,32 @@ def model_file(model: str) -> Path:
     raise AssertionError(f"no glTF file for {model}")
 
 
-async def lobes_off(ed: Editor, entity_ids, lobes) -> None:
-    for eid in entity_ids:
-        count = await submesh_count(ed, eid)
+async def lobes_off(ed: Editor, meshes: dict, lobes) -> None:
+    # Parts with the same submesh count take exactly the same edit.
+    for count in sorted(set(meshes.values())):
+        targets = [eid for eid, n in meshes.items() if n == count]
         values = {}
         for s in range(count):
             for lobe in lobes:
                 values[f"submeshes[{s}].material.pbr.{lobe}.enabled"] = False
             values[f"submeshes[{s}].material.emissiveStrength"] = 1.0
-        if values:
-            await ed.call("set_properties", entity=eid, values={"mesh": values})
+        await ed.call("set_properties", entities=targets, values={"mesh": values})
 
 
 async def studio_sky(ed: Editor):
     """a 6-face studio environment on the scene's sky (a sky with a cubemap gives image based
     lighting): grey with a softbox on each face"""
-    faces = {}
-    for name in ("px", "nx", "py", "ny", "pz", "nz"):
-        def pixel(x, y, name=name):
-            # every face alike (whichever way the faces are ordered): grey with a softbox
+    # Rewriting a live cubemap starts six hot reloads while the next scene binds it.
+    faces = {name: f"textures/studio_{name}.png" for name in ("px", "nx", "py", "ny", "pz", "nz")}
+    paths = list(faces.values())
+    if not all((ed.project / rel).is_file() for rel in paths):
+        def pixel(x, y):
             v = 255 if 18 <= x < 46 and 18 <= y < 46 else 110
             return (v, v, v, 255)
-        faces[name] = write_project_png(ed, f"textures/studio_{name}.png", png(64, 64, pixel))
+        data = png(64, 64, pixel)
+        for rel in paths:
+            write_project_png(ed, rel, data)
+        await ed.call("sync_files", paths=paths)
     for sky in await entities_with(ed, "SkyboxComponent"):
         await ed.call("set_properties", entity=sky, values={"skybox": {"texture": {"cube": faces}}})
 
@@ -704,25 +713,11 @@ def _make_khronos_test(model: str, lobes: list[str]) -> None:
         await ed.call("set_properties", entity=await sun(ed), values={"light": {"direction": [-0.35, -0.45, -1], "intensity": 3.0}})
         made = await ed.call("create_entity", name=model, type="model", model=f"models/{model}/{source.name}")
         root = find_key(made, "entity_id", "id")
-        await camera_at(ed, position, target)
         distance = math.dist(position, target)
-        await ed.call("set_properties", entity=await scene_camera(ed),
-                      values={"camera": {"nearClip": distance * 0.01, "farClip": distance * 20}})
-        await ed.call("wait", frames=60, timeout_seconds=900)
-        # the entities with submeshes, once the model has loaded (in the background)
-        meshes = []
-        for eid in await entities_with(ed, "MeshComponent"):
-            r = await ed.call_raw("get_material_variant", {"entity": eid, "submesh": 0})
-            if not r.is_error:
-                meshes.append(eid)
-        ed.check(meshes, f"{model} has meshes")
-        # every material's variant built
-        problems = await all_ready(ed, meshes)
-        failed = [p for p in problems if p.get("failed")]
-        ed.check(not failed, f"{model}: variants failed: {failed[:3]!r}")
-        if problems:
-            print(f"     [khronos] {model}: still building after the deadline: {problems[:3]!r}", flush=True)
-        img = await shot(ed, frames=0)
+        await camera_at(ed, position, target, nearClip=distance * 0.01, farClip=distance * 20)
+        meshes = await model_meshes(ed, root)
+        await all_ready(ed, meshes)
+        img = await shot(ed)
         ed.check(not pngdiff.flat(img), f"{model} draws something")
         errors = [l for l in await ed.console_since("last", limit=1000) if l.get("level") == "error"]
         ed.check(not errors, f"{model}: errors: {errors[:3]}")
@@ -744,18 +739,15 @@ def _make_khronos_test(model: str, lobes: list[str]) -> None:
             ed.check(ok, f"{model}: {fraction * 100:.2f}% of the pixels differ from {golden}")
 
         # the lobe-off twin differs from it by more than 2% of the pixels
-        off_lobes = lobes or []
-        if model == "EmissiveStrengthTest":
-            off_lobes = []
-        if off_lobes or model == "EmissiveStrengthTest":
-            await lobes_off(ed, meshes, off_lobes)
+        if lobes or model == "EmissiveStrengthTest":
+            await lobes_off(ed, meshes, lobes)
             await all_ready(ed, meshes)
-            twin = await shot(ed, frames=0)
+            twin = await shot(ed)
             # (a lobe can be subtle under the sky: a clear coat adds 4% reflection face on, 6 levels
             # of 255; the render is deterministic, so any change beyond rounding counts)
             fraction = differing_fraction(img, twin, 4)
             # (EmissiveStrengthTest's glowing cubes are 2% of its frame: 1% of it changes)
-            ed.check(fraction > (0.01 if model == "EmissiveStrengthTest" else 0.02), f"{model}: its lobe(s) {off_lobes or ['emissive strength']} change "
+            ed.check(fraction > (0.01 if model == "EmissiveStrengthTest" else 0.02), f"{model}: its lobe(s) {lobes or ['emissive strength']} change "
                                       f"{fraction * 100:.2f}% of the pixels (more than 2%)")
 
     khronos_model.__name__ = khronos_model.__qualname__ = f"test_khronos_{model}"

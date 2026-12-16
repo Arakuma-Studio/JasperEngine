@@ -23,6 +23,7 @@ import yaml
 
 import harness
 import pngdiff
+import ui_input
 from harness import Editor
 
 CI = True
@@ -138,13 +139,16 @@ async def test_control_and_stats(ed: Editor):
     await ed.call("edit_particle_effect", scene=s["scene"], entity=s["fire"], patch={"seed": 7})
     played = await ed.call("control_particles", scene=s["scene"], entity=s["fire"], action="play")
     ed.check_eq(played["edit_mode"], True)
-    await ed.call("wait", frames=30)
-    stats = await ed.call("get_particle_stats", scene=s["scene"], entity=s["fire"])
-    system = stats["systems"][0]
+    for _ in range(10):
+        await ed.call("wait", frames=3)
+        stats = await ed.call("get_particle_stats", scene=s["scene"], entity=s["fire"])
+        system = stats["systems"][0]
+        if system["time"] > 0 and system["particle_count"] > 0:
+            break
     ed.check(system["time"] > 0 and system["particle_count"] > 0, f"the preview played: {system}")
     sought = await ed.call("control_particles", scene=s["scene"], entity=s["fire"], action="seek", time=1.5)
     ed.check(abs(sought["stats"]["time"] - 1.5) < 0.05, f"seek: {sought['stats']}")
-    await ed.call("wait", frames=10)
+    await ui_input.frames(ed, 10)
     held = await ed.call("get_particle_stats", scene=s["scene"], entity=s["fire"])
     ed.check(abs(held["systems"][0]["time"] - 1.5) < 0.05, f"a seek holds the preview: {held['systems'][0]}")
     cleared = await ed.call("control_particles", scene=s["scene"], entity=s["fire"], action="clear")

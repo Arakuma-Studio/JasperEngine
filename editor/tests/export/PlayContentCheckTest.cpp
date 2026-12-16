@@ -164,6 +164,7 @@ TEST_F(PlayContentCheckTest, ProfileExclusionsAreChecked) {
     gameLoads("dev/debug.png");
     const std::vector<PlayContentLoad> loads = check.loads();
     ASSERT_EQ(loads.size(), 1u);
+    EXPECT_EQ(loads[0].path, "assets/textures/used_by_lua.png");
     EXPECT_EQ(loads[0].reason.rfind("profile: Lite (", 0), 0u) << loads[0].reason;
     ASSERT_TRUE(buildprofiles::setActiveName(project->getProjectPath(), "", error)) << error;
     buildprofiles::touch();

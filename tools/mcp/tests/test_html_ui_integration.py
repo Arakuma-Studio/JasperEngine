@@ -7,8 +7,6 @@ listeners. Screenshots retain artifacts of the running composition and its reloa
 Renderer, animation and Lua API details are covered at their direct public seams.
 """
 
-import time
-
 from harness import Editor, REPO
 from htmlui_pixels import Shot, near, check_color
 
@@ -207,7 +205,7 @@ async def test_screen_component_world_routing_and_reload(ed: Editor):
         await ed.call("save_project")
 
         ed.check(await ed.call("play", action="start", scene=scene), "play started")
-        await ed.call("wait", frames=5)
+        await ed.call("wait", until="script('Terminal', 'WorldGame', 'Phase1').worldBound", frames=5)
         ed.check(await world(ed, "worldBound"), "the wall's document reloaded in TEXTURE mode and bound its texture and listener")
 
         await send(ed, {"type": "mouse", "action": "click", "x": P_BUY[0], "y": P_BUY[1]}, frames_after=3)
@@ -239,13 +237,9 @@ async def test_screen_component_world_routing_and_reload(ed: Editor):
                    {"type": "text", "text": "héllo ✓"})
         ed.check_eq((await lua(ed, f"return {DOC_LUA}:getElementById('name').value"))[0], "héllo ✓", "typed text")
         await ed.call("write_file", path=CSS, content=STYLE.replace("#ff8000", "#0080ff"))
-        deadline = time.monotonic() + 4
-        got = None
-        while time.monotonic() < deadline:
-            await ed.call("wait", frames=2)
-            got = (await shoot(ed, "css")).px(*P_CLIP)
-            if near(got, (0, 128, 255), 12):
-                break
+        # write_file syncs the sheet. Advance the running composition through layout and paint.
+        await ed.call("wait", frames=2)
+        got = (await shoot(ed, "css")).px(*P_CLIP)
         ed.check(near(got, (0, 128, 255), 12), f"the CSS change did not show: {got}")
         loads = await hud(ed, "loads")
         reloads = await hud(ed, "reloads")
@@ -253,9 +247,7 @@ async def test_screen_component_world_routing_and_reload(ed: Editor):
 
         # an HTML change is patched in (S17 R30): onReload fires, not onLoad
         await ed.call("write_file", path=DOC, content=HTML.replace('</body>', '<div id="extra">new</div></body>'))
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline and await hud(ed, "reloads") == reloads:
-            await ed.call("wait", frames=2)
+        await ed.call("wait", until=f"script('Hud', 'HudGame', 'Phase1Hud').reloads > {reloads}")
         ed.check_eq(await hud(ed, "reloads"), reloads + 1, "onReload after the HTML change")
         ed.check_eq(await hud(ed, "loads"), loads, "a patch does not fire onLoad")
         ed.check_eq((await lua(ed, f"return {DOC_LUA}:getElementById('extra') ~= nil"))[0], True, "the new element")

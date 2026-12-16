@@ -28,22 +28,25 @@
 #include "texture/Texture.h"
 #include "texture/TextureData.h"
 
+#include "AssetIORetryClock.h"
 #include "GpuEnvironment.h"
 #include "LogCapture.h"
 #include "TestTempDir.h"
+#include "TextureLoadTestAccess.h"
 #include "io/AssetIOService.h"
+#include "jobs/JobSystem.h"
+#include "jobs/Primitives.h"
 
 #include <gtest/gtest.h>
 
 #include <array>
 #include <atomic>
-#include <chrono>
-#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -144,7 +147,11 @@ TEST(TextureDataPoolThreads, TwoThreadsAskForGpuTexturesAtOnce){
 TEST(TextureDataPoolThreads, AModelLoadingOnItsThreadSharesThePoolsWithTheMainThread){
     std::atomic<bool> done{false};
     std::mutex uploadedMutex;
-    std::vector<std::shared_ptr<std::array<TextureData, 6>>> uploaded;
+    struct Upload {
+        std::shared_ptr<std::array<TextureData, 6>> images;
+        std::string id;
+    };
+    std::vector<Upload> uploaded;
     std::thread strand([&done, &uploadedMutex, &uploaded](){
         for (int i = 0; i < 3; i++){
             Scene preview(EntityPool::System);
@@ -161,18 +168,23 @@ TEST(TextureDataPoolThreads, AModelLoadingOnItsThreadSharesThePoolsWithTheMainTh
                 for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
                     const std::string& id = mesh.submeshes[s].material.baseColorTexture.getId();
                     if (std::shared_ptr<std::array<TextureData, 6>> pooled = id.empty() ? nullptr : TextureDataPool::get(id))
-                        uploaded.push_back(pooled);
+                        uploaded.push_back({pooled, id});
                 }
             }
         }
         done.store(true);
     });
-    for (int i = 0; !done.load(); i++){
-        // what the cleanup after a preview's GPU upload does on the main thread (Texture::getRender)
+    bool sawUpload = false;
+    for (int i = 0; ; i++){
+        // After the strand finishes, drain even the last uploads it queued during a frame.
+        const bool finished = done.load();
+        // What the cleanup after a preview's GPU upload does on the main thread (Texture::findRender).
         {
             std::lock_guard<std::mutex> lock(uploadedMutex);
-            for (const std::shared_ptr<std::array<TextureData, 6>>& images : uploaded)
-                TextureDataPool::releasePixels(images, 0);
+            for (const Upload& upload : uploaded){
+                TextureDataPool::releasePixels(upload.images, 0, upload.id);
+                sawUpload = true;
+            }
             uploaded.clear();
         }
         const std::string id = "bf17-main-" + std::to_string(i % 16);
@@ -184,8 +196,10 @@ TEST(TextureDataPoolThreads, AModelLoadingOnItsThreadSharesThePoolsWithTheMainTh
         (void)TexturePool::holds(id, nullptr);
         TexturePool::remove(id);
         TextureDataPool::invalidate(id);
+        if (finished) break;
     }
     strand.join();
+    EXPECT_TRUE(sawUpload) << "the model supplied no image for the main thread to release";
     EXPECT_NO_ENGINE_ERRORS();
 }
 
@@ -195,17 +209,12 @@ TEST(TextureDataPoolThreads, AModelLoadingOnItsThreadSharesThePoolsWithTheMainTh
 TEST(TextureDataPoolThreads, ABuildNobodyTakesFreesItsPixels){
     const bool wasAsync = Engine::isAsyncLoading();
     Engine::setAsyncLoading(true);
-    const auto jobEnds = [](){
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(1);
-        while (TextureDataPool::getLoadingCount() > 0 && std::chrono::steady_clock::now() < deadline)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        EXPECT_EQ(TextureDataPool::getLoadingCount(), 0u);
-    };
     for (int round = 0; round < 4; round++){
         const std::string id = "bf18-unclaimed-" + std::to_string(round);
         registerOnePixel(id, (uint8_t)round);
         EXPECT_EQ(TextureDataPool::loadGenerated(id).state, ResourceLoadState::Loading);
-        jobEnds();
+        TextureLoadTestAccess::wait(id);
+        EXPECT_EQ(TextureDataPool::getLoadingCount(), 0u);
         if (round % 2)
             TextureDataPool::invalidate(id);
         else
@@ -215,7 +224,8 @@ TEST(TextureDataPoolThreads, ABuildNobodyTakesFreesItsPixels){
         std::array<std::string, 6> paths;
         paths[0] = UNCLAIMED_IMAGE;
         EXPECT_EQ(TextureDataPool::loadFromFile(fileId, paths, 1).state, ResourceLoadState::Loading);
-        jobEnds();
+        TextureLoadTestAccess::wait(fileId);
+        EXPECT_EQ(TextureDataPool::getLoadingCount(), 0u);
         if (round % 2)
             TextureDataPool::invalidate(fileId);
         else
@@ -235,80 +245,57 @@ TEST(TextureDataPoolThreads, AStalledLoadSaysItsState){
     const std::string file = (dir.path() / "stalled.png").string();
     const std::array<std::string, 6> paths = {file, "", "", "", "", ""};
     auto describes = [](const std::string& words){
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        std::string text;
-        while (std::chrono::steady_clock::now() < deadline){
-            text = Engine::describeNotLoaded();
-            if (text.find(words) != std::string::npos && text.find("stalled.png (") != std::string::npos)
-                return testing::AssertionSuccess() << text;
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        return testing::AssertionFailure() << "never \"" << words << "\": " << text;
+        const std::string text = Engine::describeNotLoaded();
+        EXPECT_NE(text.find("stalled.png (" + words), std::string::npos) << text;
     };
-    auto settle = [&](){
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        while (TextureDataPool::loadFromFile(file, paths, 1).state == ResourceLoadState::Loading && std::chrono::steady_clock::now() < deadline)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        TextureDataPool::remove(file);
-    };
-    std::filesystem::copy_file(UNCLAIMED_IMAGE, file);
 
-    // no gate slot for its read
-    {
-        jobs::BackgroundGate& gate = jobs::system().getGate();
-        gate.setMaxOverride(1);
-        ASSERT_TRUE(gate.tryAcquire(jobs::GateClass::Default));
-        EXPECT_EQ(TextureDataPool::loadFromFile(file, paths, 1).state, ResourceLoadState::Loading);
-        EXPECT_TRUE(describes("file read queued"));
-        gate.release(jobs::GateClass::Default);
-        gate.setMaxOverride(0);
-        settle();
-    }
-
-    // its read retrying a missing file, held there until the file is back
-    {
-        std::filesystem::remove(file);
-        std::mutex mutex;
-        std::condition_variable changed;
-        bool release = false;
-        AssetIOService::setRetryHookForTesting([&](const std::string& attempted){
-            if (attempted != file) return;
-            std::unique_lock<std::mutex> lock(mutex);
-            changed.wait_for(lock, std::chrono::seconds(20), [&]{ return release; });
-        });
-        EXPECT_EQ(TextureDataPool::loadFromFile(file, paths, 1).state, ResourceLoadState::Loading);
-        EXPECT_TRUE(describes("file read running"));
-        std::filesystem::copy_file(UNCLAIMED_IMAGE, file);
-        {
-            std::lock_guard<std::mutex> lock(mutex);
-            release = true;
+    // Follow one load from its queued read to its queued decode. The missing file
+    // holds the reader between attempts until the test supplies the image.
+    jobs::Event reading, retry;
+    AssetIORetryClock clock([&](const std::string& attempted){
+        if (attempted == file){
+            reading.set();
+            retry.wait();
         }
-        changed.notify_all();
-        AssetIOService::setRetryHookForTesting(nullptr);
-        settle();
-    }
+    });
+    jobs::BackgroundGate& gate = jobs::system().getGate();
+    const int oldMax = gate.getMaxOverride();
+    gate.setMaxOverride(1);
+    const bool held = gate.tryAcquire(jobs::GateClass::Default);
+    EXPECT_TRUE(held);
+    EXPECT_EQ(TextureDataPool::loadFromFile(file, paths, 1).state, ResourceLoadState::Loading);
+    describes("file read queued");
+    if (held) gate.release(jobs::GateClass::Default);
+    gate.setMaxOverride(oldMax);
+    reading.wait();
+    describes("file read running");
 
-    // read, its decode waiting: every worker holds a job until it is told
-    {
-        std::atomic<bool> go{false};
-        std::atomic<int> started{0};
-        std::vector<jobs::Task<void>> busy;
-        const int workers = jobs::system().getWorkerCount();
-        for (int i = 0; i < workers; i++){
-            busy.push_back(jobs::submit([&]{
-                started++;
-                while (!go.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }, {jobs::Lane::High, jobs::GateClass::Default, "hold-worker"}));
-        }
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        while (started.load() < workers && std::chrono::steady_clock::now() < deadline)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        EXPECT_EQ(TextureDataPool::loadFromFile(file, paths, 1).state, ResourceLoadState::Loading);
-        EXPECT_TRUE(describes("decoding (waiting on 1 input(s))"));
-        go = true;
-        for (auto& task : busy) task.wait();
-        settle();
+    jobs::Event go;
+    jobs::Semaphore started;
+    std::vector<jobs::Task<void>> busy;
+    const int workers = jobs::system().getWorkerCount();
+    for (int i = 0; i < workers; i++){
+        busy.push_back(jobs::submit([&]{
+            started.release();
+            go.wait();
+        }, {jobs::Lane::High, jobs::GateClass::Default, "hold-worker"}));
     }
+    for (int i = 0; i < workers; i++) started.acquire();
+    auto& io = AssetIOService::instance();
+    const int readers = io.stats().readers;
+    std::error_code ec;
+    std::filesystem::copy_file(UNCLAIMED_IMAGE, file, ec);
+    EXPECT_FALSE(ec) << ec.message();
+    retry.set();
+    // Joining the reader hands its claimed read to the still-busy workers.
+    io.stop();
+    describes("decoding (waiting on 1 input(s))");
+    io.start(readers);
+    go.set();
+    for (auto& task : busy) task.wait();
+    TextureLoadTestAccess::wait(file);
+    EXPECT_EQ(TextureDataPool::loadFromFile(file, paths, 1).state, ResourceLoadState::Finished);
+    TextureDataPool::remove(file);
     Engine::setAsyncLoading(wasAsync);
 }
 
@@ -351,9 +338,9 @@ TEST(TextureDataPoolThreadsGpu, APreviewOnItsStrandSharesThePoolsWithTheFrames){
     constexpr int previews = 3;
     std::atomic<Preview*> drawn{nullptr};
     std::atomic<bool> strandDone{false};
-    std::atomic<bool> stop{false};
+    jobs::Semaphore released;
     std::thread strand([&](){
-        for (int i = 0; i < previews && !stop; i++){
+        for (int i = 0; i < previews; i++){
             Preview* preview = nullptr;
             {
                 Engine::AsyncThreadScope loadScope;
@@ -373,21 +360,15 @@ TEST(TextureDataPoolThreadsGpu, APreviewOnItsStrandSharesThePoolsWithTheFrames){
                 }
             }
             drawn.store(preview);
-            while (drawn.load() && !stop)
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            released.acquire();
         }
         strandDone.store(true);
     });
 
     // the frames, until the strand is done (a commit of its queue waits for one, so it never
     // finishes without them)
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10);
     int frame = 0;
     while (!strandDone.load()){
-        if (std::chrono::steady_clock::now() > deadline){
-            ADD_FAILURE() << "the strand's previews never finished";
-            stop.store(true);
-        }
         const std::string id = "bf17-frame-" + std::to_string(frame % 8);
         frame++;
         registerOnePixel(id, (uint8_t)frame);
@@ -406,13 +387,10 @@ TEST(TextureDataPoolThreadsGpu, APreviewOnItsStrandSharesThePoolsWithTheFrames){
             Engine::removeScene(&preview->scene);
             delete preview;
             drawn.store(nullptr);
+            released.release();
         }
     }
     strand.join();
-    if (Preview* preview = drawn.exchange(nullptr)){
-        Engine::removeScene(&preview->scene);
-        delete preview;
-    }
     GpuEnvironment::drawFrames(2);
     Engine::removeScene(&scene);
     EXPECT_NO_ENGINE_ERRORS();

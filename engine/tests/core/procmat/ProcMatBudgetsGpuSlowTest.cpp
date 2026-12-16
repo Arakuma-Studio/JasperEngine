@@ -117,7 +117,7 @@ namespace {
         const auto start = ProcMatBudgetsClock::now();
         uint64_t finished = 0;
         bool waiting = true;
-        while (waiting && std::chrono::duration<double>(ProcMatBudgetsClock::now() - start).count() < 600.0) {
+        while (waiting) {
             thumbs.setRequests(requests);
             const auto call = ProcMatBudgetsClock::now();
             // the window's share of its 4 ms frame budget (ProceduralMaterialWindow::update)
@@ -158,8 +158,7 @@ TEST(ProcMatBudgetsGpuSlow, SliderDragOnTheDevice) {
     session.setRoots(materialBakeRoots(file), 0.0);
     session.setGraph(file, 0.0);
     double now = 0.0;
-    const auto first = ProcMatBudgetsClock::now();
-    while ((session.isStale() || session.isRebuildPending()) && session.error().empty() && procMatBudgetsMsSince(first) < 120000.0) {
+    while ((session.isStale() || session.isRebuildPending()) && session.error().empty()) {
         now += 1.0 / 60.0;
         session.update(now, 2.0);
         GpuEnvironment::drawFrames(1);
@@ -177,7 +176,7 @@ TEST(ProcMatBudgetsGpuSlow, SliderDragOnTheDevice) {
         session.setGraph(file, now);
         setGraphMs.push_back(procMatBudgetsMsSince(edit));
         work += setGraphMs.back();
-        while (session.isStale() && session.error().empty() && procMatBudgetsMsSince(edit) < 10000.0) {
+        while (session.isStale() && session.error().empty()) {
             const auto frame = ProcMatBudgetsClock::now();
             now += 1.0 / 60.0;
             const auto call = ProcMatBudgetsClock::now();
@@ -239,7 +238,7 @@ TEST(ProcMatBudgetsGpuSlow, ABakeOf1024OnTheDeviceAndOnTheCpu) {
         std::string failure;
         EXPECT_TRUE(evaluator.prepare(plan, failure)) << failure;
         EvaluationResult result;
-        while (!evaluator.advance(8.0, result) && procMatBudgetsMsSince(start) < 120000.0) GpuEnvironment::drawFrames(1);
+        while (!evaluator.advance(8.0, result)) GpuEnvironment::drawFrames(1);
         EXPECT_TRUE(result.ok) << result.error;
         return procMatBudgetsMsSince(start);
     };

@@ -113,7 +113,8 @@ TEST(VoxelShader, GBufferVariantCompiles) {
     const uint64_t properties = ShaderPool::getGBufferMeshProperties(false, true, false, false, false, false, false, false, false) | ShaderPool::getGBufferVoxelProperty();
     ShaderData data;
     std::string error, log;
-    EXPECT_TRUE(ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::GBUFFER, properties, 0), ShaderBackend::Vulkan, nullptr, data, &error, &log)) << error << log;
+    ASSERT_TRUE(ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::GBUFFER, properties, 0), ShaderBackend::Vulkan, nullptr, data, &error, &log)) << error << log;
+    EXPECT_GE(data.getTextureIndex(TextureShaderType::VOXELDETAIL).first, 0);
 }
 
 TEST(ShaderKey, VoxelBitIsPinned) {

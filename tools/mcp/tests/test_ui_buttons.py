@@ -21,7 +21,6 @@ from htmlui_pixels import Shot
 
 EDITOR = {"create": True, "name": "UI Buttons"}
 CI = True
-TIMEOUT = 600
 
 STATE = {}
 

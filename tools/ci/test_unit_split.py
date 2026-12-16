@@ -18,9 +18,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -373,7 +373,7 @@ class Wait(unittest.TestCase):
     def test_an_api_error_does_not_wait(self):
         def api(path):
             raise us.ApiError("HTTP 403")
-        found, why = us.wait_for(api, "o/r", "77", "a", "j", 600.0, 20.0, 500, 1000, now=time.time, sleep=lambda s: None)
+        found, why = us.wait_for(api, "o/r", "77", "a", "j", 600.0, 20.0, 500, 1000, now=lambda: 0.0, sleep=lambda s: None)
         self.assertFalse(found)
         self.assertIn("403", why)
 
@@ -516,18 +516,17 @@ class RunParallel(unittest.TestCase):
         self.tmp.cleanup()
 
     def make_fake_gtest(self, tests_by_suite: dict[str, list[str]], *, fail_tests: set[str] = frozenset(),
-                        sleep_test: str | None = None, sleep_s: float = 0.0,
+                        blocked: str | None = None,
                         record_log: Path | None = None) -> Path:
         """Creates an executable python script pretending to be a googletest binary."""
         script = self.dir / "jasperengine-core-tests"
         body = f"""#!{sys.executable}
-import fnmatch, json, os, sys, time
+import fnmatch, json, os, sys
 from pathlib import Path
 
 TESTS = {tests_by_suite!r}
 FAILS = {sorted(fail_tests)!r}
-SLEEP_TEST = {sleep_test!r}
-SLEEP_S = {sleep_s!r}
+BLOCKED = {blocked!r}
 RECORD = {str(record_log) if record_log else None!r}
 
 def match(name, flt):
@@ -556,6 +555,7 @@ if list_only:
                 print(f"  {{t}}")
     sys.exit(0)
 
+completed = len(Path(RECORD).read_text().splitlines()) if RECORD and Path(RECORD).exists() else 0
 ran = []
 failed = False
 for s, ts in TESTS.items():
@@ -565,8 +565,9 @@ for s, ts in TESTS.items():
             continue
         if s.startswith("DISABLED_") or t.startswith("DISABLED_"):
             continue
-        if SLEEP_TEST == full:
-            time.sleep(SLEEP_S)
+        if BLOCKED == full:
+            print("waiting", flush=True)
+            sys.stdin.read()
         ran.append((s, t))
         print(f"[ RUN      ] {{full}}", flush=True)
         if full in FAILS:
@@ -577,7 +578,7 @@ for s, ts in TESTS.items():
 
 if RECORD:
     with open(RECORD, "a", encoding="utf-8") as f:
-        f.write(json.dumps({{"t": time.monotonic(), "lp": os.environ.get("LP_NUM_THREADS"), "tests": [f"{{s}}.{{t}}" for s, t in ran]}}) + "\\n")
+        f.write(json.dumps({{"completed": completed, "lp": os.environ.get("LP_NUM_THREADS"), "tests": [f"{{s}}.{{t}}" for s, t in ran]}}) + "\\n")
 
 if xml_out:
     xml_out.parent.mkdir(parents=True, exist_ok=True)
@@ -603,7 +604,10 @@ sys.exit(1 if failed else 0)
         return script
 
     def run_cli(self, *args):
-        return subprocess.run([sys.executable, "-I", str(HERE / "unit_split.py"), *args], capture_output=True, text=True)
+        env = dict(os.environ)
+        env.pop("LP_NUM_THREADS", None)
+        return subprocess.run([sys.executable, "-I", str(HERE / "unit_split.py"), *args], capture_output=True, text=True,
+                              env=env)
 
     def test_parallel_shards_partition_and_gate_together(self):
         rec = self.dir / "rec.jsonl"
@@ -664,7 +668,7 @@ sys.exit(1 if failed else 0)
         self.assertEqual(records[0]["lp"], "2")
         self.assertEqual(records[1]["lp"], "2")
         self.assertIsNone(records[2]["lp"])
-        self.assertGreaterEqual(records[2]["t"], max(records[0]["t"], records[1]["t"]))
+        self.assertEqual(records[2]["completed"], 2)
         self.assertTrue(Path(f"{prefix}-perf.xml").is_file())
         self.assertIn("8 ran, 0 failed, 0 skipped", r.stdout)
 
@@ -693,15 +697,28 @@ sys.exit(1 if failed else 0)
         self.assertIn("FAILED:   Beta.Bad", r.stdout)
 
     def test_timeout_stops_shard_and_fails(self):
-        binary = self.make_fake_gtest(
-            {"Fast": ["One"], "Slow": ["Hang"]},
-            sleep_test="Slow.Hang", sleep_s=10.0,
-        )
+        rec = self.dir / "rec.jsonl"
+        binary = self.make_fake_gtest({"Fast": ["One"], "Slow": ["Hang"]}, blocked="Slow.Hang", record_log=rec)
         prefix = str(self.dir / "res" / "core")
-        r = self.run_cli("run", "--binary", str(binary), "--result-prefix", prefix,
-                         "--parallel", "2", "--timeout", "0.5")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("stopped after 0.5 s", r.stderr)
+
+        # Expire the deadline when the real worker is ready. If the runner forgets to stop
+        # it, communicate closes stdin and the worker records a result instead of hanging.
+        class ExpireOnWait(subprocess.Popen):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, stdin=subprocess.PIPE, **kwargs)
+
+            def communicate(self, input=None, timeout=None):
+                if timeout is not None and self.stdout.readline().strip() == "waiting":
+                    raise subprocess.TimeoutExpired(self.args, timeout)
+                return super().communicate(input)
+
+        errors = io.StringIO()
+        with patch.object(subprocess, "Popen", ExpireOnWait), redirect_stderr(errors), redirect_stdout(io.StringIO()):
+            code = us.main(["run", "--binary", str(binary), "--result-prefix", prefix,
+                            "--parallel", "2", "--timeout", "0.5"])
+        self.assertEqual(code, 1)
+        self.assertIn("stopped after 0.5 s", errors.getvalue())
+        self.assertEqual([json.loads(line)["tests"] for line in rec.read_text().splitlines()], [["Fast.One"]])
 
 
 if __name__ == "__main__":

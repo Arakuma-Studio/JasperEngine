@@ -14,15 +14,28 @@
 #include "../../procmat/ProceduralTieredEvaluator.h"
 #include "../../procmat/SpirvInterpreter.h"
 
+#include "jobs/BackgroundGate.h"
 #include "jobs/JobSystem.h"
+#include "jobs/Primitives.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
+#include <atomic>
 #include <cmath>
-#include <filesystem>
-#include <thread>
+#include <utility>
+
+namespace jasperengine::editor::procmat {
+    struct ProceduralCpuTestAccess {
+        jobs::TaskRef task;
+        ProceduralCpuEvaluator::Activity activity;
+        ProceduralCpuEvaluator::Activity* previous;
+
+        explicit ProceduralCpuTestAccess(std::function<void()> row = {}) :
+            activity{&task, std::move(row)}, previous(std::exchange(ProceduralCpuEvaluator::activity, &activity)) {}
+        ~ProceduralCpuTestAccess() { ProceduralCpuEvaluator::activity = previous; }
+    };
+}
 
 namespace ProceduralCpuEvaluatorTest_cpp {
 
@@ -32,13 +45,6 @@ using namespace jasperengine::editor::procmat;
 using ProceduralCpuEvaluatorJson = jasperengine::editor::procmat::Json;
 
 namespace {
-
-    std::shared_ptr<const NodeLibrary> cpuTierLibrary() {
-        std::string error;
-        auto library = NodeLibrary::fromDirectory(std::filesystem::path(JASPER_TEST_REPO_DIR) / "editor/procmat/nodes", error);
-        EXPECT_TRUE(library) << error;
-        return library;
-    }
 
     // Two nodes of our own: `kill` discards, which the interpreter does not run, and `eighth` inlines it
     std::shared_ptr<const NodeLibrary> refusingLibrary() {
@@ -107,13 +113,16 @@ namespace {
         return plan;
     }
 
-    bool finish(ProceduralEvaluator& evaluator, EvaluationResult& result, double budgetMs = 2.0) {
-        const auto start = std::chrono::steady_clock::now();
-        while (!evaluator.advance(budgetMs, result)) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            if (std::chrono::steady_clock::now() - start > std::chrono::seconds(120)) return false;
+    bool finish(ProceduralEvaluator& evaluator, EvaluationResult& result, const PassPlan& plan, double budgetMs = 2.0) {
+        ProceduralCpuTestAccess work;
+        // At zero budget each pass compiles in a slice, each step submits then collects, plus
+        // device fallback and quantization. No-worker slices still have to pump themselves.
+        const size_t slices = plan.passes.size() + 2 * plan.steps.size() + 3;
+        for (size_t i = 0; i < slices; ++i) {
+            if (evaluator.advance(budgetMs, result)) return true;
+            work.task.wait();
         }
-        return true;
+        return false;
     }
 
     PlannedPass handPass(const char* label, const char* reads, const char* body, bool block) {
@@ -207,12 +216,13 @@ TEST(ProceduralDevice, WithNoContextTheEditorIsOnTheCpuTier) {
     EXPECT_EQ(evaluator->tier(), EvaluatorTier::Cpu);
     EXPECT_STREQ(evaluatorTierName(evaluator->tier()), "cpu");
 
-    const auto library = cpuTierLibrary();
+    const auto library = NodeLibrary::shipped();
+    ASSERT_TRUE(library);
     const PassPlan plan = libraryPlan(library, proceduralCpuEvaluatorChainGraph(library, {{"n", "perlin"}}), 32);
     std::string error;
     ASSERT_TRUE(evaluator->prepare(plan, error)) << error;
     EvaluationResult result;
-    ASSERT_TRUE(finish(*evaluator, result));
+    ASSERT_TRUE(finish(*evaluator, result, plan));
     ASSERT_TRUE(result.ok) << result.error;
     ASSERT_EQ(result.outputs.size(), 1u);
     EXPECT_EQ(result.outputs[0].rgba.size(), 32u * 32u * 4u);
@@ -222,7 +232,8 @@ TEST(ProceduralDevice, WithNoContextTheEditorIsOnTheCpuTier) {
 TEST(ProceduralCpuEvaluator, TheSameGraphGivesTheSameBytesOnEveryRun) {
     // AC6 on tier 3: a single pass, and a graph whose Buffer feeds the next pass, on job systems of 0 (every
     // step run by the slices themselves), 1 and 5 workers, at two slicings, and through the blocking entry
-    const auto library = cpuTierLibrary();
+    const auto library = NodeLibrary::shipped();
+    ASSERT_TRUE(library);
     for (const graph::Graph& file : {proceduralCpuEvaluatorChainGraph(library, {{"n", "perlin"}}), proceduralCpuEvaluatorChainGraph(library, {{"a", "voronoi2"}, {"b", "fast_blur"}})}) {
         const PassPlan plan = libraryPlan(library, file, 64);
         ASSERT_FALSE(plan.passes.empty());
@@ -237,7 +248,7 @@ TEST(ProceduralCpuEvaluator, TheSameGraphGivesTheSameBytesOnEveryRun) {
                 std::string error;
                 ASSERT_TRUE(evaluator.prepare(plan, error)) << error;
                 EvaluationResult result;
-                ASSERT_TRUE(finish(evaluator, result, budget));
+                ASSERT_TRUE(finish(evaluator, result, plan, budget));
                 ASSERT_TRUE(result.ok) << result.error;
                 ASSERT_EQ(result.outputs.size(), 1u);
                 runs.push_back(result.outputs[0].rgba);
@@ -292,67 +303,95 @@ TEST(ProceduralCpuEvaluator, AValueEditRedrawsFromTheStepItAffects) {
     // R7 on tier 3: an edit inside an Iterate Buffer's loop starts the loop over from its initial step
     ProceduralCpuEvaluator evaluator;
     std::string error;
-    ASSERT_TRUE(evaluator.prepare(iteratePlan(0.1f), error)) << error;
+    const PassPlan plan = iteratePlan(0.1f);
+    ASSERT_TRUE(evaluator.prepare(plan, error)) << error;
     EvaluationResult result;
-    ASSERT_TRUE(finish(evaluator, result));
+    ASSERT_TRUE(finish(evaluator, result, plan));
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_NEAR(result.outputs[0].rgba[0], 51, 1) << "two iterations of + 0.1";
     evaluator.setUniforms(1, UniformBlock{{0.2f, 0.0f, 0.0f, 0.0f}});
-    ASSERT_TRUE(finish(evaluator, result));
+    ASSERT_TRUE(finish(evaluator, result, plan));
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_NEAR(result.outputs[0].rgba[0], 102, 1) << "two iterations of + 0.2 from the start, not on top of the last result";
 }
 
 namespace {
 
-    bool waitForNoStep() {
-        const auto start = std::chrono::steady_clock::now();
-        while (ProceduralCpuEvaluator::activity().runningSteps > 0) {
-            if (std::chrono::steady_clock::now() - start > std::chrono::seconds(120)) return false;
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        return true;
-    }
+    // One background worker polls cancellation at the next row. Pause that worker before
+    // it polls, so a helper cannot take the remaining rows ahead of it.
+    struct PausedStep {
+        jobs::BackgroundGate& gate = jobs::system().getGate();
+        const int previous = gate.getMaxOverride();
+        jobs::Event first, resume;
+        std::atomic<int> rows{0};
+        ProceduralCpuTestAccess work{[this]() {
+            ++rows;
+            first.set();
+            resume.wait();
+        }};
+        jobs::TaskRef finished;
 
+        PausedStep() { gate.setMaxOverride(1); }
+
+        bool waitForRow() {
+            if (!work.task) return false;
+            // A shader failure before any row still releases the caller.
+            jobs::SubmitOptions options;
+            options.deps = jobs::DepPolicy::Always;
+            finished = jobs::submit([this]() { first.set(); }, options, {work.task});
+            first.wait();
+            return rows.load() > 0;
+        }
+
+        void join() {
+            resume.set();
+            work.task.wait();
+            finished.wait();
+        }
+        ~PausedStep() {
+            join();
+            gate.setMaxOverride(previous);
+        }
+    };
 }
 
 TEST(ProceduralCpuEvaluator, CancelStopsARunningStepAndAValueEditStartsAgain) {
     // R11: a cancel stops the step that is shading, at its next row, not at the end of the image
-    const auto library = cpuTierLibrary();
-    const PassPlan plan = libraryPlan(library, proceduralCpuEvaluatorChainGraph(library, {{"n", "perlin"}}), 1024);
+    const auto library = NodeLibrary::shipped();
+    ASSERT_TRUE(library);
+    const PassPlan plan = libraryPlan(library, proceduralCpuEvaluatorChainGraph(library, {{"n", "perlin"}}), 64);
     ASSERT_EQ(plan.steps.size(), 1u);
     const int rows = plan.steps[0].size;
     ProceduralCpuEvaluator evaluator;
     std::string error;
     ASSERT_TRUE(evaluator.prepare(plan, error)) << error;
-    ASSERT_TRUE(waitForNoStep());
-    const uint64_t before = ProceduralCpuEvaluator::activity().shadedRows;
     EvaluationResult result;
-    // the compile, then the step's job: slices return while the rows run on the job system
-    const auto start = std::chrono::steady_clock::now();
-    while (ProceduralCpuEvaluator::activity().shadedRows == before) {
-        ASSERT_FALSE(evaluator.advance(1.0, result)) << "the image was done before a row was seen";
-        ASSERT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(60));
-        std::this_thread::sleep_for(std::chrono::microseconds(200));
+    {
+        PausedStep step;
+        for (size_t i = 0; i <= plan.passes.size() && !step.work.task; ++i) {
+            ASSERT_FALSE(evaluator.advance(0.0, result));
+        }
+        ASSERT_TRUE(step.waitForRow()) << "the step did not shade a row";
+        evaluator.cancel();
+        step.join();
+        EXPECT_LT(step.rows.load(), rows) << "the stopped step shaded every row";
     }
-    evaluator.cancel();
-    ASSERT_TRUE(waitForNoStep());
-    EXPECT_LT(ProceduralCpuEvaluator::activity().shadedRows - before, (uint64_t)rows) << "the stopped step shaded every row";
     ASSERT_TRUE(evaluator.advance(0.0, result));
     EXPECT_FALSE(result.ok);
     EXPECT_TRUE(result.error.empty()) << "a cancel is no failure";
     EXPECT_TRUE(result.outputs.empty());
     evaluator.setUniforms(0, plan.passes[0].uniforms);
-    ASSERT_TRUE(finish(evaluator, result));
+    ASSERT_TRUE(finish(evaluator, result, plan));
     EXPECT_TRUE(result.ok) << result.error;
 
     // the blocking entry stops its running step the same way
-    const uint64_t blockingBefore = ProceduralCpuEvaluator::activity().shadedRows;
-    EXPECT_FALSE(evaluateOnCpu(plan, result, [&]() { return ProceduralCpuEvaluator::activity().shadedRows > blockingBefore; }));
+    PausedStep blocking;
+    EXPECT_FALSE(evaluateOnCpu(plan, result, [&]() { return blocking.waitForRow(); }));
+    blocking.join();
     EXPECT_EQ(result.error, "Cancelled.");
     EXPECT_TRUE(result.outputs.empty());
-    ASSERT_TRUE(waitForNoStep());
-    EXPECT_LT(ProceduralCpuEvaluator::activity().shadedRows - blockingBefore, (uint64_t)rows);
+    EXPECT_GT(blocking.rows.load(), 0);
+    EXPECT_LT(blocking.rows.load(), rows);
 }
 
 TEST(ProceduralCpuEvaluator, AnOutputWhoseBufferNoStepDrawsIsAnError) {
@@ -382,7 +421,7 @@ TEST(ProceduralCpuEvaluator, AnUnsupportedInstructionIsRefusedAtLoadNamingTheNod
     std::string error;
     ASSERT_TRUE(evaluator.prepare(plan, error)) << error;
     EvaluationResult result;
-    ASSERT_TRUE(finish(evaluator, result));
+    ASSERT_TRUE(finish(evaluator, result, plan));
     EXPECT_FALSE(result.ok);
     EXPECT_TRUE(result.unsupported);
     EXPECT_EQ(result.failedPass, 0);
@@ -399,12 +438,8 @@ TEST(ProceduralCpuEvaluator, TheSessionNamesTheRefusedNodeOfAPassOfMany) {
     options.size = 8;
     ProceduralSession session(evaluator, library, options);
     session.setGraph(proceduralCpuEvaluatorChainGraph(library, {{"k1", "kill"}, {"k2", "eighth"}}), 0.0);
-    const auto start = std::chrono::steady_clock::now();
+    // The first pass is refused at compilation, before any worker is submitted.
     session.update(0.0, 2.0);
-    while (session.error().empty() && std::chrono::steady_clock::now() - start < std::chrono::seconds(60)) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        session.update(0.0, 2.0);
-    }
     ASSERT_NE(session.activePlan(), nullptr) << session.error();
     ASSERT_EQ(session.activePlan()->passes.size(), 1u);
     EXPECT_EQ(session.activePlan()->passes[0].nodes.size(), 2u);
@@ -417,19 +452,20 @@ TEST(ProceduralTieredEvaluator, ADeviceFailureContinuesOnTheCpuWithAWarning) {
     // the device's earlier one
     auto* device = new FailingDevice();
     ProceduralTieredEvaluator evaluator{std::unique_ptr<ProceduralEvaluator>(device)};
-    const auto library = cpuTierLibrary();
+    const auto library = NodeLibrary::shipped();
+    ASSERT_TRUE(library);
     const PassPlan plan = libraryPlan(library, proceduralCpuEvaluatorChainGraph(library, {{"n", "perlin"}}), 32);
     std::string error;
     EvaluationResult result;
     ASSERT_TRUE(evaluator.prepare(plan, error)) << error;
-    ASSERT_TRUE(finish(evaluator, result));
+    ASSERT_TRUE(finish(evaluator, result, plan));
     ASSERT_TRUE(result.ok);
     EXPECT_EQ(result.outputs[0].rgba[0], 7) << "the device drew it";
     EXPECT_EQ(evaluator.tier(), EvaluatorTier::Gpu);
 
     device->failPass = 0;
     ASSERT_TRUE(evaluator.prepare(plan, error)) << error;
-    ASSERT_TRUE(finish(evaluator, result));
+    ASSERT_TRUE(finish(evaluator, result, plan));
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_EQ(evaluator.tier(), EvaluatorTier::Cpu);
     EXPECT_EQ(evaluator.deviceName(), cpuDeviceName());
@@ -446,7 +482,7 @@ TEST(ProceduralTieredEvaluator, ADeviceFailureContinuesOnTheCpuWithAWarning) {
     device->failPass = -1;
     const int prepares = device->prepares;
     ASSERT_TRUE(evaluator.prepare(plan, error)) << error;
-    ASSERT_TRUE(finish(evaluator, result));
+    ASSERT_TRUE(finish(evaluator, result, plan));
     EXPECT_EQ(device->prepares, prepares);
     EXPECT_EQ(evaluator.tier(), EvaluatorTier::Cpu);
     EXPECT_EQ(result.warnings.size(), 1u);
@@ -462,12 +498,8 @@ TEST(ProceduralTieredEvaluator, WhenTheCpuTierFailsTooTheSessionSaysWhatTheDevic
     options.size = 8;
     ProceduralSession session(evaluator, library, options);
     session.setGraph(proceduralCpuEvaluatorChainGraph(library, {{"k1", "kill"}}), 0.0);
-    const auto start = std::chrono::steady_clock::now();
-    session.update(0.0, 2.0);
-    while (session.error().empty() && std::chrono::steady_clock::now() - start < std::chrono::seconds(60)) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        session.update(0.0, 2.0);
-    }
+    session.update(0.0, 2.0);   // the failed device hands off to the CPU
+    session.update(0.0, 2.0);   // its first slice refuses the pass at compilation
     EXPECT_NE(session.error().find("failed on Test GPU 9000"), std::string::npos) << session.error();
     EXPECT_NE(session.error().find("the CPU tier cannot run node k1"), std::string::npos) << session.error();
 }

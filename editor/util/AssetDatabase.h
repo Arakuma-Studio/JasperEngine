@@ -287,11 +287,6 @@ namespace jasperengine::editor {
         // Where the database knows a path by: project-relative, through the links the last scan found
         std::filesystem::path toRelative(const std::filesystem::path& path) const;
         const std::filesystem::path& getProjectPath() const { return projectPath; }
-        // Stops a scan's walk through links after this many entries (the bound of S68 R7; tests)
-        static void setLinkedEntryLimitForTesting(size_t limit);
-        // A meta deleted while its file stays is written again by a refresh at least this long
-        // after the one that found it gone (1 s; tests shorten it), see metaRestores
-        static void setMetaRestoreDelayForTesting(std::chrono::milliseconds delay);
         // A deleted meta whose file stays is due to be written again: the editor's poll walks the disk
         bool isMetaRestoreDue() const;
 

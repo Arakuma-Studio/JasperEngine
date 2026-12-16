@@ -29,16 +29,14 @@ The models are variants of editor/tests/fixtures/rigged_cube.fbx written here.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import re
-import time
 
 import harness
 from harness import Editor, REPO
+from job_result import job_reply
 
 CI = True
-TIMEOUT = 600
 EDITOR = {"create": True, "name": "Model Import"}
 
 FIXTURE = REPO / "editor" / "tests" / "fixtures" / "rigged_cube.fbx"
@@ -84,15 +82,13 @@ ROOT_TAKE = (
 ROOT_TAKE_CONNECTIONS = '\tC: "OO",806,801\n\tC: "OP",806,400, "Lcl Translation"\n\tC: "OP",807,806, "d|Y"\n'
 
 
-async def wait_until(ed: Editor, what: str, probe, timeout: float = 60.0):
-    deadline = time.monotonic() + timeout
-    while True:
+async def wait_until(ed: Editor, what: str, probe):
+    for _ in range(600):
         value = await probe()
         if value:
             return value
-        if time.monotonic() > deadline:
-            ed.fail(f"timed out waiting for {what}")
-        await asyncio.sleep(0.5)
+        await ed.call("wait", frames=2)
+    ed.fail(f"the editor did not report {what}")
 
 
 async def model_info(ed: Editor, entity, **where) -> dict:
@@ -443,18 +439,23 @@ async def test_reimport_keeps_a_placed_part(ed: Editor):
         return bool(next(s for s in scenes if s["name"] == "Arcade")["modified"])
 
     ed.check(not await modified(), "saved")
-    imported = [g for g in (ed.project / ".jasperengine" / "imported").rglob("arcade.fbx.glb")]
-    before = imported[0].stat().st_mtime_ns if imported else 0
+
+    # The cook can finish before the open scene gets its reload. It is the only
+    # edit after the save and has its own undo step, even when the scene stays saved.
+    async def last_step():
+        history = await ed.call("get_undo_history", scene=sid, scope="scene", limit=1, include_redo=False)
+        return history["entries"][0]["id"]
+
+    before = await last_step()
     (models / "arcade.fbx").write_text(arcade_fbx("second: the same nodes"))
-    await ed.call("reimport_models", paths=["assets/models/arcade.fbx"], platforms=["desktop", "mobile"], wait=True, timeout=600)
+    job = await ed.call("reimport_models", paths=["assets/models/arcade.fbx"], platforms=["desktop", "mobile"], wait=False)
+    cooked = await job_reply(ed, job["job_id"])
+    ed.check_eq(cooked.structured["status"], "succeeded", cooked.text)
 
     async def reimported():
-        glbs = [g for g in (ed.project / ".jasperengine" / "imported").rglob("arcade.fbx.glb")]
-        return glbs and glbs[0].stat().st_mtime_ns != before
+        return await last_step() != before
 
-    await wait_until(ed, "the new import", reimported)
-    await model_info(ed, model, scene=sid)
-    await ed.call("wait", frames=10)
+    await wait_until(ed, "the scene to reload ArcadeScene", reimported)
     await model_info(ed, model, scene=sid)
     position = await part_position()
     ed.check(abs(position[0] - 4.8) < 1e-3, f"the x the scene set stays after the reimport: {position!r}")

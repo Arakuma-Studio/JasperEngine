@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "TextureSynthesis.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../tests/support/CancelAtCheckpoint.h"
+#endif
 #include "util/FileUtils.h"
 
 #include "Synthesizer.h"
@@ -597,6 +600,9 @@ namespace jasperengine::editor::texsynth {
                 for (size_t i = 0; i < core.allowed.size(); i++) core.allowed[i] = core.allowed[i] && !regenerate[i];
             }
             if (guidedMode) {
+#ifdef JASPERENGINE_TEST_RECEIPTS
+                jasperengine::editor::test::CancelAtCheckpoint::reach(control.cancel);
+#endif
                 if (cancelled()) return cancelledResult(result);
                 Image guide;
                 if (ex.guide.given()) {

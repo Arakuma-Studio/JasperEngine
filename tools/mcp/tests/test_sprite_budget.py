@@ -12,7 +12,6 @@ from sprite_draw_util import enable, ok
 
 CI = True
 EDITOR = {"create": True, "name": "SpriteBudget"}
-TIMEOUT = 600
 
 PALETTE_32 = ["#{:02x}{:02x}{:02x}".format(i * 8, 255 - i * 8, 64) for i in range(15)]
 PALETTE_128 = ["#{:02x}{:02x}{:02x}".format(i * 4 % 256, 255 - i * 4 % 256, 128) for i in range(31)]

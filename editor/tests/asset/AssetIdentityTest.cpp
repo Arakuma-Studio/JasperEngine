@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include "LinkedEntryLimit.h"
 #include "asset/AssetIndex.h"
 #include "asset/AssetMeta.h"
 #include "asset/AssetRefSchema.h"
@@ -1577,13 +1578,14 @@ TEST(AssetIdentityLinks, WalkThroughLinksIsBounded) {
     for (int i = 0; i < 40; i++) assetIdentityWrite(p.outside / "big" / ("f" + std::to_string(i) + ".txt"), "x");
     if (!makeDirLink(p.outside / "big", p.project / "assets" / "big")) GTEST_SKIP() << "no symbolic links here";
     assetIdentityWrite(p.project / "assets" / "own.txt", "mine");
-    AssetDatabase::setLinkedEntryLimitForTesting(10);
-    p.open();
+    {
+        const jasperengine::editor::test::LinkedEntryLimit limit(10);
+        p.open();
+    }
     size_t linked = 0;
     p.database.forEachAsset([&](const AssetDatabase::AssetInfo& info) {
         if (info.path.rfind("assets/big/", 0) == 0) linked++;
     });
-    AssetDatabase::setLinkedEntryLimitForTesting(0);
     EXPECT_LE(linked, 10u);
     EXPECT_FALSE(p.database.getGuid("assets/own.txt").empty());
 }

@@ -16,11 +16,11 @@ import re
 import subprocess
 from pathlib import Path
 
+import ui_input
 from harness import Editor, find_entities, entity_id_of
 
 REPO = Path(__file__).resolve().parents[3]
 EDITOR = {"project": REPO / "tools" / "fixtures" / "prefab-runtime"}
-TIMEOUT = 600
 CI = True
 
 SCENE = "Main Scene.scene"
@@ -99,7 +99,7 @@ async def test_diff_defaults_to_base(ed: Editor):
         # the Scene Diff window names the baseline BASE (evidence for the window's change)
         await ed.call("tool_groups", enable=["editor_ux"])
         await ed.call("run_command", id="window.vcs.sceneDiff")
-        await ed.call("wait", frames=30)
+        await ui_input.frames(ed, 30)
         shots = Path(os.environ["JASPER_MCP_SHOTS_DIR"])
         shots.mkdir(parents=True, exist_ok=True)
         await ed.screenshot("editor", path=str(shots / "svn-scene-diff.png"), max_width=1600)

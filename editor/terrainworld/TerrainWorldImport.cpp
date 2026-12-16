@@ -16,6 +16,8 @@
 #include "terrain/TerrainRawIO.h"
 #include "terrainworld/TerrainWorldFiles.h"
 #include "util/FileUtils.h"
+#include "util/Scheduler.h"
+#include "util/TestJobHold.h"
 
 #include "tinyexr.h"
 
@@ -379,9 +381,19 @@ std::shared_ptr<TerrainWorldImportTask> jasperengine::editor::startTerrainWorldI
         work->task->finish();
         done(result);
     };
-    auto job = [work, finish]() {
+    const bool held = testJobHeld(project->getProjectPath());
+    auto job = [work, finish, held, project]() {
         runImport(*work);
-        getEditorHost().enqueueMainThreadTask(finish);
+        if (held && work->result.ok) {
+            // Leave the staged tiles for an in-flight cancel. The worker is free.
+            editor::scheduler().every(1.0, [work, finish, project]() {
+                if (!work->task->cancelRequested() && testJobHeld(project->getProjectPath())) return;
+                editor::scheduler().current().cancel();
+                finish();
+            }, TimeDomain::Frames);
+        } else {
+            getEditorHost().enqueueMainThreadTask(finish);
+        }
     };
     if (jobs::hasSystem()) {
         jobs::enqueueDetached(job, jobs::Lane::Background, "terrain-world-import");

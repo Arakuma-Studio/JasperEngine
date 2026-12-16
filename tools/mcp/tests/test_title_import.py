@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 from harness import Editor
+from job_result import wait_job
 
 CI = True
 REPO = Path(__file__).resolve().parents[3]
@@ -48,8 +49,9 @@ async def test_fixtures_import_and_render(ed: Editor):
         ed.check_eq(report.get("kind"), "pachislop", f"{name}: the kind is detected by content")
         doc = json.loads((ed.project / path).read_text())
         ed.check_eq(len(doc.get("import_notes", [])), len(report.get("notes", [])), f"{name}: the document keeps the report's lines")
-        r = await ed.call_raw("render_title", {"path": path, "image": "none"})
-        ed.check(not r.is_error, f"{name} renders: {r.text[:400]}")
+        job = await wait_job(ed, await ed.call("render_title", path=path, image="none"))
+        ed.check_eq(job["status"], "succeeded", f"{name}: {job}")
+        ed.check_eq(job.get("result", job)["flat"], False, f"{name} rendered visible artwork")
 
 
 async def test_assets_fonts_and_reimport(ed: Editor):

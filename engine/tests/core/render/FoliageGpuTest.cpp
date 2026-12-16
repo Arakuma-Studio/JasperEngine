@@ -456,11 +456,14 @@ TEST_F(FoliageGpu, FadeBandShowsNoCellRing){
     // close enough to be a wall: a cell's edge would be the only step in it
     for (int i = -40; i <= 40; i++) points.emplace_back(static_cast<float>(i) * 1.5f, 0.0f);
     plant(1, points);
-    component().billboardStart = 30.0f;
+    // Centre the wall in the 30 to 50 metre mesh-to-impostor fade.
+    component().billboardStart = 50.0f;
     component().fadeLength = 20.0f;
     look(Vector3(0.0f, 12.0f, 40.0f), Vector3(0.0f, 5.0f, 0.0f));
     ASSERT_TRUE(render());
+    ASSERT_GT(stats().meshTrees, 0u) << "an impostor-only wall hides a broken fade";
     const ImageData image = captureTarget();
+    ASSERT_EQ(image.pixels.size(), (size_t)image.width * image.height * 4);
     double largest = 0.0;
     std::vector<double> columns(image.width, 0.0);
     for (int y = image.height / 4; y < image.height * 3 / 4; y++){
@@ -598,14 +601,17 @@ TEST_F(MeshRaycastFoliageGpu, GrassIsOptIn){
     ASSERT_TRUE(render());
 
     MeshRaycastOptions options;
-    const MeshRaycastHit plain = MeshRaycast::raycast(&scene, Vector3(0.0f, 0.5f, 10.0f), Vector3(0.0f, 0.0f, -1.0f), 30.0f, LAYER_MASK_DEFAULT_RAYCAST, options);
-    EXPECT_FALSE(plain.hit && plain.foliageId != 0) << "the default kinds leave details out";
-
     options.kinds = MeshRaycast::ALL | MeshRaycast::DETAIL;
     bool found = false;
     for (int i = -12; i <= 12 && !found; i++){
-        const MeshRaycastHit hit = MeshRaycast::raycast(&scene, Vector3(static_cast<float>(i) * 0.5f, 0.5f, 10.0f), Vector3(0.0f, 0.0f, -1.0f), 30.0f, LAYER_MASK_DEFAULT_RAYCAST, options);
+        const Vector3 origin(static_cast<float>(i) * 0.5f, 0.5f, 10.0f);
+        const Vector3 direction(0.0f, 0.0f, -1.0f);
+        const MeshRaycastHit hit = MeshRaycast::raycast(&scene, origin, direction, 30.0f, LAYER_MASK_DEFAULT_RAYCAST, options);
         found = hit.hit && hit.entity == terrain->getEntity() && hit.kind == PickKind::DETAIL && hit.prototype == 0;
+        if (found){
+            const MeshRaycastHit plain = MeshRaycast::raycast(&scene, origin, direction, 30.0f);
+            EXPECT_FALSE(plain.hit && plain.kind == PickKind::DETAIL) << "the default kinds leave details out";
+        }
     }
     EXPECT_TRUE(found) << "asked for, a ray through grass finds one";
 }

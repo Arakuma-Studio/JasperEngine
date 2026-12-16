@@ -9,13 +9,11 @@
 #include "util/CrashHandler.h"
 #include "log/LogSinks.h"
 
-#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <string>
-#include <thread>
 
 using namespace jasperengine;
 
@@ -60,7 +58,7 @@ int main(int argc, char** argv) {
     }
     if (inSink) {
         Logger::write(LogLevel::Warn, logCategoryEditor(), "crash now");
-        std::this_thread::sleep_for(std::chrono::seconds(5));
+        Logger::flush();
         return 1;
     }
     crash();

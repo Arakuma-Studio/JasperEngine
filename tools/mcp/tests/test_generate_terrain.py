@@ -4,9 +4,11 @@ import hashlib
 import json
 
 from harness import Editor
+from job_result import job_reply, wait_job
 
 CI = True
-EDITOR = {"create": True, "name": "Generate Terrain Test"}
+HOLD = ".job-hold"
+EDITOR = {"create": True, "name": "Generate Terrain Test", "env": {"JASPER_TEST_JOB_HOLD": HOLD}}
 TIMEOUT = 900
 
 SIZE = 200
@@ -172,40 +174,37 @@ async def test_job(ed: Editor):
     sid, terrain = await scene_with_terrain(ed, "Job")
     await seed_height(ed, sid, terrain, 129)
     started = await ed.call("generate_terrain", scene=sid, entity=terrain, preset="plains", seed=2, wait=False)
-    job = started["job_id"]
-    for _ in range(600):
-        state = await ed.call("get_job", job_id=job)
-        if state["status"] != "running":
-            break
-        await ed.call("wait", seconds=0.1)
+
+    state = (await job_reply(ed, started["job_id"])).structured
     ed.check_eq(state["status"], "succeeded", str(state))
 
     # T1's map files follow an edit a second later: a scene save writes what is pending first, so the files
     # compared are the run's alone
     await ed.call("save_scene", scene=sid)
     before = map_files(ed)
-    big = await ed.call("generate_terrain", scene=sid, entity=terrain, preset="alpine", seed=2, wait=False, resolution=1024)
-    await ed.call("cancel_job", job_id=big["job_id"])
-    for _ in range(600):
-        state = await ed.call("get_job", job_id=big["job_id"])
-        if state["status"] != "running":
-            break
-        await ed.call("wait", seconds=0.1)
-    ed.check_eq(state["status"], "cancelled", str(state))
+    # Hold the replacement map until Cancel so even a fast evaluation cannot commit first.
+    hold = ed.project / HOLD
+    hold.touch()
+    try:
+        job = await ed.call("generate_terrain", scene=sid, entity=terrain, preset="alpine", seed=2, wait=False, resolution=65)
+        await ed.call("cancel_job", job_id=job["job_id"])
+        state = (await job_reply(ed, job["job_id"])).structured
+        ed.check_eq(state["status"], "cancelled", str(state))
+    finally:
+        hold.unlink(missing_ok=True)
     await ed.call("save_scene", scene=sid)
     ed.check_eq(map_files(ed), before, "cancel writes nothing")
 
-    # erode_existing reads the heights: a sculpt during the run makes it fail
-    busy = await ed.call("generate_terrain", scene=sid, entity=terrain, preset="erode_existing", seed=2, wait=False)
-    await ed.call("sculpt_terrain", scene=sid, entity=terrain, strokes=[{"mode": "raise", "points": [[0, 0]], "size": 30, "strength": 1, "falloff": "constant", "seconds_per_point": 0.2}])
-    for _ in range(1200):
-        state = await ed.call("get_job", job_id=busy["job_id"])
-        if state["status"] != "running":
-            break
-        await ed.call("wait", seconds=0.05)
-    # The run can finish before the sculpt lands on a fast machine: only a late sculpt can be caught
-    if state["status"] == "failed":
-        ed.check("terrain-changed" in json.dumps(state) or "changed while" in json.dumps(state), str(state))
+    # Both calls run on the main thread in one batch, before the worker can commit its result there.
+    batch = await ed.batch([
+        ("generate_terrain", {"scene": sid, "entity": terrain, "preset": "erode_existing", "seed": 2, "wait": False}),
+        ("sculpt_terrain", {"scene": sid, "entity": terrain, "strokes": [
+            {"mode": "raise", "points": [[0, 0]], "size": 30, "strength": 1, "falloff": "constant", "seconds_per_point": 0.2}]}),
+    ])
+    ed.check_eq(batch["succeeded"], 2, str(batch))
+    state = (await job_reply(ed, batch["results"][0]["structured"]["job_id"])).structured
+    ed.check_eq(state["status"], "failed", str(state))
+    ed.check("terrain-changed" in json.dumps(state) or "changed while" in json.dumps(state), str(state))
 
     await ed.call("play", action="start", scene=sid)
     try:
@@ -222,5 +221,8 @@ async def test_every_preset_dry_runs(ed: Editor):
     # paint_by_slope paints layer 1, which it does not mark optional: the terrain needs it (R30)
     await ed.call("set_properties", scene=sid, entity=terrain, values={"terrain": {"surfaceLayers": [{}, {}]}})
     for preset in ("rolling_hills", "mountains", "alpine", "canyons", "islands", "dunes", "plateaus", "plains", "erode_existing", "paint_by_slope"):
-        result = await ed.call_raw("generate_terrain", {"scene": sid, "entity": terrain, "preset": preset, "dry_run": True, "seed": 1, "max_width": 64})
-        ed.check(not result.is_error, f"{preset}: {result.text}")
+        reply = await ed.call("generate_terrain", scene=sid, entity=terrain, preset=preset, dry_run=True, seed=1, max_width=64)
+        job = await wait_job(ed, reply)
+        result = job.get("result", job)
+        ed.check(job["status"] == "succeeded" and result["dry_run"] and result["hash"],
+                 f"{preset} must evaluate at least one map in a dry run: {str(job)[:350]}")

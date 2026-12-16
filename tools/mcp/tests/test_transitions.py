@@ -136,8 +136,7 @@ async def test_lua_api(ed: Editor):
         values = await lua(ed, "return type(Transition.play), type(Transition.loadScene), TransitionKind.IRIS, TransitionKind.FADE, "
                                "type(PixelFX.glitch), Transition.active, Transition.phase")
         ed.check_eq(values, ["function", "function", 0, 6, "function", False, "none"])
-        bad = await ed.call_raw("eval_lua", {"code": "Transition.play('swirl', 1)"})
-        ed.check(bad.is_error or "pixel_dissolve" in bad.text, f"an unknown kind names the kinds: {bad.text[:300]}")
+        await ed.check_error("eval_lua", code="Transition.play('swirl', 1)", contains="pixel_dissolve")
     finally:
         await stop(ed)
 

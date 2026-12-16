@@ -3,6 +3,10 @@
 
 #include "localization/StringTableDocument.h"
 #include "AssetDatabase.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../engine/tests/core/support/ManualClock.h"
+    #include "../tests/asset/LinkedEntryLimit.h"
+#endif
 #include "io/AtomicFile.h"
 
 #include "Out.h"
@@ -616,8 +620,18 @@ struct editor::AssetDatabase::LinkTable {
 };
 
 namespace {
-    constexpr size_t DEFAULT_LINKED_ENTRY_LIMIT = 500000;
-    std::atomic<size_t> linkedEntryLimit{DEFAULT_LINKED_ENTRY_LIMIT};
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    using MetaRestoreClock = jasperengine::test::ManualClock;
+#else
+    using MetaRestoreClock = std::chrono::steady_clock;
+#endif
+
+    size_t linkedEntryLimit() {
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        if (editor::test::LinkedEntryLimit::active) return editor::test::LinkedEntryLimit::active;
+#endif
+        return 500000; // S68 R7
+    }
 
     bool inSkippedDirectory(const fs::path& relative) {
         for (const fs::path& part : relative) {
@@ -638,22 +652,9 @@ namespace {
     }
 }
 
-void editor::AssetDatabase::setLinkedEntryLimitForTesting(size_t limit) {
-    linkedEntryLimit = limit ? limit : DEFAULT_LINKED_ENTRY_LIMIT;
-}
-
-namespace {
-    constexpr std::chrono::milliseconds DEFAULT_META_RESTORE_DELAY{1000};
-    std::atomic<std::chrono::milliseconds::rep> metaRestoreDelayMs{DEFAULT_META_RESTORE_DELAY.count()};
-}
-
-void editor::AssetDatabase::setMetaRestoreDelayForTesting(std::chrono::milliseconds delay) {
-    metaRestoreDelayMs = delay.count() >= 0 ? delay.count() : DEFAULT_META_RESTORE_DELAY.count();
-}
-
 bool editor::AssetDatabase::isMetaRestoreDue() const {
     std::lock_guard<std::recursive_mutex> lock(mutex);
-    const auto now = std::chrono::steady_clock::now();
+    const auto now = MetaRestoreClock::now();
     return std::any_of(metaRestores.begin(), metaRestores.end(), [now](const auto& pending) { return pending.second <= now; });
 }
 
@@ -679,7 +680,7 @@ void editor::AssetDatabase::installLinks(std::shared_ptr<const LinkTable> table)
             }
         }
         if (table->truncated && warnedLinks.insert(std::string()).second) {
-            Out::warning("The folders linked into the project hold more than %zu entries: the asset database stops there", linkedEntryLimit.load());
+            Out::warning("The folders linked into the project hold more than %zu entries: the asset database stops there", linkedEntryLimit());
         }
     }
     if (same) return;
@@ -1819,7 +1820,7 @@ void editor::AssetDatabase::collectLinks(std::set<std::string>& pending, std::ve
     const fs::path realProject = safewrite::resolvedPath(projectPath);
     if (realProject.empty()) return;
     const WalkPaths walkPaths(projectPath);
-    size_t budget = linkedEntryLimit.load();
+    size_t budget = linkedEntryLimit();
     bool stopped = false;
     auto typeOfPath = [&](const std::string& relative) {
         const AssetTypeInfo* info = AssetTypes::find(relative, assetsDir);
@@ -2548,8 +2549,8 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
     bool dirty = false;
     forgetWritableFolders();
     installLinks(scan.links);
-    const auto now = std::chrono::steady_clock::now();
-    const std::chrono::milliseconds metaRestoreDelay{metaRestoreDelayMs.load()};
+    const auto now = MetaRestoreClock::now();
+    constexpr std::chrono::seconds metaRestoreDelay{1};
     // the identity a tracked file lost written again: it is still the same asset
     auto restoreIdentity = [&](const std::string& relative, const Entry& known, bool fileSame, bool overwriteFileGuid, std::optional<SeenStamp> seen) {
         Entry updated = known;

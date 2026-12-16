@@ -8,7 +8,7 @@
 
 #include <gtest/gtest.h>
 
-#include <map>
+#include <algorithm>
 
 namespace VoxelClipboxTest_cpp {
 
@@ -34,21 +34,20 @@ namespace {
                 }
             }
         }
+        // Every pair of 26-neighbours shares a 2x2x2 cube. All the cells in a cube are
+        // neighbours, so checking its range covers every face, edge and corner.
         for (int z = 0; z < cells.z; z++) {
+            const size_t dz = z + 1 < cells.z ? static_cast<size_t>(cells.x) * cells.y : 0;
             for (int y = 0; y < cells.y; y++) {
+                const size_t dy = y + 1 < cells.y ? static_cast<size_t>(cells.x) : 0;
                 for (int x = 0; x < cells.x; x++) {
-                    const int mine = owner[at(x, y, z)];
-                    ASSERT_NE(mine, -1) << "hole at " << x << " " << y << " " << z;
-                    ASSERT_LT(mine, levels);
-                    for (int dz = -1; dz <= 1; dz++) {
-                        for (int dy = -1; dy <= 1; dy++) {
-                            for (int dx = -1; dx <= 1; dx++) {
-                                const int nx = x + dx, ny = y + dy, nz = z + dz;
-                                if (nx < 0 || ny < 0 || nz < 0 || nx >= cells.x || ny >= cells.y || nz >= cells.z) continue;
-                                ASSERT_LE(std::abs(mine - owner[at(nx, ny, nz)]), 1);
-                            }
-                        }
-                    }
+                    const size_t dx = x + 1 < cells.x ? 1 : 0;
+                    const int8_t* p = &owner[at(x, y, z)];
+                    const auto range = std::minmax({p[0], p[dx], p[dy], p[dx + dy],
+                                                    p[dz], p[dz + dx], p[dz + dy], p[dz + dx + dy]});
+                    ASSERT_GE(range.first, 0) << "hole in cube at " << x << " " << y << " " << z;
+                    ASSERT_LT(range.second, levels);
+                    ASSERT_LE(range.second - range.first, 1) << "level jump in cube at " << x << " " << y << " " << z;
                 }
             }
         }

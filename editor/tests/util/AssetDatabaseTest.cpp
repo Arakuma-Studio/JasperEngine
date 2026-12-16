@@ -7,6 +7,7 @@
 
 #include "util/AssetDatabase.h"
 
+#include "support/ManualClock.h"
 #include "TempDir.h"
 #include "LogCapture.h"
 #include "io/AtomicFile.h"
@@ -491,6 +492,7 @@ TEST_F(AssetDatabaseTest, RefreshSeesRemovedFiles){
 TEST_F(AssetDatabaseTest, RefreshSeesMovedFiles){
     project.write("a.prefab", prefab(assetDatabaseGuidA));
     open();
+    database.waitForBackgroundWork();
     std::filesystem::rename(project.file("a.prefab"), project.file("moved/a.prefab"));
     const std::vector<AssetDatabaseChange> changes = database.refresh();
     ASSERT_EQ(changes.size(), 1u);
@@ -546,26 +548,28 @@ TEST_F(AssetDatabaseTest, AFolderDeletedFileByFileMetaFirstLeavesNothingBehind){
 // A meta deleted alone comes back with its GUID: from the next refresh due after the one that
 // found it gone, and not while other files of its folder change (a delete going on there)
 TEST_F(AssetDatabaseTest, AMetaDeletedAloneIsWrittenAgainOnceItsFolderIsQuiet){
-    struct NoDelay {
-        NoDelay(){ AssetDatabase::setMetaRestoreDelayForTesting(std::chrono::milliseconds(0)); }
-        ~NoDelay(){ AssetDatabase::setMetaRestoreDelayForTesting(std::chrono::seconds(1)); }
-    } noDelay;
     project.write("extra/icon.png", "png");
     project.write("extra/a.prefab", prefab(assetDatabaseGuidA));
     open();
     const std::string icon = database.getGuid("extra/icon.png");
     ASSERT_FALSE(icon.empty());
 
+    ManualClock clock;
     std::filesystem::remove(project.file("extra/icon.png.meta"));
     EXPECT_TRUE(database.refresh().empty());
     EXPECT_FALSE(project.exists("extra/icon.png.meta")) << "written by the refresh that found it gone";
     EXPECT_EQ(database.getGuid("extra/icon.png"), icon) << "still the same asset meanwhile";
+    clock.elapsed = std::chrono::milliseconds(999);
+    EXPECT_FALSE(database.isMetaRestoreDue());
+    clock.elapsed += std::chrono::milliseconds(1);
     EXPECT_TRUE(database.isMetaRestoreDue());
 
     std::filesystem::remove(project.file("extra/a.prefab"));
     EXPECT_EQ(count(database.refresh(), AssetDatabaseChange::Type::Removed), 1u);
     EXPECT_FALSE(project.exists("extra/icon.png.meta")) << "written while another file of its folder went";
+    EXPECT_FALSE(database.isMetaRestoreDue());
 
+    clock.elapsed += std::chrono::seconds(1);
     const std::vector<AssetDatabaseChange> changes = database.refresh();
     ASSERT_EQ(changes.size(), 1u);
     EXPECT_EQ(changes[0].type, AssetDatabaseChange::Type::Modified);
@@ -632,6 +636,7 @@ TEST_F(AssetDatabaseTest, MoveAssetsKeepsTheGuids){
     project.write("dir/a.prefab", prefab(assetDatabaseGuidA));
     project.write("dir/b.prefab", prefab(assetDatabaseGuidB));
     open();
+    database.waitForBackgroundWork();
     std::filesystem::rename(project.file("dir"), project.file("other"));
     const std::vector<AssetDatabaseChange> changes = database.moveAssets(project.path() / "dir", project.path() / "other");
     EXPECT_EQ(count(changes, AssetDatabaseChange::Type::Moved), 2u);
@@ -642,6 +647,7 @@ TEST_F(AssetDatabaseTest, MoveAssetsKeepsTheGuids){
 TEST_F(AssetDatabaseTest, RenamingAwayFromAnAssetTypeRemovesTheAsset){
     project.write("a.prefab", prefab(assetDatabaseGuidA));
     open();
+    database.waitForBackgroundWork();
     std::filesystem::rename(project.file("a.prefab"), project.file("a.bak"));
     const std::vector<AssetDatabaseChange> changes = database.moveAssets(project.path() / "a.prefab", project.path() / "a.bak");
     ASSERT_EQ(changes.size(), 1u);
@@ -703,6 +709,7 @@ TEST_F(AssetDatabaseTest, ImportingACopyGivesItANewGuidAndRedoRepeatsIt){
 TEST_F(AssetDatabaseTest, ImportingAFileWhoseTwinIsGoneTreatsItAsMoved){
     project.write("a.prefab", prefab(assetDatabaseGuidA));
     open();
+    database.waitForBackgroundWork();
     std::filesystem::rename(project.file("a.prefab"), project.file("b.prefab"));
     const std::vector<AssetDatabaseChange> changes = database.importAssets(project.path() / "b.prefab");
     ASSERT_EQ(changes.size(), 1u);

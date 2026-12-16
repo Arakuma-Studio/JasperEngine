@@ -633,11 +633,11 @@ TEST_F(InputTest, MultiTouchLiftingOneFingerKeepsTheOther){
     EXPECT_TRUE(b->IsPseudoClassSet("hover"));
     Engine::systemTouchEnd(7, touchBX, touchBY);
     EXPECT_FALSE(b->IsPseudoClassSet("active"));
+    a->RemoveEventListener(Rml::EventId::Click, &clicks);
+    b->RemoveEventListener(Rml::EventId::Click, &clicks);
     ASSERT_EQ(clicks.events.size(), 2u) << "each finger clicks its element";
     EXPECT_EQ(clicks.events[0], "click:2:touch") << "D1: a finger is pointer fingerId + 2";
     EXPECT_EQ(clicks.events[1], "click:9:touch");
-    a->RemoveEventListener(Rml::EventId::Click, &clicks);
-    b->RemoveEventListener(Rml::EventId::Click, &clicks);
 }
 
 TEST_F(InputTest, PointerEventsOfTheMouseAndFingers){

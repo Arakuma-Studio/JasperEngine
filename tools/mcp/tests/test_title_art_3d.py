@@ -6,9 +6,9 @@ options with stats_3d, try on 3D fields, the 3D ops through edit_title, get_titl
 stats_3d, check_title's 3d group and export_title format glb."""
 
 import json
-import time
 
 from harness import Editor
+from job_result import job_reply, wait_job
 
 CI = True
 EDITOR = {"create": True, "name": "Title Art 3D"}
@@ -31,16 +31,11 @@ async def render(ed: Editor, args: dict):
     """render_title, waiting for its job when the render outlasts the call (a cold environment or
     new programs drawn a frame apart)."""
     r = await ed.call_raw("render_title", args)
-    job = (r.structured or {}).get("job_id") if not r.is_error else None
-    if not job:
-        return r
-    deadline = time.monotonic() + TIMEOUT
-    state = await ed.call("get_job", job_id=job)
-    while state.get("status") == "running" and time.monotonic() < deadline:
-        state = await ed.call("get_job", job_id=job)
-    ed.check_eq(state.get("status"), "succeeded", f"the render job: {state}")
-    # the finished render is cached: asked again, it answers with the image at once
-    return await ed.call_raw("render_title", args)
+    if not r.is_error and (r.structured or {}).get("status") == "running":
+        r = await job_reply(ed, r.structured["job_id"])
+    ed.check(not r.is_error and (r.structured or {}).get("status") == "succeeded", f"the render: {r.text[:300]}")
+    r.structured = r.structured.get("result", r.structured)
+    return r
 
 
 async def create3D(ed: Editor, path: str) -> None:
@@ -172,8 +167,10 @@ async def test_export_cooks_realtime_3d(ed: Editor):
     async def export(name: str):
         out = ed.scratch.root / name
         r = await ed.call_raw("build_project", {"mode": "source", "output_dir": str(out), "platform": "linux", "backends": ["opengl"],
-                                                "allow_missing_assets": True, "overwrite": True, "timeout_seconds": 900})
-        ed.check(not r.is_error and (r.structured or {}).get("status") == "succeeded", f"the export: {r.text[:400]}")
+                                                "allow_missing_assets": True, "overwrite": True})
+        ed.check(not r.is_error, f"the export: {r.text[:400]}")
+        job = await wait_job(ed, r.structured)
+        ed.check_eq(job["status"], "succeeded", f"the export: {job.get('message')}")
         return out
 
     await ed.call("set_project_settings", values={"title_art.frame_budget_ms": {"desktop": 3.5}, "title_art.reference_height": 1440})

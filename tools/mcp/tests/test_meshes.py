@@ -26,7 +26,6 @@ Runs in one new empty project; tests run in order and share the editor.
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
 import math
@@ -37,6 +36,7 @@ from pathlib import Path
 import harness
 import pngdiff
 from harness import Editor
+from job_result import job_reply
 
 CI = True
 EDITOR = {"create": True, "name": "Meshes CI"}
@@ -157,9 +157,9 @@ async def test_capture_model_lods_of_a_gameobject(ed: Editor):
     ed.check_eq(data["source"], "renderer")
     check_levels(ed, data, "entity")
     ed.check(r.images and r.images[0][0].startswith(b"\x89PNG"), "the tiles come back as one PNG")
-    # the forced levels are given back: the mesh selects its level again
-    got = await ed.call("get_entity", scene=s["scene"], entity=s["sphere"], components=["mesh"])
-    ed.check("mesh" in got["components"], got)
+    got = await ed.call("eval_lua", scene=s["scene"], allow_edit_mode=True,
+                        code=f"return object({s['sphere']}, 'Mesh').forcedLod")
+    ed.check_eq(got["values"], [-1], "the sphere selects its own level again after capture")
 
 
 async def test_render_stats_count_levels(ed: Editor):
@@ -532,7 +532,7 @@ async def test_material_draw_modes(ed: Editor):
             for _ in range(40):
                 if "still compiling" not in r.get("next", ""):
                     break
-                await ed.call("wait", frames=5)
+                await ed.call("wait", frames=1)
                 r = await ed.call("set_scene_camera", scene=s["scene"])
             shot = central_box(await ed.screenshot("scene", scene=s["scene"]))
             ed.check(box_difference(shaded, shot) > 3.0, f"{key} draws something else than Shaded ({shot[:2]} vs {shaded[:2]})")
@@ -584,7 +584,9 @@ async def test_bake_mesh_colors_model_has_color0(ed: Editor):
     ed.check(prims and all("COLOR_0" in p["attributes"] for p in prims), f"every primitive has COLOR_0: {[p['attributes'] for p in prims]}")
     made = await ed.call("set_model", scene=s["scene"], create={"name": "Baked", "position": [3, 0, 0]}, path="models/checker_painted.glb")
     info = await ed.call("get_model_info", scene=s["scene"], entity=made["model"]["id"])
-    ed.check(all(t["has_vertex_colors"] and not t["painted"] for t in info["vertex_colors"]), f"its own colors, nothing painted: {info['vertex_colors']}")
+    colors = info["vertex_colors"]
+    ed.check_eq(len(colors), len(prims), "one imported color target per baked primitive")
+    ed.check(all(t["has_vertex_colors"] and not t["painted"] for t in colors), f"its own colors, nothing painted: {colors}")
 
 
 async def test_mesh_colors_cli_schema_offline(ed: Editor):
@@ -818,16 +820,6 @@ async def test_a_script_assigns_a_mesh_asset(ed: Editor):
     ed.check(abs(value["width"] - 3.0) < 0.01, f"the torus (radius 1, ring 0.5) at once: {r}")
 
 
-async def finished_mesh_job(ed: Editor, job_id: str):
-    for _ in range(600):
-        job = await ed.call_raw("get_job", {"job_id": job_id})
-        if job.value["status"] != "running":
-            break
-        await asyncio.sleep(0.1)
-    ed.check_eq(job.value["status"], "succeeded", job.text)
-    return job
-
-
 async def test_baked_ao_jobs_snapshot_the_target_before_a_rename(ed: Editor):
     """The batch renames the receiver before the main thread handles either job's completion."""
     sid = (await ed.call("create_scene", name="AOJobSnapshot", type="3D"))["scene"]["id"]
@@ -841,7 +833,8 @@ async def test_baked_ao_jobs_snapshot_the_target_before_a_rename(ed: Editor):
     ])
     ed.check_eq(batch["succeeded"], 3, f"{batch}")
     for started in batch["results"][:2]:
-        job = await finished_mesh_job(ed, started["structured"]["job_id"])
+        job = await job_reply(ed, started["structured"]["job_id"])
+        ed.check_eq(job.value["status"], "succeeded", job.text)
         entity = job.value["result"]["entity"]
         ed.check_eq(entity["name"], "Before", f"{started['tool']} identifies its original input")
         ed.check_eq(entity["id"], floor, "the submitted receiver")
@@ -903,7 +896,8 @@ async def test_baked_ao_texture_preview_guard_and_assignment(ed: Editor):
     file = ed.project / path
     before = await occlusion_texture()
     queued = await ed.call(tool, args, dry_run=True, size=257, rays=1, wait=False)
-    job = await finished_mesh_job(ed, queued["job_id"])
+    job = await job_reply(ed, queued["job_id"])
+    ed.check_eq(job.value["status"], "succeeded", job.text)
     isolated = job.value["result"]
     ed.check_eq(isolated["stats"]["min"], 1, "self scope ignores the block")
     ed.check(job.images and pngdiff.decode(job.images[0][0])[:2] == (256, 256), "get_job returns a bounded preview")

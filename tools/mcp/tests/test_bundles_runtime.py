@@ -29,6 +29,7 @@ from pathlib import Path
 import build_cache
 import harness
 from harness import Editor, skip
+from job_result import wait_build, wait_job
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_build_method import png_bytes  # noqa: E402
@@ -226,7 +227,8 @@ async def test_bundles_in_a_real_player(ed: Editor):
         await real.call("set_project_settings", values={"player.identifier": "com.jasper.bundlesreal"})
         # the player build: base only, stamp PLAYER_STAMP
         out = real.scratch.root / "game"
-        r = await real.call("build_project", output_dir=str(out), mode="player", platform="linux", timeout_seconds=1200)
+        r = await real.call("build_project", output_dir=str(out), mode="player", platform="linux")
+        r = await wait_job(real, r)
         real.check_eq(r["status"], "succeeded", f"{r}")
         index = json.loads((out / "bundles" / "index.json").read_text())
         real.check_eq(index["bundles"], ["base"], "the minigame and bonus bundles are download-only")
@@ -540,7 +542,8 @@ async def test_protected_content_in_a_real_player(ed: Editor):
             kept.append(line)
         signing_file.write_text("".join(kept))
         clear = real.scratch.root / "clear-game"
-        r = await real.call("build_project", output_dir=str(clear), mode="player", platform="linux", timeout_seconds=1200)
+        r = await real.call("build_project", output_dir=str(clear), mode="player", platform="linux")
+        r = await wait_job(real, r)
         real.check_eq(r["status"], "succeeded", f"{r}")
         real.check_eq(r["result"].get("protection"), "none", f"{r}")
         signing_file.write_text(listed)
@@ -548,7 +551,8 @@ async def test_protected_content_in_a_real_player(ed: Editor):
                                                         "android.allowed_signing_certificates": ["ab" * 32]})
         await real.call("save_project")
         clear_again = real.scratch.root / "clear-game-settings-off"
-        r = await real.call("build_project", output_dir=str(clear_again), mode="player", platform="linux", timeout_seconds=1200)
+        r = await real.call("build_project", output_dir=str(clear_again), mode="player", platform="linux")
+        r = await wait_job(real, r)
         real.check_eq(r["status"], "succeeded", f"{r}")
         real.check_eq(r["result"].get("protection"), "none", f"{r}")
         compared = 0
@@ -566,7 +570,8 @@ async def test_protected_content_in_a_real_player(ed: Editor):
         await real.call("set_project_settings", values={"player.protect_content": True, "player.strip_lua_line_numbers": False})
         await real.call("save_project")
         out = real.scratch.root / "protected-game"
-        r = await real.call("build_project", output_dir=str(out), mode="player", platform="linux", timeout_seconds=1200)
+        r = await real.call("build_project", output_dir=str(out), mode="player", platform="linux")
+        r = await wait_job(real, r)
         real.check_eq(r["status"], "succeeded", f"{r}")
         real.check_eq(r["result"].get("protection"), "basic", f"{r}")
         protected_build = r
@@ -755,11 +760,10 @@ async def test_protected_compile_build_in_a_real_game(ed: Editor):
         return found[-1].read_text()
 
     async def compile_build(game: Editor, out: Path) -> dict:
+        cursor = (await game.call("read_console", limit=1))["next_cursor"]
         job = await game.call("build_project", mode="player", platform="linux", output_dir=str(out), method="compile",
                               build_jobs=harness.build_jobs(), timeout_seconds=30)
-        while job["status"] == "running":
-            await asyncio.sleep(10)
-            job = await game.call("get_job", job_id=job["job_id"])
+        job = await wait_build(game, job, cursor)
         game.check_eq(job["status"], "succeeded", f"{job.get('message')} {job.get('result', {}).get('errors')}")
         game.check_eq(job["result"]["method_used"], "compile", f"{job}")
         game.check_eq(job["result"].get("protection"), "stronger", f"{job}")

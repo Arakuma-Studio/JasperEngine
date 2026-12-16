@@ -35,9 +35,12 @@ namespace {
             bench.camera->activate();
             Engine::setScene(bench.scene.get());
             bench.setPose(0);
-            Scene* current = bench.scene.get();
-            ASSERT_TRUE(GpuEnvironment::runFrames([current]() {
-                return !current->getSystem<FoliageSystem>()->hasPendingUpdates() && current->getSystem<RenderSystem>()->isAllLoaded();
+            ASSERT_TRUE(GpuEnvironment::runFrames([&bench]() {
+                if (bench.foliage->hasPendingUpdates()) {
+                    bench.foliage->waitForJobs();
+                    return false;  // the next frame applies the finished cells
+                }
+                return bench.scene->getSystem<RenderSystem>()->isAllLoaded();
             }, 2000));
 
             uint64_t seenDetails = 0;

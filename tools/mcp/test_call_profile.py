@@ -51,6 +51,8 @@ class CallLogSummary(unittest.TestCase):
         rows, bad = call_profile.load_call_log(self.log)
         self.assertEqual(len(rows), 11)
         self.assertEqual(bad, 1)
+        means = {s["tool"]: s["mean_result_bytes"] for s in call_profile.summarize_calls(rows)}
+        self.assertEqual(means["set_properties"], 177.5)
         self.assertEqual([r["tool"] for r in rows[:3]], ["editor_status", "screenshot", "set_properties"])
 
     def test_printed_table(self):

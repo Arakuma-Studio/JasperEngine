@@ -173,14 +173,15 @@ TEST(CompatSelector, ForkFeatures){
 }
 
 TEST(CompatSelector, SpecificityOfLevel4){
-    auto spec = [](const char* css){
-        std::optional<SelectorList> list = SelectorRewriter::parseList(css);
-        return list ? SelectorRewriter::specificity((*list)[0]) : 0u;
+    auto expectSpecificity = [](const char* css, uint32_t expected){
+        const auto list = SelectorRewriter::parseList(css);
+        ASSERT_TRUE(list && !list->empty()) << css;
+        EXPECT_EQ(SelectorRewriter::specificity((*list)[0]), expected) << css;
     };
-    EXPECT_EQ(spec(":where(#a, .b)"), 0u);
-    EXPECT_EQ(spec(":is(#a, .b)"), 1000000u);
-    EXPECT_EQ(spec("li:has(> .a, #b)"), 10000u + 1000000u);
-    EXPECT_EQ(spec(":nth-child(2 of .a, #b)"), 100000u + 1000000u);
+    expectSpecificity(":where(#a, .b)", 0u);
+    expectSpecificity(":is(#a, .b)", 1000000u);
+    expectSpecificity("li:has(> .a, #b)", 10000u + 1000000u);
+    expectSpecificity(":nth-child(2 of .a, #b)", 100000u + 1000000u);
 }
 
 TEST(CompatSelector, Specificity){

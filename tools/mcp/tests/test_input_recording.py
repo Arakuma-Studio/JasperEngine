@@ -13,7 +13,6 @@ first checkpoint). Play runs with a fixed 1/60 s step. The player test needs JAS
 (the run's shared glcore runtime, tools/mcp/build_cache.py).
 """
 
-import asyncio
 import hashlib
 import json
 import os
@@ -23,6 +22,7 @@ from pathlib import Path
 
 import build_cache
 from harness import Editor, skip
+from job_result import wait_job
 
 CI = True
 EDITOR = {"create": True, "name": "Input Recording CI"}
@@ -111,10 +111,14 @@ async def disarm(ed: Editor) -> None:
 
 
 async def wait_for_file(ed: Editor, path, what: str) -> None:
-    deadline = time.monotonic() + 60
-    while not path.is_file():
-        ed.check(time.monotonic() < deadline, f"{what}: no {path}")
-        await asyncio.sleep(0.2)
+    relative = path.relative_to(ed.project).as_posix()
+    for _ in range(120):
+        record = (await ed.call("get_play_state")).get("record_input", {})
+        ed.check(not record.get("error"), f"{what}: {record}")
+        if record.get("last_file") == relative:
+            ed.check(path.is_file(), f"{what}: no {path}")
+            return
+    ed.fail(f"{what}: no save receipt for {relative}: {record}")
 
 
 async def test_send_input_file_steps(ed: Editor):
@@ -283,7 +287,6 @@ async def test_record_input_toolbar(ed: Editor):
         ed.check("recording" not in state["input"], f"stopped: {state['input']}")
         file = ed.project / recording["file"]
         await wait_for_file(ed, file, "Stop Recording writes the recording")
-        ed.check_eq((await ed.call("get_play_state"))["record_input"].get("last_file"), recording["file"], "last_file")
         await ed.call("undo", scope="project")
         ed.check(not file.exists(), "undo removes the recording")
     finally:
@@ -478,7 +481,6 @@ async def find_until(ed: Editor, label: str, present: bool) -> list:
         items = (await ed.call("find_ui_item", label=label, window="Game")).get("items", [])
         if bool(items) == present:
             break
-        await asyncio.sleep(0.05)
     return items
 
 
@@ -521,11 +523,8 @@ async def test_desktop_player_runs_input_script():
         saved = await ed.call("save_project", untitled_scene_dir="scenes")
         await ed.call("edit_build_scenes", action="set_start", scene=saved["scenes_in_build"][0]["id"])
         job = await ed.call("build_project", mode="desktop", output_dir=str(ed.scratch.root / "export"), method="prebuilt",
-                            timeout_seconds=600)
-        deadline = time.monotonic() + TIMEOUT
-        while job.get("status") == "running" and time.monotonic() < deadline:
-            await asyncio.sleep(3)
-            job = await ed.call("get_job", job_id=job["job_id"], log_lines=10)
+                            timeout_seconds=30)
+        job = await wait_job(ed, job)
         ed.check_eq(job["status"], "succeeded", f"{job}")
         folder = ed.project / "Tests" / "Input"
         folder.mkdir(parents=True, exist_ok=True)

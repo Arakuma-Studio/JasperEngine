@@ -7,7 +7,12 @@
 
 #include <gtest/gtest.h>
 
+#include "Backend.h"
+#include "mcp/McpServer.h"
 #include "mcp/tools/ProfilingHints.h"
+#include "profiler/FrameTimes.h"
+
+#include <cstdlib>
 
 namespace ProfilingHintsTest_cpp {
 
@@ -20,6 +25,28 @@ TEST(ProfilingHints, WaitingWhenThreadCpuIsUnder60Percent){
     EXPECT_EQ(frameTimesHint(30.0, 18.0), "") << "60 % exactly computes enough";
     // the web has no thread clock
     EXPECT_EQ(frameTimesHint(30.0, -1.0), "");
+}
+
+TEST(ProfilingHints, FrameTimesReportRepeatedSpikesInWindow){
+    // S15 AC11. Feed the tool known frame times, independent of software rendering.
+    // The local server installs editor-wide hooks, so it gets its own process.
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT({
+        auto& server = McpServer::get();
+        server.start(jasperengine::editor::Backend::getApp());
+        jasperengine::FrameTimes::clear();
+        jasperengine::FrameTimes::recordSample(1600.0f);  // outside the window
+        for (int frame = 1; frame <= 120; ++frame)
+            jasperengine::FrameTimes::recordSample(frame % 30 == 0 ? 1000.0f : 16.0f, 16.0f);
+        ToolResult result;
+        server.runLocal("get_frame_times", Json{{"window", 120}, {"min_frame_ms", 800}}, "profiler",
+                        [&](const ToolResult& reply){ result = reply; });
+        EXPECT_FALSE(result.isError) << result.text;
+        EXPECT_EQ(result.structured.at("spike_count"), 4);
+        EXPECT_EQ(result.structured.at("spike_interval_frames"), 30);
+        EXPECT_EQ(result.structured.at("summary").at("frame_ms").at("max"), 1000);
+        std::_Exit(::testing::Test::HasFailure() ? 1 : 0);
+    }, ::testing::ExitedWithCode(0), "");
 }
 
 // docs/specs/profiler-attribution.md AC5: the top allocating Lua callback, or recapture with deep_lua

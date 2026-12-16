@@ -7,7 +7,6 @@ While Painting on, Alt+drag on an armed brush paints its alternate instead of or
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import shutil
@@ -56,7 +55,7 @@ async def armed_terrain(ed: Editor, name: str):
         info = (await ed.call("sample_terrain", scene=sid, entity=terrain, grid=2))["info"]
         if info.get("height_map_loaded"):
             break
-        await asyncio.sleep(0.2)
+        await ui.frames(2)
     ed.check(info.get("height_map_loaded"), f"the height map loaded: {info}")
     await ed.call("focus_window", window="terrain")
     ui.focus()

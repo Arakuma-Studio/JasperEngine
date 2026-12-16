@@ -6,12 +6,9 @@ that fails to load is not pending, so a project cannot ask for this state itself
 
 from __future__ import annotations
 
-import asyncio
-
 from harness import Editor
 
 CI = True
-TIMEOUT = 600
 
 MATERIAL = "assets/materials/Never.material"
 FIRST = """name: materials/Never.material
@@ -33,16 +30,19 @@ async def test_never_loading_material_gets_no_thumbnail():
         async def give_ups() -> list:
             return (await ed.call("read_console", contains="No thumbnail for material", limit=5))["entries"]
 
-        await ed.call("create_scene", name="Thumbs", type="3D", path="scenes/Thumbs")
+        await ed.call("create_scene", name="Thumbs", type="2D", path="scenes/Thumbs")
         marker.write_text("held\n")
         await ed.call("write_file", path=MATERIAL, content=FIRST)
         baseline = thumb_files()
-        # view_asset asks for it and waits 15 s at most
-        await ed.call_raw("view_asset", {"path": MATERIAL})
-        for _ in range(240):
-            if thumb_files() - baseline or await give_ups():
+        first = await ed.call_raw("view_asset", {"path": MATERIAL})
+        ed.check(first.is_error, f"no thumbnail while held: {first.text[:200]}")
+        # The renderer gives up after 600 draw passes. Let it run even when the
+        # view_asset wait ends sooner, and stop at its warning.
+        first_frame = (await ed.call("get_render_stats"))["frame"]
+        while not thumb_files() - baseline:
+            event = await ed.call("wait_for_log", since=0, contains="No thumbnail for material")
+            if event.get("entries") or (await ed.call("get_render_stats"))["frame"] - first_frame >= 1200:
                 break
-            await asyncio.sleep(0.5)
         ed.check_eq(sorted(thumb_files() - baseline), [], "the stand-in is not written as the thumbnail")
         ed.check(await give_ups(), "the editor says why there is none")
 

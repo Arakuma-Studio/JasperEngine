@@ -9,7 +9,9 @@ import signal
 
 import harness
 import pngdiff
+import ui_input
 from harness import Editor, free_port
+from job_result import job_reply
 
 CI = True
 PORT = free_port()
@@ -54,6 +56,24 @@ async def render(ed: Editor, out: str, **args):
     }, timeout=150)
     ed.check(not result.is_error, f"rendered without Play: {result.text}")
     return result
+
+
+async def changed_frame(ed: Editor, job_id: str, frame, previous: bytes):
+    """The watch publishes each PNG atomically. Read back the first changed image."""
+    await ed.call("sync_files")
+    for _ in range(200):
+        job = await ed.call("get_job", job_id=job_id)
+        ed.check_eq(job["status"], "running", f"watch remains active: {job}")
+        current = frame.read_bytes()
+        if current != previous:
+            return pngdiff.decode(current)
+        await ui_input.frames(ed)
+    ed.fail(f"saving a dependency did not regenerate {frame}: {job}")
+
+
+async def cancelled(ed: Editor, job_id: str):
+    job = await job_reply(ed, job_id)
+    ed.check_eq(job.structured["status"], "cancelled", f"the preview released its watch and capture: {job.text}")
 
 
 async def test_group_and_cli_schema(ed: Editor):
@@ -148,19 +168,12 @@ return ui
         previous = frame.read_bytes()
         script_path = scripts / "PreviewUI.lua"
         script_path.write_text(script_path.read_text(encoding="utf-8").replace("to=80", "to=40"), encoding="utf-8")
-        await ed.call("sync_files")
-        for _ in range(200):
-            await ed.call("get_job", job_id=job_id)
-            if frame.read_bytes() != previous:
-                break
-        width, _, rgba = pngdiff.decode(frame.read_bytes())
+        width, _, rgba = await changed_frame(ed, job_id, frame, previous)
         ed.check_eq(pixel(rgba, width, 28, 40), (0, 255, 0, 255), "watch recompiles the changed attached Lua chunk")
         ed.check_eq(pixel(rgba, width, 28, 72), (0, 0, 255, 255), "watch recompiles lifecycle start code")
     finally:
         await ed.call("cancel_job", job_id=job_id)
-        for _ in range(40):
-            if (await ed.call("get_job", job_id=job_id))["status"] != "running":
-                break
+        await cancelled(ed, job_id)
 
 
 async def test_attached_preview_globals_are_private(ed: Editor):
@@ -321,12 +334,7 @@ async def test_real_cli_one_shot_and_watch(ed: Editor):
         frame = ed.project / "cli-watch/frame_0.png"
         old = frame.read_bytes()
         (ed.project / "assets/ui/frames.css").write_text(CSS.replace("CSS_COLOR", "#00ffff"), encoding="utf-8")
-        await ed.call("sync_files")
-        for _ in range(200):
-            await ed.call("get_job", job_id=job_id)
-            if frame.read_bytes() != old:
-                break
-        width, _, rgba = pngdiff.decode(frame.read_bytes())
+        width, _, rgba = await changed_frame(ed, job_id, frame, old)
         ed.check_eq(pixel(rgba,width,48,8), (0,255,255,255), "CLI watch regenerates on a stylesheet save")
         ed.check(process.returncode is None, "CLI continues watching after regeneration")
     finally:
@@ -334,10 +342,7 @@ async def test_real_cli_one_shot_and_watch(ed: Editor):
             process.send_signal(signal.SIGINT)
         await asyncio.wait_for(process.communicate(), timeout=15)
         if job_id:
-            for _ in range(40):
-                job = await ed.call("get_job", job_id=job_id)
-                if job["status"] != "running": break
-            ed.check_eq(job["status"], "cancelled", "CLI Ctrl-C cancels the editor watch")
+            await cancelled(ed, job_id)
 
 
 async def test_preview_private_require_cache_and_dependency_watch(ed: Editor):
@@ -364,16 +369,11 @@ anime.animate("#box", {left=m.n*20,duration=0})
         frame=ed.project/"module-watch/frame_0.png"
         old=frame.read_bytes()
         module.write_text("return {n=2}",encoding="utf-8")
-        await ed.call("sync_files")
-        for _ in range(200):
-            await ed.call("get_job",job_id=job_id)
-            if frame.read_bytes()!=old: break
-        width,_,rgba=pngdiff.decode(frame.read_bytes())
+        width, _, rgba = await changed_frame(ed, job_id, frame, old)
         ed.check_eq(pixel(rgba,width,68,8),(255,0,0,255),"saving a required module recompiles the watched preview")
     finally:
         await ed.call("cancel_job",job_id=job_id)
-        for _ in range(40):
-            if (await ed.call("get_job",job_id=job_id))["status"]!="running": break
+        await cancelled(ed, job_id)
 
 
 async def test_external_exposed_scene_references_are_rejected(ed: Editor):
@@ -449,20 +449,7 @@ async def test_watch_reloads_stylesheet_and_cancels(ed: Editor):
     frame = ed.project / "watched" / "frame_0.png"
     old = frame.read_bytes()
     (ed.project / "assets/ui/frames.css").write_text(CSS.replace("CSS_COLOR", "#ffff00"), encoding="utf-8")
-    await ed.call("sync_files")
-    changed = False
-    for _ in range(200):
-        job = await ed.call("get_job", job_id=job_id)
-        ed.check_eq(job["status"], "running", "watch remains active")
-        if frame.read_bytes() != old:
-            changed = True
-            break
-    ed.check(changed, "saving a linked stylesheet regenerates output")
-    width, _, rgba = pngdiff.decode(frame.read_bytes())
+    width, _, rgba = await changed_frame(ed, job_id, frame, old)
     ed.check_eq(pixel(rgba, width, 48, 8), (255, 255, 0, 255), "regeneration uses fresh CSS")
     await ed.call("cancel_job", job_id=job_id)
-    for _ in range(40):
-        job = await ed.call("get_job", job_id=job_id)
-        if job["status"] != "running":
-            break
-    ed.check_eq(job["status"], "cancelled", "cancel_job releases the watch and capture")
+    await cancelled(ed, job_id)

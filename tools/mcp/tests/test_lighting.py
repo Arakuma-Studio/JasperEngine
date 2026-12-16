@@ -52,10 +52,13 @@ async def entity(ed: Editor, scene: int, kind: str, name: str, position, scale=N
     return made["entity_id"]
 
 
-async def lighting_stats(ed: Editor, frames: int = 6) -> dict:
-    await ed.call("wait", frames=frames)
-    stats = await ed.call("get_render_stats")
-    ed.check("lighting" in stats, f"get_render_stats has no lighting: {sorted(stats)}")
+async def lighting_stats(ed: Editor, ready, frames: int) -> dict:
+    for _ in range(0, frames, 2):
+        await ed.call("wait", frames=2)
+        stats = await ed.call("get_render_stats")
+        ed.check("lighting" in stats, f"get_render_stats has no lighting: {sorted(stats)}")
+        if ready(stats["lighting"]):
+            break
     return stats["lighting"]
 
 
@@ -139,14 +142,16 @@ async def test_lighting_render_stats(ed: Editor):
     sun = await sun_of(ed, scene)
     await entity(ed, scene, "plane", "Ground", [0, 0, 0], scale=[2, 1, 2])
     body = await entity(ed, scene, "cube", "Body", [0, 1, 0], scale=[0.6, 2, 0.4])
-    for i in range(12):
-        await entity(ed, scene, "point_light", f"Lamp{i}", [-5 + i, 0.6, (i % 3) - 1],
-                     values={"light": {"range": 2.0, "intensity": 2.0}})
+    lamps = await ed.batch([("create_entity", {
+        "scene": scene, "type": "point_light", "name": f"Lamp{i}", "select": False,
+        "position": [-5 + i, 0.6, (i % 3) - 1], "values": {"light": {"range": 2.0, "intensity": 2.0}},
+    }) for i in range(12)])
+    ed.check_eq(lamps["succeeded"], 12, "created all twelve lamps")
     await ed.call("set_scene_camera", scene=scene, position=[0, 8, 10], target=[0, 0, 0])
 
     # Per Object: no tiles; a scene of only suns would stay so even when Tiled
     await ed.call("set_project_settings", values={"graphics.light_mode": "per_object"})
-    lighting = await lighting_stats(ed)
+    lighting = await lighting_stats(ed, lambda s: s["light_mode"] == "per_object", 6)
     ed.check_eq(lighting["light_mode"], "per_object")
     ed.check_eq(lighting["tiles"]["active"], False, "Per Object builds no tiles")
     ed.check_eq(lighting["contact_shadows"]["active"], False)
@@ -154,7 +159,7 @@ async def test_lighting_render_stats(ed: Editor):
 
     # Tiled: the tiles list the twelve lamps and the sun
     await ed.call("set_project_settings", values={"graphics.light_mode": "tiled"})
-    lighting = await lighting_stats(ed, 10)
+    lighting = await lighting_stats(ed, lambda s: s["tiles"].get("lights") == 13, 10)
     tiles = lighting["tiles"]
     ed.check_eq(tiles["active"], True, f"Tiled builds tiles: {lighting}")
     ed.check_eq(tiles.get("lights"), 13, f"the view's lights {tiles}")
@@ -166,11 +171,7 @@ async def test_lighting_render_stats(ed: Editor):
     await ed.call("set_properties", scene=scene, entity=body, values={"capsuleshadowcaster": {
         "capsules": [{"bone": "", "radius": 0.3, "length": 0.6}]}})
     await ed.call("set_scene_settings", scene=scene, settings={"capsule_shadows_enabled": True})
-    lighting = await lighting_stats(ed, 10)
-    for _ in range(60):
-        if lighting["contact_shadows"]["width"] > 0:
-            break
-        lighting = await lighting_stats(ed, 10)
+    lighting = await lighting_stats(ed, lambda s: s["contact_shadows"]["width"] > 0 and s["capsule_shadows"]["active"], 610)
     ed.check_eq(lighting["capsule_shadows"]["active"], True, f"capsules {lighting}")
     ed.check_eq(lighting["capsule_shadows"]["capsules"], 1)
     ed.check_eq(lighting["contact_shadows"]["active"], True, f"contact {lighting}")
@@ -367,48 +368,77 @@ async def test_six_face_sky_with_default_imports_feeds_ibl(ed: Editor):
     compressed cook; a second scene's sky of the same faces loads their cooks, copy and all."""
     import pngdiff
     ed.require_tools("reimport_textures", "get_texture_cook_report", "get_render_stats", "read_console")
+    scene = await make_scene(ed, "SixFaceSky")
     names = ("px", "nx", "py", "ny", "pz", "nz")
     colors = [(200, 120, 60), (60, 90, 200), (140, 190, 255), (70, 60, 40), (220, 200, 120), (90, 140, 90)]
     faces = [f"assets/skyfaces/{name}.png" for name in names]
-    for path, color in zip(faces, colors):
-        (ed.project / path).parent.mkdir(parents=True, exist_ok=True)
-        (ed.project / path).write_bytes(pngdiff.encode(64, 64, bytes((*color, 255)) * (64 * 64)))
-    await ed.call("sync_files", paths=faces)
-    cooked = await ed.call("reimport_textures", paths=faces, platforms=["desktop"])
-    ed.check(harness.find_key(cooked, "textures"), f"the faces cooked: {cooked}")
 
-    async def sky_lights(scene: int, what: str) -> None:
-        lighting = await lighting_stats(ed, 10)
-        for _ in range(60):
-            if lighting.get("sky_ibl"):
-                break
-            lighting = await lighting_stats(ed, 10)
-        ed.check(lighting.get("sky_ibl") is True, f"{what}: the sky's IBL lights the meshes: {lighting}")
-        errors = [e["message"] for e in await ed.console_since() if "Cannot generate IBL" in e.get("message", "")]
+    async def write_faces(palette):
+        for path, color in zip(faces, palette):
+            (ed.project / path).parent.mkdir(parents=True, exist_ok=True)
+            (ed.project / path).write_bytes(pngdiff.encode(64, 64, bytes((*color, 255)) * (64 * 64)))
+        await ed.call("sync_files", paths=faces)
+
+    await write_faces(colors)
+    cooked = await ed.call("reimport_textures", paths=faces, platforms=["desktop"])
+
+    def check_faces(report):
+        ed.check_eq(sorted(row["path"] for row in report["textures"]), sorted(faces), "a cook for every face")
+        for row in report["textures"]:
+            desktop = row["platforms"]["desktop"]
+            ed.check(desktop["status"] == "cooked" and desktop["cpu_readable"] is False and desktop["format"].startswith("BC"),
+                     f"{row['path']} keeps its block-compressed desktop cook: {desktop}")
+
+    check_faces(cooked)
+
+    async def check_ibl_errors(what):
+        entries = await ed.console_since(limit=1000)
+        errors = [e["message"] for e in entries if "Cannot generate IBL" in e["message"] or
+                  (e.get("level") == "error" and ("IBL" in e["message"] or "CPU copy" in e["message"]))]
         ed.check_eq(errors, [], f"{what}: no IBL error on the Console")
 
+    async def sky_lights(scene: int, sky: int, cube: dict, what: str) -> None:
+        # A pending replacement can leave the old maps active, including the default sky's.
+        await ed.call("set_properties", scene=scene, entity=sky, values={"skybox": {"texture": ""}})
+        dark = await lighting_stats(ed, lambda s: s.get("sky_ibl") is False, 6)
+        ed.check_eq(dark["sky_ibl"], False, f"{what}: no IBL before assigning the cube")
+        await ed.call("set_properties", scene=scene, entity=sky, values={"skybox": {"texture": {"cube": cube}}})
+        await ed.screenshot("scene", scene=scene, max_width=64)
+        lighting = await lighting_stats(ed, lambda s: s.get("sky_ibl") is True, 610)
+        ed.check(lighting.get("sky_ibl") is True, f"{what}: the sky's IBL lights the meshes: {lighting}")
+        await check_ibl_errors(what)
+
     await ed.console_since(None)
-    scene = await make_scene(ed, "SixFaceSky")
     await entity(ed, scene, "sphere", "Ball", [0, 1, 0])
     sky = await named(ed, scene, "Skybox")
-    await ed.call("set_properties", scene=scene, entity=sky, values={"skybox": {"texture": {"cube": dict(zip(names, faces))}}})
-    await sky_lights(scene, "faces cooked before the sky referenced them")
+    await sky_lights(scene, sky, dict(zip(names, faces)), "faces cooked before the sky referenced them")
 
     # the faces' cooks again, with IBL's copy, swapped in: still block-compressed
-    for _ in range(120):
-        report = await ed.call("get_texture_cook_report", paths=faces, platforms=["desktop"])
-        rows = [row["platforms"]["desktop"] for row in report["textures"]]
-        if len(rows) == 6 and all(r.get("status") == "cooked" for r in rows):
-            break
-        await ed.call("wait", frames=10)
-    for row in report["textures"]:
-        desktop = row["platforms"]["desktop"]
-        ed.check(desktop.get("status") == "cooked" and not desktop.get("cpu_readable") and desktop.get("format") != "RGBA8",
-                 f"{row['path']} keeps its block-compressed cook: {desktop}")
-    errors = [e["message"] for e in await ed.console_since() if "Cannot generate IBL" in e.get("message", "")]
-    ed.check_eq(errors, [], "no IBL error once the cooks with the copy swap in")
+    async def cooked_keys(previous=None):
+        for _ in range(0, 1200, 2):
+            report = await ed.call("get_texture_cook_report", paths=faces, platforms=["desktop"])
+            if all(row["platforms"]["desktop"]["status"] == "cooked" for row in report["textures"]):
+                check_faces(report)
+                keys = {row["path"]: row["platforms"]["desktop"]["key"] for row in report["textures"]}
+                if previous is None or all(keys[path] != previous[path] for path in faces):
+                    return keys
+            await ed.call("wait", frames=2)
+        ed.fail(f"the six updated face cooks did not arrive: {report}")
+
+    original = await cooked_keys()
+    await check_ibl_errors("once the cooks with the copy swap in")
 
     other = await make_scene(ed, "SixFaceSkyAgain")
     other_sky = await named(ed, other, "Skybox")
-    await ed.call("set_properties", scene=other, entity=other_sky, values={"skybox": {"texture": {"cube": dict(zip(names, faces))}}})
-    await sky_lights(other, "a second sky of the same faces, loading their cooks")
+    # Swap the X faces so the second sky reads the same cooks without reusing the first sky's IBL maps.
+    other_faces = dict(zip(names, faces))
+    other_faces["px"], other_faces["nx"] = other_faces["nx"], other_faces["px"]
+    await sky_lights(other, other_sky, other_faces, "a second sky of the same faces, loading their cooks")
+
+    # Rewrite a live cube, then bind a new face order so the old IBL maps cannot satisfy this check.
+    await write_faces([(255 - r, 255 - g, 255 - b) for r, g, b in colors])
+    await cooked_keys(original)
+    # Draw the live replacement before changing the binding.
+    await ed.screenshot("scene", scene=other, max_width=64)
+    other_faces["py"], other_faces["ny"] = other_faces["ny"], other_faces["py"]
+    await sky_lights(other, other_sky, other_faces, "rewritten faces of a previously loaded sky")

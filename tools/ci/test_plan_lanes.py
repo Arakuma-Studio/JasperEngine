@@ -15,10 +15,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -50,6 +50,36 @@ def runs(result):
 
 
 class Rules(unittest.TestCase):
+    def test_lint_only_workflows_and_advisory_throttling_and_push_trim(self):
+        # Non-ci.yml workflows plan lint alone (not the full .github/ fallback)
+        for wf in (".github/workflows/nightly.yml", ".github/workflows/build-release.yml", ".github/workflows/images.yml"):
+            r = decide("pull_request", plan([wf], builds=()), advisory=ADVISORY)
+            self.assertEqual(runs(r), {"changes", "lint"}, wf)
+            rq = decide("merge_group", plan([wf], builds=()), advisory=ADVISORY)
+            self.assertEqual(runs(rq), {"changes", "lint"}, wf)
+            self.assertIn("linux", rq["queue_off"])
+        # Advisory throttling: active or recent (<3h) advisory run suppresses dispatch; >3h or cancelled allows it
+        recent_iso = "2025-12-06T03:00:00Z"
+        old_iso = "2025-12-05T20:00:00Z"
+        import datetime
+        now_ts = datetime.datetime.fromisoformat(recent_iso.replace("Z", "+00:00")).timestamp() + 1800
+        self.assertTrue(pl.advisory_recent([{"databaseId": 1, "displayTitle": "Advisory tests of main at abc",
+                                             "status": "in_progress", "conclusion": "", "createdAt": old_iso}], now_ts))
+        self.assertTrue(pl.advisory_recent([{"databaseId": 2, "displayTitle": "Advisory tests of main at abc",
+                                             "status": "completed", "conclusion": "success", "createdAt": recent_iso}], now_ts))
+        self.assertEqual(pl.advisory_recent([{"databaseId": 3, "displayTitle": "Advisory tests of main at abc",
+                                              "status": "completed", "conclusion": "cancelled", "createdAt": recent_iso}], now_ts), "")
+        self.assertEqual(pl.advisory_recent([{"databaseId": 4, "displayTitle": "Advisory tests of main at abc",
+                                              "status": "completed", "conclusion": "success", "createdAt": old_iso}], now_ts), "")
+        # Push with Namespace skips merge_group-committed lanes, keeps unit/htmlui for deps-dump, still dispatches advisory
+        p = plan(["engine/core/Foo.cpp"], unit="all")
+        rp = decide("push", p, advisory=ADVISORY, namespace_on={"linux", "windows", "macos"})
+        self.assertEqual(runs(rp), {"changes", "unit", "htmlui"})
+        self.assertTrue(rp["dispatch_advisory"])
+        rp_throttled = decide("push", p, advisory=ADVISORY, namespace_on={"linux", "windows", "macos"},
+                              advisory_throttled="started 30 min ago")
+        self.assertFalse(rp_throttled["dispatch_advisory"])
+
     def test_every_lane_is_decided(self):
         for event in pl.EVENTS:
             for p in (plan(["engine/core/Foo.cpp"]), plan(["docs/specs/S1.md"]), None):
@@ -1543,11 +1573,13 @@ class WorkflowRunners(unittest.TestCase):
                           "          namespace: ${{ vars.NAMESPACE_RUNNERS }}", text)
             self.assertIn("runs_on: ${{ steps.runners.outputs.runs_on }}", text)
 
-    def test_the_command_writes_runs_on(self):
+    @patch.object(pl, "time")
+    def test_the_command_writes_runs_on(self, clock):
+        clock.time.return_value = 1700000000
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "out"
             st = Path(d) / "state.json"
-            st.write_text(json.dumps(dict(state(), t=time.time())))
+            st.write_text(json.dumps(dict(state(), t=clock.time())))
             with redirect_stdout(io.StringIO()) as printed:
                 code = pl.main(["runners", "--workflow", "build-release", "--runner-state", str(st), "--namespace", "on",
                                 "--trigger", "workflow_dispatch", "--repo", REPO, "--run-id", "7", "--github-output", str(out)])
@@ -1905,14 +1937,16 @@ class Runs(unittest.TestCase):
         self.assertIn("run_lint=false", gh.read_text().splitlines())
         self.assertIn("mcp_shards=[]", gh.read_text().splitlines())
 
-    def test_the_runner_state_routes_the_jobs(self):
+    @patch.object(pl, "time")
+    def test_the_runner_state_routes_the_jobs(self, clock):
+        clock.time.return_value = 1700000000
         head = self.commit("tools/mcp/tests/test_a.py", TEST_FILE.format(extra="# changed"))
         st = self.tmp / "state.json"
         gh = self.tmp / "gh.txt"
         common = ("--base", self.base, "--head", head, "--out-dir", str(self.tmp / "out"), "--github-output", str(gh),
                   "--runner-state", str(st), "--repo", REPO, "--head-repo", REPO)
         # the runner state as ci.yml fetches it, fresh: macOS saturated, je-mac idle
-        st.write_text(json.dumps(dict(state(saturated=("macos",)), t=time.time() - 30)))
+        st.write_text(json.dumps(dict(state(saturated=("macos",)), t=clock.time() - 30)))
         # (the merge queue with no input of the macOS build runs neither macOS lane)
         code, doc, out = self.run_main("--event", "merge_group", "--trigger", "merge_group", *common)
         self.assertEqual(code, 0, out)
@@ -2189,37 +2223,6 @@ class Runs(unittest.TestCase):
         for line in ("run_unit=false", "run_htmlui=false", "run_mcp=true", "run_linux=true", 'mcp_shards=["1"]', "run_asan=false"):
             self.assertIn(line, lines)
         self.assertEqual([n for n in doc["queue_off"] if n in pl.AFFECTED_LANES], ["unit", "htmlui"])
-
-    def test_lint_only_workflows_and_advisory_throttling_and_push_trim(self):
-        # Non-ci.yml workflows plan lint alone (not the full .github/ fallback)
-        for wf in (".github/workflows/nightly.yml", ".github/workflows/build-release.yml", ".github/workflows/images.yml"):
-            r = decide("pull_request", plan([wf], builds=()), advisory=ADVISORY)
-            self.assertEqual(runs(r), {"changes", "lint"}, wf)
-            rq = decide("merge_group", plan([wf], builds=()), advisory=ADVISORY)
-            self.assertEqual(runs(rq), {"changes", "lint"}, wf)
-            self.assertIn("linux", rq["queue_off"])
-        # Advisory throttling: active or recent (<3h) advisory run suppresses dispatch; >3h or cancelled allows it
-        now = 1_765_000_000.0
-        recent_iso = "2025-12-06T03:00:00Z"
-        old_iso = "2025-12-05T20:00:00Z"
-        import datetime
-        now_ts = datetime.datetime.fromisoformat(recent_iso.replace("Z", "+00:00")).timestamp() + 1800
-        self.assertTrue(pl.advisory_recent([{"databaseId": 1, "displayTitle": "Advisory tests of main at abc",
-                                             "status": "in_progress", "conclusion": "", "createdAt": old_iso}], now_ts))
-        self.assertTrue(pl.advisory_recent([{"databaseId": 2, "displayTitle": "Advisory tests of main at abc",
-                                             "status": "completed", "conclusion": "success", "createdAt": recent_iso}], now_ts))
-        self.assertEqual(pl.advisory_recent([{"databaseId": 3, "displayTitle": "Advisory tests of main at abc",
-                                              "status": "completed", "conclusion": "cancelled", "createdAt": recent_iso}], now_ts), "")
-        self.assertEqual(pl.advisory_recent([{"databaseId": 4, "displayTitle": "Advisory tests of main at abc",
-                                              "status": "completed", "conclusion": "success", "createdAt": old_iso}], now_ts), "")
-        # Push with Namespace skips merge_group-committed lanes, keeps unit/htmlui for deps-dump, still dispatches advisory
-        p = plan(["engine/core/Foo.cpp"], unit="all")
-        rp = decide("push", p, advisory=ADVISORY, namespace_on={"linux", "windows", "macos"})
-        self.assertEqual(runs(rp), {"changes", "unit", "htmlui"})
-        self.assertTrue(rp["dispatch_advisory"])
-        rp_throttled = decide("push", p, advisory=ADVISORY, namespace_on={"linux", "windows", "macos"},
-                              advisory_throttled="started 30 min ago")
-        self.assertFalse(rp_throttled["dispatch_advisory"])
 
     def test_a_push_steps_aside_for_a_newer_push_that_builds(self):
         head = self.commit("engine/core/Foo.cpp", "int foo = 3;\n")

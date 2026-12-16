@@ -63,8 +63,6 @@ namespace jasperengine::editor {
         static void reload();
         // the open project's folder (the tools and the Title Designer set it: ops have no project)
         static void setProjectDir(const std::string& dir);
-        // tests: the user folder (else <config dir>/title-library/animation-presets)
-        static void setUserDirForTesting(const std::string& dir);
         // one preset file's text; false with `error`
         static bool parse(const std::string& text, TitleAnimPreset& out, std::string& error);
         // where a scope's presets live ("user" or "project")

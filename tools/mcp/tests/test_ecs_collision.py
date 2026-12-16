@@ -26,10 +26,10 @@ SANITIZER_REPORTS = ("ERROR: AddressSanitizer", "runtime error:", "ERROR: LeakSa
 async def test_contact_callbacks_destroy_for_1000_frames(ed: Editor):
     ed.require_tools("play", "wait", "eval_lua", "read_console")
     cursor = (await ed.call("read_console", limit=1))["next_cursor"]
-    started = await ed.call("play", action="start")
+    started = await ed.call("play", action="start", render=False, fixed_fps=60, auto_pause=True)
     ed.check_eq(started["state"], "playing", f"play start: {started}")
     try:
-        done = await ed.call_raw("wait", {"until": "script('Spawner').frames >= 1000", "timeout_seconds": 900})
+        done = await ed.call_raw("wait", {"until": "script('Spawner').frames >= 1000", "frames": 1000})
         ed.check(not done.is_error and done.structured.get("reason") == "condition", f"1000 frames: {done.text[:500]}")
         values = (await ed.call("eval_lua", code="local s = script('Spawner') return s.frames, s.hits, s.spawned, s.toggles"))["values"]
         frames, hits, spawned, toggles = values

@@ -200,12 +200,23 @@ TEST(MipChain, PreserveCoverageKeepsTheAlphaTest){
 }
 
 TEST(MipChain, CoverageScalingLeavesZeroAlphaAtZero){
-    std::vector<MipLevel> levels = {foliage(128)};
+    // Three cutout texels in the left 2x2 block average to 96. Preserving coverage must lift
+    // that block back above the cutoff while keeping its transparent neighbour clear.
+    MipLevel split{4, 2, std::vector<uint8_t>(4 * 2 * 4, 0)};
+    for (int i : {0, 1, 4})
+        split.pixels[i * 4 + 3] = 128;
+    std::vector<MipLevel> levels = {split};
     MipChainOptions options;
     options.srgb = true;
     options.alphaWeighted = true;
     options.preserveCoverage = true;
+    options.filter = MipFilter::Box;
     MipChain::build(levels, options);
+    ASSERT_GE(levels.size(), 2u);
+    ASSERT_EQ(levels[1].pixels.size(), 8u);
+    EXPECT_GE(levels[1].pixels[3], 128);
+    EXPECT_EQ(levels[1].pixels[7], 0);
+    options.filter = MipFilter::Mitchell;
     // a level filtered from fully transparent texels only stays fully transparent
     MipLevel clear;
     clear.width = clear.height = 16;

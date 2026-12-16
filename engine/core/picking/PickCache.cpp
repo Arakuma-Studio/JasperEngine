@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -67,6 +68,7 @@ namespace {
     int backgroundBuildDelayMs(){
         static const int delay = [](){
             const char* value = std::getenv("JASPER_PICK_BUILD_DELAY_MS");
+            if (value && std::string_view(value) == "until-wait") return -1;
             return value ? std::max(0, std::atoi(value)) : 0;
         }();
         return delay;
@@ -128,9 +130,12 @@ PickCache::EntryPtr PickCache::create(uint64_t hash, PickGeometry&& geometry, bo
                 runBuild(owned);
             }
         };
-        // tests: JASPER_PICK_BUILD_DELAY_MS keeps a background build pending that long, to
-        // see the Scene view's waiting click and refused drop (docs/testing.md)
-        if (const int delay = backgroundBuildDelayMs(); delay > 0){
+        // The Scene view tests need a real pending task until the blocking ray claims it.
+        // No frame pumps this queue and it holds no slot needed to draw the view.
+        if (const int delay = backgroundBuildDelayMs(); delay < 0){
+            static jobs::JobSystem held(jobs::Config{0});
+            entry->task = held.submit(build, options);
+        }else if (delay > 0){
             jobs::SubmitOptions held;
             held.name = "mesh-bvh-delay";
             const jobs::TaskRef wait = backgroundBuildDelayChannel().submit([delay](){

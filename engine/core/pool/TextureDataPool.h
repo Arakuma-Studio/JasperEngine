@@ -109,6 +109,7 @@ namespace jasperengine{
         };
 
         // an async load: the combined result, and the token its reads and decodes share
+        friend struct TextureLoadTestAccess;
         struct PendingTexture {
             jobs::Task<LoadResult> task;
             jobs::CancelToken cancel;
@@ -214,11 +215,6 @@ namespace jasperengine{
         // counts as loading from here. A texture asked for again later loads again (a generated one
         // still running is taken back). Returns how many stopped.
         static size_t cancelUnaskedLoads();
-        // the stopped loads still running on a worker
-        static size_t getStoppingCount();
-        // tests: called on the worker at the start of every async file decode, with its path (a test
-        // holds one there); nullptr removes it
-        static void setDecodeHookForTesting(std::function<void(const std::string& path)> hook);
 
         static void requestShutdown();
         // re-allows async loads after a recreated view

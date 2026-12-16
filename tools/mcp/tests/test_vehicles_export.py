@@ -7,11 +7,11 @@ The run builds its prebuilt glcore runtime once: set JASPER_SLOW_BUILD=1 to run 
 
 from __future__ import annotations
 
-import asyncio
 import os
 
 import build_cache
 from harness import Editor, skip
+from job_result import wait_job
 
 CI = True
 EDITOR = {"create": True, "name": "Vehicles Export", "env": build_cache.player_env("glcore", "release")}
@@ -71,11 +71,8 @@ async def test_prebuilt_player_drives_the_car(ed: Editor):
 
     runtime = await build_cache.player_runtime(ed, "glcore", "release")
     out = ed.scratch.root / "export-vehicles"
-    r = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
-    job = r
-    while job["status"] == "running":
-        await asyncio.sleep(5.0)
-        job = await ed.call("get_job", job_id=r["job_id"])
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt")
+    job = await wait_job(ed, job)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     ed.check_eq((job["result"]["method_used"], job["result"]["player_id"]), ("prebuilt", runtime.name), f"{job}")
 

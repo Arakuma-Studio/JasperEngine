@@ -36,6 +36,7 @@ TEST(GrowArray, WritingPastTheEndGrowsToTheIndex) {
 
 TEST(GrowArray, ReadingPastTheEndGivesTheDefaultAndDoesNotGrow) {
     GrowArray<Item> array;
+    array[0].value = 7;
     array[1].name = "one";
     const GrowArray<Item>& readOnly = array;
     EXPECT_EQ(readOnly[10].name, "default");

@@ -89,6 +89,7 @@ Planar sine(double hz, double amplitude, unsigned int rate, size_t frames, unsig
 
 std::string wavOf(const Planar& planar, unsigned int rate) {
     std::vector<float> interleaved;
+    interleaved.reserve(planar.size() * planar[0].size());
     for (size_t i = 0; i < planar[0].size(); i++)
         for (const std::vector<float>& channel : planar) interleaved.push_back(channel[i]);
     return WavWriter::float32(interleaved, (unsigned int)planar.size(), rate);
@@ -184,7 +185,7 @@ TEST(AudioResampler, LengthIsExactForEveryRatio) {
     for (const auto& [from, to] : std::vector<std::pair<unsigned int, unsigned int>>{{48000, 22050}, {44100, 22050}, {48000, 44100}, {44100, 8000}, {96000, 11025}}) {
         for (size_t frames : {1u, 2u, 999u, 48001u, 132301u}) {
             const Planar out = convert(effect(2, from, frames), from, to);
-            EXPECT_EQ(out[0].size(), AudioResampler::outputFrames(frames, from, to)) << from << " -> " << to << ", " << frames << " frames";
+            EXPECT_EQ(out[0].size(), (size_t)std::llround((double)frames * to / from)) << from << " -> " << to << ", " << frames << " frames";
             EXPECT_EQ(out[1].size(), out[0].size());
         }
     }
@@ -279,7 +280,7 @@ TEST(AudioCook, OptimizeTakesTheLowestRateWhoseLostContentIs60DbDown) {
         for (size_t i = 0; i < hit[0].size(); i++) signal[0][rate + i] += hit[0][i];
         AudioCook::OptimizeMeter meter(rate, 1);
         meter.add(signal[0].data(), frames, frames);
-        EXPECT_EQ(meter.pick(false), rate) << "keeps 44100: 22050 would lose a burst only " << meter.strongestDb() - meter.aboveDb(22050) << " dB down";
+        EXPECT_EQ(meter.pick(false), rate) << "22050 Hz loses the 14 kHz burst";
     }
     // silence tells nothing: it keeps its rate
     AudioCook::OptimizeMeter silent(48000, 2);
@@ -324,24 +325,22 @@ TEST(AudioCook, TheRuntimeDecodesEveryCookedFrameToTheEnd) {
     int combinations = 0;
     double worstTail = 1e9;
     for (unsigned int channels : {1u, 2u}) {
-        for (int quality : {0, 10, 20, 40, 70, 100}) {
-            for (const Rate rate : {Rate{44100, 44100}, Rate{48000, 22050}, Rate{44100, 22050}}) {
-                for (size_t frames : {(size_t)rate.in * 3 + 1237, (size_t)9973}) {
-                    Planar tone(channels, std::vector<float>(frames));
-                    for (unsigned int c = 0; c < channels; c++) {
-                        const Planar one = sine(440.0 + 110.0 * c, 0.5, rate.in, frames);
-                        tone[c] = one[0];
-                    }
+        for (const Rate rate : {Rate{44100, 44100}, Rate{48000, 22050}, Rate{44100, 22050}}) {
+            for (size_t frames : {(size_t)rate.in * 3 + 1237, (size_t)9973}) {
+                Planar tone(channels);
+                for (unsigned int c = 0; c < channels; c++) tone[c] = sine(440.0 + 110.0 * c, 0.5, rate.in, frames)[0];
+                const std::string wav = wavOf(tone, rate.in);
+                for (int quality : {0, 10, 20, 40, 70, 100}) {
                     AudioCook::Options options = vorbis(quality);
                     if (rate.out != rate.in) {
                         options.settings.sampleRateSetting = SampleRateSetting::Override;
                         options.settings.sampleRate = rate.out;
                     }
-                    const AudioCook::Result cooked = AudioCook::cook(wavOf(tone, rate.in), options);
+                    const AudioCook::Result cooked = AudioCook::cook(wav, options);
                     const std::string where = std::to_string(channels) + " ch, q" + std::to_string(quality) + ", " + std::to_string(rate.in) + " -> " +
                                               std::to_string(rate.out) + ", " + std::to_string(frames) + " frames";
                     ASSERT_TRUE(cooked.cooked) << where << ": " << cooked.kept;
-                    const uint64_t expected = AudioResampler::outputFrames(frames, rate.in, rate.out);
+                    const uint64_t expected = (uint64_t)std::llround((double)frames * rate.out / rate.in);
                     EXPECT_EQ(cooked.frames, expected) << where;
                     EXPECT_EQ(streamedFrames(cooked.bytes), expected) << where << ": frames stb_vorbis decodes";
                     const AudioAnalysis::Signal played = decoded(cooked.bytes);
@@ -360,10 +359,11 @@ TEST(AudioCook, TheRuntimeDecodesEveryCookedFrameToTheEnd) {
         }
     }
     // and long, music-like stereo tracks (two and a half minutes, varied packets), at the low qualities
+    const unsigned int rate = 44100;
+    const size_t frames = (size_t)rate * 150 + 23;
+    const std::string track = wavOf(effect(2, rate, frames, 77), rate);
     for (int quality : {0, 20, 30}) {
-        const unsigned int rate = 44100;
-        const size_t frames = (size_t)rate * 150 + 23;
-        const AudioCook::Result cooked = AudioCook::cook(wavOf(effect(2, rate, frames, 77), rate), vorbis(quality));
+        const AudioCook::Result cooked = AudioCook::cook(track, vorbis(quality));
         ASSERT_TRUE(cooked.cooked) << cooked.kept;
         EXPECT_EQ(cooked.frames, (uint64_t)frames) << "q" << quality;
         EXPECT_EQ(streamedFrames(cooked.bytes), (uint64_t)frames) << "q" << quality << ", 150 s stereo: frames stb_vorbis decodes";
@@ -450,7 +450,7 @@ TEST(AudioCook, OverrideLowersTheRateNeverRaisesItAndTheTimingResolvesAgain) {
     ASSERT_TRUE(cooked.cooked) << cooked.kept;
     EXPECT_EQ(cooked.rate, 22050u);
     const AudioAnalysis::Signal after = decoded(cooked.bytes);
-    EXPECT_EQ(after.frames, AudioResampler::outputFrames(frames, rate, 22050));
+    EXPECT_EQ(after.frames, 22050u);
     EXPECT_EQ(after.sampleRate, 22050u);
 
     // the loop wraps as cleanly: the seam's step against the steps around it
@@ -574,9 +574,10 @@ TEST(AudioCook, TheSecondExportEncodesNothing) {
     EXPECT_FALSE(third[0].cacheHit);
     EXPECT_TRUE(third[1].cacheHit);
     EXPECT_EQ(AudioCookBatch::encodeCount() - encodesBefore, 4u);
-    EXPECT_NE(AudioCookBatch::key("a", third[0]), AudioCookBatch::key("a", items[0]));
+    const std::string qualityKey = AudioCookBatch::key("a", third[0]);
+    EXPECT_NE(qualityKey, AudioCookBatch::key("a", items[0]));
     third[0].options.forceMono = true;
-    EXPECT_NE(AudioCookBatch::key("a", third[0]), AudioCookBatch::key("a", items[0]));
+    EXPECT_NE(AudioCookBatch::key("a", third[0]), qualityKey) << "mono and stereo need separate cache entries";
     EXPECT_NE(AudioCookBatch::key("b", items[0]), AudioCookBatch::key("a", items[0])) << "the source bytes";
 
     // a cancelled batch leaves the clips it did not reach cancelled, and caches nothing of them
@@ -589,7 +590,8 @@ TEST(AudioCook, TheSecondExportEncodesNothing) {
     for (AudioCookItem& item : after) item.options.settings.quality = 55;
     const uint64_t encodesNow = AudioCookBatch::encodeCount();
     AudioCookBatch::run(cache, after, 1, {}, {});
-    EXPECT_FALSE(after[2].cacheHit) << "a cancelled clip left no record";
+    // The first clip was already encoding when cancelled. Later clips never started.
+    for (const AudioCookItem& item : after) EXPECT_FALSE(item.cacheHit) << item.clip;
     EXPECT_GE(AudioCookBatch::encodeCount() - encodesNow, 1u);
 }
 
@@ -610,12 +612,16 @@ TEST(AudioCookSettings, ClipKeysRoundTripAndDefaultsWriteNothing) {
     AudioImportSettings back;
     ASSERT_TRUE(AudioImportSettings::parse(YAML::Load(yaml), back, error)) << error << "\n" << yaml;
     EXPECT_TRUE(back == settings) << yaml;
-    AudioImportSettings withoutCook = back;
-    withoutCook.cook = AudioCookValues();
-    withoutCook.platforms = {};
-    EXPECT_TRUE(back.sameSound(withoutCook)) << "the cook keys change no sound in Play";
-    EXPECT_FALSE(back == withoutCook);
-    EXPECT_FALSE(back.isDefault());
+    // A clip or platform override alone keeps the sidecar, even without the gain adjustment.
+    const AudioImportSettings defaults;
+    for (bool platform : {false, true}) {
+        AudioImportSettings isolated;
+        if (platform) isolated.platforms = back.platforms;
+        else isolated.cook = back.cook;
+        EXPECT_TRUE(isolated.sameSound(defaults)) << "the cook keys change no sound in Play";
+        EXPECT_FALSE(isolated == defaults);
+        EXPECT_FALSE(isolated.isDefault());
+    }
 
     // null resets; a whole platform block goes with null
     ASSERT_TRUE(settings.apply({{"compression_format", nullptr}, {"quality", nullptr}, {"sample_rate_setting", nullptr}, {"sample_rate", nullptr},

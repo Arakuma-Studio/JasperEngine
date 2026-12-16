@@ -122,10 +122,6 @@ bool ObjectRender::prewarmWith(ShaderRender* shader, ShaderData* current, const 
     return backend.prewarmWith(shader, current, predicted ? &predicted->backend : nullptr);
 }
 
-uint32_t ObjectRender::getWarmBackstopDrawCount(){
-    return SokolObject::getWarmBackstopDrawCount();
-}
-
 uint32_t ObjectRender::getPipelineId(PipelineType pipType) const{
     return backend.getPipelineId(pipType);
 }

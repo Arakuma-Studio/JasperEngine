@@ -27,10 +27,11 @@ from pathlib import Path
 
 import harness
 from harness import Editor, find_key, skip
+from job_result import wait_build
 
 from htmlui_pixels import decode_png
 
-EDITOR = {"project": harness.REPO / "tools" / "fixtures" / "shader-globals"}
+EDITOR = {"project": harness.REPO / "tools" / "fixtures" / "shader-globals", "env": harness.compile_env("test_shader_globals")}
 CI_EXCLUDED = ("long-running (about 50 minutes on a loaded server: a test builds and runs a real Desktop player); "
                "in the full suite (MCP_SUITE=all) on the build servers")
 TIMEOUT = int(os.environ.get("JASPER_BUILD_TIMEOUT", "1800"))
@@ -488,16 +489,14 @@ async def test_desktop_export_declares_the_globals(ed: Editor):
     await ed.call("edit_build_scenes", action="add", scene=SCENE)
     await ed.call("edit_build_scenes", action="set_start", scene=SCENE)
     out = ed.scratch.root / "export-desktop"
-    r = await ed.call("build_project", mode="desktop", output_dir=str(out), build_jobs=2, timeout_seconds=30)
-    job = r
-    while job.get("status") == "running":
-        await ed.call("wait", seconds=15)
-        job = await ed.call("get_job", job_id=r["job_id"])
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), build_jobs=min(2, harness.build_jobs()), wait=False)
+    job = await wait_build(ed, job, cursor)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     # game.json declares them, for a prebuilt and a compiled game alike (S98 D1)
     game = json.loads(next(Path(out).rglob("game.json")).read_text())
     ed.check(game.get("shaderGlobals"), f"game.json declares the globals: {sorted(game)}")
-    raw = await ed.call_raw("run_build", {"seconds": 8, "screenshot_after_seconds": 6})
+    raw = await ed.call_raw("run_build", {"after_ready": True, "fixed_fps": 60, "quit_after": 10, "seconds": 8})
     ed.check(not raw.is_error and raw.images, raw.text[:500])
     image = decode_png(raw.images[0][0])
     ed.check(near(pixel(image, 0.5, 0.5), (0, 255, 0), 40), f"the exported game draws the default (green): {pixel(image, 0.5, 0.5)}")

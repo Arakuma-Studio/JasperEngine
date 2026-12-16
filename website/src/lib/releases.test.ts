@@ -139,10 +139,12 @@ describe('classifyAsset', () => {
 
     it.each([
         'jasperengine-enginelib-android-arm64-gles3-release-core-nightly-20261206.zip',
+        'jasperengine-enginelib-linux-x64-glcore-release-core-nightly-20261206.zip',
         'JasperEngine-nightly-20261206-windows-x64-symbols.zip',
         'JasperEngine-nightly-20261206-windows-x64.dmg',
         'JasperEngine-nightly-20261206-source.zip',
         'build.log',
+        'Unrelated-windows-x64.zip',
     ])('%s is not', (name) => {
         expect(classifyAsset(name)).toBeNull();
     });

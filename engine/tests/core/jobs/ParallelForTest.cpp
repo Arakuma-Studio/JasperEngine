@@ -106,10 +106,10 @@ TEST_P(ParallelAlgorithms, ParallelForStopsOnFalse){
 TEST_P(ParallelAlgorithms, ParallelForStopPollEndsTheRun){
     JobSystem system(configFor(GetParam()));
     std::atomic<int> count{0};
-    std::atomic<bool> stopSeen{false};
+    Event stopSeen;
     const std::function<bool()> stop = [&]{
         if (count.load() < 10) return false;
-        stopSeen = true;
+        stopSeen.set();
         return true;
     };
     ParallelForOptions options;
@@ -120,8 +120,10 @@ TEST_P(ParallelAlgorithms, ParallelForStopPollEndsTheRun){
     const std::thread::id caller = std::this_thread::get_id();
     EXPECT_FALSE(system.parallelFor(100000, [&](size_t){
         count++;
-        testsupport::spinFor(1.0);
-        if (std::this_thread::get_id() != caller) testsupport::spinUntil([&]{ return stopSeen.load(); }, 10000.0);
+        if (std::this_thread::get_id() != caller && !stopSeen.waitFor(10000.0)){
+            stopSeen.set();
+            ADD_FAILURE() << "the caller did not poll stop";
+        }
     }, options));
     EXPECT_LT(count.load(), 100000);
 }
@@ -274,16 +276,21 @@ TEST(JobsParallelForLanes, InsideBackgroundForksBackground){
     SubmitOptions options;
     options.lane = Lane::Background;
     for (int round = 0; round < 20; round++){
-        Task<int> task = system.submit([&system]{
+        Event finished;
+        Task<int> task = system.submit([&system, &finished]{
             std::atomic<int> units{0};
             ParallelForOptions forkOptions;
             forkOptions.lane = Lane::High;   // clamped: a Background body forks Background
             system.parallelFor(256, [&](size_t){ testsupport::spinFor(5.0); units++; }, forkOptions);
+            finished.set();
             return units.load();
         }, options);
-        // polled, so a worker runs the body (a wait would run it on this thread, outside any lane)
-        ASSERT_TRUE(testsupport::spinUntil([&]{ return task.isReady(); }, 10000.0));
-        ASSERT_EQ(task.get(), 256);
+        if (!finished.waitFor(10000.0)){
+            system.shutdown();
+            setProfilerHooks(ProfilerHooks());
+            FAIL() << "the Background job never completed";
+        }
+        EXPECT_EQ(task.get(), 256);
     }
     setProfilerHooks(ProfilerHooks());
     EXPECT_EQ(helperOther.load(), 0) << "a Background body forked helpers into a more urgent lane";
@@ -303,13 +310,18 @@ TEST(JobsParallelForLanes, ANormalBodyNeverForksHigh){
             (*high)++;
     };
     setProfilerHooks(hooks);
-    Task<void> task = system.submit([&system]{
+    Event finished;
+    Task<void> task = system.submit([&system, &finished]{
         ParallelForOptions forkOptions;
         forkOptions.lane = Lane::High;
         system.parallelFor(256, [](size_t){ testsupport::spinFor(5.0); }, forkOptions);
+        finished.set();
     });
-    ASSERT_TRUE(testsupport::spinUntil([&]{ return task.isReady(); }, 10000.0));
+    const bool complete = finished.waitFor(10000.0);
+    if (!complete) system.shutdown();
+    task.wait();
     setProfilerHooks(ProfilerHooks());
+    ASSERT_TRUE(complete);
     EXPECT_EQ(highHelpers.load(), 0);
 }
 

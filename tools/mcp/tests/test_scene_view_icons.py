@@ -12,7 +12,6 @@ from htmlui_pixels import image_difference
 
 CI = True
 EDITOR = {"create": True, "name": "Scene View Icons"}
-TIMEOUT = 600
 
 
 async def shot(ed: Editor) -> bytes:

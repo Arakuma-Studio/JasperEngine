@@ -536,7 +536,9 @@ TEST(EffectPerfTest, GridSteadyStateAndBudgets){
     ASSERT_TRUE(grid.load(gridDocument(false, false))) << "document B";
     const Least b = gated("B", 0.0, [&](int){ return measure(grid); }, {});
     ASSERT_TRUE(grid.load(layersDocument())) << "document C";
-    const Least c = gated("C", 0.0, [&](int){ return measure(grid); }, {});
+    // C is reported for comparison. Only B supplies the baseline for A and A2.
+    const PerfRun c = measure(grid);
+    printRun("C", c);
 
     ASSERT_TRUE(grid.load(gridDocument(true, false))) << "document A";
     const double slack = jasperengine::test::compat::perfSlack();
@@ -586,8 +588,8 @@ TEST(EffectPerfTest, GridSteadyStateAndBudgets){
     });
 
     std::printf("[ effects  ] frame CPU (median of 120, least of the runs): B %.3f ms, C (A's layers, CSS filters) %.3f ms, A %.3f ms, "
-                "A2 %.3f ms\n", b.frame, c.frame, a.frame, a2.frame);
-    std::printf("[ effects  ] engine's own work (the frame less the backend): B %.3f ms, C %.3f ms, A %.3f ms, A2 %.3f ms\n", b.engine, c.engine,
+                "A2 %.3f ms\n", b.frame, c.medianMs, a.frame, a2.frame);
+    std::printf("[ effects  ] engine's own work (the frame less the backend): B %.3f ms, C %.3f ms, A %.3f ms, A2 %.3f ms\n", b.engine, c.engineMs,
                 a.engine, a2.engine);
     std::printf("[ effects  ] gated (%s): A %.3f ms (budget %.3f), A2 %.3f ms (budget %.3f)\n", gateEngine ? "the engine's own work" : "the frame",
                 a.gate(gateEngine), budgetA, a2.gate(gateEngine), budgetA2);

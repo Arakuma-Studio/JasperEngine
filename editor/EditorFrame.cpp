@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstdio>
 #include <chrono>
 #include <cmath>
 #include <optional>
@@ -247,6 +248,25 @@ bool EditorFrame::run(EditorFrameState& state){
     const bool activity = detectActivity(state.redrawRequested);
     if (activity){
         lastActivityTime = frameMonotonicSeconds();
+    }
+
+    // A request would wake this loop. Report transitions and CPU sample boundaries to passive observers.
+    static const bool reportIdle = std::getenv("JASPER_TEST_REPORT_IDLE") != nullptr;
+    if (reportIdle){
+        static bool wasIdle = false;
+        static int sampleLoops = 0;
+        const bool idle = !activity && !renderRequested && !state.minimized;
+        if (idle != wasIdle){
+            wasIdle = idle;
+            std::fprintf(stderr, "JASPER_TEST_EDITOR: %s\n", idle ? "idle" : "active");
+            std::fflush(stderr);
+        }
+        // A redraw loop can prevent the editor from ever entering idle.
+        if (++sampleLoops == 60){
+            sampleLoops = 0;
+            std::fprintf(stderr, "JASPER_TEST_EDITOR: %s sample\n", idle ? "idle" : "active");
+            std::fflush(stderr);
+        }
     }
 
     bool frameSubmitted = false;

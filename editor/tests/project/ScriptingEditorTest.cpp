@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include "support/EditorTestSupport.h"
+#include "support/ScriptPropertyRuns.h"
 #include "support/TwoPartGltf.h"
 
 #include "AppSettings.h"
@@ -302,9 +303,9 @@ TEST_F(ScriptingEditor, CacheRunsEachFileOnce) {
         component.scripts = {luaEntry("shared.lua")};
         scene->scene->addComponent<ScriptComponent>(entity, component);
     }
-    const int before = ScriptPropertyCache::runsForTest();
+    const int before = editor::test::cachedLuaRuns.load();
     scriptingProject()->updateAllScriptsProperties(scene->id);
-    EXPECT_EQ(ScriptPropertyCache::runsForTest() - before, 1);
+    EXPECT_EQ(editor::test::cachedLuaRuns.load() - before, 1);
     for (Entity entity : entities) {
         EXPECT_EQ(scriptingNames(scene->scene->getComponent<ScriptComponent>(entity).scripts[0].properties), std::vector<std::string>{"speed"});
     }

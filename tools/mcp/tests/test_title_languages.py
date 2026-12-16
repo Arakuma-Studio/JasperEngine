@@ -6,9 +6,7 @@ monolingual document that runs none of it.
 """
 
 import json
-from pathlib import Path
 
-import pngdiff
 from harness import Editor
 
 CI = True

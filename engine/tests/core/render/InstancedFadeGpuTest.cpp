@@ -338,12 +338,9 @@ TEST(InstancedModelReloadGpu, AReloadKeepsTheInstanceLayout){
         ~SceneRemover(){ Engine::removeScene(scene); }
     } remover{&scene};
     auto settleScene = [&scene](){
-        Scene* current = &scene;
-        const bool loaded = GpuEnvironment::runFrames([current](){
-            return current->getSystem<RenderSystem>()->isAllLoaded();
+        return GpuEnvironment::runFrames([&scene](){
+            return scene.getSystem<RenderSystem>()->isAllLoaded();
         });
-        GpuEnvironment::drawFrames(3);
-        return loaded;
     };
 
     Model model(&scene);
@@ -353,8 +350,7 @@ TEST(InstancedModelReloadGpu, AReloadKeepsTheInstanceLayout){
     model.addInstance(Vector3(-1.2f, 0.0f, 0.0f), Quaternion(), Vector3(1.0f, 1.0f, 1.0f), Vector4(1.0f, 0.0f, 0.0f, 1.0f));
     model.addInstance(Vector3(1.2f, 0.0f, 0.0f), Quaternion(), Vector3(1.0f, 1.0f, 1.0f), Vector4(0.0f, 1.0f, 0.0f, 1.0f));
     ASSERT_TRUE(settleScene());
-    const InstancedMeshComponent& instmesh = scene.getComponent<InstancedMeshComponent>(model.getEntity());
-    const size_t layout = instmesh.buffer.getAttributes().size();
+    const size_t layout = scene.getComponent<InstancedMeshComponent>(model.getEntity()).buffer.getAttributes().size();
     ASSERT_GT(layout, 0u);
     const HalvesInk before = halvesInk();
     ASSERT_GT(before.covered[0], 50) << "the left instance does not draw";
@@ -367,6 +363,7 @@ TEST(InstancedModelReloadGpu, AReloadKeepsTheInstanceLayout){
     ASSERT_TRUE(settleScene());
 
     EXPECT_EQ(ObjectRender::getUnfedVertexInputLoads(), unfed) << "a pipeline left the instance inputs without a buffer";
+    const InstancedMeshComponent& instmesh = scene.getComponent<InstancedMeshComponent>(model.getEntity());
     EXPECT_EQ(instmesh.buffer.getAttributes().size(), layout) << "the instance layout is gone";
     EXPECT_EQ(instmesh.instances.size(), 2u);
     EXPECT_EQ(instmesh.numVisible, 2u);

@@ -672,7 +672,9 @@ TEST(VfxInstance, VideoTimeWrapsOrHolds){
     EXPECT_NEAR(held.seconds, 0.95, 1e-9) << "the last frame: half a frame before the end";
     EXPECT_NEAR(videoPositionAt(0.4, 1.0, 10.0, false).seconds, 0.4, 1e-9);
 
-    EXPECT_EQ(videoPositionAt(-3.0, 1.0, 10.0, true).seconds, 0.0) << "nothing before the start";
+    const VfxVideoPosition preroll = videoPositionAt(-3.25, 1.0, 10.0, true);
+    EXPECT_EQ(preroll.iteration, 0);
+    EXPECT_EQ(preroll.seconds, 0.0) << "nothing before the start";
     EXPECT_NEAR(videoPositionAt(7.0, 0.0, 0.0, true).seconds, 7.0, 1e-9) << "before the metadata: the time as it is";
 }
 

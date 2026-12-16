@@ -634,8 +634,10 @@ TEST_F(Shake, RemovingTheShakerClearsItsOffset){
 TEST_F(Shake, EditModePreviewUsesItsOwnRuntime){
     Entity cam = camera();
     system().setPaused(true);
-    ASSERT_TRUE(system().previewShake(cam, *findBuiltinShakePreset("drunk"), "drunk"));
-    for (int i = 0; i < 5; i++) system().update(SHAKE_DT);
+    // A kick starts at full strength even when the editor clock is stopped.
+    ASSERT_TRUE(system().previewShake(cam, cameraShakePreset(ShakeType::Kick, 1.0f, 0.0f, 0.0f, 1.0f), "kick"));
+    system().update(SHAKE_DT);
+    ASSERT_TRUE(cameraOf(cam).hasViewOffset);
     EXPECT_FALSE(shaker(cam).runtime && !shaker(cam).runtime->instances.empty());
     EXPECT_TRUE(system().isPreviewing());
     system().stopPreview();

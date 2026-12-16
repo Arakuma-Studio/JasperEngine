@@ -5,10 +5,7 @@ The editor runs in the harness's Xvfb, so test_systems_window can click the Syst
 Enabled checkbox with xdotool (AC17).
 """
 
-import asyncio
-import os
 import shutil
-import subprocess
 from pathlib import Path
 
 from harness import Editor, tool_meta
@@ -21,13 +18,14 @@ TIMEOUT = 900
 EVIDENCE = Path(__file__).resolve().parents[3] / "build" / "evidence"
 
 SYSTEMS = ["ActionSystem", "MeshSystem", "UISystem", "UIDocumentSystem", "RenderSystem", "PhysicsSystem", "ParticleSubsystem", "AudioSystem"]
-# every scene system in schedule order: S21's Animator, upstream's pose animator, lattice deformer,
-# vertex animator and fluid simulation systems, S18's splines and S19's navigation too, and upstream's
-# camera shake / follow (CameraControlSystem), video player and trail renderer systems, and the Water
-# Excluders' and Wakes' system (the timing checks stay on SYSTEMS: those have nothing to do in these scenes)
-ALL_SYSTEMS = ["ActionSystem", "AnimatorSystem", "PoseAnimatorSystem", "SplineSystem", "MeshSystem", "LatticeSystem", "VertexAnimatorSystem",
-               "CameraControlSystem", "UISystem", "UIDocumentSystem", "FluidSystem", "VideoPlayerSystem", "RenderSystem", "TrailSystem",
-               "WaterInteractionSystem", "NavigationSystem", "PhysicsSystem", "CullingSystem", "ParticleSubsystem", "VfxSystem", "AudioSystem"]
+# Every scene system in schedule order. Only SYSTEMS above need non-zero Update timings here.
+ALL_SYSTEMS = [
+    "ActionSystem", "AnimatorSystem", "PoseAnimatorSystem", "SplineSystem", "VoxelSystem", "MeshSystem",
+    "FoliageSystem", "TerrainWorldSystem", "LatticeSystem", "VertexAnimatorSystem", "CameraControlSystem",
+    "UISystem", "UIDocumentSystem", "FluidSystem", "TitleArtSystem", "VideoPlayerSystem", "SpringBonesSystem",
+    "RenderSystem", "TrailSystem", "WaterInteractionSystem", "LevelWorldSystem", "NavigationSystem",
+    "TilemapSystem", "PhysicsSystem", "CullingSystem", "ParticleSubsystem", "VfxSystem", "AudioSystem",
+]
 
 
 def type_count(stats, name):
@@ -52,23 +50,6 @@ def system_entry(schedule, phase_name, system):
     raise AssertionError(f"no {system} in {phase_name}")
 
 
-def pointer(ed: Editor):
-    """xdotool on the harness's Xvfb, or None (no xdotool, or the editor runs its own Xvfb)."""
-    xvfb = getattr(ed, "_xvfb", None)
-    if not shutil.which("xdotool") or not xvfb or not xvfb.display:
-        return None
-    env = dict(os.environ, DISPLAY=xvfb.display)
-
-    def xdo(*args: str) -> str:
-        return subprocess.run(["xdotool", *args], env=env, capture_output=True, text=True, timeout=20).stdout
-
-    windows = xdo("search", "--name", ".").split()
-    if not windows:
-        return None
-    xdo("windowfocus", "--sync", windows[-1])
-    return xdo
-
-
 def systems_row(shown, phase_name, system):
     for row in shown.get("rows", []):
         if row["phase"] == phase_name and row["system"] == system:
@@ -76,22 +57,26 @@ def systems_row(shown, phase_name, system):
     raise AssertionError(f"the Systems window has no {phase_name} {system} row: {shown.get('rows')}")
 
 
-async def click_enabled_checkbox(ed: Editor, xdo, phase_name: str, system: str):
-    """Scrolls the Systems table until the row's Enabled checkbox is in view, then clicks it."""
-    for _ in range(20):
+async def click_enabled_checkbox(ed: Editor, shown, phase_name: str, system: str):
+    """Use the distance the first notch actually scrolls to reach a distant row."""
+    ui = ui_input.for_editor(ed)
+    ui.focus()
+    row = systems_row(shown, phase_name, system)
+    remaining, step = 20, 0
+    while not row["visible"]:
+        visible = [r["enabled_checkbox"] for r in shown["rows"] if r["visible"]]
+        if not remaining or not visible:
+            raise AssertionError(f"the {phase_name} {system} row never scrolled into view: {row}")
+        centre = visible[len(visible) // 2]
+        y = row["enabled_checkbox"]["y"]
+        distance = y - centre["y"]
+        turns = min(remaining, max(1, round(abs(distance) / step))) if step else 1
+        await ui.wheel(ui.centre(centre), turns if distance > 0 else -turns)
+        remaining -= turns
         shown = await ed.call("focus_window", window="systems")
         row = systems_row(shown, phase_name, system)
-        box = row["enabled_checkbox"]
-        ui = ui_input.for_editor(ed)   # frame-paced input (tools/mcp/ui_input.py)
-        if row["visible"]:
-            await ui.click(ui.centre(box))
-            await ed.call("wait", frames=3)
-            return
-        # wheel over the table (the first row's checkbox column) one notch down
-        first = shown["rows"][0]["enabled_checkbox"]
-        top = shown["rect"]["y"] + 60
-        await ui.wheel(ui.at((first["x"] + first["width"] / 2, max(top, min(first["y"], box["y"] - 40)))), 1)
-    raise AssertionError(f"the {phase_name} {system} row never scrolled into view: {row}")
+        step = abs(y - row["enabled_checkbox"]["y"]) / turns
+    await ui.click(ui.centre(row["enabled_checkbox"]))
 
 
 ECS_TOOLS = ("get_ecs_stats", "get_system_schedule", "set_system_options", "query_entities")
@@ -200,7 +185,7 @@ async def test_system_schedule_and_options(ed: Editor):
 
     await ed.call("play", action="start")
     try:
-        await ed.call("wait", seconds=1)
+        await ed.call("wait", frames=2)
         running = await ed.call("get_system_schedule", runtime=True)
         for system in SYSTEMS:
             entry = system_entry(running, "Update", system)
@@ -212,16 +197,22 @@ async def test_system_schedule_and_options(ed: Editor):
         await ed.check_error("set_system_options", name="NoSuchSystem", enabled=False, contains="ActionSystem")
         paused = await ed.call("set_system_options", name="ActionSystem", enabled=False)
         ed.check_eq(paused["enabled"], False, "disabled")
-        calls = system_entry(await ed.call("get_system_schedule", runtime=True), "Update", "ActionSystem")["timing"]["calls"]
-        await ed.call("wait", seconds=0.5)
-        later = await ed.call("get_system_schedule", runtime=True)
-        stopped = system_entry(later, "Update", "ActionSystem")
-        ed.check_eq(stopped["timing"]["calls"], calls, "a disabled ActionSystem does not run")
-        ed.check_eq(stopped["enabled"], False, "shown disabled")
-        ed.check(system_entry(later, "Update", "RenderSystem")["timing"]["calls"] > 0, "the others still run")
-
         every = await ed.call("set_system_options", name="AudioSystem", every_n_frames=3)
         ed.check_eq(every["every_n_frames"], 3, "every_n_frames")
+        before = await ed.call("get_system_schedule", runtime=True)
+        await ed.call("wait", frames=4)
+        later = await ed.call("get_system_schedule", runtime=True)
+
+        def calls_since(name):
+            return (system_entry(later, "Update", name)["timing"]["calls"]
+                    - system_entry(before, "Update", name)["timing"]["calls"])
+
+        ed.check_eq(calls_since("ActionSystem"), 0, "a disabled ActionSystem does not run")
+        ed.check_eq(system_entry(later, "Update", "ActionSystem")["enabled"], False, "shown disabled")
+        frames = calls_since("RenderSystem")
+        ed.check(frames > 0, "the others still run")
+        audio = calls_since("AudioSystem")
+        ed.check(frames // 3 <= audio <= (frames + 2) // 3, f"every third update: {audio} in {frames}")
     finally:
         await ed.call("play", action="stop")
 
@@ -254,7 +245,7 @@ async def test_systems_window(ed: Editor):
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     await ed.call("play", action="start")
     try:
-        await ed.call("wait", seconds=1)
+        await ed.call("wait", frames=2)
         shown = await ed.call("focus_window", window="systems")
         ed.check(shown["shown"], f"the Systems window is shown: {shown}")
         ed.check_eq(sorted(row["system"] for row in shown["rows"] if row["phase"] == "Update"), sorted(ALL_SYSTEMS),
@@ -274,18 +265,23 @@ async def test_systems_window(ed: Editor):
 
         # unchecking AudioSystem: it stops (and pauses its sounds) until Play stops; with the
         # pointer, the click on its Enabled checkbox in the window, else through the tool
-        xdo = pointer(ed)
-        if xdo:
-            await click_enabled_checkbox(ed, xdo, "Update", "AudioSystem")
+        xvfb = getattr(ed, "_xvfb", None)
+        if shutil.which("xdotool") and xvfb and xvfb.display:
+            await click_enabled_checkbox(ed, shown, "Update", "AudioSystem")
         else:
             print("no xdotool on the harness's Xvfb: AudioSystem is unchecked through set_system_options")
             await ed.call("set_system_options", name="AudioSystem", enabled=False)
-        calls = system_entry(await ed.call("get_system_schedule", runtime=True), "Update", "AudioSystem")["timing"]["calls"]
-        await ed.call("wait", seconds=0.5)
-        after = system_entry(await ed.call("get_system_schedule", runtime=True), "Update", "AudioSystem")
+        before = await ed.call("get_system_schedule", runtime=True)
+        calls = system_entry(before, "Update", "AudioSystem")["timing"]["calls"]
+        await ed.call("wait", frames=4)
+        later = await ed.call("get_system_schedule", runtime=True)
+        after = system_entry(later, "Update", "AudioSystem")
         ed.check(not after["enabled"] and after["timing"]["calls"] == calls, f"AudioSystem disabled: {after}")
-        others = [system_entry(await ed.call("get_system_schedule", runtime=True), "Update", name) for name in SYSTEMS if name != "AudioSystem"]
-        ed.check(all(entry["enabled"] for entry in others), f"only AudioSystem was unchecked: {others}")
+        for name in SYSTEMS:
+            if name != "AudioSystem":
+                other = system_entry(later, "Update", name)
+                previous = system_entry(before, "Update", name)["timing"]["calls"]
+                ed.check(other["enabled"] and other["timing"]["calls"] > previous, f"{name} still runs: {other}")
         await evidence_shot(ed, "systems-window-audio-off.png")
     finally:
         await ed.call("play", action="stop")

@@ -319,6 +319,10 @@ TEST_F(UserSettingsTest, AFileThatCannotBeReadIsNeverReplaced) {
     UserSettings::save();
     EXPECT_TRUE(UserSettingsStore::instance().hasUnsavedChanges());
     EXPECT_TRUE(fs::is_directory(settingsFile())) << "not replaced";
+    // Saving must still be refused when the path becomes writable again.
+    ASSERT_TRUE(fs::remove(settingsFile()));
+    UserSettings::save();
+    EXPECT_FALSE(fs::exists(settingsFile()));
     EXPECT_TRUE(scriptdata::temporaryFiles(root / "data").empty());
 }
 

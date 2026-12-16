@@ -98,27 +98,25 @@ async def loading_answers(ed: Editor) -> None:
 
 
 async def test_health_off_main():
-    async with Editor(create=True, name="Crash Health CI", extra_args=["--allow-debug-crash"]) as ed:
+    async with Editor(create=True, name="Crash Health CI", extra_args=["--allow-debug-crash"], stderr_events=True) as ed:
         await ed.call("set_hang_watchdog", threshold_ms=1000)
         before = await ed.call("get_crash_reports")
         ed.check(not [r for r in before["reports"] if r["this_session"]], "no report of this session yet")
 
         answer = await ed.call("debug_crash", mode="hang", hang_ms=6000)
         ed.check_eq(answer["mode"], "hang")
-        # The hang starts on the main thread's next turn and shows once the main thread has been
-        # quiet past the threshold; on a loaded machine either can take longer than a fixed sleep
-        # allows for. So ask until it shows. An answer that says "not responsive, in the hang's
-        # phase" was given while the main thread hung: a main-thread answer comes after the hang.
+        # The watchdog flushes this line from its own thread while the main thread hangs.
+        # An earlier slow frame can already have a different hang report.
+        def reported(text):
+            return any("JASPERENGINE HANG:" in line and "phase: debug_crash:hang" in line for line in text.splitlines())
+
         latencies = []
-        deadline = time.monotonic() + 60
-        while True:
+        for during_hang in (False, True):
+            if during_hang:
+                await asyncio.wait_for(ed.wait_for_stderr(reported), 60)
             start = time.monotonic()
             health = await ed.call("get_editor_health", timeout=10)
             latencies.append(time.monotonic() - start)
-            in_hang = not health["responsive"] and health["phase"] == "debug_crash:hang"
-            if in_hang or time.monotonic() > deadline:
-                break
-            await asyncio.sleep(0.1)
         ed.check(not health["responsive"], f"responsive is false during the hang: {health}")
         ed.check(health["stalled_ms"] >= 1000, f"stalled_ms: {health}")
         ed.check_eq(health["phase"], "debug_crash:hang", "the hang's phase")
@@ -138,11 +136,11 @@ async def test_health_off_main():
         named = [f for f in hangs if "phase: debug_crash:hang" in (Path(mine[0]["folder"]) / f).read_text(errors="replace")]
         ed.check(named, f"a report names the phase: {hangs}, {mine[0].get('text', '')[:600]}")
         # (a loaded machine's slow frame can pass the 1 s threshold again: responsive is a state)
-        deadline = time.monotonic() + 30
-        health = await ed.call("get_editor_health")
-        while not health["responsive"] and time.monotonic() < deadline:
-            await asyncio.sleep(0.2)
+        for _ in range(60):
             health = await ed.call("get_editor_health")
+            if health["responsive"]:
+                break
+            await ui_input.frames(ed, 1)
         ed.check(health["responsive"], f"responsive again: {health}")
         ed.check(health["hang_reports"] >= 1, f"hang_reports: {health}")
         ed.check("JASPERENGINE HANG:" in ed.stderr_text() and "phase: debug_crash:hang" in ed.stderr_text(), "the stderr line")
@@ -156,15 +154,11 @@ async def test_runaway_lua():
         ent = await ed.call("create_entity", scene=scene, type="empty", name="Runner")
         await ed.call("create_script", kind="lua", name="Runaway", content=RUNAWAY, scene=scene, entity=ent["entity_id"])
         await ed.call("save_scene", scene=scene)
-        await ed.console_since(None, limit=1)
+        since = (await ed.call("read_console", limit=1))["next_cursor"]
         started = await ed.call("play", action="start", scene=scene)
         ed.check_eq(started["state"], "playing", "play starts")
-        deadline = time.monotonic() + 30
-        found = []
-        while time.monotonic() < deadline and not found:
-            found = await ed.console_since(contains="script interrupted", limit=10)
-            if not found:
-                await asyncio.sleep(0.5)
+        report = await ed.call("wait_for_log", since=since, contains="script interrupted", limit=10, timeout_ms=30000)
+        found = report.get("entries", [])
         if not found:
             health = await ed.call("get_editor_health")
             frames = (await ed.call("eval_lua", code="return runawayFrames"))["values"]
@@ -194,12 +188,7 @@ async def test_notice_after_abnormal_exit():
         pid = int(session.rsplit("-", 1)[1])
         first.check((root / "sessions" / f"{pid}.json").is_file(), "the session marker exists while it runs")
         os.kill(pid, signal.SIGKILL)
-        for _ in range(100):
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                break
-            await asyncio.sleep(0.1)
+        await first._process.wait()
     finally:
         await first.close()
 
@@ -252,9 +241,7 @@ async def test_sigterm_is_a_clean_exit():
         marker = root / "sessions" / f"{pid}.json"
         ed.check(marker.is_file(), "the session marker exists while it runs")
         os.kill(pid, signal.SIGTERM)
-        deadline = time.monotonic() + 120   # a hang guard: the exit waits for nothing slow
-        while marker.exists() and time.monotonic() < deadline:
-            await asyncio.sleep(0.1)
+        await ed._process.wait()
         ed.check(not marker.exists(), "SIGTERM ended the session cleanly: its marker is gone")
         abnormal = [r for r in (root / "reports").glob("*") if r.name == session]
         ed.check(not abnormal, f"no report of the stopped session: {abnormal}")
@@ -274,10 +261,7 @@ async def test_notice_after_crash():
             crashed_at = time.time()
             await first.call("debug_crash", mode="segv")
             report = root / "reports" / session / "crash.txt"
-            for _ in range(100):
-                if report.exists() and "backtrace:" in report.read_text():
-                    break
-                await asyncio.sleep(0.1)
+            await first._process.wait()
             first.check(report.is_file(), "SIGSEGV wrote the native crash report")
             first.check("reason: SIGSEGV" in report.read_text(), "the report records the original signal")
             # its place on the run's timeline: when (within this call), and after the frames the editor drew
@@ -327,7 +311,6 @@ async def test_a_lost_display_ends_like_a_crash():
             try:
                 for _ in range(100):
                     await first.call("editor_status")
-                    await asyncio.sleep(0.1)
                 first.fail("the editor kept answering after its display went")
             except harness.ProtocolError as error:
                 text = str(error)
@@ -379,7 +362,6 @@ async def test_a_lost_editor_says_why():
             try:
                 for _ in range(50):
                     await made.call("editor_status")
-                    await asyncio.sleep(0.2)
                 made.fail("the editor kept answering after debug_crash segv")
             except harness.ProtocolError as error:
                 text = str(error)
@@ -407,7 +389,7 @@ async def test_a_lost_editor_says_why():
         http = Editor(create=True, name="Lost Http CI", env=crash_env, extra_args=["--http-port", str(port), "--allow-debug-crash"])
         await http.__aenter__()
         try:
-            await harness.wait_for_port(port)
+            await http.call("editor_status")  # Wait for instance registration before the CLI looks up the editor.
             env = dict(env, HOME=str(http.scratch.home))
             env.pop("JASPERENGINE_ALLOW_DEBUG_CRASH", None)
             run = await asyncio.to_thread(cli_batch, ["--port", str(port), "--token", harness.HTTP_TOKEN], lines, env, work)
@@ -511,8 +493,9 @@ async def test_user_report_screenshot(ed: Editor):
 
     listed = await ed.call("get_crash_reports", kinds=["user"], files=["user.txt"])
     users = [r for r in listed["reports"] if r["id"] == report_id]
-    ed.check(users and users[0]["kind"] == "user", f"get_crash_reports kinds user lists it: {listed}")
-    ed.check(all(r["kind"] == "user" for r in listed["reports"]), "only user reports")
+    ed.check(users and all(r["kind"] == "user" for r in listed["reports"]), f"only user reports, including this one: {listed}")
+    crashes = await ed.call("get_crash_reports", kinds=["crash"])
+    ed.check(not any(r["id"] == report_id for r in crashes["reports"]), f"a user report listed as a crash: {crashes}")
     folder = Path(users[0]["folder"])
     jpeg = (folder / "screenshot.jpg").read_bytes()
     ed.check(jpeg[:2] == b"\xff\xd8", "screenshot.jpg is a JPEG")
@@ -627,12 +610,13 @@ async def test_crash_reports_window():
             ed.check(await ui.find(label, window), f"the window draws {label}")
 
         await click_raw(ui, await ui.find("Open Folder...", window))
+        # editor_status runs on the main thread until the picker takes it over. The picker
+        # can also answer a queued status call with its dialog, but refuses the frame pacer.
         picker = None
         for _ in range(80):
             picker = ((await ed.call_raw("editor_status", {})).structured or {}).get("dialog")
             if picker and picker["kind"] == "file_picker":
                 break
-            await asyncio.sleep(0.25)
         ed.check(picker and picker["kind"] == "file_picker", f"Open Folder... asks for a folder: {picker}")
         await ed.call("respond_dialog", values={"path": str(root)})
 

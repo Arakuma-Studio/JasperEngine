@@ -3,16 +3,12 @@ scale, nearest pixels, backdrops as rows, onion skin, the last-edit outline and 
 
 from __future__ import annotations
 
-import base64
-import time
-
 import pngdiff
 from harness import Editor
 from sprite_draw_util import decode_png, enable, images, ok
 
 CI = True
 EDITOR = {"create": True, "name": "SpriteRender", "xvfb": "harness"}
-TIMEOUT = 600
 PATH = "assets/sprites/hero.aseprite"
 S: dict = {}
 
@@ -99,10 +95,14 @@ async def test_last_edit_outlines_each_rect_in_its_own_panel(ed: Editor):
 
 
 async def test_grid_lines_and_labels(ed: Editor):
-    data, image = await render(ed, max_width=256, labels=True, frames=[1])
-    ed.check(data["scale"] >= 1, "renders with labels")
-    plain, im2 = await render(ed, max_width=512, labels=False, grid=True, frames=[1])
-    ed.check(plain["scale"] >= 6, f"grid needs scale 6: {plain['scale']}")
+    labelled, image = await render(ed, scale=6, labels=True, frames=[1])
+    plain, grid = await render(ed, scale=6, labels=False, grid=True, frames=[1])
+    panel = plain["layout"][0]
+    x, y = panel["x"], panel["y"]
+    ed.check(px(grid, x, y + 1) != px(grid, x + 1, y + 1), "the grid marks the pixel boundary")
+    top = labelled["layout"][0]["y"]
+    ed.check(top > y and len({px(image, i, j) for j in range(top) for i in range(image[0])}) > 1,
+             "a visible label above the frame")
 
 
 async def test_too_large_a_scale_is_refused_and_the_editor_lives(ed: Editor):
@@ -123,12 +123,6 @@ async def test_context_returns_the_view_around_the_game_object(ed: Editor):
     scenes = await ed.call("list_scenes")
     main = scenes["selected_scene_id"]
     created = await ed.call("set_sprite_frames", scene=main, create={"name": "Hero"}, sheet=PATH, frame=0)
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-        info = await ed.call("get_asset_info", path=PATH)
-        if info.get("import_state") == "imported":
-            break
-        await ed.call("wait", seconds=0.2)
     await ed.call("frame_entity", entity=created["sprite"])
     await ed.call("wait", frames=5)
     data, imgs = await images(ed, "render_sprite", sprite=PATH, frames=[1], context={"entity": created["sprite"], "view": "scene"})

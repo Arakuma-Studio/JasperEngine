@@ -151,6 +151,7 @@ def main():
         out.write(str(server.server_address[1]))
     # renamed into place: a reader never sees a half-written port
     os.replace(args.port_file + ".tmp", args.port_file)
+    print("ready", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

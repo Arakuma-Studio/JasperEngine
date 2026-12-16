@@ -20,12 +20,12 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import build_cache
 import harness
 from harness import REPO, Editor, skip
+from job_result import wait_build, wait_job
 
 PREBUILT_PLAYERS = ["glcore-release"]
 EDITOR = {"create": True, "name": "Localization Export",
@@ -45,16 +45,6 @@ return Shout
 def slow():
     if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
         skip("set JASPER_SLOW_BUILD=1 to build and run real Desktop players")
-
-
-async def wait_job(ed: Editor, job: dict, timeout: float, poll: float = 5.0) -> dict:
-    deadline = time.monotonic() + timeout
-    while job.get("status") == "running":
-        if time.monotonic() > deadline:
-            ed.fail(f"job {job['job_id']} still running after {timeout}s: {job}")
-        await asyncio.sleep(poll)
-        job = await ed.call("get_job", job_id=job["job_id"], log_lines=10)
-    return job
 
 
 def build_text(job: dict) -> str:
@@ -109,8 +99,8 @@ async def test_export_ships_cooked_tables(ed: Editor):
     await setup(ed)
     runtime = await build_cache.player_runtime(ed, "glcore", "release")
     out = ed.scratch.root / "export-l10n"
-    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
-    job = await wait_job(ed, job, TIMEOUT - 600)
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=30)
+    job = await wait_job(ed, job)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     ed.check_eq((job["result"]["method_used"], job["result"]["player_id"]), ("prebuilt", runtime.name), f"{job}")
     files = shipped_files(out)
@@ -123,8 +113,8 @@ async def test_export_ships_cooked_tables(ed: Editor):
     # a language outside localization.languages is left out, with its warning
     await ed.call("set_project_settings", values={"localization.languages": ["en", "ja"]})
     narrow = ed.scratch.root / "export-l10n-narrow"
-    job = await ed.call("build_project", mode="desktop", output_dir=str(narrow), method="prebuilt", timeout_seconds=600)
-    job = await wait_job(ed, job, TIMEOUT - 600)
+    job = await ed.call("build_project", mode="desktop", output_dir=str(narrow), method="prebuilt", timeout_seconds=30)
+    job = await wait_job(ed, job)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     files = shipped_files(narrow)
     ed.check("l10n/ui.de.strbin" not in files and "l10n/ui.ja.strbin" in files, f"de left out, ja shipped: {files[:3000]}")
@@ -137,9 +127,10 @@ async def test_export_ships_cooked_tables(ed: Editor):
 async def test_compiled_game_loads_the_manifest(ed: Editor):
     slow()
     out = ed.scratch.root / "export-l10n-compiled"
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
     job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="compile",
                         build_jobs=harness.build_jobs(), timeout_seconds=30)
-    job = await wait_job(ed, job, TIMEOUT, poll=15.0)
+    job = await wait_build(ed, job, cursor)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     ed.check_eq(job["result"]["method_used"], "compile", f"{job}")
     log = await run_player(ed, job["result"]["executable"], out, "compiled-player")

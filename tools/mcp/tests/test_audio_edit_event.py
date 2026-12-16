@@ -10,7 +10,6 @@ from harness import Editor
 
 EDITOR = {"create": True, "name": "Audio Edit Event", "env": TRACE_ENV}
 CI = True
-TIMEOUT = 600
 
 EVENT = "events/steps.soundevent"
 SEED = 11

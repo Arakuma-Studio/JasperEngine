@@ -11,6 +11,7 @@ import time
 import zlib
 from pathlib import Path
 
+import ui_input
 from harness import Editor, over_budget
 
 EDITOR = {"create": True, "name": "Terrain Details"}
@@ -57,14 +58,16 @@ def write_png(path: Path, size: int = 4, shade: int | None = None) -> None:
 async def drawn_instances(ed: Editor, sid, eid, what: str) -> int:
     """the first layer's drawn instances once there are any: the chunks wait for their mesh and
     its shader variant, which a cold cache on a loaded machine builds for longer than any frame
-    budget (the deadline is only a hang guard; the time is reported)"""
+    budget. The update limit only guards a stalled run."""
     start = time.monotonic()
-    while True:
+    for _ in range(3600):
         await ed.call("wait", frames=5)
         drawn = (await details(ed, sid, eid))[0]["drawn"]
-        if drawn > 0 or time.monotonic() - start > 60:
+        if drawn > 0:
             over_budget(f"{what} first drawn", {"seconds": time.monotonic() - start}, 10)
             return drawn
+    errors = await ed.call("read_console", levels=["error"], include_shader_builds=True, limit=10)
+    ed.fail(f"{what} never drew: {errors}")
 
 
 async def test_add_update_remove(ed: Editor):
@@ -129,12 +132,14 @@ async def test_fbx_layer(ed: Editor):
 
 async def cooked(ed: Editor, path: str) -> dict:
     """the desktop cook of `path` once it is cooked (not stale, queued or cooking)"""
-    start = time.monotonic()
-    while True:
+    for _ in range(600):
         report = (await ed.call("get_texture_cook_report", paths=[path], platforms=["desktop"]))["textures"][0]["platforms"]["desktop"]
-        if report.get("status") == "cooked" or time.monotonic() - start > 60:
+        if report["status"] == "cooked":
             return report
+        if report["status"] == "failed":
+            ed.fail(f"{path} cook failed: {report}")
         await ed.call("wait", frames=5)
+    ed.fail(f"{path} cook never finished: {report}")
 
 
 async def test_density_map_cooked_before_its_layer(ed: Editor):
@@ -147,14 +152,10 @@ async def test_density_map_cooked_before_its_layer(ed: Editor):
     write_png(image, 16, shade=255)
     await ed.call("sync_files")
     path = "assets/terrain/painted_density.png"
-    start = time.monotonic()
-    while True:
-        first = await ed.call_raw("reimport_textures", {"paths": [path], "platforms": ["desktop"]})
-        if not first.is_error or time.monotonic() - start > 60:
-            break
-        await ed.call("wait", frames=5)
-    ed.check(not first.is_error, f"the image is cooked first: {first.text[:300]}")
-    gpu = first.structured["textures"][0]["platforms"]["desktop"]
+    # An editor update attaches the texture queue. Reimport once and follow that cook.
+    await ed.call("wait", frames=1)
+    first = await ed.call("reimport_textures", paths=[path], platforms=["desktop"])
+    gpu = await cooked(ed, path) if first["timed_out"] else first["textures"][0]["platforms"]["desktop"]
     ed.check(gpu.get("cpu_readable") is False, f"first a colour texture, GPU-only: {gpu}")
     meta = (image.parent / (image.name + ".meta")).read_text()
     cursor = (await ed.call("read_console", limit=1))["next_cursor"]
@@ -196,7 +197,7 @@ async def test_float_density_map(ed: Editor):
     ed.check(drawn > 0, f"the float map draws: {drawn}")
     report = await cooked(ed, path)
     ed.check(report.get("cpu_readable") is True and report.get("format") == "RGBA16F", f"its cook: {report}")
-    await ed.call("wait", frames=10)
+    await ui_input.frames(ed, 10)
     drawn = await drawn_instances(ed, sid, eid, "an .hdr density map's float cook")
     ed.check(drawn > 0, f"its float cook draws: {drawn}\n{(await details(ed, sid, eid))[0]}")
 
@@ -209,15 +210,14 @@ def project_files(root: Path) -> dict:
 
 async def cooks_settled(ed: Editor) -> None:
     """every texture cook of the project done (each first cook also writes its inferred settings)"""
-    start = time.monotonic()
-    while time.monotonic() - start < 120:
+    for _ in range(600):
         report = await ed.call("get_texture_cook_report", platforms=["desktop"])
         busy = [t["path"] for t in report["textures"]
                 if t["platforms"]["desktop"].get("status") in ("queued", "cooking", "stale")]
         if not busy:
             return
-        await ed.call("wait", frames=10)
-    ed.fail("the texture cooks never settled")
+        await ui_input.frames(ed, 10)
+    ed.fail(f"the texture cooks never settled: {busy}")
 
 
 async def test_reopening_a_project_writes_no_file(ed: Editor):

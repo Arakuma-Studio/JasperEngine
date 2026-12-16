@@ -5,18 +5,18 @@ backquote key through send_input, DebugOverlay.getStats(), Log.getEntries with t
 commands, and Log.onMessageReceived in a script.
 """
 
-import asyncio
 import math
 import os
 import struct
-import time
 
 import yaml
 
+import harness
 from harness import Editor, skip
 from htmlui_pixels import count_near, image_difference
+from job_result import wait_build
 
-EDITOR = {"create": True, "name": "Debug Overlay"}
+EDITOR = {"create": True, "name": "Debug Overlay", "env": harness.compile_env("test_debug_overlay")}
 CI_EXCLUDED = ("long-running (about 75 minutes on a loaded server: test_release_export builds and runs a real Desktop player); "
                "in the full suite (MCP_SUITE=all) on the build servers")
 TIMEOUT = int(os.environ.get("JASPER_BUILD_TIMEOUT", "7200"))
@@ -31,6 +31,7 @@ function LogProbe:init()
 end
 
 function LogProbe:onLog(message, stackTrace, level)
+    if message ~= "probe failure" then return end
     local p = _G.logProbe
     p.count = p.count + 1
     p.last = {message = message, stackTrace = stackTrace, level = level}
@@ -142,8 +143,9 @@ async def test_stats_and_log_from_lua(ed: Editor):
         ok = await lua(ed, "local s = DebugOverlay.getStats() return s.fps > 0, s.frameMsAvg > 0, s.drawCalls >= 0, s.scenes >= 1, s.entities >= 1")
         ed.check_eq(ok, [True, True, True, True, True], "getStats")
 
-        await lua(ed, "Log.error('probe failure')")
-        got = await lua(ed, "local e = Log.getEntries(1)[1] return e.message, e.level == LogLevel.ERROR, e.stackTrace ~= ''")
+        # Dispatching onLog may append an info-level engine event to the same buffer.
+        got = await lua(ed, "Log.error('probe failure') local e = Log.getEntries(1, {LogLevel.ERROR})[1] "
+                            "return e.message, e.level == LogLevel.ERROR, e.stackTrace ~= ''")
         ed.check_eq(got, ["probe failure", True, True], "Log.getEntries with a traceback")
         errors = await lua(ed, "return #Log.getEntries(20, {LogLevel.ERROR}), Log.bufferSize")
         ed.check(errors[0] >= 1, f"errors: {errors}")
@@ -156,12 +158,14 @@ async def test_stats_and_log_from_lua(ed: Editor):
         # the script's console command, and lua commands (allowed in the editor's Play)
         await lua(ed, "DebugOverlay.executeCommand('probe hello')")
         ed.check_eq(await lua(ed, "return _G.logProbe.command"), ["hello"], "script command")
-        await lua(ed, "DebugOverlay.executeCommand('lua 6*7')")
-        ed.check_eq(await lua(ed, "return Log.getEntries(1)[1].message"), ["42"], "lua command")
+        result = await lua(ed, "local id = Log.getEntries(1)[1].id DebugOverlay.executeCommand('lua 6*7') "
+                               "for _, e in ipairs(Log.getEntries()) do "
+                               "if e.id > id and e.message == '42' then return true end end return false")
+        ed.check_eq(result, [True], "lua command")
 
         # every line reaches the editor's Console too
-        console = await ed.call("read_console", contains="probe failure")
-        ed.check("probe failure" in str(console), "the Console has the line")
+        console = await ed.call("read_console", types=["error"], contains="probe failure")
+        ed.check(any("probe failure" in entry["message"] for entry in console["entries"]), "the Console has the line")
     finally:
         await stop(ed)
     # the script's command went with Play
@@ -260,14 +264,9 @@ async def test_release_export(ed: Editor):
         "player.window_width": 640, "player.window_height": 480,
     })
     out = ed.scratch.root / "export-desktop"
-    t0 = time.monotonic()
-    job = await ed.call("build_project", mode="desktop", output_dir=str(out), build_jobs=3, timeout_seconds=30)
-    first = job
-    while job["status"] == "running":
-        await asyncio.sleep(15)
-        job = await ed.call("get_job", job_id=first["job_id"], log_lines=10)
-        if time.monotonic() - t0 > TIMEOUT:
-            ed.fail(f"build still running: {job}")
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), build_jobs=min(3, harness.build_jobs()), wait=False)
+    job = await wait_build(ed, job, cursor)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     raw = await ed.call_raw("run_build", {"seconds": 8, "screenshot": False})
     ed.check(not raw.is_error, raw.text)

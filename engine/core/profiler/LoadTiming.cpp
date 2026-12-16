@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "LoadTiming.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/core/support/ManualClock.h"
+#endif
 
 #include "FrameTimes.h"
 
@@ -32,10 +35,13 @@ namespace {
     // whose game presents no frame this long after it loaded ends not presented
     constexpr double LOAD_TIMING_SETTLE_LIMIT_MS = 10000.0;
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
     std::function<uint64_t()>& loadTimingTestClock(){
-        static std::function<uint64_t()> clock;
+        // A test advances its own clock while asset readers on other threads use real time.
+        static thread_local std::function<uint64_t()> clock;
         return clock;
     }
+#endif
 
     thread_local int loadContextDepth = 0;
     thread_local int loadSuppressDepth = 0;
@@ -192,8 +198,10 @@ const char* kindName(Kind kind){
 }
 
 uint64_t nowNs(){
+#ifdef JASPERENGINE_TEST_RECEIPTS
     if (loadTimingTestClock())
         return loadTimingTestClock()();
+#endif
     return (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
@@ -523,6 +531,7 @@ void clearReads(){
     s.repeats.clear();
 }
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
 void setClockForTest(std::function<uint64_t()> clock){
     loadTimingTestClock() = std::move(clock);
 }
@@ -548,5 +557,6 @@ void resetForTest(){
 void setGameFrameScopedForTest(bool scoped){
     loadGameFrame = !scoped;
 }
+#endif
 
 }

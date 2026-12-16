@@ -7,7 +7,6 @@ recipe's effect in one step named after it; render_title {options: {cost}} retur
 readout.
 """
 
-import harness
 from harness import Editor
 
 CI = True

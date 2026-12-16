@@ -7,6 +7,13 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "jasperengine-htmlui-tests runs on Linux only (Xvfb, Mesa llvmpipe and lavapipe)")
 endif()
 
+# Count parser work only in the HTML UI tests, on the three sources sharing MarkdownSyntax.h.
+set_property(SOURCE
+    ${JASPERENGINE_ROOT}/core/htmlui/widgets/Markdown/MarkdownParser.cpp
+    ${JASPERENGINE_ROOT}/core/htmlui/widgets/Markdown/MarkdownInlineParser.cpp
+    TARGET_DIRECTORY jasperengine APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_COUNT_MARKDOWN_WORK)
+set_property(SOURCE widgets/MarkdownParserTest.cpp APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_COUNT_MARKDOWN_WORK)
+
 file(GLOB HTMLUI_TEST_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/harness/*.cpp

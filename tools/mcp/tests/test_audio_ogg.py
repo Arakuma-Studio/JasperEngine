@@ -157,15 +157,16 @@ async def check_loads_at(ed: Editor, files: list, frames: dict, twins: dict, rat
     for path, mmax in zip(files, reference):
         item, other = items[rel(ed, path)], items[rel(ed, twins[path])]
         fmt = item["format"]
+        peak = peak_dbfs(twins[path])
         print(f"[ogg] analyze_audio {path.name}: {fmt['frames']} frames ({frames[path]} declared), {fmt['duration_s']} s, "
-              f"peak {item['peak']['sample_dbfs']} (twin {other['peak']['sample_dbfs']}, Python {peak_dbfs(twins[path]):.2f}), "
+              f"peak {item['peak']['sample_dbfs']} (twin {other['peak']['sample_dbfs']}, Python {peak:.2f}), "
               f"momentary max {item['loudness']['momentary_max']} (twin {other['loudness']['momentary_max']}, pyloudnorm {mmax:.2f})")
         ed.check_eq((fmt["frames"], fmt["sample_rate"], fmt["channels"]), (frames[path], rate, channels),
                     f"{path.name}: exactly its declared frames, not the decoder's overshoot")
         ed.check(abs(fmt["duration_s"] - frames[path] / rate) < 0.0011, f"{path.name}: duration {fmt['duration_s']}")
         ed.check_eq(other["format"]["frames"], frames[path], f"{path.name}: the twin holds the declared frames")
-        ed.check(abs(item["peak"]["sample_dbfs"] - peak_dbfs(twins[path])) <= 0.05,
-                 f"{path.name}: sample peak {item['peak']['sample_dbfs']} against the twin's {peak_dbfs(twins[path]):.3f}")
+        ed.check(abs(item["peak"]["sample_dbfs"] - peak) <= 0.05,
+                 f"{path.name}: sample peak {item['peak']['sample_dbfs']} against the twin's {peak:.3f}")
         ed.check(abs(item["loudness"]["momentary_max"] - mmax) <= 0.1,
                  f"{path.name}: momentary max {item['loudness']['momentary_max']} against pyloudnorm's {mmax:.3f}")
         ed.check(abs(item["loudness"]["momentary_max"] - other["loudness"]["momentary_max"]) <= 0.05,
@@ -196,19 +197,24 @@ async def test_kenney_oggs_play_to_their_end(ed: Editor):
     files = kenney_files(ed)
     await ed.call("sync_files", paths=[rel(ed, p) for p in files])
     sid = (await ed.call("create_scene", name="Overshoot", type="2D"))["scene"]["id"]
-    await ed.call("create_entity", scene=sid, type="audio_source", name="S",
-                  values={"audiosource": {"filename": rel(ed, files[0]), "state": "playing"}})
+    # All four clips run for five seconds. Observe each voice on the same game clock.
+    for i, path in enumerate(files):
+        await ed.call("create_entity", scene=sid, type="audio_source", name=f"S{i}",
+                      values={"audiosource": {"filename": rel(ed, path), "state": "playing"}})
     await ed.call("save_scene", scene=sid, path="Overshoot.scene")
-    for path in files:
-        await ed.call("set_properties", scene=sid, entity="S", values={"audiosource": {"filename": rel(ed, path)}})
-        await ed.call("play", action="start", scene="Overshoot")
-        await ed.call("eval_lua", code="Ended = 0; object('S', 'AudioSource'):getAudioSourceComponent().onStop:add('ogg', "
-                                       "function() Ended = Ended + 1 end); return true")
+    await ed.call("play", action="start", scene="Overshoot", fixed_fps=60, auto_pause=True, render=False)
+    try:
+        for i in range(len(files)):
+            await ed.call("eval_lua", code=f"Ended{i} = 0; object('S{i}', 'AudioSource'):getAudioSourceComponent().onStop:add('ogg', "
+                                           f"function() Ended{i} = Ended{i} + 1 end); return true")
         await ed.call("wait", frames=320)
-        stopped, playing = (await ed.call("eval_lua", code="return Ended, object('S', 'AudioSource'):isPlaying()"))["values"]
-        await ed.call("play", action="stop")
-        print(f"[ogg] play {path.name}: onStop {stopped}, playing {playing}")
-        ed.check_eq((stopped, playing), (1, False), f"{path.name}: it ended by itself")
+        for i, path in enumerate(files):
+            result = await ed.call("eval_lua", code=f"return Ended{i}, object('S{i}', 'AudioSource'):isPlaying()")
+            stopped, playing = result["values"]
+            print(f"[ogg] play {path.name}: onStop {stopped}, playing {playing}")
+            ed.check_eq((stopped, playing), (1, False), f"{path.name}: it ended by itself")
+    finally:
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
 
 
 async def test_ogg_cut_with_ffmpeg_copy_loads_at_its_granule_length(ed: Editor):

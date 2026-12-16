@@ -8,22 +8,21 @@
 //   late <bytes>       writes that many 'L' bytes and exits at once
 //   stdin              reads stdin to its end, writes how many bytes came
 //   flood <bytes>      writes that many 'x' bytes to stdout
-//   tree <pid file>    starts a grandchild that sleeps, writes both pids to the file, sleeps
-//   sleep <ms>         sleeps
+//   tree <pid file>    starts a grandchild, writes both pids and waits for termination
+//   hold [ready]       signals readiness if asked, then waits for termination
 //   exit <code>        exits with that code
 //   lines <n>          writes "line <i>" lines to stdout and "progress <i>%" to stderr, ending
 //                      them with \r (as git and FFmpeg draw progress) on stderr (S27 ProcessStream)
+// On Windows tree and hold also take the test process id as the last argument.
 // With JE_VCS_HELPER_MARKER set it first creates that file, whatever the mode: a copy planted as
 // `git` in a project shows whether it ran.
 
-#include <chrono>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <string>
-#include <thread>
-#include <vector>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -34,6 +33,8 @@
 #include <windows.h>
 #include <shellapi.h>
 #else
+#include <fcntl.h>
+#include <poll.h>
 #include <unistd.h>
 #endif
 
@@ -114,7 +115,7 @@ int main(int argc, char* argv[]) {
         }
         return 0;
     }
-        if (mode == "stdin") {
+    if (mode == "stdin") {
         size_t total = 0;
         char buffer[4096];
         size_t n = 0;
@@ -132,12 +133,22 @@ int main(int argc, char* argv[]) {
         }
         return 0;
     }
-    if (mode == "tree" && argc >= 3) {
+    if (mode == "exit" && argc >= 3) {
+        return std::atoi(argv[2]);
+    }
+    if ((mode != "tree" && mode != "hold") || argc < 3) return 64;
+#ifdef _WIN32
+    // Also release a missed child if the test process itself exits.
+    const DWORD ownerId = std::strtoul(argv[argc - 1], nullptr, 10);
+    HANDLE owner = OpenProcess(SYNCHRONIZE, FALSE, ownerId);
+    if (!owner) return 65;
+#endif
+    if (mode == "tree") {
         long long grandchild = -1;
 #ifdef _WIN32
         wchar_t self[MAX_PATH];
         GetModuleFileNameW(nullptr, self, MAX_PATH);
-        std::wstring commandLine = L"\"" + std::wstring(self) + L"\" sleep 30000";
+        std::wstring commandLine = L"\"" + std::wstring(self) + L"\" hold " + std::to_wstring(ownerId);
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
         PROCESS_INFORMATION process{};
@@ -147,9 +158,14 @@ int main(int argc, char* argv[]) {
             CloseHandle(process.hProcess);
         }
 #else
+        // The helper and its child keep one write end each until exit. A failed
+        // test closes the reader, releasing even a child the runner missed.
+        const int writer = ::open((std::string(argv[2]) + ".alive").c_str(), O_WRONLY | O_NONBLOCK);
+        if (writer < 0) return 65;
+        pollfd lifetime{writer, 0, 0};
         const pid_t pid = fork();
         if (pid == 0) {
-            std::this_thread::sleep_for(std::chrono::seconds(30));
+            ::poll(&lifetime, 1, 30000);
             _exit(0);
         }
         grandchild = static_cast<long long>(pid);
@@ -158,15 +174,35 @@ int main(int argc, char* argv[]) {
             std::ofstream out(argv[2], std::ios::trunc);
             out << currentPid() << " " << grandchild << "\n";
         }
-        std::this_thread::sleep_for(std::chrono::seconds(30));
-        return 0;
+#ifdef _WIN32
+        WaitForSingleObject(owner, 30000);
+#else
+        ::poll(&lifetime, 1, 30000);
+#endif
+    } else {
+#ifdef _WIN32
+        if (argc >= 4) {
+            HANDLE ready = OpenEventA(EVENT_MODIFY_STATE, FALSE, argv[2]);
+            HANDLE release = OpenEventA(SYNCHRONIZE, FALSE, (std::string(argv[2]) + "-release").c_str());
+            if (!ready || !release) return 65;
+            const bool signalled = SetEvent(ready) != FALSE;
+            CloseHandle(ready);
+            if (!signalled) return 65;
+            const HANDLE lifetime[] = {owner, release};
+            WaitForMultipleObjects(2, lifetime, FALSE, 20000);
+            CloseHandle(release);
+        } else {
+            WaitForSingleObject(owner, 30000);
+        }
+#else
+        const int ready = ::open(argv[2], O_WRONLY | O_NONBLOCK);
+        if (ready < 0 || ::write(ready, "R", 1) != 1) return 65;
+        pollfd lifetime{ready, 0, 0};
+        ::poll(&lifetime, 1, 20000);
+#endif
     }
-    if (mode == "sleep" && argc >= 3) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(std::atoll(argv[2])));
-        return 0;
-    }
-    if (mode == "exit" && argc >= 3) {
-        return std::atoi(argv[2]);
-    }
-    return 64;
+#ifdef _WIN32
+    CloseHandle(owner);
+#endif
+    return 0;
 }

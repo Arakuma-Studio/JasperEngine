@@ -16,16 +16,15 @@ dir "assets", Lua dir "scripts").
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import os
 import shutil
-import time
 from pathlib import Path
 
 import build_cache
 import pngdiff
 from harness import REPO, Editor, skip, symlinks_permitted
+from job_result import wait_job
 from htmlui_pixels import count_near
 
 # the Desktop game test builds with the run's prebuilt glcore runtime (tools/mcp/build_cache.py)
@@ -203,17 +202,6 @@ return LinkedGame
 RED = bytes([255, 0, 0, 255])
 
 
-async def wait_job(ed: Editor, result: dict, timeout: float) -> dict:
-    deadline = time.monotonic() + timeout
-    job = result
-    while job["status"] == "running":
-        if time.monotonic() > deadline:
-            ed.fail(f"job {result['job_id']} still running after {timeout}s: {job}")
-        await asyncio.sleep(5)
-        job = await ed.call("get_job", job_id=result["job_id"], log_lines=10)
-    return job
-
-
 @contextlib.contextmanager
 def linked_game(ed: Editor):
     """A red texture in a folder linked out of the project, a Lua module in a folder linked into the Lua dir"""
@@ -258,8 +246,8 @@ async def test_desktop_game_loads_from_linked_folders(ed: Editor):
         await make_linked_scene(ed, "Linked Desktop")
         runtime = await build_cache.player_runtime(ed, "glcore", "release")
         out = ed.scratch.root / "export-linked-desktop"
-        r = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
-        job = await wait_job(ed, r, TIMEOUT)
+        r = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=30)
+        job = await wait_job(ed, r)
         ed.check_eq(job["status"], "succeeded", f"{str(job)[:2000]}")
         ed.check_eq((job["result"]["method_used"], job["result"]["player_id"]), ("prebuilt", runtime.name), f"{job}")
         raw = await ed.call_raw("run_build", {"after_ready": True, "fixed_fps": 60, "quit_after": 60})

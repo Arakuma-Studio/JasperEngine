@@ -13,14 +13,13 @@ screenshot's next says why the image is empty. The exported prebuilt player draw
 A 2D scene saved before (format 11) without a camera gets its Main Camera on load, and Play / Stop
 do not write it (#89)."""
 
-import asyncio
 import os
 import shutil
-import time
 
 import build_cache
 import pngdiff
 from harness import REPO, Editor, skip
+from job_result import wait_job
 
 PREBUILT_PLAYERS = ["glcore-development"]
 EDITOR = {"create": True, "name": "Camera Bounds", "ui_probe": True, "env": build_cache.player_env("glcore", "development")}
@@ -219,9 +218,15 @@ def rgb_near(a: tuple, b: tuple, tolerance: int = 6) -> bool:
 async def no_camera_scene(ed: Editor, type_: str, name: str) -> int:
     """A scene with no camera: a cube at the origin (a sprite there in 2D, where a UI camera's view
     starts), and a green UI Image in the top-left corner."""
+    width, height = (await ed.call("configure_game_view", resolution="1280x720"))["canvas"]
     sid = (await ed.call("create_scene", name=name, type=type_, path=f"scenes/{name}"))["scene"]["id"]
     if type_ == "3D":
         await ed.call("create_entity", scene=sid, type="cube", name="Crate", scale=[3, 3, 3])
+        # The fallback UI camera sees the origin at a corner. A world mesh at the sampled centre
+        # makes an accidental world pass visible there and in the player comparison.
+        await ed.call("create_entity", scene=sid, type="cube", name="Centre", position=[width / 2, height / 2, 0],
+                      scale=[width / 4, height / 4, 1],
+                      values={"mesh": {"receiveLights": False, "submeshes[0].material.baseColorFactor": [1, 0, 0, 1]}})
     else:
         art = await ed.call("generate_placeholder_art", path=f"sprites/{name}.png", width=64, height=64, shape="rounded_rect",
                             corner_radius=1, color="#E02020")
@@ -249,7 +254,6 @@ def check_no_world(ed: Editor, png: bytes, label: str) -> None:
 
 
 async def test_no_camera_game_view_draws_what_a_game_draws(ed: Editor):
-    await ed.call("configure_game_view", resolution="1280x720")
     sid = await no_camera_scene(ed, "3D", "NoCam3D")
     png, info = await shot(ed, sid, "3d-edit")
     check_no_world(ed, png, "edit mode")
@@ -258,7 +262,6 @@ async def test_no_camera_game_view_draws_what_a_game_draws(ed: Editor):
 
     await ed.call("play", action="start", scene=sid, fixed_fps=30)
     try:
-        await ed.call("wait", frames=10)
         played, info = await shot(ed, sid, "3d-play")
         check_no_world(ed, played, "Play")
         ed.check("No camera renders" in info.get("next", ""), f"Play: {info.get('next')}")
@@ -283,11 +286,9 @@ async def test_no_camera_player_draws_the_game_views_image(ed: Editor):
     (the nightly's full suite), as the other tests that run one."""
     if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
         skip("set JASPER_SLOW_BUILD=1 to build and run a real player (the run builds its prebuilt runtime once)")
-    await ed.call("configure_game_view", resolution="1280x720")
     sid = await no_camera_scene(ed, "3D", "NoCamExport")
     await ed.call("play", action="start", scene=sid, fixed_fps=30)
     try:
-        await ed.call("wait", frames=10)
         played, _ = await shot(ed, sid, "export-play")
     finally:
         await ed.call("play", action="stop")
@@ -295,12 +296,8 @@ async def test_no_camera_player_draws_the_game_views_image(ed: Editor):
     await ed.call("edit_build_scenes", action="add", scene=sid)
     await ed.call("edit_build_scenes", action="set_start", scene=sid)
     job = await ed.call("build_project", mode="desktop", output_dir=str(ed.scratch.root / "nocam-export"), method="prebuilt",
-                        development=True, start_scene=sid, timeout_seconds=600, wait=False)
-    deadline = time.monotonic() + 1200
-    while job.get("status") == "running":
-        ed.check(time.monotonic() < deadline, f"the export: {job}")
-        await asyncio.sleep(3)
-        job = await ed.call("get_job", job_id=job["job_id"])
+                        development=True, start_scene=sid, wait=False)
+    job = await wait_job(ed, job)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     ran = await ed.call_raw("run_build", {"headless": True, "fixed_fps": 30, "screenshot_frame": 20, "quit_after": 30, "seconds": 60,
                                           "max_width": 1280})
@@ -318,7 +315,6 @@ async def test_no_camera_player_draws_the_game_views_image(ed: Editor):
 
 
 async def test_no_camera_2d_draws_no_sprite(ed: Editor):
-    await ed.call("configure_game_view", resolution="1280x720")
     sid = await no_camera_scene(ed, "2D", "NoCam2D")
     png, info = await shot(ed, sid, "2d-edit")
     check_no_world(ed, png, "2D")
@@ -353,7 +349,6 @@ async def test_old_2d_scene_gets_its_main_camera(ed: Editor):
         await ed.call("wait", frames=10)
     finally:
         await ed.call("play", action="stop")
-    await ed.call("wait", frames=10)
     ed.check_eq((ed.project / path).read_bytes(), before, "Play and Stop leave the migrated file as it was (#89)")
 
 
@@ -361,7 +356,6 @@ async def test_a_disabled_camera_renders_nothing(ed: Editor):
     """A camera turned off from Lua in Play renders no world on the next frame (Unity), the scene keeps
     it as its camera (scene.camera), Camera.rendering says so, and the Game view shows the notice;
     turned on again, the world is back. A disabled camera in edit mode shows the notice too."""
-    await ed.call("configure_game_view", resolution="1280x720")
     sid = await no_camera_scene(ed, "3D", "Disabled3D")
     cam = (await ed.call("create_entity", scene=sid, type="camera", name="Main Camera", position=[0, 2, 10]))["entity_id"]
     await ed.call("save_scene", scene=sid)

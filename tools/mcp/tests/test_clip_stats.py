@@ -10,7 +10,6 @@ from harness import Editor, REPO
 
 CI = True
 EDITOR = {"project": REPO / "tools" / "fixtures" / "pose-animation"}
-TIMEOUT = 600
 
 MODEL = "assets/models/hero_animated.gltf"
 CLIP = "assets/anim/s74_stats.anim"
@@ -68,7 +67,7 @@ async def test_monitors_and_memory(ed: Editor):
         {"op": "add_state", "name": "Walk", "clip": f"{MODEL}#Walk", "default": True}])
     await ed.call("add_component", entity="Hero", component="animator", values={"animator": {"controller": CONTROLLER}})
     await ed.call("play", action="start")
-    await ed.call("wait", frames=30)
+    await ed.call("wait", until="object('Hero'):getAnimator():isLoaded()", frames=30)
     r = await ed.call("get_frame_times", window=20, monitors=MONITORS)
     memory = await clip_memory(ed)
     await ed.call("play", action="stop")

@@ -15,13 +15,12 @@
 #include "texture/TextureData.h"
 
 #include "TempDir.h"
+#include "TextureLoadTestAccess.h"
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <fstream>
 #include <map>
-#include <thread>
 
 namespace TextureBudgetTest_cpp {
 
@@ -60,6 +59,9 @@ namespace {
         TempDir dir;
         std::map<std::string, CookedTextureEntry> entries;
         std::vector<std::string> ids;
+        const int quality = TextureDataPool::getTextureQuality();
+        const uint64_t budget = TextureDataPool::getMemoryBudget();
+        const bool async = Engine::isAsyncLoading();
 
         void addCooked(const std::string& assetPath, bool streamable, int seed){
             const std::vector<uint8_t> bytes = budgetKtx2(seed);
@@ -77,6 +79,10 @@ namespace {
         }
 
         void SetUp() override{
+            Engine::setAsyncLoading(false);
+            TextureDataPool::setMemoryBudget(0);
+            TextureDataPool::setTextureQuality(0);
+            if (quality || budget) settle();
             for (int i = 0; i < 4; i++)
                 addCooked("budget/texture" + std::to_string(i) + ".png", true, i);
             addCooked("budget/sprite.png", false, 9);
@@ -93,36 +99,32 @@ namespace {
         void TearDown() override{
             for (const std::string& id : ids)
                 TextureDataPool::remove(id);
-            TextureDataPool::setMemoryBudget(0);
-            TextureDataPool::setTextureQuality(0);
+            Engine::setAsyncLoading(async);
+            TextureDataPool::setMemoryBudget(budget);
+            TextureDataPool::setTextureQuality(quality);
             settle();
             CookedTextures::setProvider(nullptr, "");
         }
 
         std::shared_ptr<std::array<TextureData, 6>> load(const std::string& path){
             ids.push_back(path);
-            TextureLoadResult result;
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-            do {
-                result = TextureDataPool::loadFromFile(path, {path, "", "", "", "", ""}, 1);
-                if (result.state == ResourceLoadState::Loading){
-                    jobs::drainMainQueue();
-                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                }
-            } while (result.state == ResourceLoadState::Loading && std::chrono::steady_clock::now() < deadline);
+            const auto result = TextureDataPool::loadFromFile(path, {path, "", "", "", "", ""}, 1);
             EXPECT_EQ(result.state, ResourceLoadState::Finished) << path << ": " << result.errorMessage;
             return result.data;
         }
 
-        // the reloads the budget planned, adopted
+        // The budget plans every drop in one pass. Each fixture file holds its entire
+        // raw mip chain, so adopting those reloads must not start another one.
         void settle(){
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-            do {
-                TextureDataPool::update();
-                jobs::drainMainQueue();
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            } while (TextureDataPool::pendingWorkCount() > 0 && std::chrono::steady_clock::now() < deadline);
             TextureDataPool::update();
+            for (const TextureResidentInfo& info : TextureDataPool::getResidentTextures()){
+                const auto reload = TextureLoadTestAccess::pending(info.id, true);
+                if (!reload) continue;
+                reload.wait();
+                EXPECT_EQ(reload.status(), jobs::TaskStatus::Completed) << info.id;
+            }
+            TextureDataPool::update();
+            EXPECT_EQ(TextureDataPool::pendingWorkCount(), 0u) << TextureDataPool::describeLoading(8, false);
         }
 
         TextureResidentInfo resident(const std::string& id){

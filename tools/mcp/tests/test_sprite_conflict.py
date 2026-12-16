@@ -6,15 +6,13 @@ no such warning."""
 
 from __future__ import annotations
 
-import asyncio
-import time
+import re
 
 from harness import Editor
 from sprite_draw_util import enable, err, ok
 
 CI = True
 EDITOR = {"create": True, "name": "SpriteConflict"}
-TIMEOUT = 600
 PATH = "assets/sprites/hero.aseprite"
 OUTSIDE = "saved from outside the editor"
 S: dict = {}
@@ -24,16 +22,10 @@ async def cursor(ed: Editor) -> int:
     return (await ed.call("read_console", limit=1)).get("next_cursor", 0)
 
 
-async def wait_warning(ed: Editor, since: int, what: str, seconds: float = 30.0) -> dict:
-    """Waits for the watcher's Console warning about an outside save (a real deadline, no sleep)"""
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        log = await ed.call("read_console", since=since, limit=200)
-        found = next((e for e in log.get("entries", []) if OUTSIDE in str(e.get("message", "")) and what in str(e.get("message", ""))), None)
-        if found:
-            return found
-        await ed.call("wait", frames=2)
-    ed.fail(f"no Console warning about {what} within {seconds}s")
+async def wait_warning(ed: Editor, since: int, what: str) -> dict:
+    log = await ed.call("wait_for_log", since=since, contains=OUTSIDE, regex=re.escape(what), timeout_ms=30000)
+    ed.check(log.get("entries"), f"no Console warning about {what}: {log}")
+    return log["entries"][0]
 
 
 async def test_undo_refused_after_an_outside_save(ed: Editor):
@@ -122,13 +114,13 @@ async def test_a_half_written_save_keeps_the_session_and_its_warning(ed: Editor)
     e = await err(ed, "get_sprite", sprite=path)
     ed.check(e["kind"] in ("not_a_sprite", "truncated", "corrupt_chunk"), f"the read reports the damage: {e}")
     # the save completes (different pixels): the next edit reports it against what this session last saw
-    theirs = bytearray(good)
     await ok(ed, "create_sprite", path="assets/sprites/h2.aseprite", size=[8, 8], palette=["#ff0000", "#00ff00"])
     await ok(ed, "edit_sprite", sprite="assets/sprites/h2.aseprite", ops=[{"op": "pixel", "points": [[3, 3]], "color": 2}])
-    agent.write_bytes((ed.project / "assets/sprites/h2.aseprite").read_bytes())
+    theirs = (ed.project / "assets/sprites/h2.aseprite").read_bytes()
+    agent.write_bytes(theirs)
     e = await err(ed, "edit_sprite", sprite=path, ops=[{"op": "pixel", "points": [[2, 2]], "color": 2}])
     ed.check(e["kind"] == "sprite_changed", f"the session was kept for sprite_changed: {e}")
-    ed.check(len(theirs) > 0, "and nothing was lost")
+    ed.check(agent.read_bytes() == theirs, "the refused edit kept the outside save intact")
 
 
 async def test_undo_to_id_reports_the_steps_own_refusal(ed: Editor):
@@ -137,9 +129,9 @@ async def test_undo_to_id_reports_the_steps_own_refusal(ed: Editor):
     a = await ok(ed, "edit_sprite", sprite=path, ops=[{"op": "pixel", "points": [[0, 0]], "color": 1}])
     await ok(ed, "edit_sprite", sprite=path, ops=[{"op": "pixel", "points": [[1, 0]], "color": 2}])
     target = ed.project / path
-    await asyncio.sleep(0.05)
+    since = await cursor(ed)
     target.write_bytes((ed.project / PATH).read_bytes())
-    await ed.call("wait", frames=4)
+    await wait_warning(ed, since, "toid.aseprite")
     # undoing to the older step needs the newest one undone first, which the outside save refuses
     raw = await ed.call_raw("undo", {"scope": "timeline", "to_id": a["undo"]["id"]})
     ed.check(raw.is_error or (raw.structured or {}).get("refused"), f"refused: {raw.structured}")

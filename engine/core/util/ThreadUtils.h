@@ -42,6 +42,7 @@ namespace jasperengine {
 		}
 
 	private:
+		friend struct FrameQueueTestAccess;
 		uint32_t m_count = 0;
 		std::mutex m_mutex;
 		std::condition_variable m_cv;

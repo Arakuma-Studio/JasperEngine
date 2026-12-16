@@ -4,6 +4,7 @@ import { desktopPlatformFor, detectOS, type NavigatorLike, type OS } from './os'
 const UA = {
     winChrome:
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36',
+    winFirefox: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0',
     winEdge:
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36 Edg/141.0.0.0',
     macSafari:
@@ -24,14 +25,18 @@ const UA = {
 describe('detectOS', () => {
     const cases: [string, NavigatorLike, OS][] = [
         ['Chrome on Windows', { userAgent: UA.winChrome, platform: 'Win32' }, 'windows'],
+        ['Windows platform without a UA', { platform: 'Win32' }, 'windows'],
+        ['Firefox on Windows', { userAgent: UA.winFirefox }, 'windows'],
         ['Edge on Windows', { userAgent: UA.winEdge }, 'windows'],
         ['Safari on macOS', { userAgent: UA.macSafari, platform: 'MacIntel', maxTouchPoints: 0 }, 'macos'],
         ['Firefox on macOS', { userAgent: UA.macFirefox, platform: 'MacIntel' }, 'macos'],
+        ['macOS platform without a UA', { platform: 'MacIntel' }, 'macos'],
         ['iPadOS asking for the desktop site', { userAgent: UA.macSafari, platform: 'MacIntel', maxTouchPoints: 5 }, 'ios'],
         ['iPhone', { userAgent: UA.iphone, platform: 'iPhone', maxTouchPoints: 5 }, 'ios'],
         ['Chrome on Android (its UA says Linux too)', { userAgent: UA.androidChrome, platform: 'Linux armv8l' }, 'android'],
         ['Firefox on Android', { userAgent: UA.androidFirefox }, 'android'],
         ['Firefox on Linux', { userAgent: UA.linuxFirefox, platform: 'Linux x86_64' }, 'linux'],
+        ['Linux platform without a UA', { platform: 'Linux x86_64' }, 'linux'],
         ['Firefox on Ubuntu', { userAgent: UA.ubuntuFirefox }, 'linux'],
         ['ChromeOS', { userAgent: UA.chromeos }, 'chromeos'],
         ['a crawler', { userAgent: UA.bot }, 'unknown'],
@@ -39,9 +44,9 @@ describe('detectOS', () => {
         // Client hints win over a frozen user agent string.
         ['hints: Windows', { userAgent: UA.linuxFirefox, userAgentData: { platform: 'Windows' } }, 'windows'],
         ['hints: macOS', { userAgent: UA.winChrome, userAgentData: { platform: 'macOS' } }, 'macos'],
-        ['hints: Android', { userAgent: UA.androidChrome, userAgentData: { platform: 'Android', mobile: true } }, 'android'],
-        ['hints: Chrome OS', { userAgent: UA.chromeos, userAgentData: { platform: 'Chrome OS' } }, 'chromeos'],
-        ['hints: Linux', { userAgent: UA.linuxFirefox, userAgentData: { platform: 'Linux' } }, 'linux'],
+        ['hints: Android', { userAgent: UA.linuxFirefox, userAgentData: { platform: 'Android', mobile: true } }, 'android'],
+        ['hints: Chrome OS', { userAgent: UA.linuxFirefox, userAgentData: { platform: 'Chrome OS' } }, 'chromeos'],
+        ['hints: Linux', { userAgent: UA.winChrome, userAgentData: { platform: 'Linux' } }, 'linux'],
         ['hints: empty platform falls back to the UA', { userAgent: UA.macSafari, userAgentData: { platform: '' } }, 'macos'],
     ];
     it.each(cases)('%s', (_name, nav, expected) => {

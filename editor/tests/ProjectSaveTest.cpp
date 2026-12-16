@@ -207,18 +207,11 @@ TEST(WriteFileReplacing, KeepsPermissionsAndWritesThroughSymlinks) {
     EXPECT_EQ(readAll(real), "through the link\n");
     EXPECT_EQ(entryCount(dir), 2u);
 
-    // a read-only file (a locked one) stays, as a plain write leaves it; root may write anything
-#ifdef _WIN32
-    const bool root = false;   // the read-only attribute holds for administrators too
-#else
-    const bool root = ::geteuid() == 0;
-#endif
-    if (!root) {
-        fs::permissions(real, fs::perms::owner_read, fs::perm_options::replace);
-        EXPECT_FALSE(FileUtils::writeFileReplacing(real, "replaced\n"));
-        EXPECT_EQ(readAll(real), "through the link\n");
-        fs::permissions(real, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
-    }
+    // AtomicFile honors the owner-write bit even when the editor runs as root.
+    fs::permissions(real, fs::perms::owner_read, fs::perm_options::replace);
+    EXPECT_FALSE(FileUtils::writeFileReplacing(real, "replaced\n"));
+    EXPECT_EQ(readAll(real), "through the link\n");
+    fs::permissions(real, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
     fs::remove_all(dir);
 }
 

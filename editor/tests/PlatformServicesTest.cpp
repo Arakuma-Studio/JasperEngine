@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include "Engine.h"
+#include "EngineTestAccess.h"
 #include "Input.h"
 #include "input/InputScheme.h"
 #include "subsystem/GamepadCursor.h"
@@ -35,7 +36,6 @@
 #include <cstdarg>
 #include <cmath>
 #include <cstdio>
-#include <thread>
 #include <regex>
 #include <string>
 #include <vector>
@@ -330,7 +330,7 @@ TEST(PlatformRules, DeviceAndInterfaceOrientationAgree) {
     }
 }
 
-// ---- the accelerometer (#967; docs/specs/input-device-awareness.md "Device motion") ----------
+// ---- the accelerometer (#967, docs/specs/input-device-motion.md) -----------------------------
 
 namespace {
 
@@ -379,10 +379,9 @@ TEST(PlatformRules, AccelerationTurnsByTheDisplayRotation) {
     EXPECT_EQ(PlatformRules::compensateAcceleration(v, 90, true), Vector3(-0.2f, 0.1f, 0.3f));
     EXPECT_EQ(PlatformRules::compensateAcceleration(v, 180, true), Vector3(-0.1f, -0.2f, 0.3f));
     EXPECT_EQ(PlatformRules::compensateAcceleration(v, 270, true), Vector3(0.2f, -0.1f, 0.3f));
-    EXPECT_EQ(PlatformRules::compensateAcceleration(v, 0, true), v);
     // the nearest quarter, and window.orientation's -90
-    EXPECT_EQ(PlatformRules::compensateAcceleration(v, 80, true), PlatformRules::compensateAcceleration(v, 90, true));
-    EXPECT_EQ(PlatformRules::compensateAcceleration(v, -90, true), PlatformRules::compensateAcceleration(v, 270, true));
+    EXPECT_EQ(PlatformRules::compensateAcceleration(v, 80, true), Vector3(-0.2f, 0.1f, 0.3f));
+    EXPECT_EQ(PlatformRules::compensateAcceleration(v, -90, true), Vector3(0.2f, -0.1f, 0.3f));
     // a natural-landscape tablet shown in its natural landscape (Android rotation 0): its frame is
     // the screen's already, whatever Screen.orientation calls it
     EXPECT_EQ(PlatformRules::compensateAcceleration(v, 0, true), v);
@@ -391,38 +390,31 @@ TEST(PlatformRules, AccelerationTurnsByTheDisplayRotation) {
     EXPECT_EQ(PlatformRules::accelerationFromReaction(Vector3(0.0f, 0.0f, PlatformRules::STANDARD_GRAVITY)), Vector3(0.0f, 0.0f, -1.0f));
 }
 
-namespace {
-
-    void accelerometerFrames(int frames) {
-        for (int i = 0; i < frames; i++) {
-            Input::beginFrame(1.0 / 60.0);
-            Input::endFrame();
-        }
-    }
-
-}
-
 // "A disabled feature costs nothing": no read, no sensor; the first read starts it, reads (0, 0, 0)
 // until its first sample, which the next latch takes; it stops after 3 s without a read
 TEST_F(PlatformServicesTest, AccelerometerRunsOnlyWhileTheGameReadsIt) {
     Input::reset();
     system.accelerometer = true;
-    accelerometerFrames(10);
+    auto frame = [](double unscaledSeconds) {
+        Input::beginFrame(unscaledSeconds);
+        Input::endFrame();
+    };
+    frame(0.1);
     EXPECT_TRUE(Input::hasAccelerometer());
     EXPECT_TRUE(system.accelerometerActive.empty()) << "asking hasAccelerometer starts nothing";
     EXPECT_EQ(system.accelerometerPolls, 0);
     EXPECT_FALSE(Input::isAccelerometerActive());
 
     EXPECT_EQ(Input::getAcceleration(), Vector3(0.0f, 0.0f, 0.0f));
-    EXPECT_EQ(Input::getAccelerationEventCount(), 0);
     ASSERT_EQ(system.accelerometerActive, std::vector<bool>{true});
+    EXPECT_EQ(Input::getAccelerationEventCount(), 0);
     system.accelerometerSamples = {Vector3(0.2f, 0.0f, -0.9f), Vector3(0.5f, 0.0f, -0.866f)};
-    accelerometerFrames(1);
+    frame(1.0 / 60.0);
     EXPECT_EQ(system.accelerometerPolls, 1);
     EXPECT_EQ(Input::getAcceleration(), Vector3(0.5f, 0.0f, -0.866f));
     EXPECT_EQ(Input::getAccelerationEventCount(), 2);
     // a level: a frame without a sample keeps it
-    accelerometerFrames(1);
+    frame(1.0 / 60.0);
     EXPECT_EQ(Input::getAcceleration(), Vector3(0.5f, 0.0f, -0.866f));
     EXPECT_EQ(Input::getAccelerationEventCount(), 0);
 
@@ -435,13 +427,14 @@ TEST_F(PlatformServicesTest, AccelerometerRunsOnlyWhileTheGameReadsIt) {
 
     // unread for 3 s: it stops; a read starts it again
     const int polls = system.accelerometerPolls;
-    accelerometerFrames(200);
+    frame(2.99);
+    EXPECT_TRUE(Input::isAccelerometerActive());
+    EXPECT_EQ(system.accelerometerPolls, polls + 1);
+    frame(0.02);
     EXPECT_EQ(system.accelerometerActive, (std::vector<bool>{true, false}));
     EXPECT_FALSE(Input::isAccelerometerActive());
-    EXPECT_LE(system.accelerometerPolls, polls + 181);
-    const int stoppedPolls = system.accelerometerPolls;
-    accelerometerFrames(10);
-    EXPECT_EQ(system.accelerometerPolls, stoppedPolls) << "a stopped sensor is not polled";
+    frame(1.0 / 60.0);
+    EXPECT_EQ(system.accelerometerPolls, polls + 1) << "a stopped sensor is not polled";
     Input::getAcceleration();
     EXPECT_EQ(system.accelerometerActive, (std::vector<bool>{true, false, true}));
 
@@ -455,7 +448,7 @@ TEST_F(PlatformServicesTest, AccelerometerRunsOnlyWhileTheGameReadsIt) {
 TEST_F(PlatformServicesTest, AccelerometerStopsWhileTheAppIsPaused) {
     Input::reset();
     system.accelerometer = true;
-    Input::getAcceleration();
+    EXPECT_EQ(Input::getAccelerationEventCount(), 0);
     ASSERT_EQ(system.accelerometerActive, std::vector<bool>{true});
     Engine::systemPause();
     EXPECT_EQ(system.accelerometerActive, (std::vector<bool>{true, false}));
@@ -464,6 +457,10 @@ TEST_F(PlatformServicesTest, AccelerometerStopsWhileTheAppIsPaused) {
     EXPECT_EQ(system.accelerometerActive.size(), 2u);
     Engine::systemResume();
     EXPECT_EQ(system.accelerometerActive, (std::vector<bool>{true, false, true}));
+    // A read while paused can itself request a restart. Resume must work without that read too.
+    Engine::systemPause();
+    Engine::systemResume();
+    EXPECT_EQ(system.accelerometerActive, (std::vector<bool>{true, false, true, false, true}));
     Input::reset();
 
     // a sensor that never ran stays off across a pause
@@ -604,9 +601,9 @@ TEST(FrameLimiter, PacesFramesAtTheRate) {
 
 TEST(FrameLimiter, IsDueSkipsFramesBetweenDeadlines) {
     FrameLimiter limiter;
-    EXPECT_TRUE(limiter.isDue(10.0));   // the first frame
-    EXPECT_FALSE(limiter.isDue(10.0));  // 100 ms not passed yet
-    EXPECT_TRUE(limiter.isDue(0.0));    // no limit: always
+    EXPECT_TRUE(limiter.isDueAt(10.0, 10.0));   // the first frame
+    EXPECT_FALSE(limiter.isDueAt(10.02, 10.0));
+    EXPECT_TRUE(limiter.isDueAt(10.02, 0.0));  // no limit: always
 }
 
 // ---- 6. lifecycle --------------------------------------------------------------------------------
@@ -729,10 +726,9 @@ TEST_F(PlatformServicesTest, QuarterTurnWaitsForTheCanvasAndHalfTurnDoesNot) {
     // a view that never changes shape (a fixed canvas in a page): after the timeout
     events.clear();
     system.orientation = P;
-    Engine::systemOrientationChanged();
+    EngineTestAccess::refreshOrientation([] { return 1.0; });
     EXPECT_TRUE(events.empty());
-    std::this_thread::sleep_for(std::chrono::duration<double>(Engine::ORIENTATION_SIZE_TIMEOUT + 0.1));
-    Engine::systemOrientationChanged();
+    EngineTestAccess::refreshOrientation([] { return 1.5; });
     EXPECT_EQ(events, (std::vector<std::string>{"orientation 1"}));
 }
 
@@ -1181,14 +1177,14 @@ TEST(EditorPlatform, SimulatedDeviceTurnsForTheGamesRequests) {
 // The Game view's Tilt: a simulated device has an accelerometer, lying face up until moved; the
 // game's first read gets it, a later Tilt goes to the game while it reads
 TEST(EditorPlatform, SimulatedDeviceHasAnAccelerometer) {
+    const DeviceProfile* pixel = findDeviceProfile("pixel_8");
+    ASSERT_NE(pixel, nullptr);
     Project project;
     editor::Platform platform(&project);
     System* previous = SystemTestAccess::swap(&platform);
     Input::reset();
     EXPECT_FALSE(platform.hasAccelerometer());
     EXPECT_EQ(platform.getDisplayRotation(), 0);
-    const DeviceProfile* pixel = findDeviceProfile("pixel_8");
-    ASSERT_NE(pixel, nullptr);
     editor::Platform::setSimulatedDevice(pixel, P);
     EXPECT_TRUE(Input::hasAccelerometer());
     editor::Platform::setShownOrientation(LL);

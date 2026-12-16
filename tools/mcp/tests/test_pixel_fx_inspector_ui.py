@@ -116,9 +116,9 @@ def crop(png: bytes, rect: dict):
 
 
 async def test_setup(ed: Editor):
+    await ed.call("tool_groups", enable=["editor_ux"])
     (ed.project / TEXTURE).parent.mkdir(parents=True, exist_ok=True)
     (ed.project / TEXTURE).write_bytes(hero_png())
-    await ed.call("tool_groups", enable=["editor_ux"])
     scene = (await ed.call("create_scene", name="PixelFx", type="2D"))["scene"]["id"]
     await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", select=False)  # no-camera spec: its own camera
     S["scene"] = scene
@@ -169,11 +169,11 @@ async def test_thumbnails(ed: Editor):
             break
     ed.check(changed != before, "the thumbnail is drawn again when its value changes")
     await ed.call("set_properties", scene=S["scene"], entity=S["hero"], values={"mesh": {M + "shaderParams.dissolveProgress": 0.0}})
+    await ed.call("save_scene", scene=S["scene"])
 
 
 async def test_scrub(ed: Editor):
     ui = ui_of(ed)
-    await ed.call("save_scene", scene=S["scene"])
     modified, history = await scene_state(ed)
     ed.check(not modified, "saved before the preview")
     game_before = await ed.screenshot("game", evidence(ed) / "3-game-before.png", max_width=0)

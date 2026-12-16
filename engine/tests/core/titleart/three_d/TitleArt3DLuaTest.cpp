@@ -25,8 +25,6 @@
 #include "lua.hpp"
 #include "LuaBridge.h"
 
-#include <chrono>
-
 namespace TitleArt3DLuaTest_cpp {
 
 using namespace jasperengine;
@@ -60,22 +58,6 @@ namespace {
         o.type = "number";
         o.value = Vector4(value, 0, 0, 0);
         return o;
-    }
-
-    // frames of the scheduler over one live until it has no work
-    void runFrames(TitleArtLive& live, const TitleJobFactory& factory) {
-        TitleLiveLimits limits;
-        double clock = 0.0;
-        const auto start = std::chrono::steady_clock::now();
-        while (live.hasWork() && std::chrono::steady_clock::now() - start < std::chrono::minutes(3)) {
-            SystemRender::updateGpuCreation();
-            RuntimeShaderCompiler::beginFrame();
-            TitleArtScheduler::schedule({&live}, factory, 1000000000u, 1.0);
-            SystemRender::commit();
-            size_t cache = 0;
-            clock += 1.0 / 60.0;
-            live.endFrame(clock, 1.0 / 60.0, limits, cache);
-        }
     }
 
     void setState(TitleArtLive& live, const std::vector<TitleArtOverride>& overrides, const std::string& qualityTier) {
@@ -166,7 +148,7 @@ TEST_F(TitleArt3DLiveGpu, MeshStatsAndASpinWithoutAMesh) {
     const TitleJobFactory factory = makeRendererJobFactory(renderer, nullptr);
     TitleArtLive live("titles/spin.titleart", TitleArtRenderMode::REALTIME, spinDoc(), 3);
     setState(live, {}, "high");
-    runFrames(live, factory);
+    runLiveFrames(live, factory);
     ASSERT_TRUE(live.status().ready) << live.status().error;
 
     TitleArtMeshStats stats;
@@ -190,13 +172,13 @@ TEST_F(TitleArt3DLiveGpu, MeshStatsAndASpinWithoutAMesh) {
     const uint64_t uploads = counters.meshUploads;
     const uint64_t renders = counters.renders;
     setState(live, {titleArt3DLuaNumber("spin", 35.0f)}, "high");
-    runFrames(live, factory);
+    runLiveFrames(live, factory);
     EXPECT_TRUE(live.status().ready);
     EXPECT_GT(counters.renders, renders) << "the spin re-renders";
     EXPECT_EQ(counters.meshUploads, uploads) << "with the mesh it had";
     // red control: a geometry parameter makes a new mesh
     setState(live, {titleArt3DLuaNumber("spin", 35.0f), titleArt3DLuaNumber("depth", 30.0f)}, "high");
-    runFrames(live, factory);
+    runLiveFrames(live, factory);
     EXPECT_GT(counters.meshUploads, uploads);
 }
 

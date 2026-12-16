@@ -6,11 +6,11 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-import asyncio
 import os
 
 import build_cache
 from harness import Editor, skip
+from job_result import wait_job
 
 sys.path.insert(0, str(Path(__file__).parent))
 import test_foliage as common  # noqa: E402
@@ -41,11 +41,8 @@ async def test_prebuilt_lite_player_draws_foliage(ed: Editor):
 
     runtime = await build_cache.player_runtime(ed, "glcore", "release")
     out = ed.scratch.root / "export-foliage"
-    r = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
-    job = r
-    while job["status"] == "running":
-        await asyncio.sleep(5.0)
-        job = await ed.call("get_job", job_id=r["job_id"])
+    r = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt")
+    job = await wait_job(ed, r)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     ed.check_eq((job["result"]["method_used"], job["result"]["player_id"]), ("prebuilt", runtime.name), f"{job}")
     ed.check(list(out.rglob("*.jetrees")) or list(out.rglob("*.jpak")), "the tree file ships")

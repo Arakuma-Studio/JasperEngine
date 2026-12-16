@@ -61,6 +61,7 @@ namespace jasperengine{
     private:
         static sounds_t& getMap();
 
+        friend struct SoundPoolTestAccess;
         using PendingBuilds = std::unordered_map<std::string, jobs::Task<std::shared_ptr<SoLoud::AudioSource>>>;
         static PendingBuilds pendingBuilds;
         static std::unordered_set<std::string> failedBuilds;
@@ -174,20 +175,10 @@ namespace jasperengine{
         // Unity's AudioDataLoadState of a clip in the pool: Loaded when cached, Loading while its
         // load is on its way, Failed after a failed load, else Unloaded
         static AudioLoadState getLoadState(const std::string& filename, AudioLoadType requested = AudioLoadType::Auto);
-        // every sample made from a file since the start (decodes and stream opens): tests check
-        // that a clip is not decoded again
-        static uint64_t getDecodeCount();
         // the bytes of the unused entries
         static size_t getUnusedBytes();
         // loads on their way (asynchronous loading)
         static size_t getLoadingCount();
-        // collectFinished's passes over the pending loads: a frame with none on its way adds none (tests)
-        static uint64_t getCollectPasses();
-        // Test seam: while held, a finished asynchronous load still reads as Loading (a slow load)
-        static void holdLoads(bool hold);
-        // Test seam: a second handle of the load on its way for `filename` (empty when none); held,
-        // it is the worker that ran the load and lets go of the task a moment after it finished
-        static jobs::TaskRef pendingLoadHandle(const std::string& filename, AudioLoadType requested = AudioLoadType::Auto);
 
         // The cached sample of `id` ("<file>#<type>"; nullptr when none)
         static std::shared_ptr<SoLoud::AudioSource> get(const std::string& id);

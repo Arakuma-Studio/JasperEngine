@@ -17,7 +17,6 @@ from harness import Editor
 CI = True
 EDITOR = {"create": True, "name": "Lua API CI"}
 
-TIMEOUT = 600
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -70,7 +69,9 @@ async def test_doc_blocks_compile_and_run(ed: Editor):
             # check_script also runs the top level: a block that needs a script's self fails
             # there, after it compiled
             errors = [e for e in r.get("errors", []) if not e.get("message", "").startswith("runtime error at load")]
-            if r.get("ok") is False and errors:
+            if not r["ok"] and not r.get("errors"):
+                failures.append(f"{rel}:{line}: check_script failed without a diagnostic")
+            elif errors:
                 failures.append(f"{rel}:{line + errors[0].get('line', 1) - 1}: does not compile: {errors[0].get('message')}")
             compiled += 1
     ed.check(compiled > 0, "some blocks were compiled")

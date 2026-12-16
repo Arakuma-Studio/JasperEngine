@@ -143,8 +143,7 @@ TEST_F(TitleArtRendererGpu, JobMembers) {
     }
     // progress rises monotonically to 1; every GPU step has a cost
     float last = 0.0f;
-    const auto start = std::chrono::steady_clock::now();
-    while (!job->done() && std::chrono::steady_clock::now() - start < std::chrono::minutes(3)) {
+    while (!job->done()) {
         SystemRender::updateGpuCreation();
         RuntimeShaderCompiler::beginFrame();
         if (!job->waiting()) {

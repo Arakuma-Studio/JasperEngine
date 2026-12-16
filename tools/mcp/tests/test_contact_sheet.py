@@ -224,10 +224,9 @@ async def test_capture_size_is_capped(ed: Editor):
 
 async def test_overlapping_captures_are_refused(ed: Editor):
     transition = {"transition": "blinds", "transition_options": {"width": 640, "height": 360, "pixel_size": 1}}
-    first = asyncio.create_task(ed.call_raw("capture_contact_sheet", {"target": transition, "frames": 64, "scale": 1, "lint": True}, timeout=300))
-    await asyncio.sleep(0)
-    second = await ed.call_raw("capture_contact_sheet", {"target": {"entity": S["hero"]}, "frames": 2}, timeout=300)
-    done = await first
+    done, second = await asyncio.gather(
+        ed.call_raw("capture_contact_sheet", {"target": transition, "frames": 64, "scale": 1, "lint": True}, timeout=300),
+        ed.call_raw("capture_contact_sheet", {"target": {"entity": S["hero"]}, "frames": 2}, timeout=300))
     ed.check(not done.is_error, f"the first capture is untouched: {done.text[:400]}")
     ed.check(second.is_error and "capture_running" in second.text, f"overlapping captures are refused: {second.text[:400]}")
     ed.check("get_job" in second.text, f"the error names the fix: {second.text[:400]}")
@@ -367,7 +366,7 @@ async def test_determinism_in_play(ed: Editor):
         ed.check(value.get("next"), "the guidance comes in next")
         ed.check_in("reloaded", value["next"].lower(), f"next says the played scene was loaded again: {value['next']}")
         state = await ed.call("get_play_state")
-        ed.check(state.get("time", {}).get("held", True), f"the game is still paused after the capture: {state}")
+        ed.check(state["time"]["held"], f"the game is still paused after the capture: {state}")
     finally:
         await ed.call("play", action="stop")
     await ed.call("delete_entities", scene=S["scene"], entities=[red])
@@ -406,8 +405,9 @@ async def test_scene_mode_copies_a_scene_past_the_system_ids(ed: Editor):
                           values={"mesh": {M + "baseColorTexture": {"path": HERO_PNG, "min_filter": "nearest", "mag_filter": "nearest"}},
                                   "sprite": {"pivotPreset": "center", "width": 8, "height": 8}}))["entity_id"]
     group = [(await ed.call("create_entity", scene=crowd, type="empty", name="Extra"))["entity_id"]]
-    while len(group) < 1100:
+    for _ in range(10):  # doubling one GameObject ten times gives 1,024
         group += [c["id"] for c in (await ed.call("duplicate_entities", scene=crowd, entities=group))["created"]]
+    ed.check(len(group) > 1000, f"the crowd must exceed the system IDs: {len(group)}")
     await ed.call("clear_console")
     value = (await sheet(ed, target={"entity": lead}, mode="scene", frames=1, scale=1, labels=False))[0]
     ed.check_eq(value["mode"], "scene")

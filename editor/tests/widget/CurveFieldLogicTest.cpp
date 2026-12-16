@@ -256,12 +256,15 @@ TEST(CurveFieldLogicTest, ConstantTangentsStepAndFreeKeepsTangents){
     EXPECT_FLOAT_EQ(smooth.keys[1].inTangent, 0.7f);
     EXPECT_FLOAT_EQ(smooth.keys[1].outTangent, 0.7f);
     EXPECT_EQ(smooth.keys[1].outMode(), CurveTangentMode::Free);
+    setFreeSmooth(smooth, 1);
+    EXPECT_FALSE(smooth.keys[1].broken());
 
     setAuto(smooth, 1);
     EXPECT_FLOAT_EQ(smooth.keys[1].outTangent, 1.5f);   // the mean of 1 and 2
     setFreeSmooth(smooth, 1);
-    EXPECT_FLOAT_EQ(smooth.keys[1].outTangent, 1.5f);   // Free keeps it
     EXPECT_FALSE(smooth.keys[1].broken());
+    EXPECT_FLOAT_EQ(smooth.keys[1].outTangent, 1.5f);   // Free keeps it
+    EXPECT_EQ(smooth.keys[1].outMode(), CurveTangentMode::Free);
 }
 
 TEST(CurveFieldLogicTest, TangentDragMirrorsUnlessBroken){

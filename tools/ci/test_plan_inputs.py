@@ -181,12 +181,13 @@ class Branch(unittest.TestCase):
         p = self.file("x.json", "{}")
         with redirect_stdout(io.StringIO()):
             for bad in (["--set", f"../escape={p}"], ["--set", f"secrets={p}"], ["--append", f"coverage-map={p}"]):
-                with self.assertRaises(SystemExit):
+                with self.assertRaises(SystemExit) as error:
                     sys.stderr, saved = io.StringIO(), sys.stderr
                     try:
                         pi.main(["publish", "--repo", str(self.work), "--commit", self.head, "--run", "1", *bad])
                     finally:
                         sys.stderr = saved
+                self.assertEqual(error.exception.code, 2, bad)
 
 
 
@@ -270,8 +271,10 @@ class EngineLibsOverride(unittest.TestCase):
         # test_build.py, test_build_parity.py and test_compile_without_modules.py. The last also
         # checks the engine compiled without the sound layer that every archive variant holds (S102 Deviation (q))
         files = pi.archive_mcp_files(HERE.parent / "mcp" / "tests")
-        self.assertEqual(files, ["test_html_ui_effects_export.py", "test_hub.py", "test_lifecycle_export.py",
-                                 "test_localization_export.py"])
+        self.assertEqual(files, ["test_animation_properties_export.py", "test_debug_overlay.py",
+                                 "test_html_ui_effects_export.py", "test_hub.py", "test_lifecycle_export.py",
+                                 "test_localization_export.py", "test_physics_2d.py", "test_physics_contacts_export.py",
+                                 "test_shader_globals.py", "test_ui_canvas_group.py"])
 
     def test_the_command_writes_the_gate(self):
         with tempfile.TemporaryDirectory() as d:

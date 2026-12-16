@@ -17,7 +17,6 @@ from harness import Editor
 CI = True
 EDITOR = {"create": True, "name": "Batching CI"}
 
-TIMEOUT = 600
 
 S: dict = {}
 

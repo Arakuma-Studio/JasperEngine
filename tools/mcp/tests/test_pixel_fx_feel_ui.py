@@ -14,18 +14,15 @@ from ui_input import Ui
 
 CI = True
 EDITOR = {"xvfb": "harness", "create": True, "name": "Pixel FX Feel"}
-TIMEOUT = 600
 
 S: dict = {}
 
 
 async def keep_shot(ed: Editor, name: str) -> None:
     folder = os.environ.get("JASPER_EVIDENCE_DIR")
-    shot = await ed.call_raw("screenshot", {"view": "editor"})
-    ed.check(not shot.is_error and shot.images, f"an editor screenshot: {shot.text}")
-    if folder and shot.images:
+    if folder:
         Path(folder).mkdir(parents=True, exist_ok=True)
-        (Path(folder) / f"{name}.png").write_bytes(shot.images[0][0])
+        await ed.screenshot("editor", path=Path(folder) / f"{name}.png")
 
 
 async def test_shaker_rows(ed: Editor):
@@ -41,11 +38,10 @@ async def test_shaker_rows(ed: Editor):
     ui = Ui(ed)
     await ed.call("select_entities", scene=S["scene"], entities=[S["cam"]])
     await ed.call("focus_window", window="inspector")
-    await ui.frames(30)
+    await ui.frames()
     # the rows sit low in the component: scrolled into view, so the screenshot shows them
     await ui.reveal("##input_float_tickRate", "Inspector")
     await ui.reveal("##checkbox_pixelSnap", "Inspector")
-    await ui.frames(10)
     await keep_shot(ed, "s48-camera-shaker-pixel-rows")
 
 
@@ -53,8 +49,9 @@ async def test_hit_stop_exempt_and_pose_frame_rate(ed: Editor):
     ui = Ui(ed)
     await ed.call("select_entities", scene=S["scene"], entities=[S["hero"]])
     await ed.call("focus_window", window="inspector")
-    await ui.frames(30)
+    await ui.frames()
     await keep_shot(ed, "s48-hit-stop-exempt-pose-frame-rate")
     await ed.call("set_properties", scene=S["scene"], entity=S["hero"], values={"animationplayer": {"poseFrameRate": 12}})
-    await ui.frames()
+    got = await ed.call("get_entity", scene=S["scene"], entity=S["hero"], components=["animationplayer"], properties=["poseFrameRate"])
+    ed.check_eq(got["components"]["animationplayer"]["poseFrameRate"], 12, "the selected frame rate")
     await keep_shot(ed, "s48-pose-frame-rate-12")

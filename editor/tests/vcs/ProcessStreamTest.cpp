@@ -4,7 +4,7 @@
 // ProcessStream (docs/specs/S27-editor-tools.md R33, AC19): the Recorder's FFmpeg pipe and Git
 // import's progress, on S29's argv-only spawn
 
-#include "vcs/ProcessExec.h"
+#include "ProcessTestSupport.h"
 
 #include <gtest/gtest.h>
 
@@ -15,21 +15,12 @@
 namespace ProcessStreamTest_cpp {
 
 using namespace jasperengine::editor::vcs;
+using namespace jasperengine::editor::test;
 namespace fs = std::filesystem;
-
-namespace {
-
-    fs::path processStreamHelper() {
-        return fs::path(JASPER_TEST_VCS_PROCESS_HELPER);
-    }
-
-}
 
 TEST(ProcessExec, StreamStdin) {
     ProcessStream process;
-    ProcessSpec spec;
-    spec.exe = processStreamHelper();
-    spec.args = {"stdin"};
+    ProcessSpec spec = helperSpec({"stdin"});
     std::mutex mutex;
     std::vector<std::string> out;
     ProcessStream::Callbacks callbacks;
@@ -55,9 +46,7 @@ TEST(ProcessExec, StreamStdin) {
 
 TEST(ProcessExec, StreamLines) {
     ProcessStream process;
-    ProcessSpec spec;
-    spec.exe = processStreamHelper();
-    spec.args = {"lines", "5"};
+    ProcessSpec spec = helperSpec({"lines", "5"});
     std::mutex mutex;
     std::vector<std::string> out, err;
     ProcessStream::Callbacks callbacks;
@@ -87,9 +76,7 @@ TEST(ProcessExec, StreamArgumentsAndKill) {
     // the arguments reach the child verbatim: no shell between
     {
         ProcessStream process;
-        ProcessSpec spec;
-        spec.exe = processStreamHelper();
-        spec.args = {"args", "a b", "$(echo no)", "-oProxyCommand=x", "\"q\""};
+        ProcessSpec spec = helperSpec({"args", "a b", "$(echo no)", "-oProxyCommand=x", "\"q\""});
         std::string all;
         std::mutex mutex;
         ProcessStream::Callbacks callbacks;
@@ -107,25 +94,26 @@ TEST(ProcessExec, StreamArgumentsAndKill) {
         // each argument and its NUL (the literal's own NUL ends the last one)
         EXPECT_EQ(all, std::string(expected, sizeof(expected)));
     }
-    // kill ends a child that would run for a minute
     ProcessStream process;
+    ProcessHold hold;
     ProcessSpec spec;
-    spec.exe = processStreamHelper();
-    spec.args = {"sleep", "60000"};
+    ASSERT_TRUE(hold.prepare(spec));
     std::string error;
+    const auto deadline = ProcessClock::now() + std::chrono::milliseconds(kStopBudgetMs);
     ASSERT_TRUE(process.start(spec, {}, error)) << error;
+    ASSERT_TRUE(hold.waitForReady(deadline));
     int exitCode = 0;
     EXPECT_FALSE(process.wait(100, exitCode));
-    const auto start = std::chrono::steady_clock::now();
+    const auto start = ProcessClock::now();
     process.kill();
     ASSERT_TRUE(process.wait(10000, exitCode));
-    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
+    reportProcessTime("stream kill", start, 5000);
     EXPECT_NE(exitCode, 0);
     // a write after the end fails instead of blocking
     EXPECT_FALSE(process.writeStdin("x", 1));
     // and a relative executable never spawns
     ProcessStream relative;
-    spec.exe = fs::relative(processStreamHelper(), fs::current_path());
+    spec.exe = fs::relative(processExecHelper(), fs::current_path());
     EXPECT_FALSE(relative.start(spec, {}, error));
 }
 

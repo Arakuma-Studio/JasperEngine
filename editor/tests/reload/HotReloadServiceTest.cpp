@@ -7,6 +7,8 @@
 // and is left as it is; the file kinds the funnel dispatches on.
 
 #include "support/EditorTestSupport.h"
+#include "support/JobsTestUtil.h"
+#include "support/ManualClock.h"
 #include "support/ModelFixtures.h"
 #include "support/SystemTestAccess.h"
 #include "TempDir.h"
@@ -32,6 +34,7 @@
 #include "object/Model.h"
 #include "pool/TextureDataPool.h"
 #include "procmat/ProceduralMaterialKind.h"
+#include "project/ProjectFileList.h"
 #include "mcp/McpValues.h"
 #include "render/PostProcessingProfile.h"
 #include "reload/HotReloadService.h"
@@ -52,10 +55,8 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
-#include <functional>
 #include <iterator>
 #include <string>
-#include <thread>
 
 namespace jasperengine::editor {
 
@@ -63,6 +64,15 @@ namespace jasperengine::editor {
     struct ModelReloadTestAccess {
         static void queue(Project& project, const std::filesystem::path& fbx) { project.queueModelReload(fbx); }
         static std::filesystem::path apply(Project& project) { return project.applyModelReloads(true); }
+        static void finishPendingAssetScan(Project& project) {
+            // A second watcher batch can arrive while the first walk is running.
+            if (!project.assetScan.isValid()) project.updateAssetScan();
+            while (project.assetScan.isValid()) {
+                project.assetScan.wait();
+                project.updateAssetScan();
+                if (project.assetScanRequested) project.updateAssetScan();
+            }
+        }
     };
 
 }
@@ -97,8 +107,9 @@ namespace {
 
         void SetUp() override {
             editor::test::ensureEngine();
-            std::string error;
-            ASSERT_TRUE(project.createProjectAt(dir.path() / "HotReload", "HotReload", &error)) << error;
+            dir.write("HotReload/project.yaml", "name: HotReload\nassetsDir: assets\nluaDir: scripts\n");
+            fs::create_directories(dir.path() / "HotReload" / "assets");
+            ASSERT_TRUE(project.loadProject(dir.path() / "HotReload", false));
             // (a project resets the engine's settings: textures load on this thread from here)
             Engine::setAsyncLoading(false);
             service.attach(project);
@@ -108,27 +119,32 @@ namespace {
             // closes the project's scenes as a project switch does
             project.releaseScenes();
         }
-        // what the editor's loop does with the watcher running (App::pollExternalChanges),
-        // until `done` or `limit`
-        bool pumpUntil(const std::function<bool()>& done, std::chrono::milliseconds limit) {
-            const auto end = std::chrono::steady_clock::now() + limit;
-            while (std::chrono::steady_clock::now() < end) {
-                FileWatchService::get().pump(50.0);
-                service.update();
-                project.updateAssetScan();
-                if (done()) return true;
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
-            return done();
-        }
-        // what the editor's frames do: adopt finished reloads, until none is left
-        void settle(std::chrono::milliseconds limit = std::chrono::milliseconds(5000)) {
-            const auto end = std::chrono::steady_clock::now() + limit;
-            do {
-                service.update();
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            } while (!service.idle() && std::chrono::steady_clock::now() < end);
+        void finishGraphScan() {
+            FileWatchService::get().pump(50.0);
+            if (ProjectFileList* list = project.getProjectFileList(); list && list->priming())
+                (void)list->files(false);
+            testsupport::SingleBackgroundSlot background;
             service.update();
+            project.updateAssetScan();
+            background.drain();
+            service.update();
+            EXPECT_FALSE(service.graphScanRunning());
+        }
+        void drain() {
+            testsupport::SingleBackgroundSlot{}.drain();
+            service.update();
+        }
+        void settle() {
+            jasperengine::test::ManualClock clock;
+            // Each update can spend its whole texel allowance on one decode.
+            const auto pending = service.reloadingCount();
+            for (size_t i = 0; i <= pending && !service.idle(); ++i) {
+                drain();
+                if (service.idle()) return;
+                clock.elapsed += std::chrono::milliseconds(500);
+                service.update();
+            }
+            EXPECT_TRUE(service.idle());
         }
     };
 
@@ -144,15 +160,21 @@ TEST_F(HotReloadServiceTests, TextureFailureKeepsTheOldOneAndRetriesOnce) {
 
     // a file that is not an image any more
     hotReloadServiceWriteText(file, "not a png");
-    const auto started = std::chrono::steady_clock::now();
+    jasperengine::test::ManualClock clock;
     ApplyResult result = service.apply(ChangeSet::fromPaths({file}), ApplyOptions());
     ASSERT_EQ(result.pending.size(), 1u);
-    settle();
+    drain();
+    clock.elapsed = std::chrono::milliseconds(499);
+    service.update();
+    drain();
     HotReloadService::Record record;
+    EXPECT_FALSE(service.lastRecordOf("assets/hr/tex.png", record)) << "the retry ran early";
+    clock.elapsed += std::chrono::milliseconds(1);
+    service.update();
+    drain();
     ASSERT_TRUE(service.lastRecordOf("assets/hr/tex.png", record));
     EXPECT_FALSE(record.ok);
     EXPECT_EQ(record.attempts, 2) << "a failure is tried once more";
-    EXPECT_GE(std::chrono::steady_clock::now() - started, std::chrono::milliseconds(500)) << "after 500 ms";
     EXPECT_EQ(TextureDataPool::generation(id), generation) << "the old pixels stay";
     EXPECT_EQ(static_cast<unsigned char*>(texture.getData().getData())[0], 255);
     bool problem = false;
@@ -177,9 +199,7 @@ namespace {
         const fs::path made = scratch / "made.png";
         writeSolidPng(made, r, g, b);
         std::ifstream in(made, std::ios::binary);
-        std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        fs::remove(made);
-        return bytes;
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     }
 
     // `parts` of `of` of them written to `path` (a copy still going on)
@@ -252,15 +272,17 @@ TEST_F(HotReloadServiceTests, ATextureWrittenInTwoHalvesLoadsWhenTheSecondHalfLa
     // what an MCP call does while the copy runs: the barrier delivers the half at once
     ASSERT_TRUE(FileWatchService::get().flush(std::chrono::milliseconds(5000)));
     HotReloadService::Record record;
-    const bool failed = pumpUntil([&]() {
-        return service.lastRecordOf("assets/hr/halves.png", record) && record.serial > serial && !record.ok;
-    }, std::chrono::milliseconds(10000));
+    settle();
+    const bool failed = service.lastRecordOf("assets/hr/halves.png", record) && record.serial > serial && !record.ok;
 
     {
         std::ofstream out(file, std::ios::binary | std::ios::app);
         out.write(green.data() + green.size() / 2, static_cast<std::streamsize>(green.size() - green.size() / 2));
     }
-    const bool loaded = pumpUntil([&]() { return TextureDataPool::generation(id) == generation + 1; }, std::chrono::milliseconds(10000));
+    // Deliver the second write through the same watcher, then adopt its decode.
+    EXPECT_TRUE(FileWatchService::get().flush(std::chrono::milliseconds(5000)));
+    settle();
+    const bool loaded = TextureDataPool::generation(id) == generation + 1;
     service.stopWatching();
     EXPECT_TRUE(failed) << "the half was read and its reload failed";
     ASSERT_TRUE(loaded) << "the second half's change reloaded it";
@@ -964,6 +986,7 @@ TEST_F(HotReloadServiceTests, RemovedPartsLeaveTheModelInOneStepAndAReimportKeep
         scene.getComponent<Transform>(arcades).position.x = sceneX;
         scene.getComponent<Transform>(arcades).needUpdate = true;
 
+        sceneProject->isModified = false;   // saved before the edit
         setParts(model, {"Plane"});
         EXPECT_EQ(hotReloadNamed(scene, model, "Plane"), NULL_ENTITY) << "the part is gone";
         EXPECT_EQ(hotReloadNamed(scene, model, "Arcades"), arcades) << "the others keep their GameObjects";
@@ -978,9 +1001,13 @@ TEST_F(HotReloadServiceTests, RemovedPartsLeaveTheModelInOneStepAndAReimportKeep
         EXPECT_EQ(hotReloadNamed(scene, model, "Plane"), NULL_ENTITY);
         EXPECT_EQ(scene.getComponent<ModelComponent>(model).removedParts, (std::vector<std::string>{"Plane"}));
 
-        // a reimport that moves Plane keeps it out, and gives the other model the new value
+        // Moving Cabinet proves the model without Plane actually took the reimport.
+        const float cabinetX = partX(scene, model, "Cabinet");
         const ArcadeNode movedPlane{"Plane", 1.0, kPlane.y, kPlane.z};
-        reimportArcade(project, fbx, arcadeFbx({kArcades, movedPlane, cabinet}, "second"), false);
+        const ArcadeNode movedCabinet{"Cabinet", -3.0, cabinet.y, cabinet.z};
+        reimportArcade(project, fbx, arcadeFbx({kArcades, movedPlane, movedCabinet}, "second"), false);
+        ASSERT_NE(hotReloadNamed(scene, model, "Cabinet"), NULL_ENTITY);
+        EXPECT_GT(std::fabs(partX(scene, model, "Cabinet") - cabinetX), 0.5f);
         EXPECT_EQ(hotReloadNamed(scene, model, "Plane"), NULL_ENTITY) << "the reimport makes no part for a removed node";
         EXPECT_EQ(hotReloadNamed(scene, model, "Arcades"), arcades);
         EXPECT_NEAR(partX(scene, model, "Arcades"), sceneX, 1e-4f);
@@ -1114,10 +1141,13 @@ TEST_F(HotReloadServiceTests, ExternalRenameKeepsTheGuidThroughTheWatcher) {
     fs::rename(folder / "hero.png", folder / "hero_moved.png");
     fs::rename(folder / "hero.png.meta", folder / "hero_moved.png.meta");
     fs::rename(folder / "villain.png", folder / "villain_moved.png");
-    const bool followed = pumpUntil([&]() {
-        return database.getPath(hero).generic_string() == "assets/hr/hero_moved.png" &&
-               database.getPath(villain).generic_string() == "assets/hr/villain_moved.png";
-    }, std::chrono::milliseconds(10000));
+    // Drain the rename batch before adopting the scan it requested. A forced
+    // refresh here would hide a dropped watcher event.
+    EXPECT_TRUE(FileWatchService::get().flush(std::chrono::milliseconds(5000)));
+    service.update();
+    ModelReloadTestAccess::finishPendingAssetScan(project);
+    const bool followed = database.getPath(hero).generic_string() == "assets/hr/hero_moved.png" &&
+                          database.getPath(villain).generic_string() == "assets/hr/villain_moved.png";
     service.stopWatching();
     ASSERT_TRUE(followed) << "hero at " << database.getPath(hero) << ", villain at " << database.getPath(villain);
     EXPECT_EQ(database.getGuid("assets/hr/hero_moved.png"), hero);
@@ -1141,11 +1171,9 @@ TEST_F(HotReloadServiceTests, NoAssetPollWithoutTheWatcher) {
 
     fs::rename(folder / "still.png", folder / "still_moved.png");
     fs::rename(folder / "still.png.meta", folder / "still_moved.png.meta");
-    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
-    while (std::chrono::steady_clock::now() < end) {
-        project.updateAssetScan();
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    }
+    // Give an unsolicited background walk a chance to publish before checking the old path.
+    project.updateAssetScan();
+    ModelReloadTestAccess::finishPendingAssetScan(project);
     EXPECT_EQ(database.getPath(guid).generic_string(), "assets/hr/still.png") << "something polled";
     project.refreshAssetDatabase(true);
     EXPECT_EQ(database.getPath(guid).generic_string(), "assets/hr/still_moved.png");
@@ -1162,16 +1190,14 @@ TEST_F(HotReloadServiceTests, AGraphEditedWhileClosedIsReportedWhenTheProjectOpe
     // the project opens again
     service.detach();
     service.attach(project);
-    Json reported = Json::array();
+    finishGraphScan();
+    const Json reported = service.takeLateProblems();
     const auto hasNoOutput = [](const Json& problems) {
         return std::any_of(problems.begin(), problems.end(), [](const Json& p) {
             return p.value("path", std::string()) == "assets/mats/offline.procmat" && p.value("code", std::string()) == "no-output" && p.value("severity", std::string()) == "error";
         });
     };
-    EXPECT_TRUE(pumpUntil([&]() {
-        for (const Json& problem : service.takeLateProblems()) reported.push_back(problem);
-        return hasNoOutput(reported);
-    }, std::chrono::milliseconds(15000))) << "the open check reports it: " << reported.dump();
+    EXPECT_TRUE(hasNoOutput(reported)) << "the open check reports it: " << reported.dump();
     for (const Json& problem : reported) {
         if (problem.value("code", std::string()) == "no-output") {
             EXPECT_FALSE(problem.value("suggestion", std::string()).empty()) << "with the fix";
@@ -1186,7 +1212,7 @@ TEST_F(HotReloadServiceTests, AGraphEditedWhileClosedIsReportedWhenTheProjectOpe
 // #607: the Console's line comes once per content (the open check, then the watcher only for a change),
 // and a project without graph files costs the open check nothing
 TEST_F(HotReloadServiceTests, AGraphsErrorsReachTheConsoleOncePerContent) {
-    EXPECT_TRUE(pumpUntil([&]() { return !service.graphScanRunning(); }, std::chrono::milliseconds(15000)));
+    finishGraphScan();
     EXPECT_EQ(service.graphFilesScanned(), 0u) << "no graph file, nothing read";
     procmat::registerProceduralMaterialKind();
     const fs::path file = project.getProjectPath() / "assets" / "mats" / "logged.procmat";

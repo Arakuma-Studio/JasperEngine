@@ -22,12 +22,6 @@
 #include <set>
 #include <string>
 
-#ifndef _WIN32
-#include <csignal>
-#include <sys/wait.h>
-#include <unistd.h>
-#endif
-
 namespace StreamEnumTest_cpp {
 
 using namespace jasperengine;
@@ -521,34 +515,15 @@ namespace {
 
 // #646: an exit() under a running editor (Xlib's fatal IO error) destroyed the function-local
 // static enum tables before the static App's Project encoded its editor cameras with them: a
-// heap-use-after-free under ASan. The tables are never destroyed now. In a forked child: the
-// function that encodes is registered first, the tables are used after, then exit() runs both in
-// the order an editor's teardown does (the read is only caught under ASan; the plain build reads
-// memory that was freed but not reused)
+// heap-use-after-free under ASan. Start with fresh tables so that the exit handler is registered
+// before their first use, even when an earlier test has already encoded a camera.
 TEST(StreamEnum, TablesOutliveAnExit) {
-    std::fflush(nullptr);
-    const pid_t child = fork();
-    ASSERT_GE(child, 0);
-    if (child == 0) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT({
         std::atexit(streamEnumTestEncodeAtExit);
         if (StreamTestAccess::cameraTypeToString(CameraType::CAMERA_ORTHO).empty()) std::_Exit(2);
         std::exit(0);
-    }
-    // (the child runs the test binary's exit handlers: a hang there is reported, not waited for)
-    int status = 0;
-    pid_t done = 0;
-    for (int i = 0; i < 600 && done == 0; i++) {
-        done = waitpid(child, &status, WNOHANG);
-        if (done == 0) usleep(100000);
-    }
-    if (done == 0) {
-        kill(child, SIGKILL);
-        waitpid(child, &status, 0);
-        FAIL() << "the child did not finish its exit within 60 s";
-    }
-    ASSERT_EQ(done, child);
-    EXPECT_TRUE(WIFEXITED(status)) << "the child died at exit (signal " << (WIFSIGNALED(status) ? WTERMSIG(status) : 0) << ")";
-    EXPECT_EQ(WIFEXITED(status) ? WEXITSTATUS(status) : -1, 0);
+    }, ::testing::ExitedWithCode(0), "encoded at exit:");
 }
 #endif
 

@@ -35,6 +35,8 @@ async def setup(ed: Editor) -> dict:
     made = await ed.call("create_scene", name="AtmosphereEdit", type="3D", path="scenes/AtmosphereEdit")
     S["scene"] = made["scene"]["id"]
     await ed.call("select_scene", scene=S["scene"])
+    # Only the Scene view is compared pixel by pixel.
+    await ed.call("configure_game_view", resolution="320x180")
     # a camera of its own, at the Scene view's start pose (no-camera spec)
     await ed.call("create_entity", scene=S["scene"], type="camera", name="Main Camera", position=[10, 4, 10], select=False,
                   values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
@@ -144,13 +146,12 @@ async def test_scene_view_toggles(ed: Editor):
                   values={"fog": {"type": "height", "volumetric": True, "attenuationDistance": 60.0}})
     await ed.call("set_scene_camera", scene=s["scene"], display={"disable_fog": False, "disable_clouds": False})
 
-    # (the clouds need their noise: give it time)
+    # Each Scene capture draws fresh frames while the clouds prepare their noise.
     for _ in range(30):
         with_fog = await ed.screenshot("scene")
         got = await ed.call("get_atmosphere_info", scene=s["scene"], view="scene")
         if got["clouds"]["active"]:
             break
-        await ed.call("wait", frames=10)
     ed.check(got["clouds"]["active"], f"the Scene view draws the clouds: {got['clouds']}")
 
     await ed.call("set_scene_camera", scene=s["scene"], display={"disable_fog": True, "disable_clouds": True})

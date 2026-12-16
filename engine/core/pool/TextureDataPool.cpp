@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "TextureDataPool.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/core/support/AsyncReceipts.h"
+#endif
 
 #include <unordered_map>
 #include "io/StrippedAssets.h"
@@ -90,6 +93,7 @@ struct TextureDataPool::BasisJob {
 namespace {
     // TextureDataPool::startAsyncLoad's builds, numbered (their ResourceProgress entries)
     std::atomic<uint64_t> textureBuildSerial{0};
+#ifdef JASPERENGINE_TEST_RECEIPTS
     std::mutex textureDecodeHookMutex;
     std::function<void(const std::string&)> textureDecodeHookFn;
 
@@ -97,6 +101,7 @@ namespace {
         std::lock_guard<std::mutex> lock(textureDecodeHookMutex);
         return textureDecodeHookFn;
     }
+#endif
 
     int poolTextureQuality = 0;
     uint64_t poolMemoryBudget = 0;
@@ -949,8 +954,10 @@ TextureDataPool::PendingTexture TextureDataPool::startAsyncLoad(const std::strin
                     return value ? std::max(0, std::atoi(value)) : 0;
                 }();
                 if (delayMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
+#ifdef JASPERENGINE_TEST_RECEIPTS
                 if (const std::function<void(const std::string&)> hook = textureDecodeHook())
                     hook(path);
+#endif
                 if (isCooked) {
                     result.cooked = true;
                     CookedPiece piece;
@@ -1814,15 +1821,12 @@ size_t TextureDataPool::cancelUnaskedLoads() {
     return stopped + (jobs - basisJobs.size());
 }
 
-void TextureDataPool::setDecodeHookForTesting(std::function<void(const std::string& path)> hook) {
+#ifdef JASPERENGINE_TEST_RECEIPTS
+void jasperengine::test::setTextureDecodeHook(std::function<void(const std::string& path)> hook) {
     std::lock_guard<std::mutex> lock(textureDecodeHookMutex);
     textureDecodeHookFn = std::move(hook);
 }
-
-size_t TextureDataPool::getStoppingCount() {
-    std::lock_guard<std::mutex> lock(cacheMutex);
-    return stoppedBuilds.size();
-}
+#endif
 
 void TextureDataPool::requestShutdown() {
     std::lock_guard<std::mutex> lock(cacheMutex);

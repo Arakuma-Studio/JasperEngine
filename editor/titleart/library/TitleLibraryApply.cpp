@@ -7,6 +7,9 @@
 // permission.
 
 #include "TitleLibraryApply.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/titleart/LookMaskControl.h"
+#endif
 
 #include "TitleLibraryImports.h"
 #include "TitleSfx.h"
@@ -38,8 +41,6 @@ namespace fs = std::filesystem;
 using titleart::TitleArtDoc;
 
 namespace {
-
-    bool dropMasksForTesting = false;
 
     // a preview in progress (R11): no import, the pack files read in place
     struct PreviewScope {
@@ -461,7 +462,9 @@ namespace {
         }
         layer["effects"] = transferEffects(look->member("effects"), k, origin, ctx, false);
         changes["replaced"].push_back("effects");
-        if (dropMasksForTesting) layer["masks"] = Json::array();
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        if (editor::test::dropLookMasks) layer["masks"] = Json::array();
+#endif
         for (const auto& [name, id] : linkIds) {
             if (!ctx.doc.root.contains("material_links") || !ctx.doc.root["material_links"].is_object()) ctx.doc.root["material_links"] = Json::object();
             const Json& links = look->member("links");
@@ -1135,10 +1138,6 @@ namespace {
 }
 
 // ---- public ----
-
-void titlelibrary::setDropMasksForTesting(bool drop) {
-    dropMasksForTesting = drop;
-}
 
 void titlelibrary::registerTitleLibraryOps() {
     static bool done = false;

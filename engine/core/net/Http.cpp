@@ -3,6 +3,9 @@
 
 #include "net/Http.h"
 #include "net/HttpBackend.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/core/support/AsyncReceipts.h"
+#endif
 #include "net/HttpJson.h"
 
 #include "Engine.h"
@@ -17,6 +20,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -753,6 +757,9 @@ namespace jasperengine {
         std::deque<uint64_t> completed;       // results to deliver, in arrival order
         std::vector<uint64_t> toCancel;       // running ones to cancel in the backend (owner gone off the main thread)
         int running = 0;                      // started in the backend, not finished there
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        std::unique_ptr<std::condition_variable> transferChanged;   // only allocated for a test waiter
+#endif
         bool pumpPosted = false;
         uint64_t pumpEpoch = 0;
         bool ownerHooked = false;
@@ -787,6 +794,9 @@ namespace jasperengine {
 
         // with the lock held
         void requestPump(){
+#ifdef JASPERENGINE_TEST_RECEIPTS
+            if (transferChanged) transferChanged->notify_all();
+#endif
             const uint64_t epoch = MainThreadQueue::epoch();
             if (pumpPosted && pumpEpoch == epoch) return;
             pumpPosted = true;
@@ -1470,17 +1480,19 @@ std::string Http::decodeUrl(const std::string& text){
 }
 
 // =============================================================================================
-// test seams
-
-void HttpTesting::deliver(){
-    HttpCore::instance().pump();
-}
-
-int HttpTesting::runningTransfers(){
+#ifdef JASPERENGINE_TEST_RECEIPTS
+int HttpTesting::runningTransfers(Wait wait){
     HttpCore& core = HttpCore::instance();
-    std::lock_guard<std::mutex> lock(core.mutex);
+    std::unique_lock<std::mutex> lock(core.mutex);
+    if (wait != Wait::NoWait && core.running > 0){
+        if (!core.transferChanged) core.transferChanged = std::make_unique<std::condition_variable>();
+        core.transferChanged->wait(lock, [&core, wait]() {
+            return core.running == 0 || (wait == Wait::Delivery && core.pumpPosted && core.pumpEpoch == MainThreadQueue::epoch());
+        });
+    }
     return core.running;
 }
+#endif
 
 void jasperengineHttpResetBackend(){
     HttpCore& core = HttpCore::instance();

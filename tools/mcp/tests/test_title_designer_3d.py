@@ -12,7 +12,6 @@ from ui_input import Ui
 
 CI = True
 EDITOR = {"create": True, "name": "Title Designer 3D", "xvfb": "harness"}
-TIMEOUT = 600
 
 # the whole label (icon, text and id) finds a control scrolled out of view
 BEVEL_PICKER = "\uf55b Profiles...##bevelpick"

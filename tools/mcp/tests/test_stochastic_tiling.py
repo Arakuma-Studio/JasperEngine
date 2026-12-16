@@ -35,7 +35,10 @@ EDITOR = {"project": str(FIXTURE)}
 CI = True
 TIMEOUT = 900
 
-SCENE_FILE = "Main Scene.scene"
+# The fixture has one Main Scene. MCP resolves the scene and its unique GameObject
+# names directly, including after a reload and without drawing between lookups.
+SCENE = "Main Scene"
+SCENE_FILE = SCENE + ".scene"
 M = "submeshes[0].material."
 L = "surfaceLayers[0]."
 FIELDS = ("stochasticTiling", "stochasticCellSize", "stochasticBlendSharpness", "stochasticContrast", "stochasticRotation")
@@ -58,14 +61,6 @@ def close(a, b, eps=1e-4) -> bool:
     return abs(float(a) - float(b)) <= eps
 
 
-async def scene_id(ed: Editor):
-    return (await ed.call("list_scenes"))["scenes"][0]["id"]
-
-
-async def entity(ed: Editor, sid, name: str):
-    return (await ed.call("find_entities", scene=sid, name=name))["entities"][0]["id"]
-
-
 async def layer_values(ed: Editor, sid, terrain) -> dict:
     got = await ed.call("get_entity", scene=sid, entity=terrain, components=["terrain"],
                         properties=[L + f for f in FIELDS], detail="values")
@@ -82,14 +77,13 @@ async def material_values(ed: Editor, sid, eid) -> dict:
 async def test_old_scene_resaves_byte_identical(ed: Editor):
     """the fixture was saved without the feature: toggling it on and back off and saving gives the
     same bytes (defaults are not written, for terrain layers and materials alike)"""
-    sid = await scene_id(ed)
+    sid = SCENE
     # the fixture predates format versions, S04's guid line and S10's scene migration (Low shadow
     # quality is Auto, light biases in texels): a plain save first writes those, and toggling the
     # feature then changes nothing more
     await ed.call("save_scene", scene=sid)
     original = (ed.project / SCENE_FILE).read_bytes()
-    terrain = await entity(ed, sid, "Ground")
-    quad = await entity(ed, sid, "SimpleLitQuad")
+    terrain, quad = "Ground", "SimpleLitQuad"
     await ed.call("set_terrain_maps", scene=sid, entity=terrain, layers=[{"index": 0, "stochastic_tiling": True}])
     await ed.call("set_properties", scene=sid, entity=quad, values={"mesh": {M + "shaderFeatures": {"STOCHASTIC": True}}})
     await ed.call("set_terrain_maps", scene=sid, entity=terrain, layers=[{"index": 0, "stochastic_tiling": False}])
@@ -104,8 +98,7 @@ async def test_old_scene_resaves_byte_identical(ed: Editor):
 
 
 async def test_terrain_layer_settings(ed: Editor):
-    sid = await scene_id(ed)
-    terrain = await entity(ed, sid, "Ground")
+    sid, terrain = SCENE, "Ground"
     ed.check_eq(await layer_values(ed, sid, terrain), DEFAULTS, "defaults")
 
     # parameters given while the layer is off are kept, with a note
@@ -140,8 +133,7 @@ async def test_terrain_layer_settings(ed: Editor):
 
 
 async def test_terrain_layer_errors(ed: Editor):
-    sid = await scene_id(ed)
-    terrain = await entity(ed, sid, "Ground")
+    sid, terrain = SCENE, "Ground"
     cases = [
         ({"cell_size": 8}, ["cell_size", "0.25", "4"]),
         ({"cell_size": 0.1}, ["cell_size", "0.25"]),
@@ -150,8 +142,13 @@ async def test_terrain_layer_errors(ed: Editor):
         ({"rotation": "half"}, ["rotation"]),
         ({"stochastic_tiling": "yes"}, ["stochastic_tiling"]),
     ]
-    for extra, needles in cases:
-        err = await ed.call("set_terrain_maps", scene=sid, entity=terrain, layers=[{"index": 0, **extra}], expect_error=True)
+    refused = await ed.batch([
+        ("set_terrain_maps", {"scene": sid, "entity": terrain, "layers": [{"index": 0, **extra}]}) for extra, _ in cases
+    ], stop_on_error=False)
+    for i, (extra, needles) in enumerate(cases):
+        row = refused["results"][i]
+        err = row["text"]
+        ed.check(not row["ok"], f"expected {extra} to be refused: {err}")
         for needle in needles:
             ed.check_in(needle, err, f"error of {extra}")
     ed.check_eq(await layer_values(ed, sid, terrain), DEFAULTS, "a refused call changes nothing")
@@ -177,13 +174,13 @@ async def test_library_feature(ed: Editor):
         for variant in ("STOCHASTIC", features):
             result = await ed.call("check_shader", shader=f"library:{name}#{variant}", timeout=600)
             failed = [r for r in result["results"] if not r["ok"]]
-            ed.check(not failed, f"library:{name}#{variant}: {failed!r}")
+            ed.check(result["results"] and not failed, f"library:{name}#{variant}: {result['results']!r}")
 
 
-def ground_stats(png: bytes, top: float = 0.5):
+def ground_stats(image, top: float = 0.5):
     """mean colour, and the share of black and of saturated-magenta (NaN-like) pixels, of the lower
     part of a screenshot"""
-    width, height, rgba = pngdiff.decode(png)
+    width, height, rgba = image
     total, black, magenta = 0, 0, 0
     sums = [0, 0, 0]
     for y in range(int(height * top), height, 2):
@@ -202,28 +199,26 @@ def ground_stats(png: bytes, top: float = 0.5):
 
 
 async def test_screenshots_off_and_on(ed: Editor):
-    sid = await scene_id(ed)
-    terrain = await entity(ed, sid, "Ground")
-    cams = {name: await entity(ed, sid, name) for name in ("TerrainCam", "PlaneCam")}
+    sid, terrain = SCENE, "Ground"
+    cams = ("TerrainCam", "PlaneCam")
     shots = ed.scratch.root / "shots" if ed.scratch else Path("/tmp/stochastic-shots")
     await ed.call("configure_game_view", aspect="16:9")
 
     async def take(tag):
         images = {}
-        for name, eid in cams.items():
-            await ed.call("set_main_camera", scene=sid, entity=eid)
-            images[name] = await ed.screenshot(view="game", path=shots / f"{name}-{tag}.png", max_width=960)
+        for name in cams:
+            await ed.call("set_main_camera", scene=sid, entity=name)
+            images[name] = pngdiff.decode(await ed.screenshot(view="game", path=shots / f"{name}-{tag}.png", max_width=960))
         return images
 
     off = await take("off")
     await ed.call("set_terrain_maps", scene=sid, entity=terrain, layers=[{"index": 0, "stochastic_tiling": True}])
-    for name in ("SimpleLitQuad", "TriplanarBox", "UnlitStripes"):
-        eid = await entity(ed, sid, name)
-        await ed.call("set_properties", scene=sid, entity=eid, values={"mesh": {M + "shaderFeatures": {"STOCHASTIC": True}}})
+    await ed.call("set_properties", scene=sid, entities=["SimpleLitQuad", "TriplanarBox", "UnlitStripes"],
+                  values={"mesh": {M + "shaderFeatures": {"STOCHASTIC": True}}})
     on = await take("on")
 
     for name in cams:
-        ok, fraction, _ = pngdiff.compare(pngdiff.decode(off[name]), pngdiff.decode(on[name]), channel_tolerance=24, max_fraction=0.02)
+        ok, fraction, _ = pngdiff.compare(off[name], on[name], channel_tolerance=24, max_fraction=0.02)
         ed.check(not ok and fraction > 0.05, f"{name}: Stochastic Tiling changes the picture ({fraction:.3f} of the pixels)")
         mean_off, black_off, _ = ground_stats(off[name])
         mean_on, black_on, magenta = ground_stats(on[name])
@@ -236,9 +231,7 @@ async def test_screenshots_off_and_on(ed: Editor):
 
 
 async def test_save_and_reload(ed: Editor):
-    sid = await scene_id(ed)
-    terrain = await entity(ed, sid, "Ground")
-    quad = await entity(ed, sid, "SimpleLitQuad")
+    sid, terrain, quad = SCENE, "Ground", "SimpleLitQuad"
     await ed.call("set_terrain_maps", scene=sid, entity=terrain, layers=[{
         "index": 0, "stochastic_tiling": True, "cell_size": 0.75, "contrast": 0.6, "rotation": 1.0}])
     await ed.call("set_properties", scene=sid, entity=quad, values={"mesh": {
@@ -256,9 +249,6 @@ async def test_save_and_reload(ed: Editor):
     await ed.call("create_scene", name="Other", path="Other.scene")
     await ed.call("close_scene", scene=sid, unsaved="discard")
     await ed.call("open_scene", scene=SCENE_FILE)
-    sid = next(s["id"] for s in (await ed.call("list_scenes"))["scenes"] if s.get("name") == "Main Scene")
-    terrain = await entity(ed, sid, "Ground")
-    quad = await entity(ed, sid, "SimpleLitQuad")
     got = await layer_values(ed, sid, terrain)
     ed.check(got["stochasticTiling"] is True and close(got["stochasticCellSize"], 0.75) and close(got["stochasticRotation"], 1.0)
              and close(got["stochasticBlendSharpness"], 0.4), f"reloaded layer: {got!r}")
@@ -283,17 +273,14 @@ async def lit_values(ed: Editor, sid, eid) -> dict:
 
 async def lit_on(ed: Editor, sid, on: bool = True, **values):
     """Stochastic Tiling of the Lit meshes on (or off), with values; the others at their defaults"""
-    for name in LIT:
-        eid = await entity(ed, sid, name)
-        fields = {M + k: v for k, v in DEFAULTS.items()}
-        fields.update({M + k: v for k, v in values.items()})
-        fields[M + "stochasticTiling"] = on
-        await ed.call("set_properties", scene=sid, entity=eid, values={"mesh": fields})
+    fields = {M + k: v for k, v in DEFAULTS.items()}
+    fields.update({M + k: v for k, v in values.items()})
+    fields[M + "stochasticTiling"] = on
+    await ed.call("set_properties", scene=sid, entities=list(LIT), values={"mesh": fields})
 
 
 async def test_lit_material_settings(ed: Editor):
-    sid = await scene_id(ed)
-    ground = await entity(ed, sid, "LitGround")
+    sid, ground = SCENE, "LitGround"
     ed.check_eq(await lit_values(ed, sid, ground), DEFAULTS, "defaults")
 
     await ed.call("set_properties", scene=sid, entity=ground, values={"mesh": {
@@ -324,8 +311,13 @@ async def test_lit_material_settings(ed: Editor):
         ({M + "stochasticTiling": "yes"}, ["stochasticTiling"]),
         ({"submeshes[0].material": {"stochasticContrast": 2}}, ["stochasticContrast", "0 to 1"]),
     ]
-    for values, needles in cases:
-        err = await ed.call("set_properties", scene=sid, entity=ground, values={"mesh": values}, expect_error=True)
+    refused = await ed.batch([
+        ("set_properties", {"scene": sid, "entity": ground, "values": {"mesh": values}}) for values, _ in cases
+    ], stop_on_error=False)
+    for i, (values, needles) in enumerate(cases):
+        row = refused["results"][i]
+        err = row["text"]
+        ed.check(not row["ok"], f"expected {values} to be refused: {err}")
         for needle in needles:
             ed.check_in(needle, err, f"error of {values}")
 
@@ -339,18 +331,28 @@ async def test_lit_material_settings(ed: Editor):
     ed.check(not [k for k in material if k.startswith("stochastic")], f"a material with the feature off writes none of its keys: {material!r}")
 
 
+async def build_variants(ed: Editor) -> list:
+    # Let the edited material reload, then stop as soon as the GPU creation queue drains.
+    # A single compile can exceed an edit-mode wait's default limit on a software renderer.
+    for _ in range(5):
+        await ed.call("wait", frames=2, timeout_seconds=600)
+        pending = (await ed.call("get_render_stats"))["shader_creation"]
+        if not (pending["pending_shaders"] or pending["pending_pipelines"] or pending["pending_warm_draws"]):
+            break
+    return (await ed.call("get_build_info", include_shaders=True))["shaders"]
+
+
 async def test_lit_variants(ed: Editor):
     """the colour, depth (the alpha-masked foliage's clip) and G-buffer variants of the Lit meshes
     carry 'Sto' once it is on, and compile"""
-    sid = await scene_id(ed)
+    sid = SCENE
     await ed.call("set_scene_settings", scene=sid, settings={"ssr_enabled": True})
     await ed.call("edit_build_scenes", action="add", scene=sid)
     before = {s["name"] for s in (await ed.call("get_build_info", include_shaders=True))["shaders"]}
     ed.check(not any("Sto" in n for n in before), f"no Sto variant while it is off: {sorted(n for n in before if 'Sto' in n)}")
 
     await lit_on(ed, sid)
-    await ed.call("wait", frames=10, timeout_seconds=600)  # the variants compile first: minutes on a loaded builder
-    shaders = (await ed.call("get_build_info", include_shaders=True))["shaders"]
+    shaders = await build_variants(ed)
     # display names, "Mesh (Uv1, Puc, Sto, ...)" (a library shader's has its reference in brackets)
     built_in = {s["name"]: s for s in shaders if "[" not in s["name"]}
 
@@ -402,8 +404,7 @@ async def foliage_variants(ed: Editor, fork: str) -> dict:
     """the variants the build collects for the alpha-masked leaf card (the only Lit mesh with
     Stochastic Tiling on, drawn with the fork): its colour variants (the fork's), and the
     alpha-clip depth and G-buffer variants (built-in shaders)"""
-    await ed.call("wait", frames=10, timeout_seconds=600)  # the variants compile first: minutes on a loaded builder
-    shaders = (await ed.call("get_build_info", include_shaders=True))["shaders"]
+    shaders = await build_variants(ed)
     names = [s["name"] for s in shaders]
     return {
         "keys": {s["name"]: s["key"] for s in shaders},
@@ -420,9 +421,9 @@ async def test_lit_fork_passes_agree(ed: Editor):
     agree, none with 'Sto', and `check` says the fork predates the feature; the same fork brought up
     to date (as fork_shader writes it now) takes 'Sto' in all three, and they compile"""
     ed.require_tools("fork_shader", "write_file", "get_build_info", "generate_shaders")
-    sid = await scene_id(ed)
+    sid = SCENE
     await lit_on(ed, sid, on=False)
-    foliage = await entity(ed, sid, "LitFoliage")
+    foliage = "LitFoliage"
     await ed.call("set_scene_settings", scene=sid, settings={"ssr_enabled": True})
     try:
         await ed.call("edit_build_scenes", action="add", scene=sid)
@@ -478,7 +479,7 @@ async def test_lit_fork_passes_agree(ed: Editor):
     # the fork's Sto variant builds where the editor draws it (generate_shaders builds no forks:
     # they need the project), the built-in depth and G-buffer ones through generate_shaders
     await ed.call("configure_game_view", aspect="16:9")
-    await ed.call("set_main_camera", scene=sid, entity=await entity(ed, sid, "LitCam"))
+    await ed.call("set_main_camera", scene=sid, entity="LitCam")
     shots = ed.scratch.root / "shots" if ed.scratch else Path("/tmp/stochastic-shots")
     await ed.screenshot(view="game", path=shots / "LitCam-fork-sto.png", max_width=960)
     problems = [e for e in await ed.console_since() if e.get("type") == "error" or "OldLeaves" in e.get("message", "")]
@@ -495,39 +496,38 @@ async def test_lit_fork_passes_agree(ed: Editor):
     await ed.call("save_scene", scene=sid)
 
 
-async def lit_shots(ed: Editor, tag: str, shots: Path, settings=None) -> bytes:
-    sid = await scene_id(ed)
-    if settings:
-        await ed.call("set_scene_settings", scene=sid, settings=settings)
-    await ed.call("set_main_camera", scene=sid, entity=await entity(ed, sid, "LitCam"))
-    return await ed.screenshot(view="game", path=shots / f"LitCam-{tag}.png", max_width=960)
-
-
 async def test_lit_screenshots_off_and_on(ed: Editor):
-    sid = await scene_id(ed)
+    sid = SCENE
     shots = ed.scratch.root / "shots" if ed.scratch else Path("/tmp/stochastic-shots")
     await ed.call("configure_game_view", aspect="16:9")
     await lit_on(ed, sid, on=False)
-    off = await lit_shots(ed, "off", shots)
+    await ed.call("set_main_camera", scene=sid, entity="LitCam")
+
+    async def take(tag, settings=None):
+        if settings:
+            await ed.call("set_scene_settings", scene=sid, settings=settings)
+        return pngdiff.decode(await ed.screenshot(view="game", path=shots / f"LitCam-{tag}.png", max_width=960))
+
+    off = await take("off")
     # SSR: the G-buffer's base colour and roughness (composite debug views 5 and 3)
-    gbuffer_off = await lit_shots(ed, "gbuffer-albedo-off", shots, {"ssr_enabled": True, "ssr_debug_mode": 5})
-    rough_off = await lit_shots(ed, "gbuffer-roughness-off", shots, {"ssr_debug_mode": 3})
-    ssr_off = await lit_shots(ed, "ssr-off", shots, {"ssr_debug_mode": 0})
+    gbuffer_off = await take("gbuffer-albedo-off", {"ssr_enabled": True, "ssr_debug_mode": 5})
+    rough_off = await take("gbuffer-roughness-off", {"ssr_debug_mode": 3})
+    ssr_off = await take("ssr-off", {"ssr_debug_mode": 0})
     await ed.call("set_scene_settings", scene=sid, settings={"ssr_enabled": False})
 
     await lit_on(ed, sid)
-    on = await lit_shots(ed, "on", shots)
-    gbuffer_on = await lit_shots(ed, "gbuffer-albedo-on", shots, {"ssr_enabled": True, "ssr_debug_mode": 5})
-    rough_on = await lit_shots(ed, "gbuffer-roughness-on", shots, {"ssr_debug_mode": 3})
-    ssr_on = await lit_shots(ed, "ssr-on", shots, {"ssr_debug_mode": 0})
+    on = await take("on")
+    gbuffer_on = await take("gbuffer-albedo-on", {"ssr_enabled": True, "ssr_debug_mode": 5})
+    rough_on = await take("gbuffer-roughness-on", {"ssr_debug_mode": 3})
+    ssr_on = await take("ssr-on", {"ssr_debug_mode": 0})
     await ed.call("set_scene_settings", scene=sid, settings={"ssr_enabled": False})
     # with Rotation (normal maps turned back per cell)
     await lit_on(ed, sid, stochasticRotation=1.0)
-    rotated = await lit_shots(ed, "on-rotation", shots)
+    rotated = await take("on-rotation")
 
     for tag, a, b in (("colour", off, on), ("G-buffer base colour", gbuffer_off, gbuffer_on),
                       ("G-buffer roughness", rough_off, rough_on), ("SSR", ssr_off, ssr_on), ("rotation", on, rotated)):
-        ok, fraction, _ = pngdiff.compare(pngdiff.decode(a), pngdiff.decode(b), channel_tolerance=24, max_fraction=0.02)
+        ok, fraction, _ = pngdiff.compare(a, b, channel_tolerance=24, max_fraction=0.02)
         ed.check(not ok and fraction > 0.03, f"{tag}: Stochastic Tiling changes the picture ({fraction:.3f} of the pixels)")
     for tag, a, b in (("colour", off, on), ("G-buffer base colour", gbuffer_off, gbuffer_on), ("SSR", ssr_off, ssr_on),
                       ("rotation", off, rotated)):
@@ -543,8 +543,7 @@ async def test_lit_screenshots_off_and_on(ed: Editor):
 
 
 async def test_lit_save_reload_and_prefab_override(ed: Editor):
-    sid = await scene_id(ed)
-    box = await entity(ed, sid, "LitBox")
+    sid, box = SCENE, "LitBox"
     await ed.call("set_properties", scene=sid, entity=box, values={"mesh": {
         M + "stochasticTiling": True, M + "stochasticCellSize": 0.75, M + "stochasticRotation": 0.5}})
     await ed.call("save_scene", scene=sid)
@@ -565,8 +564,6 @@ async def test_lit_save_reload_and_prefab_override(ed: Editor):
         await ed.call("create_scene", name="Other Lit", path="Other Lit.scene")
     await ed.call("close_scene", scene=sid, unsaved="discard")
     await ed.call("open_scene", scene=SCENE_FILE)
-    sid = next(s["id"] for s in (await ed.call("list_scenes"))["scenes"] if s.get("name") == "Main Scene")
-    box = await entity(ed, sid, "LitBox")
     got = await lit_values(ed, sid, box)
     ed.check(got["stochasticTiling"] is True and close(got["stochasticCellSize"], 0.75) and close(got["stochasticRotation"], 0.5)
              and close(got["stochasticContrast"], 0.45), f"reloaded: {got!r}")
@@ -587,18 +584,16 @@ async def test_lit_save_reload_and_prefab_override(ed: Editor):
     await ed.call("save_scene", scene=sid)
     await ed.call("close_scene", scene=sid, unsaved="discard")
     await ed.call("open_scene", scene=SCENE_FILE)
-    sid = next(s["id"] for s in (await ed.call("list_scenes"))["scenes"] if s.get("name") == "Main Scene")
-    got = await lit_values(ed, sid, await entity(ed, sid, "LitBox B"))
+    got = await lit_values(ed, sid, "LitBox B")
     ed.check(close(got["stochasticContrast"], 0.2) and close(got["stochasticCellSize"], 0.75) and got["stochasticTiling"] is True,
              f"the instance after a reload: {got!r}")
-    ed.check(close((await lit_values(ed, sid, await entity(ed, sid, "LitBox")))["stochasticContrast"], 0.45), "the source is untouched")
+    ed.check(close((await lit_values(ed, sid, "LitBox"))["stochasticContrast"], 0.45), "the source is untouched")
 
 
 async def test_lit_tiling_and_offset(ed: Editor):
     """#592: a Lit material's Tiling and Offset: set, read back, one undo step, written only away from the
     defaults, a material object and .material file take them, a prefab instance's edit is an override"""
-    sid = await scene_id(ed)
-    ground = await entity(ed, sid, "LitGround")
+    sid, ground = SCENE, "LitGround"
     uv = M + "uvTransform."
 
     async def tiling(eid) -> tuple:
@@ -645,7 +640,7 @@ async def test_lit_tiling_and_offset(ed: Editor):
         names.update(entry.get("properties") or [])
     ed.check(any(n.startswith(M + "uvTransform") for n in names), f"an override: {sorted(names)}")
     ed.check_eq(await tiling(b), ((2, 2), (0, 0)), "the instance")
-    ed.check_eq(await tiling(await entity(ed, sid, "LitBox")), ((1, 1), (0, 0)), "the source is untouched")
+    ed.check_eq(await tiling("LitBox"), ((1, 1), (0, 0)), "the source is untouched")
     # (the scene as the tests after expect it)
     await ed.call("undo", scene=sid)
     await ed.call("undo", scene=sid)
@@ -669,28 +664,24 @@ def run_check_json(project: Path) -> dict:
 async def test_check_rule(ed: Editor):
     """`check --shaders`: a tilted normal map under Rotation (Lit material, terrain layer, library
     shader) and Stochastic Tiling with no effect"""
-    sid = await scene_id(ed)
+    sid = SCENE
     tilted = "assets/textures/pebbles_normal_tilted.png"
     clean = run_check_json(ed.project)
     ed.check(not [f for f in clean["findings"] if f.get("code", "").startswith("stochastic-")], f"none on the fixture: {clean['findings']}")
 
-    ground = await entity(ed, sid, "LitGround")
-    box = await entity(ed, sid, "LitBox")
+    ground, box = "LitGround", "LitBox"
     await ed.call("set_properties", scene=sid, entity=ground, values={"mesh": {
         M + "stochasticTiling": True, M + "stochasticRotation": 0.5, M + "normalTexture": tilted}})
     # the same map without Rotation is fine
     await ed.call("set_properties", scene=sid, entity=box, values={"mesh": {
         M + "stochasticTiling": True, M + "stochasticRotation": 0.0, M + "normalTexture": tilted}})
-    terrain = await entity(ed, sid, "Ground")
-    await ed.call("set_terrain_maps", scene=sid, entity=terrain, layers=[{"index": 0, "stochastic_tiling": True, "rotation": 1.0,
+    await ed.call("set_terrain_maps", scene=sid, entity="Ground", layers=[{"index": 0, "stochastic_tiling": True, "rotation": 1.0,
                                                                          "normal": tilted}])
-    quad = await entity(ed, sid, "SimpleLitQuad")
-    await ed.call("set_properties", scene=sid, entity=quad, values={"mesh": {
+    await ed.call("set_properties", scene=sid, entity="SimpleLitQuad", values={"mesh": {
         M + "shaderFeatures": {"STOCHASTIC": True}, M + "shaderParams.stochasticRotation": 0.25,
         M + "shaderTextures": {"u_normalTexture": tilted}}})
     # Lit's switch on a library shader material: no effect
-    stripes = await entity(ed, sid, "UnlitStripes")
-    await ed.call("set_properties", scene=sid, entity=stripes, values={"mesh": {M + "stochasticTiling": True}})
+    await ed.call("set_properties", scene=sid, entity="UnlitStripes", values={"mesh": {M + "stochasticTiling": True}})
     await ed.call("save_scene", scene=sid)
 
     data = run_check_json(ed.project)

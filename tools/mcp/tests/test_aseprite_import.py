@@ -38,13 +38,11 @@ light2d.intensity = 2.5 and note):
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import os
 import shutil
 import subprocess
-import time
 from pathlib import Path
 
 import yaml
@@ -54,6 +52,7 @@ import harness
 import pngdiff
 import ui_input
 from harness import REPO, Editor, TestFailure, skip
+from job_result import wait_job
 
 # the Desktop player test builds with the run's prebuilt glcore runtime (tools/mcp/build_cache.py);
 # the drop test drives the editor with xdotool on the harness' display
@@ -105,7 +104,7 @@ async def imported(ed: Editor, path: str) -> dict:
         state = info.get("aseprite", info).get("import_state") if isinstance(info, dict) else None
         if state in ("imported", "failed"):
             return info.get("aseprite", info)
-        await ed.call("wait", seconds=0.1)
+        await ui_input.frames(ed)
     raise TestFailure(f"{path} never imported: {info}")
 
 
@@ -589,8 +588,9 @@ async def test_external_save_reports_import_problems(ed: Editor):
     for _ in range(100):
         if meta.exists():
             break
-        await ed.call("wait", seconds=0.1)
+        await ui_input.frames(ed)
     check(meta.exists(), f"the asset database gives {WARNED} a meta")
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
     original = meta.read_text()
     # as a person would: the settings by hand, then a save from Aseprite (appended when the meta
     # has no import key yet, so its other lines stay as the editor wrote them)
@@ -600,17 +600,13 @@ async def test_external_save_reports_import_problems(ed: Editor):
         data = yaml.safe_load(original)
         data["import"].setdefault("asepriteImporter", {})["layers"] = {"include": ["Nope"]}
         meta.write_text(yaml.safe_dump(data, sort_keys=False))
-    time.sleep(0.05)
     target.write_bytes(target.read_bytes())
-    found, seen = [], []
-    deadline = time.monotonic() + 15
-    while not found and time.monotonic() < deadline:
-        r = await ed.call_raw("editor_status")
-        ext = (r.structured or {}).get("external_changes") or {}
-        seen.extend(ext.get("problems", []))
-        found = [p for p in ext.get("problems", []) if str(p.get("path", "")).endswith("warned.aseprite")
-                 and "unknown_layer" in p.get("message", "") and "Nope" in p.get("message", "")]
-        await asyncio.sleep(0.1)
+    # The import can report problems on the call that picked up the edit or, for a late import, on the next.
+    warning = await ed.call("wait_for_log", since=cursor, contains=target.name, levels=["warn"])
+    status = await ed.call("editor_status")
+    seen = [p for reply in (warning, status) for p in (reply.get("external_changes") or {}).get("problems", [])]
+    found = [p for p in seen if str(p.get("path", "")).endswith("warned.aseprite")
+             and "unknown_layer" in p.get("message", "") and "Nope" in p.get("message", "")]
     check(found, f"external_changes.problems has the import's unknown_layer warning: {seen}")
     check(all(p.get("severity") == "warning" for p in found), f"as a warning: {found}")
     target.unlink()
@@ -660,9 +656,8 @@ async def test_export(ed: Editor):
     # the source export with the Linux and with the web (GLES3) backends
     for platform in ("linux", "web"):
         out = ed.scratch.root / f"export-aseprite-{platform}"
-        r = await ed.call("build_project", mode="source", output_dir=str(out), platform=platform, timeout_seconds=900)
-        if r.get("status") == "running":
-            r = await wait_job(ed, r["job_id"], 900)
+        r = await ed.call("build_project", mode="source", output_dir=str(out), platform=platform)
+        r = await wait_job(ed, r)
         check(r["status"] == "succeeded", f"{platform}: {r!r}")
         assets = out / "project" / "assets"
         if not assets.is_dir():
@@ -676,25 +671,14 @@ async def test_export(ed: Editor):
             check(key in files and (assets / files[key]).is_file(), f"{platform}: {key} ships: {files.get(key)}")
 
 
-async def wait_job(ed: Editor, job_id: str, timeout: float, poll: float = 3.0) -> dict:
-    deadline = time.monotonic() + timeout
-    while True:
-        job = await ed.call("get_job", job_id=job_id, log_lines=10)
-        if job["status"] != "running":
-            return job
-        if time.monotonic() > deadline:
-            ed.fail(f"job {job_id} still running after {timeout}s: {job}")
-        await asyncio.sleep(poll)
-
-
 async def test_export_desktop_player(ed: Editor):
     if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
         skip("set JASPER_SLOW_BUILD=1 to build and run a real Desktop player (the run builds its prebuilt runtime once)")
     s = await export_scene(ed)
     runtime = await build_cache.player_runtime(ed, "glcore", "release")
     out = ed.scratch.root / "export-aseprite-desktop"
-    r = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
-    job = r if r["status"] != "running" else await wait_job(ed, r["job_id"], TIMEOUT - 300, poll=5.0)
+    r = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt")
+    job = await wait_job(ed, r)
     check(job["status"] == "succeeded", f"{job}")
     check((job["result"]["method_used"], job["result"]["player_id"]) == ("prebuilt", runtime.name), f"{job}")
     check(not list(out.rglob("*.aseprite")), "no .aseprite file ships with the player")

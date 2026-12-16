@@ -18,6 +18,7 @@
 #include "Engine.h"
 #include "Input.h"
 #include "Log.h"
+#include "jobs/Primitives.h"
 #include "log/LogSinks.h"
 #include "log/Logger.h"
 #include "debug/DebugOverlay.h"
@@ -58,8 +59,7 @@ namespace {
     // a System that keeps the platform log quiet (the cost test logs 10,000 lines)
     class QuietSystem : public scriptdata::TestSystem {
     public:
-        std::atomic<int> lines{0};
-        void platformLog(const int, const char*, va_list) override { lines++; }
+        void platformLog(const int, const char*, va_list) override {}
     };
 
     class LogListenerTest : public ::testing::Test {
@@ -236,54 +236,53 @@ TEST_F(LogListenerTest, RemovedListenerStopsAtOnce) {
     EXPECT_EQ(calls, 0);
 }
 
-// removeListener waits for a call running on another thread: once it returns, what the
-// listener uses can go. Workers log while the main thread adds and removes listeners.
+// All four workers are already in the callback when removal begins.
 TEST_F(LogListenerTest, RemoveListenerWaitsForRunningCalls) {
-    struct Probe {
-        std::atomic<bool> alive{true};
-    };
-    static std::atomic<int> callsAfterRemoval{0};
-    static std::atomic<int> calls{0};
-    callsAfterRemoval = 0;
-    calls = 0;
-    std::atomic<bool> stop{false};
+    constexpr int workerCount = 4;
+    std::atomic<int> entered{0}, leaving{0}, finished{0};
+    jobs::Event inside, removing, removed, release, returning;
+    int probes = 0;
+    const LogListenerId any = Log::addListener([&](const LogEntry& entry) {
+        if (entry.message.rfind("probe ", 0) == 0) ++probes;
+        if (entry.message.rfind("in-flight ", 0) != 0) return;
+        if (++entered == workerCount) inside.set();
+        release.wait();
+        if (++leaving == workerCount) returning.set();
+        returning.wait();
+        ++finished;
+    }, LogDelivery::AnyThread);
+    int mainCalls = 0;
+    const LogListenerId main = Log::addListener([&](const LogEntry& entry) {
+        if (entry.message.rfind("in-flight ", 0) == 0) mainCalls++;
+    });
     std::vector<std::thread> workers;
-    for (int w = 0; w < 4; w++) {
-        workers.emplace_back([&stop, w]() {
-            int i = 0;
-            char prefix[32];
-            snprintf(prefix, sizeof(prefix), "worker %d line", w);
-            while (!stop.load())
-                printDistinct(prefix, i++);
-        });
-    }
-    for (int round = 0; round < 200; round++) {
-        Probe* probe = new Probe();
-        const LogListenerId any = Log::addListener([probe](const LogEntry&) {
-            calls++;
-            if (!probe->alive.load()) callsAfterRemoval++;
-            // a slow listener: the removal comes while calls run
-            std::this_thread::sleep_for(std::chrono::microseconds(20));
-            if (!probe->alive.load()) callsAfterRemoval++;
-        }, LogDelivery::AnyThread);
-        const LogListenerId main = Log::addListener([probe](const LogEntry&) {
-            if (!probe->alive.load()) callsAfterRemoval++;
-        });
-        std::this_thread::sleep_for(std::chrono::microseconds(200));
-        Log::dispatchPending();
+    for (int w = 0; w < workerCount; w++)
+        workers.emplace_back([w]() { printDistinct("in-flight", w); });
+    inside.wait();
+    printDistinct("probe", 0);
+    EXPECT_EQ(probes, 1);
+    std::thread remover([&] {
+        removing.set();
         Log::removeListener(any);
-        Log::removeListener(main);
-        probe->alive = false;
-        delete probe;
+        EXPECT_EQ(finished.load(), workerCount);
+        removed.set();
+    });
+    removing.wait();
+    // AnyThread delivery is synchronous. Keep the four calls in flight until
+    // the listener no longer accepts new ones, even on a slow remover thread.
+    for (int i = 1; !removed.isSet(); ++i) {
+        const int before = probes;
+        printDistinct("probe", i);
+        if (probes == before) break;
     }
-    stop = true;
-    for (std::thread& worker : workers)
-        worker.join();
-    // the flood's report of the lines the queue dropped comes with the next worker line
-    std::thread([]() { Log::print("flushed"); }).join();
+    release.set();
+    remover.join();
+    Log::removeListener(main);
+    for (auto& worker : workers) worker.join();
+    printDistinct("in-flight", workerCount);
     Log::dispatchPending();
-    EXPECT_GT(calls.load(), 0);
-    EXPECT_EQ(callsAfterRemoval.load(), 0);
+    EXPECT_EQ(entered.load(), workerCount);
+    EXPECT_EQ(mainCalls, 0);
 }
 
 // a listener that removes itself from inside its call does not wait for itself
@@ -313,27 +312,17 @@ namespace {
     // runs `scenario` on its own thread; false when it has not ended within the timeout (a hang:
     // the thread is left behind, the test fails instead of hanging)
     bool endsWithin(std::function<void()> scenario, std::chrono::seconds timeout) {
-        auto done = std::make_shared<std::atomic<bool>>(false);
+        auto done = std::make_shared<jobs::Event>();
         std::thread runner([scenario, done]() {
             scenario();
-            done->store(true);
+            done->set();
         });
-        const auto until = std::chrono::steady_clock::now() + timeout;
-        while (!done->load() && std::chrono::steady_clock::now() < until)
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        if (!done->load()) {
+        if (!done->waitFor(std::chrono::duration<double, std::milli>(timeout).count())) {
             runner.detach();
             return false;
         }
         runner.join();
         return true;
-    }
-
-    // waits (bounded) for a condition another thread makes true
-    void waitFor(const std::function<bool()>& condition) {
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-        while (!condition() && std::chrono::steady_clock::now() < until)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 }
 
@@ -342,21 +331,22 @@ namespace {
 TEST_F(LogListenerTest, SelfRemovalWithAnotherCallRunning) {
     // shared with threads a hang would leave behind: freed only once the scenario ended
     struct Shared {
-        std::atomic<int> inside{0};
+        jobs::Event otherEntered, removed;
         std::atomic<int> calls{0};
         std::atomic<LogListenerId> id{0};
     };
     Shared* shared = new Shared();
     shared->id = Log::addListener([shared](const LogEntry& entry) {
+        if (entry.message != "remover" && entry.message != "other" && entry.message != "after the removal") return;
         shared->calls++;
-        shared->inside++;
-        // both workers are inside before either goes on
-        waitFor([shared]() { return shared->inside.load() >= 2; });
-        if (entry.message == "remover")
+        if (entry.message == "remover") {
+            shared->otherEntered.wait();
             Log::removeListener(shared->id.load());
-        else
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        shared->inside--;
+            shared->removed.set();
+        } else if (entry.message == "other") {
+            shared->otherEntered.set();
+            shared->removed.wait();
+        }
     }, LogDelivery::AnyThread);
     const bool ended = endsWithin([]() {
         std::thread remover([]() { Log::print("remover"); });
@@ -378,7 +368,7 @@ TEST_F(LogListenerTest, SelfRemovalWithAnotherCallRunning) {
 TEST_F(LogListenerTest, CrossRemovalDoesNotDeadlock) {
     // as above: freed only once the scenario ended
     struct Shared {
-        std::atomic<bool> inA{false}, inB{false};
+        jobs::Event inA, inB;
         std::atomic<LogListenerId> a{0}, b{0};
         std::atomic<int> calls{0};
     };
@@ -386,15 +376,15 @@ TEST_F(LogListenerTest, CrossRemovalDoesNotDeadlock) {
     shared->a = Log::addListener([shared](const LogEntry& entry) {
         if (entry.message != "a") return;
         shared->calls++;
-        shared->inA = true;
-        waitFor([shared]() { return shared->inB.load(); });
+        shared->inA.set();
+        shared->inB.wait();
         Log::removeListener(shared->b.load());
     }, LogDelivery::AnyThread);
     shared->b = Log::addListener([shared](const LogEntry& entry) {
         if (entry.message != "b") return;
         shared->calls++;
-        shared->inB = true;
-        waitFor([shared]() { return shared->inA.load(); });
+        shared->inB.set();
+        shared->inA.wait();
         Log::removeListener(shared->a.load());
     }, LogDelivery::AnyThread);
     const bool ended = endsWithin([]() {
@@ -423,7 +413,9 @@ TEST_F(LogListenerTest, PendingQueueOverflowIsReported) {
         return message.rfind("flood ", 0) == 0 || message == "after the flood" || message.find(report) != std::string::npos;
     };
     std::atomic<size_t> foreign{0}, foreignInfo{0};
+    jobs::Event reported;
     const LogListenerId watch = Log::addListener([&](const LogEntry& entry) {
+        if (entry.message.find(report) != std::string::npos) reported.set();
         if (entry.mainThread || ours(entry.message)) return;
         foreign++;
         if (entry.level == LogLevel::Info) foreignInfo++;
@@ -445,17 +437,9 @@ TEST_F(LogListenerTest, PendingQueueOverflowIsReported) {
 
     // the next worker line has room again: the report comes with it
     std::thread([]() { Log::print("after the flood"); }).join();
+    // A foreign line may deliver the overflow report on its own thread.
+    reported.wait();
     Log::dispatchPending();
-    // a foreign line that found the room first logs the report on its own thread, maybe later:
-    // wait for it (the deadline is a hang guard)
-    auto reported = [&]() {
-        return std::any_of(got.begin(), got.end(), [&](const std::string& m) { return m.find(report) != std::string::npos; });
-    };
-    for (const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-         !reported() && std::chrono::steady_clock::now() < deadline;) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        Log::dispatchPending();
-    }
 
     size_t flooded = 0, after = 0, reports = 0, dropped = 0, others = 0;
     for (const std::string& message : got) {
@@ -868,18 +852,22 @@ TEST_F(LogListenerTest, GatedLinesAreNotBuffered) {
 
 // The log thread forwards a line to a swapped-in System, reading the instance as it does
 // (TestSystem::platformLog); swapping it back waits for that read and forward, where it raced
-// them (TSan, nightly 46142025975: AudioMixerTest's TearDown against the je-log thread). The
-// relaxed load orders nothing, so only the seam's own lock can order the swap after the read
+// them (TSan, nightly 46142025975: AudioMixerTest's TearDown against the je-log thread).
+// Signal before reading the instance again. Only the swap lock can order that read with the swap.
 TEST_F(LogListenerTest, SwappingTheSystemWaitsForTheLogThread) {
-    const int before = system.lines.load(std::memory_order_relaxed);
+    struct Probe : QuietSystem {
+        jobs::Event entered;
+        std::atomic<bool> delivered{false};
+        void platformLog(const int, const char*, va_list) override {
+            entered.set();
+            delivered.store(&System::instance() == this, std::memory_order_relaxed);
+        }
+    } probe;
+    EXPECT_EQ(SystemTestAccess::swap(&probe), &system);
     Log::print("%s", "a line for the swapped-in System");
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (system.lines.load(std::memory_order_relaxed) == before && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::yield();
-    ASSERT_GT(system.lines.load(std::memory_order_relaxed), before);
-    System* mine = SystemTestAccess::swap(previous);
-    EXPECT_EQ(mine, &system);
-    SystemTestAccess::swap(mine);
+    probe.entered.wait();
+    EXPECT_EQ(SystemTestAccess::swap(&system), &probe);
+    EXPECT_TRUE(probe.delivered.load(std::memory_order_relaxed));
 }
 
 }  // namespace LogListenerTest_cpp

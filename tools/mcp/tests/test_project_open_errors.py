@@ -15,13 +15,11 @@ import os
 import shutil
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
 import harness
 from scene_history import SCENE_INPUTS
 
-TIMEOUT = 600
 CI = True
 BROKEN = "name: [unclosed\n"
 PARSE_ERROR = "Failed to load project YAML"
@@ -42,7 +40,9 @@ def broken_copy(root: Path) -> Path:
 async def test_gui_start_with_a_broken_last_project():
     """The GUI editor whose last project's project.yaml does not parse logs the parse error and keeps
     running (on a temporary project), instead of aborting"""
-    scratch = harness.Scratch.make(SCENE_INPUTS)
+    port = harness.free_port()
+    http = {"http_enabled": True, "http_port": port, "http_token": harness.HTTP_TOKEN}
+    scratch = harness.Scratch.make(SCENE_INPUTS, settings={"mcp": http})
     xvfb = harness.Xvfb()
     proc = None
     try:
@@ -52,23 +52,26 @@ async def test_gui_start_with_a_broken_last_project():
             env.pop(key, None)
         env["DISPLAY"] = xvfb.start()
         env["HOME"] = str(scratch.home)
+        # Keep the fallback under this run's own temp directory, separate from the broken project.
+        (scratch.root / "tmp").mkdir()
+        env["TMPDIR"] = str(scratch.root / "tmp")
         env["LIBGL_ALWAYS_SOFTWARE"] = "1"
         out_log, err_log = scratch.root / "editor.stdout.log", scratch.root / "editor.stderr.log"
         # the editor's log: editor.log beside the settings.yaml it uses (the working directory's)
         editor_log = scratch.root / "editor.log"
 
-        def logged() -> str:
-            return editor_log.read_text(errors="replace") if editor_log.exists() else ""
+        async def fallback_ready():
+            # The GUI serves main-thread tools only after it has handled the failed open.
+            await harness.wait_for_port(port, timeout=180)
+            async with harness.Editor(url=f"http://127.0.0.1:{port}/mcp", token=harness.HTTP_TOKEN) as gui:
+                return (await gui.call("editor_status"))["project"]["temporary"]
 
         with open(out_log, "wb") as out, open(err_log, "wb") as err:
             # the GUI with no argument opens settings.yaml's last project (Scratch.make wrote it)
             proc = subprocess.Popen(harness.editor_command(), cwd=scratch.root, env=env, stdout=out, stderr=err)
-            deadline = time.monotonic() + 180
-            while time.monotonic() < deadline and proc.poll() is None and PARSE_ERROR not in logged():
-                await asyncio.sleep(0.5)
-            # it has to be still running a while after the error (the abort came right after it)
-            await asyncio.sleep(5)
-            log, stderr = logged(), err_log.read_text(errors="replace")
+            check(await asyncio.wait_for(fallback_ready(), 180), "the GUI opened a temporary project after the error")
+            log = editor_log.read_text(errors="replace") if editor_log.exists() else ""
+            stderr = err_log.read_text(errors="replace")
             print(f"[open] GUI: running {proc.poll() is None}; editor.log tail:\n" + "\n".join(log.splitlines()[-6:]) +
                   "\nstderr tail:\n" + "\n".join(stderr.splitlines()[-6:]))
             check(PARSE_ERROR in log + stderr, "the parse error was logged: " + log[-2000:] + stderr[-2000:])

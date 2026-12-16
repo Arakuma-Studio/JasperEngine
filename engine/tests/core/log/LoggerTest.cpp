@@ -4,12 +4,14 @@
 #include "log/LogTestSupport.h"
 #include "LogCapture.h"
 #include "support/AllocationCounter.h"
+#include "support/ManualClock.h"
 #include "TempDir.h"
 
 #include "Log.h"
 #include "util/StringUtils.h"
 #include "script/LuaBinding.h"
 #include "lua.hpp"
+#include "jobs/Primitives.h"
 #include "jobs/detail/TimedWait.h"
 
 #include <gtest/gtest.h>
@@ -71,9 +73,13 @@ TEST(LoggerTest, FilteredCallFormatsNothing) {
 }
 
 TEST(LoggerTest, CompiledOutLevelsAreNotRun) {
+    auto& category = logCategoryLoggerTest();
+    const auto previous = Logger::categoryLevel(category);
+    Logger::setCategoryLevel(category, LogLevel::Trace);
+    EXPECT_TRUE(Logger::shouldLog(LogLevel::Trace, category));
     loggerSideEffects = 0;
-    // JE_LOG_TRACE is below JE_LOG_MIN_COMPILED_LEVEL in every build
-    JE_LOG_TRACE(logCategoryLoggerTest(), "%d", sideEffect());
+    JE_LOG_TRACE(category, "%d", sideEffect());
+    Logger::setCategoryLevel(category, previous);
     EXPECT_EQ(loggerSideEffects, 0);
 }
 
@@ -187,6 +193,7 @@ TEST(LoggerTest, TruncationKeepsWholeCharacters) {
 // cut at 80 bytes, is cut between characters and the summary is UTF-8
 TEST(LoggerTest, RepairedRecordSurvivesTheSummaryItsCallEmits) {
     FreshLogger logger(1024 * 1024, false);
+    ManualClock clock;
     auto sink = recordingSink();
     static char burstKey;
     static char recordKey;
@@ -196,14 +203,19 @@ TEST(LoggerTest, RepairedRecordSurvivesTheSummaryItsCallEmits) {
         Logger::write(LogLevel::Info, logCategoryLoggerTest(), burst, nullptr, 0, &burstKey);
     }
     // the burst's window ends; the next call sweeps it
-    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    clock.elapsed += std::chrono::milliseconds(1100);
+    // The sample is valid UTF-8. Re-enter repair during the sweep to catch a shared buffer.
+    Logger::setSweepHookForTesting([]() {
+        Logger::write(LogLevel::Info, logCategoryLoggerTest(), "inner \xFF line", nullptr, LogFlagNoRateLimit);
+    });
     Logger::write(LogLevel::Info, logCategoryLoggerTest(), "repaired \xFF record", nullptr, 0, &recordKey);
-    Logger::flush();
+    Logger::setSweepHookForTesting(nullptr);
     const auto repaired = sink->containing("record");
     ASSERT_EQ(repaired.size(), 1u);
     EXPECT_EQ(repaired[0].text, "repaired \xEF\xBF\xBD record");
     const auto summaries = sink->containing("suppressed 50 similar messages");
     ASSERT_EQ(summaries.size(), 1u);
+    EXPECT_LT(summaries[0].id, repaired[0].id);
     EXPECT_EQ(summaries[0].text, "suppressed 50 similar messages: \"" + head + "\"");
 }
 
@@ -241,18 +253,15 @@ TEST(LoggerTest, IdsMonotonicAcrossThreads) {
 
 TEST(LoggerTest, QueueFullDropsLowFirst) {
     FreshLogger logger(256 * 1024);
-    // an Async sink that holds the drain thread until released
-    std::mutex mutex;
-    std::condition_variable released;
-    bool release = false;
+    jobs::Event blocked, release;
     auto blocking = recordingSink();
     blocking->onWrite = [&](const LogRecord& record) {
         if (record.text != "block") return;
-        std::unique_lock<std::mutex> lock(mutex);
-        released.wait(lock, [&]() { return release; });
+        blocked.set();
+        release.wait();
     };
     Logger::write(LogLevel::Warn, logCategoryLoggerTest(), "block");
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    blocked.wait();
 
     static char keys[20000];
     int sent = 0;
@@ -274,11 +283,7 @@ TEST(LoggerTest, QueueFullDropsLowFirst) {
         EXPECT_LT(waitedMs, 50.0 * slack) << "a warning waits at most 5 ms for room";
     }
 
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        release = true;
-    }
-    released.notify_all();
+    release.set();
     Logger::flush();
     Logger::write(LogLevel::Info, logCategoryLoggerTest(), "after the stall");
     Logger::flush();
@@ -293,12 +298,18 @@ TEST(LoggerTest, QueueFullDropsLowFirst) {
 TEST(LoggerTest, ErrorCarriesBacktrace) {
     const bool previous = Logger::backtraceOnError();
     Logger::setBacktraceOnError(true);
-    // a fresh second of the backtrace budget
-    std::this_thread::sleep_for(std::chrono::milliseconds(1050));
+    ManualClock clock;
     auto sink = recordingSink();
     sink->symbolize = true;
     JE_LOG_ERROR(logCategoryLoggerTest(), "error with frames");
     Logger::write(LogLevel::Error, logCategoryLua(), "lua error", nullptr, LogFlagLua | LogFlagNoBacktrace);
+    // Submit the entire one-second burst before waiting for symbolization on the drain thread.
+    const uint64_t omittedBefore = Logger::stats().backtracesOmitted;
+    static char keys[10];
+    for (int i = 0; i < 10; i++) {
+        Logger::write(LogLevel::Error, logCategoryLoggerTest(), "error burst", nullptr, 0, &keys[i]);
+    }
+    Logger::setBacktraceOnError(previous);
     Logger::flush();
     const auto withFrames = sink->containing("error with frames");
     ASSERT_EQ(withFrames.size(), 1u);
@@ -314,19 +325,11 @@ TEST(LoggerTest, ErrorCarriesBacktrace) {
     ASSERT_EQ(lua.size(), 1u);
     EXPECT_EQ(lua[0].frameCount, 0u);
 
-    // ten per second: the error above was the first of this second
-    const uint64_t omittedBefore = Logger::stats().backtracesOmitted;
-    static char keys[10];
-    for (int i = 0; i < 10; i++) {
-        Logger::write(LogLevel::Error, logCategoryLoggerTest(), "error burst", nullptr, 0, &keys[i]);
-    }
-    Logger::flush();
     const auto burst = sink->containing("error burst");
     ASSERT_EQ(burst.size(), 10u);
     EXPECT_GT(burst[8].frameCount, 0u);
     EXPECT_EQ(burst[9].frameCount, 0u) << "the 11th backtrace in a second is omitted";
     EXPECT_EQ(Logger::stats().backtracesOmitted, omittedBefore + 1);
-    Logger::setBacktraceOnError(previous);
 }
 
 TEST(LoggerTest, SafetyValve) {
@@ -334,9 +337,7 @@ TEST(LoggerTest, SafetyValve) {
     lua_State* L = LuaBinding::getLuaState();
     ASSERT_NE(L, nullptr);
     ASSERT_EQ(luaL_dostring(L, "for i = 1, 10000 do print('valve probe') end"), LUA_OK) << lua_tostring(L, -1);
-    // the summary goes out once the second of the burst is over
-    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
-    Logger::flush();
+    Logger::flushSummaries();
     const auto printed = sink->containing("valve probe");
     size_t plain = 0;
     size_t summaries = 0;
@@ -393,15 +394,18 @@ TEST(LoggerTest, FlushWaitsForTheSummaryTheDrainThreadIsLogging) {
 // over, at the drain thread's next sweep: no flush asks for it
 TEST(LoggerTest, ASummaryComesWithoutAFlushAfterARestart) {
     FreshLogger logger;
+    jobs::Event summary;
     auto sink = recordingSink(LogSink::Delivery::Inline);
+    sink->onWrite = [&](const LogRecord& record) {
+        if ((record.flags & LogFlagInternal) && record.text.find("after a restart") != std::string_view::npos) summary.set();
+    };
     static char key;
     for (int i = 0; i < 250; i++) {
         Logger::write(LogLevel::Info, logCategoryLoggerTest(), "after a restart", nullptr, 0, &key);
     }
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (sink->containing("suppressed 50 similar messages: \"after a restart\"").empty() && std::chrono::steady_clock::now() < until) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    // Only flush after the drain thread has delivered the summary, to finish recording it.
+    ASSERT_TRUE(summary.waitFor(10000.0)) << "the drain thread never delivered the summary";
+    Logger::flush();
     EXPECT_EQ(sink->containing("suppressed 50 similar messages: \"after a restart\"").size(), 1u);
 }
 
@@ -444,14 +448,17 @@ TEST(LoggerTest, PreInitFallback) {
 
 TEST(LoggerTest, ShutdownDrainsAll) {
     FreshLogger logger(8 * 1024 * 1024);
-    // a slow sink (still busy when shutdown starts), counting into what outlives it
+    // Hold the first delivery until the entire backlog is queued.
     auto counted = std::make_shared<std::atomic<int>>(0);
-    Logger::addSink(std::make_unique<CallbackSink>("slow", [counted](const LogRecord& record) {
-        std::this_thread::sleep_for(std::chrono::microseconds(20));
-        if (record.text == "drained") counted->fetch_add(1);
+    auto release = std::make_shared<jobs::Event>();
+    Logger::addSink(std::make_unique<CallbackSink>("slow", [counted, release](const LogRecord& record) {
+        if (record.text != "drained") return;
+        if (counted->load() == 0) release->wait();
+        counted->fetch_add(1);
     }));
     static char keys[1000];
     for (int i = 0; i < 1000; i++) Logger::write(LogLevel::Info, logCategoryLoggerTest(), "drained", nullptr, 0, &keys[i]);
+    release->set();
     Logger::shutdown();
     EXPECT_EQ(counted->load(), 1000);
     Logger::init(Logger::Config());
@@ -494,20 +501,34 @@ TEST(LoggerTest, FileFormatCompat) {
 }
 
 TEST(LoggerTest, FileLinesReachTheFileQuickly) {
+    // Observe the real drain's end-of-batch flush without forcing it from the test.
+    struct WatchedFile : RotatingFileSink {
+        using RotatingFileSink::RotatingFileSink;
+        jobs::Event published;
+        bool seen = false;
+
+        void write(const LogRecord& record) override {
+            RotatingFileSink::write(record);
+            if (record.text == "quick line") seen = true;
+        }
+
+        void flush() override {
+            RotatingFileSink::flush();
+            if (seen) published.set();
+        }
+    };
     TempDir dir;
     RotatingFileSink::Options options;
     options.path = dir.file("quick.log").string();
-    auto sink = ScopedSink<RotatingFileSink>(std::make_unique<RotatingFileSink>(options));
+    auto sink = ScopedSink<WatchedFile>(std::make_unique<WatchedFile>(options));
     const auto start = std::chrono::steady_clock::now();
     Logger::write(LogLevel::Info, logCategoryLoggerTest(), "quick line");
-    while (dir.read("quick.log").find("quick line") == std::string::npos &&
-           std::chrono::steady_clock::now() - start < std::chrono::seconds(2)) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
+    sink->published.waitFor(2000.0);
+    const auto text = dir.read("quick.log");
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     // the line reaches the file without a flush; S09's 100 ms is the drain thread's 20 ms round plus
     // scheduling, which a loaded host stretches, so the budget holds where perfSlack() asks for it
-    EXPECT_NE(dir.read("quick.log").find("quick line"), std::string::npos) << "the line never reached the file";
+    EXPECT_NE(text.find("quick line"), std::string::npos) << "the line never reached the file";
     std::printf("[bench] file line latency: %.3f ms (budget 100)\n", ms);
     const double slack = testsupport::perfSlack();
     if (slack > 0.0) {
@@ -516,6 +537,7 @@ TEST(LoggerTest, FileLinesReachTheFileQuickly) {
 }
 
 TEST(LoggerTest, LevelSpecs) {
+    FreshLogger logger;
     std::string error;
     EXPECT_TRUE(Logger::applyLevelSpec("info,logger-test=error", &error)) << error;
     EXPECT_EQ(Logger::categoryLevel(logCategoryLoggerTest()), LogLevel::Error);

@@ -39,7 +39,6 @@ import json
 import re
 import shutil
 import subprocess
-import time
 from pathlib import Path
 
 import harness
@@ -47,6 +46,7 @@ import particle_sheet_ref as ref
 import pngdiff
 import ui_input
 from harness import Editor
+from job_result import job_reply, wait_job
 
 CI = True
 EDITOR = {"create": True, "name": "Visual Effects CI"}
@@ -300,7 +300,6 @@ async def test_bake(ed: Editor):
     await ed.call("bake_vfx", path=SLASH, output="baked", frames=4, cell=64)
     fresh = await ed.call("preview_vfx", path=SLASH, frames=0)
     ed.check_eq(check_of(fresh, "stale_bake")["status"], "PASS", "a bake as new as its effect")
-    time.sleep(0.05)
     await ed.call("edit_vfx", path=SLASH, ops=[{"op": "set", "values": {"seed": 9}}])
     stale = await ed.call("preview_vfx", path=SLASH, frames=0)
     ed.check_eq(check_of(stale, "stale_bake")["status"], "WARN", "editing the effect makes its bake stale")
@@ -320,7 +319,6 @@ async def test_outside_edit_and_file_tools(ed: Editor):
     held = await instance_value(ed, "FxLiveHost", "duration", until=lambda d: abs(d - authored) < 1e-3)
     ed.check(abs(held - authored) < 1e-3, f"the instance plays the file: {held} vs {authored}")
     doc["duration"] = 3.25
-    time.sleep(0.05)
     (ed.project / SLASH).write_text(json.dumps(doc, indent=2) + "\n")
     r = await ed.call_raw("get_vfx", {"path": SLASH})
     ed.check(not r.is_error, r.text[:300])
@@ -558,8 +556,9 @@ async def test_bake_alpha_matches_the_oracle(ed: Editor):
         ed.check(alpha_at(cell, w // 2, h // 2) > 0, f"frame {k}: the additive ball keeps its alpha at its centre")
     ball_sheet = image
 
-    # the Baked sheet: cells on the 4 px grid, 4 px gutters, every frame mapped, the identical frames stored once
-    baked = await ed.call("bake_vfx", path=BALL, output="baked", frames=4, cell=64)
+    # Sample the one-second ball twice and the empty tail twice so even after deduplication
+    # a gutter separates the cells.
+    baked = await ed.call("bake_vfx", path=BALL, output="baked", frames=4, end=3.0, cell=64)
     index_path = next(w for w in baked["written"] if w.endswith(".vfxbake.json"))
     index = json.loads((ed.project / index_path).read_text())
     page = pngdiff.decode((ed.project / index_path.replace(".vfxbake.json", ".vfxbake.png")).read_bytes())
@@ -570,7 +569,7 @@ async def test_bake_alpha_matches_the_oracle(ed: Editor):
     ed.check(all(0 <= f < len(cells) for f in index["frames"]), f"every frame names a cell: {index['frames']} of {len(cells)}")
     ed.check_eq(sorted(set(index["frames"])), list(range(len(cells))), "every cell is a frame's")
     ed.check_eq(len(cells), baked["baked"]["distinct_frames"], "a cell per distinct frame")
-    ed.check(len(cells) < len(index["frames"]), f"a still ball's identical frames are stored once: {len(cells)} cells")
+    ed.check(1 < len(cells) < len(index["frames"]), f"the ball and empty frames stay distinct and duplicates share cells: {index['frames']}")
     for x, y, cw, ch in cells:
         ed.check(x % 4 == 0 and y % 4 == 0, f"a cell on the 4 px grid: {[x, y]}")
         ed.check_eq([cw, ch], index["cell_size"], "every cell is the trimmed size")
@@ -721,12 +720,8 @@ async def test_build_lists_vfx_shaders_and_export_strips_effects(ed: Editor):
     await ed.call("edit_build_scenes", action="set_start", scene=s["scene"])
     info = await ed.call("get_build_info", include_shaders=True)
     if info.get("shaders_job_id"):
-        job = {"status": "running"}
-        for _ in range(600):
-            job = await ed.call("get_job", job_id=info["shaders_job_id"])
-            if job["status"] != "running":
-                break
-            await ui_input.frames(ed, 4)
+        job = await job_reply(ed, info["shaders_job_id"])
+        ed.check_eq(job.structured["status"], "succeeded", job.text[:300])
         info = await ed.call("get_build_info", include_shaders=True)
     listed = [json.dumps(item).lower() for item in info["shaders"]]
     ed.check(any("vfx_ribbon" in item for item in listed), f"the slash's Ribbon variant: {listed[:40]}")
@@ -734,7 +729,8 @@ async def test_build_lists_vfx_shaders_and_export_strips_effects(ed: Editor):
 
     out = ed.scratch.root / "vfx-source"
     job = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", backends=["opengl"],
-                        overwrite=True, timeout_seconds=900)
+                        overwrite=True)
+    job = await wait_job(ed, job)
     ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
     shipped = out / "project" if (out / "project").is_dir() else out
     effects = sorted(shipped.rglob("*.vfx"))

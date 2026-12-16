@@ -11,13 +11,12 @@ without ccache and with LTO, the build took 33 minutes on a quiet server (26 com
 link) and up to two hours on a loaded one; with a warm ccache it takes about two minutes.
 """
 
-import asyncio
 import os
-import time
 from pathlib import Path
 
 import harness
 from harness import Editor, build_jobs, skip
+from job_result import wait_build
 
 # its compile: a fixed compile-tree path and ccache (harness.compile_env)
 EDITOR = {"create": True, "name": "Lifecycle Export", "env": harness.compile_env("test_lifecycle_export")}
@@ -174,15 +173,10 @@ async def test_play_and_export_log_the_same_lifecycle(ed: Editor):
     ed.check_eq(play[:len(EXPECTED)], EXPECTED, "editor Play")
 
     out = ed.scratch.root / "export-desktop"
-    t0 = time.monotonic()
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
     r = await ed.call("build_project", mode="desktop", output_dir=str(out), build_jobs=build_jobs(), timeout_seconds=30,
                       method="compile")
-    job = r
-    while job["status"] == "running":
-        await asyncio.sleep(15)
-        job = await ed.call("get_job", job_id=r["job_id"], log_lines=10)
-        if time.monotonic() - t0 > TIMEOUT:
-            ed.fail(f"build still running: {job}")
+    job = await wait_build(ed, r, cursor)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     ed.check_eq(job["result"]["method_used"], "compile", f"{job}")
     exe = Path(job["result"]["executable"])

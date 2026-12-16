@@ -20,18 +20,16 @@
 #include "window/SavedDataWindow.h"
 
 #include "TempDir.h"
+#include "support/AsyncReceipts.h"
+#include "support/JobsTestUtil.h"
 
 #include <gtest/gtest.h>
 
-#include <chrono>
-#include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace SavedDataWindowTest_cpp {
@@ -232,34 +230,25 @@ TEST(SavedDataWindowSlow, RestoreWhileTheGameWritesIsRefused) {
     SavesOnTempDir env;
     writeSlot(env.store, "slot1", R"({"i":1})");
     writeSlot(env.store, "slot1", R"({"i":2})");
-    std::mutex mutex;
-    std::condition_variable changed;
-    bool entered = false, release = false;
+    ASSERT_FALSE(jobs::system().isSingleThreaded());
+    testsupport::SingleBackgroundSlot background;
+    jobs::Event entered, release;
     io::setAtomicFileFaultInjector([&](std::string_view step, const fs::path& path) -> std::error_code {
         if (step != "write" || path.filename().string().find("slot1.g3") == std::string::npos) return {};
-        std::unique_lock<std::mutex> lock(mutex);
-        entered = true;
-        changed.notify_all();
-        changed.wait_for(lock, std::chrono::seconds(30), [&] { return release; });
+        entered.set();
+        release.wait();
         return {};
     });
     std::string payload;
     savegame::SaveError encodeError;
     ASSERT_TRUE(savegame::fromJson(nlohmann::json::parse(R"({"i":3})"), payload, encodeError));
     ASSERT_TRUE(env.store.write("slot1", "main", payload, savegame::WriteOptions(), nullptr).ok());
-    {
-        // the game's write is on a worker, stopped inside its file write
-        std::unique_lock<std::mutex> lock(mutex);
-        ASSERT_TRUE(changed.wait_for(lock, std::chrono::seconds(10), [&] { return entered; }));
-    }
+    entered.wait(); // the game's write is on a worker, stopped inside its file write
     CommandHistory history;
     const bool added = history.addCommand(new SaveSlotCmd(SaveSlotCmd::Action::Restore, "slot1", 1));
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        release = true;
-    }
-    changed.notify_all();
-    ASSERT_TRUE(env.store.flush("slot1", std::chrono::seconds(10)).ok());
+    release.set();
+    background.drain();
+    ASSERT_TRUE(env.store.flush("slot1").ok());
     jobs::drainMainQueue();
     io::setAtomicFileFaultInjector(nullptr);
     EXPECT_FALSE(added);

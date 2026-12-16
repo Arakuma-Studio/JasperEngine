@@ -20,7 +20,7 @@ async def test_gpu_timer_disabled(ed: Editor):
     made = await ed.call("create_scene", name="Off", type="3D")
     scene = made["scene"]["id"]
     await ed.call("create_entity", scene=scene, type="box", name="Box", select=False)
-    await ed.call("wait", frames=10)
+    # get_gpu_passes requests a fresh frame with a detailed pass list.
     r = await ed.call("get_gpu_passes")
     ed.check_eq(r["availability"]["state"], "unavailable", "unavailable")
     ed.check_eq(r["availability"]["reason"], "disabled", "the reason")

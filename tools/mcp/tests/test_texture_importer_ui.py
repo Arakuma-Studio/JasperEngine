@@ -8,7 +8,6 @@ each step (the AC14 record) go to build/test-results/texture-importer-ui/.
 
 from __future__ import annotations
 
-import asyncio
 import os
 import shutil
 import subprocess
@@ -105,13 +104,13 @@ async def shot(ed: Editor, name: str) -> None:
     await ed.screenshot("editor", SHOTS / f"{name}.png", focus=False, max_width=0)
 
 
-async def cooked(ed: Editor, family: str, label_prefix: str, timeout: float = 300.0) -> dict:
-    for _ in range(int(timeout / 0.5)):
+async def cooked(ed: Editor, family: str, label_prefix: str) -> dict:
+    for _ in range(600):
         r = await ed.call("get_texture_cook_report", paths=[PHOTO], platforms=[family])
         state = r["textures"][0]["platforms"][family]
         if state["status"] == "cooked" and state.get("label", "").startswith(label_prefix):
             return state
-        await asyncio.sleep(0.5)
+        await frames(ed, 4)
     ed.fail(f"photo.png never cooked to {label_prefix} for {family}")
 
 

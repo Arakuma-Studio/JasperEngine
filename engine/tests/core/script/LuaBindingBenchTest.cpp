@@ -471,26 +471,42 @@ TEST(LuaBindingBench, SceneScriptUpdateCosts){
         {"+ Vector3 and position (the coin)", "self.n = self.n + 1\nlocal t = Time.time\nself.go:setRotation(0, t * 90, 0)\n"
                                               "self.go.position = Vector3(self.x, math.sin(t * 2 + self.phase) * 0.5, self.z)"},
     };
-    // each body in a scene of its own, forward then backward (an order effect shows as a
-    // difference between the two), the garbage collected before each
+    // A fresh scene in each direction. Dispatch looks up onUpdate by name, so replace
+    // the method and reset each coin before sampling the next body.
+    const std::string sceneCode =
+        "local Coin = {}\n"
+        "function Coin:init()\n"
+        "    self.go = GameObject(self.scene, self.entity)\n"
+        "    local p = self.go.position\n"
+        "    self.x, self.z, self.n = p.x, p.z, 0\n"
+        "    self.phase = (p.x + p.z) * 0.1\n"
+        "    RegisterEngineEvent(self, 'onUpdate')\n"
+        "end\n"
+        "function Coin:resetBenchmark(update)\n"
+        "    self.n = 0\n"
+        "    self.go:setRotation(0, 0, 0)\n"
+        "    self.go.position = Vector3(self.x, 0, self.z)\n"
+        "    Coin.onUpdate = update\n"
+        "end\n"
+        "function Coin:onUpdate() end\nreturn Coin\n";
     const int count = (int)std::size(bodies);
     std::vector<std::vector<double>> results((size_t)count);
-    int sceneIndex = 0;
     for (int pass = 0; pass < 2; pass++){
+        BenchScriptScene bench(L, "bench/coin" + std::to_string(pass) + ".lua", sceneCode, SCENE_SCRIPTS);
         for (int k = 0; k < count; k++){
             const int b = pass == 0 ? k : count - 1 - k;
             const Body& body = bodies[b];
+            const std::string reset = std::string("local coin = ...\ncoin:resetBenchmark(function(self)\n") + body.code + "\nend)";
+            const luabridge::StackRestore stack(L);
+            ASSERT_EQ(luaL_loadstring(L, reset.c_str()), LUA_OK) << lua_tostring(L, -1);
+            for (Entity entity : bench.entities){
+                const ScriptEntry& entry = bench.scene.getComponent<ScriptComponent>(entity).scripts[0];
+                lua_pushvalue(L, -1);
+                lua_rawgeti(L, LUA_REGISTRYINDEX, (int)reinterpret_cast<intptr_t>(entry.instance));
+                ASSERT_EQ(lua_pcall(L, 1, 0, 0), LUA_OK) << lua_tostring(L, -1);
+            }
+            lua_pop(L, 1);
             luaBindingBenchRunLua(L, "collectgarbage(); collectgarbage()");
-            const std::string code = std::string("local Coin = {}\n"
-                "function Coin:init()\n"
-                "    self.go = GameObject(self.scene, self.entity)\n"
-                "    local p = self.go.position\n"
-                "    self.x, self.z, self.n = p.x, p.z, 0\n"
-                "    self.phase = (p.x + p.z) * 0.1\n"
-                "    RegisterEngineEvent(self, 'onUpdate')\n"
-                "end\n"
-                "function Coin:onUpdate()\n") + body.code + "\nend\nreturn Coin\n";
-            BenchScriptScene bench(L, "bench/coin" + std::to_string(sceneIndex++) + ".lua", code, SCENE_SCRIPTS);
             results[(size_t)b].push_back(sceneDispatchNs(SCENE_SCRIPTS));
             // the handlers ran (the guard let them through)
             if (std::string(body.code).find("self.n") != std::string::npos){

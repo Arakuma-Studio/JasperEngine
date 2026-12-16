@@ -39,8 +39,7 @@ async def setup(ed: Editor) -> dict:
                   values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
     # the goldens were drawn before S11's Lit Quality (a new scene is High): Standard is that shader
     await ed.call("set_scene_settings", scene=S["scene"], settings={"lit_quality": "standard"})
-    ground = await ed.call("create_entity", scene=S["scene"], type="plane", name="Ground")
-    await ed.call("set_transform", scene=S["scene"], entity=ground["entity_id"], scale=[50, 1, 50])
+    await ed.call("create_entity", scene=S["scene"], type="plane", name="Ground", scale=[50, 1, 50])
     await ed.call("create_entity", scene=S["scene"], type="box", name="Box")
     S["sun"] = (await ed.call("create_entity", scene=S["scene"], type="directional_light", name="Sun"))["entity_id"]
     return S
@@ -83,11 +82,9 @@ async def test_legacy_fog_identical(ed: Editor):
     """A distance fog ignores the height fog's fields: setting them changes no pixel."""
     s = await setup(ed)
     await set_values(ed, s["fog"], "fog", type="linear", linearStart=2.0, linearEnd=40.0)
-    await ed.call("wait", frames=10)
     before = await ed.screenshot("game")
     await set_values(ed, s["fog"], "fog", attenuationDistance=33.0, baseHeight=5.0, maximumHeight=9.0, colorMode="sky",
                      volumetric=True, directionalInscattering=1.0)
-    await ed.call("wait", frames=10)
     after = await ed.screenshot("game")
     ed.check_eq(image_difference(before, after), 0.0, "the linear fog renders the same")
     got = await ed.call("get_atmosphere_info", scene=s["scene"], view="game")
@@ -121,9 +118,11 @@ async def test_volumetric_tiers(ed: Editor):
 
 async def test_local_volume_caps(ed: Editor):
     s = await setup(ed)
-    for i in range(10):
-        made = await ed.call("create_entity", scene=s["scene"], type="local_volumetric_fog", name=f"Volume{i}")
-        await ed.call("set_transform", scene=s["scene"], entity=made["entity_id"], position=[-6 + i * 1.5, 1, -4 - i])
+    # Install the volumes together so the editor need not render each partial set.
+    await ed.call("batch", calls=[
+        {"tool": "create_entity", "arguments": {"scene": s["scene"], "type": "local_volumetric_fog",
+                                              "name": f"Volume{i}", "position": [-6 + i * 1.5, 1, -4 - i]}}
+        for i in range(10)])
     for quality, cap in (("low", 2), ("medium", 4), ("high", 8)):
         await ed.call("configure_game_view", atmosphere_quality=quality)
         vol = (await info(ed))["fog"]["volumetric"]
@@ -142,7 +141,6 @@ async def test_clouds_modes(ed: Editor):
         for _ in range(30):
             if got["clouds"]["noiseReady"] and got["clouds"]["active"]:
                 break
-            await ed.call("wait", frames=10)
             got = await info(ed)
         ed.check(got["clouds"]["active"], f"{quality}: the clouds draw ({got['clouds']})")
         ed.check_eq(got["clouds"]["mode"], mode, quality)
@@ -164,21 +162,21 @@ async def test_lua_api(ed: Editor):
         s.pop("clouds")
     await ed.call("play", action="start", scene=s["scene"])
     try:
-        await ed.call("wait", frames=10)
+        # Play has started. Capture each Lua change before reading the last rendered frame.
         await ed.call("eval_lua", code="local fog = object('Fog', 'Fog')\n"
                                        "fog.type = FogType.HEIGHT\nfog.volumetric = true\nfog.attenuationDistance = 80")
-        await ed.call("wait", frames=10)
+        await ed.screenshot("game", max_width=64)
         got = await ed.call("get_atmosphere_info", view="game")
         ed.check_eq(got["fog"]["type"], "height", "Lua set the height fog")
         ed.check(got["fog"]["volumetric"]["active"], "Lua turned the volumetric fog on")
 
         await ed.call("eval_lua", code="clouds = VolumetricClouds(scene)\nclouds.preset = CloudsPreset.OVERCAST")
-        await ed.call("wait", frames=20)
+        await ed.screenshot("game", max_width=64)
         got = await ed.call("get_atmosphere_info", view="game")
         ed.check(got["clouds"]["present"], "Lua made clouds")
 
         await ed.call("eval_lua", code="Engine.setAtmosphereQuality(AtmosphereQuality.OFF)")
-        await ed.call("wait", frames=5)
+        await ed.screenshot("game", max_width=64)
         got = await ed.call("get_atmosphere_info", view="game")
         ed.check_eq(got["quality"], "off", "the runtime override")
         ed.check(not got["fog"]["volumetric"]["active"], "Off: no volumetric fog")

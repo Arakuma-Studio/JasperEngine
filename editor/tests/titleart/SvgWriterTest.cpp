@@ -166,7 +166,7 @@ TEST(SvgWriter, GradientsWithAlphaAndMidpoints) {
     ASSERT_TRUE(r.ok);
     EXPECT_EQ(svgWriterCount(r.text, "<linearGradient"), 2);
     EXPECT_EQ(svgWriterCount(r.text, "<radialGradient"), 1);
-    EXPECT_NE(r.text.find("gradientUnits=\"userSpaceOnUse\""), std::string::npos);
+    EXPECT_EQ(svgWriterCount(r.text, "gradientUnits=\"userSpaceOnUse\""), 3);
     EXPECT_NE(r.text.find("stop-opacity=\"0.25\""), std::string::npos) << "stop alpha";
     // the midpoint at 0.3 as its own stop with the halfway colour (#800080) and alpha
     EXPECT_NE(r.text.find("<stop offset=\"0.3\" stop-color=\"#800080\" stop-opacity=\"0.625\"/>"), std::string::npos) << r.text;
@@ -190,7 +190,7 @@ TEST(SvgWriter, MasksAndClips) {
     ASSERT_TRUE(r.ok);
     EXPECT_EQ(svgWriterCount(r.text, "<mask id="), 3) << "the clip to a rimmed base and two masks";
     EXPECT_EQ(svgWriterCount(r.text, "<clipPath"), 1) << "a face-only base clips with a clip path";
-    EXPECT_NE(r.text.find("fill-opacity=\"0.5\""), std::string::npos) << "density over an inverted shape";
+    EXPECT_TRUE(std::regex_search(r.text, std::regex(R"svg(<path [^>]*fill-opacity="0\.5")svg"))) << "density over the inverted shape";
     std::vector<std::string> expected = {"Masked: gradient mask feather drawn hard", "Masked: image mask left out"};
     for (const std::string& e : expected) EXPECT_NE(std::find(r.warnings.begin(), r.warnings.end(), e), r.warnings.end()) << e;
 }

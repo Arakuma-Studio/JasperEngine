@@ -22,7 +22,6 @@ from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Model Texture Paths"}
-TIMEOUT = 600
 
 FIXTURE = harness.REPO / "tools" / "fixtures" / "runtime-shaders" / "assets"
 SCENE = "scenes/Models.scene"
@@ -37,7 +36,6 @@ async def shot(ed: Editor, scene, label: str) -> tuple:
     # nothing selected: no transform gizmo over the model in either editor
     await ed.call("select_entities", scene=scene, entities=[])
     await ed.call("set_scene_camera", scene=scene, position=[2.2, 1.6, 2.6], target=[0, 0, 0], display=DISPLAY)
-    await ed.call("wait", frames=6)
     r = await ed.call_raw("screenshot", {"view": "scene", "scene": scene, "max_width": 480}, timeout=300)
     ed.check(not r.is_error and r.images, f"no scene screenshot: {r.text[:300]}")
     (ed.scratch.root / f"model-{label}.png").write_bytes(r.images[0][0])

@@ -403,11 +403,22 @@ TEST(TiledImporterTest, CorruptFilesNeverCrash) {
     int runs = 0;
     for (const char* file : files) {
         const std::string text = readFixture(file);
-        for (size_t cut = 0; cut < text.size(); cut += std::max<size_t>(1, text.size() / 48)) {
+        ASSERT_FALSE(text.empty()) << file;
+        auto checkParse = [&](std::string_view input) {
             ImportPlan plan;
             std::vector<ImportProblem> problems;
-            parseTiled(std::string_view(text).substr(0, cut), file, fixtureReader(), plan, problems);
+            const bool ok = parseTiled(input, file, fixtureReader(), plan, problems);
+            if (input.empty()) {
+                EXPECT_FALSE(ok) << file;
+            }
+            if (!ok) {
+                ASSERT_FALSE(problems.empty()) << file;
+                EXPECT_FALSE(problems.front().message.empty()) << file;
+            }
             runs++;
+        };
+        for (size_t cut = 0; cut < text.size(); cut += std::max<size_t>(1, text.size() / 48)) {
+            checkParse(std::string_view(text).substr(0, cut));
         }
         for (int round = 0; round < 48; round++) {
             std::string corrupt = text;
@@ -416,10 +427,7 @@ TEST(TiledImporterTest, CorruptFilesNeverCrash) {
                 std::uniform_int_distribution<int> value(0, 255);
                 corrupt[position(random)] = static_cast<char>(value(random));
             }
-            ImportPlan plan;
-            std::vector<ImportProblem> problems;
-            parseTiled(corrupt, file, fixtureReader(), plan, problems);
-            runs++;
+            checkParse(corrupt);
         }
     }
     EXPECT_GT(runs, 500);

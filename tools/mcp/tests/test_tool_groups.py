@@ -39,7 +39,7 @@ def names(tools) -> set[str]:
 async def test_hidden_by_default(ed: Editor):
     default = names(await ed.tools(groups=None))
     ed.check(TOOL not in default, "a group tool is not in the default tools/list")
-    ed.check("tool_groups" in default and "create_entity" in default, "core tools are listed")
+    ed.check({"tool_groups", "create_entity", "check_level"} <= default, "core tools are listed")
     everything = await ed.tools(groups="all")
     ed.check(TOOL in names(everything), "_meta jasper/groups all lists it")
     ed.check_eq(tool_meta(ed.tool(TOOL)).get("jasper/group"), "selftest", "its _meta group")

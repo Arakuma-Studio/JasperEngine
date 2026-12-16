@@ -27,13 +27,6 @@ using PassPlannerJson = jasperengine::editor::procmat::Json;
 
 namespace {
 
-    std::shared_ptr<const NodeLibrary> passPlannerRepositoryLibrary() {
-        std::string error;
-        auto library = NodeLibrary::fromDirectory(std::filesystem::path(JASPER_TEST_REPO_DIR) / "editor/procmat/nodes", error);
-        EXPECT_TRUE(library) << error;
-        return library;
-    }
-
     // A small library, for the rules no library node isolates: how many times an input is sampled
     std::shared_ptr<const NodeLibrary> tinyLibrary() {
         std::vector<std::pair<std::string, std::string>> files;
@@ -128,7 +121,7 @@ namespace {
 }
 
 TEST(PassPlanner, ASmallGraphIsOnePass) {
-    const auto library = passPlannerRepositoryLibrary();
+    const auto library = NodeLibrary::shipped();
     ASSERT_TRUE(library);
     const graph::Graph file = passPlannerGraphOf({{"n1", "perlin"}, {"out", MATERIAL_OUTPUT_NODE}}, {{"n1", "output", "out", "height"}});
     PassPlan plan;
@@ -140,12 +133,12 @@ TEST(PassPlanner, ASmallGraphIsOnePass) {
     EXPECT_EQ(plan.size, 256);
     ASSERT_EQ(plan.outputs.size(), 1u);
     EXPECT_EQ(plan.outputs[0].name, "height");
-    EXPECT_NE(plan.passes[0].fragment.find("jp_finite"), std::string::npos) << "R12: every pass ends in jp_finite";
+    EXPECT_NE(plan.passes[0].fragment.find("g_finalColor = jp_finite("), std::string::npos) << "R12: every pass ends in jp_finite";
     EXPECT_EQ(plan.passes[0].nodes, std::vector<std::string>{"n1"});
 }
 
 TEST(PassPlanner, AGraphWithNothingConnectedIsAnError) {
-    const auto library = passPlannerRepositoryLibrary();
+    const auto library = NodeLibrary::shipped();
     ASSERT_TRUE(library);
     const graph::Graph file = passPlannerGraphOf({{"n1", "perlin"}, {"out", MATERIAL_OUTPUT_NODE}}, {});
     PassPlan plan;
@@ -155,7 +148,7 @@ TEST(PassPlanner, AGraphWithNothingConnectedIsAnError) {
 }
 
 TEST(PassPlanner, TheMaterialOutputGivesOneImagePerSlotAndOneOrm) {
-    const auto library = passPlannerRepositoryLibrary();
+    const auto library = NodeLibrary::shipped();
     ASSERT_TRUE(library);
     const graph::Graph file = passPlannerGraphOf({{"n1", "perlin"}, {"out", MATERIAL_OUTPUT_NODE}},
                                       {{"n1", "output", "out", "base_color"}, {"n1", "output", "out", "roughness"}, {"n1", "output", "out", "metallic"}});
@@ -169,11 +162,12 @@ TEST(PassPlanner, TheMaterialOutputGivesOneImagePerSlotAndOneOrm) {
     EXPECT_EQ(names, (std::vector<std::string>{"base_color", "orm"}));
     const auto orm = std::find_if(plan.passes.begin(), plan.passes.end(), [](const PlannedPass& pass) { return pass.label == "orm"; });
     ASSERT_NE(orm, plan.passes.end());
-    EXPECT_NE(orm->fragment.find("1.0"), std::string::npos) << "occlusion takes its default";
+    const size_t channels = orm->fragment.rfind("vec4(");
+    EXPECT_NE(orm->fragment.find("vec4(1.0,", channels), std::string::npos) << "unconnected occlusion is white in the red channel";
 }
 
 TEST(PassPlanner, ALongChainIsCutWithinTheLimits) {
-    const auto library = passPlannerRepositoryLibrary();
+    const auto library = NodeLibrary::shipped();
     ASSERT_TRUE(library);
     PassPlan plan;
     std::string error;
@@ -190,7 +184,7 @@ TEST(PassPlanner, ALongChainIsCutWithinTheLimits) {
 }
 
 TEST(PassPlanner, ThePlanOfAGraphIsDeterministic) {
-    const auto library = passPlannerRepositoryLibrary();
+    const auto library = NodeLibrary::shipped();
     ASSERT_TRUE(library);
     PassPlan a, b;
     std::string error;
@@ -238,7 +232,7 @@ TEST(PassPlanner, AnInputCalledFromALoopGetsABuffer) {
 }
 
 TEST(PassPlanner, AnInputReadAsATextureGetsABufferWithLevels) {
-    const auto library = passPlannerRepositoryLibrary();
+    const auto library = NodeLibrary::shipped();
     ASSERT_TRUE(library);
     // fast_blur_shader reads textureLod($in.texture, ...)
     const graph::Graph file = passPlannerGraphOf({{"n", "perlin"}, {"b", "fast_blur_shader"}}, {{"n", "output", "b", "in"}});
@@ -255,7 +249,7 @@ TEST(PassPlanner, AnInputReadAsATextureGetsABufferWithLevels) {
 }
 
 TEST(PassPlanner, AnUnconnectedTextureInputIsAnError) {
-    const auto library = passPlannerRepositoryLibrary();
+    const auto library = NodeLibrary::shipped();
     ASSERT_TRUE(library);
     const graph::Graph file = passPlannerGraphOf({{"b", "fast_blur_shader"}}, {});
     PassPlan plan;
@@ -265,7 +259,7 @@ TEST(PassPlanner, AnUnconnectedTextureInputIsAnError) {
 }
 
 TEST(PassPlanner, AnIterateBufferIsOneStepPerIteration) {
-    const auto library = passPlannerRepositoryLibrary();
+    const auto library = NodeLibrary::shipped();
     ASSERT_TRUE(library);
     graph::Graph file = passPlannerGraphOf({{"n", "perlin"}, {"s", "symmetric_nearest_neighbor"}}, {{"n", "output", "s", "in"}});
     PassPlan plan;
@@ -286,7 +280,7 @@ TEST(PassPlanner, AnIterateBufferIsOneStepPerIteration) {
 }
 
 TEST(PassPlanner, AShrinkingIterateChangesSizeAsItGoes) {
-    const auto library = passPlannerRepositoryLibrary();
+    const auto library = NodeLibrary::shipped();
     ASSERT_TRUE(library);
     // auto_tones is the library's one shrinking Iterate Buffer
     Expander expander(library);
@@ -306,7 +300,7 @@ TEST(PassPlanner, AShrinkingIterateChangesSizeAsItGoes) {
 }
 
 TEST(PassPlanner, ACycleIsAnError) {
-    const auto library = passPlannerRepositoryLibrary();
+    const auto library = NodeLibrary::shipped();
     ASSERT_TRUE(library);
     const graph::Graph file = passPlannerGraphOf({{"a", "blend2"}, {"b", "blend2"}}, {{"a", "output", "b", "b"}, {"b", "output", "a", "b"}});
     PassPlan plan;
@@ -316,7 +310,7 @@ TEST(PassPlanner, ACycleIsAnError) {
 }
 
 TEST(PassPlanner, EditsThatOnlyChangeValuesKeepTheStructure) {
-    const auto library = passPlannerRepositoryLibrary();
+    const auto library = NodeLibrary::shipped();
     ASSERT_TRUE(library);
     graph::Graph file = passPlannerGraphOf({{"n", "perlin"}, {"b", "blend"}, {"out", MATERIAL_OUTPUT_NODE}},
                                 {{"n", "output", "b", "s1"}, {"b", "output", "out", "base_color"}});
@@ -359,7 +353,7 @@ TEST(PassPlanner, AValueEditInsideAnIterationRedrawsFromItsInitialStep) {
 }
 
 TEST(PassPlanner, APassKnowsWhereTheSizeOfEachBufferItReadsIs) {
-    const auto library = passPlannerRepositoryLibrary();
+    const auto library = NodeLibrary::shipped();
     ASSERT_TRUE(library);
     // auto_tones' loop snaps to the nearest texel of a Buffer that halves each iteration (M4 of the review)
     Expander expander(library);
@@ -420,7 +414,8 @@ namespace {
 // R7: a value edit writes its slots without planning, and they hold what planning the edited graph gives,
 // for every float, colour and ramp of every shader node of the 30-node fixture (default or given)
 TEST(PassPlanner, AValueEditGivesTheUniformsPlanningWould) {
-    const auto library = passPlannerRepositoryLibrary();
+    const auto library = NodeLibrary::shipped();
+    ASSERT_TRUE(library);
     const graph::Graph wall = brickWallFixture();
     const std::vector<PlanRoot> roots = materialBakeRoots(wall);
     PlanOptions options;
@@ -458,7 +453,8 @@ TEST(PassPlanner, AValueEditGivesTheUniformsPlanningWould) {
 
 // What is not a value edit is planned: an enum, a seed, a wire, a ramp key more, a value out of range
 TEST(PassPlanner, AnEditOfMoreThanValuesIsPlanned) {
-    const auto library = passPlannerRepositoryLibrary();
+    const auto library = NodeLibrary::shipped();
+    ASSERT_TRUE(library);
     const graph::Graph wall = brickWallFixture();
     PlanOptions options;
     options.size = 64;

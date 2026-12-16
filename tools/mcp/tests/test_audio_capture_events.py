@@ -41,9 +41,9 @@ async def write_event(ed: Editor, name: str, **values) -> None:
 
 async def capture(ed: Editor):
     before = capture_sessions(ed.project)
-    await ed.call("play", action="start", scene=STATE["scene"], fixed_fps=60, auto_pause=True)
+    await ed.call("play", action="start", scene=STATE["scene"], fixed_fps=60, auto_pause=True, render=False)
     await ed.call("wait", frames=40)
-    await ed.call("play", action="stop")
+    await ed.call("play", action="stop", render=True)
     made = [p for p in capture_sessions(ed.project) if p not in before]
     ed.check_eq(len(made), 1, "one session")
     return made[0]

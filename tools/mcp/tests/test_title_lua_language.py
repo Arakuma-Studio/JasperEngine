@@ -77,11 +77,11 @@ async def test_lua_language_api(ed: Editor):
         ed.check_eq(v[5], "de")
         # the component's language wins over the global one
         r = await ed.call("eval_lua", code="local t = object('Logo'):getTitleArt()\nt.language = 'ja'\nreturn t.language")
-        await ed.call("wait", frames=30)
+        await ed.call("wait", frames=30, until="object('Logo'):getTitleArt():getResolvedLanguage() == 'ja'")
         r = await ed.call("eval_lua", code="return object('Logo'):getTitleArt():getResolvedLanguage()")
         ed.check_eq(r["values"][0], "ja", "the renderer's language first")
         r = await ed.call("eval_lua", code="local t = object('Logo'):getTitleArt()\nt.language = 'fr'\nreturn 1")
-        await ed.call("wait", frames=5)
+        await ed.call("wait", frames=5, until="object('Logo'):getTitleArt():getResolvedLanguage() == 'de'")
         r = await ed.call("eval_lua", code="return object('Logo'):getTitleArt():getResolvedLanguage()")
         ed.check_eq(r["values"][0], "de", "a language the title lacks: the next candidate (the global German)")
         await ed.call("eval_lua", code="TitleArt.setLanguage('')")
@@ -95,7 +95,7 @@ async def test_device_language(ed: Editor):
     await ed.call("configure_game_view", language="de-DE")
     await ed.call("play", action="start", scene=s["scene"])
     try:
-        await ed.call("wait", frames=30)
+        await ed.call("wait", frames=30, until="object('Logo'):getTitleArt():getResolvedLanguage() == 'de'")
         r = await ed.call("eval_lua", code="return object('Logo'):getTitleArt():getResolvedLanguage()")
         ed.check_eq(r["values"][0], "de")
     finally:

@@ -130,7 +130,7 @@ async def test_freeze(ed: Editor):
         ed.check(abs(slowed - 0.25 * DT) < 1e-6, f"timeScale 0.25 slows to a quarter: {slowed}")
         await lua(ed, "HitStop.stop()")
         error = await ed.call_raw("eval_lua", {"code": "HitStop.play(0.1, {only = {42}})"})
-        ed.check(error.is_error or "GameObject" in error.text, f"a bad list is refused with its fix: {error.text}")
+        ed.check(error.is_error and "only[1]" in error.text and "GameObject" in error.text, f"a bad list is refused with its fix: {error.text}")
     finally:
         await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
     errors = [e for e in (await ed.call("read_console", since=cursor, types=["error"]))["entries"] if "only[1]" not in e.get("message", "")]

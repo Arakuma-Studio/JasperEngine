@@ -23,7 +23,6 @@ import harness
 from harness import Editor, TestFailure
 
 CI = True
-TIMEOUT = 600
 
 
 def check(cond, message: str) -> None:

@@ -5,14 +5,12 @@ back as a patch byte for byte."""
 from __future__ import annotations
 
 import shutil
-import time
 
 from harness import REPO, Editor
 from sprite_draw_util import enable, err, expand_frames, ok
 
 CI = True
 EDITOR = {"create": True, "name": "SpriteRead"}
-TIMEOUT = 600
 BIG = "assets/sprites/big.aseprite"
 GROUPS = "assets/sprites/groups.aseprite"
 FIXTURES = REPO / "editor" / "tests" / "fixtures" / "aseprite"
@@ -65,22 +63,14 @@ async def test_used_by_names_the_scene_and_object(ed: Editor):
     scenes = await ed.call("list_scenes")
     main = scenes["selected_scene_id"]
     await ed.call("sync_files", paths=[path])
-    deadline = time.monotonic() + 60
-    created = None
-    while time.monotonic() < deadline:
-        raw = await ed.call_raw("set_sprite_frames", {"scene": main, "create": {"name": "UsesHero"}, "sheet": path, "frame": 0})
-        if not raw.is_error:
-            created = raw.structured
-            break
-        await ed.call("wait", seconds=0.2)
-    ed.check(created, "the Sprite was made once the sheet imported")
+    await ed.call("set_sprite_frames", scene=main, create={"name": "UsesHero"}, sheet=path, frame=0)
     # the dependency graph reads saved files
     await ed.call("save_scene", scene=main, path="assets/sprites_used.scene")
-    used = []
-    while time.monotonic() < deadline and not used:
+    for _ in range(120):
         used = (await ok(ed, "get_sprite", sprite=path)).get("used_by", [])
-        if not used:
-            await ed.call("wait", seconds=0.2)
+        if used:
+            break
+        await ed.call("wait", frames=2)
     ed.check(used and any(u["object"] == "UsesHero" for u in used), f"names the GameObject: {used}")
     ed.check(all(str(u["file"]).endswith(".scene") for u in used), f"names the scene file: {used}")
 

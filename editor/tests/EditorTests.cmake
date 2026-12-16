@@ -58,9 +58,13 @@ set_target_properties(je_vcs_process_helper PROPERTIES
     CXX_STANDARD_REQUIRED ON
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
     FOLDER "tests")
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_libraries(je_vcs_process_helper PRIVATE Threads::Threads)
-endif()
+
+set_property(SOURCE ${EDITOR_DIR}/noise/TerrainGeneration.cpp ${EDITOR_DIR}/procmat/ProceduralCpuEvaluator.cpp
+                    ${EDITOR_DIR}/texsynth/TextureSynthesis.cpp
+                    ${EDITOR_DIR}/titleart/library/TitleLibraryApply.cpp ${EDITOR_DIR}/util/AssetDatabase.cpp
+                    ${EDITOR_DIR}/util/ScriptPropertyCache.cpp ${EDITOR_DIR}/vcs/VcsService.cpp
+                    ${EDITOR_DIR}/vcs/VcsStatusPoller.cpp
+    APPEND PROPERTY COMPILE_DEFINITIONS "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,jasperengine-editor-objects>:JASPERENGINE_TEST_RECEIPTS>")
 
 jasperengine_add_test_target(jasperengine-editor-tests
     EDITOR

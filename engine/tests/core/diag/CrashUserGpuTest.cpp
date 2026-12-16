@@ -14,12 +14,12 @@
 #include "subsystem/RenderSystem.h"
 
 #include "GpuEnvironment.h"
+#include "support/AsyncReceipts.h"
 
 #include "stb_image.h"
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <optional>
 #include <string>
 
@@ -35,6 +35,16 @@ namespace {
 
     bool heldProbe() {
         return !creationHeld;
+    }
+
+    // The capture itself has a frame limit. Give the encode job time off the render
+    // thread, then draw the delivery frame (two updates for a single-threaded encode).
+    void drawCapture() {
+        ReportEncode encode;
+        for (int i = 0; i < diag::userreport::kMaxCaptureFrames && diag::userreport::wantsCapture(); ++i)
+            GpuEnvironment::drawFrames(1);
+        ASSERT_TRUE(encode.wait());
+        GpuEnvironment::drawFrames(encode.queued() ? 1 : 2);
     }
 
     class CrashUserGpu : public ::testing::Test {
@@ -78,11 +88,9 @@ TEST_F(CrashUserGpu, CaptureRetriesWhilePipelinesArePending) {
     EXPECT_FALSE(called);
     EXPECT_TRUE(diag::userreport::wantsCapture()) << "still waiting for a frame without stand-ins";
 
-    // then the first frame without one is read, and encoded on a worker: frames until the callback
-    // comes, however long the encode job waits for a worker on a loaded machine
+    // then the first frame without one is read and encoded
     creationHeld = false;
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (!called && std::chrono::steady_clock::now() < until) GpuEnvironment::drawFrames(1);
+    drawCapture();
     ASSERT_TRUE(called) << "the callback never ran";
     EXPECT_TRUE(ok) << error;
     ASSERT_TRUE(diag::userreport::draftHasScreenshot());
@@ -198,8 +206,7 @@ TEST_F(CrashUserGpu, AReportFromTheWindowHasTheLayersObjects) {
         ok = shot;
         error = why;
     });
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (!called && std::chrono::steady_clock::now() < until) GpuEnvironment::drawFrames(1);
+    drawCapture();
     ASSERT_TRUE(called) << "the callback never ran";
     ASSERT_TRUE(ok) << error;
     EXPECT_GT(reportGreenPixels(), 500u) << "the layer's plane is in the report";
@@ -224,8 +231,7 @@ TEST_F(CrashUserGpu, AReportAskedWhileTheGameIsHeldWaitsForItsObjects) {
     GpuEnvironment::drawFrames(5);
     EXPECT_FALSE(called) << "read while held: " << error;
     Engine::setSimulationHeld(false);
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (!called && std::chrono::steady_clock::now() < until) GpuEnvironment::drawFrames(1);
+    drawCapture();
     ASSERT_TRUE(called) << "the callback never ran";
     ASSERT_TRUE(ok) << error;
     EXPECT_GT(reportGreenPixels(), 500u) << "the layer's plane is in the report";

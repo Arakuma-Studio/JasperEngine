@@ -21,11 +21,8 @@ Set JASPER_SN_SHOTS=<dir> to keep the editor screenshots taken on the way.
 
 from __future__ import annotations
 
-import asyncio
 import os
-import shutil
 import struct
-import subprocess
 import zlib
 from pathlib import Path
 
@@ -38,7 +35,6 @@ CI_EXCLUDED = ("long-running (about 4 minutes on a loaded server: 10 tests of th
                "in the full suite (MCP_SUITE=all) on the build servers")
 TIMEOUT = 900
 
-S: dict = {}
 SHOTS = os.environ.get("JASPER_SN_SHOTS")
 
 
@@ -78,66 +74,36 @@ def disks(width: int, height: int, cells: int = 1, tint: int = 0) -> bytes:
 
 # ---------------------------------------------------------------------------- helpers
 
-def xdo(ed: Editor, *args: str) -> str:
-    if not getattr(ed, "_xvfb", None) or not ed._xvfb.display:
-        harness.skip("needs the harness' Xvfb (xvfb='harness')")
-    if not shutil.which("xdotool"):
-        harness.skip("xdotool is not installed (apt install xdotool)")
-    env = dict(os.environ, DISPLAY=ed._xvfb.display)
-    return subprocess.run(["xdotool", *args], env=env, capture_output=True, text=True, timeout=20).stdout
+def center(ui: ui_input.Ui, rect):
+    # A probe gives both corners in window pixels.
+    return ui.at(rect, ((rect[2] - rect[0]) / 2, (rect[3] - rect[1]) / 2))
 
 
-async def focus_x(ed: Editor, window: str = "sprite_normals") -> None:
-    """`window` holding the keyboard (ui_input's Ui.focus_window)"""
-    xdo(ed, "version")   # (the harness' Xvfb and xdotool, as every real input here)
-    await ui_input.for_editor(ed).focus_window(window)
+async def click(ui: ui_input.Ui, name: str, button: str = "1", modifier: str | None = None) -> None:
+    await ui.click(center(ui, await ui.wait_probe(name)), button, modifier)
 
 
-def center(rect):
-    return (rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0
-
-
-async def click(ed: Editor, rect, button: str = "1", shift: bool = False) -> None:
-    x, y = center(rect)
-    xdo(ed, "mousemove", str(int(x)), str(int(y)))
-    await asyncio.sleep(0.3)
-    if shift:
-        xdo(ed, "keydown", "shift")
-        await ed.call("wait", frames=3)
-    xdo(ed, "click", button)
-    if shift:
-        await ed.call("wait", frames=3)
-        xdo(ed, "keyup", "shift")
-    await ed.call("wait", frames=6)
-
-
-async def rect_of(ed: Editor, name: str, what: str, panel: str | None = None, seconds: float = 10.0):
-    """`name`'s rectangle; with `panel` (a probe name of the scrolling area), scrolled into view."""
-    rect = await ed.ui_rect(name, timeout=seconds)
-    if rect:
-        return rect
-    if panel:
-        area = await ed.ui_rect(panel, timeout=5.0)
-        if area:
-            at = center(area)
-            xdo(ed, "mousemove", str(int(at[0])), str(int(at[1])))
-            for down in (True, False):
-                for _ in range(30):
-                    await ed.call("wait", frames=3)
-                    rect = ed.ui_items().get(name)
-                    if rect:
-                        return rect
-                    xdo(ed, "click", "5" if down else "4")
-    ed.fail(f"{what} ({name}) is never drawn: {sorted(ed.ui_items())[:120]}")
-
-
-async def wait_for(ed: Editor, predicate, what: str, seconds: float = 60.0) -> None:
-    for _ in range(int(seconds * 4)):
-        if predicate():
+async def preview_ready(ui: ui_input.Ui) -> None:
+    # Save stays disabled until the current settings have a finished preview.
+    for _ in range(60):
+        save = await ui.find("##primary", "Sprite Normal Map", frames=2)
+        if save and save["enabled"]:
             return
-        await ed.call("wait", frames=4)
-        await asyncio.sleep(0.25)
-    ed.fail(f"timed out waiting for {what}")
+    ui.ed.fail("the preview never enabled Save")
+
+
+async def wait_for_map(ui: ui_input.Ui, path: Path) -> None:
+    for _ in range(120):
+        if path.is_file():
+            return
+        await ui.frames(4)
+    ui.ed.fail(f"the normal map was never written: {path}")
+
+
+async def reveal_wand(ui: ui_input.Ui):
+    if not ui_input.probe_drawn(ui.ed, "inspector.normalMapWand.0"):
+        await click(ui, "inspector.materialToggle.submeshes[0].material")
+    return await ui.wait_probe("inspector.normalMapWand.0")
 
 
 async def shot(ed: Editor, name: str) -> bytes:
@@ -145,23 +111,13 @@ async def shot(ed: Editor, name: str) -> bytes:
     return data
 
 
-async def open_assets_folder(ed: Editor) -> None:
-    """The Project window showing assets/ (double-click the folder from the project root)."""
-    await focus_x(ed, "project")
-    if await ed.ui_rect("project.file.hero.png", timeout=2.0):
-        return
-    folder = await rect_of(ed, "project.file.assets", "the assets folder in the Project window")
-    x, y = center(folder)
-    xdo(ed, "mousemove", str(int(x)), str(int(y)))
-    await asyncio.sleep(0.2)
-    # (sent again while the folder stays shut: a loaded frame pair loses ImGui's double click)
-    await ui_input.for_editor(ed).double_click(until=lambda: drawn(ed, "project.file.hero.png"))
-    await rect_of(ed, "project.file.hero.png", "hero.png in the Project window")
-
-
-async def drawn(ed: Editor, name: str) -> bool:
-    """the UIProbe item `name` drawn in the last frame (double_click's `until`)"""
-    return name in ed.ui_items()
+async def open_assets_folder(ui: ui_input.Ui) -> None:
+    await ui.focus_window("project")
+    opened = ui_input.project_folder_open(ui.ed, "assets")
+    if not await opened():
+        folder = await ui.wait_probe("project.file.assets")
+        await ui.double_click(center(ui, folder), until=opened)
+    await ui.wait_probe("project.file.hero.png")
 
 
 async def normal_texture(ed: Editor, entity: str) -> str:
@@ -191,26 +147,28 @@ async def test_focus_window_opens_it(ed: Editor):
     await ed.call("create_entity", type="light_2d", name="Light 2D", position=[-40, 40, 0])
     await ed.call("save_scene")
 
-    await focus_x(ed)
-    await rect_of(ed, "spriteNormals.view.Lit", "the Lit view radio")
-    await rect_of(ed, "spriteNormals.source", "the Source field")
+    ui = ui_input.for_editor(ed)
+    await ui.focus_window("sprite_normals")
+    await ui.wait_probe("spriteNormals.view.Lit")
+    await ui.wait_probe("spriteNormals.source")
     await shot(ed, "p4-empty")
 
 
 async def test_project_window_generate_then_save(ed: Editor):
-    await open_assets_folder(ed)
-    await click(ed, await rect_of(ed, "project.file.hero.png", "hero.png"), button="3")
-    item = await rect_of(ed, "project.menu.generateNormalMap", "Generate Normal Map... in the context menu")
+    ui = ui_input.for_editor(ed)
+    await open_assets_folder(ui)
+    await click(ui, "project.file.hero.png", button="3")
+    item = await ui.wait_probe("project.menu.generateNormalMap")
     await shot(ed, "p4-project-menu")
-    await click(ed, item)
-    await rect_of(ed, "spriteNormals.canvas", "the window's canvas")
+    await ui.click(center(ui, item))
+    await ui.wait_probe("spriteNormals.canvas")
     # live: the preview arrives without Save; then a real click on Save
     out = ed.project / "assets" / "hero_normal.png"
     ed.check(not out.exists(), "nothing written before Save")
-    await ed.call("wait", frames=60)
+    await preview_ready(ui)
     await shot(ed, "p4-window-lit")
-    await click(ed, await rect_of(ed, "spriteNormals.primary", "the Save button"))
-    await wait_for(ed, out.exists, "Save to write hero_normal.png", 30)
+    await click(ui, "spriteNormals.primary")
+    await wait_for_map(ui, out)
     ed.check(out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", "a PNG")
     ed.check(b"jasper.spritenormals" in out.read_bytes()[:4096], "with its recipe")
     await ed.call("undo", scope="project")
@@ -219,39 +177,38 @@ async def test_project_window_generate_then_save(ed: Editor):
 
 
 async def test_views_switch_with_keys(ed: Editor):
-    await focus_x(ed)
-    canvas = await rect_of(ed, "spriteNormals.canvas", "the canvas")
+    ui = ui_input.for_editor(ed)
+    await ui.focus_window("sprite_normals")
+    canvas = await ui.wait_probe("spriteNormals.canvas")
     # hover the window so it keeps the keyboard (a click on the canvas would move the light)
-    x, y = center(canvas)
-    xdo(ed, "mousemove", str(int(x)), str(int(y)))
-    xdo(ed, "key", "3")
-    await rect_of(ed, "spriteNormals.viewSelected.Lit", "Lit selected after the key 3")
-    xdo(ed, "key", "1")
-    await rect_of(ed, "spriteNormals.viewSelected.Color", "Color selected after the key 1")
-    xdo(ed, "key", "2")
-    await rect_of(ed, "spriteNormals.viewSelected.Normal", "Normal selected after the key 2")
+    await ui.move(center(ui, canvas))
+    await ui.key("3")
+    await ui.wait_probe("spriteNormals.viewSelected.Lit")
+    await ui.key("1")
+    await ui.wait_probe("spriteNormals.viewSelected.Color")
+    await ui.key("2")
+    await ui.wait_probe("spriteNormals.viewSelected.Normal")
     await ed.call("wait", frames=10)
     await shot(ed, "p4-window-normal")
-    xdo(ed, "key", "4")
-    await rect_of(ed, "spriteNormals.viewSelected.Split", "Split selected after the key 4")
+    await ui.key("4")
+    await ui.wait_probe("spriteNormals.viewSelected.Split")
     await ed.call("wait", frames=10)
     data = await shot(ed, "p4-window-split")
     ed.check(len(set(data[100:4000])) > 16, "the editor screenshot is not flat")
-    xdo(ed, "key", "3")
-    await rect_of(ed, "spriteNormals.viewSelected.Lit", "Lit again")
+    await ui.key("3")
+    await ui.wait_probe("spriteNormals.viewSelected.Lit")
 
 
 async def test_inspector_wand_shift_click_assigns(ed: Editor):
+    ui = ui_input.for_editor(ed)
     await ed.call("select_entities", entities=["Hero"])
-    await focus_x(ed, "inspector")
+    await ui.focus_window("inspector")
     # the Mesh's Material section opened (its arrow), then the Normal Texture row's wand
-    if not await ed.ui_rect("inspector.normalMapWand.0", timeout=2.0):
-        await click(ed, await rect_of(ed, "inspector.materialToggle.submeshes[0].material", "the Material's arrow", panel="inspector"))
-    wand = await rect_of(ed, "inspector.normalMapWand.0", "the Normal Texture row's wand", panel="inspector", seconds=5.0)
+    wand = await reveal_wand(ui)
     await shot(ed, "p4-inspector-wand")
-    await click(ed, wand, shift=True)
+    await ui.click(center(ui, wand), modifier="shift")
     out = ed.project / "assets" / "hero_normal.png"
-    await wait_for(ed, out.exists, "the Shift-click to write hero_normal.png", 30)
+    await wait_for_map(ui, out)
     for _ in range(40):
         if "hero_normal.png" in await normal_texture(ed, "Hero"):
             break
@@ -266,95 +223,108 @@ async def test_inspector_wand_shift_click_assigns(ed: Editor):
 async def test_no_wand_on_a_lit_3d_mesh(ed: Editor):
     """A Lit box with a texture: its Normal Texture row has no wand (sprite normal maps are for Sprites, Tilemaps and
     Polygons, as check --normals)"""
+    ui = ui_input.for_editor(ed)
     await ed.call("create_entity", type="box", name="Crate", position=[200, 0, 0],
                   values={"mesh": {"submeshes[0].material.baseColorTexture": "assets/hero.png"}})
     await ed.call("select_entities", entities=["Crate"])
-    await focus_x(ed, "inspector")
-    toggle = await ed.ui_rect("inspector.materialToggle.submeshes[0].material", timeout=5.0)
-    if toggle and not await ed.ui_rect("inspector.normalMapWand.0", timeout=1.0):
-        await click(ed, toggle)
-    await ed.call("wait", frames=10)
-    ed.check(toggle is not None, "the box's Material section is in the Inspector")
-    ed.check("inspector.normalMapWand.0" not in ed.ui_items(), "no wand on a 3D mesh's Normal Texture row")
+    await ui.focus_window("inspector")
+    toggle = await ui.wait_probe("inspector.materialToggle.submeshes[0].material")
+    # The section's previous state is sticky. Check both states, including clipped controls.
+    ed.check(not ui_input.probe_drawn(ed, "inspector.normalMapWand.0"), "no wand on a 3D mesh's Normal Texture row")
+    await ui.click(center(ui, toggle))
+    await ui.wait_probe("inspector.materialToggle.submeshes[0].material")
+    ed.check(not ui_input.probe_drawn(ed, "inspector.normalMapWand.0"), "no wand after toggling the material")
     await ed.call("delete_entities", entities=["Crate"])
     await ed.call("select_entities", entities=["Hero"])
 
 
 async def test_stale_badge_and_regenerate(ed: Editor):
+    ui = ui_input.for_editor(ed)
     out = ed.project / "assets" / "hero_normal.png"
     ed.check(out.exists(), "hero_normal.png from the Shift-click")
-    await open_assets_folder(ed)
-    await rect_of(ed, "project.generated.hero_normal.png", "the generated badge of hero_normal.png")
-    ed.check("project.generatedStale.hero_normal.png" not in ed.ui_items(), "fresh at first")
+    await open_assets_folder(ui)
+    await ui.wait_probe("project.generated.hero_normal.png")
+    ed.check(not ui_input.probe_drawn(ed, "project.generatedStale.hero_normal.png"), "fresh at first")
     (ed.project / "assets" / "hero.png").write_bytes(disks(32, 32, tint=0x55))
     await ed.call("sync_files")
-    # the watcher re-scans every 5 s of editor frames
-    await wait_for(ed, lambda: "project.generatedStale.hero_normal.png" in ed.ui_items(), "the stale badge after hero.png changed", 40)
+    await ui.wait_probe("project.generatedStale.hero_normal.png", frames=640)
     await shot(ed, "p4-project-stale")
     # the Inspector's asset view of the stale map
-    await click(ed, await rect_of(ed, "project.file.hero_normal.png", "hero_normal.png"))
+    await click(ui, "project.file.hero_normal.png")
     # (the Inspector keeps the scroll the wand's row took, test_inspector_wand_shift_click_assigns)
-    await rect_of(ed, "snAsset.stale", "the asset view's stale line", panel="inspector", seconds=10.0)
+    await ui.wait_probe("snAsset.stale")
     await shot(ed, "p4-inspector-asset")
-    await click(ed, await rect_of(ed, "project.file.hero_normal.png", "hero_normal.png"), button="3")
-    await click(ed, await rect_of(ed, "project.menu.regenerateNormalMap", "Regenerate Normal Map in the context menu"))
+    await click(ui, "project.file.hero_normal.png", button="3")
+    await click(ui, "project.menu.regenerateNormalMap")
     for _ in range(80):
         await ed.call("wait", frames=10)
-        if "project.generatedStale.hero_normal.png" not in ed.ui_items() and "project.generated.hero_normal.png" in ed.ui_items():
+        items = ed.ui_items()
+        if "project.generated.hero_normal.png" in items and "project.generatedStale.hero_normal.png" not in items:
             break
-    ed.check("project.generatedStale.hero_normal.png" not in ed.ui_items(), "fresh again after Regenerate")
+    else:
+        ed.fail("the normal map never showed a fresh badge after Regenerate")
 
 
 async def test_playing_disables_the_wand(ed: Editor):
+    ui = ui_input.for_editor(ed)
     out = ed.project / "assets" / "hero_normal.png"
     before = out.read_bytes() if out.exists() else b""
-    await ed.call("select_entities", entities=["Hero"])
-    await ed.call("play", action="start")
-    await ed.call("wait", frames=20)
-    await focus_x(ed, "inspector")
-    wand = await ed.ui_rect("inspector.normalMapWand.0", timeout=5.0)
-    if wand:
-        await click(ed, wand, shift=True)
+    selected = await ed.call("select_entities", entities=["Hero"])
+    # Play otherwise prefers the project's open start scene over Hero's scene.
+    await ed.call("play", action="start", scene=selected["scene_id"])
+    try:
+        await ed.call("wait", frames=20)
+        # Hero may already be selected behind the generated map's Inspector.
+        # A Hierarchy click returns to the GameObject even on a repeated selection.
+        await ui.focus_window("hierarchy")
+        await click(ui, "hierarchy.node.Hero")
+        await ui.focus_window("inspector")
+        await reveal_wand(ui)
+        button = await ui.find("##normalMapWand0", "Inspector")
+        ed.check(button and not button["enabled"], "the wand is disabled during Play")
+        await ui.click(ui.centre(button["rect"]), modifier="shift")
         await ed.call("wait", frames=40)
-    after = out.read_bytes() if out.exists() else b""
-    ed.check(after == before, "nothing written while playing")
-    await ed.call("play", action="stop")
+        after = out.read_bytes() if out.exists() else b""
+        ed.check(after == before, "nothing written while playing")
+    finally:
+        await ed.call("play", action="stop")
     await ed.call("wait", frames=20)
 
 
 async def test_sprite_frames_button_opens_on_the_sprite(ed: Editor):
     """Inspector > Sprite > Sprite Frames: "Normal Map..." opens the window on Walker (its 4 frames), Assign on."""
+    ui = ui_input.for_editor(ed)
     await ed.call("select_entities", entities=["Walker"])
-    await focus_x(ed, "inspector")
-    await click(ed, await rect_of(ed, "inspector.spriteNormalMap", "the Sprite Frames' Normal Map... button", panel="inspector"))
-    await rect_of(ed, "spriteNormals.assign", "the Assign checkbox (an assign target)", panel="spriteNormals.settings")
-    await rect_of(ed, "spriteNormals.grid", "the frame grid toggle (the Sprite's frames)")
-    await rect_of(ed, "spriteNormals.play", "the Play button (more than one frame)")
+    await ui.focus_window("inspector")
+    await click(ui, "inspector.spriteNormalMap")
+    await ui.wait_probe("spriteNormals.assign")
+    await ui.wait_probe("spriteNormals.grid")
+    await ui.wait_probe("spriteNormals.play")
     # the Advanced foldout and a region, drawn for real
-    await click(ed, await rect_of(ed, "spriteNormals.advanced", "the Advanced foldout"))
-    await click(ed, await rect_of(ed, "spriteNormals.addRegion", "+ Region", panel="spriteNormals.settings"))
-    await rect_of(ed, "spriteNormals.region.0.pick", "the region's eyedropper", panel="spriteNormals.settings")
+    await click(ui, "spriteNormals.advanced")
+    await click(ui, "spriteNormals.addRegion")
+    await ui.wait_probe("spriteNormals.region.0.pick")
     await ed.call("wait", frames=30)
     await shot(ed, "p4-window-advanced")
 
 
 async def test_batch_from_the_project_window(ed: Editor):
     """Two images selected (Ctrl+click), right-click > "Generate Normal Maps (2)...": the batch list."""
-    await open_assets_folder(ed)
-    await click(ed, await rect_of(ed, "project.file.hero.png", "hero.png"))
-    walk = await rect_of(ed, "project.file.walk.png", "walk.png")
-    x, y = center(walk)
-    xdo(ed, "mousemove", str(int(x)), str(int(y)))
-    await asyncio.sleep(0.2)
-    xdo(ed, "keydown", "ctrl")
-    xdo(ed, "click", "1")
-    xdo(ed, "keyup", "ctrl")
+    ui = ui_input.for_editor(ed)
+    await open_assets_folder(ui)
+    await click(ui, "project.file.hero.png")
+    walk = await ui.wait_probe("project.file.walk.png")
+    await ui.click(center(ui, walk), modifier="ctrl")
+    await ui.click(center(ui, walk), button="3")
     await ed.call("wait", frames=6)
-    await click(ed, walk, button="3")
-    await ed.call("wait", frames=6)
-    await click(ed, await rect_of(ed, "project.menu.generateNormalMaps", "Generate Normal Maps (2)..."))
-    await rect_of(ed, "spriteNormals.batch.hero.png", "hero.png in the batch list", panel="spriteNormals.settings")
-    await rect_of(ed, "spriteNormals.batch.walk.png", "walk.png in the batch list", panel="spriteNormals.settings")
+    await click(ui, "project.menu.generateNormalMaps")
+    # Settings keeps its scroll from Advanced. A fully clipped Sources table
+    # submits no rows, so scroll up from Frames just below it.
+    if "spriteNormals.batch.hero.png" not in ed.ui_items():
+        frames = await ui.wait_probe("spriteNormals.frames.Auto")
+        await ui.wheel(center(ui, frames), -3)
+    await ui.wait_probe("spriteNormals.batch.hero.png")
+    await ui.wait_probe("spriteNormals.batch.walk.png")
     await ed.call("wait", frames=40)
     await shot(ed, "p4-window-batch")
 
@@ -362,47 +332,46 @@ async def test_batch_from_the_project_window(ed: Editor):
 async def test_toon_steps(ed: Editor):
     """Settings > Toon: a real click on the preset selects Toon steps 8 and changes the preview; a click on "4" and
     "Off" moves the selection (the Advanced foldout draws Tilt rings, Flat below, Rotation)"""
-    await open_assets_folder(ed)
-    hero = await rect_of(ed, "project.file.hero.png", "hero.png")
-    await click(ed, hero)   # only hero.png selected (the batch test selected two)
-    await click(ed, hero, button="3")
-    await click(ed, await rect_of(ed, "project.menu.generateNormalMap", "Generate Normal Map... in the context menu"))
-    await rect_of(ed, "spriteNormals.canvas", "the window's canvas")
-    await rect_of(ed, "spriteNormals.preset", "the presets", panel="spriteNormals.settings")
-    if "spriteNormals.presetsSelected.Default" not in ed.ui_items():
-        await click(ed, await rect_of(ed, "spriteNormals.presets.Default", "the Default preset", panel="spriteNormals.settings"))
-    await rect_of(ed, "spriteNormals.toonStepsSelected.Off", "Toon steps Off on the Default preset", panel="spriteNormals.settings")
-    await ed.call("wait", frames=60)
+    ui = ui_input.for_editor(ed)
+    await open_assets_folder(ui)
+    hero = await ui.wait_probe("project.file.hero.png")
+    await ui.click(center(ui, hero))   # only hero.png selected (the batch test selected two)
+    await ui.click(center(ui, hero), button="3")
+    await click(ui, "project.menu.generateNormalMap")
+    await ui.wait_probe("spriteNormals.canvas")
+    await ui.wait_probe("spriteNormals.preset")
+    if not ui_input.probe_drawn(ed, "spriteNormals.presetsSelected.Default"):
+        await click(ui, "spriteNormals.presets.Default")
+    await ui.wait_probe("spriteNormals.toonStepsSelected.Off")
+    await preview_ready(ui)
     before = await shot(ed, "q-window-off")
-    await click(ed, await rect_of(ed, "spriteNormals.presets.Toon", "the Toon preset", panel="spriteNormals.settings"))
-    await rect_of(ed, "spriteNormals.presetsSelected.Toon", "Toon selected", panel="spriteNormals.settings")
-    await rect_of(ed, "spriteNormals.toonStepsSelected.8", "Toon steps 8 with the Toon preset", panel="spriteNormals.settings")
-    await ed.call("wait", frames=60)
+    await click(ui, "spriteNormals.presets.Toon")
+    await ui.wait_probe("spriteNormals.presetsSelected.Toon")
+    await ui.wait_probe("spriteNormals.toonStepsSelected.8")
+    await preview_ready(ui)
     after = await shot(ed, "q-window-wide")
     ed.check(before != after, "the preview changed")
-    await click(ed, await rect_of(ed, "spriteNormals.toonSteps.4", "Toon steps 4", panel="spriteNormals.settings"))
-    await rect_of(ed, "spriteNormals.toonStepsSelected.4", "4 selected", panel="spriteNormals.settings")
-    await ed.call("wait", frames=60)
+    await click(ui, "spriteNormals.toonSteps.4")
+    await ui.wait_probe("spriteNormals.toonStepsSelected.4")
+    await preview_ready(ui)
     await shot(ed, "q-window-4")
     # the Advanced values (Directions, Tilt rings, Flat below, Rotation), scrolled into view
-    try:
-        await rect_of(ed, "spriteNormals.toonTilts", "Tilt rings", panel="spriteNormals.settings", seconds=1.0)
-    except harness.TestFailure:   # the Advanced foldout was closed
-        await click(ed, await rect_of(ed, "spriteNormals.advanced", "the Advanced foldout", panel="spriteNormals.settings"))
-        await rect_of(ed, "spriteNormals.toonTilts", "Tilt rings", panel="spriteNormals.settings")
+    if not ui_input.probe_drawn(ed, "spriteNormals.toonTilts"):
+        await click(ui, "spriteNormals.advanced")
+    await ui.wait_probe("spriteNormals.toonTilts")
     await ed.call("wait", frames=10)
     await shot(ed, "q-window-advanced")
     # 6 and 12 (only in the Advanced Directions combo) show as an extra, selected button on the Toon steps row
     for d in ("6", "12"):
-        await click(ed, await rect_of(ed, "spriteNormals.toonDirections", "the Directions combo", panel="spriteNormals.settings"))
-        await click(ed, await rect_of(ed, f"spriteNormals.toonDirections.{d}", f"{d} in the Directions combo"))
-        await rect_of(ed, f"spriteNormals.toonStepsSelected.{d}", f"{d} selected on the Toon steps row", panel="spriteNormals.settings")
+        await click(ui, "spriteNormals.toonDirections")
+        await click(ui, f"spriteNormals.toonDirections.{d}")
+        await ui.wait_probe(f"spriteNormals.toonStepsSelected.{d}")
         row = [n for n in ed.ui_items() if n.startswith("spriteNormals.toonSteps")]
         ed.check(sorted(row) == sorted(["spriteNormals.toonSteps.Off", "spriteNormals.toonSteps.4", "spriteNormals.toonSteps.8",
                                         "spriteNormals.toonSteps.16", f"spriteNormals.toonStepsSelected.{d}"]), f"five buttons with {d}: {row}")
         await shot(ed, f"q-window-{d}")
-    await click(ed, await rect_of(ed, "spriteNormals.toonSteps.4", "Toon steps 4", panel="spriteNormals.settings"))
-    await rect_of(ed, "spriteNormals.toonStepsSelected.4", "4 selected again", panel="spriteNormals.settings")
+    await click(ui, "spriteNormals.toonSteps.4")
+    await ui.wait_probe("spriteNormals.toonStepsSelected.4")
     ed.check("spriteNormals.toonSteps.6" not in ed.ui_items() and "spriteNormals.toonSteps.12" not in ed.ui_items(), "back to four buttons")
 
     def toon_rows() -> tuple[float, float]:
@@ -411,36 +380,29 @@ async def test_toon_steps(ed: Editor):
         ed.check(off and last, f"the Toon steps buttons are drawn: {off} {last}")
         return off[1], last[1]
 
-    await rect_of(ed, "spriteNormals.toonSteps.16", "Toon steps 16", panel="spriteNormals.settings")
-    await rect_of(ed, "spriteNormals.toonSteps.Off", "Toon steps Off", panel="spriteNormals.settings")
+    await ui.wait_probe("spriteNormals.toonSteps.16")
+    await ui.wait_probe("spriteNormals.toonSteps.Off")
     wide_off, wide_last = toon_rows()
     ed.check(abs(wide_off - wide_last) < 1, f"one Toon steps row at the default width: Off y {wide_off}, 16 y {wide_last}")
     # a narrower settings column (its border dragged left): the six presets wrap to rows instead of clipping
-    area = await rect_of(ed, "spriteNormals.settings", "the settings panel")
+    area = await ui.wait_probe("spriteNormals.settings")
     narrow = area
     for offset in (6, 10, 14, 18, 22, 3):   # the table's column border, just right of the panel's scroll area
-        border_x, border_y = int(area[2]) + offset, int(area[1]) + 40
-        xdo(ed, "mousemove", str(border_x), str(border_y))
-        await ed.call("wait", frames=4)
-        xdo(ed, "mousedown", "1")
-        for step in range(1, 9):
-            xdo(ed, "mousemove", str(border_x - step * 12), str(border_y))
-            await ed.call("wait", frames=2)
-        xdo(ed, "mouseup", "1")
-        await ed.call("wait", frames=10)
-        narrow = await rect_of(ed, "spriteNormals.settings", "the settings panel")
+        start = ui.at(area, (area[2] - area[0] + offset, 40))
+        await ui.drag(start, (start[0] - 96, start[1]), steps=8)
+        narrow = await ui.wait_probe("spriteNormals.settings")
         if narrow[2] < area[2] - 30:
             break
     ed.check(narrow[2] < area[2] - 30, f"the column is narrower: {area} -> {narrow}")
-    await rect_of(ed, "spriteNormals.presets.Soft", "Soft", panel="spriteNormals.settings")
+    await ui.wait_probe("spriteNormals.presets.Soft")
     soft, chunky = ed.ui_items().get("spriteNormals.presets.Soft"), ed.ui_items().get("spriteNormals.presets.Chunky")
     ed.check(soft and chunky and chunky[1] > soft[3] - 1, f"the presets wrap to a second row: {soft} {chunky}")
-    await rect_of(ed, "spriteNormals.toonSteps.16", "Toon steps 16", panel="spriteNormals.settings")
-    await rect_of(ed, "spriteNormals.toonSteps.Off", "Toon steps Off", panel="spriteNormals.settings")
+    await ui.wait_probe("spriteNormals.toonSteps.16")
+    await ui.wait_probe("spriteNormals.toonSteps.Off")
     narrow_off, narrow_last = toon_rows()
     ed.check(narrow_last > narrow_off + 1, f"the Toon steps buttons wrap to a second row: Off y {narrow_off}, 16 y {narrow_last}")
     await ed.call("wait", frames=10)
     await shot(ed, "q-window")
-    await click(ed, await rect_of(ed, "spriteNormals.toonSteps.Off", "Toon steps Off", panel="spriteNormals.settings"))
-    await rect_of(ed, "spriteNormals.toonStepsSelected.Off", "Off selected", panel="spriteNormals.settings")
-    await click(ed, await rect_of(ed, "spriteNormals.presets.Default", "the Default preset", panel="spriteNormals.settings"))
+    await click(ui, "spriteNormals.toonSteps.Off")
+    await ui.wait_probe("spriteNormals.toonStepsSelected.Off")
+    await click(ui, "spriteNormals.presets.Default")

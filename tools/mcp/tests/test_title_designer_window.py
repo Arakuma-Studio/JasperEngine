@@ -4,18 +4,16 @@ screenshot view of the window, get_title's `designer` block, the window's action
 documents edit_title produces, and an agent's edit while the document is open.
 """
 
-import asyncio
 import json
 import re
 import struct
 
-import harness
 import pngdiff
+import ui_input
 from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Title Designer"}
-TIMEOUT = 600
 
 S: dict = {}
 
@@ -185,10 +183,10 @@ async def test_canvas_shows_edits(ed: Editor):
     # nor a status-bar message that clears by itself (the software renderer's notice, the chip of
     # the agent edit that created the document)
     state = await settled_state(ed)
-    for _ in range(30):
+    for _ in range(600):
         if not state.get("messages_until"):
             break
-        await asyncio.sleep(min(1.0, state["messages_until"] + 0.05))
+        await ui_input.frames(ed, 8)
         state = (await focus(ed))["state"]
     ed.check_eq(state.get("messages_until"), 0, "the timed status messages cleared")
     # busy goes false once everything shown has drawn: no thumbnail or tile still to come, none failed
@@ -198,6 +196,7 @@ async def test_canvas_shows_edits(ed: Editor):
     again = await ed.screenshot("title_designer", max_width=600)
     ed.check_eq(first, again, "an idle canvas gives the same image")
     await ed.call("edit_title", path=path, ops=[{"op": "set", "layer": "Title", "values": {"style.face.fill.color": "#ff2020"}}])
+    await settled_state(ed)
     changed = await ed.screenshot("title_designer", max_width=600)
     ed.check(changed != first, "the canvas shows the edit")
 
@@ -211,7 +210,7 @@ async def settled_state(ed: Editor) -> dict:
         if not state.get("busy") and canvas.get("has_image") and canvas.get("title_drawn"):
             await ed.call("editor_status")
             return (await focus(ed))["state"]
-        await asyncio.sleep(1.0)
+        await ui_input.frames(ed, 8)
     ed.fail(f"the canvas never settled: {state}")
     return state
 

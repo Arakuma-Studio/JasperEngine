@@ -141,7 +141,8 @@ namespace {
         }
 
         static bool inPalette(const uint8_t* p){
-            for (const Rgba8& c : quantizePalette().colors){
+            static const Palette palette = quantizePalette();
+            for (const Rgba8& c : palette.colors){
                 if (c.r == p[0] && c.g == p[1] && c.b == p[2])
                     return true;
             }
@@ -154,14 +155,16 @@ namespace {
 // (a) the identity: an image made only of palette colours is unchanged with each dither size
 TEST_F(PaletteQuantizeGpu, PaletteImagePassesThrough){
     paletteTexture();
-    quantize(PaletteDither::NONE);
+    // Capture the source before enabling the pass so a broken palette row cannot colour both images.
     ASSERT_TRUE(settle());
     int width = 0, height = 0;
     const std::vector<uint8_t> reference = read(width, height);
+    ASSERT_FALSE(reference.empty());
     for (PaletteDither dither : {PaletteDither::NONE, PaletteDither::BAYER2, PaletteDither::BAYER4, PaletteDither::BAYER8}){
         quantize(dither);
         ASSERT_TRUE(settle());
         const std::vector<uint8_t> frame = read(width, height);
+        ASSERT_EQ(frame.size(), reference.size());
         int outside = 0, changed = 0;
         for (size_t p = 0; p + 3 < frame.size(); p += 4){
             if (!inPalette(&frame[p])) outside++;

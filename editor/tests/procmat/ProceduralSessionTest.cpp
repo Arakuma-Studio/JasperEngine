@@ -79,9 +79,8 @@ namespace {
     class ProceduralSessionTest : public ::testing::Test {
     protected:
         void SetUp() override {
-            std::string error;
-            library = NodeLibrary::fromDirectory(std::filesystem::path(JASPER_TEST_REPO_DIR) / "editor/procmat/nodes", error);
-            ASSERT_TRUE(library) << error;
+            library = NodeLibrary::shipped();
+            ASSERT_TRUE(library);
             file.kind = PROCEDURAL_MATERIAL_KIND;
             graph::Node noise;
             noise.id = "n";
@@ -360,13 +359,18 @@ TEST_F(ProceduralSessionTest, FortyFloatEditsOfTheFixturePlanNothing) {
     double now = 1.0;
     for (int i = 0; i < 40; i++) {
         wall.findNode("b")->params["mortar"] = 0.04 + 0.001 * i;
+        ASSERT_FALSE(session.latest().outputs.empty());
+        const auto previous = session.latest().outputs[0].rgba;
+        const int edits = evaluator.uniformEdits;
         session.setGraph(wall, now);
         session.update(now, 8.0);
+        ASSERT_GT(evaluator.uniformEdits, edits) << "the evaluator never received edit " << i;
+        ASSERT_FALSE(session.latest().outputs.empty());
+        ASSERT_NE(session.latest().outputs[0].rgba, previous) << "the preview missed edit " << i;
         now += 1.0 / 60.0;
     }
     EXPECT_EQ(session.planCount(), plans) << "a value edit is not planned";
     EXPECT_EQ(evaluator.prepares, 1);
-    EXPECT_GE(evaluator.uniformEdits, 40) << "each edit reaches the passes that read it";
     EXPECT_FALSE(session.isStale());
 
     PassPlan planned;

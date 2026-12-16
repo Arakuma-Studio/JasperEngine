@@ -42,10 +42,8 @@
 
 #include "ImageCompare.h"
 
-#include <limits>
 #include <algorithm>
 #include <cctype>
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #ifdef _WIN32
@@ -62,7 +60,6 @@ using namespace jasperengine::titleart::test;
 
 namespace {
 
-    constexpr uint32_t ATLAS_UNLIMITED = 1000000000u;
     constexpr double ATLAS_TOLERANCE_MEAN = 1.0;
     constexpr double ATLAS_TOLERANCE_OVER = 0.01;
     constexpr const char* ATLAS_TEXT_LAYER = "00000001";
@@ -109,26 +106,6 @@ namespace {
         }
         readTargetPixels(target->texture(), out);
         return out;
-    }
-
-    // frames are not the limit: a hardware device builds its programs on a worker for far longer
-    // than a hundred thousand empty frames last (the job only waits); the wall clock below is
-    int atlasRunFrames(TitleArtLive& live, const TitleJobFactory& factory, int maxFrames = std::numeric_limits<int>::max()) {
-        TitleLiveLimits limits;
-        double clock = 0.0;
-        const auto start = std::chrono::steady_clock::now();
-        int frames = 0;
-        while (live.hasWork() && frames < maxFrames && std::chrono::steady_clock::now() - start < std::chrono::minutes(3)) {
-            SystemRender::updateGpuCreation();
-            RuntimeShaderCompiler::beginFrame();
-            TitleArtScheduler::schedule({&live}, factory, ATLAS_UNLIMITED, 1.0);
-            SystemRender::commit();
-            size_t cache = 0;
-            clock += 1.0 / 60.0;
-            live.endFrame(clock, 1.0 / 60.0, limits, cache);
-            frames++;
-        }
-        return frames;
     }
 
     TitleArtLiveState atlasState(int pageSize = 1024, int maxPages = 4, uint32_t flags = 0) {
@@ -220,7 +197,7 @@ TEST_F(TitleGlyphAtlasGpu, CounterMatchesRealtimeAndAChangeComposesOnly) {
     auto live = glyphLive(doc);
     ASSERT_TRUE(live->glyphAtlasPlan().fallback.empty()) << live->glyphAtlasPlan().fallback;
     live->setState(atlasState(), stateHash("1,234,567"), textOverride("1,234,567"));
-    atlasRunFrames(*live, factory());
+    runLiveFrames(*live, factory());
     ASSERT_TRUE(live->front().valid()) << live->status().error;
     ASSERT_TRUE(live->glyphAtlas()) << "rendered per glyph, not as Realtime";
     const TitleGlyphAtlas& atlas = *live->glyphAtlas();
@@ -232,7 +209,7 @@ TEST_F(TitleGlyphAtlasGpu, CounterMatchesRealtimeAndAChangeComposesOnly) {
     // the next value: one new glyph, then a compose
     const uint64_t cellsBefore = atlas.stats().cellRenders;
     live->setState(atlasState(), stateHash("1,234,568"), textOverride("1,234,568"));
-    const int frames = atlasRunFrames(*live, factory());
+    const int frames = runLiveFrames(*live, factory());
     EXPECT_EQ(atlas.stats().cellRenders, cellsBefore + 1) << "only the 8 renders";
     EXPECT_LE(frames, 2);
     expectWithin(atlasFrontPixels(*live), realtimeAt(doc, "1,234,568", atlas, 110), "1,234,568");
@@ -243,7 +220,7 @@ TEST_F(TitleGlyphAtlasGpu, CounterMatchesRealtimeAndAChangeComposesOnly) {
     while (live->evictOldest()) {
     }
     live->setState(atlasState(), stateHash("1,234,567"), textOverride("1,234,567"));
-    atlasRunFrames(*live, factory());
+    runLiveFrames(*live, factory());
     EXPECT_EQ(atlas.stats().composes, composes + 1) << "a new image, not a cache hit";
     EXPECT_EQ(atlas.stats().cellRenders, cellsAfter) << "no cell renders";
     EXPECT_LE(atlas.stats().composePasses, 4u + 2u * (uint64_t)atlas.pageCount())
@@ -258,7 +235,7 @@ TEST_F(TitleGlyphAtlasGpu, FirstDrawsOfACleanDeviceLeaveNoHoles) {
     TitleFirstDraws::resetForTesting(false);
     auto live = glyphLive(doc);
     live->setState(atlasState(), stateHash("1,234,567"), textOverride("1,234,567"));
-    atlasRunFrames(*live, factory());
+    runLiveFrames(*live, factory());
     ASSERT_TRUE(live->front().valid()) << live->status().error;
     ASSERT_TRUE(live->glyphAtlas());
     const Pixels image = atlasFrontPixels(*live);
@@ -271,7 +248,7 @@ TEST_F(TitleGlyphAtlasGpu, RimsStayBehindEveryFace) {
                           false);
     auto live = glyphLive(doc);
     live->setState(atlasState(), stateHash("88888"), textOverride("88888"));
-    atlasRunFrames(*live, factory());
+    runLiveFrames(*live, factory());
     ASSERT_TRUE(live->front().valid()) << live->status().error;
     const Pixels merged = realtimeAt(doc, "88888", *live->glyphAtlas(), 110);
     expectWithin(atlasFrontPixels(*live), merged, "88888 back cells first");
@@ -279,7 +256,7 @@ TEST_F(TitleGlyphAtlasGpu, RimsStayBehindEveryFace) {
     // red control: rim and face of each glyph together, in string order
     auto red = glyphLive(doc);
     red->setState(atlasState(1024, 4, TITLE_ART_TEST_GLYPH_STRING_ORDER), stateHash("88888", TITLE_ART_TEST_GLYPH_STRING_ORDER), textOverride("88888"));
-    atlasRunFrames(*red, factory());
+    runLiveFrames(*red, factory());
     ASSERT_TRUE(red->front().valid()) << red->status().error;
     const Difference d = compare(atlasFrontPixels(*red), merged);
     std::printf("[glyph atlas] 88888 string order (red control): mean %.3f max %.1f over8 %.4f\n", d.mean, d.max, d.overFraction);
@@ -291,7 +268,7 @@ TEST_F(TitleGlyphAtlasGpu, AtlasGrowsEvictsAndSaysWhenFull) {
     // growth: ten digits of 150 px do not fit one 512 page
     auto live = glyphLive(doc);
     live->setState(atlasState(512, 8), stateHash("0123456789"), textOverride("0123456789"));
-    atlasRunFrames(*live, factory());
+    runLiveFrames(*live, factory());
     ASSERT_TRUE(live->front().valid()) << live->status().error;
     EXPECT_GE(live->glyphAtlas()->pageCount(), 2);
     EXPECT_EQ(live->status().atlasPages, (uint32_t)live->glyphAtlas()->pageCount());
@@ -301,7 +278,7 @@ TEST_F(TitleGlyphAtlasGpu, AtlasGrowsEvictsAndSaysWhenFull) {
     for (char letter = 'A'; letter <= 'Z'; letter++) {
         const std::string s(1, letter);
         small->setState(atlasState(512, 2), stateHash(s), textOverride(s));
-        atlasRunFrames(*small, factory());
+        runLiveFrames(*small, factory());
         ASSERT_FALSE(small->status().failed) << s << ": " << small->status().error;
         ASSERT_LE(small->glyphAtlas()->pageCount(), 2);
     }
@@ -310,7 +287,7 @@ TEST_F(TitleGlyphAtlasGpu, AtlasGrowsEvictsAndSaysWhenFull) {
     // full: one page cannot hold a string's glyphs
     auto full = glyphLive(doc);
     full->setState(atlasState(512, 1), stateHash("ABCDEFGHJKLMNPQRSTUV"), textOverride("ABCDEFGHJKLMNPQRSTUV"));
-    atlasRunFrames(*full, factory(), 2000);
+    runLiveFrames(*full, factory(), TITLE_UNLIMITED_BUDGET_US, 2000);
     EXPECT_TRUE(full->status().failed);
     EXPECT_NE(full->status().error.find("Title Art 'Score': the glyph atlas is full (1 pages of 512). Raise Max Pages, lower Resolution "
                                         "Scale, or reduce the Characters."),
@@ -326,7 +303,7 @@ TEST_F(TitleGlyphAtlasGpu, ACellsFaceKeepsItsInkNotTheLayersGlow) {
 
     auto wide = glyphLive(doc);
     wide->setState(atlasState(2048, 4), stateHash("JACKPOT"), textOverride("JACKPOT"));
-    atlasRunFrames(*wide, factory());
+    runLiveFrames(*wide, factory());
     ASSERT_FALSE(wide->status().failed) << wide->status().error;
     TitleGlyphAtlasSnapshot snapshot;
     std::string error;
@@ -348,19 +325,19 @@ TEST_F(TitleGlyphAtlasGpu, ACellsFaceKeepsItsInkNotTheLayersGlow) {
     // one cell a 1,024 page, seven pages: the default four say R29's sentence, Max Pages 8 is enough
     auto four = glyphLive(doc);
     four->setState(atlasState(1024, 4), stateHash("JACKPOT"), textOverride("JACKPOT"));
-    atlasRunFrames(*four, factory());
+    runLiveFrames(*four, factory());
     EXPECT_TRUE(four->status().failed);
     EXPECT_NE(four->status().error.find("the glyph atlas is full (4 pages of 1024). Raise Max Pages"), std::string::npos) << four->status().error;
     auto eight = glyphLive(doc);
     eight->setState(atlasState(1024, 8), stateHash("JACKPOT"), textOverride("JACKPOT"));
-    atlasRunFrames(*eight, factory());
+    runLiveFrames(*eight, factory());
     ASSERT_FALSE(eight->status().failed) << eight->status().error;
     ASSERT_TRUE(eight->front().valid());
 
     // a cell wider than a page: more pages cannot help, and the error says what can
     auto small = glyphLive(doc);
     small->setState(atlasState(512, 8), stateHash("JACKPOT"), textOverride("JACKPOT"));
-    atlasRunFrames(*small, factory());
+    runLiveFrames(*small, factory());
     EXPECT_TRUE(small->status().failed);
     EXPECT_NE(small->status().error.find("does not fit an atlas page of 512"), std::string::npos) << small->status().error;
     EXPECT_NE(small->status().error.find("Raise Atlas Page Size"), std::string::npos) << small->status().error;
@@ -371,7 +348,7 @@ TEST_F(TitleGlyphAtlasGpu, ACellsFaceKeepsItsInkNotTheLayersGlow) {
     const std::string letter = "A";
     auto single = glyphLive(doc);
     single->setState(atlasState(2048, 4), stateHash(letter), textOverride(letter));
-    atlasRunFrames(*single, factory());
+    runLiveFrames(*single, factory());
     ASSERT_TRUE(single->front().valid()) << single->status().error;
     const Pixels glyph = atlasFrontPixels(*single);
     const Pixels merged = realtimeAt(doc, letter, *single->glyphAtlas(), 220);
@@ -386,7 +363,7 @@ TEST_F(TitleGlyphAtlasGpu, WarpIsSkippedAndFallbacksRenderAsRealtime) {
     ASSERT_EQ(plan.unsafeLabels(), std::vector<std::string>{"Warp"});
     auto live = glyphLive(warped);
     live->setState(atlasState(), stateHash("1,234"), textOverride("1,234"));
-    atlasRunFrames(*live, factory());
+    runLiveFrames(*live, factory());
     ASSERT_TRUE(live->front().valid()) << live->status().error;
     EXPECT_EQ(live->status().glyphUnsafe, std::vector<std::string>{"Warp"});
     expectWithin(atlasFrontPixels(*live), realtimeAt(warped, "1,234", *live->glyphAtlas(), 110, {FieldOverride{ATLAS_TEXT_LAYER, "warp.style", Json("none")}}),
@@ -400,7 +377,7 @@ TEST_F(TitleGlyphAtlasGpu, WarpIsSkippedAndFallbacksRenderAsRealtime) {
     three.fallback = "3D text";
     fallback->setGlyphPlan(three);
     fallback->setState(atlasState(), stateHash("12"), textOverride("12"));
-    atlasRunFrames(*fallback, factory());
+    runLiveFrames(*fallback, factory());
     ASSERT_TRUE(fallback->front().valid()) << fallback->status().error;
     EXPECT_FALSE(fallback->glyphAtlas());
     EXPECT_EQ(fallback->status().glyphFallback, "3D text");
@@ -411,7 +388,7 @@ TEST_F(TitleGlyphAtlasGpu, CellsKeepOnlyTheirReach) {
     auto doc = titleGlyphAtlasCounterDoc(150, 0, {}, false);
     auto live = glyphLive(doc);
     live->setState(atlasState(1024, 8), stateHash("0123456789"), textOverride("0123456789"));
-    atlasRunFrames(*live, factory());
+    runLiveFrames(*live, factory());
     ASSERT_TRUE(live->front().valid()) << live->status().error;
     EXPECT_EQ(live->glyphAtlas()->pageCount(), 1);
     expectWithin(atlasFrontPixels(*live), realtimeAt(doc, "0123456789", *live->glyphAtlas(), 150), "0123456789 tight cells");
@@ -421,7 +398,7 @@ TEST_F(TitleGlyphAtlasGpu, CellsKeepOnlyTheirReach) {
     auto shadowed = titleGlyphAtlasCounterDoc(110, 300, {{"effects", shadow}}, false);
     auto withShadow = glyphLive(shadowed);
     withShadow->setState(atlasState(), stateHash("123"), textOverride("123"));
-    atlasRunFrames(*withShadow, factory());
+    runLiveFrames(*withShadow, factory());
     ASSERT_TRUE(withShadow->front().valid()) << withShadow->status().error;
     expectWithin(atlasFrontPixels(*withShadow), realtimeAt(shadowed, "123", *withShadow->glyphAtlas(), 110), "123 drop shadow");
 }
@@ -432,7 +409,7 @@ TEST_F(TitleGlyphAtlasGpu, PerCharacterLooks) {
     auto adjusted = titleGlyphAtlasCounterDoc(100, 0, {{"chars", chars}, {"lines", {{"0", {{"scale", 1.1}}}}}}, false);
     auto live = glyphLive(adjusted);
     live->setState(atlasState(), stateHash("12345"), textOverride("12345"));
-    atlasRunFrames(*live, factory());
+    runLiveFrames(*live, factory());
     ASSERT_TRUE(live->front().valid()) << live->status().error;
     const Pixels glyph = atlasFrontPixels(*live);
     expectWithin(glyph, realtimeAt(adjusted, "12345", *live->glyphAtlas(), 100), "12345 per-character looks");
@@ -447,7 +424,7 @@ TEST_F(TitleGlyphAtlasGpu, TheTextLayersOpacityAndBlend) {
     auto blended = titleGlyphAtlasCounterDoc(110, 0, {{"blend", "multiply"}, {"opacity", 0.7}});
     auto blend = glyphLive(blended);
     blend->setState(atlasState(), stateHash("1,234"), textOverride("1,234"));
-    atlasRunFrames(*blend, factory());
+    runLiveFrames(*blend, factory());
     ASSERT_TRUE(blend->front().valid()) << blend->status().error;
     expectWithin(atlasFrontPixels(*blend), realtimeAt(blended, "1,234", *blend->glyphAtlas(), 110), "1,234 multiply 70 %");
 }
@@ -459,7 +436,7 @@ TEST_F(TitleGlyphAtlasGpu, GlyphPosesMoveTintAndFlashCells) {
         auto live = glyphLive(doc);
         live->setGlyphPoses(std::make_shared<const std::map<uint32_t, GlyphPose>>(std::move(poses)));
         live->setState(atlasState(), stateHash(key), textOverride("88"));
-        atlasRunFrames(*live, factory());
+        runLiveFrames(*live, factory());
         EXPECT_TRUE(live->front().valid()) << live->status().error;
         return atlasFrontPixels(*live);
     };
@@ -546,7 +523,7 @@ TEST_F(TitleGlyphAtlasGpu, APrebakedAtlasServesTheFirstValue) {
     TitleArtLive player(title, TitleArtRenderMode::GLYPH_ATLAS, doc, 1);
     player.setGlyphPlan(planTitleGlyphAtlas(*doc));
     player.setState(atlasState(), stateHash("9,234,507"), textOverride("9,234,507"));
-    atlasRunFrames(player, factory());
+    runLiveFrames(player, factory());
     ASSERT_TRUE(player.front().valid()) << player.status().error;
     const TitleGlyphAtlas& atlas = *player.glyphAtlas();
     EXPECT_EQ(atlas.stats().restoredCells, exported->glyphAtlas()->cellCount());
@@ -557,7 +534,7 @@ TEST_F(TitleGlyphAtlasGpu, APrebakedAtlasServesTheFirstValue) {
     TitleArtLive bare((dir / "other.titleart").string(), TitleArtRenderMode::GLYPH_ATLAS, doc, 1);
     bare.setGlyphPlan(planTitleGlyphAtlas(*doc));
     bare.setState(atlasState(), stateHash("9,234,507"), textOverride("9,234,507"));
-    atlasRunFrames(bare, factory());
+    runLiveFrames(bare, factory());
     EXPECT_GT(bare.glyphAtlas()->stats().cellRenders, 0u);
     std::filesystem::remove_all(dir);
 }

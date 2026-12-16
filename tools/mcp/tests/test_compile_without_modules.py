@@ -14,6 +14,7 @@ from pathlib import Path
 import harness
 from audio_refs import write_tone
 from harness import Editor, skip
+from job_result import wait_build
 
 CI = True
 EDITOR = {"create": True, "name": "No Modules", "env": harness.compile_env("test_compile_without_modules", local=True)}
@@ -46,12 +47,7 @@ async def test_a_compile_build_that_needs_no_module_builds_and_runs(ed: Editor):
     out = ed.scratch.root / "export-plain"
     cursor = (await ed.call("read_console", limit=1))["next_cursor"]
     job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="compile", build_jobs=harness.build_jobs(), timeout_seconds=30)
-    # The export log can precede staging and the manifest. Only the job confirms completion.
-    while job["status"] in ("running", "pending"):
-        if cursor is not None:
-            event = await ed.call("wait_for_log", since=cursor, regex="Build (completed|failed):")
-            cursor = event["next_cursor"] if event["timed_out"] else None
-        job = await ed.call("get_job", job_id=job["job_id"])
+    job = await wait_build(ed, job, cursor)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     ed.check_eq(job["result"]["method_used"], "compile", f"{job}")
     ed.check_eq(job["result"]["modules"], [], f"{job['result'].get('module_reasons')}")

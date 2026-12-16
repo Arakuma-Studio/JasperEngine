@@ -17,6 +17,7 @@ from pathlib import Path
 
 import build_cache
 from harness import Editor, REPO, skip
+from job_result import wait_job
 
 EDITOR = {"project": REPO / "tools" / "fixtures" / "pose-animation", "env": build_cache.player_env("glcore", "release")}
 CI = True
@@ -56,7 +57,8 @@ def walk_of(info: dict) -> dict:
 
 async def probe_in_play(ed: Editor) -> str:
     await ed.console_since(None)
-    await ed.call("play", action="start", fixed_fps=60)
+    # The probe reads playback after 1.6 game seconds, past the end of the one-second clip.
+    await ed.call("play", action="start", fixed_fps=10)
     try:
         await ed.call("wait", game_seconds=2.0)
         lines = " ".join(str(e.get("message")) for e in await ed.console_since("last", limit=500))
@@ -181,10 +183,9 @@ async def test_exports_ship_the_sidecar(ed: Editor):
     await ed.call("edit_animation", clip=WALK, wrap="loop")
     await ed.call("save_scene", scene="Main Scene")
     out = ed.scratch.root / "export-source"
-    r = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", timeout_seconds=900)
-    while r.get("status") == "running":
-        await asyncio.sleep(2)
-        r = await ed.call("get_job", job_id=r["job_id"])
+    r = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", backends=["opengl"], timeout_seconds=30)
+    r = await wait_job(ed, r)
+    ed.check_eq(r["status"], "succeeded", f"{r}")
     shipped = out / "project" / "assets" / "models" / "hero_animated.gltf.clips"
     ed.check(shipped.is_file(), f"the sidecar ships beside the model: {r}")
     ed.check_eq(shipped.read_text(), sidecar(ed).read_text(), "as written")
@@ -199,10 +200,8 @@ async def test_a_linux_player_plays_the_sidecar(ed: Editor):
 
     async def run_export(name: str) -> str:
         out = ed.scratch.root / name
-        job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
-        while job["status"] == "running":
-            await asyncio.sleep(2)
-            job = await ed.call("get_job", job_id=job["job_id"])
+        job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=30)
+        job = await wait_job(ed, job)
         ed.check_eq(job["status"], "succeeded", f"{job}")
         ed.check_eq(job["result"]["player_id"], runtime.name, f"{job}")
         run = await asyncio.to_thread(

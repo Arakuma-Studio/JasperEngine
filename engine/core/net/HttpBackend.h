@@ -193,19 +193,6 @@ namespace jasperengine {
         JASPERENGINE_API HttpHeaders parseHeaderBlock(const std::string& raw, int* status = nullptr);
     }
 
-    // Test seams (editor unit tests): the client keeps its backend for the process
-    struct JASPERENGINE_API HttpTesting {
-        // Linux: the libraries the curl backend tries ({} = the default list); recreates the
-        // backend (joining its worker). Not while requests run.
-        static void setCurlLibraryNames(const std::vector<std::string>& names);
-        // the curl backend's library list (the default one when not set)
-        static std::vector<std::string> curlLibraryNames();
-        // Delivers what is due now (MainThreadQueue::drain does the same in a frame)
-        static void deliver();
-        // Transfers started and not finished by the backend
-        static int runningTransfers();
-    };
-
 }
 
 #endif // JASPERENGINE_HTTPBACKEND_H

@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include "support/EditorTestSupport.h"
+#include "support/JobsTestUtil.h"
 
 #include "AppSettings.h"
 #include "Engine.h"
@@ -35,9 +36,6 @@
 #include "imgui.h"
 
 #include "support/PosixCompat.h"
-
-#include <chrono>
-#include <thread>
 
 #include <algorithm>
 #include <cmath>
@@ -713,9 +711,13 @@ namespace {
     // Bake, and the editor's frames until it ends; its outcome
     std::string bakeAndWait(ProceduralMaterialWindow& window) {
         if (!window.bake()) return "refused: " + window.getBakeError();
+        testsupport::SingleBackgroundSlot background;
         for (int i = 0; i < 6000 && window.bakeState().running; i++) {
             procmat::ProceduralRun::processFrame();
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            if (!window.bakeState().running) break;
+            // A CPU bake draws on Heavy and quantizes on Default.
+            background.drain(jobs::GateClass::Heavy);
+            background.drain();
         }
         return window.bakeState().message;
     }

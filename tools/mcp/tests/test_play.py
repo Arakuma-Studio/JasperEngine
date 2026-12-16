@@ -8,6 +8,7 @@ import time
 
 import harness
 from harness import Editor, skip
+from job_result import job_reply
 from htmlui_pixels import decode_png
 
 EDITOR = {"create": True, "name": "Play Contracts"}
@@ -102,12 +103,6 @@ async def test_eval_lua_values_errors_and_timeout(ed: Editor):
         ed.check_eq(value["printed"], ["probe\t42"])
         error = await ed.call_raw("eval_lua", {"code": "error('evaluation-probe')"})
         ed.check(error.is_error and "evaluation-probe" in error.text, error.text)
-        # S98 REQ-24 / AC22: the expired limit, parameter and route for longer work.
-        loop = await ed.call_raw("eval_lua", {"code": "while true do end", "timeout_seconds": 0.2})
-        ed.check(loop.is_error, loop.text)
-        ed.check("timed out after 0.2 s" in loop.text, f"the limit that ran out: {loop.text}")
-        ed.check("timeout_seconds" in loop.text and "60" in loop.text, f"names the parameter and its maximum: {loop.text}")
-        ed.check("wait {until}" in loop.text, f"names the route for longer work: {loop.text}")
         # a coroutine.create the eval made runs on after it without the eval's timeout (#513)
         await ed.call("eval_lua", timeout_seconds=0.1, code=(
             "evalCoRuns, evalCoError = 0, nil "
@@ -115,9 +110,15 @@ async def test_eval_lua_values_errors_and_timeout(ed: Editor):
             "for _ = 1, 20000 do end evalCoRuns = evalCoRuns + 1 coroutine.yield() end end) "
             "Timer.every(0.01, function() local ok, e = coroutine.resume(evalCo) "
             "if not ok then evalCoError = tostring(e) return false end end)"))
-        started = time.monotonic()
-        while time.monotonic() - started < 0.5:
-            await ed.call("wait", frames=5)
+        # S98 REQ-24 / AC22: the expired limit, parameter and route for longer work.
+        loop = await ed.call_raw("eval_lua", {"code": "while true do end", "timeout_seconds": 0.2})
+        ed.check(loop.is_error, loop.text)
+        ed.check("timed out after 0.2 s" in loop.text, f"the limit that ran out: {loop.text}")
+        ed.check("timeout_seconds" in loop.text and "60" in loop.text, f"names the parameter and its maximum: {loop.text}")
+        ed.check("wait {until}" in loop.text, f"names the route for longer work: {loop.text}")
+        # Play is held. Resume the coroutine after the eval's deadline, with no further eval
+        # (even wait until installs a fresh deadline).
+        await ed.call("wait", frames=10)
         co = (await ed.call("eval_lua", code="return evalCoError, evalCoRuns"))["values"]
         ed.check(co[0] is None, f"the coroutine failed after the eval: {co[0]}")
         ed.check(co[1] >= 5, f"it ran each frame: {co[1]} runs")
@@ -154,9 +155,7 @@ async def test_stop_restores_scene(ed: Editor):
     await ed.call("create_entity", name="SessionProbe", type="empty", position=[1, 2, 3])
     started = await ed.call("play", action="start", wait=False, auto_pause=True, fixed_fps=60)
     if "job_id" in started:
-        job = await ed.call("get_job", job_id=started["job_id"])
-        while job["status"] == "running":
-            job = await ed.call("get_job", job_id=started["job_id"])
+        job = (await job_reply(ed, started["job_id"])).structured
         ed.check_eq(job["status"], "succeeded", job)
     try:
         ed.check_eq((await ed.call("get_play_state"))["state"], "playing")
@@ -296,20 +295,26 @@ async def test_scene_camera_timed_move(ed: Editor):
         await ed.call("set_scene_camera", scene=sid, position=[0, 0, 10], target=[0, 0, 0])
         started = time.monotonic()
         move = asyncio.create_task(ed.call_raw("set_scene_camera", {"scene": sid, "orbit": {"yaw": 90}, "duration": 2.0}))
-        await asyncio.sleep(1.0)
-        mid = (await ed.call("set_scene_camera", scene=sid))["camera"]["position"]
+        while True:
+            mid = (await ed.call("set_scene_camera", scene=sid))["camera"]["position"]
+            angle = math.degrees(math.atan2(abs(mid[0]), mid[2]))
+            if angle > 5 or move.done():
+                break
         done = await move
         took = time.monotonic() - started
         ed.check(not done.is_error, done.text)
         x, _, z = done.value["camera"]["position"]
         ed.check(abs(abs(x) - 10) < 0.05 and abs(z) < 0.05, f"a quarter turn at distance 10: {done.value['camera']}")
         ed.check(took >= 2.0, f"the call took the move's 2 s: {took:.2f}")
-        angle = math.degrees(math.atan2(abs(mid[0]), mid[2]))
         ed.check(5 < angle < 85, f"midway the camera was on the way, not at an end: {mid} ({angle:.1f} degrees)")
         ed.check(abs(math.hypot(mid[0], mid[2]) - 10) < 0.1, f"it turned around the target, not across: {mid}")
 
         move = asyncio.create_task(ed.call_raw("set_scene_camera", {"scene": sid, "orbit": {"yaw": 90}, "duration": 5.0}))
-        await asyncio.sleep(0.5)
+        # Interrupt only once the next orbit has moved off the X axis.
+        while not move.done():
+            position = (await ed.call("set_scene_camera", scene=sid))["camera"]["position"]
+            if abs(position[2]) > 0.1:
+                break
         await ed.call("set_scene_camera", scene=sid, position=[0, 3, 8])
         cut = await move
         ed.check(not cut.is_error and cut.value.get("interrupted"), f"the later call cut the move short: {cut.text}")
@@ -525,8 +530,9 @@ async def test_stop_writes_no_scene(ed: Editor):
     await ed.call("save_scene", all=True)
     await ed.call("select_scene", scene=played)
 
-    def scene_hashes() -> dict:
-        return {p.relative_to(ed.project).as_posix(): hashlib.sha1(p.read_bytes()).hexdigest()
+    def scene_files() -> dict:
+        # An atomic save replaces the file even when its contents stay the same.
+        return {p.relative_to(ed.project).as_posix(): (p.stat().st_ino, hashlib.sha1(p.read_bytes()).hexdigest())
                 for p in ed.project.rglob("*.scene") if ".jasperengine" not in p.parts}
 
     warmup = ed.project / "ShaderWarmup.json"
@@ -541,7 +547,7 @@ async def test_stop_writes_no_scene(ed: Editor):
         return [s["name"] for s in info.get("shaders", [])]
 
     ed.check(not any("PBR_CLEARCOAT" in n for n in await build_names()), "no scene draws a clear coat before Play")
-    before = scene_hashes()
+    before = scene_files()
     ed.check({"scenes/StopPlayed.scene", "scenes/StopOther.scene"} <= set(before), f"the scene files: {sorted(before)}")
 
     async def play_once():
@@ -550,22 +556,20 @@ async def test_stop_writes_no_scene(ed: Editor):
         await ed.call("wait", frames=10)
         stopped = await ed.call("play", action="stop", keep_changes="none")
         ed.check_eq(stopped["state"], "stopped", "stop")
-        # what Stop finishes runs on the editor's main thread after the call returns
-        for _ in range(50):
-            if clearcoat_listed():
-                break
-            await ed.call("editor_status")
-        for _ in range(3):
-            await ed.call("editor_status")
+        # A main-thread call follows Stop's queued work. Check for an in-flight save as well (S98).
+        status = await ed.call("editor_status")
+        ed.check(not status["saving"], "Stop did not start a scene save")
 
     await play_once()
     ed.check(clearcoat_listed(), f"ShaderWarmup.json gained the clear coat variant: {warmup.read_text() if warmup.exists() else 'absent'}")
-    ed.check_eq(scene_hashes(), before, "Stop changed no .scene file")
-    listed = warmup.read_bytes()
+    ed.check_eq(scene_files(), before, "Stop changed no .scene file")
+    # Extra JSON whitespace makes even a rewrite with identical keys observable.
+    listed = warmup.read_bytes() + b"\n"
+    warmup.write_bytes(listed)
 
     await play_once()
     ed.check(warmup.read_bytes() == listed, "a second identical Play leaves ShaderWarmup.json as it was")
-    ed.check_eq(scene_hashes(), before, "nor any .scene file")
+    ed.check_eq(scene_files(), before, "nor any .scene file")
     ed.check(any("PBR_CLEARCOAT" in n for n in await build_names()), "the build ships the variant")
 
 

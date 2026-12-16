@@ -93,9 +93,6 @@ namespace jasperengine::diag::userreport {
     // maxBytes; then once at half the width and quality 40
     JASPERENGINE_API Encoded encode(std::vector<uint8_t> rgba, int width, int height, int maxWidth, size_t maxBytes);
 
-    // Test seam: what says whether shaders, pipelines or textures are still being made
-    JASPERENGINE_API void setCreationIdleProbeForTesting(bool (*probe)());
-
 }
 
 #endif // DIAG_USERREPORT_H

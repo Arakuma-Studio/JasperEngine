@@ -10,6 +10,7 @@
 
 #include "audio/AudioFilters.h"
 #include "support/AllocationCounter.h"
+#include "support/AudioFundamental.h"
 
 #include <algorithm>
 #include <cmath>
@@ -81,35 +82,6 @@ namespace {
         return interleaved;
     }
 
-    // The fundamental of `frames` frames from `first` (channel 0 of `channels`), Hz: the first lag
-    // whose normalised autocorrelation is within 10 % of the best, refined by a parabola
-    double shiftFundamental(const std::vector<float>& interleaved, unsigned int channels, size_t first, size_t frames,
-                            float rate = kShiftRate) {
-        const int minLag = (int)(rate / 1000.0f);
-        const int maxLag = (int)(rate / 50.0f);
-        std::vector<double> score((size_t)maxLag + 2, 0.0);
-        double best = 0.0;
-        for (int lag = minLag - 1; lag <= maxLag + 1; lag++) {
-            double dot = 0.0, e0 = 0.0, e1 = 0.0;
-            for (size_t i = 0; i < frames; i++) {
-                const double a = interleaved[(first + i) * channels];
-                const double b = interleaved[(first + i + (size_t)lag) * channels];
-                dot += a * b;
-                e0 += a * a;
-                e1 += b * b;
-            }
-            score[(size_t)lag] = dot / std::sqrt(e0 * e1 + 1e-30);
-            if (lag >= minLag && lag <= maxLag) best = std::max(best, score[(size_t)lag]);
-        }
-        int lag = minLag;
-        while (lag < maxLag && score[(size_t)lag] < 0.9 * best) lag++;
-        while (lag < maxLag && score[(size_t)lag + 1] > score[(size_t)lag]) lag++;
-        const double left = score[(size_t)lag - 1], middle = score[(size_t)lag], right = score[(size_t)lag + 1];
-        const double denominator = left - 2.0 * middle + right;
-        const double offset = denominator != 0.0 ? 0.5 * (left - right) / denominator : 0.0;
-        return rate / ((double)lag + offset);
-    }
-
     // the RMS of channel 0 in windows of `window` frames every `hop` frames, dB
     std::vector<double> shiftLevels(const std::vector<float>& interleaved, unsigned int channels, size_t window, size_t hop) {
         std::vector<double> levels;
@@ -128,14 +100,15 @@ namespace {
 }
 
 TEST(PitchShiftFilter, ThePitchMovesByTheRatio) {
-    for (const float pitch : {0.5f, 0.75f, 1.4f, 1.85f, 2.0f}) {
-        for (const bool voice : {false, true}) {
-            const double hz = voice ? 120.0 : 220.0;
+    for (const bool voice : {false, true}) {
+        const double hz = voice ? 120.0 : 220.0;
+        const std::vector<float> input = shiftStereo(voice ? shiftVoice(hz, 1.5) : shiftSine(hz, 1.5));
+        for (const float pitch : {0.5f, 0.75f, 1.4f, 1.85f, 2.0f}) {
             PitchShiftFilter filter;
             auto instance = newShift(filter, pitch);
-            std::vector<float> signal = shiftStereo(voice ? shiftVoice(hz, 1.5) : shiftSine(hz, 1.5));
+            std::vector<float> signal = input;
             runShift(*instance, signal, 2, kShiftRate);
-            const double heard = shiftFundamental(signal, 2, (size_t)(0.4 * kShiftRate), (size_t)(0.5 * kShiftRate));
+            const double heard = jasperengine::test::fundamentalHz(signal, 2, (size_t)(0.4 * kShiftRate), (size_t)(0.5 * kShiftRate), kShiftRate);
             EXPECT_NEAR(heard / hz, pitch, 0.01 * pitch) << "pitch " << pitch << (voice ? " voice" : " sine") << ": " << heard << " Hz";
         }
     }
@@ -147,7 +120,7 @@ TEST(PitchShiftFilter, MonoAndAnotherRateShiftToo) {
         auto instance = newShift(filter, 0.75f, rate);
         std::vector<float> signal = shiftVoice(150.0, 1.5, rate);
         runShift(*instance, signal, 1, rate);
-        const double heard = shiftFundamental(signal, 1, (size_t)(0.4 * rate), (size_t)(0.5 * rate), rate);
+        const double heard = jasperengine::test::fundamentalHz(signal, 1, (size_t)(0.4 * rate), (size_t)(0.5 * rate), rate);
         EXPECT_NEAR(heard / 150.0, 0.75, 0.0075) << "rate " << rate << ": " << heard << " Hz";
     }
 }
@@ -174,6 +147,7 @@ TEST(PitchShiftFilter, TheDurationStays) {
             }
         }
         const double tail = AudioEffects::pitchShiftTail(pitch, 1.0f);
+        ASSERT_LE(tail, 0.047f) << "REQ-51 limits the delay to 47 ms at pitch " << pitch;
         const double onsetSeconds = (double)(onset * hop + 240) / kShiftRate;
         const double offsetSeconds = (double)(offset * hop) / kShiftRate;
         EXPECT_GE(onsetSeconds, 0.5) << pitch;
@@ -293,7 +267,7 @@ TEST(PitchShiftFilter, SilenceCostsAScan) {
     std::vector<float> again = shiftSine(200.0, 0.5);
     runShift(*instance, again, 1, kShiftRate);
     EXPECT_GT(filter.shiftedFrames.load(), shifted);
-    EXPECT_NEAR(shiftFundamental(again, 1, 9600, 9600) / 200.0, 0.75, 0.0075);
+    EXPECT_NEAR(jasperengine::test::fundamentalHz(again, 1, 9600, 9600, kShiftRate) / 200.0, 0.75, 0.0075);
 }
 
 TEST(PitchShiftFilter, NonFiniteInputLeavesNoTrace) {

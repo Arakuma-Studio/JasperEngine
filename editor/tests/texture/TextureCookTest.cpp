@@ -33,9 +33,18 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
-#include <thread>
 #include <vector>
+
+namespace jasperengine::editor {
+    struct TextureCookQueueTestAccess {
+        static void expireRereads(TextureCookQueue& queue){
+            std::lock_guard<std::mutex> lock(queue.mutex);
+            for (auto& pending : queue.rereads) pending.second = (std::chrono::steady_clock::time_point::min)();
+        }
+    };
+}
 
 namespace TextureCookTest_cpp {
 
@@ -944,6 +953,21 @@ TEST(TextureCook, NamesThatAreNotUtf8AreNotCooked){
     EXPECT_FALSE(isCookableTexture("textures/notes.txt"));
 }
 
+namespace {
+    // With no workers a cache miss runs in two jobs: plan and cook. Stop before pumping
+    // the swap's decode, even when the plan finds an existing cooked artifact.
+    void drainTextureCook(TextureCookQueue& queue, const std::string& path, bool shown){
+        for (int stage = 0; stage < 2 && queue.isPending(path, TextureFamily::Desktop); ++stage){
+            if (shown) {
+                EXPECT_EQ(TextureDataPool::getPendingReplacementCount(), 1u) << "cooking " << path;
+                EXPECT_FALSE(Engine::isSettledForCapture()) << "cooking " << path;
+            }
+            jobs::pump(10000.0);
+            queue.update();
+        }
+    }
+}
+
 // #1060: a texture copied into assets/ (scp) was read while it was still being written: the cook
 // of the half file failed, and the queue kept it Failed although the file was whole a moment
 // later. A cook that fails on a file that changed since it read it goes again by itself. With no
@@ -995,15 +1019,10 @@ TEST(TextureCookQueue, ACookThatReadAFileStillBeingWrittenCooksItAgain){
         out.write(bytes.data() + half, (std::streamsize)(bytes.size() - half));
     }
     TextureCookState state;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (std::chrono::steady_clock::now() < deadline){
-        queue.update();
-        jobs::pump(50.0);
-        if (queue.getState(texture, TextureFamily::Desktop, state) &&
-            (state.status == TextureCookStatus::Cooked || state.status == TextureCookStatus::Failed))
-            break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    queue.update(); // take the failed half-file read
+    TextureCookQueueTestAccess::expireRereads(queue);
+    queue.update(); // only a reread the queue itself scheduled can run
+    drainTextureCook(queue, texture, false);
     const bool found = queue.getState(texture, TextureFamily::Desktop, state);
     queue.attach(nullptr);
     AssetIOService::instance().stop();
@@ -1086,15 +1105,8 @@ TEST(TextureCookQueue, AShownRawTexturesCookCountsForACaptureUntilItSwapsIn){
     // cook it: the update that takes the cook starts the swap (its decode not run yet)
     const uint32_t generation = TextureDataPool::generation("p1001-wall");
     TextureCookState state;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    while (std::chrono::steady_clock::now() < deadline){
-        queue.update();
-        if (queue.getState("textures/wall.png", TextureFamily::Desktop, state) && state.status == TextureCookStatus::Cooked)
-            break;
-        EXPECT_EQ(TextureDataPool::getPendingReplacementCount(), 1u) << "cooking: " << textureCookStatusName(state.status);
-        EXPECT_FALSE(Engine::isSettledForCapture()) << "cooking: " << textureCookStatusName(state.status);
-        jobs::pump(50.0);
-    }
+    drainTextureCook(queue, "textures/wall.png", true);
+    ASSERT_TRUE(queue.getState("textures/wall.png", TextureFamily::Desktop, state));
     ASSERT_EQ(state.status, TextureCookStatus::Cooked) << state.error;
     EXPECT_EQ(TextureDataPool::generation("p1001-wall"), generation) << "swapped in already: the case shows nothing";
     EXPECT_EQ(TextureDataPool::getPendingReplacementCount(), 1u) << "the swap is decoding";
@@ -1114,13 +1126,8 @@ TEST(TextureCookQueue, AShownRawTexturesCookCountsForACaptureUntilItSwapsIn){
     (void)TextureDataPool::loadFromFile("p1001-broken", paths, 1);
     queue.update();
     EXPECT_EQ(TextureDataPool::getPendingReplacementCount(), 1u);
-    const auto failDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    while (std::chrono::steady_clock::now() < failDeadline){
-        queue.update();
-        if (queue.getState("textures/broken.png", TextureFamily::Desktop, state) && state.status == TextureCookStatus::Failed)
-            break;
-        jobs::pump(50.0);
-    }
+    drainTextureCook(queue, "textures/broken.png", false);
+    EXPECT_TRUE(queue.getState("textures/broken.png", TextureFamily::Desktop, state));
     EXPECT_EQ(state.status, TextureCookStatus::Failed);
     EXPECT_EQ(TextureDataPool::getPendingReplacementCount(), 0u) << "a failed cook held the capture";
 

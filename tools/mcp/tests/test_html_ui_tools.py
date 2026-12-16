@@ -278,8 +278,7 @@ OVERLAY_HTML = """<!DOCTYPE html>
 # ---------------------------------------------------------------------------- helpers
 
 def disk_write(ed: Editor, rel: str, text) -> Path:
-    """An external edit (the agent's own Write tool), stamped surely after the previous one."""
-    time.sleep(0.02)
+    """The preceding call has settled by the time the editor sends its reply."""
     path = ed.project / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     if isinstance(text, bytes):
@@ -981,7 +980,7 @@ async def test_inspect_models_play(ed: Editor):
     ed.check("hidden" in hidden["elements"][0]["flags"], "the panel is hidden in edit mode")
     await ed.call("play", action="start", scene=S["hud_scene"], fixed_fps=60, auto_pause=True)
     try:
-        await ed.call("wait", frames=30)
+        await ed.call("wait", until=f"UIDocument(scene, entity({S['hud']})):getDataModel('hud') ~= nil", frames=30)
         r = await ed.call_raw("inspect_ui", {"entity": S["hud"], "models": True})
         ed.check(not r.is_error, r.text)
         hud = r.structured["models"].get("hud")
@@ -993,12 +992,21 @@ async def test_inspect_models_play(ed: Editor):
         await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
 
 
+async def wait_for_clicks(ed: Editor):
+    # Both the click target and the transparent page above it have a layout.
+    await ed.call("wait", frames=10, until=f"""
+        local ok = UIDocument(scene, entity({S['clicks']})):getElementById('ok')
+        local badge = UIDocument(scene, entity({S['overlay']})):getElementById('badge')
+        return ok and badge and ok.offsetWidth > 0 and badge.offsetWidth > 0
+    """)
+
+
 async def test_send_input_target_click(ed: Editor):
     await ensure_scene(ed)
     await play_scene(ed)
     await ed.call("play", action="start", scene=S["play"])
     try:
-        await ed.call("wait", frames=10)
+        await wait_for_clicks(ed)
         await ed.console_since(None, limit=1)
         box = (await ed.call("inspect_ui", entity=S["clicks"], selector="#ok", depth=0))["elements"][0]["box"]
         r = await ed.call_raw("send_input", {"events": [{"type": "mouse", "action": "click", "target": "#ok"}], "frames_after": 5})
@@ -1041,8 +1049,7 @@ async def test_send_input_target_click(ed: Editor):
 
 
 async def test_send_input_target_in_a_scaled_document(ed: Editor):
-    """#1074: a target is clicked where it is drawn, in canvas px: a document the Canvas Scaler lays out at
-    half the canvas (its px are not canvas px)."""
+    """#1074: the click lands on the scaled button and reports its center in canvas pixels."""
     await ensure_scene(ed)
     await play_scene(ed)
     settings = await ed.call("get_scene_settings", scene=S["play"])
@@ -1051,14 +1058,21 @@ async def test_send_input_target_in_a_scaled_document(ed: Editor):
     try:
         await ed.call("play", action="start", scene=S["play"])
         try:
-            await ed.call("wait", frames=10)
+            await wait_for_clicks(ed)
             await ed.console_since(None, limit=1)
-            box = (await ed.call("inspect_ui", entity=S["clicks"], selector="#ok", depth=0))["elements"][0]["box"]
+            layout = await ed.call("inspect_ui", entity=S["clicks"], selector="#ok", depth=0)
+            box = layout["elements"][0]["box"]
+            viewport = layout["document"]["viewport"]
+            canvas = await lua(ed, "return Engine.canvasWidth, Engine.canvasHeight")
+            ed.check(viewport != canvas, f"the document needs a scaled viewport: {viewport}, canvas {canvas}")
             r = await ed.call_raw("send_input", {"events": [{"type": "mouse", "action": "click", "target": "#ok"}], "frames_after": 5})
             ed.check(not r.is_error, r.text)
             ed.check("tools: ok" in await console_lines(ed), f"the Lua listener ran: {r.text}")
             point = r.structured["targets"][0]["point"]
-            ed.check(point[0] > box[0] + box[2] / 2 + 10, f"canvas px {point}, not the document px of #ok's box {box}")
+            # inspect_ui rounds the box to whole document pixels.
+            x, y = (point[i] * viewport[i] / canvas[i] for i in range(2))
+            ed.check(abs(x - (box[0] + box[2] / 2)) <= 1 and abs(y - (box[1] + box[3] / 2)) <= 1,
+                     f"canvas point {point} maps to {(x, y)} in #ok's box {box}")
         finally:
             await ed.call("play", action="stop")
     finally:
@@ -1070,7 +1084,7 @@ async def test_send_input_target_late_resolution(ed: Editor):
     await play_scene(ed)
     await ed.call("play", action="start", scene=S["play"])
     try:
-        await ed.call("wait", frames=10)
+        await wait_for_clicks(ed)
         await ed.console_since(None, limit=1)
         r = await ed.call_raw("send_input", {"events": [{"type": "mouse", "action": "click", "target": "#open"},
                                                         {"type": "mouse", "action": "click", "target": "#panel .close"}],
@@ -1123,7 +1137,7 @@ async def test_send_input_touch_target(ed: Editor):
     await ed.call("configure_game_view", simulate_touch=True)
     await ed.call("play", action="start", scene=S["play"])
     try:
-        await ed.call("wait", frames=10)
+        await wait_for_clicks(ed)
         await ed.console_since(None, limit=1)
         r = await ed.call_raw("send_input", {"events": [{"type": "touch", "action": "tap", "target": "#ok"}], "frames_after": 5})
         ed.check(not r.is_error and "tools: ok" in await console_lines(ed), f"touch tap target: {r.text}")

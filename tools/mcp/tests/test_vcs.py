@@ -18,7 +18,6 @@ from harness import Editor, find_entities, entity_id_of
 
 REPO = Path(__file__).resolve().parents[3]
 EDITOR = {"project": REPO / "tools" / "fixtures" / "prefab-runtime"}
-TIMEOUT = 600
 CI = True
 
 TOOLS = ("get_vcs_status", "diff_file", "get_vcs_log", "diff_scene", "revert_to_baseline", "lock_files", "unlock_files",

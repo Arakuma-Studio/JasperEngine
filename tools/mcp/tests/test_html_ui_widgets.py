@@ -138,7 +138,6 @@ async def test_setup_and_play(ed: Editor):
     await ed.call("set_properties", scene=S["scene"], entity=S["entity"], values={"uidocument": {"filename": DOC}})
     await ed.call("create_script", kind="lua", name="WidgetsProbe", content=SCRIPT, scene=S["scene"], entity=S["entity"])
     await ed.call("save_scene", scene=S["scene"], path="scenes/HtmlUiWidgets")
-    await ed.call("wait", frames=5)
 
     # a group tool (S31): hidden until the session enables html_ui, callable by name either way
     default = {t.name for t in await ed.tools(groups=None)}
@@ -152,7 +151,7 @@ async def test_setup_and_play(ed: Editor):
 
     await ed.console_since(None, limit=1)
     ed.check(await ed.call("play", action="start", scene=S["scene"], fixed_fps=60), "play started")
-    await ed.call("wait", frames=10)
+    await ed.call("wait", until="_G.widgetsState and _G.widgetsState.loads > 0", frames=10)
 
 
 async def test_inspect_widget(ed: Editor):
@@ -274,8 +273,9 @@ async def test_inventory_drag_swaps(ed: Editor):
     ed.check_eq(inv["script"]["path"], "BagUI.lua", "renamed script in the new project's Lua root")
     await ed.call("play", action="start", scene=made["scene"]["id"], fixed_fps=60, auto_pause=True)
     try:
-        await ed.call("wait", frames=60)
-        model = f"UIDocument(scene, entity({inv['entity']['id']})):getDataModel('inventory')"
+        doc = f"UIDocument(scene, entity({inv['entity']['id']}))"
+        await ed.call("wait", until=f"local slot = {doc}:querySelector('.slot:nth-child(6)'); return slot and slot.offsetWidth > 0", frames=60)
+        model = f"{doc}:getDataModel('inventory')"
         ids = f"local m = {model}; return m.items[1].id, m.items[6].id"
         first, sixth = await lua(ed, ids)
         before = (await ed.call("inspect_ui", entity=inv["entity"]["id"], models=True))["models"]["inventory"]["items"]
@@ -292,7 +292,7 @@ async def test_inventory_drag_swaps(ed: Editor):
     finally:
         await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
     await ed.call("play", action="start", scene=S["scene"], fixed_fps=60)
-    await ed.call("wait", frames=10)
+    await ed.call("wait", until="_G.widgetsState and _G.widgetsState.loads > 0", frames=10)
 
 
 async def test_patch_reload_keeps_state(ed: Editor):
@@ -303,7 +303,7 @@ async def test_patch_reload_keeps_state(ed: Editor):
     loads = (await lua(ed, "return _G.widgetsState.loads"))[0]
     await ed.console_since(None, limit=1)
     await ed.call("write_file", path=DOC, content=HTML.replace(">Help</button>", ">Help me</button>"))
-    await ed.call("wait", frames=10)
+    await ed.call("wait", until="_G.keptHandle.textContent == 'Help me'", frames=10)
     tree = await ed.call("inspect_ui", entity=S["entity"], reload=True)
     report = tree["reload"]
     ed.check(report and report["mode"] == "patch" and report["updated"] >= 1 and report["replaced"] == 0 and report["fallbackReason"] is None,

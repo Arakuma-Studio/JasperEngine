@@ -15,23 +15,24 @@ photo fixture:
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import random
 import shutil
 import struct
 import zlib
+from contextlib import contextmanager
 from pathlib import Path
 
 import yaml
 
 import pngdiff
 from harness import REPO, Editor
+from job_result import job_reply, wait_job
 
 CI = True
-TIMEOUT = 600
-EDITOR = {"create": True, "name": "FixPixelArt"}
+HOLD = ".job-hold"
+EDITOR = {"create": True, "name": "FixPixelArt", "env": {"JASPER_TEST_JOB_HOLD": HOLD}}
 
 ART = "assets/art"
 HERO = f"{ART}/hero.png"
@@ -123,13 +124,9 @@ async def finished(ed: Editor, reply: dict) -> dict:
     """The job's result when the call handed back its job_id (past the 1 s it waits)."""
     if reply.get("status") != "running":
         return reply
-    for _ in range(1500):
-        job = await ed.call("get_job", job_id=reply["job_id"])
-        if job["status"] != "running":
-            ed.check_eq(job["status"], "succeeded", str(job)[:400])
-            return job["result"]
-        await asyncio.sleep(0.2)
-    ed.fail(f"job {reply['job_id']} still running")
+    job = await wait_job(ed, reply)
+    ed.check_eq(job["status"], "succeeded", str(job)[:400])
+    return job["result"]
 
 
 async def fix(ed: Editor, args: dict) -> dict:
@@ -141,33 +138,22 @@ async def finished_raw(ed: Editor, reply):
     carries the preview image too)."""
     if reply.is_error or (reply.structured or {}).get("status") != "running":
         return reply
-    for _ in range(1500):
-        job = await ed.call_raw("get_job", {"job_id": reply.structured["job_id"]})
-        ed.check(not job.is_error, job.text[:300])
-        if job.structured["status"] != "running":
-            ed.check_eq(job.structured["status"], "succeeded", job.text[:400])
-            return job
-        await asyncio.sleep(0.2)
-    ed.fail(f"job {reply.structured['job_id']} still running")
+    job = await job_reply(ed, reply.structured["job_id"])
+    ed.check_eq(job.structured["status"], "succeeded", job.text[:400])
+    return job
 
 
-def big_png() -> bytes:
-    """4,000 px square of flat 3 px cells: bent grid lines on it run for seconds."""
-    width = height = 4000
-    pixel_rows = []
-    for k in range(7):
-        a = bytes(((k * 40) & 255, 255 - (k * 30) & 255, (k * 17) & 255, 255))
-        b = bytes(((k * 40 + 60) & 255, (k * 30) & 255, 255 - (k * 17) & 255, 255))
-        pixel_rows.append(b"\0" + (a * 3 + b * 3) * (width // 6) + a * (width % 6))
-    raw = b"".join(pixel_rows[(y // 3) % 7] for y in range(height))
-    data = zlib.compress(raw, 1)
-    png = b"\x89PNG\r\n\x1a\n"
-    for kind, body in ((b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)), (b"IDAT", data), (b"IEND", b"")):
-        png += struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xffffffff)
-    return png
+@contextmanager
+def hold_fix(ed: Editor):
+    hold = ed.project / HOLD
+    hold.touch()
+    try:
+        yield
+    finally:
+        hold.unlink(missing_ok=True)
 
 
-SLOW = {"grid": {"kind": "cells", "cell_width": 3}, "follow": "bend"}
+BENT_GRID = {"grid": {"kind": "cells", "cell_width": 8}, "follow": "bend"}
 # a palette of black and white loses the sprite's colours: lost_share trips (needs_person), and there are pixels to write
 LOSING_PALETTE = {"palette": ["#000000", "#ffffff"]}
 
@@ -233,22 +219,22 @@ async def test_preview_then_write_then_rerun(ed: Editor):
 
 async def test_slow_preview_image_through_get_job(ed: Editor):
     """A preview past the call's 1 s wait answers with a job (S46 R37); the finished job's get_job
-    returns the preview image, as the call itself would have. The run is held 3 s
-    (JASPER_TEST_FIX_PIXEL_ART_DELAY_MS), so the job path is taken on any host."""
-    async with Editor(create=True, name="FixPixelArtSlow", env={"JASPER_TEST_FIX_PIXEL_ART_DELAY_MS": "3000"}) as slow:
-        write_hero(slow)
-        await enable(slow)
-        r = await slow.call_raw("fix_pixel_art", {"source": HERO})
+    returns the preview image, as the call itself would have."""
+    reset_art(ed)
+    write_hero(ed)
+    await enable(ed)
+    with hold_fix(ed):
+        r = await ed.call_raw("fix_pixel_art", {"source": HERO})
         ed.check(not r.is_error, f"preview: {r.text[:300]}")
         ed.check_eq(r.structured.get("status"), "running", f"the held run answers with its job: {r.text[:300]}")
         ed.check_eq(len(r.images), 0, "the running reply has no image yet")
-        done = await finished_raw(slow, r)
-        ed.check_eq(len(done.images), 1, f"get_job returns the preview image: {done.text[:300]}")
-        width, height, _ = pngdiff.decode(done.images[0][0])
-        result = done.structured["result"]
-        ed.check_eq((width, height), (result["image"]["width"], result["image"]["height"]), "the image is the one the result describes")
-        ed.check_eq(result["default_output"], HERO_CLEAN)
-        ed.check("output: true" in result["next"], f"the next step: {result['next']}")
+    done = await finished_raw(ed, r)
+    ed.check_eq(len(done.images), 1, f"get_job returns the preview image: {done.text[:300]}")
+    width, height, _ = pngdiff.decode(done.images[0][0])
+    result = done.structured["result"]
+    ed.check_eq((width, height), (result["image"]["width"], result["image"]["height"]), "the image is the one the result describes")
+    ed.check_eq(result["default_output"], HERO_CLEAN)
+    ed.check("output: true" in result["next"], f"the next step: {result['next']}")
 
 
 async def test_bad_arguments_and_existing_output(ed: Editor):
@@ -324,35 +310,28 @@ async def test_output_paths_carry_their_roles_extension(ed: Editor):
 async def test_timeout_seconds_ends_the_run(ed: Editor):
     """R37: past 1 s the call hands back the job; timeout_seconds ends the run, and a timed-out run writes nothing."""
     reset_art(ed)
-    big = f"{ART}/big.png"
-    (ed.project / big).write_bytes(big_png())
+    write_hero(ed)
     await enable(ed)
     before = files_in(ed.project)
-    started = await ed.call("fix_pixel_art", {"source": big, "output": True, "timeout_seconds": 1, "recipe": SLOW})
-    ed.check_eq(started.get("status"), "running", f"past 1 s it is a job: {str(started)[:200]}")
-    for _ in range(1500):
-        job = await ed.call("get_job", job_id=started["job_id"])
-        if job["status"] != "running":
-            break
-        await asyncio.sleep(0.2)
+    with hold_fix(ed):
+        started = await ed.call("fix_pixel_art", {"source": HERO, "output": True, "recipe": BENT_GRID, "timeout_seconds": 1})
+        ed.check_eq(started.get("status"), "running", f"past 1 s it is a job: {str(started)[:200]}")
+    job = await wait_job(ed, started)
     ed.check(job["status"] in ("failed", "cancelled") and "timeout_seconds" in json.dumps(job), f"timed out: {str(job)[:400]}")
     ed.check_eq(files_in(ed.project), before, "a timed-out run writes nothing")
 
 
 async def test_cancelled_job_writes_nothing(ed: Editor):
     reset_art(ed)
-    big = f"{ART}/big.png"
-    (ed.project / big).write_bytes(big_png())
+    write_hero(ed)
     await enable(ed)
     before = files_in(ed.project)
-    started = await ed.call("fix_pixel_art", {"source": big, "output": True, "recipe": SLOW})
-    ed.check_eq(started.get("status"), "running", f"past 1 s it is a job: {str(started)[:200]}")
-    await ed.call("cancel_job", job_id=started["job_id"])
-    for _ in range(1500):
-        job = await ed.call("get_job", job_id=started["job_id"])
-        if job["status"] != "running":
-            break
-        await asyncio.sleep(0.2)
+    with hold_fix(ed):
+        started = await ed.call("fix_pixel_art", {"source": HERO, "output": True, "recipe": BENT_GRID})
+        ed.check_eq(started.get("status"), "running", f"past 1 s it is a job: {str(started)[:200]}")
+        requested = await ed.call("cancel_job", job_id=started["job_id"])
+        ed.check(requested.get("cancel_requested"), f"cancel requested: {requested}")
+    job = await wait_job(ed, started)
     ed.check_eq(job["status"], "cancelled", str(job)[:300])
     ed.check_eq(files_in(ed.project), before, "a cancelled run writes nothing")
 
@@ -479,7 +458,7 @@ async def test_import_step(ed: Editor):
     (ed.project / step_source).write_bytes(ai_sprite())
     await ed.call("tool_groups", enable=["pixel_art", "assets_pipeline"])
     await ed.call("sync_files", paths=[step_source], full=False)
-    result = await ed.call("fix_pixel_art", source=step_source, output=True)
+    await fix(ed, {"source": step_source, "output": True})
     output = f"{ART}/step_clean.png"
     written = (ed.project / output).read_bytes()
     recipe = chunk_text(written, "jasper.pixelcleanup")
@@ -521,11 +500,16 @@ async def test_import_step(ed: Editor):
     ed.check("Cleanup" in json.dumps(report["textures"][0]["platforms"]["desktop"].get("warnings", [])) or "needs a person" in json.dumps(report),
              f"the report keeps the warning: {report}")
 
-    # the export: the recipe chunk never ships
+    # The cook normally replaces the source. Ship the PNG to exercise recipe stripping.
+    await ed.call("set_texture_import_settings", paths=[output], settings={"ship_source": True})
     await ed.call("save_project")
     out = ed.scratch.root / "export-step"
-    built = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", timeout_seconds=900)
+    built = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", backends=["opengl"])
+    built = await wait_job(ed, built)
     ed.check_eq(built["status"], "succeeded", f"{built}")
     assets = out / "project" / "assets"
+    shipped = list(assets.rglob(Path(output).name))
+    ed.check_eq(len(shipped), 1, f"the exported PNG: {shipped}")
+    ed.check_eq(pngdiff.decode(shipped[0].read_bytes()), (fixed_width, fixed_height, fixed_pixels), "the export preserves the pixels")
     leaked = [str(p) for p in assets.rglob("*") if p.is_file() and b"jasper.pixelcleanup" in p.read_bytes()]
     ed.check(not leaked, f"no exported file carries the recipe chunk: {leaked}")

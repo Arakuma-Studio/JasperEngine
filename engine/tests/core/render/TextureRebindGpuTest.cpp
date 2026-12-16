@@ -40,6 +40,7 @@
 #include "LogCapture.h"
 #include "Readback.h"
 #include "TempDir.h"
+#include "TextureLoadTestAccess.h"
 
 #include "stb_image_write.h"
 
@@ -47,7 +48,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -57,7 +57,6 @@
 #include <memory>
 #include <span>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace TextureRebindGpuTest_cpp {
@@ -340,6 +339,10 @@ TEST_F(TextureRebindGpu, ASkysLightingTakesTheCopyOfACookOfNewPixels){
         const int width = (int)GpuEnvironment::target().getWidth();
         const int height = (int)GpuEnvironment::target().getHeight();
         std::vector<uint8_t> middle;
+        if (width < 16 || height < 16 || rgba.size() != (size_t)width * height * 4){
+            ADD_FAILURE() << "no complete image to sample the lit surface";
+            return middle;
+        }
         for (int y = height / 2 - 8; y < height / 2 + 8; y++)
             middle.insert(middle.end(), rgba.begin() + (std::ptrdiff_t)(y * width + width / 2 - 8) * 4,
                           rgba.begin() + (std::ptrdiff_t)(y * width + width / 2 + 8) * 4);
@@ -625,6 +628,19 @@ namespace {
         return out;
     }
 
+    struct ProgressiveScope {
+        const bool previous = Engine::isAsyncLoading();
+
+        ProgressiveScope(){
+            Engine::setAsyncLoading(true);
+        }
+
+        ~ProgressiveScope(){
+            CookedTextures::setProvider(nullptr, "");
+            Engine::setAsyncLoading(previous);
+        }
+    };
+
     Material materialOfFile(const std::string& path){
         Material material;
         material.baseColorTexture = Texture(path);
@@ -656,18 +672,16 @@ TEST_F(TextureRebindGpu, TheRestOfAProgressiveLoadReachesTheMeshDrawingItsTail){
         return entry;
     };
     // (a load that reads in the background, as the editor and a player's do)
-    const bool asyncLoading = Engine::isAsyncLoading();
-    Engine::setAsyncLoading(true);
+    ProgressiveScope progressive;
     std::map<std::string, CookedTextureEntry> entries = {
         // one read of the whole file: what the image is in the end
         {"bf17/whole.png", entryOf(0)},
         // the tail, then the rest
         {"bf17/progressive.png", entryOf(tailBytes)},
     };
-    std::map<std::string, CookedTextureEntry>* table = &entries;
-    CookedTextures::setProvider([table](const std::string& path, CookedTextureEntry& out){
-        auto it = table->find(path);
-        if (it == table->end())
+    CookedTextures::setProvider([entries](const std::string& path, CookedTextureEntry& out){
+        auto it = entries.find(path);
+        if (it == entries.end())
             return false;
         out = it->second;
         return true;
@@ -699,8 +713,6 @@ TEST_F(TextureRebindGpu, TheRestOfAProgressiveLoadReachesTheMeshDrawingItsTail){
     EXPECT_EQ(render->getLevelCount(), 11);
     EXPECT_LT(rebindMeanDifference(after, reference), 1.0) << "the mesh still draws the tail";
 
-    CookedTextures::setProvider(nullptr, "");
-    Engine::setAsyncLoading(asyncLoading);
     EXPECT_NO_ENGINE_ERRORS();
 }
 
@@ -722,8 +734,7 @@ TEST_F(TextureRebindGpu, TheRestOfAProgressiveLoadCountsUntilItIsAdopted){
     entry.levels = 11;
     entry.bytes = file.size();
     entry.tailBytes = tailBytes;
-    const bool asyncLoading = Engine::isAsyncLoading();
-    Engine::setAsyncLoading(true);
+    ProgressiveScope progressive;
     CookedTextures::setProvider([entry](const std::string& path, CookedTextureEntry& out){
         if (path != "p1001/counted.png")
             return false;
@@ -745,10 +756,8 @@ TEST_F(TextureRebindGpu, TheRestOfAProgressiveLoadCountsUntilItIsAdopted){
     ASSERT_TRUE(render && render->isCreated()) << "the plane never drew its image";
     ASSERT_LT(render->getLevelCount(), 11) << "the load was not progressive: the case shows nothing";
 
-    // the rest finishes off the main thread (no frame runs: nothing adopts it)
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(1);
-    while (TextureDataPool::getAdoptableCount() == 0 && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    // Wait for the worker result without another frame adopting it.
+    TextureLoadTestAccess::wait("p1001/counted.png", true);
     ASSERT_EQ(TextureDataPool::getAdoptableCount(), 1u) << "the rest never finished";
     EXPECT_EQ(TextureDataPool::getLoadingCount(), 1u) << "a finished rest the next frame adopts counted as loaded";
     EXPECT_TRUE(TextureDataPool::isLoading("p1001/counted.png"));
@@ -762,8 +771,6 @@ TEST_F(TextureRebindGpu, TheRestOfAProgressiveLoadCountsUntilItIsAdopted){
     ASSERT_TRUE(settled());
     EXPECT_EQ(TexturePool::getKept("p1001/counted.png")->getLevelCount(), 11);
 
-    CookedTextures::setProvider(nullptr, "");
-    Engine::setAsyncLoading(asyncLoading);
     EXPECT_NO_ENGINE_ERRORS();
 }
 
@@ -789,8 +796,7 @@ TEST_F(TextureRebindGpu, AFrameThatReplacesAShownImageIsNotSettledForACapture){
     entry.levels = 11;
     entry.bytes = file.size();
     entry.tailBytes = tailBytes;
-    const bool asyncLoading = Engine::isAsyncLoading();
-    Engine::setAsyncLoading(true);
+    ProgressiveScope progressive;
     CookedTextures::setProvider([entry](const std::string& path, CookedTextureEntry& out){
         if (path != "p1001/late.png" && path != "p1001/warm.png")
             return false;
@@ -821,9 +827,7 @@ TEST_F(TextureRebindGpu, AFrameThatReplacesAShownImageIsNotSettledForACapture){
     }
     ASSERT_TRUE(render && render->isCreated()) << "the plane never drew its image";
     ASSERT_LT(render->getLevelCount(), 11) << "the load was not progressive: the case shows nothing";
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(1);
-    while (TextureDataPool::getAdoptableCount() == 0 && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    TextureLoadTestAccess::wait("p1001/late.png", true);
     ASSERT_EQ(TextureDataPool::getAdoptableCount(), 1u) << "the rest never finished";
     ASSERT_TRUE(ShaderPool::isCreationIdle()) << "a shader is still made: the case would show that";
 
@@ -865,8 +869,6 @@ TEST_F(TextureRebindGpu, AFrameThatReplacesAShownImageIsNotSettledForACapture){
     }
     TextureDataPool::remove("p1001-painted");
 
-    CookedTextures::setProvider(nullptr, "");
-    Engine::setAsyncLoading(asyncLoading);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

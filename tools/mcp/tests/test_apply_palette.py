@@ -28,7 +28,7 @@ from pathlib import Path
 
 import harness
 import pngdiff
-from harness import REPO, Editor, free_port, wait_for_port
+from harness import REPO, Editor, free_port
 
 CI = True
 TIMEOUT = 900
@@ -101,7 +101,6 @@ async def test_preview_writes_nothing(ed: Editor):
     await ed.call("set_project_settings", values={"editor.assets_dir": "assets"})
     write_textures(ed)
     await ed.call("tool_groups", enable=["pixel_art"])
-    await wait_for_port(PORT)
 
     before = sha(ed.project / FIXABLE)
     r = await apply(ed, path=FIXABLE, palette="builtin:pico-8")

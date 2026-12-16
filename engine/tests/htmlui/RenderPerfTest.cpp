@@ -31,7 +31,8 @@
 // (RenderBackendTime: llvmpipe and lavapipe do on this thread what a GPU driver does not), the
 // median of the measured frames, each started with the GPU idle (finishGpu: the software
 // rasterizer's threads, one per core, would otherwise take the cores from the engine's thread
-// while they draw the last frame, more for the heavier frame); gates take the least of up to 3 runs and the
+// while they draw the last frame, more for the heavier frame); B1 measures its three modes frame by frame.
+// Other gates take the least of up to 3 runs. All use the
 // JASPER_HTMLUI_PERF_SLACK factor (compat/PerfFixtures.h). B1's and the gathering's budgets are enforced only
 // with that variable set (benchmarkPerfSlack: the benchmark run, CI's htmlui lane) and printed elsewhere. Results go to
 // build/<platform>/htmlui-render-bench[-vulkan].json and the table to docs/html-ui/render-benchmark.md.
@@ -65,6 +66,7 @@ static_assert(JASPERENGINE_BACKEND_TIME, "these tests need RenderBackendTime (JA
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -101,6 +103,7 @@ namespace {
     struct BenchRun {
         HtmlUIRenderStats last;              // the last measured frame
         uint32_t maxDraws = 0, maxStencilDraws = 0, maxLayers = 0, maxBoxShadowTextures = 0, maxGlyphs = 0;
+        uint32_t maxTextEffectFallbacks = 0;   // including the first draw, when outlines and glows are generated
         double maxGlyphMs = 0.0;
         double engineMs = 0.0;               // median: wall less the backend
         double frameMs = 0.0;                // median wall time
@@ -150,10 +153,9 @@ namespace {
         return loaded;
     }
 
-    // warm-up and measured frames on the moving clock
-    BenchRun measure(FixtureRunner& runner, int warm = 30, int measured = 120, const std::function<void(int)>& perFrame = {}){
+    // Wait for the first drawings before the warm-up.
+    void prime(FixtureRunner& runner, BenchRun& run){
         double clock = runner.time();
-        RenderBackendTime::setEnabled(true);
         // the document's shaders and pipelines first (S32 creates them asynchronously: until they
         // are ready a draw is skipped, and the benchmark measured frames of no draws at all; found
         // in the GPU campaign, failing alike on llvmpipe)
@@ -162,15 +164,19 @@ namespace {
             clock += 1.0 / 60.0;
             runner.frameAt(clock, true);
             const bool idle = SystemRender::waitGpuCreationIdle(100.0);
+            const HtmlUIRenderStats& stats = runner.renderer()->getStats();
+            run.maxTextEffectFallbacks = std::max(run.maxTextEffectFallbacks, stats.textEffectFallbacks);
             // (a document that draws nothing at all is idle after 30 frames)
-            idleFrames = (idle && (runner.renderer()->getStats().drawCalls > 0 || i >= 30)) ? idleFrames + 1 : 0;
+            idleFrames = (idle && (stats.drawCalls > 0 || i >= 30)) ? idleFrames + 1 : 0;
         }
+    }
+
+    struct Samples {
         BenchRun run;
         std::vector<double> engines, frames, gathers, updates, records, replays, signatures;
-        for (int i = 0; i < warm + measured; i++){
-            clock += 1.0 / 60.0;
-            if (perFrame)
-                perFrame(i);
+
+        void draw(FixtureRunner& runner, bool measured){
+            const double clock = runner.time() + 1.0 / 60.0;
             // the last frame rasterized first: llvmpipe's threads (as many as the cores) would
             // otherwise compete with this frame's engine work for the CPU, which a GPU does not
             finishGpu();
@@ -178,9 +184,10 @@ namespace {
             const auto start = std::chrono::steady_clock::now();
             runner.frameAt(clock, true);
             const double wall = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-            if (i < warm)
-                continue;
             const HtmlUIRenderStats& stats = runner.renderer()->getStats();
+            run.maxTextEffectFallbacks = std::max(run.maxTextEffectFallbacks, stats.textEffectFallbacks);
+            if (!measured)
+                return;
             run.last = stats;
             run.runBreaks = runner.renderer()->getLastRunBreaks();
             run.effects = runner.renderer()->getLastEffectCounts();
@@ -202,17 +209,33 @@ namespace {
             run.gatherLive = std::max(run.gatherLive, runner.renderer()->getGatherLiveBytes());
             run.gatherCapacity = std::max(run.gatherCapacity, runner.renderer()->getGatherCapacityBytes());
         }
+
+        BenchRun result(){
+            run.basePages = HtmlUI::getFontEngine().getPageCount();
+            run.distancePages = HtmlUI::getFontEngine().getDistancePageCount();
+            run.engineMs = median(engines);
+            run.frameMs = median(frames);
+            run.gatherMs = median(gathers);
+            run.updateMs = median(updates);
+            run.recordMs = median(records);
+            run.replayMs = median(replays);
+            run.signatureMs = median(signatures);
+            return run;
+        }
+    };
+
+    // warm-up and measured frames on the moving clock
+    BenchRun measure(FixtureRunner& runner, int warm = 30, int measured = 120, const std::function<void(int)>& perFrame = {}){
+        Samples samples;
+        prime(runner, samples.run);
+        RenderBackendTime::setEnabled(true);
+        for (int i = 0; i < warm + measured; i++){
+            if (perFrame)
+                perFrame(i);
+            samples.draw(runner, i >= warm);
+        }
         RenderBackendTime::setEnabled(false);
-        run.basePages = HtmlUI::getFontEngine().getPageCount();
-        run.distancePages = HtmlUI::getFontEngine().getDistancePageCount();
-        run.engineMs = median(engines);
-        run.frameMs = median(frames);
-        run.gatherMs = median(gathers);
-        run.updateMs = median(updates);
-        run.recordMs = median(records);
-        run.replayMs = median(replays);
-        run.signatureMs = median(signatures);
-        return run;
+        return samples.result();
     }
 
     // the least engine time of up to 3 runs, stopping once within target
@@ -323,15 +346,33 @@ namespace {
         out << results().dump(2) << "\n";
     }
 
-    // the defaults with S92's frame reuse on
-    BenchRun keptRun(const std::string& asset, const std::string& assetRoot){
-        S16Mode on(true, true);
-        FixtureRunner runner(1280, 720, 4);
-        EXPECT_TRUE(runner.valid());
-        if (!runner.valid() || !load(runner, asset, assetRoot))
-            return BenchRun();
-        HtmlUI::getFontEngine().finishDistanceGlyphsForTesting();
-        return measure(runner);
+    // Interleaving keeps a change of host load from hitting just one mode.
+    // Rotate the order so all three follow a retained frame equally often.
+    // Each mode owns its document, render manager and target, including warm-up.
+    void measureExample(const std::string& asset, BenchRun& baseline, BenchRun& s16, BenchRun& kept){
+        std::unique_ptr<FixtureRunner> runners[3];
+        Samples samples[3];
+        for (int i = 0; i < 3; i++){
+            S16Mode mode(i != 0, i == 2);
+            runners[i] = std::make_unique<FixtureRunner>(1280, 720, 4);
+            ASSERT_TRUE(runners[i]->valid());
+            ASSERT_TRUE(load(*runners[i], asset, examplesRoot().string()));
+            if (i != 0)
+                HtmlUI::getFontEngine().finishDistanceGlyphsForTesting();
+            prime(*runners[i], samples[i].run);
+        }
+        RenderBackendTime::setEnabled(true);
+        for (int frame = 0; frame < 30 + 120; frame++){
+            for (int turn = 0; turn < 3; turn++){
+                const int i = (frame + turn) % 3;
+                S16Mode mode(i != 0, i == 2);
+                samples[i].draw(*runners[i], frame >= 30);
+            }
+        }
+        RenderBackendTime::setEnabled(false);
+        baseline = samples[0].result();
+        s16 = samples[1].result();
+        kept = samples[2].result();
     }
 
 }
@@ -341,11 +382,10 @@ TEST(HtmlUIRenderPerf, B1Examples){
     // the CPU-time budgets are the benchmark run's (JASPER_HTMLUI_PERF_SLACK set): their margins are a few
     // hundredths of a ms, under another machine's run-to-run noise, so elsewhere they are printed
     const double slack = compat::benchmarkPerfSlack();
-    const auto budget = [&](const BenchRun& b){ return b.engineMs * 1.05 * slack + 0.05; };
     for (const char* example : examples){
-        BenchRun baseline, s16;
+        BenchRun baseline, s16, kept;
         const std::string asset = std::string(example) + "/" + example + ".html";
-        both(asset, 1280, baseline, s16, slack > 0.0 ? std::function<double(const BenchRun&)>(budget) : nullptr, examplesRoot().string());
+        ASSERT_NO_FATAL_FAILURE(measureExample(asset, baseline, s16, kept));
         record(std::string("B1 ") + example, baseline, s16);
         // R21's "<= 30 % of the baseline and <= 40" is reported, not gated (spec Deviations): the
         // examples' draws are mostly their effects' passes (filters, backdrop blurs, gradients,
@@ -354,7 +394,6 @@ TEST(HtmlUIRenderPerf, B1Examples){
         std::printf("[ ui-bench ] %-24s R21 draw target (<= 30 %%, <= 40): %s\n", "", target ? "met" : "not met");
         EXPECT_LE(s16.maxDraws, baseline.maxDraws) << example;
         // S92 R33
-        const BenchRun kept = keptRun(asset, examplesRoot().string());
         reportSignature(std::string("B1 ") + example, s16, &kept);
         // S92 R1 by count, which no load moves: a still document's frames are kept, none replayed (the
         // wall-clock "kept <= replayed" below cannot fail for a broken frame reuse at CI's slack: a
@@ -465,7 +504,8 @@ TEST(HtmlUIRenderPerf, B5TextEffects){
     record("B5 text-effects", baseline, s16);
     EXPECT_GT(baseline.maxLayers, 0u);
     EXPECT_EQ(s16.maxLayers, 0u);
-    EXPECT_EQ(s16.last.textEffectFallbacks, 0u);
+    EXPECT_GT(baseline.maxTextEffectFallbacks, 0u);
+    EXPECT_EQ(s16.maxTextEffectFallbacks, 0u);
 }
 
 TEST(HtmlUIRenderPerf, B6TextureList500){

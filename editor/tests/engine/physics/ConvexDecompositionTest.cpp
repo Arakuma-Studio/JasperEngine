@@ -3,11 +3,13 @@
 // physics/ConvexDecomposition: V-HACD hulls of convex and concave meshes (each in the mesh's
 // space, the concavities left out), refusal of flat and broken meshes, the content hash (UV-seam
 // copies weld, params count), the .hulls disk cache (shared by instances, corrupt files dropped)
-// and the background jobs (polling, cancel of a running job, retry, many threads at once).
+// and the background jobs (completion, cancel of a running job, retry, many threads at once).
 
 #include <gtest/gtest.h>
 
 #include "physics/ConvexDecomposition.h"
+#include "support/DecompositionReceipts.h"
+#include "support/EditorTestSupport.h"
 
 #include <algorithm>
 #include <array>
@@ -18,6 +20,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <random>
 #include <string>
@@ -186,26 +189,6 @@ namespace {
     }
 
     const DecompositionParams LOW = DecompositionParams::fromQuality(DecompositionQuality::LOW);
-
-    // pause 0 spins: it sees a state that lasts only a moment
-    template <typename Predicate>
-    bool waitUntil(std::chrono::milliseconds limit, Predicate done, std::chrono::milliseconds pause = std::chrono::milliseconds(2)) {
-    #if defined(JASPERENGINE_SANITIZE_ADDRESS) || defined(JASPERENGINE_SANITIZE_THREAD) || defined(JASPERENGINE_SANITIZE_UNDEFINED)
-        // V-HACD in a sanitizer's Debug build takes many times as long (the limits measure
-        // nothing: the quick-cancel checks keep their own budgets)
-        limit *= 10;
-    #endif
-        const Clock::time_point end = Clock::now() + limit;
-        while (!done()) {
-            if (Clock::now() > end)
-                return false;
-            if (pause.count() > 0)
-                std::this_thread::sleep_for(pause);
-            else
-                std::this_thread::yield();
-        }
-        return true;
-    }
 
     class TempDir {
     public:
@@ -726,14 +709,16 @@ TEST(ConvexDecomposition, RequestLandsInMemoryAndOnDisk) {
     const Mesh mesh = cube();
     const uint64_t expectedKey = hashDecompositionInput(mesh.positions, mesh.indices, LOW);
     {
-        ConvexDecompositionCache cache(dir.str());
+        DecompositionReceipts worker(DecompositionReceipts::Publish, dir.str());
+        auto& cache = worker.cache;
         const uint64_t version = cache.completionVersion();
         const uint64_t key = cache.request(mesh.positions, mesh.indices, LOW);
         EXPECT_EQ(key, expectedKey);
-        EXPECT_NE(cache.status(key), DecompositionStatus::NONE);
-        // the first moment it is READY, the job is no longer pending, is counted and is saved
-        ASSERT_TRUE(waitUntil(std::chrono::seconds(5), [&]() { return cache.status(key) != DecompositionStatus::PENDING; },
-                              std::chrono::milliseconds(0)));
+        ASSERT_EQ(cache.status(key), DecompositionStatus::PENDING);
+        // Ready must not become visible before the worker publishes the file.
+        worker.entered.acquire();
+        ASSERT_EQ(cache.status(key), DecompositionStatus::PENDING);
+        worker.finishOne();
         EXPECT_EQ(cache.pendingCount(), 0u);
         EXPECT_EQ(cache.completionVersion(), version + 1);
         EXPECT_EQ(cache.status(key), DecompositionStatus::READY);
@@ -758,10 +743,12 @@ TEST(ConvexDecomposition, RequestLandsInMemoryAndOnDisk) {
 
 TEST(ConvexDecomposition, FailuresStickUntilCleared) {
     REQUIRE_DECOMPOSITION();
-    ConvexDecompositionCache cache("");
+    DecompositionReceipts worker(DecompositionReceipts::Unblocked);
+    auto& cache = worker.cache;
     const Mesh flat = plane(Vector3(1, 0, 0), Vector3(0, 0, 1), 2);
     const uint64_t key = cache.request(flat.positions, flat.indices, LOW);
-    ASSERT_TRUE(waitUntil(std::chrono::seconds(5), [&]() { return cache.status(key) == DecompositionStatus::FAILED; }));
+    ASSERT_TRUE(worker.completed());
+    ASSERT_EQ(cache.status(key), DecompositionStatus::FAILED);
     EXPECT_EQ(cache.failureReason(key), "mesh has no volume");
     EXPECT_EQ(cache.completionVersion(), 1u);
     // not retried
@@ -782,21 +769,30 @@ TEST(ConvexDecomposition, FailuresStickUntilCleared) {
     EXPECT_EQ(cache.status(key), DecompositionStatus::NONE);
     EXPECT_EQ(cache.failureReason(key), "");
     cache.request(flat.positions, flat.indices, LOW);
-    ASSERT_TRUE(waitUntil(std::chrono::seconds(5), [&]() { return cache.completionVersion() == 3u; }));
+    ASSERT_TRUE(worker.completed());
+    ASSERT_EQ(cache.completionVersion(), 3u);
     EXPECT_EQ(cache.status(key), DecompositionStatus::FAILED);
 }
 
 TEST(ConvexDecomposition, CancelStopsARunningJobQuickly) {
     REQUIRE_DECOMPOSITION();
-    ConvexDecompositionCache cache("");
+    DecompositionReceipts worker;
+    auto& cache = worker.cache;
+    const auto checkBudget = [](const char* operation, Clock::time_point start) {
+        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        std::printf("V-HACD %s: %.2f ms\n", operation, ms);
+        if (const double slack = editor::test::perfSlack(); slack > 0) {
+            EXPECT_LT(ms, 2000 * slack);
+        }
+    };
     const Mesh dense = torus(1.0f, 0.35f, 256, 128);
     const DecompositionParams high = DecompositionParams::fromQuality(DecompositionQuality::HIGH);
     const Mesh small = cube();
 
     const uint64_t key = cache.request(dense.positions, dense.indices, high);
     const uint64_t queuedKey = cache.request(small.positions, small.indices, LOW);   // waits behind it
-    EXPECT_EQ(cache.status(key), DecompositionStatus::PENDING);
-    EXPECT_EQ(cache.status(queuedKey), DecompositionStatus::PENDING);
+    ASSERT_EQ(cache.status(key), DecompositionStatus::PENDING);
+    ASSERT_EQ(cache.status(queuedKey), DecompositionStatus::PENDING);
     EXPECT_EQ(cache.pendingCount(), 2u);
 
     // a queued job is dropped at once
@@ -806,14 +802,14 @@ TEST(ConvexDecomposition, CancelStopsARunningJobQuickly) {
     EXPECT_EQ(cache.completionVersion(), 1u);
     EXPECT_EQ(cache.pendingCount(), 1u);
 
-    // let V-HACD get going, then stop it
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    // V-HACD has reported actual progress on the worker.
+    worker.entered.acquire();
     ASSERT_EQ(cache.status(key), DecompositionStatus::PENDING);
     const Clock::time_point start = Clock::now();
     cache.cancel(key);
-    ASSERT_TRUE(waitUntil(std::chrono::seconds(10), [&]() { return cache.completionVersion() == 2u; }));
-    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start);
-    EXPECT_LT(took.count(), 2000);
+    worker.finishOne();
+    checkBudget("cancel", start);
+    ASSERT_EQ(cache.completionVersion(), 2u);
     EXPECT_EQ(cache.status(key), DecompositionStatus::FAILED);
     EXPECT_EQ(cache.failureReason(key), "cancelled");
     EXPECT_EQ(cache.pendingCount(), 0u);
@@ -822,16 +818,21 @@ TEST(ConvexDecomposition, CancelStopsARunningJobQuickly) {
 
     // a cancelled key is retried by the next request
     cache.request(small.positions, small.indices, LOW);
-    ASSERT_TRUE(waitUntil(std::chrono::seconds(5), [&]() { return cache.status(queuedKey) == DecompositionStatus::READY; }));
+    ASSERT_EQ(cache.status(queuedKey), DecompositionStatus::PENDING);
+    worker.entered.acquire();
+    worker.finishOne();
+    ASSERT_EQ(cache.status(queuedKey), DecompositionStatus::READY);
     EXPECT_EQ(cache.failureReason(queuedKey), "");
 
     // cancelAll stops the running job and waits for it
     cache.request(dense.positions, dense.indices, high);
-    EXPECT_EQ(cache.status(key), DecompositionStatus::PENDING);
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    ASSERT_EQ(cache.status(key), DecompositionStatus::PENDING);
+    worker.entered.acquire();
+    ASSERT_EQ(cache.status(key), DecompositionStatus::PENDING);
     const Clock::time_point allStart = Clock::now();
     cache.cancelAll();
-    EXPECT_LT(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - allStart).count(), 2000);
+    checkBudget("cancelAll", allStart);
+    ASSERT_TRUE(worker.finished.tryAcquire());
     EXPECT_EQ(cache.pendingCount(), 0u);
     EXPECT_EQ(cache.status(key), DecompositionStatus::FAILED);
     EXPECT_EQ(cache.failureReason(key), "cancelled");
@@ -839,7 +840,9 @@ TEST(ConvexDecomposition, CancelStopsARunningJobQuickly) {
     // the worker starts again after cancelAll
     const Mesh other = box(Vector3(0, 0, 0), Vector3(1, 2, 3));
     const uint64_t otherKey = cache.request(other.positions, other.indices, LOW);
-    EXPECT_TRUE(waitUntil(std::chrono::seconds(5), [&]() { return cache.status(otherKey) == DecompositionStatus::READY; }));
+    ASSERT_EQ(cache.status(otherKey), DecompositionStatus::PENDING);
+    worker.finishOne();
+    EXPECT_EQ(cache.status(otherKey), DecompositionStatus::READY);
     // cancel of a key that is not pending does nothing
     const uint64_t version = cache.completionVersion();
     cache.cancel(otherKey);
@@ -851,15 +854,12 @@ TEST(ConvexDecomposition, CancelStopsARunningJobQuickly) {
 
 namespace {
 
-    // A cache whose worker is held by a long job, so requests queue up behind it: release()
-    // cancels that job and the queue drains in order.
+    // Stop at V-HACD's first progress report so the other requests queue up behind it.
     class BusyCache {
     public:
-        BusyCache(): cache("") {
-            const Mesh dense = torus(1.0f, 0.35f, 256, 128);
-            blocker = cache.request(dense.positions, dense.indices, DecompositionParams::fromQuality(DecompositionQuality::HIGH));
-            // the worker has picked it up
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        BusyCache() {
+            blocker = request(10, false);
+            if (cache.status(blocker) == DecompositionStatus::PENDING) { EXPECT_TRUE(worker.started()); }
         }
 
         // Distinct quick jobs: boxes of their own size, coarse voxels
@@ -870,24 +870,23 @@ namespace {
             return cache.request(mesh.positions, mesh.indices, params, urgent);
         }
 
-        // Cancels the blocker, then the keys in the order they become READY, until count of them did
-        std::vector<uint64_t> release(const std::vector<uint64_t>& keys, size_t count) {
-            EXPECT_EQ(cache.status(blocker), DecompositionStatus::PENDING);
+        void expectOrder(std::initializer_list<uint64_t> keys) {
+            ASSERT_GE(cache.pendingCount(), keys.size() + 1);
+            ASSERT_EQ(cache.status(blocker), DecompositionStatus::PENDING);
             EXPECT_EQ(cache.failureReason(blocker), "");   // not preempted by anything queued
             cache.cancel(blocker);
-            std::vector<uint64_t> order;
-            waitUntil(std::chrono::seconds(10), [&]() {
-                for (uint64_t key : keys)
-                    if (std::find(order.begin(), order.end(), key) == order.end() && cache.status(key) == DecompositionStatus::READY)
-                        order.push_back(key);
-                return order.size() >= count;
-            });
+            worker.finishOne();
+            for (uint64_t key : keys) {
+                ASSERT_EQ(cache.status(key), DecompositionStatus::PENDING);
+                worker.finishOne();
+                ASSERT_EQ(cache.status(key), DecompositionStatus::READY);
+            }
             cache.cancelAll();
             EXPECT_EQ(cache.failureReason(blocker), "cancelled");
-            return order;
         }
 
-        ConvexDecompositionCache cache;
+        DecompositionReceipts worker;
+        ConvexDecompositionCache& cache = worker.cache;
         uint64_t blocker = 0;
     };
 
@@ -900,12 +899,8 @@ TEST(ConvexDecomposition, UrgentRequestJumpsTheQueue) {
     for (int i = 0; i < 5; i++)
         keys.push_back(busy.request(i, false));
     const uint64_t urgent = busy.request(5, true);
-    keys.push_back(urgent);
     EXPECT_EQ(busy.cache.pendingCount(), 7u);
-    const std::vector<uint64_t> order = busy.release(keys, 2);
-    ASSERT_EQ(order.size(), 2u);
-    EXPECT_EQ(order[0], urgent);
-    EXPECT_EQ(order[1], keys[0]);   // then the others, first come first served
+    busy.expectOrder({urgent, keys[0]});
 }
 
 TEST(ConvexDecomposition, PrioritizeMovesAQueuedKeyToTheFront) {
@@ -921,11 +916,7 @@ TEST(ConvexDecomposition, PrioritizeMovesAQueuedKeyToTheFront) {
     busy.cache.prioritize(keys[3]);
     EXPECT_EQ(busy.cache.pendingCount(), 6u);
     EXPECT_EQ(busy.cache.status(12345), DecompositionStatus::NONE);
-    const std::vector<uint64_t> order = busy.release(keys, 3);
-    ASSERT_EQ(order.size(), 3u);
-    EXPECT_EQ(order[0], keys[3]);
-    EXPECT_EQ(order[1], keys[0]);
-    EXPECT_EQ(order[2], keys[1]);
+    busy.expectOrder({keys[3], keys[0], keys[1]});
 }
 
 TEST(ConvexDecomposition, UrgentRequestsRunFirstComeFirstServed) {
@@ -942,15 +933,16 @@ TEST(ConvexDecomposition, UrgentRequestsRunFirstComeFirstServed) {
     busy.cache.prioritize(keys[4]);
     keys.push_back(busy.request(5, true));
     EXPECT_EQ(busy.cache.pendingCount(), 7u);
-    const std::vector<uint64_t> order = busy.release(keys, 6);
-    ASSERT_EQ(order.size(), 6u);
-    EXPECT_EQ(order, (std::vector<uint64_t>{keys[2], keys[3], keys[1], keys[4], keys[5], keys[0]}));
+    busy.expectOrder({keys[2], keys[3], keys[1], keys[4], keys[5], keys[0]});
 }
 
 TEST(ConvexDecomposition, ConcurrentRequests) {
     REQUIRE_DECOMPOSITION();
     TempDir dir;
-    ConvexDecompositionCache cache(dir.str());
+    DecompositionReceipts worker(DecompositionReceipts::Publish, dir.str());
+    auto& cache = worker.cache;
+    jobs::Semaphore readers;
+    jobs::Event publishing[4], complete[4];
     std::vector<Mesh> meshes;
     for (int i = 0; i < 4; i++)
         meshes.push_back(box(Vector3(0, 0, 0), Vector3(1.0f + float(i), 1.0f, 0.5f + 0.25f * float(i))));
@@ -959,26 +951,53 @@ TEST(ConvexDecomposition, ConcurrentRequests) {
     std::vector<std::thread> threads;
     for (int t = 0; t < 4; t++) {
         threads.emplace_back([&, t]() {
-            // each thread asks for every mesh, in its own order, and polls them all
+            // each thread asks for every mesh, in its own order, then reads them all
             std::vector<uint64_t> keys;
             for (int i = 0; i < 4; i++) {
                 const Mesh& mesh = meshes[(i + t) % 4];
                 keys.push_back(cache.request(mesh.positions, mesh.indices, LOW));
             }
-            const bool done = waitUntil(std::chrono::seconds(8), [&]() {
-                for (uint64_t key : keys) {
-                    if (cache.status(key) != DecompositionStatus::READY)
-                        return false;
-                    cache.pendingCount();
-                    cache.entryCount();
-                }
-                return true;
-            });
+            readers.release();
+            bool consistent = true;
             std::vector<ConvexHullPoints> hulls;
+            for (size_t n = 0; n < meshes.size(); ++n) {
+                publishing[n].wait();
+                // Each call can see either side of the write. A READY key must stay readable.
+                for (uint64_t key : keys) {
+                    const auto status = cache.status(key);
+                    if (status != DecompositionStatus::PENDING && status != DecompositionStatus::READY) consistent = false;
+                    if (cache.find(key, hulls) ? hulls.size() != 1 : status == DecompositionStatus::READY) consistent = false;
+                }
+                const auto pending = cache.pendingCount();
+                const auto entries = cache.entryCount();
+                if (pending < meshes.size() - n - 1 || pending > meshes.size() - n || entries < n || entries > n + 1)
+                    consistent = false;
+                complete[n].wait();
+                if (cache.pendingCount() != meshes.size() - n - 1 || cache.entryCount() != n + 1) consistent = false;
+                readers.release();
+            }
             for (uint64_t key : keys)
-                if (done && cache.find(key, hulls) && hulls.size() == 1)
+                if (consistent && cache.status(key) == DecompositionStatus::READY && cache.find(key, hulls) && hulls.size() == 1)
                     ready++;
         });
+    }
+    for (size_t i = 0; i < threads.size(); ++i) readers.acquire();
+    // Race the four readers against publishing, then check the exact snapshot before advancing.
+    // Always release both reader gates, even when a request went missing.
+    bool advancing = true;
+    for (size_t i = 0; i < meshes.size(); ++i) {
+        const auto pending = cache.pendingCount();
+        EXPECT_EQ(pending, meshes.size() - i);
+        advancing = advancing && pending == meshes.size() - i && cache.completionVersion() == i;
+        if (advancing) advancing = worker.started();
+        publishing[i].set();
+        if (advancing) {
+            worker.permit.release();
+            advancing = worker.completed();
+        }
+        EXPECT_TRUE(advancing) << "mesh " << i;
+        complete[i].set();
+        for (size_t t = 0; t < threads.size(); ++t) readers.acquire();
     }
     for (std::thread& thread : threads)
         thread.join();
@@ -994,12 +1013,14 @@ TEST(ConvexDecomposition, ClearRemovesEverything) {
     TempDir dir;
     ConvexDecompositionCache cache(dir.str());
     const Mesh mesh = cube();
-    const uint64_t key = cache.request(mesh.positions, mesh.indices, LOW);
-    ASSERT_TRUE(waitUntil(std::chrono::seconds(5), [&]() { return cache.status(key) == DecompositionStatus::READY; }));
+    // A disk-only entry from another instance and one also in our memory.
+    const uint64_t key = hashDecompositionInput(mesh.positions, mesh.indices, LOW);
+    ConvexDecompositionCache(dir.str()).store(key, sampleHulls());
     cache.store(99, sampleHulls());
-    const Mesh flat = plane(Vector3(1, 0, 0), Vector3(0, 0, 1), 1);
-    const uint64_t flatKey = cache.request(flat.positions, flat.indices, LOW);
-    ASSERT_TRUE(waitUntil(std::chrono::seconds(5), [&]() { return cache.status(flatKey) == DecompositionStatus::FAILED; }));
+    Mesh broken = mesh;
+    broken.indices.back() = 99;
+    const uint64_t brokenKey = cache.request(broken.positions, broken.indices, LOW);
+    ASSERT_EQ(cache.status(brokenKey), DecompositionStatus::FAILED);
     // a temporary file a crashed writer left behind, long ago
     const fs::path stale = dir.path / (entryName(5) + ".00000000deadbeef-0.tmp");
     std::ofstream(stale) << "partial";
@@ -1012,7 +1033,7 @@ TEST(ConvexDecomposition, ClearRemovesEverything) {
     EXPECT_EQ(cache.bytesOnDisk(), 0u);
     EXPECT_EQ(cache.status(key), DecompositionStatus::NONE);
     EXPECT_EQ(cache.status(99), DecompositionStatus::NONE);
-    EXPECT_EQ(cache.status(flatKey), DecompositionStatus::NONE);
+    EXPECT_EQ(cache.status(brokenKey), DecompositionStatus::NONE);
     EXPECT_TRUE(fs::is_empty(dir.path));
 }
 

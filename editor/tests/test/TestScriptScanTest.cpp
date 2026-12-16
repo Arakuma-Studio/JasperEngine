@@ -93,7 +93,8 @@ TEST(PlayDataProfile, SnapshotSessionIsACopy) {
     Project project;
     project.setSkipProjectLock(true);
     std::string error;
-    ASSERT_TRUE(project.createProjectAt(root, "Game", &error)) << error;
+    writeFile(root / "project.yaml", "name: Game\n");
+    ASSERT_TRUE(project.loadProject(root, false));
     const fs::path top = project.getProjectPath();
     writeFile(top / "Tests" / "tests.yaml", "version: 1\n");
     writeFile(top / "Tests" / "Data" / "one_coin" / "progress.json", "{\"coins\": 1}");

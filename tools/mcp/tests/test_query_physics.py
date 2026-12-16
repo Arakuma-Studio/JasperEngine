@@ -9,7 +9,6 @@ from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Query Physics"}
-TIMEOUT = 600
 
 
 def names(result):

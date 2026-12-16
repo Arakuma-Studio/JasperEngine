@@ -3,14 +3,14 @@
 Each test makes its own small world (64-quad tiles of 1 m, so 64 m a tile) in a scene of its own.
 """
 
-import asyncio
 import hashlib
-import time
 from pathlib import Path
 
 from harness import Editor
+from job_result import job_reply
 
-EDITOR = {"create": True, "name": "Terrain World"}
+HOLD = ".job-hold"
+EDITOR = {"create": True, "name": "Terrain World", "env": {"JASPER_TEST_JOB_HOLD": HOLD}}
 CI = True
 
 SMALL = {"tile_quads": 64, "spacing": 1, "max_height": 32, "grid": {"width": 2, "length": 2, "origin": [-1, -1]}}
@@ -36,25 +36,6 @@ def files(folder: Path) -> dict:
 
 def tiles(folder: Path) -> set:
     return {p.name for p in (folder / "tiles").glob("*.jtile")}
-
-
-async def settled(folder: Path, expected: dict, timeout: float = 20.0) -> dict:
-    """The folder's files once they equal `expected`, or as they are at the timeout (edits reach disk
-    at the flush points, after a debounce)."""
-    deadline = time.monotonic() + timeout
-    while True:
-        now = files(folder)
-        if now == expected or time.monotonic() > deadline:
-            return now
-        await asyncio.sleep(0.1)
-
-
-async def tiles_made(folder: Path, names: set, timeout: float = 20.0) -> set:
-    """The folder's tile files once they include `names`, or as they are at the timeout."""
-    deadline = time.monotonic() + timeout
-    while not names <= tiles(folder) and time.monotonic() < deadline:
-        await asyncio.sleep(0.1)
-    return tiles(folder)
 
 
 async def test_create_and_sample(ed: Editor):
@@ -100,17 +81,17 @@ async def test_add_remove_tiles_with_undo(ed: Editor):
     ed.check("1_0.jtile" in tiles(folder), f"the new tile's file: {tiles(folder)}")
     added = files(folder)
     await ed.call("undo", scene=sid)
-    ed.check_eq(await settled(folder, before), before, "one undo removes the tile and leaves the other files byte-identical")
+    ed.check_eq(files(folder), before, "one undo removes the tile and leaves the other files byte-identical")
     await ed.call("redo", scene=sid)
-    ed.check_eq(await settled(folder, added), added, "redo makes it again, the same bytes")
+    ed.check_eq(files(folder), added, "redo makes it again, the same bytes")
     await ed.call("undo", scene=sid)
-    await settled(folder, before)
+    ed.check_eq(files(folder), before, "undo after redo removes the added tile")
 
     out = await ed.call("edit_terrain_world", scene=sid, entity=world, ops=[{"op": "remove_tiles", "tiles": [[0, 0]]}])
     ed.check_eq(out["changed_tiles"]["removed"], [[0, 0]])
     ed.check("0_0.jtile" not in tiles(folder), "the removed tile's file is gone")
     await ed.call("undo", scene=sid)
-    ed.check_eq(await settled(folder, before), before, "undo puts the removed tile back byte for byte")
+    ed.check_eq(files(folder), before, "undo puts the removed tile back byte for byte")
 
 
 async def test_all_or_nothing(ed: Editor):
@@ -172,7 +153,7 @@ async def test_wait_timeout_lists_missing_tiles(ed: Editor):
     sid, world, _ = await new_world(ed, "Far", grid={"width": 2, "length": 2, "origin": [10, 10]})
     await ed.call("edit_terrain_world", scene=sid, entity=world, ops=[{"op": "set_streaming", "freeze": True}])
     try:
-        message = await ed.check_error("sample_terrain", scene=sid, entity=world, timeout_seconds=1,
+        message = await ed.check_error("sample_terrain", scene=sid, entity=world, timeout_seconds=0,
                                        world={"wait_for": {"x": 10.5 * 64, "z": 10.5 * 64, "radius": 8}})
         ed.check("(10, 10)" in message, f"the timeout lists the missing tile: {message}")
         ed.check("freeze: false" in message, f"and says streaming is frozen: {message}")
@@ -229,12 +210,9 @@ async def test_visualize_world_overlays(ed: Editor):
     try:
         states = await overlay_legend(ed, sid, world, "tile_state")
         ed.check("resident" in states, f"Tile State in Play: {states}")
-        deadline = time.monotonic() + 30.0
-        while True:
-            collision = await overlay_legend(ed, sid, world, "collision")
-            if "fine chunk" in collision or time.monotonic() > deadline:
-                break
-            await ed.call("wait", seconds=5, frames=10)
+        await ed.call("sample_terrain", scene=sid, entity=world,
+                      world={"wait_for": {"x": 0, "z": 0, "radius": 1, "level": "collision"}})
+        collision = await overlay_legend(ed, sid, world, "collision")
         ed.check("fine chunk" in collision, f"Collision Chunks in Play shows the collider: {collision}")
     finally:
         await ed.call("play", action="stop")
@@ -247,10 +225,19 @@ async def test_brush_across_border(ed: Editor):
     folder = world_folder(ed, "Border")
     before = files(folder)
 
+    async def flush():
+        # Rebuild Overview flushes edited tiles without adding an undo step.
+        await ed.call("edit_terrain_world", scene=sid, entity=world, ops=[{"op": "rebuild_overview"}])
+
     # the grid ends at x = 64: a circle on that edge reaches tiles (1, -1) and (1, 0)
     await ed.call("edit_terrain", scene=sid, entity=world, ops=[
         {"op": "raise", "delta": 4, "shape": {"type": "circle", "center": [64, 0], "radius": 6}}])
-    made = await tiles_made(folder, {"1_0.jtile", "1_-1.jtile"})
+    # Check automatic publication once. All later comparisons use the explicit flush.
+    for _ in range(600):
+        await ed.call("wait", frames=5)
+        made = tiles(folder)
+        if {"1_0.jtile", "1_-1.jtile"} <= made:
+            break
     ed.check({"1_0.jtile", "1_-1.jtile"} <= made, f"the stroke made the tiles it reached: {made}")
     samples = (await ed.call("sample_terrain", scene=sid, entity=world, points=[[63.99, 2], [64.01, 2]]))["samples"]
     ed.check(abs(samples[0]["height"] - samples[1]["height"]) < 0.05 and samples[0]["height"] > 1,
@@ -258,13 +245,16 @@ async def test_brush_across_border(ed: Editor):
     status = (await ed.call("sample_terrain", scene=sid, entity=world, world={}))["world"]
     ed.check_eq(status["tile_counts"]["total"], 6, "two tiles were made")
     await ed.call("undo", scene=sid)
-    ed.check_eq(await settled(folder, before), before, "one undo removes the made tiles and restores every file byte for byte")
+    await flush()
+    ed.check_eq(files(folder), before, "one undo removes the made tiles and restores every file byte for byte")
 
     await ed.call("sculpt_terrain", scene=sid, entity=world, strokes=[{"mode": "raise", "points": [[60, 10], [68, 10]], "size": 3}])
-    made = await tiles_made(folder, {"1_0.jtile"})
+    await flush()
+    made = tiles(folder)
     ed.check("1_0.jtile" in made, f"a brush stroke over the edge makes the tile too: {made}")
     await ed.call("undo", scene=sid)
-    ed.check_eq(await settled(folder, before), before, "and one undo takes it back")
+    await flush()
+    ed.check_eq(files(folder), before, "and one undo takes it back")
 
 
 async def test_import_heightmap_makes_tiles(ed: Editor):
@@ -289,7 +279,7 @@ async def test_import_heightmap_makes_tiles(ed: Editor):
 
     out = await ed.call("edit_terrain_world", scene=sid, entity=world, ops=[op])
     ed.check_eq(len(out["changed_tiles"]["imported"]), 6)
-    made = await tiles_made(folder, {"1_-1.jtile", "1_0.jtile"})
+    made = tiles(folder)
     ed.check({"1_-1.jtile", "1_0.jtile"} <= made, f"the new tiles' files: {made}")
     # the data's range maps to 0..max_height (32 m): sample i is at x = -64 + i, height 32 * i / 192
     samples = (await ed.call("sample_terrain", scene=sid, entity=world, points=[[0, 5], [96, -20], [63.99, 3], [64.01, 3]]))["samples"]
@@ -299,23 +289,14 @@ async def test_import_heightmap_makes_tiles(ed: Editor):
     ed.check_eq((await ed.call("sample_terrain", scene=sid, entity=world, world={}))["world"]["seam_errors"], 0, "and no seam error")
 
     await ed.call("undo", scene=sid)
-    ed.check_eq(await settled(folder, before), before, "one undo takes the import back, files byte for byte")
+    ed.check_eq(files(folder), before, "one undo takes the import back, files byte for byte")
     await ed.call("redo", scene=sid)
-    ed.check({"1_-1.jtile", "1_0.jtile"} <= await tiles_made(folder, {"1_-1.jtile", "1_0.jtile"}), "redo puts the import back")
+    ed.check({"1_-1.jtile", "1_0.jtile"} <= tiles(folder), "redo puts the import back")
     await ed.call("undo", scene=sid)
-    ed.check_eq(await settled(folder, before), before, "and undo again, byte for byte")
+    ed.check_eq(files(folder), before, "and undo again, byte for byte")
 
     message = await ed.check_error("edit_terrain_world", scene=sid, entity=world, ops=[op, {"op": "rebuild_overview"}])
     ed.check("alone" in message, f"an import is a job, sent alone: {message}")
-
-
-async def wait_job(ed: Editor, job_id: str, timeout: float = 60.0) -> dict:
-    deadline = time.monotonic() + timeout
-    while True:
-        job = await ed.call("get_job", job_id=job_id)
-        if job["status"] != "running" or time.monotonic() > deadline:
-            return job
-        await asyncio.sleep(0.1)
 
 
 async def test_import_heightmap_job_and_cancel(ed: Editor):
@@ -327,25 +308,34 @@ async def test_import_heightmap_job_and_cancel(ed: Editor):
     # 129 x 129 samples: four tiles from (0, 0), read in bands
     small = b"".join((((x * 7 + z * 3) % 50000).to_bytes(2, "little")) for z in range(129) for x in range(129))
     (ed.project / "assets" / "hill.r16").write_bytes(small)
-    out = await ed.call("edit_terrain_world", scene=sid, entity=world, wait=False,
-                        ops=[{"op": "import_heightmap", "path": "assets/hill.r16", "origin": [0, 0]}])
+    op = {"op": "import_heightmap", "path": "assets/hill.r16", "origin": [0, 0]}
+    out = await ed.call("edit_terrain_world", scene=sid, entity=world, wait=False, ops=[op])
     ed.check("job_id" in out, f"a job: {out}")
-    job = await wait_job(ed, out["job_id"])
+    job = (await job_reply(ed, out["job_id"])).structured
     ed.check_eq(job["status"], "succeeded", f"the job finishes: {job}")
     ed.check_eq(len(job["result"]["changed_tiles"]["imported"]), 4, "the tiles it covers")
     await ed.call("undo", scene=sid)
-    ed.check_eq(await settled(folder, before), before, "undone")
+    ed.check_eq(files(folder), before, "undone")
 
-    # a large file, cancelled at once: nothing of it reaches the folder
+    # Cancel after all tiles have been staged, before they can replace the world's files.
     stash = ed.project / ".jasperengine" / "trash" / "terrain-world-import"
     kept = set(stash.iterdir()) if stash.exists() else set()
-    side = 2049
-    row = b"".join((i % 60000).to_bytes(2, "little") for i in range(side))
-    (ed.project / "assets" / "big.r16").write_bytes(row * side)
-    out = await ed.call("edit_terrain_world", scene=sid, entity=world, wait=False,
-                        ops=[{"op": "import_heightmap", "path": "assets/big.r16", "origin": [-16, -16]}])
-    await ed.call("cancel_job", job_id=out["job_id"])
-    job = await wait_job(ed, out["job_id"])
+    hold = ed.project / HOLD
+    hold.touch()
+    try:
+        out = await ed.call("edit_terrain_world", scene=sid, entity=world, wait=False, ops=[op])
+        for _ in range(120):
+            state = await ed.call("get_job", job_id=out["job_id"])
+            ed.check_eq(state["status"], "running", f"import before cancel: {state}")
+            if state["progress"] == 1:
+                break
+            await ed.call("wait", frames=1)
+        else:
+            ed.fail(f"the import never staged all tiles: {state}")
+        await ed.call("cancel_job", job_id=out["job_id"])
+    finally:
+        hold.unlink(missing_ok=True)
+    job = (await job_reply(ed, out["job_id"])).structured
     ed.check_eq(job["status"], "cancelled", f"cancelled: {job}")
     ed.check_eq(files(folder), before, "the world's folder is untouched")
     ed.check_eq(set(stash.iterdir()) if stash.exists() else set(), kept, "and the job's own tiles are gone")
@@ -413,11 +403,11 @@ async def test_trees_across_border_with_undo(ed: Editor):
     ed.check({"tiles/-1_0.jetrees", "tiles/0_0.jetrees"} <= set(painted), f"both tiles got a tree file: {sorted(painted)}")
     ed.check("tiles/0_-1.jetrees" not in painted, "a tile the brush did not reach has none")
     await ed.call("undo", scene=sid)
-    ed.check_eq(await settled(folder, before), before, "one undo puts both tiles back, byte for byte")
+    ed.check_eq(files(folder), before, "one undo puts both tiles back, byte for byte")
     await ed.call("redo", scene=sid)
-    ed.check_eq(await settled(folder, painted), painted, "redo writes the stroke's bytes again")
+    ed.check_eq(files(folder), painted, "redo writes the stroke's bytes again")
     await ed.call("undo", scene=sid)
-    ed.check_eq(await settled(folder, before), before, "and undo again")
+    ed.check_eq(files(folder), before, "and undo again")
 
     message = await ed.check_error("sculpt_terrain", scene=sid, entity=world, strokes=[{"mode": "paint_trees", "points": [[500, 500]], "size": 4}])
     ed.check("need ground" in message, f"a stroke over no tile says why: {message}")
@@ -432,7 +422,7 @@ async def test_trees_across_border_with_undo(ed: Editor):
     ed.check_eq(removed["ops"][0]["instances_removed"], 1, f"remove_trees takes a World id: {removed['ops'][0]}")
     await ed.call("undo", scene=sid)
     await ed.call("undo", scene=sid)
-    ed.check_eq(await settled(folder, before), before, "both edits undone")
+    ed.check_eq(files(folder), before, "both edits undone")
 
 
 async def test_convert_refuses_rotated_terrain(ed: Editor):

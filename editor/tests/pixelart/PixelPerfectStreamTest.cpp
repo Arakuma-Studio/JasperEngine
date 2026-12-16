@@ -183,6 +183,8 @@ TEST(PixelPerfectStream, FixturesResaveWithoutS41Keys){
             if (!entry.is_regular_file())
                 continue;
             const fs::path& path = entry.path();
+            if (path.extension() != ".scene" && path.filename() != "project.yaml")
+                continue;
             std::ifstream in(path, std::ios::binary);
             std::stringstream text;
             text << in.rdbuf();

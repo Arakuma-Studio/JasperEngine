@@ -10,6 +10,8 @@
 // The variants are the library's compile matrix (ShaderLibraryMatrix, as `shaders --library water`
 // builds them) and, at each light capacity, the scene with everything that adds a block or vectors.
 
+#include "UniformBudgetTestSupport.h"
+
 #include "shader/ShaderLibraryMatrix.h"
 
 #include "pool/ShaderPool.h"
@@ -28,79 +30,17 @@ namespace water_uniform_budget_test {
 using namespace jasperengine;
 using namespace jasperengine::editor;
 
-
-    constexpr size_t FRAGMENT_VECTORS = 224;
-    constexpr size_t VERTEX_VECTORS = 256;
-
-    size_t stageVectors(const ShaderData& data, ShaderStageType type){
-        size_t vectors = 0;
-        for (const ShaderStage& stage : data.stages){
-            if (stage.type == type){
-                for (const ShaderUniformBlock& block : stage.uniformblocks)
-                    vectors += (block.sizeBytes + 15) / 16;
-            }
-        }
-        return vectors;
-    }
-
-    // the stage's blocks with their vectors, for the failure message
-    std::string stageBlocks(const ShaderData& data, ShaderStageType type){
-        std::string list;
-        for (const ShaderStage& stage : data.stages){
-            if (stage.type != type)
-                continue;
-            for (const ShaderUniformBlock& block : stage.uniformblocks)
-                list += (list.empty() ? "" : ", ") + block.name + " " + std::to_string((block.sizeBytes + 15) / 16);
-        }
-        return list;
-    }
-
-    struct Budget {
-        size_t compiled = 0;
-        size_t worstFragment = 0;
-        std::string worstName;
-    };
-
-    // compiles one variant for GLES3 as the library's compile matrix does
-    // (ShaderLibraryMatrix::compileVariants) and checks it against both limits
-    void checkVariant(const std::string& label, const std::string& reference, ShaderType type, uint64_t properties, Budget& budget){
-        const uint16_t customId = ShaderPool::registerCustomShader(reference);
-        const CustomShaderSources sources = ShaderVariantCompiler::resolveCustomShaderSources(reference, nullptr, type);
-        const std::string name = label + " (" + ShaderPool::getShaderStr(type, properties, customId) + ")";
-        ShaderData data;
-        std::string error, log;
-        ASSERT_TRUE(ShaderVariantCompiler::compile(ShaderPool::getShaderKey(type, properties, customId), ShaderBackend::GLES3,
-                                                   &sources, data, &error, &log)) << name << ": " << error << "\n" << log;
-        budget.compiled++;
-        EXPECT_EQ(ShaderVariantCompiler::checkResourceBudget(data), "") << name << "; fragment blocks: " << stageBlocks(data, ShaderStageType::FRAGMENT);
-        const size_t fragment = stageVectors(data, ShaderStageType::FRAGMENT);
-        const size_t vertex = stageVectors(data, ShaderStageType::VERTEX);
-        EXPECT_LE(fragment, FRAGMENT_VECTORS) << name << "; fragment blocks: " << stageBlocks(data, ShaderStageType::FRAGMENT);
-        EXPECT_LE(vertex, VERTEX_VECTORS) << name << "; vertex blocks: " << stageBlocks(data, ShaderStageType::VERTEX);
-        if (fragment > budget.worstFragment){
-            budget.worstFragment = fragment;
-            budget.worstName = name;
-        }
-    }
-
-}
-
-namespace water_uniform_budget_test {
-
-using namespace water_uniform_budget_test;
-
 TEST(WaterUniformBudgetSlow, EveryMatrixVariantFits){
     ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
     std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get("library:water");
     ASSERT_TRUE(manifest);
     const std::vector<ShaderLibraryMatrix::Variant> variants = ShaderLibraryMatrix::buildVariants("water", *manifest);
     ASSERT_GT(variants.size(), 100u) << "the matrix lost its variants";
-    Budget budget;
-    for (const ShaderLibraryMatrix::Variant& variant : variants)
-        checkVariant(variant.label, variant.reference, variant.type, variant.properties, budget);
+    editor::test::Gles3Budget budget;
+    budget.check(variants);
     EXPECT_EQ(budget.compiled, variants.size());
-    std::printf("[water] %zu matrix variants; the most fragment uniform vectors: %zu of %zu, %s\n",
-                budget.compiled, budget.worstFragment, FRAGMENT_VECTORS, budget.worstName.c_str());
+    std::printf("[water] %zu matrix variants; the most fragment uniform vectors: %zu of 224, %s\n",
+                budget.compiled, budget.worstFragment, budget.worstName.c_str());
 }
 
 // lit per pixel with every feature, at each light capacity, from the object's lights and from
@@ -148,7 +88,7 @@ TEST(WaterUniformBudgetSlow, WorstScenesFitAtEveryLightCapacity){
     terrain.texCoord1 = false;
     terrain.tangent = false;
 
-    Budget budget;
+    std::vector<ShaderLibraryMatrix::Variant> variants;
     for (int capacity : {4, 8, 16}){
         for (bool tiled : {false, true}){
             MeshShaderEnvironment environment = worst;
@@ -158,12 +98,14 @@ TEST(WaterUniformBudgetSlow, WorstScenesFitAtEveryLightCapacity){
             for (const auto& mesh : {std::make_pair("mesh", &inputs), std::make_pair("lattice", &lattice), std::make_pair("terrain", &terrain)}){
                 const SubmeshShaderVariant variant = RenderSystem::getSubmeshShaderVariant(environment, *mesh.second);
                 ASSERT_TRUE(variant.properties & ShaderPool::getWaterExclusionProperty()) << label;
-                checkVariant(label + ", " + mesh.first, reference, ShaderType::MESH, variant.properties, budget);
+                variants.push_back({label + ", " + mesh.first, reference, ShaderType::MESH, variant.properties});
             }
         }
     }
-    std::printf("[water] worst scenes; the most fragment uniform vectors: %zu of %zu, %s\n",
-                budget.worstFragment, FRAGMENT_VECTORS, budget.worstName.c_str());
+    editor::test::Gles3Budget budget;
+    budget.check(variants);
+    std::printf("[water] worst scenes; the most fragment uniform vectors: %zu of 224, %s\n",
+                budget.worstFragment, budget.worstName.c_str());
 }
 
 }  // namespace water_uniform_budget_test

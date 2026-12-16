@@ -9,12 +9,12 @@
 
 #include <gtest/gtest.h>
 
+#include "TempDir.h"
 #include "pose/HumanoidMapIO.h"
 #include "pose/PoseAnimationIO.h"
 #include "pose/PoseDofs.h"
 
 #include <algorithm>
-#include <chrono>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -71,28 +71,13 @@ namespace posetest {
 #endif
     }
 
-    // A fresh directory under the system temp directory, removed (with its content) on destruction
+    // A path for a failure case must not create missing parents as TempDir::file does.
     class ScratchDir {
     public:
-        ScratchDir(){
-            static int counter = 0;
-            const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-            path_ = std::filesystem::temp_directory_path() /
-                    ("pose-test-" + std::to_string(stamp) + "-" + std::to_string(counter++));
-            std::filesystem::create_directories(path_);
-        }
-        ~ScratchDir(){
-            std::error_code ignored;
-            std::filesystem::remove_all(path_, ignored);
-        }
-        ScratchDir(const ScratchDir&) = delete;
-        ScratchDir& operator=(const ScratchDir&) = delete;
-
-        const std::filesystem::path& path() const { return path_; }
-        std::string file(const std::string& name) const { return (path_ / name).string(); }
+        std::string file(const std::string& name) const { return (files.path() / name).string(); }
 
     private:
-        std::filesystem::path path_;
+        jasperengine::test::TempDir files;
     };
 
 }

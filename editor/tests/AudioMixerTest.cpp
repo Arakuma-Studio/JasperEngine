@@ -12,6 +12,7 @@
 #include "camera/CameraType.h"
 
 #include "ScriptDataTestSupport.h"
+#include "support/AudioFundamental.h"
 
 #include "Generator.h"
 #include "PlatformConfig.h"
@@ -568,6 +569,7 @@ TEST_F(AudioMixerRuntimeTest, MetersVolumesMuteAndLowPass) {
 TEST_F(AudioMixerRuntimeTest, RememberedParametersComeBackWhenTheMixerLoads) {
     loadMusicMixer(22000.0f, true);
     ASSERT_TRUE(AudioMixer::setFloat("MusicVolume", -80.0f));
+    ASSERT_TRUE(AudioMixer::setFloat("lowPassCutoff", 525.0f));
     EXPECT_FALSE(UserSettings::hasKey("audio.mixer.MusicVolume")) << "written at the end of the frame";
     AudioMixer::update(0.0, 0.0);
     ASSERT_TRUE(UserSettings::hasKey("audio.mixer.MusicVolume"));
@@ -1522,7 +1524,7 @@ TEST_F(AudioSourceTest, A2DSceneMovingInPixelsHasNoDoppler) {
         camera(view, type, Vector3(0, 0, 1), Vector3(0, 0, 0), 0, 800, 0, 600);
         for (double fps : {30.0, 60.0}) {
             SCOPED_TRACE(fps);
-            // a sprite crossing the screen at 600 px/s
+            // Below the teleport threshold so the 2D guard alone suppresses Doppler.
             AudioSource sound = source3d();
             Vector3 at(100, 300, 0);
             place(sound, at);
@@ -1532,7 +1534,7 @@ TEST_F(AudioSourceTest, A2DSceneMovingInPixelsHasNoDoppler) {
             const unsigned int handle = sound.getComponent<AudioSourceComponent>().handle;
             ASSERT_NE(handle, 0u);
             for (int i = 0; i < 5; i++) {
-                at.x += (float)(600.0 / fps);
+                at.x += (float)(120.0 / fps);
                 place(sound, at);
                 step(1.0 / fps);
             }
@@ -2192,13 +2194,13 @@ TEST_F(AudioSourceTest, AnOccludedSourceIsMuffledFromItsFirstFrame) {
 TEST_F(AudioSourceTest, ASoundAfterASilenceStartsWithoutADopplerJump) {
     camera(scene, CameraType::CAMERA_PERSPECTIVE, Vector3(0, 0, 0), Vector3(0, 0, -1));
     AudioSource sound = source3d();
-    place(sound, Vector3(0, 0, -100));
+    place(sound, Vector3(0, 0, -12));
     sound.setLooping(true);
     sound.play();
     step(kFrame60);
     sound.stop();
     run(1.0, kFrame60);
-    // it went far while silent, and plays the frame it arrives
+    // A two-metre move while silent would be audible without resetting the previous position.
     place(sound, Vector3(0, 0, -10));
     sound.play();
     step(kFrame60);
@@ -2316,33 +2318,6 @@ TEST_F(AudioSourceTest, AFarAway3DOneShotEndsOnTime) {
 
 namespace {
 
-    // the fundamental of channel 0 of interleaved stereo, Hz: the first lag whose normalised
-    // autocorrelation is within 10 % of the best, refined by a parabola
-    double pitchShiftHeardHz(const std::vector<float>& stereo, size_t first, size_t frames, double rate) {
-        const int minLag = (int)(rate / 1000.0);
-        const int maxLag = (int)(rate / 50.0);
-        std::vector<double> score((size_t)maxLag + 2, 0.0);
-        double best = 0.0;
-        for (int lag = minLag - 1; lag <= maxLag + 1; lag++) {
-            double dot = 0.0, e0 = 0.0, e1 = 0.0;
-            for (size_t i = 0; i < frames; i++) {
-                const double a = stereo[(first + i) * 2];
-                const double b = stereo[(first + i + (size_t)lag) * 2];
-                dot += a * b;
-                e0 += a * a;
-                e1 += b * b;
-            }
-            score[(size_t)lag] = dot / std::sqrt(e0 * e1 + 1e-30);
-            if (lag >= minLag && lag <= maxLag) best = std::max(best, score[(size_t)lag]);
-        }
-        int lag = minLag;
-        while (lag < maxLag && score[(size_t)lag] < 0.9 * best) lag++;
-        while (lag < maxLag && score[(size_t)lag + 1] > score[(size_t)lag]) lag++;
-        const double left = score[(size_t)lag - 1], middle = score[(size_t)lag], right = score[(size_t)lag + 1];
-        const double denominator = left - 2.0 * middle + right;
-        return rate / ((double)lag + (denominator != 0.0 ? 0.5 * (left - right) / denominator : 0.0));
-    }
-
     const char* pitchShiftMixer = R"({"format": "jasperengine.mixer", "groups": [
         {"id": "00000001", "name": "Master"},
         {"id": "00000002", "name": "Voice", "parent": "00000001",
@@ -2385,8 +2360,11 @@ TEST_F(AudioMixerRuntimeTest, APitchShifterGroupKeepsTheSpeedAndReportsItsDelay)
         std::copy(block.begin(), block.begin() + count * 2, out.begin() + (std::ptrdiff_t)(done * 2));
     }
     // an octave down, and the clip still plays at its speed: it has not ended after 1 s of 1.5 s
-    EXPECT_NEAR(pitchShiftHeardHz(out, (size_t)(0.3 * rate), (size_t)(0.4 * rate), rate), 110.0, 1.1);
+    EXPECT_NEAR(jasperengine::test::fundamentalHz(out, 2, (size_t)(0.3 * rate), (size_t)(0.4 * rate), rate), 110.0, 1.1);
     EXPECT_TRUE(voice.isPlaying());
+    // Playing more slowly would also leave the clip active.
+    scene->getSystem<AudioSystem>()->update(0.0);
+    EXPECT_NEAR(voice.getPlayingTime(), 1.0, 1.0 / rate);
 
     // its average delay counts in the group's latency (audio_mixer get latency_ms, getOutputLatency)
     const unsigned int delay = AudioMixer::getGroupLatencyFrames("Voice");

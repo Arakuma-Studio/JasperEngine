@@ -118,8 +118,7 @@ namespace {
             scene.fixedUpdate(kResidencyDt);
             jasperengine::Input::endFixedStep();
             Engine::onUpdate.call();
-            if (jasperengine::jobs::hasSystem() && jasperengine::jobs::system().isSingleThreaded()) jasperengine::jobs::system().pump(4.0);
-            scene.getSystem<TerrainWorldSystem>()->pump(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+            pump(kResidencyDt);
             resolveTransforms();
             culling->update(kResidencyDt);
             Engine::onPostUpdate.call();
@@ -190,7 +189,8 @@ TEST(TerrainWorldResidency, IsAreaLoadedNoAlloc){
     TerrainWorldRuntime* runtime = world.runtime();
     ASSERT_TRUE(runtime);
     ASSERT_TRUE(world.pumpUntil([&] { return runtime->isReady(); }));
-    // one tile in memory, the others Cold
+    // Before any focus, the present tile is cold. A pump can later load several tiles at once.
+    EXPECT_FALSE(runtime->isAreaLoaded(32.0f, 32.0f, 1.0f));
     runtime->addFocus(10.0f, 10.0f);
     ASSERT_TRUE(world.pumpUntil([&] { return runtime->resident(jasperengine::terraincore::TileCoord(0, 0)) != nullptr; }));
     const float size = runtime->lattice().tileSize();

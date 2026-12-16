@@ -584,6 +584,11 @@ async def test_a_stroke_never_lands_in_another_scene(ed: Editor):
     """R66, R70: a tool in another scene's view refuses the Active Tilemap of this one: its stroke
     edited this scene's layer and went to the other scene's undo history"""
     sid = STATE["scene"]
+    # Paint belongs to a view, but starting it also resets the active layer to that scene.
+    # Arm the empty view first, then choose the other scene's layer and brush.
+    other = (await ed.call("create_scene", name="Other", type="2d"))["scene"]["id"]
+    await ed.call("select_scene", scene=other)
+    await ed.call("run_command", id="tilePalette.paint")
     await ed.call("select_scene", scene=sid)
     await ed.call("select_entities", scene=sid, entities=[STATE["layer"]])
     await ui_input.frames(ed, 4)
@@ -592,11 +597,9 @@ async def test_a_stroke_never_lands_in_another_scene(ed: Editor):
     before = await cells(ed)
     # the Palette follows the selected scene's Grid: closed, the Active Tilemap stays this scene's
     await close_window(ed, PALETTE)
-    other = (await ed.call("create_scene", name="Other", type="2d"))["scene"]["id"]
     try:
         await ed.call("select_scene", scene=other)
         await ui_input.frames(ed, 6)
-        await ed.call("run_command", id="tilePalette.paint")
         view = (await ed.call_raw("screenshot", {"view": "scene", "scene": other, "max_width": 0})).structured["view_rect_in_window"]
         await ui(ed).click(ui(ed).at(view, (view["width"] / 2, view["height"] / 2)))
         await ui_input.frames(ed, 4)

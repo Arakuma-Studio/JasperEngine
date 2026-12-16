@@ -12,6 +12,7 @@ import asyncio
 import json
 from pathlib import Path
 
+import ui_input
 from harness import Editor
 
 CI = True
@@ -63,7 +64,7 @@ async def test_default_filter_mode_reaches_runtime_textures(ed: Editor):
             filter_mode = json.loads(game_json.read_text()).get("canvas", {}).get("defaultFilterMode")
             if filter_mode == "point":
                 break
-        await ed.call("wait", frames=10)
+        await ui_input.frames(ed, 10)
     ed.check_eq(filter_mode, "point", "the compiled game's game.json names Default Filter Mode point")
 
     await ed.call("set_project_settings", values={"graphics.default_filter_mode": "bilinear"})

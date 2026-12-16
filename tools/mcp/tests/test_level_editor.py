@@ -121,6 +121,8 @@ async def select(ed: Editor, *names: str) -> None:
 async def make_world(ed: Editor, layout: str) -> None:
     """A scene with a Level World of `layout` holding A (with a Grid of one-unit cells) and B beside
     it, A selected, the camera on them"""
+    if "scene" not in STATE:
+        await prepare_tileset(ed)
     made = await ed.call("create_scene", name=f"Levels {layout}", type="2d")
     sid = made["scene"]["id"]
     STATE["scene"] = sid
@@ -268,7 +270,7 @@ async def exercise(ed: Editor, layout: str) -> None:
     ed.check_eq(await rects(ed), start, f"{layout}: undo takes the copy away")
 
 
-async def test_free_layout(ed: Editor):
+async def prepare_tileset(ed: Editor):
     if not ed._xvfb or not ed._xvfb.display:
         skip("needs the harness Xvfb")
     await ed.call("tool_groups", enable=["tilemaps", "editor_ux"])
@@ -279,6 +281,8 @@ async def test_free_layout(ed: Editor):
     ui(ed).focus()
     await ui_input.frames(ed, 6)
 
+
+async def test_free_layout(ed: Editor):
     await exercise(ed, "free")
     # Free snaps to another Level's edge before a cell: 21 units up brings A's bottom 1 from B's top
     await select(ed, "A")
@@ -517,6 +521,8 @@ async def test_a_line_pushed_under_the_inspectors_edge_is_scrolled_to(ed: Editor
     warning arriving in the background) pushes the line under the Inspector's bottom edge, where it is clipped and
     no UIProbe item: waiting never brought it back. ui_input's wait_probe scrolls to an item the probe lists as
     clipped."""
+    if "scene" not in STATE:
+        await make_world(ed, "grid")
     sid = STATE["scene"]
     await ed.call("create_entity", scene=sid, type="empty", name="Pushed World", select=False, components=["levelworld"])
     await select(ed, "Pushed World")

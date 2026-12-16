@@ -197,7 +197,7 @@ namespace jasperengine { namespace test {
             terrainComponent.needUpdateTexture = true;
         }
 
-        bool render(){
+        bool render(int extraFrames = 3){
             GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
             Scene* current = &scene;
             // a tier or a feature swaps the variant while the old one draws (needVariantReload): the frame
@@ -216,7 +216,7 @@ namespace jasperengine { namespace test {
                 return true;
             };
             const bool ready = GpuEnvironment::runFrames(settled, 600);
-            GpuEnvironment::drawFrames(3);
+            GpuEnvironment::drawFrames(extraFrames);
             return ready && settled();
         }
 

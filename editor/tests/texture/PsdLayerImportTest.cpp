@@ -245,8 +245,10 @@ TEST(PsdLayerImportTest, ADamagedCachedSheetIsImportedAgain) {
     jasperengine::test::TestTempDir dir("psd-damaged-sheet");
     Project project;
     project.setSkipProjectLock(true);
-    std::string error;
-    ASSERT_TRUE(project.createProjectAt(dir.path() / "Game", "Game", &error)) << error;
+    const std::filesystem::path root = dir.path() / "Game";
+    std::filesystem::create_directories(root / "assets");
+    std::ofstream(root / "project.yaml") << "name: Game\nassetsDir: assets\n";
+    ASSERT_TRUE(project.loadProject(root, false));
     const std::filesystem::path psd = project.getAssetsPath() / "art" / "hero.psd";
     std::filesystem::create_directories(psd.parent_path());
     const std::vector<uint8_t> bytes = bytesOf(character("Hat", false));

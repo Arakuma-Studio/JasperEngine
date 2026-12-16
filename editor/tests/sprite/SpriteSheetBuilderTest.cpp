@@ -17,6 +17,7 @@
 #include "Project.h"
 #include "Scene.h"
 #include "Workspace.h"
+#include "io/AtomicFile.h"
 #include "component/SpriteComponent.h"
 #include "sprite/SpriteSheetPool.h"
 #include "subsystem/MeshSystem.h"
@@ -365,10 +366,9 @@ TEST(SpriteSheetBuilder, ATabSceneLoadsItsSpritesSheetFrames) {
         ASSERT_TRUE(authoring->saveSceneNow(scene->id, {}, &error)) << error;
     }
     editor::test::closeProject(*authoring);
-    {
-        std::ofstream workspace(editor::Workspace::getUserDirectory(root) / "workspace.yaml");
-        workspace << "tabs:\n  - type: scene\n    filepath: scenes/Main.scene\n";
-    }
+    const auto workspace = io::writeFileAtomic(editor::Workspace::getUserDirectory(root) / "workspace.yaml",
+        "tabs:\n  - type: scene\n    filepath: scenes/Main.scene\n");
+    ASSERT_TRUE(workspace.ok()) << workspace.message;
     SpriteSheetPool::invalidate(texture);
 
     reopened = std::make_unique<editor::Project>();

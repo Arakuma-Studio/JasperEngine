@@ -116,7 +116,7 @@ async def test_skybox_cube_faces(ed: Editor):
     scene = (await ed.call("create_scene", name="CubeFaces", type="3D"))["scene"]["id"]
     sky = (await ed.call("create_entity", scene=scene, type="skybox", name="FacesSky"))["entity_id"]
     await ed.call("set_properties", scene=scene, entity=sky, values={"skybox": {"texture": {"cube": faces}}})
-    await ed.call("wait", frames=10)
+    await ed.screenshot("scene", scene=scene, max_width=64)
     texture = (await ed.call("get_entity", scene=scene, entity=sky, components=["skybox"]))["components"]["skybox"]["texture"]
     ed.check(isinstance(texture, dict), f"a cube map value: {texture!r}")
     ed.check_eq(texture.get("cube"), faces, "the faces read back by name")
@@ -128,7 +128,7 @@ async def test_skybox_cube_faces(ed: Editor):
     ed.check_eq(stored, [[f"{name}.png" for name in names]], "the file's paths are the faces in index order, +X first")
 
     await ed.call("set_properties", scene=scene, entity=sky, values={"skybox": {"texture": texture}})
-    await ed.call("wait", frames=10)
+    await ed.screenshot("scene", scene=scene, max_width=64)
     again = (await ed.call("get_entity", scene=scene, entity=sky, components=["skybox"]))["components"]["skybox"]["texture"]
     ed.check(isinstance(again, dict), f"the re-written cube map still loads: {again!r}")
     ed.check_eq(again.get("cube"), faces, "the read value round-trips")

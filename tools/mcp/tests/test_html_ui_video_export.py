@@ -13,15 +13,14 @@
 Runs on a scratch copy of the fixture project.
 """
 
-import asyncio
 import json
 import os
 import shutil
-import time
 from pathlib import Path
 
 import build_cache
 from harness import Editor, REPO, skip
+from job_result import wait_job
 from htmlui_pixels import count_near
 
 # the Desktop player test builds with the run's prebuilt glcore runtime (tools/mcp/build_cache.py)
@@ -69,23 +68,12 @@ def cooked_sources(assets: Path) -> set:
 BARS = [(191, 191, 0), (0, 191, 191), (191, 0, 191)]
 
 
-async def wait_job(ed: Editor, job_id: str, timeout: float, poll: float = 3.0) -> dict:
-    deadline = time.monotonic() + timeout
-    while True:
-        job = await ed.call("get_job", job_id=job_id, log_lines=10)
-        if job["status"] != "running":
-            return job
-        if time.monotonic() > deadline:
-            ed.fail(f"job {job_id} still running after {timeout}s: {job}")
-        await asyncio.sleep(poll)
-
-
 async def export_source(ed: Editor, out: Path, platform: str = "linux", **args):
     raw = await ed.call_raw("build_project", {"mode": "source", "output_dir": str(out), "platform": platform,
-                                              "overwrite": True, "timeout_seconds": 900, **args})
+                                              "overwrite": True, "timeout_seconds": 30, **args})
     r = raw.value
-    if isinstance(r, dict) and r.get("status") == "running":
-        r = await wait_job(ed, r["job_id"], 900)
+    if isinstance(r, dict) and r.get("status") in ("running", "pending"):
+        r = await wait_job(ed, r)
     return raw, r
 
 
@@ -163,8 +151,8 @@ async def test_desktop_build_plays_the_video(ed: Editor):
     # what runs is the game: the prebuilt player (the compile path is test_build.py's)
     runtime = await build_cache.player_runtime(ed, "glcore", "release")
     out = ed.scratch.root / "export-video-desktop"
-    r = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
-    job = r if r["status"] != "running" else await wait_job(ed, r["job_id"], TIMEOUT - 300, poll=5.0)
+    r = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=30)
+    job = await wait_job(ed, r)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     ed.check_eq((job["result"]["method_used"], job["result"]["player_id"]), ("prebuilt", runtime.name), f"{job}")
     # the player's own frames, 4 and 5 s of its clock (1/60 s frames) after the one that logs

@@ -199,6 +199,7 @@ TEST(VoxelEdit, OpsMatchAnalytic) {
         EXPECT_EQ(materialSlotB(painted), 5);
         EXPECT_EQ(materialWeightB(painted), 128);
         EXPECT_EQ(store.materialAt(0, 60, 32, 32), 0);
+        EXPECT_EQ(store.materialAt(0, 41, 41, 32), 0) << "inside the bounds, outside the sphere";
         // A second identical call changes nothing
         const EditResult again = applyEdit(store, std::span<const EditOp>(&op, 1));
         EXPECT_EQ(again.voxelsChanged, 0);
@@ -431,6 +432,7 @@ TEST(VoxelSample, GetMaterialAfterPaint) {
     EXPECT_EQ(sample.second, 0);
     EXPECT_EQ(sample.weight, 255 - 191);
     EXPECT_EQ(materialAtPoint(store, Vec3d{5.0, 5.0, 5.0}).slot, 0);
+    EXPECT_EQ(materialAtPoint(store, Vec3d{36.0, 36.0, 32.0}).slot, 0) << "inside the bounds, outside the sphere";
 }
 
 TEST(VoxelSample, HashIsIndependentOfRepresentation) {

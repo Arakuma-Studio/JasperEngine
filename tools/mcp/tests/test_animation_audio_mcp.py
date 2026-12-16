@@ -13,7 +13,6 @@ from harness import Editor
 
 EDITOR = {"create": True, "name": "Animation Audio MCP"}
 CI = True
-TIMEOUT = 600
 
 CLIP = "anim/walk.anim"      # a new project's assets folder is the project folder
 EVENT = "events/steps.soundevent"

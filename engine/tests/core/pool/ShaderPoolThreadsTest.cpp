@@ -27,6 +27,8 @@
 
 #include "sokol_gfx.h"
 
+#include "jobs/Primitives.h"
+
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -83,7 +85,8 @@ TEST(ShaderPoolThreads, OneThreadAsksForVariantsWhileAnotherLetsThemGo){
 
     std::atomic<bool> done{false};
     std::atomic<int> nulls{0};
-    std::thread strand([&done, &nulls](){
+    jobs::Event heldFirst, inspected;
+    std::thread strand([&](){
         std::vector<std::shared_ptr<ShaderRender>> held;
         for (int round = 0; round < rounds; round++){
             for (int i = 0; i < variants; i++){
@@ -93,11 +96,19 @@ TEST(ShaderPoolThreads, OneThreadAsksForVariantsWhileAnotherLetsThemGo){
                 if (round % 8 == 0)
                     held.push_back(std::move(shader));
             }
+            if (round == 0){
+                heldFirst.set();
+                inspected.wait();
+            }
             if (round % 8 == 7)
                 held.clear();
         }
         done.store(true);
     });
+    heldFirst.wait();
+    ShaderPool::remove(ShaderType::BLIT, BF18_PROPERTIES);
+    EXPECT_EQ(ShaderPool::getShaderState(ShaderPool::getShaderKey(ShaderType::BLIT, BF18_PROPERTIES)), ResourceLoadState::Loading);
+    inspected.set();
     while (!done.load()){
         for (int i = 0; i < variants; i++){
             (void)ShaderPool::isShaderReady(ShaderType::BLIT, BF18_PROPERTIES + i);
@@ -193,9 +204,8 @@ TEST(ShaderPoolThreadsGpu, APreviewLoadsWhileTheMainThreadFreesGpuObjectsOutside
     std::mutex finishedMutex;
     std::deque<Preview*> finished;
     std::atomic<bool> strandDone{false};
-    std::atomic<bool> stop{false};
     std::thread strand([&](){
-        for (int i = 0; i < previews && !stop; i++){
+        for (int i = 0; i < previews; i++){
             Preview* preview = nullptr;
             {
                 Engine::AsyncThreadScope loadScope;
@@ -234,12 +244,7 @@ TEST(ShaderPoolThreadsGpu, APreviewLoadsWhileTheMainThreadFreesGpuObjectsOutside
         }
     };
 
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10);
     while (!strandDone.load()){
-        if (std::chrono::steady_clock::now() > deadline){
-            ADD_FAILURE() << "the strand's previews never finished";
-            stop.store(true);
-        }
         GpuEnvironment::drawFrames(1);
 
         // outside a frame from here on
@@ -414,26 +419,24 @@ TEST(ShaderPoolThreadsGpu, AVariantLetGoBeforeTheQueueThatMakesItRuns){
     for (const bool mainThreadLetsGo : {false, true}){
         ShaderPool::remove(ShaderType::BLIT, 0);
         ASSERT_EQ(ShaderPool::getShaderState(ShaderPool::getShaderKey(ShaderType::BLIT, 0)), ResourceLoadState::NotStarted);
-        std::atomic<bool> queued{false};
-        std::atomic<bool> letGo{false};
+        jobs::Event queued, letGo;
         std::atomic<bool> done{false};
         std::thread strand([&](){
             {
                 Engine::AsyncThreadScope scope;
                 // (compiled at runtime on some backends: a later get() queues it)
-                const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+                const auto key = ShaderPool::getShaderKey(ShaderType::BLIT, 0);
                 {
                     std::shared_ptr<ShaderRender> shader = ShaderPool::get(ShaderType::BLIT, 0);
-                    while (!shader->loading.load() && std::chrono::steady_clock::now() < deadline){
+                    while (!shader->loading.load() && ShaderPool::getShaderState(key) == ResourceLoadState::Loading){
                         std::this_thread::yield();
                         shader = ShaderPool::get(ShaderType::BLIT, 0);
                     }
                     EXPECT_TRUE(shader->loading.load());
                 }
                 if (mainThreadLetsGo){
-                    queued.store(true);
-                    while (!letGo.load())
-                        std::this_thread::yield();
+                    queued.set();
+                    letGo.wait();
                 }else{
                     ShaderPool::remove(ShaderType::BLIT, 0);
                 }
@@ -441,10 +444,9 @@ TEST(ShaderPoolThreadsGpu, AVariantLetGoBeforeTheQueueThatMakesItRuns){
             done.store(true);
         });
         if (mainThreadLetsGo){
-            while (!queued.load())
-                std::this_thread::yield();
+            queued.wait();
             ShaderPool::remove(ShaderType::BLIT, 0);
-            letGo.store(true);
+            letGo.set();
         }
         // the batch runs here
         while (!done.load())

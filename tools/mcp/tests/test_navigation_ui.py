@@ -17,7 +17,6 @@ from ui_input import Ui
 
 CI = True
 EDITOR = {"xvfb": "harness", "create": True, "name": "Navigation UI", "ui_probe": True}
-TIMEOUT = 600
 
 
 async def brush_size(ed: Editor, ui: Ui) -> int | None:

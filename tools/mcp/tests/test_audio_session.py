@@ -62,7 +62,7 @@ async def test_arm_false_then_no_session(ed: Editor):
 
 
 async def test_no_device_captures_and_stop_says_so(ed: Editor):
-    started = await ed.call("play", action="start", scene=STATE["scene"], fixed_fps=60)
+    started = await ed.call("play", action="start", scene=STATE["scene"], fixed_fps=60, auto_pause=True, render=False)
     ed.check("audio_session" in started["audio_capture"]["next"], f"play start says where the numbers are: {started}")
     await ed.call("wait", frames=5)
     live = await ed.call("audio_session", action="status")
@@ -73,7 +73,7 @@ async def test_no_device_captures_and_stop_says_so(ed: Editor):
     current = await ed.call("audio_session", action="report", session="current", image=False)
     ed.check_eq(current["capture"]["state"], "capturing", "a live session reads")
     ed.check(current["voices"]["started"] >= 1, f"{current['voices']}")
-    r = await ed.call_raw("play", {"action": "stop"})
+    r = await ed.call_raw("play", {"action": "stop", "auto_pause": False, "render": True})
     audio = r.structured["audio"]
     for key in ("session", "duration_s", "integrated_lufs", "momentary_max", "true_peak_dbtp", "voices_started", "voices_peak", "markers", "warnings", "next"):
         ed.check(key in audio, f"{key} in {audio}")

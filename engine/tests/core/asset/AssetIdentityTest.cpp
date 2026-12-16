@@ -139,6 +139,7 @@ TEST(AssetRef, BehavesAsItsPath) {
     EXPECT_EQ(std::filesystem::path(ref).filename().string(), "hit.wav");
     // a reference is its path and its GUID
     EXPECT_NE(ref, AssetRef("sounds/hit.wav"));
+    EXPECT_NE(AssetRef("sounds/hit.wav"), AssetRef("sounds/miss.wav"));
 }
 
 TEST(ShaderRef, CarriesBothFiles) {

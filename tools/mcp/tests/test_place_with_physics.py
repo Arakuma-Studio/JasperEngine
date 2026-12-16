@@ -28,8 +28,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import os
-import subprocess
 from pathlib import Path
 
 import yaml
@@ -39,7 +37,8 @@ import ui_input
 from htmlui_pixels import decode_png
 
 # a harness Xvfb: test_waits_for_a_scene_view_gesture drives the Scene view with xdotool
-EDITOR = {"create": True, "name": "PhysicsPlacement", "xvfb": "harness"}
+HOLD = ".job-hold"
+EDITOR = {"create": True, "name": "PhysicsPlacement", "xvfb": "harness", "env": {"JASPER_TEST_JOB_HOLD": HOLD}}
 CI = True
 TIMEOUT = 900
 
@@ -110,13 +109,13 @@ async def scene_modified(ed: Editor) -> bool:
     return next(s for s in scenes["scenes"] if s["selected"])["modified"]
 
 
-async def wait_job(ed: Editor, job: str, seconds: float = 300) -> dict:
-    for _ in range(int(seconds / 0.1)):
+async def wait_job(ed: Editor, job: str, updates: int = 3000) -> dict:
+    # Each get_job runs on an editor frame, where the placement takes its next step.
+    for _ in range(updates):
         state = await ed.call("get_job", job_id=job)
         if state["status"] != "running":
             return state
-        await asyncio.sleep(0.1)
-    fail(f"job {job} still running after {seconds} s")
+    fail(f"job {job} still running after {updates} updates")
     return {}
 
 
@@ -322,25 +321,58 @@ async def test_prefab_overrides_recorded(ed: Editor):
     await ed.call("delete_entities", entities=["Shelf", "Shelf2"])
 
 
+@contextlib.contextmanager
+def hold_placement(ed: Editor):
+    marker = ed.project / HOLD
+    marker.touch()
+    try:
+        yield
+    finally:
+        marker.unlink(missing_ok=True)
+
+
+@contextlib.asynccontextmanager
+async def running_apply(ed: Editor, **args):
+    with hold_placement(ed):
+        started = await ed.call("place_with_physics", apply=True, wait=False, **args)
+        job = started["job_id"]
+        # The placement world has read the scene and is still live.
+        for _ in range(2000):
+            state = await ed.call("get_job", job_id=job)
+            if state["status"] != "running" or state["message"].startswith("step "):
+                break
+        check(state["status"] == "running" and state["message"].startswith("step "), f"simulation in progress: {state}")
+        yield job
+
+
 async def test_job_progress_and_cancel(ed: Editor):
-    # a slow rain of cubes onto an empty corner of the floor: long enough to watch and cancel
+    # A slow rain of cubes onto an empty corner of the floor gives several progress updates.
     rain = [{"name": f"Rain{i}", "type": "cube", "position": [15 + (i % 6) * 1.5, 4 + i * 1.2, 12 + (i // 6) * 1.5]} for i in range(60)]
     await ed.batch([("create_entity", item) for item in rain])
     names = [item["name"] for item in rain]
     before = await poses(ed, names[:5])
     args = {"entities": names, "gravity": [0, -0.4, 0], "max_seconds": 120}
-    r = await ed.call_raw("place_with_physics", {**args, "wait": False})
-    check(not r.is_error, r.text)
-    v = r.structured
+    # Sample on the editor thread so a slow client cannot miss the first steps.
+    # The first frame queues the job, the next builds its world, then it advances once per frame.
+    calls = [("place_with_physics", {**args, "wait": False})]
+    for frames in (2, 1, 1, 1):
+        calls.extend([("wait", {"frames": frames, "console_limit": 0}), ("get_job", {})])
+    batch = await ed.batch(calls)
+    check(batch["failed"] == 0, f"placement and progress: {batch['results'][-1]['text']}")
+    v = batch["results"][0]["structured"]
     check(v.get("status") == "running" and v.get("job_id"), f"wait: false returns a job: {v}")
+    early = []
+    for snapshot in batch["results"][2::2]:
+        jobs = {j["job_id"]: j for j in snapshot["structured"]["jobs"]}
+        check(v["job_id"] in jobs, f"missing placement {v['job_id']} among {list(jobs)}")
+        early.append(jobs[v["job_id"]])
     progress = []
-    while True:
-        state = await ed.call("get_job", job_id=v["job_id"])
+    for i in range(ui_input.LOADING_FRAMES):
+        state = early[i] if i < len(early) else await ed.call("get_job", job_id=v["job_id"])
         if state["status"] != "running":
             break
         check(state["kind"] == "place_with_physics" and "preview" in state["title"], f"the job: {state}")
         progress.append((state["progress"], state["message"]))
-        await asyncio.sleep(0.05)
     check(state["status"] == "succeeded" and state["result"]["state_hash"], f"the job finishes with the result: {state}")
     # allowed to finish, every cube comes to rest on the floor or on another cube
     rained = state["result"]
@@ -353,44 +385,28 @@ async def test_job_progress_and_cancel(ed: Editor):
     check(len(stepping) >= 3, f"progress while it ran (\"step k/n, a of b asleep\"): {progress[:5]}")
     check(all(0.0 <= p <= 1.0 for p, _ in stepping) and stepping[-1][0] >= stepping[0][0], f"progress grows: {stepping}")
     check(any("asleep" in m for _, m in stepping), f"{stepping[:3]}")
-    # wait with a short timeout_seconds: the call returns the running job. How long a run takes is the
-    # machine's (on a fast CPU the rain can settle within the 1 s): more rain until one outlasts it,
-    # and the runs below get the same rain to be stopped in
-    for more in range(5):
-        r = await ed.call_raw("place_with_physics", {**args, "seed": 4, "timeout_seconds": 1})
-        if r.structured.get("status") == "running":
-            break
-        rain = [{"name": f"Rain{i}", "type": "cube", "position": [15 + (i % 6) * 1.5, 4 + i * 1.2, 12 + (i // 6) * 1.5]}
-                for i in range(len(names), len(names) * 2)]
-        await ed.batch([("create_entity", item) for item in rain])
-        names += [item["name"] for item in rain]   # (args holds the same list)
-    check(r.structured.get("status") == "running" and r.structured.get("job_id"), f"a run longer than the timeout: {r.structured}")
-    await wait_job(ed, r.structured["job_id"], 600)
 
     # another seed than the preview's: not its stored result, a run to cancel
-    r = await ed.call_raw("place_with_physics", {**args, "seed": 2, "apply": True, "wait": False})
-    job = r.structured["job_id"]
-    cancel = await ed.call("cancel_job", job_id=job)
-    check("ancel" in json.dumps(cancel), f"cancel_job: {cancel}")
-    state = await wait_job(ed, job, 60)
+    async with running_apply(ed, seed=2, **args) as job:
+        cancel = await ed.call("cancel_job", job_id=job)
+        check(cancel.get("cancel_requested") is True, f"cancel_job: {cancel}")
+    state = await wait_job(ed, job, 600)
     check(state["status"] == "cancelled" and "nothing was changed" in state["message"], f"cancelled: {state}")
     check(await poses(ed, names[:5]) == before, "a cancelled apply changes nothing")
 
     # a structural edit while it runs: the run is abandoned (its world no longer matches the scene)
-    r = await ed.call_raw("place_with_physics", {**args, "seed": 3, "apply": True, "wait": False})
-    job = r.structured["job_id"]
-    await ed.call("create_entity", name="Intruder", type="cube", position=[40, 0.5, 40])
-    state = await wait_job(ed, job, 60)
+    async with running_apply(ed, seed=3, **args) as job:
+        await ed.call("create_entity", name="Intruder", type="cube", position=[40, 0.5, 40])
+    state = await wait_job(ed, job, 600)
     check(state["status"] == "failed" and "scene changed" in state["message"], f"the scene changed during the run: {state}")
     check(await poses(ed, names[:5]) == before, "nothing committed")
     await ed.call("delete_entities", entities=["Intruder"])
 
     # Play starting during a run fails it
-    r = await ed.call_raw("place_with_physics", {**args, "seed": 5, "apply": True, "wait": False})
-    job = r.structured["job_id"]
-    await ed.call("play", action="start")
+    async with running_apply(ed, seed=5, **args) as job:
+        await ed.call("play", action="start")
     try:
-        state = await wait_job(ed, job, 60)
+        state = await wait_job(ed, job, 600)
     finally:
         await ed.call("play", action="stop")
     check(state["status"] == "failed" and "Play mode started" in state["message"], f"Play started during the run: {state}")
@@ -408,6 +424,28 @@ async def test_refused_during_play(ed: Editor):
     check(await poses(ed, ["Crate"]) == {"Crate": S["start"]["Crate"]}, "nothing changed")
 
 
+@contextlib.asynccontextmanager
+async def capture_in_progress(ed: Editor, **args):
+    """Hold the screenshot while the client acts on the preview or committed poses."""
+    capturing = asyncio.Event()
+
+    async def progress(done, total, message):
+        if "screenshot" in (message or ""):
+            capturing.set()
+
+    with hold_placement(ed):
+        call = asyncio.create_task(ed.call_raw("place_with_physics", {"entities": ["Crate"], "screenshot": True, **args},
+                                               progress=progress))
+        call.add_done_callback(lambda _: capturing.set())
+        await capturing.wait()
+        if call.done():
+            fail(f"placement ended before its screenshot could be acted on: {(await call).text}")
+        jobs = (await ed.call("get_job"))["jobs"]
+        running = [j for j in jobs if j["kind"] == "place_with_physics" and j["status"] == "running"]
+        check(len(running) == 1, f"one placement in progress: {jobs}")
+        yield call, running[0]["job_id"]
+
+
 async def test_screenshot(ed: Editor):
     before = await ed.call("get_entity", entity="Crate")
     r = await place(ed, entities=["Crate"], screenshot=True)
@@ -422,58 +460,33 @@ async def test_screenshot(ed: Editor):
     w, _, _, _ = decode_png(r.images[0][0])
     check(w <= 320, f"max_width: {w}")
 
-    # a save while the preview poses are shown: the file gets the real poses. The capture lasts a few
-    # frames, milliseconds on a GPU, so the call runs until a save lands in it: its result says so
-    # (the poses were put back for the save, "the current scene")
+    # Save when the preview poses are shown. The file gets the real poses.
     scene_file = ed.project / "scenes" / "Placement.scene"
-    landed = False
-    for attempt in range(100):
-        shot = asyncio.ensure_future(ed.call_raw("place_with_physics", {"entities": ["Crate"], "screenshot": True}, timeout=600))
-        while not shot.done():
-            await ed.call("save_scene")
-            check(saved_position(scene_file, "Crate") == [-10, 3, 0], f"attempt {attempt}: the file holds the Crate's own pose")
-        r = await shot
-        check(not r.is_error, r.text)
-        landed = r.structured["screenshot"]["shows"] == "the current scene"
-        if landed:
-            break
-    check(landed, f"a save landed in the capture: {r.structured['screenshot']}")
+    async with capture_in_progress(ed) as (shot, _):
+        await ed.call("save_scene")
+    r = await shot
+    check(not r.is_error, r.text)
+    check(saved_position(scene_file, "Crate") == [-10, 3, 0], "the file holds the Crate's own pose")
+    check(r.structured["screenshot"]["shows"] == "the current scene", f"a save landed in the capture: {r.structured['screenshot']}")
     check(near((await world(ed, "Crate"))[0], [-10, 3, 0], 1e-6), "the Crate is where it was")
 
-    # the call cancelled while the image is taken: the job still ends and the poses go back
-    seen = False
-    for attempt in range(40):
-        call = asyncio.ensure_future(ed.call_raw("place_with_physics", {"entities": ["Crate"], "screenshot": True, "max_seconds": 30}, timeout=600))
-        job = None
-        for _ in range(500):
-            jobs = await ed.call("get_job")
-            running = [j for j in jobs["jobs"] if j["kind"] == "place_with_physics" and j["status"] == "running"]
-            if running and "screenshot" in running[0].get("message", ""):
-                job = running[0]["job_id"]
-                call.cancel()
-                break
-            if call.done():
-                break
-            await asyncio.sleep(0.005)
-        with contextlib.suppress(BaseException):
+    # The call is cancelled while the image is taken. The job still ends and the poses go back.
+    async with capture_in_progress(ed, max_seconds=30) as (call, job):
+        call.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
             await call
-        if job:
-            state = await wait_job(ed, job, 60)
-            if state["status"] == "succeeded" and "error" in state["result"].get("screenshot", {}):
-                check("call ended" in state["result"]["screenshot"]["error"], f"{state['result']['screenshot']}")
-                seen = True
-        after = await ed.call("get_entity", entity="Crate")
-        check(after["world"] == before["world"], f"attempt {attempt}: the preview poses went back")
-        if seen:
-            break
-    check(seen, "a call cancelled during the capture ended its job without an image")
+        state = await wait_job(ed, job, 600)
+    check(state["status"] == "succeeded" and "call ended" in state["result"]["screenshot"].get("error", ""),
+          f"a call cancelled during the capture ended its job without an image: {state}")
+    after = await ed.call("get_entity", entity="Crate")
+    check(after["world"] == before["world"], "the preview poses went back")
 
     # apply with a screenshot shows the committed poses; wait: false has no image to return
     r = await place(ed, entities=["Crate"], apply=True, screenshot=True)
     check(len(r.images) == 1 and r.structured["screenshot"]["shows"] == "the committed poses", f"{r.structured.get('screenshot')}")
     await ed.call("undo")
     r = await ed.call_raw("place_with_physics", {"entities": ["Crate"], "screenshot": True, "wait": False})
-    state = await wait_job(ed, r.structured["job_id"], 60)
+    state = await wait_job(ed, r.structured["job_id"], 600)
     check("skipped" in state["result"]["screenshot"]["error"], f"wait: false: {state['result']}")
 
 
@@ -537,16 +550,9 @@ async def test_stale_apply_refused(ed: Editor):
     await ed.call("create_entity", name="StaleFloor", type="cube", position=[-15, 0.5, 21], scale=[16, 1, 6])
     names = [c["name"] for c in cubes]
     before = await poses(ed, names[:5])
-    r = await ed.call_raw("place_with_physics", {"entities": names, "gravity": [0, -0.4, 0], "max_seconds": 120, "apply": True, "wait": False})
-    job = r.structured["job_id"]
-    for _ in range(2000):
-        state = await ed.call("get_job", job_id=job)
-        if state["message"].startswith("step "):
-            break
-        await asyncio.sleep(0.01)
-    check(state["status"] == "running", f"running: {state}")
-    await ed.call("set_transform", entity="StaleFloor", position=[-15, -2.5, 21])
-    state = await wait_job(ed, job, 120)
+    async with running_apply(ed, entities=names, gravity=[0, -0.4, 0], max_seconds=120) as job:
+        await ed.call("set_transform", entity="StaleFloor", position=[-15, -2.5, 21])
+    state = await wait_job(ed, job, 1200)
     check(state["status"] == "failed" and "scene changed during the simulation" in state["message"] and "run it again" in state["message"],
           f"a moved floor stops the apply: {state['status']} {state['message'][:300]}")
     check(await poses(ed, names[:5]) == before, "nothing committed")
@@ -574,18 +580,20 @@ async def test_waits_for_a_scene_view_gesture(ed: Editor):
             if (await world(ed, "Held"))[0] != start[0]:
                 held = True
                 break
-            await asyncio.sleep(0.05)
+            await ui.frames()
         check(held, "holding Space drops the selection in the Scene view (preview poses)")
-        r = await ed.call_raw("place_with_physics", {"entities": ["Waiter"], "apply": True, "wait": False})
+        # Let the tool's wait expire while the gesture is held, independent of how fast the CPU places bodies.
+        r = await ed.call_raw("place_with_physics", {"entities": ["Waiter"], "apply": True, "timeout_seconds": 1})
+        check(not r.is_error and r.structured.get("status") == "running" and r.structured.get("job_id"),
+              f"the call returns the running job: {r.text}")
         job = r.structured["job_id"]
-        await asyncio.sleep(0.5)
         state = await ed.call("get_job", job_id=job)
         check(state["status"] == "running" and "waiting for the Scene view's Physics gesture" in state["message"],
               f"the run waits while the gesture holds preview poses: {state['status']} {state['message'][:200]}")
     finally:
         ui.xdo("keyup", "space")
         await ui.frames()
-    state = await wait_job(ed, job, 120)
+    state = await wait_job(ed, job, 1200)
     check(state["status"] == "succeeded", f"then it runs: {state['message'][:300]}")
     check(abs(by_path(state["result"], "Waiter")["after"]["position"][1] - 0.5) < 0.01, "and commits its own drop")
     held_after = (await world(ed, "Held"))[0]
@@ -596,33 +604,16 @@ async def test_waits_for_a_scene_view_gesture(ed: Editor):
 
 async def test_cancel_after_commit(ed: Editor):
     """cancel_job during an apply's screenshot, after the commit: too late, the job says so."""
-    seen = False
-    for attempt in range(40):
-        call = asyncio.ensure_future(ed.call_raw("place_with_physics", {"entities": ["Crate"], "apply": True, "screenshot": True}, timeout=600))
-        job = None
-        for _ in range(500):
-            jobs = await ed.call("get_job")
-            running = [j for j in jobs["jobs"] if j["kind"] == "place_with_physics" and j["status"] == "running"]
-            if running and "screenshot" in running[0].get("message", ""):
-                job = running[0]["job_id"]
-                await ed.call("cancel_job", job_id=job)
-                break
-            if call.done():
-                break
-            await asyncio.sleep(0.005)
-        r = await call
-        check(not r.is_error, r.text)
-        if job:
-            state = await ed.call("get_job", job_id=job)
-            check(state["status"] == "succeeded", f"committed before the cancel: succeeded ({state['status']})")
-            check("already committed; use undo to revert" in state["result"].get("note", "") and "use undo" in r.text,
-                  f"the result says the cancel came too late: {state['result'].get('note')} / {r.text[-200:]}")
-            seen = True
-        check(abs((await world(ed, "Crate"))[0][1] - 0.5) < 0.01, "committed")
-        await ed.call("undo")
-        if seen:
-            break
-    check(seen, "a cancel_job arrived during the capture after the commit")
+    async with capture_in_progress(ed, apply=True) as (call, job):
+        await ed.call("cancel_job", job_id=job)
+    r = await call
+    check(not r.is_error, r.text)
+    state = await ed.call("get_job", job_id=job)
+    check(state["status"] == "succeeded", f"committed before the cancel: succeeded ({state['status']})")
+    check("already committed; use undo to revert" in state["result"].get("note", "") and "use undo" in r.text,
+          f"the result says the cancel came too late: {state['result'].get('note')} / {r.text[-200:]}")
+    check(abs((await world(ed, "Crate"))[0][1] - 0.5) < 0.01, "committed")
+    await ed.call("undo")
 
 
 async def test_large_results_stay_valid(ed: Editor):
@@ -671,7 +662,7 @@ async def test_undo_redo_during_a_gesture(ed: Editor):
             if (await world(ed, "Gest"))[0] != start[0]:
                 held = True
                 break
-            await asyncio.sleep(0.05)
+            await ui.frames()
         check(held, "holding Space drops the selection in the Scene view")
         msg = await ed.call("redo", expect_error=True)
         check("Redo refused" in msg and "Physics Placement gesture is running" in msg, f"redo while busy: {msg}")

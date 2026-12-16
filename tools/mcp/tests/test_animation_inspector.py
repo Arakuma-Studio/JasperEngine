@@ -251,15 +251,15 @@ async def test_asset_section(ed: Editor):
     ed.check('"length"' not in clip.read_text(), "auto length at first")
     rect = await ui.wait_probe("clipAsset.lengthAuto")
     await ui.click(ui.at(center(rect)))
-    await ed.call("wait", frames=5)
+    await ui.frames()
     ed.check('"length": 1' in clip.read_text(), f"explicit length written: {clip.read_text()[:300]}")
     await shot(ed, "06b-clip-asset-length")
     await ed.call("undo", scope="project")
-    await ed.call("wait", frames=5)
+    await ui.frames()
     ed.check('"length"' not in clip.read_text(), "project undo restores the auto length")
     # a programmatic selection change shows the selection again (R30)
     await ed.call("select_entities", entities=["Hero"])
-    await ed.call("wait", frames=5)
+    await ui.frames()
     ed.check(not ui_input.probe_drawn(ed, "asset.header"), "the selection is shown again")
     await shot(ed, "07-selection-again")
 
@@ -270,14 +270,17 @@ async def test_scene_click_shows_the_selection(ed: Editor):
     ui = ui_input.for_editor(ed)
     await inspect_asset(ed, ui, "assets/anim", "hero_wave.anim")
     ed.check("asset.header" in ed.ui_items(), f"the clip asset is inspected: {sorted(ed.ui_items())}")
-    selected = await ed.call("get_selection")
+    selected = (await ed.call("get_selection"))["entities"]
+    ed.check_eq([e["name"] for e in selected], ["Hero"], "Hero was already selected")
     await ed.call("frame_entity", entity="Hero")
     await ui.focus_window("scene")
     view = await ui.wait_probe("scene.view")
     # Hero's chest, above the view's centre: framed from the front, the selected Hero's Move gizmo
     # stands on its feet and its Y handle runs through the centre, where a click grabs the handle
     await ui.click(ui.at(((view[0] + view[2]) / 2.0, view[1] + (view[3] - view[1]) * 0.35)))
-    await ed.call("wait", frames=10)
+    await ui.frames()
+    after = (await ed.call("get_selection"))["entities"]
+    ed.check_eq([e["id"] for e in after], [e["id"] for e in selected], "the click kept Hero selected")
     ed.check(not ui_input.probe_drawn(ed, "asset.header"), f"a Scene view click shows the selection (was {selected})")
     await shot(ed, "07b-scene-click")
 

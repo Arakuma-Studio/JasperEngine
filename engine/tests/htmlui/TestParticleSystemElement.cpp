@@ -40,8 +40,6 @@
 #include "lua.hpp"
 #include "LuaBridge.h"
 
-#include <chrono>
-#include <functional>
 #include <string>
 
 using namespace jasperengine;
@@ -186,24 +184,13 @@ namespace {
             }
             return alive;
         }
+    };
 
-        // frames (wall-clock time: at least `seconds`) until `done` holds; false if it never did
-        static bool drawUntil(const std::function<bool()>& done, double seconds = 10.0){
-            const auto start = std::chrono::steady_clock::now();
-            while (std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < seconds){
-                GpuEnvironment::drawFrames(1);
-                if (done())
-                    return true;
-            }
-            return false;
-        }
-
-        // at least `seconds` of frames
-        static void drawFor(double seconds){
-            const auto start = std::chrono::steady_clock::now();
-            while (std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < seconds)
-                GpuEnvironment::drawFrames(1);
-        }
+    // Match the prefab's 30 Hz simulation tick. The scale still controls game time.
+    struct ParticleFrameTime {
+        const double previous = Engine::getFixedDeltatime();
+        ParticleFrameTime(){ Engine::setFixedDeltatime(1.0 / 30.0); }
+        ~ParticleFrameTime(){ Engine::setFixedDeltatime(previous); }
     };
 
     const char* const panelCss =
@@ -393,6 +380,7 @@ TEST_F(ParticleSystemElementTest, TimeAndLoopAttributes){
     SceneFixture fixture;
     UIDocument document = fixture.addDocument("ui/p.html");
     ASSERT_TRUE(fixture.waitUntilLoaded());
+    ParticleFrameTime clock;
     GpuEnvironment::drawFrames(2);
 
     UIElement ui = document.getElementById("ui");
@@ -413,11 +401,13 @@ TEST_F(ParticleSystemElementTest, TimeAndLoopAttributes){
     GpuEnvironment::drawFrames(1);
     const unsigned int uiBefore = ui.getParticleSystem().getParticleCount();
     const unsigned int gameBefore = game.getParticleSystem().getParticleCount();
-    EXPECT_TRUE(drawUntil([&](){ return ui.getParticleSystem().getParticleCount() >= uiBefore + 5; }))
+    GpuEnvironment::drawFrames(4);
+    EXPECT_GE(ui.getParticleSystem().getParticleCount(), uiBefore + 5)
         << "time=\"ui\" plays at Engine.timeScale 0 (" << uiBefore << " -> " << ui.getParticleSystem().getParticleCount() << ")";
     EXPECT_EQ(game.getParticleSystem().getParticleCount(), gameBefore) << "time=\"game\" is held at time scale 0";
     Engine::setTimeScale(1.0f);
-    EXPECT_TRUE(drawUntil([&](){ return game.getParticleSystem().getParticleCount() > gameBefore; })) << "and goes on at time scale 1";
+    GpuEnvironment::drawFrames(2);
+    EXPECT_GT(game.getParticleSystem().getParticleCount(), gameBefore) << "and goes on at time scale 1";
 
     // the attributes changed later reach the system too
     ui.setAttribute("time", "game");
@@ -439,6 +429,7 @@ TEST_F(ParticleSystemElementTest, ClearPauseStopAndComplete){
     SceneFixture fixture;
     UIDocument document = fixture.addDocument("ui/p.html");
     ASSERT_TRUE(fixture.waitUntilLoaded());
+    ParticleFrameTime clock;
     GpuEnvironment::drawFrames(2);
 
     UIElement stream = document.getElementById("stream");
@@ -449,19 +440,21 @@ TEST_F(ParticleSystemElementTest, ClearPauseStopAndComplete){
     stream.addEventListener("complete", [&](UIEvent&){ streamCompletes++; });
     shortLived.addEventListener("complete", [&](UIEvent&){ shortCompletes++; });
 
-    ASSERT_TRUE(drawUntil([&](){ return stream.getParticleSystem().getParticleCount() >= 5; }));
+    GpuEnvironment::drawFrames(4);
+    ASSERT_GE(stream.getParticleSystem().getParticleCount(), 5u);
     EXPECT_TRUE(stream.isPlaying());
     stream.clear();
     EXPECT_EQ(stream.getParticleSystem().getParticleCount(), 0u) << "clear() removes the live particles";
     EXPECT_TRUE(stream.isPlaying()) << "and the system plays on";
-    EXPECT_TRUE(drawUntil([&](){ return stream.getParticleSystem().getParticleCount() > 0; })) << "spawning again";
+    GpuEnvironment::drawFrames(2);
+    EXPECT_GT(stream.getParticleSystem().getParticleCount(), 0u) << "spawning again";
 
     stream.pause();
     GpuEnvironment::drawFrames(1);
     EXPECT_FALSE(stream.isPlaying()) << "paused is not playing";
     EXPECT_TRUE(stream.getParticleSystem().isPaused());
     const unsigned int held = stream.getParticleSystem().getParticleCount();
-    drawFor(0.2);
+    GpuEnvironment::drawFrames(6);
     EXPECT_EQ(stream.getParticleSystem().getParticleCount(), held) << "a paused system spawns nothing";
     stream.play();
     EXPECT_TRUE(stream.isPlaying()) << "play() resumes it";
@@ -471,22 +464,25 @@ TEST_F(ParticleSystemElementTest, ClearPauseStopAndComplete){
     EXPECT_FALSE(stream.getParticleSystem().isEmitting());
     const unsigned int stopped = stream.getParticleSystem().getParticleCount();
     EXPECT_GT(stopped, 0u);
-    drawFor(0.2);
+    GpuEnvironment::drawFrames(6);
     EXPECT_EQ(stream.getParticleSystem().getParticleCount(), stopped) << "a stopped system spawns nothing";
     stream.clear();
-    EXPECT_TRUE(drawUntil([&](){ return !stream.isPlaying(); })) << "stopped and empty: not playing";
+    GpuEnvironment::drawFrames(2);
+    EXPECT_FALSE(stream.isPlaying()) << "stopped and empty: not playing";
     EXPECT_EQ(streamCompletes, 0) << "a looping system sends no complete";
 
     // no autoplay: it waits for play(); then it plays until its particle died, and completes once
     EXPECT_FALSE(shortLived.isPlaying());
     shortLived.play();
     EXPECT_TRUE(shortLived.isPlaying());
-    EXPECT_TRUE(drawUntil([&](){ return shortCompletes > 0; })) << "complete when the system that does not loop has finished";
+    GpuEnvironment::drawFrames(20); // past the half-second lifetime and the next UI update
+    EXPECT_EQ(shortCompletes, 1) << "complete when the system that does not loop has finished";
     EXPECT_FALSE(shortLived.isPlaying());
     GpuEnvironment::drawFrames(3);
     EXPECT_EQ(shortCompletes, 1) << "once";
     shortLived.play();
-    EXPECT_TRUE(drawUntil([&](){ return shortCompletes > 1; })) << "and again after another play";
+    GpuEnvironment::drawFrames(20);
+    EXPECT_EQ(shortCompletes, 2) << "and again after another play";
 }
 
 // a prefab of the legacy two-GameObject layout (a Points root, its child's action, the old

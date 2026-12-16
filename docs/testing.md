@@ -79,8 +79,9 @@ The binaries also register with CTest (`ctest --preset linux-ci` in an IDE build
 Picking (S26): `JASPER_PICK_SIMD=scalar|avx2|neon` forces the mesh BVH's slab test path; `MeshPose.MatchesGpuSkinning` is a GPU suite (the
 CPU pose against the skinned shaders, glcore and Vulkan). `JASPER_PICK_BUILD_DELAY_MS=<ms>` holds
 every background mesh BVH build pending that long (the wait runs on a blocking thread, so it holds no
-Background gate slot other loads queue for): the MCP tests use it to see the Scene view's
-waiting click and refused drop (`tools/mcp/tests/test_scene_view*.py`).
+Background gate slot other loads queue for). With `JASPER_PICK_BUILD_DELAY_MS=until-wait`, only
+a blocking ray can claim the queued build. The MCP tests use this for the Scene view's waiting
+click and refused drop (`tools/mcp/tests/test_scene_view*.py`).
 `JASPER_TEXTURE_LOAD_DELAY_MS=<ms>` holds every async texture decode that long: a screenshot must
 then wait for the texture, never show its stand-in (`tools/mcp/tests/test_screenshot_waits.py`).
 `JASPER_TEST_CAPTURE_LOAD_LIMIT_MS=<ms>` replaces the 30 s a contact sheet capture waits for its target's
@@ -829,8 +830,9 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
 - `TestSystem::get()`: the engine's `System` for tests; every log line is recorded.
 - `LogCapture` and `EXPECT_NO_ENGINE_ERRORS()`: assert on what the engine logged since the test
   (or the capture) started: `LogCapture log; ...; EXPECT_EQ(log.count(D_LOG_WARN, "missing"), 1u);`.
-- `TempDir`: a fresh directory per test (`<build>/test-tmp/<Suite>.<Test>-...`), removed at the
-  end of its scope; `JASPER_TEST_KEEP_TEMP=1` keeps them.
+- `TempDir`: a fresh directory under `<build>/test-tmp` for each test. The name ends in
+  `<pid>-<n>` and includes `<Suite>.<Test>-` outside Windows. Set `JASPER_TEST_KEEP_TEMP=1` to
+  keep the directory after it goes out of scope.
 - `GpuEnvironment::ensure()` / `JASPER_REQUIRE_GPU()`: the headless device (Xvfb with GLX, or
   lavapipe for Vulkan), frames rendered into `GpuEnvironment::target()`.
 - `ImageCompare`: `EXPECT_GOLDEN("name")` compares the target with `golden/name.png`; on a

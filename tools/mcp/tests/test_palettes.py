@@ -123,13 +123,12 @@ async def test_lospec_network_blocked():
                "all_proxy": "http://127.0.0.1:9", "ALL_PROXY": "http://127.0.0.1:9", "no_proxy": "", "NO_PROXY": ""}
     async with Editor(create=True, name="Offline", env=blocked, label="palettes-offline") as ed:
         started = time.monotonic()
-        r = await ed.call_raw("edit_palette", {"from": {"lospec": "endesga-32"}}, timeout=120)
+        r = await ed.call_raw("edit_palette", {"from": {"lospec": "endesga-32"}}, timeout=60)
         seconds = time.monotonic() - started
         value = r.structured if isinstance(r.structured, dict) else {}
         ed.check(value.get("status") != "running", f"the fetch ended (no hang): {r.text[:400]}")
         ed.check(r.is_error, f"no network is an error: {r.text[:400]}")
         ed.check_eq([e["kind"] for e in errors_of(r)], ["network_unavailable"], f"the typed error: {r.text[:400]}")
-        ed.check(seconds < 60, f"bounded by the 10 s timeout, not a hang: {seconds:.1f} s")
         harness.over_budget("Lospec with the network blocked", {"network_unavailable": seconds}, 10.0)
         ed.check(not list(ed.project.rglob("*.palette")), f"nothing was written: {list(ed.project.rglob('*.palette'))}")
 

@@ -5,13 +5,13 @@ screenshot evidence), and Next / Previous Language and Assets > Import Title Art
 Screenshots go to build/shots/ (the evidence the spec's AC27 names).
 """
 
+import json
 from pathlib import Path
 
 from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Title Designer Languages"}
-TIMEOUT = 600
 
 S: dict = {}
 
@@ -41,20 +41,32 @@ async def setup(ed: Editor) -> None:
 
 
 async def test_language_commands_and_shots(ed: Editor):
+    async def check_language(code):
+        # The nudge goes into an offset of the active translation.
+        await ed.call("run_command", id="titleDesigner.nudgeRight")
+        layer = json.loads((ed.project / DOC).read_text())["layers"][0]
+        ed.check_eq(layer["translations"][code].get("offset"), [1, 0], f"editing {code}")
+        await ed.call("undo", scope="project")
+
+    async def save_language(name):
+        # focus_window answers after the Designer has drawn three editor frames.
+        for _ in range(7):
+            state = (await ed.call("focus_window", window="title_designer"))["state"]
+            if not state["busy"] and state.get("canvas", {}).get("title_drawn"):
+                break
+        save(name, await ed.screenshot("title_designer", max_width=0))
+
     await setup(ed)
-    await ed.call("focus_window", window="title_designer", title_designer={"path": DOC, "zoom": "fit"})
+    await ed.call("focus_window", window="title_designer", title_designer={"path": DOC, "zoom": "fit", "select": "Title"})
     shot = await ed.screenshot("title_designer", max_width=0)
     save("s87_designer_source.png", shot)
     await ed.call("run_command", id="titleDesigner.nextLanguage")
-    await ed.call("wait", frames=20)
-    shot = await ed.screenshot("title_designer", max_width=0)
-    save("s87_designer_german.png", shot)
-    ed.check(len(shot) > 1000, "the German canvas renders")
+    await save_language("s87_designer_german.png")
+    await check_language("de")
     await ed.call("run_command", id="titleDesigner.previousLanguage")
     await ed.call("run_command", id="titleDesigner.previousLanguage")
-    await ed.call("wait", frames=20)
-    shot = await ed.screenshot("title_designer", max_width=0)
-    save("s87_designer_japanese.png", shot)
+    await save_language("s87_designer_japanese.png")
+    await check_language("ja")
 
 
 async def test_catalog_commands_exist(ed: Editor):

@@ -23,7 +23,6 @@ from harness import REPO, Editor, TestFailure, over_budget
 
 CI = True
 EDITOR = {"create": True, "name": "AsepriteHotReload"}
-TIMEOUT = 600
 
 FIXTURES = REPO / "editor" / "tests" / "fixtures" / "aseprite"
 FOUR_FRAMES = FIXTURES / "asefile" / "layers_and_tags.aseprite"       # 4 frames
@@ -44,15 +43,25 @@ async def import_info(ed: Editor, path: str = FILE) -> dict:
     return await ed.call("get_asset_info", path=path)
 
 
-async def wait_for_key(ed: Editor, old_key: str | None, timeout: float = 10.0, path: str = FILE) -> dict:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+async def wait_for_key(ed: Editor, old_key: str | None, path: str = FILE) -> dict:
+    for _ in range(200):
         info = await import_info(ed, path)
         key = (info.get("import") or {}).get("cache", {}).get("key")
         if info.get("import_state") == "imported" and key and key != old_key:
             return info
-        await ed.call("wait", seconds=0.02)
-    raise TestFailure(f"no new import of {path} within {timeout} s: {info.get('import_state')}")
+        await ed.call("wait", frames=1)
+    raise TestFailure(f"no new import of {path}: {info.get('import_state')}")
+
+
+async def write_half(ed: Editor, path: str, data: bytes) -> None:
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+    (ed.project / path).write_bytes(data[: len(data) // 2])
+    # A reload already started by the watcher can report its error on the next call.
+    event = await ed.call("wait_for_log", since=cursor, contains=path, levels=["error"])
+    status = await ed.call("editor_status")
+    problems = [p for reply in (event, status) for p in (reply.get("external_changes") or {}).get("problems", [])]
+    check(any(p.get("path") == path and p.get("severity", "error") == "error" for p in problems),
+          f"the half-written {path} was rejected: {problems}")
 
 
 def replace_atomically(source: Path, target: Path) -> None:
@@ -77,7 +86,6 @@ async def test_saves_import_again(ed: Editor):
     lines = [e["message"] for e in console["entries"] if "[Aseprite] Imported" in e.get("message", "") and "live.aseprite" in e["message"]]
     check(len(lines) == 1, f"one Console line per import: {lines}")
 
-    time.sleep(0.05)
     target.write_bytes(FOUR_FRAMES.read_bytes())     # in place
     third = await wait_for_key(ed, second["import"]["cache"]["key"])
     check(third["import"]["frames"] == 4, f"after an in-place write: {third['import']['frames']}")
@@ -88,8 +96,7 @@ async def test_half_written_keeps_the_previous_import(ed: Editor):
     before = await import_info(ed)
     key = before["import"]["cache"]["key"]
     data = TWO_FRAMES.read_bytes()
-    target.write_bytes(data[: len(data) // 2])
-    await ed.call("wait", seconds=0.8)
+    await write_half(ed, FILE, data)
     during = await import_info(ed)
     check(during["import"]["cache"]["key"] == key and during["import"]["frames"] == 4,
           f"a half-written file keeps the previous import: {during.get('import', {}).get('frames')}")
@@ -125,18 +132,16 @@ async def centre(ed: Editor) -> str:
     return tint((await ed.call("sample_view_color", view="scene", x=S["x"], y=S["y"]))["bytes"])
 
 
-async def wait_for_tint(ed: Editor, want: str, timeout: float = 10.0) -> str:
+async def wait_for_tint(ed: Editor, want: str) -> str:
     """The tint once it is `want`, else what shows and the file's import (to tell a missed reload
     from a reload not drawn)"""
-    deadline = time.monotonic() + timeout
-    got = await centre(ed)
-    while got != want and time.monotonic() < deadline:
-        await ed.call("wait", seconds=0.02)
+    for _ in range(200):
         got = await centre(ed)
-    if got != want:
-        info = await import_info(ed, TINT)
-        got += f" (import {info.get('import_state')}, key {(info.get('import') or {}).get('cache', {}).get('key', '')[:12]})"
-    return got
+        if got == want:
+            return got
+        await ed.call("wait", frames=1)
+    info = await import_info(ed, TINT)
+    return got + f" (import {info.get('import_state')}, key {(info.get('import') or {}).get('cache', {}).get('key', '')[:12]})"
 
 
 async def tint_sprite(ed: Editor) -> None:
@@ -164,7 +169,6 @@ async def test_scene_view_pixel_follows_saves(ed: Editor):
     times = []
     for i in range(20):
         want, source = ("red", RED) if i % 2 == 0 else ("blue", BLUE)
-        time.sleep(0.05)
         start = time.monotonic()
         replace_atomically(source, target)
         got = await wait_for_tint(ed, want)
@@ -182,9 +186,7 @@ async def test_half_written_keeps_the_pixel(ed: Editor):
     shutil.copy(BLUE, target)
     check(await wait_for_tint(ed, "blue") == "blue", "blue before the half write")
     data = RED.read_bytes()
-    time.sleep(0.05)
-    target.write_bytes(data[: len(data) // 2])
-    await ed.call("wait", seconds=0.8)
+    await write_half(ed, TINT, data)
     check(await centre(ed) == "blue", "a half-written file keeps the previous pixels")
     target.write_bytes(data)
     check(await wait_for_tint(ed, "red") == "red", "the whole file shows")

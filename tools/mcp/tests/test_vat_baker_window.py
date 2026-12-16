@@ -76,24 +76,6 @@ async def type_into(ed: Editor, rect, text: str, enter: bool = True) -> None:
     await ui(ed).frames(4)
 
 
-async def rect_of(ed: Editor, name: str, what: str, panel: str = "vatbaker"):
-    """`name`'s rectangle, scrolling `panel` (the baker's body, or "inspector") until it is drawn whole."""
-    rect = await ed.ui_rect(name, timeout=3.0)
-    if rect:
-        return rect
-    area = await ed.ui_rect(panel, timeout=10.0)
-    ed.check(area, f"the {panel} panel is drawn: {sorted(ed.ui_items())[:80]}")
-    at = ui(ed).at(center(area))
-    for notches in (-1, 1):
-        for _ in range(40):
-            await ui(ed).frames(2)
-            rect = ed.ui_items().get(name)
-            if rect:
-                return rect
-            await ui(ed).wheel(at, notches)
-    ed.fail(f"{what} ({name}) is never drawn: {sorted(ed.ui_items())[:80]}")
-
-
 async def wait_for(ed: Editor, predicate, what: str, frames: int = 2400) -> None:
     """Until predicate() holds, editor frames apart; `frames` only guards against a hang."""
     for _ in range(frames // 4):
@@ -132,36 +114,31 @@ async def test_typed_source_lists_the_clips(ed: Editor):
     await ed.console_since(None)
 
     await focus_x(ed)
-    await type_into(ed, await rect_of(ed, "vatbaker.source", "the Source field"), ARM)
-    await rect_of(ed, "vatbaker.clip.0", "the first clip row (Swing)")
-    await rect_of(ed, "vatbaker.clip.1", "the second clip row (Stretch)")
-    ed.check("vatbaker.clip.2" not in ed.ui_items(), "rigid_arm has two clips")
-    await rect_of(ed, "vatbaker.estimate.texture", "the estimate's texture line")
+    await type_into(ed, await ui(ed).wait_probe("vatbaker.source"), ARM)
+    await ui(ed).wait_probe("vatbaker.clip.0")
+    await ui(ed).wait_probe("vatbaker.clip.1")
+    ed.check(not ui_input.probe_drawn(ed, "vatbaker.clip.2"), "rigid_arm has two clips")
+    await ui(ed).wait_probe("vatbaker.estimate.texture")
 
 
 async def test_fix_button_applies(ed: Editor):
     """output_exists: its "Overwrite it" button, clicked for real, sets overwrite (the row goes)."""
     await focus_x(ed)
-    await type_into(ed, await rect_of(ed, "vatbaker.output", "the Output field"), TAKEN, enter=False)
+    await type_into(ed, await ui(ed).wait_probe("vatbaker.output"), TAKEN, enter=False)
     await ui(ed).key("Tab")
-    await ed.call("wait", frames=30)
-    fix = None
-    for _ in range(40):
-        fixes = sorted(k for k in ed.ui_items() if k.startswith("vatbaker.fix.check."))
-        if fixes:
-            fix = fixes[0]
-            break
-        await ed.call("wait", frames=5)
-    ed.check(fix, f"a fix button of the output_exists row: {sorted(ed.ui_items())[:80]}")
-    await click(ed, ed.ui_items()[fix])
-    await ed.call("wait", frames=30)
-    ed.check(not any(k.startswith("vatbaker.fix.check.") for k in ed.ui_items()),
-             f"the fix applied, no row left: {sorted(k for k in ed.ui_items() if k.startswith('vatbaker.fix'))}")
+
+    def fixes():
+        state = ed.ui_probe_state()
+        return sorted(k for group in ("items", "clipped") for k in state.get(group, {}) if k.startswith("vatbaker.fix.check."))
+
+    await wait_for(ed, fixes, "a fix for output_exists", frames=200)
+    await click(ed, await ui(ed).wait_probe(fixes()[0]))
+    await wait_for(ed, lambda: not fixes(), "the output_exists row to go", frames=28)
 
 
 async def test_bake_writes_one_project_undo_step(ed: Editor):
     await focus_x(ed)
-    await click(ed, await rect_of(ed, "vatbaker.bake", "the Bake button"))
+    await click(ed, await ui(ed).wait_probe("vatbaker.bake"))
     path = ed.project / TAKEN
     await wait_for(ed, lambda: path.read_text() != "{}", "the bake to write taken.vat")
     data = json.loads(path.read_text())
@@ -180,14 +157,13 @@ async def test_bake_writes_one_project_undo_step(ed: Editor):
 async def test_preview_heatmap_toggles(ed: Editor):
     """Preview (in memory) then a real click on Heatmap: its legend shows; a second click hides it."""
     await focus_x(ed)
-    await type_into(ed, await rect_of(ed, "vatbaker.source", "the Source field"), ARM)
-    await click(ed, await rect_of(ed, "vatbaker.previewRun", "the Preview button"))
-    heat = await rect_of(ed, "vatbaker.heatmap", "the Heatmap toggle")
+    await type_into(ed, await ui(ed).wait_probe("vatbaker.source"), ARM)
+    await click(ed, await ui(ed).wait_probe("vatbaker.previewRun"))
+    heat = await ui(ed).wait_probe("vatbaker.heatmap")
     await click(ed, heat)
-    await rect_of(ed, "vatbaker.heatmapLegend", "the heatmap's legend")
-    await click(ed, await rect_of(ed, "vatbaker.heatmap", "the Heatmap toggle"))
-    await ed.call("wait", frames=10)
-    ed.check("vatbaker.heatmapLegend" not in ed.ui_items(), "the legend goes with the heatmap")
+    await ui(ed).wait_probe("vatbaker.heatmapLegend")
+    await click(ed, await ui(ed).wait_probe("vatbaker.heatmap"))
+    await wait_for(ed, lambda: not ui_input.probe_drawn(ed, "vatbaker.heatmapLegend"), "the legend to go with the heatmap", frames=8)
     ed.check(not (ed.project / "assets/models/rigid_arm.vat").exists(), "a preview writes nothing")
 
 
@@ -196,14 +172,14 @@ async def test_preview_heatmap_toggles(ed: Editor):
 async def test_inspector_entry_opens_the_baker_and_shift_bakes(ed: Editor):
     await ed.call("select_entities", entities=["Hero"])
     await focus_x(ed, "inspector")
-    await click(ed, await rect_of(ed, "player.bake", "the Animation Player's Bake button", "inspector"))
-    await click(ed, await rect_of(ed, "player.bakeMenu.vat", "Bake ▾ › Vertex Animation…", "inspector"))
-    await rect_of(ed, "vatbaker.clip.0", "the baker on Hero's clips")
+    await click(ed, await ui(ed).wait_probe("player.bake"))
+    await click(ed, await ui(ed).wait_probe("player.bakeMenu.vat"))
+    await ui(ed).wait_probe("vatbaker.clip.0")
     # Shift-click: bakes now, placed beside Hero
     heroes = await count_named(ed, "Hero (VAT)")
     await focus_x(ed, "inspector")
-    await click(ed, await rect_of(ed, "player.bake", "the Animation Player's Bake button", "inspector"))
-    await click(ed, await rect_of(ed, "player.bakeMenu.vat", "Bake ▾ › Vertex Animation…", "inspector"), shift=True)
+    await click(ed, await ui(ed).wait_probe("player.bake"))
+    await click(ed, await ui(ed).wait_probe("player.bakeMenu.vat"), shift=True)
     for _ in range(240):
         if await count_named(ed, "Hero (VAT)") > heroes:
             break
@@ -225,23 +201,23 @@ async def test_deleted_source_then_bake_is_an_error_not_a_crash(ed: Editor):
     await ed.call("select_entities", entities=["Hero"])
     heroes = await count_named(ed, "Hero (VAT)")
     await focus_x(ed, "inspector")
-    await click(ed, await rect_of(ed, "player.bake", "the Animation Player's Bake button", "inspector"))
-    await click(ed, await rect_of(ed, "player.bakeMenu.vat", "Bake ▾ › Vertex Animation…", "inspector"), shift=True)
+    await click(ed, await ui(ed).wait_probe("player.bake"))
+    await click(ed, await ui(ed).wait_probe("player.bakeMenu.vat"), shift=True)
     for _ in range(240):
         if await count_named(ed, "Hero (VAT)") > heroes:
             break
         await ed.call("wait", frames=4)
     ed.check_eq(await count_named(ed, "Hero (VAT)"), heroes + 1, "Shift-click placed the bake beside Hero")
-    await ed.console_since()
+    # Dropping the cached result logs the error and moves the footer. Once the source
+    # is rechecked, Bake can be disabled and a real click produces no second error.
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
     await ed.call("delete_entities", entities=["Hero"])
-    await ed.call("wait", frames=10)
     await focus_x(ed)
-    await click(ed, await rect_of(ed, "vatbaker.bake", "the Bake button"))
-    await ed.call("wait", frames=40)
+    event = await ed.call("wait_for_log", since=cursor, regex="Hero.*gone|no GameObject.*Hero", levels=["error"])
+    await click(ed, await ui(ed).wait_probe("vatbaker.bake"))
     # the editor is alive (the calls answer), nothing new was placed, the error is said
     ed.check_eq(await count_named(ed, "Hero (VAT)"), heroes + 1, "no second placement of the gone Hero")
-    entries = await ed.console_since()
-    messages = [e.get("message", "") for e in entries]
+    messages = [e.get("message", "") for e in event.get("entries", [])]
     ed.check(any("Hero" in m and ("gone" in m or "no GameObject" in m) for m in messages),
              f"the Console says the source is gone: {[m[:160] for m in messages]}")
     # back as it was: Hero, then no Hero (VAT)
@@ -257,13 +233,13 @@ async def test_playing_refuses_the_bake(ed: Editor):
     for name in ("assets/models/rigid_arm.vat", "assets/models/rigid_arm.vat.glb"):
         (ed.project / name).unlink(missing_ok=True)
     await focus_x(ed)
-    await type_into(ed, await rect_of(ed, "vatbaker.source", "the Source field"), ARM)
-    await type_into(ed, await rect_of(ed, "vatbaker.output", "the Output field"), "", enter=False)
-    await ed.call("play", action="start")
-    await ed.call("wait", frames=20)
-    await focus_x(ed)
-    await click(ed, await rect_of(ed, "vatbaker.bake", "the Bake button"))
-    await ed.call("wait", frames=30)
-    ed.check(not (ed.project / "assets/models/rigid_arm.vat").exists(), "nothing baked while playing")
-    await ed.call("play", action="stop")
-    await ed.call("wait", frames=20)
+    await type_into(ed, await ui(ed).wait_probe("vatbaker.source"), ARM)
+    await type_into(ed, await ui(ed).wait_probe("vatbaker.output"), "", enter=False)
+    await ed.call("play", action="start", render=False)
+    try:
+        await focus_x(ed)
+        await click(ed, await ui(ed).wait_probe("vatbaker.bake"))
+        await ed.call("wait", frames=30)
+        ed.check(not (ed.project / "assets/models/rigid_arm.vat").exists(), "nothing baked while playing")
+    finally:
+        await ed.call("play", action="stop", render=True)

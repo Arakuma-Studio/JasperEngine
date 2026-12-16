@@ -14,16 +14,13 @@
 #include "subsystem/VoxelSystem.h"
 #include "io/AssetIOService.h"
 #include "jobs/JobSystem.h"
-#include "voxel/VoxelWorkQueue.h"
 #include "support/AllocationCounter.h"
+#include "support/JobsTestUtil.h"
 #include "../ecs/EcsTestUtil.h"
 
 #include <gtest/gtest.h>
 
-#include <atomic>
-#include <chrono>
 #include <functional>
-#include <thread>
 
 namespace VoxelSystemTest_cpp {
 
@@ -105,14 +102,12 @@ TEST_F(VoxelSystemFixture, UploadBudgetPerFrame) {
         system.reset();
         scene.reset();
     });
+    testsupport::SingleBackgroundSlot background;
     SetUp();
-    std::atomic<int> finished{0};
-    voxel::WorkQueue::setFinishedNotifier([&finished]() { finished++; });
     const Entity owner = volume(desc(256, 128, 256, 3), "mem://upload", VoxelQuality::Low);
     const VoxelTierSettings low = voxelTierSettings(VoxelTier::Low);
     bool hitMeshCap = false;
     for (int frame = 0; frame < 2000 && !system->isVolumeReady(owner); frame++) {
-        const int before = finished.load();
         scene->update(1.0 / 60.0);
         const VoxelStats stats = system->getStats(owner);
         EXPECT_LE(stats.uploadMeshesThisFrame, low.uploadMeshesPerFrame);
@@ -121,16 +116,8 @@ TEST_F(VoxelSystemFixture, UploadBudgetPerFrame) {
             EXPECT_LE(stats.uploadBytesThisFrame, low.uploadBytesPerFrame);
         }
         hitMeshCap = hitMeshCap || stats.uploadMeshesThisFrame == low.uploadMeshesPerFrame;
-        // Frames here take no time: before the next one, wait for a cap's worth of this frame's
-        // jobs to finish, or for all of them when fewer are left (a real frame lasts long enough)
-        const int wanted = std::min({low.uploadMeshesPerFrame, stats.jobsPending, WORKERS - 1});
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        while (finished.load() - before < wanted &&
-               std::chrono::steady_clock::now() < deadline) {
-            std::this_thread::yield();
-        }
+        background.drain();
     }
-    voxel::WorkQueue::setFinishedNotifier(nullptr);
     EXPECT_TRUE(system->isVolumeReady(owner));
     EXPECT_TRUE(hitMeshCap);
 }

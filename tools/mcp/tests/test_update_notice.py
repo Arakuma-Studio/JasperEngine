@@ -8,12 +8,11 @@ Check for Updates off takes both away. With JASPER_NO_UPDATE_CHECK=1, which the 
 every other test, the editor never checks: no state file, no update.
 """
 
-import asyncio
 import json
 import os
-import time
 from pathlib import Path
 
+import ui_input
 from harness import REPO, Editor
 
 CI = True
@@ -31,16 +30,13 @@ def state_file(ed: Editor) -> Path:
     return ed.scratch.home / ".config" / "jasperengine" / "update_check.json"
 
 
-async def status_until(ed: Editor, holds, what: str, timeout: float = 120.0) -> dict:
-    """editor_status once `holds(status)`; the deadline only guards a hang (the check is a job)"""
-    deadline = time.monotonic() + timeout
-    while True:
+async def status_until(ed: Editor, holds, what: str) -> dict:
+    for _ in range(120):
         status = await ed.call("editor_status")
         if holds(status):
             return status
-        if time.monotonic() > deadline:
-            ed.fail(f"{what}: not within {timeout:.0f} s; last editor_status update={status.get('update')!r}")
-        await asyncio.sleep(0.2)
+        await ed.call("wait", frames=4)
+    ed.fail(f"{what}, last update={status.get('update')!r}")
 
 
 async def test_a_newer_nightly_is_reported_until_the_preference_turns_it_off(ed: Editor):
@@ -69,7 +65,7 @@ async def test_a_newer_nightly_is_reported_until_the_preference_turns_it_off(ed:
 async def test_the_opt_out_variable_never_checks():
     async with Editor(create=True, name="No Update Check CI", env=dict(CHECK_ENV, JASPER_NO_UPDATE_CHECK="1")) as ed:
         # the enabled editor above writes its state file in the first frames it draws with a project
-        await ed.call("wait", frames=30)
+        await ui_input.frames(ed, 30)
         status = await ed.call("editor_status")
         ed.check("update" not in status and "next" not in status, f"no update: {status.get('update')!r}")
         ed.check(not state_file(ed).exists(), "no check ran: no state file")

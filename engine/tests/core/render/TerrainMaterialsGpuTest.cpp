@@ -310,6 +310,9 @@ TEST_F(TerrainMaterialsGpu, LimitedHighDrawsWithoutLayers){
     ASSERT_TRUE(render());
     std::vector<uint8_t> frame;
     ASSERT_TRUE(readFrame(frame));
+    const size_t centre = ((size_t)(frameHeight / 2) * frameWidth + frameWidth / 2) * 4;
+    ASSERT_GT(frame.size(), centre + 2);
+    EXPECT_GT(frame[centre + 1], frame[centre + 2]) << "the green terrain should cover the blue sky";
     EXPECT_NO_ENGINE_ERRORS();
 }
 
@@ -472,12 +475,14 @@ TEST_F(TerrainMaterialsGpu, LowHeightAndNormal){
 // AC12: each define set uploads its reflected size, with no sokol validation error
 TEST_F(TerrainMaterialsGpu, BlockSizes){
     JASPER_REQUIRE_GPU();
+    frameWidth = 64;
+    frameHeight = 36;
     makeTerrain(14.0f, rollingHills);
     addPbrLayer(0, "grass", 90, 150, 60);
     addPbrLayer(1, "rock", 140, 130, 120);
     setBlendMap(0, [](float u, float v){ return bands(u, v, 2); });
     const auto blockVectors = [&](){
-        EXPECT_TRUE(render());
+        EXPECT_TRUE(render(0));
         const MeshComponent& mesh = scene.getComponent<MeshComponent>(terrain->getEntity());
         unsigned int size = 0;
         mesh.submeshes[0].shader.get()->shaderData.getUniformBlockMembers("u_fs_terrainLayers", size);
@@ -870,7 +875,7 @@ TEST_P(TerrainVariantGpu, Draws){
         }, 600)) << "the world never streamed in";
         ASSERT_FALSE(everyTileFailed) << "every tile of the world failed to load (the log names why)";
     }
-    ASSERT_TRUE(render()) << "never settled";
+    ASSERT_TRUE(render(0)) << "never settled";
     std::vector<uint8_t> frame;
     ASSERT_TRUE(readFrame(frame));
     // an image: mostly the terrain (not SetUp's background colour), and not black where it is lit

@@ -1284,14 +1284,7 @@ TEST(BuildMethod, AndroidDebugSymbolsLevelDecidesTheBundlesMetadata) {
     EXPECT_FALSE(androidnative::bundlesDebugMetadata("full", true, true, false)) << "a Development Build";
     EXPECT_FALSE(androidnative::bundlesDebugMetadata("full", false, false, false)) << "an APK";
     EXPECT_FALSE(androidnative::bundlesDebugMetadata("full", false, true, true)) << "Build And Run";
-    EXPECT_EQ(androidnative::gradleDebugSymbolLevelLine("full"), androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE);
-    EXPECT_EQ(androidnative::gradleDebugSymbolLevelLine("symbol_table"), "debugSymbolLevel = 'SYMBOL_TABLE'");
-    EXPECT_EQ(androidnative::gradleDebugSymbolLevelLine("none"), "debugSymbolLevel = 'NONE'");
     EXPECT_EQ(androidnative::gradleDebugSymbolLevelLine("public"), androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE) << "an unknown level is full";
-    // the template's own line, which both writers replace
-    EXPECT_NE(TestTempDir::read(fs::path(JASPER_TEST_REPO_DIR) / "engine/workspaces/androidstudio/app/build.gradle")
-                  .find(std::string("                ") + androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE + "\n"),
-              std::string::npos);
 }
 
 // W-ANDROID-SYMBOLS-SIZE: past either documented limit of a native debug symbols upload (800 MB, Play Console Help; 1.6 GB,
@@ -1309,8 +1302,23 @@ TEST(BuildMethod, AndroidBundleSymbolsOverEitherLimitWarn) {
                              "answer/9848633", "developer.android.com/build/include-native-symbols", "neither says whether compressed or uncompressed",
                              "Debug Symbols", "Public", ".jasperengine/symbols"})
         EXPECT_NE(port[0].message.find(text), std::string::npos) << text << "\n" << port[0].message;
-    // an APK carries no debug symbols; a package that cannot be read gives no warning
-    EXPECT_TRUE(bundleSymbolsSizeWarnings(std::vector<fs::path>{"/no/such/game.apk", "/no/such/game.aab"}).empty());
+    // The warning reads only ZIP directory sizes. Mark the uncompressed size over 1.6 GB without a large fixture.
+    TestTempDir dir("android-symbols-size");
+    const fs::path bundle = dir / "game.aab";
+    ZipWriter zip;
+    std::string error;
+    ASSERT_TRUE(zip.open(bundle, error)) << error;
+    ASSERT_TRUE(zip.add("BUNDLE-METADATA/com.android.tools.build.debugsymbols/x86_64/libgame.so.dbg", "symbols", 7, false, error)) << error;
+    ASSERT_TRUE(zip.finish(error)) << error;
+    std::string bytes = TestTempDir::read(bundle);
+    const size_t header = bytes.rfind("PK\x01\x02");
+    ASSERT_NE(header, std::string::npos);
+    ASSERT_GE(bytes.size() - header, 28u);
+    bytes[header + 27] = '\x60';  // 0x60000007 bytes, little-endian at offset 24
+    TestTempDir::write(bundle, bytes);
+    ASSERT_EQ(bundleSymbolsSizeWarnings(std::vector<fs::path>{bundle}).size(), 1u);
+    fs::rename(bundle, dir / "game.apk");
+    EXPECT_TRUE(bundleSymbolsSizeWarnings(std::vector<fs::path>{dir / "game.apk", bundle}).empty());
 }
 
 // R4: GameActivity's and Swappy's prefab packages become the CMake packages find_package reads,

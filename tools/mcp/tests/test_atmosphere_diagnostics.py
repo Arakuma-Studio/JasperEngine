@@ -30,8 +30,7 @@ async def setup(ed: Editor) -> dict:
     made = await ed.call("create_scene", name="FogDoctor", type="3D", path="scenes/FogDoctor")
     S["scene"] = made["scene"]["id"]
     await ed.call("select_scene", scene=S["scene"])
-    ground = await ed.call("create_entity", scene=S["scene"], type="plane", name="Ground")
-    await ed.call("set_transform", scene=S["scene"], entity=ground["entity_id"], scale=[50, 1, 50])
+    await ed.call("create_entity", scene=S["scene"], type="plane", name="Ground", scale=[50, 1, 50])
     S["sun"] = (await ed.call("create_entity", scene=S["scene"], type="directional_light", name="Sun"))["entity_id"]
     # the main camera the opacity is estimated along: 2 m up, looking at the origin
     camera = (await ed.call("create_entity", scene=S["scene"], type="camera", name="Main Camera", position=[0, 2, 10]))["entity_id"]
@@ -100,9 +99,9 @@ async def test_opacity_round_trip(ed: Editor):
 async def test_local_volumes_need_the_volumetric_fog(ed: Editor):
     ed.require_tools("create_entity", "get_atmosphere_info")
     s = await setup(ed)
-    volume = (await ed.call("create_entity", scene=s["scene"], type="local_volumetric_fog", name="Cave Mist"))["entity_id"]
+    volume = (await ed.call("create_entity", scene=s["scene"], type="local_volumetric_fog",
+                            name="Cave Mist", position=[0, 1, -4]))["entity_id"]
     s["volume"] = volume
-    await ed.call("set_transform", scene=s["scene"], entity=volume, position=[0, 1, -4])
     await set_fog(ed, volumetric=False)
     got = await info(ed)
     needs = diagnostic(ed, got, "volumetric_needs_height")
@@ -114,8 +113,8 @@ async def test_local_volumes_need_the_volumetric_fog(ed: Editor):
     ed.check("volumetric_needs_height" not in codes(got), f"fixed: {got['diagnostics']}")
 
     # a volume past the volumetric distance is culled, and says why
-    far = (await ed.call("create_entity", scene=s["scene"], type="local_volumetric_fog", name="Far Mist"))["entity_id"]
-    await ed.call("set_transform", scene=s["scene"], entity=far, position=[0, 1, -400])
+    far = (await ed.call("create_entity", scene=s["scene"], type="local_volumetric_fog",
+                            name="Far Mist", position=[0, 1, -400]))["entity_id"]
     got = await info(ed)
     ed.check_in("volume_culled", codes(got, far), f"the far volume: {got['diagnostics']}")
     ed.check("volume_culled" not in codes(got, volume), "the near one is drawn")

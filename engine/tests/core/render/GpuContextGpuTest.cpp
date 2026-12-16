@@ -12,6 +12,7 @@
 #include "Scene.h"
 #include "component/MeshComponent.h"
 #include "component/PointsComponent.h"
+#include "jobs/Primitives.h"
 #include "manager/SceneManager.h"
 #include "object/Camera.h"
 #include "object/Points.h"
@@ -45,7 +46,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -134,7 +134,7 @@ namespace {
         GpuEnvironment::drawFrames(2);
         Framebuffer& target = GpuEnvironment::target();
         std::vector<uint8_t> rgba;
-        readTexture(target.getRender().getColorTexture(), (int)target.getWidth(), (int)target.getHeight(), rgba);
+        EXPECT_TRUE(readTexture(target.getRender().getColorTexture(), (int)target.getWidth(), (int)target.getHeight(), rgba));
         return rgba;
     }
 
@@ -373,12 +373,16 @@ TEST(GpuContextGpu, AfterAViewLossNoLiveSceneHoldsTheLostContextsObjects){
     Engine::setScene(&shown->scene);
     ASSERT_TRUE(shown->settle());
     const std::vector<uint8_t> shownFrame = drawnFrame();
+    EXPECT_GT(differingPixels(keptFrame, shownFrame), 0u);
 
     Engine::systemViewDestroyed();
     expectNothingOfALostContext(kept->scene, "a scene off the engine, as the view goes");
     Engine::systemViewLoaded();
     Engine::systemViewChanged();
     expectNothingOfALostContext(kept->scene, "a scene off the engine, as the view comes back");
+    // Cached vertices can still draw after the point data has been lost.
+    EXPECT_EQ(shown->points.getNumPoints(), 1u);
+    EXPECT_EQ(kept->points.getNumPoints(), 1u);
 
     ASSERT_TRUE(shown->settle()) << log.describeErrors();
     EXPECT_EQ(differingPixels(shownFrame, drawnFrame()), 0u) << "the scene on the engine after the view loss";
@@ -478,26 +482,23 @@ TEST(GpuContextGpu, ASceneBuiltOnALoadingThreadAcrossAViewLossDrawsAsOneBuiltAft
     }
 
     std::unique_ptr<ColouredScene> built;
-    std::atomic<int> stage{0};
+    jobs::Event started, resume, finished;
     std::thread loading([&](){
-        Engine::AsyncThreadScope scope;
-        built = std::make_unique<ColouredScene>(0.8f, 0.8f, 0.8f);
-        stage.store(1);
-        // the view goes now, half way through the build
-        while (stage.load() != 2)
-            std::this_thread::yield();
-        build(*built);
-        stage.store(3);
+        {
+            Engine::AsyncThreadScope scope;
+            built = std::make_unique<ColouredScene>(0.8f, 0.8f, 0.8f);
+            started.set();
+            resume.wait();
+            build(*built);
+        }
+        finished.set();
     });
-    while (stage.load() != 1)
-        std::this_thread::yield();
+    started.wait();
     loseTheView();
-    stage.store(2);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
-    while (stage.load() != 3 && std::chrono::steady_clock::now() < deadline)
-        GpuEnvironment::drawFrames(1);
+    resume.set();
+    const bool ready = GpuEnvironment::runFrames([&finished](){ return finished.isSet(); });
     loading.join();
-    ASSERT_EQ(stage.load(), 3);
+    ASSERT_TRUE(ready);
 
     Engine::setScene(&built->scene);
     ASSERT_TRUE(built->settle()) << log.describeErrors();

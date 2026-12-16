@@ -28,11 +28,7 @@ def rgba_at(rgba: bytes, width: int, x: int, y: int) -> tuple:
 async def test_pixel_art_template_is_clean_and_pixel_exact(ed: Editor):
     target = ed.scratch.root / "PixelGame"
     await ed.call("create_project", path=str(target), name="Pixel Game", template="2d-pixel-art", unsaved="discard")
-    for _ in range(300):
-        status = await ed.call("editor_status")
-        if Path(str(status.get("project", {}).get("path", ""))).resolve() == target.resolve():
-            break
-        await ed.call("wait", frames=10)
+    await open_at(ed, target)
     templates = await ed.call("list_project_templates")
     entry = [t for t in templates["templates"] if t["id"] == "2d-pixel-art"]
     ed.check(entry and entry[0]["category"] == "Core", f"listed in Core: {entry}")
@@ -45,7 +41,6 @@ async def test_pixel_art_template_is_clean_and_pixel_exact(ed: Editor):
     await ed.call("configure_game_view", resolution="1280x720", pixel_scale=1)
     await ed.call("play", action="start", fixed_fps=60, timeout_seconds=300)
     try:
-        await ed.call("wait", frames=20)
         shot = await ed.screenshot(view="game", max_width=0)
     finally:
         await ed.call("play", action="stop")
@@ -77,12 +72,9 @@ NEW_SCENES = ["physics2d.new_scene_continuous_chains", "physics2d.new_scene_cont
 
 
 async def open_at(ed: Editor, target: Path) -> None:
-    for _ in range(300):
-        status = await ed.call("editor_status")
-        if Path(str(status.get("project", {}).get("path", ""))).resolve() == target.resolve():
-            return
-        await ed.call("wait", frames=10)
-    ed.fail(f"the editor did not open {target}")
+    # create_project and open_project both wait for the switch to finish.
+    status = await ed.call("editor_status")
+    ed.check_eq(Path(status["project"]["path"]).resolve(), target.resolve(), f"the editor did not open {target}")
 
 
 async def sweeps(ed: Editor, scene=None) -> list:

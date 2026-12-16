@@ -5,7 +5,10 @@
 
 #include "pool/ShaderPool.h"
 
-#include <atomic>
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../../tests/core/support/TitleTestHooks.h"
+    #include <atomic>
+#endif
 
 using namespace jasperengine;
 using namespace jasperengine::titleart;
@@ -132,16 +135,20 @@ TitlePass tfx::makePass(const EffectContext& ctx, Program program, const char* l
     return pass;
 }
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
 namespace {
     std::atomic<float> headroomForTesting{0.0f};
 }
 
-float tfx::lightHeadroom(const TitleArtCaps& caps) {
-    const float forced = headroomForTesting.load(std::memory_order_relaxed);
-    if (forced > 0.0f) return forced;
-    return caps.floatPath ? 1.0f : 4.0f;
-}
-
 void tfx::setLightHeadroomForTesting(float headroom) {
     headroomForTesting.store(headroom, std::memory_order_relaxed);
+}
+#endif
+
+float tfx::lightHeadroom(const TitleArtCaps& caps) {
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    const float forced = headroomForTesting.load(std::memory_order_relaxed);
+    if (forced > 0.0f) return forced;
+#endif
+    return caps.floatPath ? 1.0f : 4.0f;
 }

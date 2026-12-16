@@ -38,6 +38,8 @@ namespace {
 }
 
 TEST_F(ProjectSaveAsTest, SaveAsOfASavedProjectCopiesIt) {
+    dir.write(".jasperengine/build/old.o", "old build");
+    ASSERT_TRUE(exists(".jasperengine/build/old.o"));
     // Opening the project empties its trash. Leave both a deletion and a save in flight.
     dir.write(".trash/old.png", "deleted before");
     dir.write("assets/.hero.png.meta.7850-1782.je-tmp", "half a meta");

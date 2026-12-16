@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 //
-// Shared helpers of the file watch tests: a temp folder per test, file writes, waiting.
+// Shared helpers of the file watch tests: a temp folder per test, file writes, backend budgets.
 
 #pragma once
 
@@ -13,10 +13,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <random>
 #include <string>
-#include <thread>
 
 namespace jasperengine::test {
 
@@ -57,16 +55,6 @@ namespace jasperengine::test {
     }
     inline double timeLimit(double milliseconds) {
         return milliseconds * testsupport::timeScale();
-    }
-
-    // Polls `done` every 5 ms until it holds or `timeout` passes
-    inline bool waitFor(const std::function<bool()>& done, std::chrono::milliseconds timeout) {
-        const auto deadline = std::chrono::steady_clock::now() + timeout;
-        while (!done()) {
-            if (std::chrono::steady_clock::now() >= deadline) return false;
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-        return true;
     }
 
 }

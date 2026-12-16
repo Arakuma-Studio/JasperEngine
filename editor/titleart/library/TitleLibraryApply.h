@@ -85,7 +85,4 @@ namespace jasperengine::editor::titlelibrary {
     Project* currentProject();
     TitleOpsResult runLibraryBatch(Project* project, const Json& ops);
 
-    // tests (AC3's red control): apply_look loses the layer's masks
-    void setDropMasksForTesting(bool drop);
-
 }

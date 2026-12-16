@@ -338,7 +338,7 @@ TEST_F(VatAssetWriter, BonesModeKeepsTheSkinAttributes){
     ASSERT_EQ(primitive.attributes.count("JOINTS_0"), 1u);
     ASSERT_EQ(primitive.attributes.count("WEIGHTS_0"), 1u);
     const tinygltf::Accessor& joints = model.accessors[primitive.attributes.at("JOINTS_0")];
-    EXPECT_EQ(joints.componentType, TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT);
+    ASSERT_EQ(joints.componentType, TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT);
     EXPECT_EQ(joints.type, TINYGLTF_TYPE_VEC4);
     EXPECT_EQ(accessorValues(model, primitive.attributes.at("JOINTS_0"))[4], 1.0);
     EXPECT_EQ(accessorValues(model, primitive.attributes.at("WEIGHTS_0"))[13], 0.75);

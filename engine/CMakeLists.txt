@@ -2593,6 +2593,9 @@ endif()
 # The clip pool's test seams (pool/AnimationClipPoolTesting.h) exist only in builds with the unit
 # tests (JASPERENGINE_TESTS): the define stays on the two sources, so a shipped engine has none of it
 if(JASPERENGINE_TESTS)
+    # Freeze the calling thread's rate limits, load timeouts and player deadlines in the unit tests.
+    set_property(SOURCE core/log/Logger.cpp core/manager/SceneManager.cpp core/player/RunControl.cpp
+        APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_TEST_CLOCKS)
     set_property(SOURCE core/pool/AnimationClipPool.cpp core/animation/ModelSubClips.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_ANIM_TEST_HOOKS)
     # the editor's Draw Modes (render/ViewDrawMode.h), which the GPU suites draw: on the sources that
@@ -2601,6 +2604,16 @@ if(JASPERENGINE_TESTS)
     set_property(SOURCE core/subsystem/RenderSystem.cpp core/subsystem/RenderSystemBatch.cpp core/subsystem/RenderSystemBakedLighting.cpp renders/sokol/SokolObject.cpp
                         core/shader/ShaderVariantCompiler.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_VIEW_DRAW_MODES)
+    set_property(SOURCE core/debug/RemoteConsole.cpp core/diag/HangStackCapture.cpp core/diag/UserReport.cpp
+                        core/io/AssetIOService.cpp core/io/AtomicFile.cpp core/io/watch/FileWatchService.cpp
+                        core/io/watch/backends/FsEventsBackend.cpp core/io/watch/backends/PollingBackend.cpp
+                        core/io/watch/backends/InotifyBackend.cpp core/io/watch/backends/RdcwBackend.cpp
+                        core/media/GrowingFileReader.cpp
+                        core/memory/HeapTrim.cpp core/native/NativeBridge.cpp core/net/Http.cpp core/net/HttpBackendCurl.cpp
+                        core/physics/ConvexDecomposition.cpp core/pool/SoundPool.cpp core/pool/TextureDataPool.cpp core/profiler/LoadTiming.cpp core/save/SaveGameStore.cpp
+                        core/titleanim/TitleAnimSampling.cpp core/titleart/effects/TfxPrograms.cpp core/titleart/three_d/TitleCooked3D.cpp
+                        renders/sokol/SokolAsyncCreate.cpp renders/sokol/SokolObject.cpp
+        APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_TEST_RECEIPTS)
     # the test_tint GPU quirk (the equivalence checks' red control): its catalogue entry and its lever
     set_property(SOURCE core/device/GpuQuirks.cpp renders/sokol/SokolCamera.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_GPU_QUIRK_TEST_HOOKS)

@@ -747,7 +747,11 @@ TEST(ModelCook, RecordsOpenEdgesAndFacetedNormals){
     const fs::path flat = writeTube(scratch, true, "flat_tube.glb");
     ASSERT_TRUE(cookModel(flat, settings, cooked));
     // its rims span about its whole side (a short pipe): open by design, no hole
-    EXPECT_EQ(cooked.record.openMeshes, std::vector<std::string>{"Tube: 32 open edges in 2 loops, at its bottom (y 0); at its top (y 1)"});
+    ASSERT_EQ(cooked.record.openMeshes.size(), 1u);
+    const auto& tube = cooked.record.openMeshes.front();
+    // Equal-length loops can be reported in either order.
+    EXPECT_TRUE(tube == "Tube: 32 open edges in 2 loops, at its bottom (y 0); at its top (y 1)" ||
+                tube == "Tube: 32 open edges in 2 loops, at its top (y 1); at its bottom (y 0)") << tube;
     EXPECT_TRUE(cooked.record.holedMeshes.empty());
     EXPECT_EQ(cooked.record.facetedMeshes, std::vector<std::string>{"Tube: 16 of 16 soft edges drawn hard"});
     // the record keeps them

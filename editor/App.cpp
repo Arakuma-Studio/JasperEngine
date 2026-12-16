@@ -3667,8 +3667,8 @@ void editor::App::reportLoadingProgress(const std::string& status) {
     mcp::McpServer::get().reportProjectLoading(getLoadingStatus());
     if (!loadingPump) return;
 
-    const auto now = std::chrono::steady_clock::now();
-    if (lastLoadingFrame.time_since_epoch().count() != 0 &&
+    const std::chrono::nanoseconds now(loadtiming::nowNs());
+    if (lastLoadingFrame.count() != 0 &&
         now - lastLoadingFrame < std::chrono::milliseconds(33)) return;
 
     // Project loading stays on the main thread. Pump only native events and the
@@ -3682,7 +3682,7 @@ void editor::App::reportLoadingProgress(const std::string& status) {
     }
     pumpingLoading = false;
     // Leave time for loading work even when rendering one frame exceeds the interval.
-    lastLoadingFrame = std::chrono::steady_clock::now();
+    lastLoadingFrame = std::chrono::nanoseconds(loadtiming::nowNs());
 }
 
 static std::string jsonEscape(const std::string& text) {

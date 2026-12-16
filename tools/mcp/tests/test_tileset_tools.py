@@ -15,9 +15,7 @@ coverage (no_tile_for_value: WARN, PASS once a rule covers it) and refuses what 
 
 from __future__ import annotations
 
-import asyncio
 import json
-import time
 
 import pngdiff
 from harness import Editor
@@ -166,12 +164,11 @@ async def test_an_image_imported_first_switches_to_the_sprite_import(ed: Editor)
     await ed.call("set_properties", scene=scene, entity=wall, values={"mesh": {"submeshes[0].material.baseColorTexture": image}})
     await ed.call("save_scene", scene=scene)
     # the dependency index names the scene's use once it has read the saved file
-    deadline = time.monotonic() + 60
-    while True:
+    for _ in range(120):
         before = await ed.call("get_texture_import_settings", path=image)
-        if "Walls" in before["inferred"]["reason"] or time.monotonic() > deadline:
+        if "Walls" in before["inferred"]["reason"]:
             break
-        await asyncio.sleep(0.5)
+        await ed.call("wait", frames=5)
     ed.check_in("Walls", before["inferred"]["reason"], "the scene's use is indexed")
     # its first cook with a use writes the inference down (S14 R2: from the first use)
     await ed.call("reimport_textures", paths=[image])
