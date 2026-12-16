@@ -1948,6 +1948,16 @@ editor::ProjectChecks::ShaderCheck editor::ProjectChecks::runShaderCheck(Project
             check.findings.push_back({"shader", entry, 0, 0, "error", globalsTooLarge ? what : (first.empty() ? what : first),
                                       effect ? fx::compat::codes::EffectShaderCompile.id() : globalsTooLarge ? std::string("globals-block-too-large") : std::string()});
         }
+        // the manifest's own findings name the cause of a link failure a directive below the
+        // code leaves (its @require not read: the varyings the fragment stage reads are not written)
+        if (!effect && use.shaderType != static_cast<int>(ShaderType::DEPTH)) {
+            if (const std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get(use.base)) {
+                for (const ShaderManifestDiagnostic& d : manifest->diagnostics) {
+                    check.findings.push_back({"shader", shaderSourcePath(project, use.base, d.file), d.line, 0, d.error ? "error" : "warning",
+                                              "manifest: " + d.message});
+                }
+            }
+        }
     }
     return check;
 }
@@ -1956,7 +1966,9 @@ std::vector<ShaderManifestDiagnostic> editor::ProjectChecks::validateShaderManif
                                                                                    const std::vector<const ShaderData*>& variants,
                                                                                    bool onlyEnabledFeatures) {
     std::shared_ptr<const ShaderManifest> cached = ShaderManifests::get(reference);
-    if (!cached || !cached->present) return {};
+    if (!cached) return {};
+    // no directive in the header: what it has to say are the ones found below the code
+    if (!cached->present) return cached->diagnostics;
     ShaderManifest manifest = *cached;
     // the file the rows checked against reflection are reported in (the manifest's .frag)
     const std::string file = ShaderReference::isLibrary(reference)
