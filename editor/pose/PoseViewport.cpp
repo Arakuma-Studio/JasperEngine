@@ -24,6 +24,7 @@
 #include "component/ScaleTracksComponent.h"
 #include "component/ScaleTweenComponent.h"
 #include "component/ScrollbarComponent.h"
+#include "component/SliderComponent.h"
 #include "component/ShadowCaster2DComponent.h"
 #include "component/SpriteAnimationComponent.h"
 #include "component/TextComponent.h"
@@ -141,7 +142,7 @@ namespace {
                   ActionComponent, TweenComponent, PositionTweenComponent, RotationTweenComponent, ScaleTweenComponent,
                   ColorTweenComponent, AlphaTweenComponent, ParticleSystemComponent, PointsComponent, LineRendererComponent,
                   TextComponent, UIComponent, ImageComponent, ButtonComponent, PanelComponent, ScrollbarComponent,
-                  ProgressbarComponent, InputFieldComponent, MeshPolygonComponent, PolygonComponent, AnimationComponent,
+                  ProgressbarComponent, SliderComponent, InputFieldComponent, MeshPolygonComponent, PolygonComponent, AnimationComponent,
                   KeyframeTracksComponent, MorphTracksComponent, RotateTracksComponent, TranslateTracksComponent,
                   ScaleTracksComponent, TerrainComponent, AudioSourceComponent, TilemapComponent, InstancedMeshComponent,
                   PrefabComponent, ReflectionProbeComponent, UIDocumentComponent, PoseAnimatorComponent, AnimationPlayerComponent,

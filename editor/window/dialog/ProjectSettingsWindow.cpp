@@ -250,6 +250,7 @@ enum class ProjectCategory {
     Dialogue,
     Time,
     PresetManager,   // scene-check-presets-build-content R25 (ProjectSettingsPresets.cpp)
+    UI,              // #984: Default Font
     Count
 };
 
@@ -1099,6 +1100,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_scalingModeIndex = findScalingIndex(project->getScalingMode());
     m_pixelsPerUnit = project->getPixelsPerUnit();
     m_bitmapTextCacheMiB = project->getBitmapTextCacheMiB();
+    m_uiDefaultFont = project->getUIDefaultFont();
     m_uiScale = project->getUIScale();
     m_textureStrategyIndex = findTextureStrategyIndex(project->getTextureStrategy());
     m_vsyncEnabled = project->isVSyncEnabled();
@@ -1428,6 +1430,7 @@ void ProjectSettingsWindow::drawSettings() {
         case ProjectCategory::Time: drawTimeSettings(); break;
         case ProjectCategory::Dialogue: drawDialogueSettings(); break;
         case ProjectCategory::PresetManager: drawPresetManagerSettings(); break;
+        case ProjectCategory::UI: drawUISettings(); break;
         default: break;
     }
     settingsui::endPage();
@@ -4248,6 +4251,41 @@ void ProjectSettingsWindow::drawTimeSettings() {
                 endSettingsRow("Frames after each scene load whose delta is capped at the Fixed Timestep "
                     "(Time.smoothStartFrames; default 0, off): a slow frame then (shaders being made, first draws) is "
                     "slow motion instead of a jump. A load's own time is never game time either way.");
+            }
+            ImGui::EndTable();
+        }
+    }
+    endSettingsPanel();
+}
+
+void ProjectSettingsWindow::drawUISettings() {
+    if (beginSettingsPanel("##UISettingsPanel")) {
+        if (beginSettingsTable("##SettingsTable")) {
+            if (settingsui::beginRow("ui.default_font")) {
+                if (projectBeginSettingsRow("Default Font", !m_uiDefaultFont.empty()))
+                    m_uiDefaultFont.clear();
+                const ImGuiStyle& style = ImGui::GetStyle();
+                const float browseWidth = ImGui::CalcTextSize("Browse").x + style.FramePadding.x * 2.0f;
+                const float clearWidth = ImGui::CalcTextSize("Clear").x + style.FramePadding.x * 2.0f;
+                const float pathWidth = std::max(1.0f, ImGui::GetContentRegionAvail().x - browseWidth - clearWidth - style.ItemSpacing.x * 2.0f - helpMarkerWidth());
+                Widgets::pathDisplay("##UIDefaultFontPath", m_uiDefaultFont.empty() ? fs::path("<Engine font>") : fs::path(m_uiDefaultFont),
+                                     Vector2(pathWidth, ImGui::GetFrameHeight()));
+                ImGui::SameLine();
+                if (ImGui::Button("Browse##uidefaultfont")) {
+                    const std::string selected = FileDialogs::openFileDialog(m_project->getAssetsPath().string(), FILE_DIALOG_FONT, false);
+                    if (!selected.empty()) {
+                        std::string path, error;
+                        if (m_project->normalizeUIDefaultFont(selected, path, error)) m_uiDefaultFont = path;
+                        else Out::error("Default Font: %s", error.c_str());
+                    }
+                }
+                ImGui::SameLine();
+                ImGui::BeginDisabled(m_uiDefaultFont.empty());
+                if (ImGui::Button("Clear##uidefaultfont")) m_uiDefaultFont.clear();
+                ImGui::EndDisabled();
+                endSettingsRow("The font of every Text that names none (TextMesh Pro's Default Font Asset): a Text's own font comes first, "
+                    "then the game language's font (Localization), then this, then the engine font. Every open scene follows a change; "
+                    "builds ship it. TrueType or OpenType only.");
             }
             ImGui::EndTable();
         }
@@ -7219,6 +7257,8 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->setScalingMode(scalingModeValues[m_scalingModeIndex]);
     m_project->setPixelsPerUnit(m_pixelsPerUnit);
     m_project->setBitmapTextCacheMiB(m_bitmapTextCacheMiB);
+    if (m_project->getUIDefaultFont() != m_uiDefaultFont)
+        m_project->setUIDefaultFont(m_uiDefaultFont);
     if (m_project->getUIScale() != m_uiScale)
         m_project->setUIScale(m_uiScale);
     m_project->setTextureStrategy(textureStrategyValues[m_textureStrategyIndex]);

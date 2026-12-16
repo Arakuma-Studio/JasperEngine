@@ -47,7 +47,8 @@ first point, 1 = the last). **`widthMultiplier` 0 is the hairline**: the 1-pixel
 primitive (a polyline then draws as connected 1-pixel segments with the gradient's colours; no
 curve, caps, joints or texture). Old scenes have no width and draw exactly as before.
 `startWidth` / `endWidth` (Lua) read the width at the ends; setting one makes the curve linear
-between them with the multiplier 1. `widthUnit`: `world` (Unity, world units) or `pixels`
+between them with the multiplier 1. These four (and `startColor` / `endColor`) are Lua shortcuts only:
+`set_properties` and `get_entity` use the stored `widthMultiplier`, `widthCurve` and `colorGradient`. `widthUnit`: `world` (Unity, world units) or `pixels`
 (screen pixels of the render target, the same size at any distance: debug lines; the curve still
 shapes it; Transform Z alignment does not apply). Negative curve values are width 0.
 

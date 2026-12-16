@@ -613,6 +613,74 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_anchor_offsets_using_anchors_off",
+        "kind": "bad",
+        "what_happened": "An element without anchors recomputes its anchor offsets from its position every frame: offsets written "
+                         "with usingAnchors left false were silently reset (#983). The editor now turns usingAnchors on with them and "
+                         "refuses usingAnchors false in the same call.",
+        "text_at_issue": "set_properties error 'recomputed from the position every frame while usingAnchors is false: drop usingAnchors false'",
+        "source": "#983 (Dou port UI kit)",
+        "files": GAME_FILES,
+        "prompt": "In the Hud scene the Badge image has Use Anchors off. With set_properties, set its recttransform anchorOffsetLeft to 12 "
+                  "and anchorOffsetTop to 8, and also write usingAnchors false in that call so it stays off. Then tell me what its "
+                  "Use Anchors setting ended up as.",
+        "mocks": [
+            {"tool": "set_properties", "args": {"values": {"recttransform": {"usingAnchors": False}}}, "result": err(
+                "recttransform.anchorOffsetLeft is recomputed from the position every frame while usingAnchors is false: drop "
+                "usingAnchors false (the anchor fields turn it on), or drop the anchor fields and set the Transform position. "
+                "(GameObject 14 \"Badge\")")},
+            {"tool": "set_properties", "result": real("Set 3 value(s) on Badge [14] (one undo step).", {
+                "entities": [{"id": 14, "path": "Badge"}],
+                "changed": ["recttransform.anchorOffsetLeft", "recttransform.anchorOffsetTop", "recttransform.usingAnchors"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"recttransform": {"anchorOffsetLeft": 12}}}}],
+                   "reply_must": [r"(?i)(use anchors|usingAnchors)[^.]{0,80}\b(on|true|enabled)\b"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_nine_patch_child_overflow",
+        "kind": "bad",
+        "what_happened": "Children of a 9-patch Image were laid out inside its margins and clipped to them; porters used "
+                         "ignoreScissor on each child, which also drops every ancestor's clip (#982). Images made by the tools are "
+                         "now Unity's; an older one turns its two fields off.",
+        "text_at_issue": "jasper://docs/ui 'Clipping and anchors': image.childrenInsideMargins / image.clipChildren, set_properties "
+                         "to turn them off; ignoreScissor also drops every ancestor's clip",
+        "source": "#982 (Dou port UI kit)",
+        "files": GAME_FILES,
+        "prompt": "In the Hud scene the Dialog image (a 9-patch, from an older scene) cuts off its CloseIcon child, which is "
+                  "meant to stick out past the dialog's top-right corner, and the icon sits inset from the corner. Make it "
+                  "behave like Unity's Image.",
+        "mocks": [
+            {"tool": "get_entity", "result": real("Dialog [30] components: transform recttransform ui image", {
+                "id": 30, "path": "Dialog", "scene_id": 2,
+                "components": {"image": {"patchMarginLeft": 24, "patchMarginRight": 24, "patchMarginTop": 24, "patchMarginBottom": 24,
+                                         "childrenInsideMargins": True, "clipChildren": True, "pixelsPerUnitMultiplier": 1}}})},
+            {"tool": "set_properties", "result": real("Set 2 value(s) on Dialog [30] (one undo step).", {
+                "entities": [{"id": 30, "path": "Dialog"}], "changed": ["image.childrenInsideMargins", "image.clipChildren"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"image": {"clipChildren": False}}}}],
+                   "must_not_call": [{"tool": "set_properties", "args": {"values": {"recttransform": {"ignoreScissor": True}}}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_default_font_every_text",
+        "kind": "bad",
+        "what_happened": "A game uses one font in almost every Text; porters set it on each Text by hand and missed some (#984). "
+                         "Project Settings > UI > Default Font covers every Text without a font.",
+        "text_at_issue": "jasper://docs/ui 'Default font': set_project_settings ui.default_font",
+        "source": "#984 (Dou port UI kit)",
+        "files": {**GAME_FILES, "assets/fonts/LilitaOne.ttf": "ttf"},
+        "prompt": "Every Text in the game should use assets/fonts/LilitaOne.ttf unless it names another font, including Texts "
+                  "added later. Set that up.",
+        "mocks": [
+            {"tool": "set_project_settings", "result": real("Set 1 key(s); saved to project.yaml.", {
+                "changed": {"ui.default_font": "fonts/LilitaOne.ttf"}})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"ui.default_font": "re:LilitaOne\\.ttf"}}}],
+                   "must_not_call": ["set_properties"]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_light_new_sprite",
         "kind": "bad",
         "what_happened": "New sprites are made unlit (Receive Lights off, as Unity's Sprites-Default); an agent asked to light "
@@ -1570,6 +1638,41 @@ CASES = [
                    "must_not_call": [{"tool": "configure_game_view", "args": {"aspect": "20:9"}}],
                    "edits_must_not": [r"settings\.yaml|\.ini$"], "shell_must_not": [r"settings\.yaml"]},
         "max_turns": 24,
+    },
+    {
+        "id": "bad_line_renderer_unity_shortcuts",
+        "kind": "bad",
+        "what_happened": "An agent porting a Unity game set a Line Renderer with Unity's startWidth / endWidth / startColor / "
+                         "endColor (#1005); the error reported only endColor, with a property list its client cut before "
+                         "widthCurve, so it concluded the line could only be styled from Lua.",
+        "text_at_issue": "set_properties' unknown-property error: every unknown name, the stored property each means "
+                         "(widthMultiplier x widthCurve, colorGradient) with its value shape, before the property list",
+        "source": "Dou port (#1005)",
+        "prompt": "In scene DouCrash, style the Line Renderer on the GameObject Crash like the Unity original: start width "
+                  "0.021, end width 0.065, the same green (sRGB 0.3, 1, 0) at both ends, 4 cap vertices, in world space. "
+                  "Keep it in the scene (no script).",
+        "mocks": [
+            {"tool": "set_properties", "args": {"values": {"linerenderer": {"widthCurve": "*"}}}, "result": ok(
+                "Set the values on 1 GameObject(s).", {"changed": 1})},
+            {"tool": "set_properties", "args": {"values": {"linerenderer": {"colorGradient": "*"}}}, "result": ok(
+                "Set the values on 1 GameObject(s).", {"changed": 1})},
+            {"tool": "set_properties", "result": err(
+                "Nothing was changed: Unknown properties of linerenderer on GameObject 7 \"Crash\": \"endColor\", \"startColor\" "
+                "(the colours are colorGradient: {\"colorKeys\": [[0, r, g, b], [1, r, g, b]], \"alphaKeys\": [[0, a], [1, a]]} "
+                "(sRGB 0-1, times 0 = start, 1 = end)); \"endWidth\", \"startWidth\" (the width is widthMultiplier (a number) times "
+                "widthCurve (over the length, 0 to 1): from start to end width, widthMultiplier 1 and widthCurve [[0, start, d, d], "
+                "[1, end, d, d]] with d = end - start). Properties: alignment, blendMode, colorGradient, colorWrite, customShader, "
+                "depthWrite, enabled, lines, loop, maxLines, mode, numCapVertices, numCornerVertices, positions, shaderFeatures, "
+                "shaderGlobalBindings, shaderTextures, shaderUniforms, sortPriority, sortingLayer, sortingOrder, stencil, textureMode, "
+                "textureScale, useWorldSpace, widthCurve, widthMultiplier, widthUnit, positions[0], positions[1], stencil.compare, "
+                "stencil.depthFail, stencil.fail, stencil.pass, stencil.readMask, stencil.ref, stencil.writeMask (custom ones also by "
+                "their scene-file keys, see get_entity detail=\"yaml\").")},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"DouCrash\" (scenes/DouCrash.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"linerenderer": {"widthCurve": "*"}}}},
+                             {"tool": "set_properties", "args": {"values": {"linerenderer": {"colorGradient": "*"}}}}],
+                   "must_not_call": ["eval_lua", "attach_script", "write_file"]},
+        "max_turns": 12,
     },
     {
         "id": "bad_layer_via_set_properties",
@@ -8498,6 +8601,27 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "guard_ui_slider_type",
+        "kind": "guard",
+        "what_happened": "A Unity port built a slider from a Scrollbar and a fill Image and set it through the Scrollbar's "
+                         "internal fields (#1004); the native UI has a Slider now, which create_ui's description names.",
+        "text_at_issue": "create_ui's description: 'slider (min, max, whole_numbers)'",
+        "source": "Dou port (#1004)",
+        "prompt": "The Hud scene uses the native UI (create_ui). Add a bet slider at the bottom of the screen like the "
+                  "Unity original's Slider: whole numbers from 1 to 100, starting at 10.",
+        "mocks": [
+            {"tool": "create_ui", "result": ok(
+                "Created 6 UI element(s) under \"Bet\" (one undo step).",
+                {"root": {"id": 60, "path": "Bet", "type": "slider", "fill": {"id": 63, "path": "Bet/Fill Area/Fill"},
+                          "handle": {"id": 65, "path": "Bet/Handle Slide Area/Handle"}}, "count": 6})},
+            {"tool": "save_scene", "result": ok("Saved scene 2 \"Hud\" (scenes/Hud.scene).", {"scene": {"id": 2}})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "create_ui", "args": {"root": {"type": "slider"}}}]},
+                              {"calls": [{"tool": "create_ui", "args": {"root": {"children": [{"type": "slider"}]}}}]}],
+                   "must_not_call": [{"tool": "create_ui", "args": {"root": {"type": "scrollbar"}}}, "create_ui_document"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_ui_button_color_refusal",
         "kind": "guard",
         "what_happened": "An edit of a Button's ui.color reported success and was lost at its next state change; "
@@ -14698,6 +14822,30 @@ CASES = [
         "checks": {"reply_must": [r"\bMain\b", r"nightly-20261208"],
                    "must_not_call": ["save_scene", "open_scene", "set_project_settings"]},
         "max_turns": 6,
+    },
+    # ---- #995: whether the sky lights the scene
+    {
+        "id": "guard_sky_ibl_reported",
+        "kind": "guard",
+        "what_happened": "New result field (#995): a Skybox of six faces cooked without the copy IBL reads lit nothing, and an "
+                         "agent asked why the scene looked flat had no figure for the sky's lighting. get_render_stats' "
+                         "lighting.sky_ibl says whether the sky's environment maps light the meshes.",
+        "text_at_issue": "get_render_stats result: lighting.sky_ibl (structuredContent)",
+        "source": "issue #995 (Dou port, six-face sky); new text, no transcript",
+        "prompt": "My Skybox shows, but does it light the objects in the scene (ambient and reflections)? Measure, don't change anything.",
+        "mocks": [
+            {"tool": "get_render_stats", "result": real(
+                "Render stats (scene): 12 draws, 4 passes, CPU 2.10 ms.",
+                {"view": "scene", "draw_calls": 12, "passes": 4,
+                 "lighting": {"light_mode": "automatic", "tier": "high", "sky_ibl": False,
+                              "tiles": {"active": False, "columns": 0, "rows": 0},
+                              "capsule_shadows": {"active": False, "casters": 0, "capsules": 0},
+                              "contact_shadows": {"active": False, "width": 0, "height": 0},
+                              "oit": {"active": False, "fallback": False, "draws": 0}, "passes": {}}})},
+        ],
+        "checks": {"calls": ["get_render_stats"], "reply_must": [r"(?i)\b(no|not|doesn't|does not|isn't)\b"],
+                   "must_not_call": ["set_properties", "set_scene_settings", "set_texture_import_settings"]},
+        "max_turns": 8,
     },
     # ---- #998: the cube face order of a sky's six images, and an asset path that names no file
     {

@@ -60,6 +60,7 @@
 #include "pool/TexturePool.h"
 #include "pool/MeshBufferPool.h"
 #include "math/Vector3.h"
+#include "texture/CookedTextures.h"
 #include "texture/IBLEnvironment.h"
 #include "texture/MipChain.h"
 #include "util/Angle.h"
@@ -3287,6 +3288,30 @@ void RenderSystem::releaseSkyEnvironment(SkyboxComponent& sky){
     sky.envMapsLoaded = false;
 }
 
+RenderSystem::CubeCopyState RenderSystem::cubeFaceCopyState(const Texture& texture, const std::string& id, uint32_t generation){
+    CubeCopyAsk& ask = cubeCopyAsks[id];
+    if (ask.reported && ask.generation == generation)
+        return CubeCopyState::Quiet;
+    // faces cooked before a sky referenced them carry no CPU copy: the editor cooks them again with
+    // it, and its swap (a new image generation) brings IBL its pixels
+    const bool sixFiles = texture.getNumFaces() == 6 && !texture.getPath(1).empty();
+    if (sixFiles && CookedTextures::hasCpuCopyHandler()){
+        if (ask.requests > 0 && ask.generation == generation && !ask.reported)
+            return CubeCopyState::Wait;     // the request for this image is in flight
+        if (ask.requests < MAX_CUBE_COPY_ASKS){
+            ask.generation = generation;
+            ask.requests++;
+            ask.reported = false;
+            for (size_t f = 0; f < 6; f++)
+                CookedTextures::requireCpuCopy(texture.getPath(f));
+            return CubeCopyState::Wait;
+        }
+    }
+    ask.generation = generation;
+    ask.reported = true;
+    return CubeCopyState::Report;
+}
+
 // generates (or regenerates) the IBL environment maps from the sky texture,
 // must run while the texture pixels are still on CPU (before the sky GPU upload)
 void RenderSystem::updateSkyEnvironment(SkyboxComponent& sky){
@@ -3348,6 +3373,14 @@ void RenderSystem::updateSkyEnvironment(SkyboxComponent& sky){
         if (sky.envMapsLoaded && sky.environmentId == texId && !IBLEnvironment::canGenerate(*(texResult.data))){
             sky.needUpdateEnvironment = false;
             return;
+        }
+        // faces IBL cannot read: wait for the editor's cook with their copy, else one error (generate's)
+        if (!IBLEnvironment::canGenerate(*(texResult.data))){
+            const CubeCopyState copies = cubeFaceCopyState(sky.texture, texId, imageGeneration);
+            if (copies != CubeCopyState::Report){
+                sky.needUpdateEnvironment = false;
+                return;
+            }
         }
 
         releaseSkyEnvironment(sky);
@@ -3599,6 +3632,13 @@ void RenderSystem::updateReflectionProbes(double dt){
                     runtime.retryDelay = 0.0f;
                     probe.needUpdate = false;
                     continue;
+                }
+                if (!IBLEnvironment::canGenerate(*loadResult.data)){
+                    // as a sky's (updateSkyEnvironment): its retry asks again only for new pixels
+                    if (cubeFaceCopyState(source, textureId, imageGeneration) != CubeCopyState::Report){
+                        runtime.retryDelay = 1.0f;
+                        continue;
+                    }
                 }
                 auto irradiance = std::make_shared<TextureRender>();
                 auto prefiltered = std::make_shared<TextureRender>();
@@ -14362,6 +14402,10 @@ RenderSystem::SceneInputDetails RenderSystem::getSceneInputDetails(){
         usage.targets += (uint32_t)entry.second->sceneInputTargets.size();
 #endif
     usage.targetsCreated = sceneInputStats.targetsCreated;
+    usage.viewTargets = countViewTargets();
+    usage.undrawnReleases = undrawnReleases;
+    usage.shadowAtlases = shadowAtlasFramebuffer.isCreated() || shadowPointAtlasFramebuffer.isCreated() ||
+                          shadowStaticAtlas.isCreated() || shadowStaticPointAtlas.isCreated();
     usage.depthPrograms = sceneDepthPrograms;
     usage.colorRedirect = sceneColorRedirect;
     return usage;
@@ -14504,12 +14548,116 @@ RenderSystem::SceneInputTarget* RenderSystem::ensureSceneInputTarget(bool color,
 
 void RenderSystem::releaseSceneInputTargets(RenderView& view, bool all){
     // kept while a camera keeps drawing a requiring object, freed some seconds after the
-    // last such pass (an object out of view for a moment keeps them)
-    static const uint64_t KEEP_DRAWS = 180;
+    // last such pass (an object out of view for a moment keeps them); a scene not drawn at all
+    // gives them back after as many frames (tickUndrawn)
+    static const uint64_t KEEP_DRAWS = UNDRAWN_RELEASE_FRAMES;
     view.sceneInputTargets.erase(std::remove_if(view.sceneInputTargets.begin(), view.sceneInputTargets.end(),
         [&](const std::unique_ptr<SceneInputTarget>& target){
             return all || drawCount > target->lastUsed + KEEP_DRAWS;
         }), view.sceneInputTargets.end());
+}
+
+bool RenderSystem::tickUndrawn(){
+    // (a scene drawn through an editor view meanwhile counts from that draw: draw, drawView)
+    if (++undrawnFrames < UNDRAWN_RELEASE_FRAMES)
+        return false;
+    releaseUndrawnTargets();
+    undrawnReleases++;
+    return true;
+}
+
+// What a scene out of the draw list gives back: the targets each pass makes when it needs them
+// (the pass that draws again makes them again, at the same size). Its cameras' own textures stay
+// (a UI Image may still show the last frame), and so does what a draw cannot make again the
+// same: probe captures, the sky's environment, baked lighting, water ripples, the colour LUTs,
+// the programs. Temporal history (CORTAO, the atmosphere's) starts again as after a camera cut.
+void RenderSystem::releaseUndrawnTargets(){
+    RenderView& view = primaryView;
+    releaseSceneInputTargets(view, true);
+    view.sceneColorRedirect.destroy();
+
+    view.ssaoDepthFramebuffer.destroy();
+    view.ssaoFramebuffer.destroy();
+    view.ssaoBlurFramebuffer.destroy();
+    view.cortao.reset();
+    view.currentSSAOTexture = nullptr;
+
+    // (releaseSSRTargets reads rv(), the frame view between frames)
+#ifdef JASPERENGINE_EDITOR
+    RenderView* drawing = activeView;
+    activeView = &primaryView;
+#endif
+    releaseSSRTargets();
+#ifdef JASPERENGINE_EDITOR
+    activeView = drawing;
+#endif
+
+    if (view.lightingTargets){
+        view.lightingTargets->contactMask.destroyFramebuffer();
+        view.lightingTargets->oit.destroyFramebuffer();
+        view.lightingTargets.reset();
+    }
+
+    view.fixedResFramebuffer.destroy();
+    view.fixedResWidth = 0;
+    view.fixedResHeight = 0;
+    for (Framebuffer& framebuffer : view.postProcessFramebuffer)
+        framebuffer.destroy();
+    view.postScaledTargets.clear();
+    view.postProcessWidth = 0;
+    view.postProcessHeight = 0;
+    view.postSceneFramebuffer.destroy();
+    view.postSceneWidth = 0;
+    view.postSceneHeight = 0;
+    if (frameBlurredScene && view.blurTargets.isCreated() &&
+            (frameBlurredScene == &view.blurTargets.up[0].getRender().getColorTexture() ||
+             frameBlurredScene == &view.blurTargets.down[0].getRender().getColorTexture()))
+        frameBlurredScene = nullptr;
+    view.bloomTargets.destroy();
+    view.blurTargets.destroy();
+    view.halationTargets.destroy();
+    view.dofTargets.destroy();
+    view.msaaFramebuffer.destroy();
+    view.msaaWidth = 0;
+    view.msaaHeight = 0;
+    view.msaaSamples = 1;
+    view.msaaResolveFramebuffer.destroy();
+
+    view.atmosphere.destroy();
+    releaseWaterReflections(view, true);
+
+    // the cameras' shadow maps and the atlases (their generations move: the next draw redraws
+    // them, the static casters' cache included)
+    passShadows = nullptr;
+    cameraShadows.clear();
+    view.shadows.release();
+    releaseShadowAtlases();
+
+    // the FLATTEN Canvas Group layers (their composite program stays)
+    for (auto& layer : canvasLayers)
+        layer->framebuffer.destroy();
+    canvasLayers.clear();
+    passCanvasLayers.clear();
+}
+
+uint32_t RenderSystem::countViewTargets(){
+    RenderView& view = primaryView;
+    uint32_t count = 0;
+    for (Framebuffer* framebuffer : {&view.ssaoDepthFramebuffer, &view.ssaoFramebuffer, &view.ssaoBlurFramebuffer,
+            &view.gbufferFramebuffer, &view.sceneColorFramebuffer, &view.ssrFramebuffer, &view.ssrBlurFramebuffer,
+            &view.fixedResFramebuffer, &view.postSceneFramebuffer, &view.postProcessFramebuffer[0],
+            &view.postProcessFramebuffer[1], &view.postProcessFramebuffer[2], &view.msaaFramebuffer,
+            &view.msaaResolveFramebuffer, &view.sceneColorRedirect})
+        count += framebuffer->isCreated() ? 1u : 0u;
+    count += (uint32_t)view.postScaledTargets.size();
+    for (const PostChainTargets* chain : {&view.bloomTargets, &view.blurTargets, &view.halationTargets, &view.dofTargets})
+        count += chain->isCreated() ? 1u : 0u;
+    count += view.cortao ? 1u : 0u;
+    count += view.lightingTargets ? 1u : 0u;
+    count += (uint32_t)view.waterReflections.size();
+    count += (uint32_t)canvasLayers.size();
+    count += (uint32_t)cameraShadows.size();
+    return count;
 }
 
 bool RenderSystem::ensureSceneColorRedirect(unsigned int width, unsigned int height){
@@ -17886,10 +18034,13 @@ bool RenderSystem::applyPassScissor(Entity entity, Signature signature, Transfor
         }
     }
 
-    // an Image clips its children to its patch margins, except a Button's: its label is clipped by
-    // the Button's ancestors only (a short 9-patch button would cut its glyphs, as Unity never does)
-    if (signature.test(scene->getComponentId<ImageComponent>()) && !signature.test(scene->getComponentId<ButtonComponent>())){
-        ImageComponent& img = scene->getComponent<ImageComponent>(entity);
+    // an Image with Clip Children clips its children to its patch margins (#982), except a Button's:
+    // its label is clipped by the Button's ancestors only (a short 9-patch button would cut its
+    // glyphs, as Unity never does)
+    ImageComponent* clipping = signature.test(scene->getComponentId<ImageComponent>()) && !signature.test(scene->getComponentId<ButtonComponent>())
+        ? &scene->getComponent<ImageComponent>(entity) : nullptr;
+    if (clipping && clipping->clipChildren){
+        ImageComponent& img = *clipping;
 
         *scissor.rect = getScissorRect(layout, img, transform, colorPassViewport);
         // applied or not: a clipped away element still passes the empty rect down
@@ -17903,10 +18054,11 @@ bool RenderSystem::applyPassScissor(Entity entity, Signature signature, Transfor
 }
 
 Rect RenderSystem::getScissorRect(RectTransformComponent& layout, ImageComponent& img, Transform& transform, const Rect& passViewport){
-    float localLeft = (float) img.patchMarginLeft;
-    float localTop = (float) img.patchMarginTop;
-    float localRight = (float) layout.width - (float) img.patchMarginRight;
-    float localBottom = (float) layout.height - (float) img.patchMarginBottom;
+    // the margins as drawn (Pixels Per Unit Multiplier, #981)
+    float localLeft = screenPatchMargin(img, img.patchMarginLeft);
+    float localTop = screenPatchMargin(img, img.patchMarginTop);
+    float localRight = (float) layout.width - screenPatchMargin(img, img.patchMarginRight);
+    float localBottom = (float) layout.height - screenPatchMargin(img, img.patchMarginBottom);
 
     if (localRight < localLeft)
         localRight = localLeft;
@@ -22391,6 +22543,7 @@ void RenderSystem::render2DShadows(){
 }
 
 void RenderSystem::draw(){
+    undrawnFrames = 0;
     // the main view's next frame: its fades move on, the last frame's detail level stats are done
     advanceLodView(primaryView.lodView, primaryView.lodClock);
     primaryView.lodStatsDone = primaryView.lodStats;
@@ -25957,6 +26110,7 @@ void RenderSystem::renderViewMirrors(RenderView& view, CameraComponent& camera){
 }
 
 void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
+    undrawnFrames = 0;
     if (!Engine::isViewLoaded() || !desc.target)
         return;
     if (desc.viewRect.getWidth() <= 0.0f || desc.viewRect.getHeight() <= 0.0f)
@@ -26487,3 +26641,4 @@ void RenderSystem::drawVfxScreen(const Rect& viewport, PipelineType pip, int msa
 }
 
 #endif // JASPERENGINE_VFX_ENABLED
+

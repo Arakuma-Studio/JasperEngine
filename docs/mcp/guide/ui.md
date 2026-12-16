@@ -1,6 +1,6 @@
 # Native UI (`jasper://docs/ui`)
 
-The component UI (Image, Text, Button, Panel, Scrollbar, Progressbar, InputField, Layout Group:
+The component UI (Image, Text, Button, Panel, Scrollbar, Slider, Progressbar, InputField, Layout Group:
 Unity's uGUI) built with `create_ui` or GameObject > UI. Layout rules: the `create_ui` and
 `set_rect_layout` tool descriptions. Here: Canvas Group, Buttons (states, transitions, keyboard,
 gamepad and TV navigation), UI scaling (Canvas Scaler), fitting text to its box, text in the 3D
@@ -21,7 +21,7 @@ is on and every descendant.
 | Field | Effect |
 |---|---|
 | `alpha` (0-1) | multiplied into every UI element's draw alpha; nested groups multiply. The elements' own colours are unchanged (`Image.color` reads back as set) |
-| `interactable` | false: Buttons (no press, no click, the disabled look), Input Fields (no focus; a focused one loses it), Scrollbars (no drag) and Panels (no move, resize or bring-to-front) stop reacting. Plain pointer callbacks (`ui.onClick` of an Image) still fire, as Unity's EventTrigger |
+| `interactable` | false: Buttons (no press, no click, the disabled look), Input Fields (no focus; a focused one loses it), Scrollbars and Sliders (no drag) and Panels (no move, resize or bring-to-front) stop reacting. Plain pointer callbacks (`ui.onClick` of an Image) still fire, as Unity's EventTrigger |
 | `blocksRaycasts` | false: pointers go through the elements below to whatever is behind |
 | `ignoreParentGroups` | the groups above stop counting |
 | `renderMode` | `PER_ELEMENT` (Unity) or `FLATTEN` (CSS opacity), below |
@@ -133,16 +133,79 @@ and `Engine.scalingMode` at runtime update the cameras at once and fire `onCanva
 Android TV's remote centre key arrives as `KEY_ENTER`. Navigation is opt-in: nothing changes until
 a Button is selected.
 
+## Sliders and Scrollbars
+
+**Slider** (Unity's UI Slider; component key `slider`; Lua and C++ `Slider`): `create_ui` type `slider`
+(`value`, `min`, `max`, `whole_numbers`, `direction`), `create_entity type=slider` or GameObject > UI >
+Slider make it with Unity's children: Background, Fill Area > Fill, Handle Slide Area > Handle (plain
+Images: restyle or resize them). The Slider writes only the anchors of its `fillRect` and `handleRect`
+along `direction` (`left_to_right`, `right_to_left`, `bottom_to_top`, `top_to_bottom`). Make a vertical
+slider with its direction (`create_ui`): setting `direction` later does not turn the children.
+
+| Field | Effect |
+|---|---|
+| `value` | between `minValue` and `maxValue`; `wholeNumbers` rounds it |
+| `minValue`, `maxValue` | the range (Lua `normalizedValue` is the value from 0 to 1) |
+| `interactable` | false: no drag (a Canvas Group can also turn it off) |
+
+How the value is set, and whether `onValueChanged(value)` fires:
+- Lua `slider.value = v`, `slider.normalizedValue`, `slider.minValue` / `maxValue` / `wholeNumbers`:
+  clamped at once; `onValueChanged` once when the value changed. A handler that sets the value again
+  stops when the value is equal (Unity's rule).
+- Lua `slider:setValueWithoutNotify(v)`: clamped, no `onValueChanged`.
+- A mouse or finger drag: `onValueChanged` once per change. A press on the track jumps the value
+  there; a press on the Handle drags it from where it was taken.
+- `set_properties`, `set_runtime_property`, the Inspector, animation clips and `SliderComponent.value`
+  from a script: clamped at the next UI update, no `onValueChanged`.
+
+Listen with Lua `slider:getSliderComponent().onValueChanged:add(tag, fn)` or C++
+`REGISTER_SLIDER_EVENT(onValueChanged, method)`. The whole Slider rect takes the press: on phones keep
+a horizontal slider at least 44 px tall (vertical: 44 px wide); the Handle may be larger than the
+track. Not in the Slider: keyboard and gamepad navigation (only Buttons are navigation targets) and
+Handle state tints (tint it yourself when `interactable` changes).
+
+**Scrollbar value.** `step` is the bar's position along its track, 0 (top or left) to 1; `barSize` is
+the bar's share of the track (0 to 1). Lua `Scrollbar(scene, entity).step = v`,
+`ScrollbarComponent.step` and `set_properties` all move the bar at the next UI update:
+`needUpdateScrollbar` is internal, never set it. `onChange(step)` fires on a drag, not when a script
+or a tool sets `step`. A Progressbar's `value` (0 to 1) works the same way.
+
 ## Clipping and anchors
 
-- An Image clips its children to its rect (inside its patch margins), except a Button's label. A
-  child that must reach outside sets `recttransform.ignoreScissor: true` (Ignore Scissor). An
+- Two Image fields decide what its 9-patch margins do to its children:
+  `image.childrenInsideMargins` (Children Inside Margins) lays them out against the rect inside the
+  margins, and `image.clipChildren` (Clip Children) cuts them to it. A Button never cuts its
+  children, so it has no Clip Children.
+  - An Image or Button made by GameObject > UI, Add Component, `create_entity` or `create_ui` has
+    both false, as in Unity: children are laid out against the whole rect and draw past its edge.
+  - A Panel, Input Field, Progress Bar or Scrollbar keeps both true (body, text and fill inside
+    the frame), and so does every Image a scene or prefab saved before held.
+  - An Image made from Lua (`Image(scene)`) also starts with both true, so old scripts lay out as
+    before. `image.childrenInsideMargins = false; image.clipChildren = false` makes it Unity's.
+  - Turn them off on an existing Image with `set_properties {"image": {"childrenInsideMargins": false,
+    "clipChildren": false}}`.
+- `recttransform.ignoreScissor: true` (Ignore Scissor) on a child skips its parent Image's margins
+  for both its layout and its clip, and it also drops the clip of every ancestor (a scrolled panel
+  above). To let one child overflow a 9-patch, prefer turning the Image's two fields off. An
   On-Screen Stick's `Background` and `Handle` have it from GameObject > UI and `create_entity`, so
   the knob at full tilt is whole; a scene or prefab saved before scene format 13 gets it on load.
+- `image.pixelsPerUnitMultiplier` (Pixels Per Unit Multiplier, default 1, at least 0.01): the
+  patch margins cut the texture as they are and draw on screen divided by it (2 halves the
+  corners, 0.5 doubles them). Children's margins and the clip follow the drawn size. A rect
+  smaller than its two corners draws them overlapping, as before.
+  - A Unity port puts sprite Pixels Per Unit / Canvas Reference Pixels Per Unit x Unity's
+    multiplier here. This is derived from Unity's manual (Image.pixelsPerUnitMultiplier;
+    CanvasScaler's Reference Pixels Per Unit: a sprite at that PPU draws one pixel per UI unit).
+    A sprite at PPU 100 under the default 100 with multiplier 1 is 1.
 - A RectTransform with an `anchorPreset` other than `none` places its anchor points and offsets
   itself at every layout. `set_properties` writing `anchorPoint*` or `anchorOffset*` turns the preset
   to `none` in the same undo step, so they hold; with a preset other than `none` in the same call it
   is refused. `set_rect_layout` (anchor, size, position, margins) sets them together.
+- Without `usingAnchors` (Use Anchors) a RectTransform recomputes its anchor offsets from its position
+  every frame. `set_properties` and `create_ui`'s `properties` writing `anchorPoint*` or
+  `anchorOffset*` turn it on in the same step; with `usingAnchors: false` in the same call they are
+  refused, and so is a `create_ui` node giving both `layout` and anchor fields. Lua's RectTransform
+  sizes and offsets take any number and round it to the nearest whole unit (`100 / 3` is 33).
 
 ## Keyboard, gamepad and TV navigation
 
@@ -274,6 +337,21 @@ Width), but a UI element's values are its layout at the project canvas: what the
 Tools that read or write values (`get_entity`, `set_properties`, `set_transform`, `create_ui`,
 `set_rect_layout`) use that layout and return `layout_canvas`; tools about what is on screen
 (`screenshot`, `inspect_ui`, `assert_ui`) use the view's and return its `canvas` or `viewport`.
+
+## Default font
+
+Project Settings > UI > Default Font (`set_project_settings {"values": {"ui.default_font":
+"fonts/Title.ttf"}}`, assets-relative; `""` the engine font) is the font of every Text whose
+`font` is empty. The order is the Text's own font, then the game language's font
+(Localization), then the Default Font, then the engine font. Every open scene follows a change
+at once, without becoming modified, and builds ship the file even when no Text names it.
+
+- It takes a TrueType or OpenType font; a bitmap font is named on each Text.
+- A Default Font that cannot be loaded (deleted outside the editor) logs one warning, and Texts
+  use the engine font.
+- A move in the Project window updates the setting.
+- Lua `UI.defaultFont` reads it and changes it for the running game (not saved).
+- HTML UI documents keep their CSS `font-family`.
 
 ## Input Field text in any language
 
