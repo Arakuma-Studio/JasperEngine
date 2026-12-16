@@ -417,7 +417,8 @@ std::shared_ptr<editor::FoliageOpRunner> editor::FoliageOpRunner::start(Project*
         // Keep the worker free until a UI test has pressed Cancel or released the job.
         editor::scheduler().every(1.0, [root = project->getProjectPath(), runner, submit]() {
             if (!runner->stop.load() && testJobHeld(root)) return;
-            editor::scheduler().current().cancel();
+            auto& timers = editor::scheduler();
+            timers.cancel(timers.current());
             submit();
         }, TimeDomain::Frames);
     } else {

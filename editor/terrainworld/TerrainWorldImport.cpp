@@ -388,7 +388,8 @@ std::shared_ptr<TerrainWorldImportTask> jasperengine::editor::startTerrainWorldI
             // Leave the staged tiles for an in-flight cancel. The worker is free.
             editor::scheduler().every(1.0, [work, finish, project]() {
                 if (!work->task->cancelRequested() && testJobHeld(project->getProjectPath())) return;
-                editor::scheduler().current().cancel();
+                auto& timers = editor::scheduler();
+                timers.cancel(timers.current());
                 finish();
             }, TimeDomain::Frames);
         } else {

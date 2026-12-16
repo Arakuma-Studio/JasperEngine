@@ -764,7 +764,8 @@ std::shared_ptr<TerrainGeneration::Run> TerrainGeneration::start(Project* projec
             // Keep the worker free and check the same token in the normal commit path.
             editor::scheduler().every(1.0, [project, run, commit = std::move(commit)]() {
                 if (!run->token.isCancelled() && testJobHeld(project->getProjectPath())) return;
-                editor::scheduler().current().cancel();
+                auto& timers = editor::scheduler();
+                timers.cancel(timers.current());
                 commit();
             }, TimeDomain::Frames);
         } else {
