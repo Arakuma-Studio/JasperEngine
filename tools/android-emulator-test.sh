@@ -27,6 +27,9 @@
 #                       engine's 'Graphics:' line), the process still running and no crash; the
 #                       font scale is restored after. The screenshot is the one before it: the
 #                       relaunched scene is still loading after the new view.
+#   --rotation-check    CppCube only: after any task relaunches, turn to both landscapes and
+#                       back to portrait. Each turn needs Android, the engine and the running
+#                       game to agree (rotation-check.txt).
 #   --task-relaunch MODE  once the engine's ready line is in and TASK_RELAUNCH_AFTER seconds
 #                       (--task-relaunch-after, default 14) more (or once a line contains
 #                       --task-relaunch-at TEXT), start the activity again while it lives:
@@ -225,6 +228,7 @@ SECONDS_TO_RUN=20
 TWO_FINGER_TAP=0
 TAP_AFTER=10
 RELAUNCH=0
+ROTATION_CHECK=0
 TASK_RELAUNCH=""
 TASK_RELAUNCH_AFTER=14
 TASK_RELAUNCH_AT=""
@@ -260,6 +264,7 @@ while [[ $# -gt 0 ]]; do
         --two-finger-tap) TWO_FINGER_TAP=1; shift ;;
         --tap-after) TAP_AFTER="$2"; shift 2 ;;
         --relaunch) RELAUNCH=1; shift ;;
+        --rotation-check) ROTATION_CHECK=1; shift ;;
         --task-relaunch)
             [[ "$2" == clear-task || "$2" == stack || "$2" == launcher ]] || { echo "android-emulator-test: --task-relaunch takes clear-task, stack or launcher (got $2)" >&2; exit 2; }
             TASK_RELAUNCH="${TASK_RELAUNCH:+$TASK_RELAUNCH }$2"; shift 2 ;;
@@ -310,6 +315,7 @@ fi
 [[ -e /dev/kvm ]] || { echo "android-emulator-test: no /dev/kvm here: the emulator needs KVM (servers A and C have it)" >&2; exit 2; }
 [[ "$OUT" =~ ^build/[A-Za-z0-9_./-]+$ ]] || { echo "android-emulator-test: --out must be under build/ (got $OUT)" >&2; exit 2; }
 [[ -z "$IME_EDITOR_INFO" || -n "$IME_AFTER" ]] || { echo "android-emulator-test: --ime-editor-info needs --ime" >&2; exit 2; }
+(( !ROTATION_CHECK || READY )) || { echo "android-emulator-test: --rotation-check needs the ready line (no --no-ready)" >&2; exit 2; }
 if [[ -n "$GOLDEN" ]]; then
     (( READY )) || { echo "android-emulator-test: --golden needs the ready line (no --no-ready)" >&2; exit 2; }
     command -v python3 >/dev/null || { echo "android-emulator-test: --golden needs python3 on the host" >&2; exit 2; }
@@ -396,7 +402,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
     -e HOME=/src/build/.cache/home \
     -e APK="$APK_IN" -e BUNDLETOOL="$BUNDLETOOL_IN" -e OUT="/src/$OUT" -e ORDERED="$ORDERED" -e TIMEOUT="$TIMEOUT" -e SECONDS_TO_RUN="$SECONDS_TO_RUN" \
     -e TWO_FINGER_TAP="$TWO_FINGER_TAP" -e TAP_AFTER="$TAP_AFTER" -e RELAUNCH="$RELAUNCH" -e TASK_RELAUNCH="$TASK_RELAUNCH" -e TASK_RELAUNCH_AFTER="$TASK_RELAUNCH_AFTER" -e TASK_RELAUNCH_AT="$TASK_RELAUNCH_AT" -e PLAIN_START="$PLAIN_START" -e NOTIFY_LEAVE="$NOTIFY_LEAVE" -e VIEW_LOSS="$VIEW_LOSS" -e READY="$READY" -e LOCALE_CHANGE="$LOCALE_CHANGE" \
-    -e IME_AFTER="$IME_AFTER" -e IME_EDITOR_INFO="$IME_EDITOR_INFO" \
+    -e ROTATION_CHECK="$ROTATION_CHECK" -e IME_AFTER="$IME_AFTER" -e IME_EDITOR_INFO="$IME_EDITOR_INFO" \
     -e EXPECT_NATIVE_CRASH="$EXPECT_NATIVE_CRASH" -e KILL_AFTER="$KILL_AFTER" -e QUIT_RELAUNCH="$QUIT_RELAUNCH" -e QUIT_AT="$QUIT_AT" -e PROCESS_STAYS="$PROCESS_STAYS" \
     -e SCENES="${SCENES[*]+"${SCENES[*]}"}" -e SETPROPS="$SETPROP_LINES" -e PUSHES="$PUSH_LINES" -e SCREENSHOT_ON_PRESENT="$([[ -n "$GOLDEN" ]] || (( SHADERS_SHIPPED )) && echo 1 || echo 0)" \
     -e GPU="${EMULATOR_GPU:-swangle_indirect}" \
@@ -575,7 +581,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             # until one is reported, then back to 0. The survivor replays the same turns and must report
             # at least one rotation too. This checks only that rotations REACH the survivor: not their
             # values, not their count (a rotation read one turn late reports the return or not); the
-            # values against the system rotation are --rotation-check (fx-rotationlate)
+            # values against the system rotation are --rotation-check
             turns_seen=""
             cold_lines=0
             rotation_lines() { adb logcat -d -v tag | grep -c "I/JasperEngine: \[android\] display rotation" || true; }
@@ -1099,6 +1105,54 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             done
             # what the screen shows now: with --golden, at least 30 frames after the ready line
             adb exec-out screencap -p > "$DIR/$SHOT" 2>/dev/null || true
+            rotationchecked=""
+            if [[ "$ROTATION_CHECK" == 1 && -z "$crashes" ]]; then
+                adb shell settings put system accelerometer_rotation 0
+                : > "$DIR/rotation-check.txt"
+                # Compare timestamped lines in this process only: an earlier turn on the cold
+                # start or another instance of the activity can have exactly the values we want.
+                rotation_pid="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r" || true)"
+                read_rotation() {
+                    adb logcat -d -v threadtime --pid="$rotation_pid" -s JasperEngine:V > "$DIR/rotation.log"
+                    native="$(grep -F "[android] display rotation " "$DIR/rotation.log" | tail -1 || true)"
+                    view="$(grep -F "[CPPCUBE] view " "$DIR/rotation.log" | tail -1 || true)"
+                }
+                rotationchecked="MISSING      a running $PACKAGE for the rotation check"
+                if [[ -n "$rotation_pid" ]]; then
+                    read_rotation
+                    for turn in 1 3 0; do
+                        degrees=$((turn * 90))
+                        # ScreenOrientation on the portrait-native emulator: LandscapeLeft, LandscapeRight, Portrait.
+                        case "$turn" in 1) orientation=3 ;; 3) orientation=4 ;; 0) orientation=1 ;; esac
+                        pattern="view ([1-9][0-9]*)x([1-9][0-9]*) orientation $orientation$"
+                        old_native="$native"
+                        old_view="$view"
+                        adb shell settings put system user_rotation "$turn"
+                        start=$SECONDS
+                        while true; do
+                            system="$(adb shell dumpsys window displays | grep -m1 -oE "mRotation=(ROTATION_)?[0-9]+" | grep -oE "[0-9]+$" || true)"
+                            if [[ -n "$system" ]] && (( system < 4 )); then system=$((system * 90)); fi
+                            read_rotation
+                            if [[ "$system" == "$degrees" && "$native" != "$old_native" && "$native" == *"[android] display rotation $degrees" &&
+                                  "$view" != "$old_view" && "$view" =~ $pattern ]] &&
+                               (( turn == 0 ? BASH_REMATCH[1] < BASH_REMATCH[2] : BASH_REMATCH[1] > BASH_REMATCH[2] )); then
+                                rotationchecked="found        Android, engine and CppCube agreed on 90, 270 and 0 degrees"
+                                break
+                            fi
+                            if (( SECONDS - start >= TIMEOUT )); then
+                                rotationchecked="MISSING      rotation $degrees (system: ${system:-unknown}, engine: ${native:-none}, game: ${view:-none})"
+                                break
+                            fi
+                            sleep 1
+                        done
+                        echo "turn $turn: system $system, engine: $native, game: $view" >> "$DIR/rotation-check.txt"
+                        [[ "$rotationchecked" == found* ]] || { adb shell settings put system user_rotation 0; break; }
+                    done
+                fi
+                adb logcat -d -v tag > "$DIR/logcat.txt"
+                adb logcat -d -v threadtime > "$DIR/logcat-full.txt"
+                crashes="$(grep -E "FATAL EXCEPTION|Fatal signal|>>> $PACKAGE <<<" "$DIR/logcat-full.txt" | head -10 || true)"
+            fi
             # an activity relaunched in the same process: the engine starts again in it
             relaunched=""
             if [[ "$RELAUNCH" == 1 && -z "$crashes" ]]; then
@@ -1211,6 +1265,10 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             if [[ -n "$taskrelaunched" ]]; then
                 echo "$taskrelaunched" >> "$DIR/result.txt"
                 [[ "$taskrelaunched" == found* ]] || result=1
+            fi
+            if [[ -n "$rotationchecked" ]]; then
+                echo "$rotationchecked" >> "$DIR/result.txt"
+                [[ "$rotationchecked" == found* ]] || result=1
             fi
             if [[ -n "$quitrelaunched" ]]; then
                 echo "$quitrelaunched" >> "$DIR/result.txt"
