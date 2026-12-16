@@ -215,23 +215,24 @@ namespace {
 }
 
 TEST_F(TitleGlyphAtlasGpu, TheAtlasCanReturnItsTargetsAfterTheRendererGoes) {
+    // Keep a reference so a missing owner fails here before the page returns to a dead clock.
+    std::shared_ptr<TitleGpuBudget> first;
     TitleGlyphAtlas atlas;
-    std::weak_ptr<TitleGpuBudget> first;
     const TargetKey key{16, 16};
     TargetRef page;
     {
         TitleArtRenderer previous;
         first = previous.gpuBudget();
-        atlas.joinBudget(previous.gpuBudget());
+        atlas.joinBudget(first);
         page = atlas.pool().acquire(key);
         ASSERT_TRUE(page);
     }
-    // Returning a page stamps the budget's clock even between renderers.
-    ASSERT_FALSE(first.expired());
+    ASSERT_GT(first.use_count(), 1);
     page.reset();
-    EXPECT_EQ(first.lock()->used(), targetBytes(key));
+    EXPECT_EQ(first->used(), targetBytes(key));
     atlas.joinBudget(renderer.gpuBudget());
-    EXPECT_TRUE(first.expired());
+    EXPECT_EQ(first->used(), 0u);
+    EXPECT_EQ(first.use_count(), 1);
     EXPECT_EQ(renderer.keptGpuBytes(), targetBytes(key));
     atlas.pool().trim();
     EXPECT_EQ(renderer.keptGpuBytes(), 0u);
