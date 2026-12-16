@@ -82,9 +82,18 @@ namespace {
         return *index;
     }
 
-    // These callbacks can outlive their scenes. Release their registry references while the
-    // originating VM is still live. Timer.* runs on the game scheduler, separate from self:invoke.
-    void releasePlayerCaseCallbacks() {
+    void releasePlayerSession() {
+        // onDestroy still needs this session's mocks, recordings and data://.
+        std::vector<Scene*> scenes = ScriptRuntime::getStartedScenes();
+        if (Scene* persistent = SceneManager::getPersistentScene())
+            if (std::find(scenes.begin(), scenes.end(), persistent) == scenes.end()) scenes.push_back(persistent);
+        for (Scene* scene : scenes) LuaBinding::cleanupLuaScripts(scene);
+        // Cleanup stopped the persistent scene too. Reusing it would strand scripts moved there
+        // before their first start. Persistence spans scene loads within a case only.
+        SceneManager::destroyPersistentScene();
+
+        // Drop callbacks, including those registered by onDestroy, while their VM is alive.
+        // Timer.* runs on the game scheduler, separate from self:invoke.
         ScriptScheduler::clear();
         Scheduler::game().clear();
 #if JASPERENGINE_HTMLUI
@@ -233,16 +242,8 @@ void PlayerSession::setSnapshotIndex(const gametest::Json& data) {
 }
 
 void PlayerSession::resetLua() {
-    // released while the old state exists: a script instance's reference is of its own state
-    std::vector<Scene*> scenes = ScriptRuntime::getStartedScenes();
-    if (Scene* persistent = SceneManager::getPersistentScene())
-        if (std::find(scenes.begin(), scenes.end(), persistent) == scenes.end()) scenes.push_back(persistent);
-    for (Scene* scene : scenes) LuaBinding::cleanupLuaScripts(scene);
-    // Cleanup stopped the persistent scene too. Reusing it would strand scripts moved there
-    // before their first start. Persistence spans scene loads within a case only.
-    SceneManager::destroyPersistentScene();
-    // Also covers the launch scene and callbacks registered by onDestroy after end().
-    releasePlayerCaseCallbacks();
+    // The launch scene has no preceding end(). Frames can also run between sessions.
+    releasePlayerSession();
     LuaBinding::recreateLuaState();
 }
 
@@ -313,8 +314,7 @@ bool PlayerSession::begin(const gametest::CaseSpec& spec, const std::string& run
 }
 
 void PlayerSession::end(const std::string& folder, bool keep) {
-    // The player can still draw frames between this case and the next.
-    releasePlayerCaseCallbacks();
+    releasePlayerSession();
     UserSettingsStore::instance().save();
     UserSettingsStore::instance().unload();
     setUserDataOverride(launchFolder());

@@ -849,13 +849,18 @@ TEST(TestRunnerCore, ANewPersistentSingletonGetsItsFirstUpdateAfterPlayerReset) 
     Scene scene;
     struct Cleanup {
         Scene* scene;
+        std::string folder;
+        double fixed = Engine::getFixedDeltatime();
         ~Cleanup() {
             LuaBinding::cleanupLuaScripts(scene);
             SceneManager::destroyPersistentScene();
+            if (!folder.empty()) player::PlayerSession::end(folder, false);
+            Engine::setFixedDeltatime(fixed);
         }
-    } cleanup{&scene};
+    } cleanup{&scene, {}};
     ASSERT_NE(SceneManager::ensurePersistentScene(), nullptr);
-    player::PlayerSession::resetLua();
+    std::string error;
+    ASSERT_TRUE(player::PlayerSession::begin(CaseSpec(), "run-persistent", 1, cleanup.folder, error)) << error;
 
     lua_State* L = LuaBinding::getLuaState();
     ASSERT_NE(L, nullptr);
@@ -863,9 +868,15 @@ TEST(TestRunnerCore, ANewPersistentSingletonGetsItsFirstUpdateAfterPlayerReset) 
 local Keeper = {}
 function Keeper:init()
     if GameObject.persistSingleton(self) ~= self then return end
+    Native.setMock("KeeperTeardown", { token = function() return "done" end })
     RegisterEngineEvent(self, "onUpdate")
 end
 function Keeper:onUpdate() keeperUpdates = (keeperUpdates or 0) + 1 end
+function Keeper:onDestroy()
+    local token = Native.call("KeeperTeardown", "token")
+    if token == "done" then assert(File.appendText("data://destroy.txt", token)) end
+    Timer.after(0, function() error("timer from onDestroy") end)
+end
 return Keeper
 )";
     ASSERT_EQ(luaL_loadbuffer(L, code, sizeof(code) - 1, "@Keeper.lua"), LUA_OK) << lua_tostring(L, -1);
@@ -891,6 +902,14 @@ return Keeper
     lua_getglobal(L, "keeperUpdates");
     EXPECT_EQ(lua_tointeger(L, -1), 1);
     lua_pop(L, 1);
+
+    // Its mock and its sandbox must last through onDestroy, but timers created there must not.
+    player::PlayerSession::end(cleanup.folder, true);
+    EXPECT_EQ(SceneManager::getPersistentScene(), nullptr);
+    EXPECT_TRUE(Scheduler::game().pending().empty());
+    const auto marker = std::filesystem::path(cleanup.folder) / "destroy.txt";
+    ASSERT_TRUE(std::filesystem::exists(marker));
+    EXPECT_EQ(std::filesystem::file_size(marker), 4u) << "onDestroy should run once";
 }
 
 // R24, R25: a player's case starts from a new Lua state in a data:// sandbox of its own; nothing the
