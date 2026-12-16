@@ -5,6 +5,7 @@
 
 #include "App.h"
 #include "RepositoryUrl.h"
+#include "player/PlayerModules.h"
 #include "util/FileUtils.h"
 #include "util/ZipArchive.h"
 
@@ -196,6 +197,20 @@ std::string EngineLibrarySelection::rowText() const {
         return downloadBytes > 0 && !installed() ? "Prebuilt (download " + libraryMegabytes(downloadBytes) + " MB)" : "Prebuilt (downloaded)";
     if (use == EngineLibraryUse::Blocked) return block.message;
     return "Compiled locally: " + (reasons.empty() ? std::string("Compile Locally chosen") : reasons.front());
+}
+
+std::string EngineLibrary::prebuiltCostNote(const std::string& id, const std::vector<std::string>& archiveModules,
+                                            const std::vector<std::string>& gameModules) {
+    std::string unused;
+    for (const std::string& module : archiveModules) {
+        if (std::find(gameModules.begin(), gameModules.end(), module) != gameModules.end()) continue;
+        unused += (unused.empty() ? "" : ", ") + player::moduleDisplayName(module);
+    }
+    // the size figure is one measurement (docs/specs/S102-prebuilt-engine-library.md Deviations (m)), not a rule
+    return "The prebuilt engine library " + id + " is linked without optimisation across the engine (a measured Android arm64 engine "
+           "was about a tenth larger than compiled locally)" + (unused.empty() ? std::string() : " and holds modules this game does not use: " + unused) +
+           ". For the smallest release build, Build Settings > Engine Library: Compile Locally (build.engineLibrary: local; "
+           "set_project_settings player.engine_library; --engine-library local), which compiles the whole engine";
 }
 
 std::string EngineLibrarySelection::next() const {
