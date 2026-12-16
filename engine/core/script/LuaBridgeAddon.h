@@ -318,6 +318,7 @@ namespace luabridge
     template<> struct Stack<jasperengine::AudioSourceState> : EnumWrapper<jasperengine::AudioSourceState>{};
     template<> struct Stack<jasperengine::AudioSourceAttenuation> : EnumWrapper<jasperengine::AudioSourceAttenuation>{};
     template<> struct Stack<jasperengine::AudioLoadType> : EnumWrapper<jasperengine::AudioLoadType>{};
+    template<> struct Stack<jasperengine::AudioLoadState> : EnumWrapper<jasperengine::AudioLoadState>{};
     template<> struct Stack<jasperengine::AudioPlayOn> : EnumWrapper<jasperengine::AudioPlayOn>{};
 
     template<> struct Stack<jasperengine::EaseType> : EnumWrapper<jasperengine::EaseType>{};
