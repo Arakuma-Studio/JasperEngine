@@ -28,6 +28,7 @@
 #include "model/ModelSettingsEdit.h"
 #include "pose/PoseRigProvider.h"
 #include "reload/HotReloadService.h"
+#include "subsystem/MeshSystem.h"
 #include "util/FileUtils.h"
 #include "util/FbxImporter.h"
 #include "window/ProjectWindow.h"
@@ -212,7 +213,9 @@ void finishWhenCooked(const JobPtr& job, const std::vector<std::string>& paths, 
 }
 
 // whether a Model of the open scenes using one of `paths` (asset-relative) still loads, as
-// get_model_info.loading says (McpValues::isModelLoading). Main thread
+// get_model_info.loading says (McpValues::isModelLoading), or is about to: a load asked for and not
+// started yet (a hot reload's adoption sets it; the frame after, its cook gate may find the import
+// rewritten and wait for a new cook, #1138) or one running. Main thread
 bool anyPlacedCopyLoading(Project* project, const std::vector<std::string>& paths) {
     std::set<fs::path> files;
     for (const std::string& path : paths) files.insert(project->resolveAssetPath(FileUtils::pathFromUtf8(path)).lexically_normal());
@@ -225,10 +228,28 @@ bool anyPlacedCopyLoading(Project* project, const std::vector<std::string>& path
         for (size_t i = 0; i < models->size(); i++) {
             const ModelComponent& model = models->getComponentFromIndex(i);
             if (model.filename.empty() || !files.count(project->resolveAssetPath(FileUtils::pathFromUtf8(model.filename.str())).lexically_normal())) continue;
-            if (McpValues::isModelLoading(project, sceneProject->id, models->getEntity(i))) return true;
+            const Entity entity = models->getEntity(i);
+            if (model.needUpdateModel || McpValues::isModelLoading(project, sceneProject->id, entity)) return true;
+            std::shared_ptr<MeshSystem> meshes = scene->getSystem<MeshSystem>();
+            if (meshes && meshes->isAsyncModelLoadPending(entity, model.filename.str())) return true;
         }
     }
     return false;
+}
+
+// finishWhenCooked's alsoPending for a call whose cooks reload the placed copies: their reloads
+// queued or loading, read on the main thread (the poll runs on a thread of its own)
+std::function<bool()> placedCopiesPending(Project* project, const std::vector<std::string>& paths) {
+    return [project, paths]() {
+        for (const std::string& path : paths)
+            if (project->isModelReloadPending(path)) return true;
+        auto loading = std::make_shared<std::promise<bool>>();
+        std::future<bool> answer = loading->get_future();
+        editor::getEditorHost().enqueueMainThreadTask([project, paths, loading]() {
+            loading->set_value(anyPlacedCopyLoading(project, paths));
+        });
+        return answer.wait_for(std::chrono::seconds(10)) != std::future_status::ready || answer.get();
+    };
 }
 
 // inspect_models' records of `paths` for one platform, and the text's worst line
@@ -513,10 +534,11 @@ void setModelImportSettingsTool(const CallPtr& call) {
             }
             if (failed) job->fail(text, result);
             else job->succeed(text, result);
-        }, [project, fbxPaths]() {
+        }, [project, fbxPaths, copies = placedCopiesPending(project, paths)]() {
             for (const fs::path& fbx : fbxPaths)
                 if (project->isModelImportPending(fbx)) return true;
-            return false;
+            // and the placed copies reloaded from the new cook (#1138)
+            return copies();
         });
         replyWhenJobDone(call, job, args.value("wait", true), 300.0, [](const McpJob& finished) {
             Json data = finished.result();
@@ -568,18 +590,9 @@ void reimportModelsTool(const CallPtr& call) {
                                      (failed ? ", " + std::to_string(failed) + " failed (each record names its error)." : ".");
             if (failed) job->fail(text, {{"models", models}});
             else job->succeed(text, {{"models", models}});
-        }, [project, paths]() {
-            // and the placed copies reloaded (a model whose cook its Scale Factor needs reloads once
-            // that cook lands, #1138): what get_model_info.loading reports, read on the main thread
-            for (const std::string& path : paths)
-                if (project->isModelReloadPending(path)) return true;
-            auto loading = std::make_shared<std::promise<bool>>();
-            std::future<bool> answer = loading->get_future();
-            editor::getEditorHost().enqueueMainThreadTask([project, paths, loading]() {
-                loading->set_value(anyPlacedCopyLoading(project, paths));
-            });
-            return answer.wait_for(std::chrono::seconds(10)) != std::future_status::ready || answer.get();
-        });
+        // and the placed copies reloaded (a model whose cook its Scale Factor needs reloads once
+        // that cook lands, #1138): what get_model_info.loading reports
+        }, placedCopiesPending(project, paths));
         replyWhenJobDone(call, job, args.value("wait", true), 300.0, [](const McpJob& finished) {
             Json data = finished.result();
             data["job_id"] = finished.id();
