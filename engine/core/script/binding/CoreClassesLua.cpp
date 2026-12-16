@@ -5661,6 +5661,17 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticFunction("findTouchIndex", &Input::findTouchIndex)
         // Unity's Input.deviceOrientation (platform services)
         .addStaticProperty("deviceOrientation", &Input::getDeviceOrientation)
+        // Unity's Input.acceleration: Vector3 in g (x right, y up, z toward you; face up (0, 0, -1)),
+        // turned with the screen while compensateSensors. The first read starts the sensor and
+        // reads (0, 0, 0) until its first sample: calibrate once accelerationEventCount > 0.
+        // (0, 0, 0) where hasAccelerometer is false
+        .addStaticProperty("acceleration", +[]() { return Input::getAcceleration(); })
+        // accelerometer samples this frame (starts the sensor as acceleration does)
+        .addStaticProperty("accelerationEventCount", +[]() { return Input::getAccelerationEventCount(); })
+        // the device has an accelerometer (false on desktops and the web until a sample comes)
+        .addStaticProperty("hasAccelerometer", +[]() { return Input::hasAccelerometer(); })
+        // Unity's Input.compensateSensors: acceleration turned with the screen orientation (default true)
+        .addStaticProperty("compensateSensors", &Input::getCompensateSensors, &Input::setCompensateSensors)
         .endClass();
 
     luabridge::getGlobalNamespace(L)

@@ -188,6 +188,7 @@ namespace {
         bool mergeStaticMeshes = false;
         bool animationEntities = true;
         bool preserveHierarchy = false;
+        std::vector<std::string> removedParts;
     };
 
     ModelValue readModelValue(const YAML::Node& value) {
@@ -199,6 +200,12 @@ namespace {
         if (value["animationEntities"]) model.animationEntities = value["animationEntities"].as<bool>();
         // written only when true
         if (value["preserveHierarchy"]) model.preserveHierarchy = value["preserveHierarchy"].as<bool>();
+        // written only when there are some (#1061)
+        if (const YAML::Node removed = value["removedParts"]; removed && removed.IsSequence()) {
+            for (const auto& part : removed) {
+                if (part.IsScalar()) model.removedParts.push_back(part.Scalar());
+            }
+        }
         return model;
     }
 
@@ -213,11 +220,13 @@ namespace {
         const bool currentMerge = current ? current->mergeStaticMeshes : false;
         const bool currentAnimationEntities = current ? current->animationEntities : true;
         const bool currentPreserveHierarchy = current ? current->preserveHierarchy : false;
+        const std::vector<std::string> currentRemovedParts = current ? current->removedParts : std::vector<std::string>();
         // the loader makes (or skips) the animation entities by the flag (spec 9.R15): set before
         // the load in the same step, and a changed flag on the same file reloads it
         if (!model.filename.empty() && (model.filename != currentFile || model.mergeStaticMeshes != currentMerge ||
                                         model.animationEntities != currentAnimationEntities ||
-                                        model.preserveHierarchy != currentPreserveHierarchy)) {
+                                        model.preserveHierarchy != currentPreserveHierarchy ||
+                                        model.removedParts != currentRemovedParts)) {
             for (editor::ComponentType needed : {editor::ComponentType::Transform, editor::ComponentType::MeshComponent}) {
                 if (!hasComponent(scene, entity, needed)) {
                     multi->addCommand(std::make_unique<editor::AddComponentCmd>(project, sceneId, entity, needed));
@@ -229,6 +238,9 @@ namespace {
             if (model.preserveHierarchy != currentPreserveHierarchy) {
                 multi->addPropertyCmd<bool>(project, sceneId, entity, editor::ComponentType::ModelComponent, "preserveHierarchy", model.preserveHierarchy);
             }
+            if (model.removedParts != currentRemovedParts) {
+                multi->addPropertyCmd<std::vector<std::string>>(project, sceneId, entity, editor::ComponentType::ModelComponent, "removedParts", model.removedParts);
+            }
             multi->addCommand(std::make_unique<editor::ModelLoadCmd>(project, sceneId, entity, model.filename, model.mergeStaticMeshes));
         } else if (model.filename.empty()) {
             if (current && editor::ModelClearCmd::hasContent(*current)) {
@@ -237,6 +249,7 @@ namespace {
             multi->addPropertyCmd<bool>(project, sceneId, entity, editor::ComponentType::ModelComponent, "mergeStaticMeshes", model.mergeStaticMeshes);
             multi->addPropertyCmd<bool>(project, sceneId, entity, editor::ComponentType::ModelComponent, "animationEntities", model.animationEntities);
             multi->addPropertyCmd<bool>(project, sceneId, entity, editor::ComponentType::ModelComponent, "preserveHierarchy", model.preserveHierarchy);
+            multi->addPropertyCmd<std::vector<std::string>>(project, sceneId, entity, editor::ComponentType::ModelComponent, "removedParts", model.removedParts);
             if (reset) {
                 multi->addPropertyCmd<Entity>(project, sceneId, entity, editor::ComponentType::ModelComponent, "skeleton", NULL_ENTITY);
                 multi->addPropertyCmd<std::vector<Entity>>(project, sceneId, entity, editor::ComponentType::ModelComponent, "animations", std::vector<Entity>());

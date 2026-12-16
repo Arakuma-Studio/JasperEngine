@@ -63,6 +63,7 @@
 #include "component/AudioSourceComponent.h"
 #include "animation/ClipAudio.h"
 #include "animation/ModelWear.h"
+#include "animation/ModelSubClips.h"
 #include "animation/ModelWearEdit.h"
 #include "audio/AudioMixer.h"
 #include "component/BoneComponent.h"
@@ -6595,6 +6596,9 @@ void addModelFileInfo(const Target& target, Entity entity, Json& info) {
         return Json(nullptr);
     };
     const MeshComponent* rootMesh = scene->findComponent<MeshComponent>(entity);
+    // each node's path relative to the model: what model.removedParts names (#1061)
+    const std::vector<std::string> paths = anim::modelNodePaths(gltf);
+    const MeshSystem::RemovedParts removed = MeshSystem::resolveRemovedParts(gltf, model.removedParts);
     Json meshNodes = Json::array();
     for (size_t n = 0; n < gltf.nodes.size(); n++) {
         if (gltf.nodes[n].mesh < 0) continue;
@@ -6602,10 +6606,20 @@ void addModelFileInfo(const Target& target, Entity entity, Json& info) {
         auto part = model.meshNodesMapping.find((int)n);
         if (part != model.meshNodesMapping.end() && scene->isEntityCreated(part->second)) drawnBy = entityJson(target, part->second);
         else if (rootMesh && rootMesh->numSubmeshes > 0) drawnBy = entityJson(target, entity);
-        meshNodes.push_back({{"node", n}, {"name", gltf.nodes[n].name}, {"entity", entityOf((int)n)}, {"drawn_by", drawnBy}});
+        Json node = {{"node", n}, {"name", gltf.nodes[n].name}, {"path", paths[n]}, {"entity", entityOf((int)n)}, {"drawn_by", drawnBy}};
+        if (removed.nodes[n]) node["removed"] = true;
+        meshNodes.push_back(node);
     }
     info["mesh_nodes"] = meshNodes;
     info["preserve_hierarchy"] = model.preserveHierarchy;
+    // Removed Parts: each entry, and whether the file has its node (an entry it lacks is kept)
+    if (!model.removedParts.empty()) {
+        Json parts = Json::array();
+        for (size_t i = 0; i < model.removedParts.size(); i++) {
+            parts.push_back({{"path", model.removedParts[i]}, {"in_file", removed.matched[i] >= 0}});
+        }
+        info["removed_parts"] = parts;
+    }
 
     // the skeleton's top joints, the scene's top nodes and any hips
     std::set<int> candidates;

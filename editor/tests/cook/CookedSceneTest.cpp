@@ -1622,6 +1622,60 @@ TEST(CookedScene, ModelKeepsItsBoneAndNodeMappings) {
     EXPECT_EQ(read.meshNodesMapping, model.meshNodesMapping);
 }
 
+// Removed Parts (#1061) ship: the cooked scene carries the list, and a player's load of it (the
+// reload that keeps the scene's GameObjects) builds no GameObject or mesh for the parts it names
+TEST(CookedScene, ModelShipsItsRemovedParts) {
+    const fs::path dir = fs::temp_directory_path() / ("je-cooked-parts-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()));
+    fs::create_directories(dir);
+    const fs::path file = dir / "car.gltf";
+    // Car > Body, Spoiler > Wing, Wheel: a triangle each
+    std::ofstream(file, std::ios::binary | std::ios::trunc) <<
+        R"gltf({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
+        "nodes":[{"name":"Car","children":[1,2,3]},{"name":"Body","mesh":0},{"name":"Spoiler","mesh":0,"children":[4]},
+                 {"name":"Wheel","mesh":0,"translation":[1,0,0]},{"name":"Wing","mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],
+        "buffers":[{"byteLength":44,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIAAAA="}],
+        "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+                     {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]})gltf";
+    DecodedScene source = emptyScene();
+    Scene* scene = source.scene->scene;
+    const Entity root = scene->createUserEntity();
+    scene->addComponent<Transform>(root, {});
+    scene->addComponent<MeshComponent>(root, {});
+    scene->addComponent<ModelComponent>(root, {});
+    scene->getComponent<ModelComponent>(root).removedParts = {"Car/Spoiler"};
+    ASSERT_TRUE(scene->getSystem<MeshSystem>()->loadGLTF(root, file.generic_string()));
+    std::vector<Entity> entities = {root};
+    auto transforms = scene->getComponentArray<Transform>();
+    for (size_t i = 0; i < transforms->size(); i++) {
+        if (scene->isParentOf(root, transforms->getEntity(i))) entities.push_back(transforms->getEntity(i));
+    }
+    ASSERT_EQ(entities.size(), 3u) << "the model, Body and Wheel";
+
+    DecodedScene loaded;
+    std::string error;
+    ASSERT_TRUE(roundTrip(scene, entities, loaded, error)) << error;
+    Scene* player = loaded.scene->scene;
+    EXPECT_EQ(player->getComponent<ModelComponent>(root).removedParts, (std::vector<std::string>{"Car/Spoiler"}));
+    ASSERT_TRUE(player->getSystem<MeshSystem>()->loadGLTF(root, file.generic_string(), false, true, false));
+    int parts = 0, meshes = 0;
+    auto shipped = player->getComponentArray<Transform>();
+    for (size_t i = 0; i < shipped->size(); i++) {
+        const Entity entity = shipped->getEntity(i);
+        if (!player->isParentOf(root, entity)) continue;
+        parts++;
+        EXPECT_NE(player->getEntityName(entity), "Spoiler");
+        EXPECT_NE(player->getEntityName(entity), "Wing");
+        const MeshComponent* mesh = player->findComponent<MeshComponent>(entity);
+        if (mesh && mesh->numSubmeshes > 0) meshes++;
+    }
+    EXPECT_EQ(parts, 2) << "Body and Wheel, the GameObjects the scene shipped";
+    EXPECT_EQ(meshes, 2);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 TEST(CookedScene, ReadsANewerMinorAndRefusesAnotherMajor) {
     using namespace jasperengine::cook;
     DecodedScene source = emptyScene();
