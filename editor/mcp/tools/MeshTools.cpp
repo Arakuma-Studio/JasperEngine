@@ -28,7 +28,6 @@
 #include "model/ModelSettingsEdit.h"
 #include "pose/PoseRigProvider.h"
 #include "reload/HotReloadService.h"
-#include "subsystem/MeshSystem.h"
 #include "util/FileUtils.h"
 #include "util/FbxImporter.h"
 #include "window/ProjectWindow.h"
@@ -213,9 +212,8 @@ void finishWhenCooked(const JobPtr& job, const std::vector<std::string>& paths, 
 }
 
 // whether a Model of the open scenes using one of `paths` (asset-relative) still loads, as
-// get_model_info.loading says (McpValues::isModelLoading), or is about to: a load asked for and not
-// started yet (a hot reload's adoption sets it; the frame after, its cook gate may find the import
-// rewritten and wait for a new cook, #1138) or one running. Main thread
+// get_model_info.loading says (McpValues::isModelLoading: a load asked for and not started yet
+// counts, #1138). Main thread
 bool anyPlacedCopyLoading(Project* project, const std::vector<std::string>& paths) {
     std::set<fs::path> files;
     for (const std::string& path : paths) files.insert(project->resolveAssetPath(FileUtils::pathFromUtf8(path)).lexically_normal());
@@ -228,10 +226,7 @@ bool anyPlacedCopyLoading(Project* project, const std::vector<std::string>& path
         for (size_t i = 0; i < models->size(); i++) {
             const ModelComponent& model = models->getComponentFromIndex(i);
             if (model.filename.empty() || !files.count(project->resolveAssetPath(FileUtils::pathFromUtf8(model.filename.str())).lexically_normal())) continue;
-            const Entity entity = models->getEntity(i);
-            if (model.needUpdateModel || McpValues::isModelLoading(project, sceneProject->id, entity)) return true;
-            std::shared_ptr<MeshSystem> meshes = scene->getSystem<MeshSystem>();
-            if (meshes && meshes->isAsyncModelLoadPending(entity, model.filename.str())) return true;
+            if (McpValues::isModelLoading(project, sceneProject->id, models->getEntity(i))) return true;
         }
     }
     return false;
