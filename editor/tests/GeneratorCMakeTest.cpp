@@ -175,6 +175,10 @@ TEST(GeneratorCMake, AutomaticJobsAreWhatTheMemoryHolds) {
         {4, 3891, false, 1, "4 threads / 4 GB: one compile"},
         {64, 32051, false, 12, "64 threads / 32 GB: 31 / 2.5"},
         {8, 15974, true, 4, "a unity build, 16 GB: 16 / 4"},
+        // a half GiB goes to the even neighbour, as Python's round() in tools/ci/build_jobs.py
+        {2, 4608, false, 1, "4.5 GiB rounds down to 4: 4 / 2.5"},
+        {6, 14848, false, 5, "14.5 GiB rounds down to 14: 14 / 2.5"},
+        {4, 5632, false, 2, "5.5 GiB rounds up to 6: 6 / 2.5"},
         {8, 0, false, 8, "memory unknown: the cores"},
         {0, 15974, false, 1, "cores unknown: one"},
     };

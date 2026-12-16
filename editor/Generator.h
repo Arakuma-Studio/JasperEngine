@@ -368,7 +368,7 @@ namespace jasperengine::editor {
         // Parallel Jobs "automatic": the compiles this machine's memory holds, never more than its cores
         // (automaticParallelBuildJobs of its logical CPUs and HostServices::systemMemoryMiB)
         static unsigned int getAutomaticParallelBuildJobs();
-        // tools/ci/build_jobs.py's rule, so the editor and CI agree: the memory to the nearest GiB over
+        // tools/ci/build_jobs.py's rule, so the editor and CI agree: the memory to the nearest GiB (a half to the even one) over
         // 2.5 GiB a compile (4 GiB a unity or sanitizer one), within the cores, at least 1; memory 0
         // (unknown) leaves the cores
         static unsigned int automaticParallelBuildJobs(unsigned int cores, unsigned long long memoryMiB, bool unity);

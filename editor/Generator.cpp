@@ -37,8 +37,6 @@
 #include "asset/ExcludedFolders.h"
 #include "HostServices.h"
 
-#include <cmath>
-
 #include <cstdio>
 #include <cstdlib>
 #include <cctype>
@@ -432,10 +430,14 @@ bool editor::Generator::configureCMake(const fs::path& projectPath, const fs::pa
 unsigned int editor::Generator::automaticParallelBuildJobs(unsigned int cores, unsigned long long memoryMiB, bool unity) {
     cores = std::max(cores, 1u);
     if (memoryMiB == 0) return cores;
-    // a 16 GB machine reports 15.6 GiB: to the nearest GiB, as build_jobs.py rounds it
-    const double memoryGiB = std::round(static_cast<double>(memoryMiB) / 1024.0);
-    const double perCompileGiB = unity ? 4.0 : 2.5;
-    const unsigned long long fits = static_cast<unsigned long long>(std::floor(memoryGiB / perCompileGiB));
+    // tools/ci/build_jobs.py's rule, exactly: `int(round(memory_gb) // per_job)`. A 16 GB machine reports
+    // 15.6 GiB, so the memory goes to the nearest GiB, and Python's round() takes a half to the EVEN
+    // neighbour (4.5 GiB -> 4, 5.5 GiB -> 6): written out in whole MiB, not left to a float rounding mode
+    unsigned long long gib = memoryMiB / 1024;
+    const unsigned long long rest = memoryMiB % 1024;
+    if (rest > 512 || (rest == 512 && gib % 2 == 1)) gib++;
+    // 2.5 GiB a compile (floor of gib / 2.5), 4 GiB a unity or sanitizer one
+    const unsigned long long fits = unity ? gib / 4 : gib * 2 / 5;
     return static_cast<unsigned int>(std::max<unsigned long long>(1, std::min<unsigned long long>(cores, fits)));
 }
 
