@@ -284,6 +284,71 @@ TEST(AndroidTemplate, DebugPackageSuffixSetting) {
     EXPECT_EQ(project->getAndroidProjectSettings().debugPackageSuffix, ".dbg");
 }
 
+// Player > Android > End Process On Quit (android.endProcessOnQuit): on in old projects and by default
+// (nothing written), off through set_project_settings, kept by project.yaml, one undo step; the
+// jasperengine.endProcessOnQuit meta-data MainActivity reads, on every route: the prebuilt player's
+// manifest, the source export's and Compile's, the Gradle workspace's (tools/build.sh android)
+TEST(AndroidTemplate, EndProcessOnQuitSetting) {
+    Project old;
+    Stream::decodeProject(&old, YAML::Load("name: Old\n"), Workspace());
+    EXPECT_TRUE(old.getAndroidProjectSettings().endProcessOnQuit);
+    EXPECT_FALSE(Stream::encodeProject(&old)["android"]) << "the default writes nothing";
+
+    TestTempDir dir("android-end-process-setting");
+    auto project = androidTemplateProjectIn(dir / "game");
+    SettingsContext ctx;
+    ctx.projectPtr = project.get();
+    const SettingRow* row = SettingsRegistry::get().find("android.end_process_on_quit");
+    ASSERT_NE(row, nullptr);
+    std::string error;
+    ASSERT_TRUE(row->set(ctx, mcp::Json(false), true, error)) << error;
+    const std::string yaml = YAML::Dump(Stream::encodeProject(project.get()));
+    EXPECT_NE(yaml.find("endProcessOnQuit: false"), std::string::npos) << yaml;
+    Project loaded;
+    Stream::decodeProject(&loaded, YAML::Load(yaml), Workspace());
+    EXPECT_FALSE(loaded.getAndroidProjectSettings().endProcessOnQuit);
+
+    AndroidProjectSettings changed = project->getAndroidProjectSettings();
+    changed.endProcessOnQuit = true;
+    AndroidSettingsCmd command(project.get(), changed);
+    ASSERT_TRUE(command.execute());
+    EXPECT_TRUE(project->getAndroidProjectSettings().endProcessOnQuit);
+    command.undo();
+    EXPECT_FALSE(project->getAndroidProjectSettings().endProcessOnQuit);
+
+    // the source export (and Compile): its manifest says it
+    const std::string meta = "<meta-data android:name=\"jasperengine.endProcessOnQuit\" android:value=\"";
+    ASSERT_FALSE(exportGradle(*project, dir / "export", error).empty()) << error;
+    const std::string exported = TestTempDir::read(dir / "export" / "workspaces" / "androidstudio" / "app" / "src" / "main" / "AndroidManifest.xml");
+    EXPECT_NE(exported.find(meta + "false\" />"), std::string::npos) << exported;
+
+    // the prebuilt player's manifest, and a runtime of an older editor (no marker: MainActivity's default)
+    const std::string templateText = TestTempDir::read(androidTemplateRepo / "engine" / "platform" / "android" / "player" / "AndroidManifest.template.xml");
+    platform::AndroidPackage package;
+    package.label = "Game";
+    package.applicationId = "com.example.game";
+    for (const bool on : {true, false}) {
+        package.settings.endProcessOnQuit = on;
+        std::string manifest;
+        ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
+        EXPECT_NE(manifest.find(meta + (on ? "true" : "false") + "\" />"), std::string::npos) << manifest;
+        EXPECT_EQ(manifest.find("{{END_PROCESS_ON_QUIT}}"), std::string::npos);
+    }
+    std::string older = templateText;
+    const size_t line = older.find("            <meta-data android:name=\"jasperengine.endProcessOnQuit\"");
+    ASSERT_NE(line, std::string::npos);
+    older.erase(line, older.find('\n', line) + 1 - line);
+    std::string manifest;
+    EXPECT_TRUE(platform::writeAndroidManifest(package, older, manifest, error)) << error;
+
+    // the Gradle workspace (tools/build.sh android's ANDROID_END_PROCESS_ON_QUIT): on unless the variable says false
+    const std::string base = TestTempDir::read(workspace / "app" / "src" / "main" / "AndroidManifest.xml");
+    EXPECT_NE(base.find(meta + "${endProcessOnQuit}\" />"), std::string::npos) << base;
+    const std::string gradle = TestTempDir::read(workspace / "app" / "build.gradle");
+    EXPECT_NE(gradle.find("manifestPlaceholders = [endProcessOnQuit: System.getenv(\"JASPERENGINE_ANDROID_END_PROCESS_ON_QUIT\") ?: \"true\"]"),
+              std::string::npos) << gradle;
+}
+
 // Project Settings > Android > Debug Symbols (android.debugSymbols): an old project without the key is full and writes
 // nothing; an unknown word loads as full with a warning naming it; the settings row takes the three levels; one undo step;
 // the Android Studio export builds its release bundle at the level (red before: no setting)
