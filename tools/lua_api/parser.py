@@ -2855,6 +2855,14 @@ OVERRIDES.update({
     ('Audio', 'getMusicPosition'): {
         'doc': ['Where the music is on its beat grid (bar and beat 1-based, 0 before the first beat); nil without music or tempo.'],
         'overloads': [([], 'MusicPosition?')]},
+    ('Audio', 'getMusicSmoothTime'): {
+        'doc': ['getMusicTime moving smoothly between the device\'s mix callbacks, for visuals only (never schedule from it):',
+                'up to one device block behind what was mixed, not latency-compensated (AudioSystem.getOutputLatency).',
+                'Equal to getMusicTime on the deterministic and null drivers.'],
+        'overloads': [([], 'number')]},
+    ('Audio', 'getMusicSmoothPosition'): {
+        'doc': ['getMusicPosition moving smoothly between the device\'s mix callbacks, for a beat animation: as getMusicSmoothTime.'],
+        'overloads': [([], 'MusicPosition?')]},
     # docs/specs/ambience-zones.md R14
     ('Audio', 'setAmbience'): {
         'doc': ['Plays these Sound Events (a path or GUID, a list of them; {} is silence) as the ambience in place of the',
@@ -2887,7 +2895,7 @@ OVERRIDES.update({
     # S97: a source's own effects (GameObjectClassesLua.cpp)
     ('AudioSource', 'addEffect'): {
         'doc': ["Appends a mixer effect to this source's own list (Unity's Audio Low Pass Filter...): lowpass, highpass, bandpass,",
-                'echo, reverb, equalizer, distortion, flanger, lofi or bassboost, up to 4. Nil (logged) for another type or a fifth.'],
+                'echo, reverb, equalizer, distortion, flanger, lofi, bassboost or pitchshift, up to 4. Nil (logged) for another type or a fifth.'],
         'overloads': [([('type', 'string')], 'AudioSourceEffect?')]},
     ('AudioSource', 'getEffect'): {
         'doc': ["An effect of the source's own list by index (1-based) or type (\"lowpass\": the first of it); nil when none."],
@@ -3081,6 +3089,8 @@ PROPERTY_OVERRIDES = {
     ('Device', 'gpuQuirks'): ('string[]', True),
     # Wear on Skeleton: a GameObject or its id; nil when the model wears its own skeleton
     ('Model', 'rootBoneSource'): ('GameObject|nil', False),
+    # Removed Parts (#1061): the node paths the next load leaves out (a copy)
+    ('Model', 'removedParts'): ('string[]', True),
     # the Particle System module views (binding/stubs/ParticleSystemModules.lua, from
     # tools/gen_particle_stubs.py): live views, not copies
     **{('ParticleSystem', _m): ('ParticleSystem' + _m[0].upper() + _m[1:] + 'Module', False) for _m in (

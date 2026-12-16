@@ -11,6 +11,8 @@ open in its own tab) several times, stopping during the startup too.
 
 from __future__ import annotations
 
+import difflib
+
 from harness import Editor, find_key
 
 EDITOR = {"create": True, "name": "Play Startup Scenes"}
@@ -366,9 +368,10 @@ async def badge_offsets(ed: Editor, hud) -> list:
 
 async def test_prefab_instance_saved_landscape_stays_stretched_in_portrait(ed: Editor):
     # #997 as the reporter's probe showed it: a stretched prefab instance root of a child UI scene, its
-    # prefab saved under one Game view (UI 3480x1566), the scene under another (2784x1566). Play in
-    # portrait laid it out at its saved height for the whole session (the first layout turned the
-    # saved size into anchorOffsetBottom -4466), and a save under the other orientation wrote it
+    # prefab saved at another UI size (3480x1566: an editor before #1139 saved at the Game view's, here a
+    # project canvas 3480 wide) than the scene (2784x1566). Play in portrait laid it out at its saved height
+    # for the whole session (the first layout turned the saved size into anchorOffsetBottom -4466), and a
+    # save under the other orientation wrote it
     await ed.call("set_project_settings", values={
         "graphics.canvas_width": 2784, "graphics.canvas_height": 1566, "graphics.scaling_mode": "fit_width",
         "graphics.ui_scale": {"mode": "scale_with_screen_size", "reference": [2784, 1566], "match_mode": "expand"}})
@@ -380,6 +383,7 @@ async def test_prefab_instance_saved_landscape_stays_stretched_in_portrait(ed: E
         await ed.call("set_child_scene", scene=main, child=hud, start_active=True)
         await ed.call("save_scene", scene=main)
 
+        await ed.call("set_project_settings", values={"graphics.canvas_width": 3480})
         await ed.call("configure_game_view", resolution="2400x1080")
         await ed.call("screenshot", view="game", scene=hud, max_width=64)
         await ed.call("create_ui", scene=hud, root={
@@ -396,6 +400,7 @@ async def test_prefab_instance_saved_landscape_stays_stretched_in_portrait(ed: E
         await ed.call("instantiate_prefab", scene=hud, prefab="prefabs/PrefabMenu.prefab", name="MenuCopy")
         # a member moved in the instance: a position override, whose offsets follow from it
         await ed.call("set_transform", scene=hud, entity="MenuCopy/Badge", position=[300, 200, 0])
+        await ed.call("set_project_settings", values={"graphics.canvas_width": 2784})
         await ed.call("configure_game_view", resolution="1920x1080")
         await ed.call("screenshot", view="game", scene=hud, max_width=64)
         # a second one saved at its prefab's own size, its root carrying a script property override
@@ -499,8 +504,8 @@ return {ui = {c.x, c.y}, keeper = {r.width, r.height, r.anchorOffsetRight, r.anc
 async def test_persisted_instance_root_stays_stretched(ed: Editor):
     # #1100: a stretched prefab instance root (custom anchors) of a child UI scene that its script moves
     # into the persistent scene at init, in a real-time Play. Its saved size (another UI size than the
-    # Play's) was turned into anchor offsets at the persistent scene's first layout (#997's bake), and the
-    # root stayed at its saved width for the session
+    # Play's: here saved with the project canvas 3480 wide) was turned into anchor offsets at the persistent
+    # scene's first layout (#997's bake), and the root stayed at its saved width for the session
     await ed.call("set_project_settings", values={
         "graphics.canvas_width": 2784, "graphics.canvas_height": 1566, "graphics.scaling_mode": "fit_width",
         "graphics.ui_scale": {"mode": "scale_with_screen_size", "reference": [2784, 1566], "match_mode": "expand"}})
@@ -512,6 +517,7 @@ async def test_persisted_instance_root_stays_stretched(ed: Editor):
         await ed.call("set_child_scene", scene=main, child=hud, start_active=True)
         await ed.call("save_scene", scene=main)
 
+        await ed.call("set_project_settings", values={"graphics.canvas_width": 3480})
         await ed.call("configure_game_view", resolution="2400x1080")
         await ed.call("screenshot", view="game", scene=hud, max_width=64)
         await ed.call("create_ui", scene=hud, root={"type": "image", "name": "Keeper", "color": [0, 0, 0, 0.5]})
@@ -529,6 +535,7 @@ async def test_persisted_instance_root_stays_stretched(ed: Editor):
         await ed.call("close_scene", scene=hud)
 
         # real time: no fixed frame rate, no pause
+        await ed.call("set_project_settings", values={"graphics.canvas_width": 2784})
         await ed.call("configure_game_view", resolution="1920x1080")
         await ed.call("play", action="start", scene=main)
         try:
@@ -541,6 +548,100 @@ async def test_persisted_instance_root_stays_stretched(ed: Editor):
                  f"the persistent root covers the UI with offsets 0: {got}")
         ed.check(abs(got["init_ui"][0] - got["ui"][0]) <= 1 and abs(got["init_ui"][1] - got["ui"][1]) <= 1,
                  f"the persistent scene is made with the Play's canvas: {got}")
+    finally:
+        await ed.call("configure_game_view", resolution="free")
+        await ed.call("set_project_settings", values={"graphics.ui_scale": {"mode": "follow_game_canvas"}})
+
+
+def changed_lines(before: str, after: str) -> list[str]:
+    """The lines `after` removed (-) and added (+) against `before`, without their indentation."""
+    return [line[0] + line[1:].strip() for line in difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm="", n=0)
+            if line[:1] in "+-" and not line.startswith(("+++", "---"))]
+
+
+async def test_play_autosave_writes_a_ui_scene_as_stored(ed: Editor):
+    # #1139: a UI scene saved under a landscape Game view (UI 3480x1566), edited with the view portrait
+    # (UI 2784x6186.7) and played: the save before Play wrote it as laid out for the view (its stretched
+    # root 6187 high, a Safe Area panel's bottom anchor 0.9999461, a Text sized to its content measured at
+    # the view's raster size: 400 -> 403). A save of any kind, and the cook a build ships, is the scene laid
+    # out at the project canvas: only the edit changes, whatever the view
+    await ed.call("set_project_settings", values={
+        "graphics.canvas_width": 2784, "graphics.canvas_height": 1566, "graphics.scaling_mode": "fit_width",
+        "graphics.ui_scale": {"mode": "scale_with_screen_size", "reference": [2784, 1566], "match_mode": "expand"}})
+    try:
+        hud = (await ed.call("create_scene", name="AutoHud", type="UI", path="scenes/AutoHud"))["scene"]["id"]
+        main = (await ed.call("create_scene", name="AutoMain", type="3D", path="scenes/AutoMain"))["scene"]["id"]
+        camera = (await ed.call("create_entity", scene=main, type="camera", name="Main Camera", position=[0, 2, 8]))["entity_id"]
+        await ed.call("set_main_camera", scene=main, entity=camera)
+        await ed.call("set_child_scene", scene=main, child=hud, start_active=True)
+        await ed.call("save_scene", scene=main)
+
+        # the reporter's shape: a root stretched by custom anchors, a Safe Area panel in it holding a title
+        # hung from the top centre, a badge in a corner and a label as wide as its text
+        await ed.call("configure_game_view", resolution="2400x1080")
+        await ed.call("screenshot", view="game", scene=hud, max_width=64)
+        await ed.call("create_ui", scene=hud, root={
+            "type": "image", "name": "Root", "color": [0, 0, 0, 0.5],
+            "children": [{"type": "safe_area", "name": "RootSafe",
+                          "children": [{"type": "image", "name": "Title", "color": [1, 1, 1, 1]}]},
+                         {"type": "image", "name": "Badge", "color": [1, 1, 0, 1]},
+                         {"type": "text", "name": "Label", "text": "MAPA DEL MUNDO", "font_size": 70},
+                         {"type": "input_field", "name": "Name", "placeholder": "NOMBRE DEL DOU"}]})
+        await ed.call("eval_lua", scene=hud, allow_edit_mode=True, code=(
+            "local function set(name, a, o) local r = RectTransform(scene, scene:findEntity(name)) "
+            "r:setAnchorPoints(a[1], a[2], a[3], a[4]) r:setAnchorOffsets(o[1], o[2], o[3], o[4]) end "
+            "set('Root', {0, 0, 1, 1}, {0, 0, 0, 0}) set('Title', {0.5, 0, 0.5, 0}, {-400, 40, 400, 190}) "
+            "set('Badge', {1, 1, 1, 1}, {-300, -200, -100, -100}) return 1"))
+        # as wide and as tall as its text, placed without anchors (the reporter's Input Field text is too)
+        await ed.call("set_properties", scene=hud, entity="Root/Label", values={
+            "text": {"fixedWidth": False, "fixedHeight": False}, "recttransform": {"usingAnchors": False}})
+        await ed.call("screenshot", view="game", scene=hud, max_width=64)
+        await ed.call("save_scene", scene=hud)
+        hud_file = ed.project / "scenes" / "AutoHud.scene"
+        stored = hud_file.read_text(encoding="utf-8")
+        ed.check(round(stored_rect(stored, "Root")["height"]) == 1566, f"the precondition: stored landscape: {stored_rect(stored, 'Root')}")
+
+        # the view portrait, one edit, Play: the start saves the edited scene
+        await ed.call("configure_game_view", resolution="1080x2400")
+        await ed.call("screenshot", view="game", scene=hud, max_width=64)
+        # the Safe Area panel as the view lays it out, its UI height 6186.7 over the root's 6187
+        safe_bottom = (await ed.call("eval_lua", scene=hud, allow_edit_mode=True, code=(
+            "return RectTransform(scene, scene:findEntity('RootSafe')).anchorPointBottom")))["values"][0]
+        await ed.call("set_properties", scene=hud, entity="Root/Badge", values={"ui": {"color": [0, 1, 0, 1]}})
+        started = await ed.call("play", action="start", scene=main)
+        try:
+            await ed.call("wait", frames=3)
+        finally:
+            await ed.call("play", action="stop")
+        results = {"start": started.get("saved_scenes"), "autosave": changed_lines(stored, hud_file.read_text(encoding="utf-8")),
+                   "safe_bottom": safe_bottom}
+        title = (await ed.call("get_entity", scene=hud, entity="Root/RootSafe/Title", components=["recttransform"]))["components"]["recttransform"]
+        value = lambda key: title[key]["value"] if isinstance(title[key], dict) else title[key]
+        results["title"] = [value(f"anchorOffset{e}") for e in ("Left", "Top", "Right", "Bottom")]
+
+        # the view landscape again and a save (the reporter's attempt to repair it)
+        await ed.call("configure_game_view", resolution="2400x1080")
+        await ed.call("save_scene", scene=hud)
+        landscape = hud_file.read_text(encoding="utf-8")
+        results["resave"] = changed_lines(stored, landscape)
+        # what a build ships: the scene cooked as a save leaves it (the export cooks through the same
+        # withAuthoredScene), under the landscape view and then the portrait one
+        cooked = ed.project / ".jasperengine" / "cooked" / "scenes" / f"{hud}.jscn"
+        cooked_landscape = cooked.read_bytes()
+        await ed.call("configure_game_view", resolution="1080x2400")
+        await ed.call("screenshot", view="game", scene=hud, max_width=64)
+        cooked.unlink()
+        await ed.call("save_scene", scene=hud)
+        results["portrait_save"] = changed_lines(landscape, hud_file.read_text(encoding="utf-8"))
+        results["cooked_same"] = cooked.is_file() and cooked.read_bytes() == cooked_landscape
+
+        edit = ["-color: [1, 1, 0, 1]", "+color: [0, 1, 0, 1]"]
+        ed.check(results["start"] == ["AutoHud"], f"Play's start saved the edited scene: {results}")
+        ed.check(results["autosave"] == edit, f"the save before Play wrote the edit alone: {results}")
+        ed.check(results["title"] == [-400, 40, 400, 190], f"the scene keeps its authored offsets through Play: {results}")
+        ed.check(results["resave"] == edit, f"a save after Stop writes the edit alone: {results}")
+        ed.check(results["portrait_save"] == [] and results["cooked_same"], f"a save and its cook do not depend on the view: {results}")
+        ed.check(results["safe_bottom"] == 1, f"the Safe Area panel without insets ends at its parent's edge: {results}")
     finally:
         await ed.call("configure_game_view", resolution="free")
         await ed.call("set_project_settings", values={"graphics.ui_scale": {"mode": "follow_game_canvas"}})

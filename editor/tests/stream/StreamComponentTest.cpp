@@ -1154,4 +1154,17 @@ TEST(StreamComponent, LevelComponentsAtTheirDefaultsReadBack){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// #1139: a Text's UI box is its glyphs' at the raster scale the view draws it at: not written (every
+// load builds it again), and still read from a file an older editor wrote; any other UI keeps it
+TEST(StreamComponent, ATextsUIBoxIsNotWrittenAndStillRead){
+    UIComponent ui;
+    ui.aabb = AABB(1, 2, 0, 510.41663f, 56.874996f, 0);
+    EXPECT_FALSE(Stream::encodeUIComponent(ui, false, false, true)["aabb"]) << "a Text's";
+    EXPECT_TRUE(Stream::encodeUIComponent(ui, false, false, false)["aabb"]) << "an Image's";
+    const YAML::Node old = Stream::encodeUIComponent(ui, false, false, false);
+    const UIComponent read = Stream::decodeUIComponent(old, nullptr, true);
+    EXPECT_FLOAT_EQ(read.aabb.getMaximum().x, 510.41663f);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 }  // namespace StreamComponentTest_cpp

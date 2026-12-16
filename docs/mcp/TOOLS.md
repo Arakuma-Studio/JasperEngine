@@ -1240,9 +1240,10 @@ Place a prefab or variant instance and select it; name and local placement defau
 | `name` | string |  |  |
 | `nest_in_parent_prefab` | boolean |  |  |
 | `parent` | integer or string |  |  |
-| `position` | array[3] of number |  | Local position. |
+| `position` | array[3] of number |  |  |
 | `prefab` | string | yes |  |
 | `rotation` | array or object |  |  |
+| `scale` | array |  |  |
 | `scene` | integer or string |  |  |
 
 
@@ -1487,8 +1488,8 @@ GameObjects of the running game (id, name, path), runtime-spawned ones included 
 
 Group: `core`
 
-start: saves only your scenes, builds C++; returns state + problems (isError: build/script errors). stop: restores edit state. step: `frames` while paused.
-Clock (any action; set = only it; kept): time_scale, fixed_fps, auto_pause (runs in wait/send_input/step), render.
+start: saves only your scenes, builds C++; returns state + problems (isError: build/script errors).
+Clock (any action; set = only it; kept): time_scale, fixed_fps, auto_pause (holds the game between calls for short effects; send_input/wait/step run it), render.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1518,20 +1519,21 @@ Clock (any action; set = only it; kept): time_scale, fixed_fps, auto_pause (runs
 
 Group: `core`
 
-Input into the running game. events in order, {type, ...} (first action: default):
+Input into the running game. events in order, {type, ...} (first action default):
 key: key (space, a, f1), action press|down|up, hold_frames (2; 0: same frame), hold_ms, mods [shift,ctrl,alt,super]
-text: text, per_unit (per UTF-16 unit); ime: text, cursor; ime_commit: text; ime_cancel
+text: text, per_unit (UTF-16 units); ime: text, cursor; ime_commit: text; ime_cancel
 mouse_leave, mouse_enter
-mouse: action click|double_click|down|up|move|drag|scroll, x, y (default: pointer), button left|right|middle, to [x,y] + steps (drag), dx, dy (scroll; move w/o x, y)
+mouse: action click|double_click|down|up|move|drag|scroll, x, y (default pointer), button left|right|middle, to [x,y], steps (drag), dx, dy (scroll; move w/o x, y)
 touch: action tap|start|move|end|cancel|swipe, pointer, x, y, to
-target/to_target: UI Document CSS selector
+target/to_target: UI CSS selector
 gamepad: gamepad (0), button (a, dpad_up) + action, or axis (left_x..right_trigger) + value, x, y/target: warp cursor, or action connect|disconnect
 input_action: name Map/Action, action press|down|up|value, value
 action|axis|axis_delta: name + phase (press|down|up)|value|delta
 app: action pause|resume|focus_lost|focus_gained|low_memory|hide|show|view_lost|view_restored|orientation (+orientation)|back
+accelerometer: x, y, z (g)
 wait: frames, ms, or until (Lua; frames caps)
 shot: name. release_all.
-space: canvas px, normalized/safe_area 0..1, view = Game view px. down holds until up/release_all.
+space: canvas px, normalized/safe_area 0..1, view = Game view px. down holds until up.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

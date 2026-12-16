@@ -165,9 +165,8 @@ namespace {
         return 1;
     }
 
-    // Audio.getMusicPosition() -> {section, bar, beat, beatFraction, bpm, beatsPerBar} | nil
-    int luaAudioGetMusicPosition(lua_State* L) {
-        const std::optional<MusicPosition> position = Audio::getMusicPosition();
+    // a MusicPosition as Lua reads it: {section, bar, beat, beatFraction, bpm, beatsPerBar} | nil
+    int luaPushMusicPosition(lua_State* L, const std::optional<MusicPosition>& position) {
         if (!position) {
             lua_pushnil(L);
             return 1;
@@ -186,6 +185,16 @@ namespace {
         lua_pushinteger(L, position->beatsPerBar);
         lua_setfield(L, -2, "beatsPerBar");
         return 1;
+    }
+
+    // Audio.getMusicPosition() -> MusicPosition | nil
+    int luaAudioGetMusicPosition(lua_State* L) {
+        return luaPushMusicPosition(L, Audio::getMusicPosition());
+    }
+
+    // Audio.getMusicSmoothPosition() -> MusicPosition | nil
+    int luaAudioGetMusicSmoothPosition(lua_State* L) {
+        return luaPushMusicPosition(L, Audio::getMusicSmoothPosition());
     }
 
     // Audio.setAmbience(events [, opts]): a script's ambience over the zones; nil hands back to them
@@ -316,6 +325,8 @@ void LuaBinding::registerAudioClasses(lua_State* L) {
         .addStaticFunction("getMusic", &Audio::getMusic)
         .addStaticFunction("getMusicTime", &Audio::getMusicTime)
         .addStaticFunction("getMusicPosition", &luaAudioGetMusicPosition)
+        .addStaticFunction("getMusicSmoothTime", &Audio::getMusicSmoothTime)
+        .addStaticFunction("getMusicSmoothPosition", &luaAudioGetMusicSmoothPosition)
         .addStaticFunction("setAmbience", &luaAudioSetAmbience)
         .addStaticFunction("getAmbience", &luaAudioGetAmbience)
         .addStaticProperty("onMusicBeat", [] () { return &Audio::onMusicBeat; }, [] (lua_State* L) { Audio::onMusicBeat = L; })

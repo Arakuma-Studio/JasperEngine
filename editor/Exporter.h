@@ -7,7 +7,6 @@
 #include "Project.h"
 #include "ShippingTypes.h"
 #include "buildprofile/BuildProfile.h"
-#include "audio/AudioImport.h"
 #include "cook/BuildReport.h"
 #include "cook/LightBakeCook.h"
 #include "cook/SceneCooker.h"
@@ -33,6 +32,10 @@
 #include "io/ScopedFileLock.h"
 
 #include <memory>
+
+namespace jasperengine {
+    struct ClipImportSettings;
+}
 
 namespace jasperengine::voxel {
     class BaseSource;
@@ -283,6 +286,9 @@ namespace jasperengine::editor {
         // a failed build's errors (the first BuildErrorLog::kMaxKept, unique) and how many there were
         std::vector<BuildDiagnostic> errors;
         size_t errorCount = 0;
+        // the log of an attempt the export gave up and retried ends at this log id (the prebuilt engine library its
+        // configure refused, then the engine built from source): its errors are not the build's; 0 none
+        uint64_t abandonedLogId = 0;
     };
 
     // The Emscripten SDK a Web build uses. No emcmake wrapper (emcmake.bat would run through
@@ -499,6 +505,7 @@ namespace jasperengine::editor {
         // report the build finished, the fallback does once its own steps are done (the content
         // manifest, the executable a caller reads at once)
         bool holdFinish = false;
+        // the build tree's symbols/ (an Android Compile build's androidSymbolsDir), under .jasperengine/symbols
         bool keepBuildSymbols(const fs::path& executable);
         // R60 of docs/specs/content-bundles.md: a release build's binaries carry no symbols (R62: a
         // Development Build is not checked); a finding fails the build naming the file, what it
@@ -512,6 +519,9 @@ namespace jasperengine::editor {
         // per ABI: the stripped libraries the package carries, and a release bundle's debug metadata
         std::map<std::string, std::vector<fs::path>> androidLibraries;
         std::map<std::string, fs::path> androidDebugMetadata;
+        // each ABI's unstripped library (<abi>/), whichever engine library it linked: not buildTreeDir(),
+        // which names the prebuilt engine library's tree
+        fs::path androidSymbolsDir() const { return config.targetDir / "build" / "symbols"; }
         std::vector<std::string> androidAbis;
         // per ABI, its engine library archive or the shared tree (S102 R5)
         std::vector<AndroidAbiEngineLibrary> androidEngineLibraries;

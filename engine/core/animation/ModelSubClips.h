@@ -94,6 +94,10 @@ namespace jasperengine::anim{
 
     // each node's path relative to the model root, index = glTF node index
     JASPERENGINE_API std::vector<std::string> modelNodePaths(const tinygltf::Model& model);
+    // the same paths, and each node's parent in that layout (-1: under the model root), from the
+    // nodes' names (as the file has them), children and the Collapse Single Root node (-1: none)
+    JASPERENGINE_API void modelNodeLayout(const std::vector<std::string>& names, const std::vector<std::vector<int>>& children,
+                                          int collapsedRoot, std::vector<std::string>& paths, std::vector<int>& parents);
     // one animation as clip data; false (with `error`) when the index is out of range or nothing
     // could be read; dropped channels are warnings
     JASPERENGINE_API bool buildSubClip(const tinygltf::Model& model, int animationIndex, ClipData& out,

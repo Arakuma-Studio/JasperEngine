@@ -11,9 +11,12 @@
 // normal map.
 // And a mesh with two UV sets and no normal map samples each texture at its own set (the GL
 // upload of a flattened block whose tail no variant reads, sokol's PATCHES.md). glcore and Vulkan.
+// A load that does leave an input unfed says which: the inputs by name, the shader variant, the
+// object and the load path (an editor log of a whole game named only a location mask).
 
 #include "Engine.h"
 #include "Scene.h"
+#include "component/InstancedMeshComponent.h"
 #include "component/MeshComponent.h"
 #include "object/Camera.h"
 #include "object/Light.h"
@@ -359,6 +362,47 @@ TEST(MeshInputsGpuSingle, RequiredInputsTheMeshLacksAreFed){
     ShaderManifests::setForkReader(nullptr);
     ShaderManifests::clearForks();
     EXPECT_NO_ENGINE_ERRORS();
+}
+
+// An Instanced Mesh whose instance layout is gone (its buffer has no attributes) loads its
+// instanced variant with its instance inputs unfed (an editor log showed mask 0x3f0, the six of
+// a textured variant with normals and vertex colours, and nothing more). The warning names them,
+// the variant, the GameObject and the load path.
+TEST(MeshInputsGpuSingle, AnUnfedInputIsNamedWithItsShaderObjectAndLoad){
+    JASPER_REQUIRE_GPU();
+    const LogCapture log;
+    const int unfed = ObjectRender::getUnfedVertexInputLoads();
+    {
+        InputsQuadScene s;
+        fillInputsQuad(s.scene, s.quad.getEntity(), {true, false, true, false, true});
+        s.scene.setEntityName(s.quad.getEntity(), "Unfed Box");
+        s.quad.addInstance(Vector3(0.0f, 0.0f, 0.0f));
+        InstancedMeshComponent& instmesh = s.scene.getComponent<InstancedMeshComponent>(s.quad.getEntity());
+        instmesh.buffer.clearAll();
+        instmesh.buffer.setStride(24 * sizeof(float));
+        s.settle();
+    }
+    ASSERT_GT(ObjectRender::getUnfedVertexInputLoads(), unfed) << "the load leaves the instance inputs unfed";
+    // the colour load's (a depth pipeline, when made, warns for its own inputs)
+    std::string found;
+    std::string all;
+    const std::string colourPath = " in the mesh";
+    for (const TestSystem::LogEntry& entry : log.warnings()){
+        if (entry.message.find("without a buffer") == std::string::npos)
+            continue;
+        all += entry.message + "\n";
+        if (entry.message.size() >= colourPath.size() &&
+                entry.message.compare(entry.message.size() - colourPath.size(), colourPath.size(), colourPath) == 0)
+            found = entry.message;
+    }
+    ASSERT_FALSE(found.empty()) << "no unfed-input warning of the colour load names its path; the warnings:\n" << all;
+    // (i_textureRect only in a variant that samples a UV set: this quad's untextured one has none)
+    for (const char* input : {"i_matrix_col1..4", "i_color"}){
+        EXPECT_NE(found.find(input), std::string::npos) << input << ": " << found;
+    }
+    EXPECT_EQ(found.find("a_position"), std::string::npos) << "only the unfed inputs: " << found;
+    EXPECT_NE(found.find("Ist"), std::string::npos) << "the instanced variant: " << found;
+    EXPECT_NE(found.find("'Unfed Box' (entity "), std::string::npos) << "the GameObject: " << found;
 }
 
 }  // namespace MeshInputsGpuTest_cpp
