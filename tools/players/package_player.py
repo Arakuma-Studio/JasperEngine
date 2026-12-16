@@ -238,6 +238,9 @@ def package(args: argparse.Namespace) -> Path:
         # (ios_player.sh ships include/JasperNative.h): the editor carries them into the build
         if args.platform == "ios" and (temp / "ios" / "template" / "include" / "JasperNative.h").is_file():
             features.append("nativeplugins")
+        # a runtime with the Microphone (docs/specs/microphone-capture.md): a game that declares microphone
+        # use builds on an older one through Compile (editor/util/NativeNeeds.cpp)
+        features.append("microphone")
         for source, name in manifest:
             copy_file(source, temp / "licenses" / name)
         (temp / "THIRD-PARTY-NOTICES.txt").write_text(third_party, encoding="utf-8")

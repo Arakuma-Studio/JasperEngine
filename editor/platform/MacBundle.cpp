@@ -80,9 +80,19 @@ bool writeIcns(const fs::path& png, std::vector<uint8_t>& icns, std::string& err
     return true;
 }
 
-std::vector<std::string> codesignArguments(const std::string& codesign, const std::string& identity, const fs::path& bundle) {
+std::string microphoneEntitlements() {
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+           "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+           "<plist version=\"1.0\">\n<dict>\n"
+           "\t<key>com.apple.security.device.audio-input</key>\n\t<true/>\n"
+           "</dict>\n</plist>\n";
+}
+
+std::vector<std::string> codesignArguments(const std::string& codesign, const std::string& identity, const fs::path& bundle,
+                                           const fs::path& entitlements) {
     std::vector<std::string> args = {codesign, "--force", "--deep", "--options", "runtime"};
     if (identity != "-") args.push_back("--timestamp");
+    if (!entitlements.empty()) args.insert(args.end(), {"--entitlements", entitlements.string()});
     args.insert(args.end(), {"--sign", identity, bundle.string()});
     return args;
 }
@@ -134,7 +144,14 @@ bool finishMacBundle(const fs::path& bundle, const MacBundleSettings& settings, 
 #ifdef __APPLE__
     const ToolLocation codesign = ExternalTools::codesign();
     if (codesign.found()) {
-        runner.runArgs(codesignArguments(codesign.path.string(), signIdentity, bundle), bundle.parent_path(), collect, &code);
+        // outside the bundle, which the signature seals; gone once it is signed
+        const fs::path entitlements = settings.entitlements.empty() ? fs::path() : bundle.parent_path() / ("." + settings.executable + ".entitlements");
+        if (!entitlements.empty() && !io::writeFileAtomic(entitlements, settings.entitlements).ok()) {
+            error = "cannot write the entitlements";
+            return false;
+        }
+        runner.runArgs(codesignArguments(codesign.path.string(), signIdentity, bundle, entitlements), bundle.parent_path(), collect, &code);
+        if (!entitlements.empty()) fs::remove(entitlements, ec);
         if (code != 0) {
             error = "codesign failed:\n" + log;
             return false;

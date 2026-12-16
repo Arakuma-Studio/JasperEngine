@@ -11,6 +11,125 @@
 #include "action/Action.h"
 #include "component/CameraComponent.h"
 #include "component/Transform.h"
+#include "Export.h"
+#include "dialogue/DialogueSwitch.h"
+#if JASPERENGINE_HTMLUI
+#include "component/UIDocumentComponent.h"
+#endif
+#if JASPERENGINE_VOXEL
+#include "component/VoxelVolumeComponent.h"
+#endif
+#if JASPERENGINE_TERRAIN_WORLD
+#include "component/TerrainWorldComponent.h"
+#endif
+#if JASPERENGINE_DIALOGUE_ENABLED
+#include "component/DialogueRunnerComponent.h"
+#endif
+#ifdef JASPERENGINE_PHYSICS_2D
+#include "component/CharacterController2DComponent.h"
+#include "component/Joint2DComponent.h"
+#include "component/Rigidbody2DComponent.h"
+#endif
+#ifdef JASPERENGINE_PHYSICS_3D
+#include "component/BuoyancyComponent.h"
+#include "component/CharacterControllerComponent.h"
+#include "component/Joint3DComponent.h"
+#include "component/RagdollComponent.h"
+#include "component/RigidbodyComponent.h"
+#include "component/VehicleDrivetrainComponent.h"
+#include "component/WheelColliderComponent.h"
+#endif
+#include "component/ActionComponent.h"
+#include "component/AlphaTweenComponent.h"
+#include "component/AnimationComponent.h"
+#include "component/AnimationPlayerComponent.h"
+#include "component/AnimatorComponent.h"
+#include "component/AudioSourceComponent.h"
+#include "component/BoneComponent.h"
+#include "component/ButtonComponent.h"
+#include "component/CameraFollowComponent.h"
+#include "component/CameraShakerComponent.h"
+#include "component/CanvasGroupComponent.h"
+#include "component/CapsuleShadowCasterComponent.h"
+#include "component/ColorTweenComponent.h"
+#include "component/DecalProjectorComponent.h"
+#include "component/FluidSimulationComponent.h"
+#include "component/FogComponent.h"
+#include "component/FogZoneComponent.h"
+#include "component/GridComponent.h"
+#include "component/HitStopExemptComponent.h"
+#include "component/ImageComponent.h"
+#include "component/InputFieldComponent.h"
+#include "component/KeyframeTracksComponent.h"
+#include "component/LatticeComponent.h"
+#include "component/LatticeTracksComponent.h"
+#include "component/LayoutGroupComponent.h"
+#include "component/LevelComponent.h"
+#include "component/LevelWorldComponent.h"
+#include "component/Light2DComponent.h"
+#include "component/LightComponent.h"
+#include "component/LineRendererComponent.h"
+#include "component/LocalVolumetricFogComponent.h"
+#include "component/MeshComponent.h"
+#include "component/MeshPolygonComponent.h"
+#include "component/MirrorComponent.h"
+#include "component/ModelComponent.h"
+#include "component/MorphTracksComponent.h"
+#include "component/NavGridComponent.h"
+#include "component/NavMeshAgentComponent.h"
+#include "component/NavMeshLinkComponent.h"
+#include "component/NavMeshModifierComponent.h"
+#include "component/NavMeshObstacleComponent.h"
+#include "component/NavMeshSurfaceComponent.h"
+#include "component/OnScreenControlComponents.h"
+#include "component/OutlineComponent.h"
+#include "component/PanelComponent.h"
+#include "component/ParticleSystemComponent.h"
+#include "component/PixelPerfectCameraComponent.h"
+#include "component/PointsComponent.h"
+#include "component/PolygonComponent.h"
+#include "component/PoseAnimatorComponent.h"
+#include "component/PositionTweenComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
+#include "component/ProgressbarComponent.h"
+#include "component/RectTransformComponent.h"
+#include "component/ReflectionProbeComponent.h"
+#include "component/RotateTracksComponent.h"
+#include "component/RotationTweenComponent.h"
+#include "component/ScaleTracksComponent.h"
+#include "component/ScaleTweenComponent.h"
+#include "component/ScrollbarComponent.h"
+#include "component/ShadowCaster2DComponent.h"
+#include "component/SliderComponent.h"
+#include "component/SimulationCullingComponent.h"
+#include "component/SkyboxComponent.h"
+#include "component/SortingGroupComponent.h"
+#include "component/SplineAnimateComponent.h"
+#include "component/SplineComponent.h"
+#include "component/SplineExtrudeComponent.h"
+#include "component/SplineInstantiateComponent.h"
+#include "component/SpriteAnimationComponent.h"
+#include "component/SpriteBatchComponent.h"
+#include "component/SpriteComponent.h"
+#include "component/SpriteSkinComponent.h"
+#include "component/SpringBonesComponent.h"
+#include "component/TerrainComponent.h"
+#include "component/TextComponent.h"
+#include "component/TilemapComponent.h"
+#include "component/TilemapLayerComponent.h"
+#include "component/TitleArtRendererComponent.h"
+#include "component/TrailRendererComponent.h"
+#include "component/TranslateTracksComponent.h"
+#include "component/TweenComponent.h"
+#include "component/VertexAnimatorComponent.h"
+#include "component/VertexColorsComponent.h"
+#include "component/VideoPlayerComponent.h"
+#include "component/VisualEffectComponent.h"
+#include "component/VolumetricCloudsComponent.h"
+#include "component/WaterExcluderComponent.h"
+#include "component/WaterVolumeComponent.h"
+#include "component/WaterWakeComponent.h"
+#include "component/WorldMarkerComponent.h"
 #include "object/Camera.h"
 #include "object/GameObject.h"
 #include "subsystem/RenderSystem.h"
@@ -29,7 +148,9 @@
 
 #include <cmath>
 #include <cstring>
+#include <set>
 #include <string>
+#include <vector>
 
 namespace LuaHierarchyTest_cpp {
 
@@ -51,6 +172,70 @@ namespace {
         const Entity entity = makeTransformEntity(scene, parent);
         scene.setEntityName(entity, name);
         return entity;
+    }
+
+    // the component a wrapper class wraps: the test's own list, checked against the bound classes
+    struct WrapperCase {
+        const char* name;
+        void (*add)(Scene& scene, Entity entity);
+        bool (*has)(Scene& scene, Entity entity);
+    };
+
+    template<typename C>
+    void addWrapperComponent(Scene& scene, Entity entity){
+        scene.addComponent<C>(entity, {});
+    }
+
+    template<typename C>
+    bool hasWrapperComponent(Scene& scene, Entity entity){
+        return scene.findComponent<C>(entity) != nullptr;
+    }
+
+    // every class bound in the global namespace whose LuaBridge parents reach EntityHandle (the
+    // wrapper classes over a GameObject), EntityHandle included
+    std::vector<std::string> boundWrapperClasses(lua_State* L){
+        std::vector<std::string> names;
+        lua_rawgetp(L, LUA_REGISTRYINDEX, luabridge::detail::getStaticRegistryKey<EntityHandle>());
+        const int base = lua_gettop(L);
+        lua_pushglobaltable(L);
+        lua_pushnil(L);
+        while (lua_next(L, -2)){
+            if (lua_type(L, -2) == LUA_TSTRING && lua_istable(L, -1) && lua_getmetatable(L, -1)){
+                bool derived = false;
+                for (int depth = 0; depth < 32 && lua_istable(L, -1); depth++){
+                    if (lua_rawequal(L, -1, base)){
+                        derived = true;
+                        break;
+                    }
+                    lua_rawgetp(L, -1, luabridge::detail::getParentKey());
+                    lua_remove(L, -2);
+                }
+                lua_pop(L, 1);
+                if (derived){
+                    names.push_back(lua_tostring(L, -2));
+                }
+            }
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 2);
+        return names;
+    }
+
+    // whether the value on top of the stack is an object of the bound class `name` itself (not
+    // of a base class); pops it
+    bool popIsInstanceOf(lua_State* L, const std::string& name){
+        bool same = false;
+        if (lua_getmetatable(L, -1)){
+            lua_getglobal(L, name.c_str());
+            if (lua_istable(L, -1) && lua_getmetatable(L, -1)){
+                lua_rawgetp(L, -1, luabridge::detail::getClassKey());
+                same = lua_rawequal(L, -1, -4) != 0;
+                lua_pop(L, 2);
+            }
+            lua_pop(L, 2);
+        }
+        lua_pop(L, 1);
+        return same;
     }
 
     // the world matrices as a frame computes them
@@ -590,6 +775,221 @@ TEST(LuaHierarchy, HasComponentAndGetComponent){
     EXPECT_NE(error.find("entity " + std::to_string(plain)), std::string::npos) << error;
 
     ASSERT_EQ(runHierarchyLua(L, "componentScene = nil; PLAIN = nil; VIEWER = nil"), "");
+}
+
+// #987: every wrapper class bound over a GameObject is a getComponent name: getComponent("Animator")
+// was refused because the names were hand-kept lists apart from the bound classes. A bound class
+// without a case here fails; each component wrapper finds its component (getComponent,
+// hasComponent, Scene:hasComponent, a typed reference) as an object of its own class, and adds
+// nothing to a GameObject without it, a typed reference included (its constructor would)
+TEST(LuaHierarchy, EveryWrapperClassIsAComponentType){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+
+#define JASPER_WRAPPER_CASE(Type, Component) WrapperCase{#Type, &addWrapperComponent<Component>, &hasWrapperComponent<Component>}
+    const std::vector<WrapperCase> cases = {
+        JASPER_WRAPPER_CASE(Camera, CameraComponent),
+        JASPER_WRAPPER_CASE(CameraFollow, CameraFollowComponent),
+        JASPER_WRAPPER_CASE(CameraShaker, CameraShakerComponent),
+        JASPER_WRAPPER_CASE(PixelPerfectCamera, PixelPerfectCameraComponent),
+        JASPER_WRAPPER_CASE(Light, LightComponent),
+        JASPER_WRAPPER_CASE(Light2D, Light2DComponent),
+        JASPER_WRAPPER_CASE(ShadowCaster2D, ShadowCaster2DComponent),
+        JASPER_WRAPPER_CASE(CapsuleShadowCaster, CapsuleShadowCasterComponent),
+        JASPER_WRAPPER_CASE(Mesh, MeshComponent),
+        JASPER_WRAPPER_CASE(Mirror, MirrorComponent),
+        JASPER_WRAPPER_CASE(Model, ModelComponent),
+        JASPER_WRAPPER_CASE(MeshPolygon, MeshPolygonComponent),
+        JASPER_WRAPPER_CASE(Sprite, SpriteComponent),
+        JASPER_WRAPPER_CASE(SpriteSkin, SpriteSkinComponent),
+        JASPER_WRAPPER_CASE(SpriteBatch, SpriteBatchComponent),
+        JASPER_WRAPPER_CASE(SortingGroup, SortingGroupComponent),
+        JASPER_WRAPPER_CASE(Terrain, TerrainComponent),
+        JASPER_WRAPPER_CASE(Tilemap, TilemapComponent),
+        JASPER_WRAPPER_CASE(TilemapLayer, TilemapLayerComponent),
+        JASPER_WRAPPER_CASE(Grid, GridComponent),
+        JASPER_WRAPPER_CASE(Lattice, LatticeComponent),
+        JASPER_WRAPPER_CASE(SpringBones, SpringBonesComponent),
+        JASPER_WRAPPER_CASE(Points, PointsComponent),
+        JASPER_WRAPPER_CASE(LineRenderer, LineRendererComponent),
+        JASPER_WRAPPER_CASE(TrailRenderer, TrailRendererComponent),
+        JASPER_WRAPPER_CASE(DecalProjector, DecalProjectorComponent),
+        JASPER_WRAPPER_CASE(Outline, OutlineComponent),
+        JASPER_WRAPPER_CASE(VertexColors, VertexColorsComponent),
+        JASPER_WRAPPER_CASE(VisualEffect, VisualEffectComponent),
+        JASPER_WRAPPER_CASE(TitleArt, TitleArtRendererComponent),
+        JASPER_WRAPPER_CASE(Bone, BoneComponent),
+        JASPER_WRAPPER_CASE(Fog, FogComponent),
+        JASPER_WRAPPER_CASE(FogZone, FogZoneComponent),
+        JASPER_WRAPPER_CASE(LocalVolumetricFog, LocalVolumetricFogComponent),
+        JASPER_WRAPPER_CASE(PostProcessingVolume, PostProcessingVolumeComponent),
+        JASPER_WRAPPER_CASE(VolumetricClouds, VolumetricCloudsComponent),
+        JASPER_WRAPPER_CASE(Skybox, SkyboxComponent),
+        JASPER_WRAPPER_CASE(ReflectionProbe, ReflectionProbeComponent),
+        JASPER_WRAPPER_CASE(WaterVolume, WaterVolumeComponent),
+        JASPER_WRAPPER_CASE(WaterExcluder, WaterExcluderComponent),
+        JASPER_WRAPPER_CASE(WaterWake, WaterWakeComponent),
+        JASPER_WRAPPER_CASE(FluidSimulation, FluidSimulationComponent),
+        JASPER_WRAPPER_CASE(AudioSource, AudioSourceComponent),
+        JASPER_WRAPPER_CASE(VideoPlayer, VideoPlayerComponent),
+        JASPER_WRAPPER_CASE(RectTransform, RectTransformComponent),
+        JASPER_WRAPPER_CASE(CanvasGroup, CanvasGroupComponent),
+        JASPER_WRAPPER_CASE(LayoutGroup, LayoutGroupComponent),
+        JASPER_WRAPPER_CASE(Polygon, PolygonComponent),
+        JASPER_WRAPPER_CASE(Text, TextComponent),
+        JASPER_WRAPPER_CASE(Image, ImageComponent),
+        JASPER_WRAPPER_CASE(Button, ButtonComponent),
+        JASPER_WRAPPER_CASE(Panel, PanelComponent),
+        JASPER_WRAPPER_CASE(Scrollbar, ScrollbarComponent),
+        JASPER_WRAPPER_CASE(Slider, SliderComponent),
+        JASPER_WRAPPER_CASE(Progressbar, ProgressbarComponent),
+        JASPER_WRAPPER_CASE(InputField, InputFieldComponent),
+        JASPER_WRAPPER_CASE(OnScreenStick, OnScreenStickComponent),
+        JASPER_WRAPPER_CASE(OnScreenButton, OnScreenButtonComponent),
+        JASPER_WRAPPER_CASE(TouchArea, TouchAreaComponent),
+        JASPER_WRAPPER_CASE(WorldMarker, WorldMarkerComponent),
+#if JASPERENGINE_HTMLUI
+        JASPER_WRAPPER_CASE(UIDocument, UIDocumentComponent),
+#endif
+        JASPER_WRAPPER_CASE(Spline, SplineComponent),
+        JASPER_WRAPPER_CASE(SplineExtrude, SplineExtrudeComponent),
+        JASPER_WRAPPER_CASE(SplineInstantiate, SplineInstantiateComponent),
+        JASPER_WRAPPER_CASE(SplineAnimate, SplineAnimateComponent),
+#if JASPERENGINE_VOXEL
+        JASPER_WRAPPER_CASE(VoxelVolume, VoxelVolumeComponent),
+#endif
+#if JASPERENGINE_TERRAIN_WORLD
+        JASPER_WRAPPER_CASE(TerrainWorld, TerrainWorldComponent),
+#endif
+        JASPER_WRAPPER_CASE(WorldLevel, LevelComponent),
+        JASPER_WRAPPER_CASE(LevelWorld, LevelWorldComponent),
+        JASPER_WRAPPER_CASE(NavMeshAgent, NavMeshAgentComponent),
+        JASPER_WRAPPER_CASE(NavMeshSurface, NavMeshSurfaceComponent),
+        JASPER_WRAPPER_CASE(NavMeshObstacle, NavMeshObstacleComponent),
+        JASPER_WRAPPER_CASE(NavMeshLink, NavMeshLinkComponent),
+        JASPER_WRAPPER_CASE(NavMeshModifier, NavMeshModifierComponent),
+        JASPER_WRAPPER_CASE(NavGrid, NavGridComponent),
+        JASPER_WRAPPER_CASE(HitStopExempt, HitStopExemptComponent),
+        JASPER_WRAPPER_CASE(SimulationCulling, SimulationCullingComponent),
+#if JASPERENGINE_DIALOGUE_ENABLED
+        JASPER_WRAPPER_CASE(DialogueRunner, DialogueRunnerComponent),
+#endif
+#ifdef JASPERENGINE_PHYSICS_2D
+        JASPER_WRAPPER_CASE(Rigidbody2D, Rigidbody2DComponent),
+        JASPER_WRAPPER_CASE(Joint2D, Joint2DComponent),
+        JASPER_WRAPPER_CASE(CharacterController2D, CharacterController2DComponent),
+#endif
+#ifdef JASPERENGINE_PHYSICS_3D
+        JASPER_WRAPPER_CASE(Rigidbody, RigidbodyComponent),
+        JASPER_WRAPPER_CASE(Joint3D, Joint3DComponent),
+        JASPER_WRAPPER_CASE(CharacterController, CharacterControllerComponent),
+        JASPER_WRAPPER_CASE(Buoyancy, BuoyancyComponent),
+        JASPER_WRAPPER_CASE(Ragdoll, RagdollComponent),
+        JASPER_WRAPPER_CASE(WheelCollider, WheelColliderComponent),
+        JASPER_WRAPPER_CASE(VehicleDrivetrain, VehicleDrivetrainComponent),
+#endif
+        JASPER_WRAPPER_CASE(Animator, AnimatorComponent),
+        JASPER_WRAPPER_CASE(AnimationPlayer, AnimationPlayerComponent),
+        JASPER_WRAPPER_CASE(PoseAnimator, PoseAnimatorComponent),
+        JASPER_WRAPPER_CASE(VertexAnimator, VertexAnimatorComponent),
+        JASPER_WRAPPER_CASE(ParticleSystem, ParticleSystemComponent),
+        JASPER_WRAPPER_CASE(Action, ActionComponent),
+        JASPER_WRAPPER_CASE(Tween, TweenComponent),
+        JASPER_WRAPPER_CASE(AlphaTween, AlphaTweenComponent),
+        JASPER_WRAPPER_CASE(ColorTween, ColorTweenComponent),
+        JASPER_WRAPPER_CASE(PositionTween, PositionTweenComponent),
+        JASPER_WRAPPER_CASE(RotationTween, RotationTweenComponent),
+        JASPER_WRAPPER_CASE(ScaleTween, ScaleTweenComponent),
+        JASPER_WRAPPER_CASE(Animation, AnimationComponent),
+        JASPER_WRAPPER_CASE(SpriteAnimation, SpriteAnimationComponent),
+        JASPER_WRAPPER_CASE(KeyframeTracks, KeyframeTracksComponent),
+        JASPER_WRAPPER_CASE(MorphTracks, MorphTracksComponent),
+        JASPER_WRAPPER_CASE(LatticeTracks, LatticeTracksComponent),
+        JASPER_WRAPPER_CASE(RotateTracks, RotateTracksComponent),
+        JASPER_WRAPPER_CASE(ScaleTracks, ScaleTracksComponent),
+        JASPER_WRAPPER_CASE(TranslateTracks, TranslateTracksComponent),
+    };
+#undef JASPER_WRAPPER_CASE
+    // the wrappers of the GameObject itself
+    const std::set<std::string> objectWrappers = {"EntityHandle", "GameObject", "Primitive"};
+
+    const std::vector<std::string> bound = boundWrapperClasses(L);
+    ASSERT_GT(bound.size(), objectWrappers.size()) << "no wrapper class found: the walk over the bound classes is broken";
+    const std::set<std::string> boundSet(bound.begin(), bound.end());
+    std::set<std::string> caseNames;
+    for (const WrapperCase& c : cases){
+        caseNames.insert(c.name);
+        EXPECT_TRUE(boundSet.count(c.name)) << c.name << " is not a bound wrapper class in this build (its guard differs)";
+    }
+    std::string missing;
+    for (const std::string& name : bound){
+        if (!objectWrappers.count(name) && !caseNames.count(name)){
+            missing += " " + name;
+        }
+    }
+    EXPECT_EQ(missing, "") << "bound wrapper classes without a case here: add each to this test and to LuaBinding::getWrapperTypes() "
+                              "(binding/ComponentWrappersLua.cpp)";
+
+    Scene scene;
+    luabridge::setGlobal(L, &scene, "wrapperScene");
+    std::string refused;
+    for (const WrapperCase& c : cases){
+        SCOPED_TRACE(c.name);
+        const Entity without = named(scene, std::string("Without") + c.name);
+        const Entity with = named(scene, std::string("With") + c.name);
+        c.add(scene, with);
+
+        lua_pushinteger(L, without); lua_setglobal(L, "WITHOUT");
+        lua_pushinteger(L, with); lua_setglobal(L, "WITH");
+        lua_pushstring(L, c.name); lua_setglobal(L, "WRAPPER");
+        const std::string error = runHierarchyLua(L, R"(
+            local without = GameObject(wrapperScene, WITHOUT)
+            assert(without:getComponent(WRAPPER) == nil and without:hasComponent(WRAPPER) == false, "nil without the component")
+            assert(wrapperScene:hasComponent(WITHOUT, WRAPPER) == false)
+            local with = GameObject(wrapperScene, WITH)
+            assert(with:hasComponent(WRAPPER) == true and wrapperScene:hasComponent(WITH, WRAPPER) == true)
+            WRAPPED = with:getComponent(WRAPPER)
+            assert(WRAPPED ~= nil and WRAPPED.entity == WITH, "the wrapper of the GameObject")
+        )");
+        EXPECT_FALSE(c.has(scene, without)) << "a call added the component";
+        // a typed script reference to a GameObject without the component reads, never adds
+        const Signature before = scene.getSignature(without);
+        if (LuaBinding::pushEntityHandleByType(L, &scene, without, c.name)){
+            lua_pop(L, 1);
+        } else {
+            refused += std::string("\n") + c.name + ": a typed reference to a GameObject without the component pushed nothing";
+        }
+        if (!(scene.getSignature(without) == before)){
+            refused += std::string("\n") + c.name + ": a typed reference added components to a GameObject without its component";
+        }
+        if (!error.empty()){
+            refused += std::string("\n") + c.name + ": " + error;
+            continue;
+        }
+        lua_getglobal(L, "WRAPPED");
+        if (!popIsInstanceOf(L, c.name)){
+            refused += std::string("\n") + c.name + ": getComponent gives an object of another class";
+        }
+        ASSERT_TRUE(LuaBinding::pushEntityHandleByType(L, &scene, with, c.name));
+        if (!popIsInstanceOf(L, c.name)){
+            refused += std::string("\n") + c.name + ": a typed reference gives an object of another class";
+        }
+    }
+    EXPECT_EQ(refused, "") << "component wrappers getComponent refuses or gets wrong";
+
+    // a wrapper of the GameObject itself is not a component; a suggestion is a name that works
+    lua_pushinteger(L, named(scene, "Holder")); lua_setglobal(L, "WITH");
+    for (const std::string& name : objectWrappers){
+        const std::string error = runHierarchyLua(L, "GameObject(wrapperScene, WITH):getComponent('" + name + "')");
+        EXPECT_NE(error.find("is not a component type"), std::string::npos) << name << ": " << error;
+    }
+    std::string error = runHierarchyLua(L, "GameObject(wrapperScene, WITH):getComponent('animator')");
+    EXPECT_NE(error.find("did you mean \"Animator\""), std::string::npos) << error;
+    error = runHierarchyLua(L, "GameObject(wrapperScene, WITH):getComponent('gameobject')");
+    EXPECT_EQ(error.find("did you mean"), std::string::npos) << error;
+
+    ASSERT_EQ(runHierarchyLua(L, "wrapperScene = nil; WITHOUT = nil; WITH = nil; WRAPPER = nil; WRAPPED = nil"), "");
+    lua_gc(L, LUA_GCCOLLECT, 0);
 }
 
 // main.lua runs before the game's init sets a scene, so Engine.getScene() is nil there: an object

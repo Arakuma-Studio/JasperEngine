@@ -1335,6 +1335,12 @@ std::vector<Setting> mcpSettingsTable() {
         add(boolField("player.allow_insecure_http", "Plain http:// to hosts other than localhost/127.0.0.1/::1 (Http). Off (default): "
                       "insecure_http on every platform, editor Play included; exports set Android cleartext and iOS/macOS ATS to match.",
                       [](Project& p) -> bool& { return p.getApplicationSettings().allowInsecureHttp; }));
+        add(stringSetting("player.microphone_usage_description",
+                          "Unity's Microphone Usage Description: why the game records the player (the iOS/macOS prompt shows it). "
+                          "Set, the game may use Microphone on every platform: exports add Android's RECORD_AUDIO, the Apple usage "
+                          "string and macOS's audio-input entitlement. \"\" (default): Microphone answers not_declared everywhere, "
+                          "editor Play included, and exports declare nothing.",
+                          [](Project& p) -> std::string& { return p.getApplicationSettings().microphoneUsageDescription; }));
         add(intField("player.build", "Build number (Apple build number, Android version code).", 1, 2100000000,
                      [](Project& p) -> unsigned int& { return p.getApplicationSettings().build; }));
         {
@@ -3857,6 +3863,27 @@ std::vector<Setting> mcpSettingsTable() {
                         [](Project& p) { return p.isSimulateTouchFromMouse(); },
                         [](Project& p, bool v) { p.setSimulateTouchFromMouse(v); }));
 
+        // ---- UI (#984)
+        {
+            Setting s;
+            s.key = "ui.default_font";
+            s.type = "string";
+            s.description = "Default Font: the .ttf/.otf (assets-relative) of every Text that names no font, after the game "
+                            "language's font; \"\" (default) the engine font. Applies to open scenes at once and ships in builds.";
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->getUIDefaultFont()); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                if (!value.is_string()) {
+                    error = "must be a font path string (\"\" for the engine font)";
+                    return false;
+                }
+                std::string path;
+                if (!ctx.project()->normalizeUIDefaultFont(value.get<std::string>(), path, error)) return false;
+                if (apply) ctx.project()->setUIDefaultFont(path);
+                return true;
+            };
+            add(std::move(s));
+        }
+
         // ---- time (Unity's Project Settings > Time, S95 REQ-13)
         {
             Setting s;
@@ -5282,6 +5309,7 @@ const Placement placements[] = {
     {"player.pause_on_focus_loss", "Player", "Resolution and Presentation", "Pause On Focus Loss", "pause menu focus lost background onPauseRequested"},
     {"player.target_frame_rate", "Player", "Resolution and Presentation", "Target Frame Rate", "fps frame rate"},
     {"player.allow_insecure_http", "Player", "Other Settings", "Allow Insecure HTTP", "http cleartext network"},
+    {"player.microphone_usage_description", "Player", "Other Settings", "Microphone Usage Description", "microphone record audio voice permission privacy"},
     {"player.saved_data.backups_kept", "Player", "Saved Data", "Backups Kept", "save game slots backups generations recovery"},
     {"player.saved_data.max_slot_size_mib", "Player", "Saved Data", "Max Slot Size (MiB)", "save game slots size cap too large"},
     {"player.window_icon", "Player", "Icon", "Default Icon", "icon window taskbar"},
@@ -5516,6 +5544,7 @@ const Placement placements[] = {
     {"input.actions", "Input", "", "Default Actions Asset", "input actions bindings controls keyboard gamepad touch inputactions"},
     {"input.deadzone", "Input", "", "Default Deadzone", "input stick axis analog gamepad dead zone"},
     {"input.simulate_touch_from_mouse", "Input", "", "Simulate Touch From Mouse", "input touch mouse finger emulate simulate mobile"},
+    {"ui.default_font", "UI", "", "Default Font", "font text default typeface ttf otf tmp"},
     {"time.fixed_timestep", "Time", "", "Fixed Timestep", "time fixed step fixeddeltatime physics hz rate onfixedupdate"},
     {"time.maximum_delta_time", "Time", "", "Maximum Allowed Timestep", "time maximum delta frame cap clamp spiral"},
     {"time.smooth_start_frames", "Time", "", "Smooth Start Frames", "time smooth start load scene hitch teleport delta cap frames"},
@@ -5874,6 +5903,7 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
         {"Dialogue", SettingsScope::Project, 21, "dialogue conversation npc dialog lines choices handlers prefixes variables speakers"},
         {"Time", SettingsScope::Project, 22, "time fixed timestep step physics rate maximum delta"},
         {"Preset Manager", SettingsScope::Project, 23, "presets default preset component values filter add component"},
+        {"UI", SettingsScope::Project, 24, "ui default font text"},
         {"General", SettingsScope::Preference, 0, "editor auto save backup html ui"},
         {"Code Editor", SettingsScope::Preference, 1, "font"},
         {"Asset Pipeline", SettingsScope::Preference, 2, "refresh watcher hot reload"},

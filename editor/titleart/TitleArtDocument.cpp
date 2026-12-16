@@ -20,7 +20,9 @@
 #include "io/AtomicFile.h"
 #include "util/ProjectChecks.h"
 #include "util/Util.h"
+#include "util/Fnv.h"
 
+#include <algorithm>
 #include <optional>
 #include <set>
 #include <system_error>
@@ -31,10 +33,20 @@ namespace fs = std::filesystem;
 
 namespace {
 
+    // the last text a path's document held and its rev: it outlives the document object, so a
+    // document nobody holds any more is closed and, opened again, keeps `rev` (expect_rev, the kept
+    // renders of compare "rev:<n>") without the editor holding every document it ever opened
+    struct RevisionMark {
+        uint64_t rev = 0;
+        size_t size = 0;
+        uint64_t hash = 0;
+    };
+
     struct Registry {
         Project* project = nullptr;
         fs::path projectPath;
         std::map<std::string, std::weak_ptr<TitleArtDocument>> documents;
+        std::map<std::string, RevisionMark> revisions;
         std::function<void(const std::vector<fs::path>&)> filesWrittenHook;
         std::function<void(const std::vector<fs::path>&)> changedHook;
         std::function<void(Project*)> projectHook;
@@ -59,6 +71,7 @@ namespace {
         Registry& reg = registry();
         if (reg.project != project || reg.projectPath != project->getProjectPath()) {
             reg.documents.clear();
+            reg.revisions.clear();
             reg.project = project;
             reg.projectPath = project->getProjectPath();
         }
@@ -79,6 +92,19 @@ namespace {
 
     std::string key(const fs::path& absolute) {
         return absolute.lexically_normal().generic_string();
+    }
+
+    // the rev of the text a document of `file` now holds (`current`: the rev it held, 0 for a new
+    // document object): the rev its path's mark holds when a new object reads the very bytes the
+    // mark was taken of, else one past every rev the path had. Size and FNV-1a 64 together: a
+    // changed text keeping its rev would need a collision of both.
+    uint64_t advanceRevision(const fs::path& file, const std::string& text, uint64_t current) {
+        RevisionMark& mark = registry().revisions[key(file)];
+        const uint64_t hash = fnv1a64(std::string_view(text));
+        const bool reopened = current == 0 && mark.rev > 0 && mark.size == text.size() && mark.hash == hash;
+        const uint64_t rev = reopened ? mark.rev : std::max(current, mark.rev) + 1;
+        mark = {rev, text.size(), hash};
+        return rev;
     }
 
     void afterWrite(const std::vector<fs::path>& changed) {
@@ -139,6 +165,10 @@ std::shared_ptr<TitleArtDocument> TitleArtDocument::open(Project* project, const
     auto it = reg.documents.find(key(absolute));
     if (it != reg.documents.end()) {
         if (std::shared_ptr<TitleArtDocument> existing = it->second.lock()) return existing;
+    }
+    // the documents nobody holds any more (their marks stay)
+    for (auto entry = reg.documents.begin(); entry != reg.documents.end();) {
+        entry = entry->second.expired() ? reg.documents.erase(entry) : std::next(entry);
     }
     std::string text;
     if (!ProjectChecks::readFile(absolute, text)) {
@@ -241,6 +271,19 @@ void TitleArtDocument::notifyChanged(const std::vector<fs::path>& paths) {
 void TitleArtDocument::filesMoved(Project* project, const fs::path& oldPath, const fs::path& newPath) {
     Registry& reg = registry();
     const std::string oldKey = key(oldPath);
+    const auto under = [&](const std::string& k) { return k == oldKey || k.compare(0, oldKey.size() + 1, oldKey + "/") == 0; };
+    // the marks follow their paths, the closed documents' too
+    std::map<std::string, RevisionMark> movedMarks;
+    for (auto it = reg.revisions.begin(); it != reg.revisions.end();) {
+        if (!under(it->first)) {
+            ++it;
+            continue;
+        }
+        const fs::path rest = fs::path(it->first).lexically_relative(oldPath.lexically_normal());
+        movedMarks[key(rest == "." ? newPath : newPath / rest)] = it->second;
+        it = reg.revisions.erase(it);
+    }
+    for (const auto& entry : movedMarks) reg.revisions[entry.first] = entry.second;
     std::vector<std::shared_ptr<TitleArtDocument>> moved;
     for (auto it = reg.documents.begin(); it != reg.documents.end();) {
         std::shared_ptr<TitleArtDocument> document = it->second.lock();
@@ -248,7 +291,7 @@ void TitleArtDocument::filesMoved(Project* project, const fs::path& oldPath, con
             it = reg.documents.erase(it);
             continue;
         }
-        if (it->first == oldKey || it->first.compare(0, oldKey.size() + 1, oldKey + "/") == 0) {
+        if (under(it->first)) {
             moved.push_back(document);
             it = reg.documents.erase(it);
         } else {
@@ -369,7 +412,7 @@ bool TitleArtDocument::load(const std::string& newText, std::string* loadError) 
         value = titleart::TitleArtDoc();
         loadWarnings.clear();
         appliedMigrations.clear();
-        documentRevision++;
+        documentRevision = advanceRevision(filePath, newText, documentRevision);
         return true;
     }
     if (!parsed.ok) {
@@ -383,7 +426,7 @@ bool TitleArtDocument::load(const std::string& newText, std::string* loadError) 
     value = std::move(parsed.doc);
     loadWarnings = std::move(parsed.warnings);
     appliedMigrations = std::move(parsed.migrationsApplied);
-    documentRevision++;
+    documentRevision = advanceRevision(filePath, newText, documentRevision);
     return true;
 }
 

@@ -12,7 +12,10 @@
 // - edit() is the one entry of op batches (TitleArtOps): all or nothing, `expect_rev` refuses
 //   when the file moved on, `dry_run` validates without writing; a batch is one undo step named
 //   by its ops.
-// - revision() is the `rev` agents see: it rises with every new text the document holds.
+// - revision() is the `rev` agents see: it rises with every new text the document holds. It
+//   outlives the document object (a per-path mark of the last text and its rev, kept for the
+//   project's session): a document nobody holds is closed, and opened again on the same bytes it
+//   keeps its rev, on others it takes the next one.
 // - Versions: an older file loads migrated in memory and is rewritten in the current version
 //   only by the next commit; a newer one opens read-only (editable() false, versionError() says
 //   which version wrote it): commits are refused and nothing renders or rebakes it.

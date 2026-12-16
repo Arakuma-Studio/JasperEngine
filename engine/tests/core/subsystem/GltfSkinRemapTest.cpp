@@ -477,4 +477,23 @@ TEST(GltfRemovedParts, RefusalsNameTheReasonAndTheRoute){
     EXPECT_EQ(log.count(D_LOG_WARN, "its Removed Parts are not applied"), 1u);
 }
 
+TEST(GltfRemovedParts, KeepOnlyThisPartLeavesOutEveryOtherBranch){
+    TempDir dir;
+    tinygltf::Model car, marked;
+    std::string error;
+    ASSERT_TRUE(MeshSystem::parseGLTFFile(writeCar(dir, "keep", false), car, &error)) << error;
+    ASSERT_TRUE(MeshSystem::parseGLTFFile(writeCar(dir, "keep_marked", false, true), marked, &error)) << error;
+    // Wing: its holders (Car, Spoiler) stay; each other branch goes by its highest node
+    EXPECT_EQ(MeshSystem::removedPartsKeepingOnly(car, 4), (std::vector<std::string>{"Car/Body", "Car/Wheel", "Car/Bolt", "Car/Bolt#1"}));
+    EXPECT_EQ(MeshSystem::removedPartsKeepingOnly(car, 2), (std::vector<std::string>{"Car/Body", "Car/Wheel", "Car/Bolt", "Car/Bolt#1"}))
+        << "Spoiler keeps Wing, under it";
+    // collapsed, Car is the model itself: never an entry
+    EXPECT_EQ(MeshSystem::removedPartsKeepingOnly(marked, 3), (std::vector<std::string>{"Body", "Spoiler", "Bolt", "Bolt#1"}));
+    EXPECT_TRUE(MeshSystem::removedPartsKeepingOnly(car, 99).empty());
+    // what it leaves is the list a load applies: Wing's branch alone draws
+    const MeshSystem::RemovedParts parts = MeshSystem::resolveRemovedParts(car, MeshSystem::removedPartsKeepingOnly(car, 4));
+    EXPECT_EQ(parts.nodes, (std::vector<bool>{false, true, false, true, false, true, true}));
+    EXPECT_EQ(MeshSystem::removedPartsRefusal(car, ModelComponent(), parts.nodes, false), "");
+}
+
 }  // namespace GltfSkinRemapTest_cpp

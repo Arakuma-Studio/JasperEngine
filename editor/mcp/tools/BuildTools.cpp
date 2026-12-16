@@ -1300,14 +1300,6 @@ void buildProjectTool(const CallPtr& call) {
         config.cmakeCxxCompiler = build.cxxCompiler;
         config.cmakeGenerator = build.generator;
         config.buildJobs = build.buildJobs;
-        if (args.contains("build_jobs") && args["build_jobs"].is_number_integer()) {
-            const long long jobs = args["build_jobs"].get<long long>();
-            if (jobs < 0 || jobs > 1024) {
-                call->fail("build_jobs must be 0 (automatic) to 1024.");
-                return;
-            }
-            config.buildJobs = static_cast<unsigned int>(jobs);
-        }
     } else if (mode == ExportMode::Web) {
         config.emsdkPath = AppSettings::getEmsdkPath();
         const EmsdkInfo emsdk = Exporter::detectEmsdk(config.emsdkPath);
@@ -1323,6 +1315,22 @@ void buildProjectTool(const CallPtr& call) {
             call->fail(refusal + ".");
             return;
         }
+    }
+
+    // ---- build jobs, for every mode that compiles (player, desktop and web are all Player builds):
+    // the argument, else the preference read above (0: automatic)
+    if (mode != ExportMode::SourceCode) {
+        if (args.contains("build_jobs") && args["build_jobs"].is_number_integer()) {
+            const long long jobs = args["build_jobs"].get<long long>();
+            if (jobs < 0 || jobs > 1024) {
+                call->fail("build_jobs must be 0 (automatic) to 1024.");
+                return;
+            }
+            config.buildJobs = static_cast<unsigned int>(jobs);
+        }
+        const std::string jobsText = config.buildJobs ? std::to_string(config.buildJobs)
+                                   : "automatic (" + std::to_string(Generator::getAutomaticParallelBuildJobs()) + ")";
+        Out::info("MCP: build jobs %s", jobsText.c_str());
     }
 
     // ---- shaders: Build Settings > Shaders, one project undo step (ShaderOverridesCmd, saves project.yaml)
