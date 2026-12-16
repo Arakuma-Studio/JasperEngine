@@ -35,14 +35,21 @@ namespace jasperengine::editor::platform {
         std::string privacyManifest;
         // the project's Info.plist entries (macos.plist_entries), applied to the written plist
         std::function<void(std::string& plist)> customizePlist;
+        // the signature's entitlements plist ("": none); codesign signs with it, beside the hardened runtime
+        std::string entitlements;
     };
+
+    // the hardened runtime's audio-input entitlement, for a game that declares microphone use
+    // (Player > Microphone Usage Description): without it a notarized app gets silence
+    std::string microphoneEntitlements();
 
     std::string infoPlist(const MacBundleSettings& settings);
     // the ICNS bytes of a PNG: 128, 256, 512 and 1024 pixel PNG entries
     bool writeIcns(const std::filesystem::path& png, std::vector<uint8_t>& icns, std::string& error);
     // codesign's command line for a bundle: the hardened runtime, and with a real identity a secure
     // timestamp, without which notarization refuses the signature (an ad hoc one, "-", takes none)
-    std::vector<std::string> codesignArguments(const std::string& codesign, const std::string& identity, const std::filesystem::path& bundle);
+    std::vector<std::string> codesignArguments(const std::string& codesign, const std::string& identity, const std::filesystem::path& bundle,
+                                               const std::filesystem::path& entitlements = {});
     bool finishMacBundle(const std::filesystem::path& bundle, const MacBundleSettings& settings, std::vector<BuildWarning>& warnings,
                          std::string& error);
 

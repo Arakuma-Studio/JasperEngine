@@ -32,6 +32,7 @@
 #include "particles/ParticleWorld.h"
 #include "pixelart/BitmapTextCache.h"
 #include "pixelart/ScreenTransition.h"
+#include "subsystem/UISystem.h"
 #include "player/ContentManifest.h"
 #include "profiler/LoadTiming.h"
 #include "player/RunControl.h"
@@ -387,6 +388,7 @@ void applySettings(const PlayerConfig& game) {
     Engine::setPixelsPerUnit(game.pixelsPerUnit);
     if (game.defaultFilterPoint) Engine::setDefaultTextureFilter(TextureFilter::NEAREST);
     pixelart::BitmapTextCache::get().setBudgetMiB(game.bitmapTextCacheMiB);
+    UISystem::setDefaultFont(game.uiDefaultFont);
     if (game.canvasScaler != CanvasScalerSettings()) Engine::setDefaultCanvasScaler(game.canvasScaler);
     Engine::setTextureStrategy(game.textureStrategy);
     Engine::setAtmosphereQualityDefaults(game.atmosphereQuality[0], game.atmosphereQuality[1], game.atmosphereQuality[2]);

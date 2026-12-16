@@ -41,5 +41,9 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<!-- macOS asks the first time a game's Play records (Microphone.start in a project with a
+	     Microphone Usage Description); the editor itself never opens a microphone -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>A game in Play mode records from the microphone when its project uses one.</string>
 </dict>
 </plist>

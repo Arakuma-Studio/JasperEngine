@@ -81,6 +81,88 @@ TEST(ShaderManifest, StopsAtTheFirstLineOfCode){
     EXPECT_EQ(shaderManifestParse(decalSource).name, "Decal");
 }
 
+// a default precision declares nothing: the directives below it are the header's (a game's
+// shader lost its @require to it and failed to link at runtime)
+TEST(ShaderManifest, PrecisionStatementsAreHeaderLines){
+    const char* const headers[] = {
+        // the reporter's header
+        "#version 450\n"
+        "precision highp float;\n"
+        "precision highp int;\n"
+        "\n"
+        "// @shader mesh\n"
+        "// @name \"Rift City gear\"\n"
+        "// @lighting pixel none\n"
+        "// @require color normals position uv1\n"
+        "// @state blend=opaque cull=back\n"
+        "\n"
+        "in vec2 v_uv1;\n",
+        "precision highp float;\n"
+        "// @shader mesh\n"
+        "// @require color normals position uv1\n",
+        "  precision\tmediump  sampler2D ; // the textures\n"
+        "precision lowp int;\n"
+        "// @shader mesh\n"
+        "// @require color normals position uv1\n"};
+    for (const char* source : headers){
+        const ShaderManifest manifest = shaderManifestParse(source);
+        EXPECT_TRUE(manifest.present) << source;
+        EXPECT_TRUE(manifest.hasType) << source;
+        EXPECT_EQ(manifest.require, (uint32_t)(ShaderRequire_Color | ShaderRequire_Normals | ShaderRequire_Position | ShaderRequire_UV1)) << source;
+        EXPECT_TRUE(manifest.diagnostics.empty()) << source << (manifest.diagnostics.empty() ? "" : manifest.diagnostics[0].message);
+    }
+    const ShaderManifest reporter = shaderManifestParse(headers[0]);
+    EXPECT_EQ(reporter.name, "Rift City gear");
+    EXPECT_EQ(reporter.state.cull, MaterialCullMode::BACK);
+
+    // a statement that declares something is code
+    const char* const code[] = {
+        "precision highp float; uniform float x;\n",
+        "precision highp float\n",
+        "precision float;\n",
+        "precision superp float;\n",
+        "precision highp float[2];\n",
+        "highp float x;\n"};
+    for (const char* first : code){
+        const ShaderManifest manifest = shaderManifestParse(std::string(first) + "// @shader mesh\n");
+        EXPECT_FALSE(manifest.present) << first;
+    }
+}
+
+// a known directive below the code is not read, and says so at its line with the fix
+TEST(ShaderManifest, DirectivesAfterTheCodeAreWarnings){
+    const ShaderManifest manifest = shaderManifestParse(
+        "#version 450\n"
+        "uniform float x;\n"
+        "// @shader mesh\n"
+        "// @require normals\n"
+        "// @param an ordinary comment\n"
+        "void main(){}\n"
+        "    // @property speed float 1\n");
+    EXPECT_FALSE(manifest.present);
+    EXPECT_FALSE(manifest.hasType);
+    EXPECT_EQ(manifest.require, 0u);
+    EXPECT_TRUE(manifest.properties.empty());
+    EXPECT_FALSE(manifest.hasErrors());
+    ASSERT_EQ(manifest.diagnostics.size(), 3u);
+    const int lines[] = {3, 4, 7};
+    const char* const directives[] = {"@shader", "@require", "@property"};
+    for (size_t i = 0; i < 3; i++){
+        const ShaderManifestDiagnostic& d = manifest.diagnostics[i];
+        EXPECT_EQ(d.file, "test.frag");
+        EXPECT_EQ(d.line, lines[i]);
+        EXPECT_FALSE(d.error);
+        EXPECT_EQ(d.message.rfind(directives[i], 0), 0u) << d.message;
+        EXPECT_NE(d.message.find("after the first line of code (line 2)"), std::string::npos) << d.message;
+        EXPECT_NE(d.message.find("move the shader's // @ lines above it"), std::string::npos) << d.message;
+    }
+
+    // the decal's late @name: the header's directives stand, the late one is a warning
+    const ShaderManifest decal = shaderManifestParse(decalSource);
+    EXPECT_FALSE(decal.hasErrors());
+    EXPECT_TRUE(shaderManifestHasDiagnostic(decal, false, "@name is after the first line of code (line 19)"));
+}
+
 TEST(ShaderManifest, ColourDefaultsAreStoredLinear){
     const ShaderManifest manifest = shaderManifestParse(decalSource);
     const ShaderManifestProperty* tint = manifest.findProperty("tint");

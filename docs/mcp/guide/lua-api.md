@@ -222,18 +222,14 @@ A changed `default` reaches values the scenes store only under `scripting.change
 A data class name wins over a script of the same name. The Inspector shows a list as rows with Add (+),
 reorder and Remove, and a Data Asset field as a picker of the class's assets.
 
-Wrapper class names accepted as `type` (case-insensitive): `GameObject`, `Camera`, `Light`,
-`Light2D`, `ShadowCaster2D`, `CapsuleShadowCaster`, `Mesh`, `Primitive`, `Mirror`, `Terrain`, `Tilemap`, `Model`,
-`MeshPolygon`, `Points`, `LineRenderer`, `TrailRenderer`, `Sprite`, `AudioSource`, `RectTransform`,
-`LayoutGroup`, `Polygon`, `Text`, `Image`, `Button`, `Panel`, `Scrollbar`, `Progressbar`, `Slider`,
-`InputField`, `Bone`, `Fog`, `FogZone`, `PostProcessingVolume`, `LocalVolumetricFog`, `VolumetricClouds`, `Skybox`, `ReflectionProbe`, `FluidSimulation`, `Rigidbody2D`, `Joint2D`, `CharacterController2D`,
-`Rigidbody`, `Joint3D`, `CharacterController`, `Action`, `Tween`, `AlphaTween`, `ColorTween`, `PositionTween`,
-`RotationTween`, `ScaleTween`, `Animation`, `ParticleSystem`, `SpriteAnimation`,
-`KeyframeTracks`, `MorphTracks`, `LatticeTracks`, `RotateTracks`, `ScaleTracks`, `TranslateTracks`, `Spline`, `SplineExtrude`,
-`SplineInstantiate`, `SplineAnimate`, `EntityHandle`.
+Wrapper class names accepted as `type` (case-insensitive): every wrapper class over a GameObject (section 4):
+the names `getComponent` takes (`Camera`, `Sprite`, `Animator`, `Rigidbody2D`...), and `GameObject`,
+`Primitive` and `EntityHandle`.
 An unknown name falls back to `EntityHandle` (with a warning in the log).
 
-The wrapper only wraps the entity; it does not check the entity really has that component.
+The wrapper only wraps the entity; it does not check the entity really has that component. A wrapper
+that would add its component when made (`Animator`, `Grid`, `CanvasGroup`, `SortingGroup`...) is an
+`EntityHandle` instead (with a warning in the log) for a GameObject without it: a reference never changes the scene.
 Pick the type that matches the referenced object (a sprite -> `"Sprite"`, a label -> `"Text"`,
 a sound -> `"AudioSource"`).
 
@@ -1508,6 +1504,23 @@ Audio.mark("doc test")
 assert(type(Audio.isCapturing()) == "boolean")
 ```
 
+`Microphone` (static, Unity's Microphone; off until Project Settings > Player > Microphone Usage
+Description is set, then on every platform): `Microphone.permission` ("granted", "denied", "undetermined",
+"not_declared", "unavailable"); `Microphone.requestPermission(function(granted, permission) end)` shows the OS
+prompt when undetermined and answers on a later frame; `Microphone.start({device, seconds = 10 (at most
+`Microphone.maxSeconds`, 60), loop = false, sampleRate = 0 (the output's)})` -> true, or false and the reason;
+`Microphone.stop()`; `isRecording`, `position` (frames), `seconds`, `sampleRate`, `level` and `peak` (0..1, the
+last few milliseconds: a threshold on `level` tells speech from silence), `devices`, `stopReason`;
+`Microphone.onStopped = function(reason) end` ("full", "paused", "device_lost"); `Microphone.createClip(name
+[, fromSeconds [, lengthSeconds]])` -> "microphone:<name>" for `AudioSource:loadSound` (its `pitch` plays it higher
+and shorter), or nil and the reason; `Microphone.releaseClip(name)`. Rules: `jasper://docs/audio` 8.
+
+```lua run
+assert(type(Microphone.permission) == "string")
+assert(Microphone.isRecording == false)
+assert(Microphone.maxSeconds == 60)
+```
+
 The music (one track that survives scene loads; `jasper://docs/sound` Music): `Audio.playMusic(eventOrClip [, opts])`
 -> bool (a clip, or a Sound Event played as a playlist; `opts = {crossfade = 0 (s, equal power), sync = "now" | "beat"
 | "bar" | "section_end" (the playing track's next one), snapshot = "Combat" (reached at the switch), snapshotSeconds
@@ -1809,6 +1822,8 @@ or `(r,g,b,a)`.
 `UI.canvasToUI(scene, Vector2)` / `UI.uiToCanvas(scene, Vector2)`: game canvas pixels (`Input`,
 touches) to a scene's UI units and back (they differ when its Canvas Scaler scales the UI);
 `UI.reducedMotion` (rw, default false): Text Effects skip their motion layers.
+`UI.defaultFont` (rw): Project Settings > UI > Default Font, the .ttf/.otf of every Text without a font
+("" the engine font); a change reaches them at once and is not saved.
 `UI.getSelected(scene)` (a GameObject or nil) / `UI.setSelected(scene, obj)` (nil deselects; false
 when it cannot be selected): the scene's keyboard/gamepad selection, Unity's
 `EventSystem.currentSelectedGameObject` / `SetSelectedGameObject` (jasper://docs/ui).
@@ -2488,7 +2503,7 @@ from the end of its unload's `onDestroy` calls; storing, comparing and printing 
 | `getScriptInChildren(className [, includeInactive])` | method: this GameObject first, then its descendants (pre-order); inactive GameObjects only with `includeInactive` |
 | `getScriptsInChildren(className [, includeInactive])` | method: list |
 | `getScriptInParent(className [, includeInactive])` | method: this GameObject, then its parents upward |
-| `hasComponent(className)`, `getComponent(className)` | methods: by a component wrapper's name (`"Mesh"`, `"Camera"`, `"Rigidbody2D"`): whether it has that component; that wrapper, or nil without it (Unity's `GetComponent<T>()`). An unknown name errors |
+| `hasComponent(className)`, `getComponent(className)` | methods: by a component wrapper's name (`"Mesh"`, `"Camera"`, `"Animator"`: every wrapper class of this section but `GameObject`, `Primitive` and `EntityHandle`): whether it has that component; that wrapper, or nil without it (Unity's `GetComponent<T>()`). An unknown name errors |
 
 Script instances (`self`) have the same seven methods for their own GameObject:
 `self:getScript("Weapon")`. Lua scripts only (C++ scripts are not reachable from Lua); a
@@ -3537,7 +3552,8 @@ RectTransform (GameObject) rw: `width`, `height`, `anchorPreset` (`AnchorPreset.
 `anchorPointLeft/Top/Right/Bottom`, `anchorOffsetLeft/Top/Right/Bottom`,
 `positionXOffset`, `positionYOffset`, `positionOffset` (Vector2), `pivot` (Vector2),
 `usingAnchors`, `ignoreScissor`, `enabled`; methods `setSize(w, h)`,
-`setAnchorPoints(l, t, r, b)`, `setAnchorOffsets(l, t, r, b)`, `setPivot(x, y)`,
+`setAnchorPoints(l, t, r, b)`, `setAnchorOffsets(l, t, r, b)`, `setPivot(x, y)` (sizes and
+offsets are whole units: a fraction rounds to the nearest, a size below 0 is an error),
 `getSafeAreaComponent()` (the Safe Area component driving it, or nil: `SafeAreaComponent`
 rw `left`, `top`, `right`, `bottom`, `includeExtraInsets`, `enabled`; its anchors, offsets and
 size are driven while it is there).
@@ -3553,7 +3569,7 @@ UI position: use `positionXOffset`/`positionYOffset` (as in the bundled example)
 | `Text` | `text`, `font`, `fontSize`, `color` (Vector4), `alpha`, `multiline`, `fixedWidth`, `fixedHeight`, `maxTextSize`, `flipY`, `anchorHorizontal` / `anchorVertical` (`TextAnchor.Left`, `Center`, `Right` / `Top`, `Middle`, `Bottom`, `Baseline`, `Capline`, `Midline`; `pivotBaseline`, `pivotCentered` deprecated aliases), `fontSizeUnit` (`TextFontSizeUnit.PixelHeight` or `Em`), `width`/`height` (laid out on read after `setText`); outline/shadow (TMP underlay; UI units, colours sRGB): `outlineWidth`, `outlineColor`, `shadowEnabled`, `shadowColor`, `shadowOffset` (Vector2, right-down), `shadowSoftness`, `shadowDilate`; `visibleCharacters` (-1 all); TMP alignment of the lines inside the fixed box (the anchor places the box): `horizontalAlignment` (`TextHorizontalAlignment`: `LEFT`, `CENTER`, `RIGHT`, `JUSTIFIED`), `verticalAlignment` (`TextVerticalAlignment`: `TOP`, `MIDDLE`, `BOTTOM`, `BASELINE`); TMP Auto Size: `autoSize`, `fontSizeMin`, `fontSizeMax` (the largest whole size that fits the fixed width and height; a bitmap font: the largest multiple of its native size); bitmap fonts (`jasper://docs/pixel-fonts`): `outlineNeighbors` (4 or 8), ro `pixelScale` (0 for a vector font), `effectiveFontSize` (the size drawn: Auto Size's fit, a bitmap font's multiple) | `setColor(r,g,b[,a])`, `setFont(path)`, `setFixedSize(w,h)`, `getNumChars()`, `getCharPosition(i)`, `getLineHeight()`, `updateLayout()` |
 | `BitmapFont` | `BitmapFont.load(path)` (nil and the reason when it does not load); ro `nativeSize`, `lineHeight`, `baseline`, `glyphCount`, `colored` | `hasGlyph(char)`, `advance(char)`, `measure(text[, scale])` -> width, height (whole pixels, a Text's layout) |
 | `TextEffect(scene, entity)` (adds the component) | `enabled`, `autoPlay`, `loop`, `useUnscaledTime` (default true), `startIndex`, `length` (-1 to the end), `forWords`; events `onComplete`, `onCharacterRevealed(index)` | `getLayer(i)` (1..4, a `TextEffectLayerRef` whose fields write through: `type` (`TextEffectType.Wave`/`Bounce`/`Shake`/`Pulse`/`Typewriter`/`FadeIn`/`Grow`/`Unfold`/`Rainbow`/`Gradient`/`None`), `enabled`, `amplitude`, `duration`, `spread`, `phaseStep`, `frequency`, `charactersPerSecond`, `fadeTime`, `gradient` (list of `TextEffectGradientStop` {`color` sRGB Vector4, `position`}), `mix` (`TextEffectMix.Multiply`/`Add`/`Replace`), `saturation`, `lightness`), `setLayer(i, layerOrTable)`, `play()`, `stop()` (plain text), `finish()`, `restart()`, `isFinished()`, `isPlaying()` (`jasper://docs/ui`) |
-| `Image` | `color` (Vector4), `alpha`, `textureScaleFactor`, `flipY`, `patchMarginLeft/Right/Top/Bottom` | `setTexture(path)`, `setColor(r,g,b[,a])`, `setPatchMargin(m)` / `(l,r,t,b)`, `getUIComponent()` |
+| `Image` | `color` (Vector4), `alpha`, `textureScaleFactor`, `flipY`, `patchMarginLeft/Right/Top/Bottom`, `pixelsPerUnitMultiplier` (corners drawn at margin / it), `childrenInsideMargins`, `clipChildren` (true for an Image made here: `jasper://docs/ui`) | `setTexture(path)`, `setColor(r,g,b[,a])`, `setPatchMargin(m)` / `(l,r,t,b)`, `getUIComponent()` |
 | `Button` (Image) | `label`, `labelColor`, `labelFont`, `labelFontSize`, `colorNormal`, `colorHovered`, `colorPressed`, `colorSelected`, `colorDisabled`, `disabled`, `interactable`, `color` (with a tinting transition: Normal's), `onClick`; `transition` (`ButtonTransition.*`), `fadeDuration`, `scaleHovered/Pressed/Selected`; `navigationMode` (`NavigationMode.*`), `wrapAround`, `selectOnUp/Down/Left/Right` (GameObject or nil), `selectOnEnable`; ro `selected`, `state` (`SelectionState.*`) | `getButtonComponent()`, `getLabelObject()`, `setTextureNormal/Hovered/Pressed/Selected/Disabled(path)`, `setTexture(path)` (with a swapping transition: Normal's), `setColorNormal(r,g,b[,a])` (and Hovered/Pressed/Selected/Disabled), `setLabelColor(r,g,b,a)`, `select()`, `findSelectableOnUp/Down/Left/Right()` (jasper://docs/ui) |
 | `Panel` (Image) | `title`, `titleColor`, `titleFont`, `titleFontSize`, `headerColor`, `minWidth`, `minHeight`, `canMove`, `canResize`, `canBringToFront` | `getPanelComponent()`, `setMinSize(w,h)` |
 | `Scrollbar` (Image) | `type` (`ScrollbarType.*`), `barSize`, `step`, `barColor`, `barAlpha` | `getScrollbarComponent()`, `setBarTexture(path)` |

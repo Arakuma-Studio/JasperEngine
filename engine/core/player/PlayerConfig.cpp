@@ -5,6 +5,7 @@
 #include "pixelart/PixelColor.h"
 
 #include "audio/AudioMixer.h"
+#include "audio/Microphone.h"
 #include "pool/SoundPool.h"
 #include "subsystem/AudioSystem.h"
 
@@ -125,6 +126,9 @@ json PlayerConfig::toJson() const {
     // written only when Point, so a bilinear game's config is what it was before S42
     if (defaultFilterPoint)
         out["canvas"]["defaultFilterMode"] = "point";
+    // written only when set, so a game without one has the config it had
+    if (!uiDefaultFont.empty())
+        out["ui"] = {{"defaultFont", uiDefaultFont}};
     out["loading"] = {{"scene", loadingScene}, {"delay", loadingDelay}, {"timeout", loadingTimeout}, {"async", asyncLoading}};
     out["threading"] = {{"workers", threading.workers}, {"reservedFrameWorkers", threading.reservedFrameWorkers},
                         {"ioThreads", threading.ioThreads}, {"webPumpBudgetMs", threading.webPumpBudgetMs}};
@@ -222,6 +226,8 @@ json PlayerConfig::toJson() const {
     out["audio"] = {{"mixer", audioMixer}, {"maxRealVoices", audioMaxRealVoices}, {"maxVoices", audioMaxVoices},
                     {"sampleRate", audioSampleRate}, {"outputStage", audioOutputStage}, {"iosSessionCategory", audioIosSession}, {"seed", audioSeed},
                     {"musicGroup", audioMusicGroup}, {"unusedClipCacheMb", audioUnusedClipCacheMb}};
+    // written only when on: an older player and a game.json without it have no microphone
+    if (audioMicrophone) out["audio"]["microphone"] = true;
     if (!nativePlatformOnly.empty()) out["nativePlatformOnly"] = nativePlatformOnly;
     if (!nativePlatformOnlyByTarget.empty()) out["nativePlatformOnlyByTarget"] = nativePlatformOnlyByTarget;
     if (hasPlayerSettings) {
@@ -345,6 +351,9 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.pixelsPerUnit = canvas->value("pixelsPerUnit", 1);
             config.defaultFilterPoint = canvas->value("defaultFilterMode", std::string("bilinear")) == "point";
             config.bitmapTextCacheMiB = canvas->value("bitmapTextCacheMiB", 0);
+        }
+        if (const auto ui = in.find("ui"); ui != in.end() && ui->is_object()) {
+            config.uiDefaultFont = ui->value("defaultFont", std::string());
         }
         if (const auto loading = in.find("loading"); loading != in.end()) {
             config.loadingScene = loading->value("scene", 0u);
@@ -538,6 +547,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.audioIosSession = audio->value("iosSessionCategory", config.audioIosSession);
             config.audioMusicGroup = audio->value("musicGroup", config.audioMusicGroup);
             config.audioUnusedClipCacheMb = audio->value("unusedClipCacheMb", config.audioUnusedClipCacheMb);
+            config.audioMicrophone = audio->value("microphone", config.audioMicrophone);
         }
         // absent (an older editor's game.json): development
         config.consoleCommands = in.value("consoleCommands", config.consoleCommands);
@@ -676,6 +686,7 @@ void applyAudio(const PlayerConfig& game) {
     if (!game.audioMixer.empty()) {
         AudioMixer::load(game.audioMixer);
     }
+    Microphone::setDeclared(game.audioMicrophone);
 }
 
 const GameScene* PlayerConfig::findScene(uint32_t id) const {

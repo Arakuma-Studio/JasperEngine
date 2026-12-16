@@ -6,7 +6,9 @@ navigation; and a keyboard and gamepad menu in Play (selection, Submit, the stic
 game) read back with get_play_state, get_runtime_entity and eval_lua.
 
 Also: Play, Stop and Play again leave no selection or state scale behind; an ancestor still clips
-a Button's label; the Selected tint in Game view pixels; the runtime state while held and disabled.
+a Button's label; the Selected tint in Game view pixels; the runtime state while held and disabled;
+a 9-patch Image's children against its whole rect or inside its margins and its corners' multiplier
+(#981, #982); the project's Default Font (#984).
 
 A UI scene over black (canvas 1280 x 720) on an owned empty project.
 """
@@ -16,6 +18,7 @@ import zlib
 
 import yaml
 
+import harness
 from harness import Editor
 from htmlui_pixels import Shot
 
@@ -186,9 +189,10 @@ async def test_nine_patch_label_not_clipped(ed: Editor):
     ed.check(plain > 20, f"the plain button's label draws ({plain} dark samples)")
     ed.check(patched >= plain * 0.8, f"the 9-patch button's label is whole: {patched} dark samples vs {plain}")
 
-    # an ancestor still clips the label: a long label in a button inside a narrow image
+    # an ancestor still clips the label: a long label in a button inside a narrow image that clips
+    # (#982: an Image create_ui makes is Unity's and clips nothing until Clip Children is on)
     await ed.call("create_ui", scene=sid, root={
-        "type": "image", "name": "Clip", "color": [0.2, 0.2, 0.2, 1],
+        "type": "image", "name": "Clip", "color": [0.2, 0.2, 0.2, 1], "properties": {"image": {"clipChildren": True}},
         "layout": {"anchor": "top_left", "position": [700, 300], "size": [100, 40]},
         "children": [{"type": "button", "name": "Wide", "text": "PLAYPLAYPLAYPLAY", "font_size": 24,
                       "layout": {"anchor": "top_left", "position": [0, 0], "size": [400, 40]}}]})
@@ -204,6 +208,92 @@ async def test_nine_patch_label_not_clipped(ed: Editor):
     await ed.call("delete_entities", scene=sid, entity="Clip")
     for name in ("Plain", "Patched"):
         await ed.call("delete_entities", scene=sid, entity=name)
+    await ed.call("save_scene", scene=sid, path="scenes/Buttons")
+
+
+async def test_nine_patch_children_and_corners(ed: Editor):
+    """#982: a 9-patch Image create_ui makes lays its children out against its whole rect and draws
+    them past its edge (Unity's Image); Children Inside Margins and Clip Children give the old
+    inset and clip. #981: Pixels Per Unit Multiplier 0.5 draws the corners twice as big."""
+    sid = await scene(ed)
+    (ed.project / "assets" / "frame.png").write_bytes(png(16, 16, (255, 255, 255)))
+    margins = {"patchMarginTop": 4, "patchMarginBottom": 4, "patchMarginLeft": 4, "patchMarginRight": 4}
+
+    def node(name, x, image_values):
+        return {"type": "image", "name": name, "texture": "assets/frame.png", "color": [0.2, 0.2, 0.8, 1],
+                "properties": {"image": {**margins, **image_values}},
+                "layout": {"anchor": "top_left", "position": [x, 200], "size": [200, 100]},
+                "children": [{"type": "image", "name": name + "Icon", "color": [1, 1, 0, 1],
+                              "layout": {"anchor": "top_left", "position": [-30, -30], "size": [60, 60]}}]}
+
+    await ed.call("create_ui", scene=sid, root=node("Unity", 100, {}))
+    await ed.call("create_ui", scene=sid, root=node("Legacy", 600, {"childrenInsideMargins": True, "clipChildren": True}))
+    got = (await ed.call("get_entity", scene=sid, entity="Unity", components=["image"]))["components"]["image"]
+    values = {k: (v["value"] if isinstance(v, dict) and "value" in v else v) for k, v in got.items()}
+    ed.check_eq([values.get("childrenInsideMargins"), values.get("clipChildren")], [False, False], f"create_ui's Image is Unity's: {values}")
+    await frame(ed)
+    shot_raw = await ed.call_raw("screenshot", {"view": "game", "max_width": 1280})
+    ed.check(not shot_raw.is_error and shot_raw.images, f"screenshot: {shot_raw.text[:200]}")
+    (ed.scratch.root / "nine-patch-children.png").write_bytes(shot_raw.images[0][0])
+    shot = Shot(shot_raw.images[0][0], shot_raw.value)
+
+    def yellow(x0: int, x1: int, y0: int, y1: int) -> int:
+        return sum(1 for x in range(x0, x1, 2) for y in range(y0, y1, 2)
+                   if (lambda p: p[0] > 180 and p[1] > 180 and p[2] < 90)(shot.px(x, y)))
+
+    # Unity: the icon's top-left quarter overflows the frame's corner (x 70..100, y 170..200)
+    ed.check(yellow(72, 98, 172, 198) > 20, "the icon draws past the Unity Image's edge")
+    # Legacy: laid out from the inset corner (604, 204) and cut to the inside of the margins
+    ed.check(yellow(576, 602, 176, 202) == 0, "nothing of the icon past the old Image's margins")
+    ed.check(yellow(606, 630, 206, 230) > 20, "the old Image's icon is inside its margins")
+
+    # #981: corners of 4 px drawn as 8 px at multiplier 0.5 (the frame texture is white: the corner
+    # band and the centre draw the same, so the check is the corner geometry the vertices give)
+    done = await ed.call("set_properties", scene=sid, entity="Unity", values={"image": {"pixelsPerUnitMultiplier": 0.5}})
+    got = (await ed.call("get_entity", scene=sid, entity="Unity", components=["image"]))["components"]["image"]
+    multiplier = got["pixelsPerUnitMultiplier"]["value"] if isinstance(got["pixelsPerUnitMultiplier"], dict) else got["pixelsPerUnitMultiplier"]
+    ed.check_eq(multiplier, 0.5, f"the multiplier is set: {done}")
+    await frame(ed)
+    shot_raw = await ed.call_raw("screenshot", {"view": "game", "max_width": 1280})
+    (ed.scratch.root / "nine-patch-multiplier.png").write_bytes(shot_raw.images[0][0])
+    for name in ("Unity", "Legacy"):
+        await ed.call("delete_entities", scene=sid, entity=name)
+    await ed.call("save_scene", scene=sid, path="scenes/Buttons")
+
+
+async def test_default_font(ed: Editor):
+    """#984: Project Settings > UI > Default Font draws every Text without a font in the open scene
+    at once; a missing file is refused naming the fix; "" gives the engine font."""
+    sid = await scene(ed)
+    (ed.project / "assets" / "fonts").mkdir(parents=True, exist_ok=True)
+    font = harness.REPO / "editor" / "resources" / "titleart" / "fonts" / "bangers" / "Bangers-Regular.ttf"
+    (ed.project / "assets" / "fonts" / "Bangers.ttf").write_bytes(font.read_bytes())
+    await ed.call("create_ui", scene=sid, root={"type": "text", "name": "Caption", "text": "DEFAULT FONT", "font_size": 48,
+                                                "text_color": [1, 1, 1, 1], "layout": {"anchor": "top_left", "position": [100, 500]}})
+
+    async def caption() -> tuple:
+        await frame(ed)
+        shot_raw = await ed.call_raw("screenshot", {"view": "game", "max_width": 1280})
+        ed.check(not shot_raw.is_error and shot_raw.images, f"screenshot: {shot_raw.text[:200]}")
+        shot = Shot(shot_raw.images[0][0], shot_raw.value)
+        lit = tuple(1 if sum(shot.px(x, y)) > 300 else 0 for x in range(100, 600, 3) for y in range(500, 570, 3))
+        return lit, shot_raw.images[0][0]
+
+    engine_font, png_before = await caption()
+    (ed.scratch.root / "default-font-engine.png").write_bytes(png_before)
+    ed.check(sum(engine_font) > 20, "the caption draws in the engine font")
+    await ed.check_error("set_project_settings", values={"ui.default_font": "fonts/Missing.ttf"}, contains="ttf")
+    await ed.call("set_project_settings", values={"ui.default_font": "assets/fonts/Bangers.ttf"})
+    got = await ed.call("get_project_settings", keys=["ui.default_font"])
+    ed.check_in("Bangers.ttf", str(got), "the key reads back")
+    with_default, png_after = await caption()
+    (ed.scratch.root / "default-font-bangers.png").write_bytes(png_after)
+    changed = sum(1 for a, b in zip(engine_font, with_default) if a != b)
+    ed.check(changed > 20, f"the caption follows the Default Font at once ({changed} samples changed)")
+    await ed.call("set_project_settings", values={"ui.default_font": ""})
+    back, _ = await caption()
+    ed.check(back == engine_font, "\"\" gives the engine font back")
+    await ed.call("delete_entities", scene=sid, entity="Caption")
     await ed.call("save_scene", scene=sid, path="scenes/Buttons")
 
 

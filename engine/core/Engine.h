@@ -1160,8 +1160,9 @@ namespace jasperengine {
         // each frame by NativeBridge::update); false at Play stop. Idempotent.
         static void setNativePause(bool held);
         // The app became frontmost and gets input (true), or something covers it: a system
-        // dialog, the notification shade, another window (false). Idempotent; gaining focus
-        // while the OS holds the pause resumes first. Fires onFocus.
+        // dialog, the notification shade, another window (false). Idempotent; a focus gained
+        // while the OS holds the pause does not resume: systemResume brings it after onResume.
+        // Fires onFocus.
         static void systemFocus(bool hasFocus);
         // The platform's window can (not) be seen: minimized, unmapped or hidden by the window
         // manager, fully covered (macOS), a hidden page (web). Desktop platforms then call

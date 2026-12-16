@@ -452,6 +452,11 @@ The runtime never reads Unity's YAML. The editor imports it: **Assets > Import U
 (it asks first), or MCP `create: {unity: "<absolute path>"}` on `edit_animation`,
 `edit_animator_controller` and `edit_avatar_mask`. Each import is one undo step and the Console (or
 the result's `unity` report) lists what did not map. Nothing is written into the Unity project.
+The menu and the drop ask first, with **Mirror X (convert Unity's left-handed 3D)** on for an `.anim` or a
+`.controller`: turn it off for a 2D rig (MCP: `mirror_x: false`). A controller applies it to every clip
+it brings in. A clip already imported beside it from the same Unity file is reused as it is: the
+report says which mirror its keys match (`mirror_x`, null when it changed since), and a note says
+when that is not this import's (delete the clip, or import into another folder, to get it again).
 
 - **Clips** keep their position, rotation, Euler and scale curves, Transform, GameObject
   `m_IsActive`, renderer material, Light, Camera and AudioSource float curves, keys with their

@@ -1015,6 +1015,17 @@ namespace {
         return camera.depthTest && camera.transparentSort;
     }
 
+    // the order an Instanced Mesh's instances draw in where the camera sorts: the sort its code
+    // set (particle.sort, whatever the alignment), else back to front when it blends unless its
+    // blend commutes (kept as listed then), else Auto: nearest first
+    InstanceSortMode instanceSortMode(const InstancedMeshComponent& instmesh, const MeshComponent& mesh){
+        if (instmesh.particle.sort != InstanceSortMode::Auto)
+            return instmesh.particle.sort;
+        if (mesh.isTransparent())
+            return mesh.orderFreeBlend ? InstanceSortMode::Keep : InstanceSortMode::ByDistance;
+        return InstanceSortMode::Auto;
+    }
+
     float readSpotMaskTexel(TextureData& source, int x, int y, bool useAlpha){
         x = std::clamp(x, 0, source.getWidth() - 1);
         y = std::clamp(y, 0, source.getHeight() - 1);
@@ -8162,6 +8173,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
     // is what a save writes). This also clears a stale value when a model is reloaded with
     // OPAQUE/MASK materials.
     mesh.derivedTransparent = false;
+    mesh.orderFreeBlend = false;
 
     std::map<std::string, Buffer*> buffers;
     std::map<std::string, BufferRender*> bufferNameToRender;
@@ -8363,6 +8375,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
     mesh.skipsDepthPrepass = false;
     bool hasTransparentSubmesh = false;
     bool hasOpaqueSubmesh = false;
+    bool orderFreeBlend = mesh.numSubmeshes > 0;
 
     std::vector<const Buffer*> attributeBuffers;
     for (auto const& buf : buffers){
@@ -8564,9 +8577,16 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
                 // what the low-level build errors mean, once per mesh: the variant cannot exist
                 if (shaderInputs.instanced && shaderInputs.morphTarget &&
                         ShaderPool::isShaderBuildFailed(ShaderType::MESH, mesh.submeshes[i].shaderProperties, 0)){
+                    // (loadMesh runs on more than one thread: the set only under its lock)
+                    static std::mutex reportedMutex;
                     static std::set<std::string> reported;
                     const std::string name = scene->getEntityName(entity);
-                    if (reported.insert(name + "|" + std::to_string(mesh.submeshes[i].shaderProperties)).second){
+                    bool first = false;
+                    {
+                        std::lock_guard<std::mutex> lock(reportedMutex);
+                        first = reported.insert(name + "|" + std::to_string(mesh.submeshes[i].shaderProperties)).second;
+                    }
+                    if (first){
                         Log::error("'%s' does not draw: instancing with blend shapes needs more vertex inputs than the 16 a GPU has. "
                                    "Remove its Instanced Mesh, or bake its blend shapes into the model.", name.c_str());
                     }
@@ -8879,6 +8899,12 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         mesh.submeshes[i].alphaBlend = transparentQueue;
         if (transparentQueue){
             mesh.derivedTransparent = true;
+        }
+        // adding or multiplying colour commutes (and so does the coverage offscreen targets keep
+        // in alpha); a depth or stencil write, or a pass of its own, would make the order show
+        const bool commutingBlend = colorState.blend == BlendMode::ADDITIVE || colorState.blend == BlendMode::MULTIPLY;
+        if (!commutingBlend || colorState.depthWrite || colorState.stencilEnabled || hasExtraPass(mesh.submeshes[i], terrain != nullptr)){
+            orderFreeBlend = false;
         }
         // the material's sort priority plus the shader's @state priority= offset
         const int priority = mesh.submeshes[i].material.sortPriority + (manifestState ? manifestState->priority : 0);
@@ -9355,6 +9381,12 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         }
     }
     attempt.succeeded = true;
+    mesh.orderFreeBlend = orderFreeBlend;
+    // its instances were listed before this load said it blends: sorted once now, not at the
+    // camera's next move
+    if (instmesh && instanceSortMode(*instmesh, mesh) == InstanceSortMode::ByDistance){
+        instmesh->needUpdateInstances = true;
+    }
 
     // what its shaders read of the scene (phase 3): the camera passes drawing it make them
     uint32_t sceneInputs = 0;
@@ -10613,11 +10645,18 @@ void RenderSystem::updateSubmeshBounds(MeshComponent& mesh){
     if (mesh.numSubmeshes < 2)
         return;
 
+    // shared by every scene's meshes, and meshes load on more than one thread (a scene loading
+    // thread, a preview strand's Engine::executeSceneOnce): only under its lock. A map changed by
+    // two threads at once crashed the editor (merge queue run 49696148894)
+    static std::mutex cacheMutex;
     static std::unordered_map<SubmeshGeometryKey, AABB, SubmeshGeometryHash> cache;
     static uint64_t cacheContext = 0;
-    if (cacheContext != SystemRender::getContextId()){
-        cache.clear();
-        cacheContext = SystemRender::getContextId();
+    {
+        std::lock_guard<std::mutex> lock(cacheMutex);
+        if (cacheContext != SystemRender::getContextId()){
+            cache.clear();
+            cacheContext = SystemRender::getContextId();
+        }
     }
 
     std::map<std::string, Buffer*> buffers;
@@ -10643,10 +10682,13 @@ void RenderSystem::updateSubmeshBounds(MeshComponent& mesh){
             continue;
         const SubmeshGeometryKey key{position.buffer->getRender()->backend.get().id, (uint32_t)position.attribute->getOffset(),
                                      index.buffer->getRender()->backend.get().id, (uint32_t)index.attribute->getOffset(), index.attribute->getCount()};
-        auto cached = cache.find(key);
-        if (cached != cache.end()){
-            submesh.localBounds = cached->second;
-            continue;
+        {
+            std::lock_guard<std::mutex> lock(cacheMutex);
+            auto cached = cache.find(key);
+            if (cached != cache.end()){
+                submesh.localBounds = cached->second;
+                continue;
+            }
         }
         AABB bounds;
         const unsigned int vertexCount = position.attribute->getCount();
@@ -10658,8 +10700,10 @@ void RenderSystem::updateSubmeshBounds(MeshComponent& mesh){
                 bounds.merge(position.buffer->getVector3(position.attribute, v));
         }
         submesh.localBounds = bounds;
-        if (key.positionBuffer != SG_INVALID_ID && key.indexBuffer != SG_INVALID_ID)
+        if (key.positionBuffer != SG_INVALID_ID && key.indexBuffer != SG_INVALID_ID){
+            std::lock_guard<std::mutex> lock(cacheMutex);
             cache[key] = bounds;
+        }
     }
 }
 
@@ -10673,11 +10717,16 @@ ShadowIndexBuffer::~ShadowIndexBuffer(){
 }
 
 std::shared_ptr<ShadowIndexBuffer> RenderSystem::shadowIndexBuffer(MeshComponent& mesh, Submesh& submesh){
+    // (shared across threads, as updateSubmeshBounds' cache: only under its lock)
+    static std::mutex sharedMutex;
     static std::unordered_map<SubmeshGeometryKey, std::weak_ptr<ShadowIndexBuffer>, SubmeshGeometryHash> shared;
     static uint64_t sharedContext = 0;
-    if (sharedContext != SystemRender::getContextId()){
-        shared.clear();
-        sharedContext = SystemRender::getContextId();
+    {
+        std::lock_guard<std::mutex> lock(sharedMutex);
+        if (sharedContext != SystemRender::getContextId()){
+            shared.clear();
+            sharedContext = SystemRender::getContextId();
+        }
     }
     std::shared_ptr<ShadowIndexBuffer> result = std::make_shared<ShadowIndexBuffer>();
 
@@ -10701,10 +10750,13 @@ std::shared_ptr<ShadowIndexBuffer> RenderSystem::shadowIndexBuffer(MeshComponent
 
     const SubmeshGeometryKey key{position.buffer->getRender()->backend.get().id, (uint32_t)position.attribute->getOffset(),
                                  index.buffer->getRender()->backend.get().id, (uint32_t)index.attribute->getOffset(), index.attribute->getCount()};
-    auto found = shared.find(key);
-    if (found != shared.end()){
-        if (std::shared_ptr<ShadowIndexBuffer> existing = found->second.lock())
-            return existing;
+    {
+        std::lock_guard<std::mutex> lock(sharedMutex);
+        auto found = shared.find(key);
+        if (found != shared.end()){
+            if (std::shared_ptr<ShadowIndexBuffer> existing = found->second.lock())
+                return existing;
+        }
     }
 
     const unsigned int vertexCount = position.attribute->getCount();
@@ -10757,7 +10809,10 @@ std::shared_ptr<ShadowIndexBuffer> RenderSystem::shadowIndexBuffer(MeshComponent
             return std::make_shared<ShadowIndexBuffer>();
     }
     result->count = count;
-    shared[key] = result;
+    {
+        std::lock_guard<std::mutex> lock(sharedMutex);
+        shared[key] = result;
+    }
     return result;
 }
 
@@ -11723,10 +11778,10 @@ void RenderSystem::buildInstanceViews(CameraComponent& mainCamera, Transform& ma
             continue;
         }
 
-        // the main camera keeps the order where it is the layering: blended batches, 2D and a
-        // Particle System's own order or distance sort (sortInstancedMesh made it)
-        const bool particleOrder = instmesh.particle.alignment != InstanceAlignment::None && instmesh.particle.sort != InstanceSortMode::Auto;
-        InstanceOrder order = (mesh->isTransparent() || particleOrder || !sortsByDistance(mainCamera)) ? InstanceOrder::KEEP : InstanceOrder::NEAREST;
+        // the main camera keeps the order where it is the layering: blended batches, 2D and an
+        // order or distance sort of its own (sortInstancedMesh made it)
+        const bool ownOrder = instanceSortMode(instmesh, *mesh) != InstanceSortMode::Auto;
+        InstanceOrder order = (ownOrder || !sortsByDistance(mainCamera)) ? InstanceOrder::KEEP : InstanceOrder::NEAREST;
         const Vector3& eye = mainCameraTransform.worldPosition;
         const InstanceRenderData* instances = instmesh.renderInstances.data();
         const InstanceVatRenderData* vat = rendershared::instanceVatData(instmesh);
@@ -18034,10 +18089,13 @@ bool RenderSystem::applyPassScissor(Entity entity, Signature signature, Transfor
         }
     }
 
-    // an Image clips its children to its patch margins, except a Button's: its label is clipped by
-    // the Button's ancestors only (a short 9-patch button would cut its glyphs, as Unity never does)
-    if (signature.test(scene->getComponentId<ImageComponent>()) && !signature.test(scene->getComponentId<ButtonComponent>())){
-        ImageComponent& img = scene->getComponent<ImageComponent>(entity);
+    // an Image with Clip Children clips its children to its patch margins (#982), except a Button's:
+    // its label is clipped by the Button's ancestors only (a short 9-patch button would cut its
+    // glyphs, as Unity never does)
+    ImageComponent* clipping = signature.test(scene->getComponentId<ImageComponent>()) && !signature.test(scene->getComponentId<ButtonComponent>())
+        ? &scene->getComponent<ImageComponent>(entity) : nullptr;
+    if (clipping && clipping->clipChildren){
+        ImageComponent& img = *clipping;
 
         *scissor.rect = getScissorRect(layout, img, transform, colorPassViewport);
         // applied or not: a clipped away element still passes the empty rect down
@@ -18051,10 +18109,11 @@ bool RenderSystem::applyPassScissor(Entity entity, Signature signature, Transfor
 }
 
 Rect RenderSystem::getScissorRect(RectTransformComponent& layout, ImageComponent& img, Transform& transform, const Rect& passViewport){
-    float localLeft = (float) img.patchMarginLeft;
-    float localTop = (float) img.patchMarginTop;
-    float localRight = (float) layout.width - (float) img.patchMarginRight;
-    float localBottom = (float) layout.height - (float) img.patchMarginBottom;
+    // the margins as drawn (Pixels Per Unit Multiplier, #981)
+    float localLeft = screenPatchMargin(img, img.patchMarginLeft);
+    float localTop = screenPatchMargin(img, img.patchMarginTop);
+    float localRight = (float) layout.width - screenPatchMargin(img, img.patchMarginRight);
+    float localBottom = (float) layout.height - screenPatchMargin(img, img.patchMarginBottom);
 
     if (localRight < localLeft)
         localRight = localLeft;
@@ -20980,10 +21039,8 @@ void RenderSystem::updateInstancedMeshView(Entity entity, MeshComponent& mesh, I
             (inverseModel * fadeEyePosition) : fadeEyePosition;
     }
 
-    // a Particle System's sort mode: by distance (opaque too) or its own order
-    const InstanceSortMode particleSort = instmesh.particle.alignment != InstanceAlignment::None ? instmesh.particle.sort : InstanceSortMode::Auto;
-    bool sortTransparentInstances = batchSort && ((mesh.isTransparent() && particleSort == InstanceSortMode::Auto) ||
-                                                  particleSort == InstanceSortMode::ByDistance);
+    // back to front from the main camera (blended, or By Distance also when opaque)
+    bool sortTransparentInstances = batchSort && instanceSortMode(instmesh, mesh) == InstanceSortMode::ByDistance;
     // instances that face or scale with the camera are rebuilt when it moves
     const bool cameraBound = instmesh.instancedBillboard || instmesh.particle.cameraDependent();
 
@@ -25985,14 +26042,14 @@ void RenderSystem::buildViewInstances(RenderView& view, CameraComponent& camera,
             count = (instmesh.renderBounds.size() < instmesh.numVisible) ? 0 : instmesh.numVisible;
         }
 
-        // blended batches go back to front from this camera, 2D keeps its layering; a Particle
-        // System keeps its own order (the age sorts) or sorts by distance (also when opaque)
-        const InstanceSortMode particleSort = instmesh.particle.alignment != InstanceAlignment::None ? instmesh.particle.sort : InstanceSortMode::Auto;
+        // blended batches go back to front from this camera, 2D keeps its layering; a Keep sort
+        // or a commuting blend keeps the list's order, By Distance sorts also when opaque
+        const InstanceSortMode sortMode = instanceSortMode(instmesh, *mesh);
         InstanceOrder order = InstanceOrder::NEAREST;
         Vector3 direction = Vector3::ZERO;
-        if (!sortsByDistance(camera) || particleSort == InstanceSortMode::Keep){
+        if (!sortsByDistance(camera) || sortMode == InstanceSortMode::Keep){
             order = InstanceOrder::KEEP;
-        }else if (mesh->isTransparent() || particleSort == InstanceSortMode::ByDistance){
+        }else if (sortMode == InstanceSortMode::ByDistance){
             order = InstanceOrder::BACK_TO_FRONT;
             direction = towardCamera;
         }

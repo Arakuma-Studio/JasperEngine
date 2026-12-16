@@ -202,6 +202,7 @@ studied there. Every feature in these specs must make sense for any game genre.
 | `cancellable-prioritised-events.md` | Cancellable, prioritised events: listener priority, `CancellableEvent` with vetoes the emitter must read, monitor listeners, zero-allocation invoke | Craftsman 2 |
 | `culling-group-and-simulation-distance.md` | Culling groups and simulation culling: CullingGroup bands and visibility, Simulation Culling component with Full / Reduced / Culled, the unloaded-ground freeze, tier multipliers | Craftsman 2 |
 | `shipped-game-diagnostics.md` | Shipped game diagnostics: gameplay Journal in every report, player "Report a Problem", crash grouping by build id, Crash Reports window | Craftsman 2 |
+| `ui-nine-slice-and-default-font.md` | Component UI: anchor offsets that hold, Lua whole units from any number, 9-slice Pixels Per Unit Multiplier, Children Inside Margins and Clip Children (Unity's for new Images), Project Settings > UI > Default Font | Fix (Dou port) |
 | `release-performance-and-gpu-quirks.md` | Release performance and GPU quirks: gameplay-only frame sampler in Release, main-thread CPU time, `gpu_quirks.json` with overrides and same-image tests | Craftsman 2 |
 | `build-size-tools.md` | Build size tools: full build reports with history and comparison, Referenced By chains, size budgets, Force To Mono with a stereo-width measure | Craftsman 2 |
 
