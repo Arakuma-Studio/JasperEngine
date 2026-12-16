@@ -3,7 +3,8 @@ lifecycle an agent simulates with send_input {type: "app"} (focus, pause, low me
 order in Lua events and script messages; System.openURL recorded and not launched in a headless
 run; Engine.targetFrameRate pacing editor Play; the Game view's simulated language and device
 (model, dpi, rotation by Screen.orientation, onOrientationChanged, a landscape screenshot); the
-Player settings round trip, their rename hints and what Play start applies from them.
+Player settings round trip, their rename hints and what Play start applies from them; the
+simulated accelerometer (send_input accelerometer, Input.acceleration and compensateSensors).
 """
 
 from harness import Editor
@@ -248,6 +249,42 @@ async def test_simulated_device_rotates_for_screen_orientation(ed: Editor):
         ed.check(missing.is_error and "configure_game_view" in missing.text, missing.text)
     finally:
         await ed.call("play", action="stop")
+
+
+async def test_simulated_accelerometer(ed: Editor):
+    """#967: Input.acceleration in Play: none on a desktop until send_input's accelerometer event, a
+    simulated device lying face up, and compensateSensors turning it with the screen."""
+    s = await setup(ed)
+    await ed.call("play", action="start", scene=s["scene"])
+    try:
+        ed.check_eq(await lua(ed, "local a = Input.acceleration; return Input.hasAccelerometer, a.x, a.y, a.z"), [False, 0, 0, 0])
+        ed.check((await ed.call("get_play_state"))["platform"]["acceleration"]["active"], "the read started the sensor")
+        await ed.call("send_input", events=[{"type": "accelerometer", "x": 0.5, "y": 0, "z": -0.866}, {"type": "wait", "frames": 2}])
+        values = await lua(ed, "local a = Input.acceleration; return Input.hasAccelerometer, a.x, a.y, a.z, Input.compensateSensors")
+        ed.check_eq(values[:3] + values[4:], [True, 0.5, 0, True])
+        ed.check(abs(values[3] + 0.866) < 1e-4, f"z: {values}")
+        acceleration = (await ed.call("get_play_state"))["platform"]["acceleration"]
+        ed.check_eq((acceleration["value"], acceleration["device"], acceleration["has"]), ([0.5, 0, -0.866], [0.5, 0, -0.866], True))
+        bad = await ed.call_raw("send_input", {"events": [{"type": "accelerometer", "x": 0.5, "y": 0}]})
+        ed.check(bad.is_error and "accelerometer needs x, y and z" in bad.text, bad.text)
+    finally:
+        await ed.call("play", action="stop")
+
+    await ed.call("configure_game_view", device="pixel_8", orientation="portrait")
+    try:
+        await ed.call("play", action="start", scene=s["scene"])
+        ed.check_eq(await lua(ed, "local a = Input.acceleration; return Input.hasAccelerometer"), [True])
+        await ed.call("wait", frames=2)
+        ed.check_eq(await lua(ed, "local a = Input.acceleration; return a.x, a.y, a.z"), [0, 0, -1])
+        # turned to LandscapeLeft: the screen's x is the device's y (compensateSensors), or the device's own frame
+        await ed.call("send_input", events=[{"type": "accelerometer", "x": 0.5, "y": 0, "z": -0.866},
+                                            {"type": "app", "action": "orientation", "orientation": "landscape_left"},
+                                            {"type": "wait", "frames": 5}])
+        ed.check_eq(await lua(ed, "local a = Input.acceleration; return Screen.orientation, a.x, a.y"), [3, 0, 0.5])
+        ed.check_eq(await lua(ed, "Input.compensateSensors = false; local a = Input.acceleration; return a.x, a.y"), [0.5, 0])
+    finally:
+        await ed.call("play", action="stop")
+        await ed.call("configure_game_view", device="none")
 
 
 async def test_device_and_app_information(ed: Editor):

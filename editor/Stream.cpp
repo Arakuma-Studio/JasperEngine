@@ -4,6 +4,7 @@
 #include "preset/Preset.h"
 #include "Stream.h"
 #include "util/BuildGlob.h"
+#include "export/AndroidNativeBuild.h"
 #include "export/SizeBudget.h"
 #include "pixelart/PixelColor.h"
 #include "pixelart/ScreenTransition.h"
@@ -3577,6 +3578,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
             androidNode["keystore"] = keystoreNode;
         }
         if (!android.debugPackageSuffix.empty()) androidNode["debugPackageSuffix"] = android.debugPackageSuffix;
+        if (android.debugSymbols != defaults.debugSymbols) androidNode["debugSymbols"] = android.debugSymbols;
         encodeStringList(androidNode, "gradleDependencies", android.gradleDependencies);
         encodeStringList(androidNode, "gradleRepositories", android.gradleRepositories);
         encodeStringList(androidNode, "gradleProperties", android.gradleProperties);
@@ -4852,6 +4854,12 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             if (androidNode["keystore"]["alias"]) android.keystoreAlias = androidNode["keystore"]["alias"].as<std::string>();
         }
         if (androidNode["debugPackageSuffix"]) android.debugPackageSuffix = androidNode["debugPackageSuffix"].as<std::string>();
+        if (androidNode["debugSymbols"]) {
+            // full, symbol_table or none; anything else builds as full, which keeps every symbol Play can read
+            const std::string level = androidNode["debugSymbols"].as<std::string>();
+            if (androidnative::isDebugSymbolsLevel(level)) android.debugSymbols = level;
+            else Out::warning("project.yaml: android.debugSymbols '%s' is not full, symbol_table or none: full is used", level.c_str());
+        }
         android.gradleDependencies = decodeStringList(androidNode["gradleDependencies"]);
         android.gradleRepositories = decodeStringList(androidNode["gradleRepositories"]);
         android.gradleProperties = decodeStringList(androidNode["gradleProperties"]);

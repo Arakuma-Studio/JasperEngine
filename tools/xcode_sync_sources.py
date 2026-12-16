@@ -39,6 +39,7 @@
 # engine library sources (the archive holds them), and each per-game unit (JASPERENGINE_PER_GAME_SRCS) must be
 # one of them (the export compiles those in the app). These are reported, never synced.
 
+import bisect
 import hashlib
 import os
 import re
@@ -908,6 +909,96 @@ def quote(name):
     return name if re.fullmatch(r"[A-Za-z0-9_$+/:.\-]+", name) else '"%s"' % name.replace('"', '\\"')
 
 
+# A new object goes into its isa section, and a new item into its list, at a place its key picks, not at the
+# end: two branches that each add a file then change different places of the file and merge without a conflict.
+# The key of an entry is the sha1 of its text (its line, or its object, without the indentation and a trailing
+# comma), compared as hex digits: names would put related files (PhysicsVolumes.cpp, PitchShiftFilter.cpp) at
+# one place. Nothing existing is re-sorted, and Xcode and older syncs left the entries unsorted, so the place is
+# right after the existing entry with the greatest key below the new one (before the one with the least key
+# when there is none): in sorted entries that is where the new one sorts. It depends only on the file's text
+# and the new entry. (A bisection over unsorted entries would not do: it sends most keys to a handful of
+# places.) New entries at one place go in key order.
+LIST_ITEM = re.compile(r"\n[ \t]*([0-9A-Za-z_]+(?: /\*.*?\*/)?)\s*,")
+
+
+def sort_key(entry):
+    return hashlib.sha1(entry.strip().rstrip(",").encode()).hexdigest()
+
+
+def sorted_inserts(entries, first, indent, lines):
+    """edits putting each line after the entry [(key, end of its line)] whose key is the greatest below its own
+    (first: the end of the line before the first entry)"""
+    order = sorted(range(len(entries)), key=lambda i: (entries[i][0], i))
+    keys = [entries[i][0] for i in order]
+    at = {}
+    for line in lines:
+        key = sort_key(line)
+        rank = bisect.bisect_right(keys, key)
+        if rank:
+            offset = entries[order[rank - 1]][1]
+        else:
+            least = order[0] if order else 0
+            offset = entries[least - 1][1] if least else first
+        at.setdefault(offset, []).append((key, line))
+    return [(offset, offset, "".join("\n%s%s" % (indent, line) for _, line in sorted(new)))
+            for offset, new in at.items()]
+
+
+# The other sync scripts edit the project as a list of lines: the same rule for them.
+SECTION_OBJECT = re.compile(r"\t\t[0-9A-Za-z_]")
+
+
+def container_of(lines, index):
+    """(entries [(key, index of the entry's last line)], index of the line before the first entry, indentation)
+    of the isa section or list that holds lines[index]: an entry of it, a list's ");" or a section's End line"""
+    line = lines[index]
+    if line.startswith("/* End ") or (SECTION_OBJECT.match(line) and not line.startswith("\t\t\t")):
+        begin = index
+        while not lines[begin].startswith("/* Begin "):
+            begin -= 1
+        if lines[begin].replace("Begin", "End", 1) not in lines[begin:]:
+            raise SyncError("project.pbxproj: %s has no end" % lines[begin])
+        end = lines.index(lines[begin].replace("Begin", "End", 1), begin)
+        entries, i = [], begin + 1
+        while i < end:
+            if not lines[i].strip():
+                i += 1
+                continue
+            last = i
+            if not lines[i].rstrip().endswith("};"):
+                last = lines.index("\t\t};", i)
+            entries.append((sort_key("\n".join(lines[i:last + 1])), last))
+            i = last + 1
+        return entries, begin, "\t\t"
+    close = index
+    while lines[close].strip() != ");":
+        close += 1
+    opener = index if lines[index].rstrip().endswith("= (") else close
+    while not lines[opener].rstrip().endswith("= ("):
+        opener -= 1
+    items = range(opener + 1, close)
+    if any(not lines[i].rstrip().endswith(",") for i in items):
+        raise SyncError("project.pbxproj:%d: a list item that is not on a line of its own" % (opener + 1))
+    return [(sort_key(lines[i]), i) for i in items], opener, re.match(r"[ \t]*", lines[close]).group(0) + "\t"
+
+
+def insert_entry(lines, index, entry):
+    """puts entry (an object's lines, or a list item, joined by newlines) into the section or list that holds
+    lines[index] (container_of), where its key picks (sorted_inserts)"""
+    entries, first, indent = container_of(lines, index)
+    [(at, _, text)] = sorted_inserts(entries, first, indent, [entry.strip()])
+    lines[at + 1:at + 1] = text.split("\n")[1:]
+
+
+def insert_beside(lines, anchor, new_lines):
+    """each of new_lines into the section or list of the line holding anchor, where its key picks"""
+    for new in new_lines:
+        index = next((i for i, line in enumerate(lines) if anchor in line), None)
+        if index is None:
+            raise SystemExit("anchor not found in project.pbxproj: " + anchor)
+        insert_entry(lines, index, new)
+
+
 class Editor:
     """text edits of a project.pbxproj, planned against one parse and applied together"""
 
@@ -1037,17 +1128,30 @@ class Editor:
                             "\t\t\tpath = %s;\n\t\t\tsourceTree = \"<group>\";\n\t\t};"
                             % (gid, name, "".join("\t\t\t\t%s\n" % c for c in children), quote(name)))
         for (oid, key), lines in self.list_items.items():
-            close = self.objects[oid][key].end - 1
+            items = self.objects[oid][key]
+            close = items.end - 1
             line_start = self.text.rfind("\n", 0, close) + 1
             if self.text[line_start:close].strip():
                 raise SyncError("%s of %s is written on one line: not supported" % (key, oid))
-            indent = re.match(r"[ \t]*", self.text[line_start:]).group(0)
-            edits.append((line_start, line_start, "".join("%s\t%s\n" % (indent, item) for item in lines)))
+            indent = re.match(r"[ \t]*", self.text[line_start:]).group(0) + "\t"
+            found = list(LIST_ITEM.finditer(self.text, items.start, close))
+            if len(found) != len(items):
+                raise SyncError("%s of %s has an item that is not on a line of its own" % (key, oid))
+            entries = [(sort_key(m.group(1)), m.end()) for m in found]
+            edits += sorted_inserts(entries, self.text.find("\n", items.start), indent, lines)
         for isa, lines in self.new_objects.items():
-            at = self.text.find("/* End %s section */" % isa)
-            if at < 0:
+            begin = self.text.find("/* Begin %s section */" % isa)
+            if begin < 0:
                 raise SyncError("project.pbxproj has no %s section" % isa)
-            edits.append((at, at, "".join("\t\t%s\n" % line for line in lines)))
+            entries = []
+            for oid in sorted((o for o, v in self.objects.items() if isinstance(v, PDict) and v.get("isa") == isa),
+                              key=lambda o: self.objects.spans[o][0]):
+                start, _, _, end = self.objects.spans[oid]
+                line_end = self.text.find("\n", end)
+                if self.text[end:line_end].strip():
+                    raise SyncError("object %s does not end its line" % oid)
+                entries.append((sort_key(self.text[start:line_end]), line_end))
+            edits += sorted_inserts(entries, self.text.find("\n", begin), "\t\t", lines)
         edits.sort(key=lambda e: (e[0], e[1]), reverse=True)
         text, limit = self.text, len(self.text) + 1
         for start, end, replacement in edits:
