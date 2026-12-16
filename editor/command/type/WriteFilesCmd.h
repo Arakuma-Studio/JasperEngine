@@ -96,6 +96,7 @@ namespace jasperengine::editor{
             bool existed = false;
             bool metaExisted = false;   // its S04 sidecar: one the asset database adds to a file it created goes on undo
             std::string content;
+            std::string createdMeta;    // that sidecar as an undo took it, for the redo to put back
         };
         std::vector<Item> items;
         std::vector<Previous> previous;

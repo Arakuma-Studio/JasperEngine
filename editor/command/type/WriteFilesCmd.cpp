@@ -100,7 +100,11 @@ bool editor::WriteFilesCmd::restore(size_t i, std::string* why) {
         if (ok && !previous[i].existed && !previous[i].metaExisted) {
             const fs::path meta = AssetTypes::metaPathFor(items[i].path);
             std::string ignored;
-            if (fs::is_regular_file(fs::symlink_status(meta, ec))) safewrite::removeFileResolvedBeneath(beneathRoot, meta, ignored);
+            if (fs::is_regular_file(fs::symlink_status(meta, ec))) {
+                // kept for a redo (execute writes it back)
+                readWhole(meta, previous[i].createdMeta);
+                safewrite::removeFileResolvedBeneath(beneathRoot, meta, ignored);
+            }
         }
         return ok;
     }
@@ -109,7 +113,10 @@ bool editor::WriteFilesCmd::restore(size_t i, std::string* why) {
     if (fs::is_regular_file(items[i].path, ec) || fs::is_symlink(items[i].path, ec)) FileUtils::removePath(items[i].path, ec);
     // and the meta the asset database gave it (S04): a created file leaves no orphan behind
     const fs::path meta = AssetTypes::metaPathFor(items[i].path);
-    if (!previous[i].metaExisted && fs::is_regular_file(meta, ec)) FileUtils::removePath(meta, ec);
+    if (!previous[i].metaExisted && fs::is_regular_file(meta, ec)) {
+        readWhole(meta, previous[i].createdMeta);
+        FileUtils::removePath(meta, ec);
+    }
     return !fs::exists(fs::symlink_status(items[i].path, ec));
 }
 
@@ -202,6 +209,21 @@ bool editor::WriteFilesCmd::execute() {
             return rollback(i + 1, "can't write " + FileUtils::pathToGenericUtf8(item.path) + ": " + reason);
         }
     }
+    // a redo of a file it created: the meta its undo took goes back with it, so the file is the
+    // asset it was (its GUID, which references made since may hold), not a new one
+    for (size_t i = 0; i < items.size() && i < previous.size(); i++) {
+        if (previous[i].existed || previous[i].metaExisted || previous[i].createdMeta.empty()) continue;
+        std::error_code ec;
+        const fs::path meta = AssetTypes::metaPathFor(items[i].path);
+        if (fs::exists(fs::symlink_status(meta, ec))) continue;
+        const fs::path beneathRoot = rootOf(items[i].path);
+        std::string ignored;
+        if (!beneathRoot.empty()) {
+            if (safewrite::scopesRefusal(meta, false).empty()) safewrite::writeFileResolvedBeneath(beneathRoot, meta, previous[i].createdMeta, ignored);
+        } else {
+            FileUtils::writeFileReplacing(meta, previous[i].createdMeta);
+        }
+    }
     if (afterChange) afterChange(paths());
     return true;
 }
@@ -256,6 +278,6 @@ bool editor::WriteFilesCmd::isNoOp() const {
 size_t editor::WriteFilesCmd::memoryBytes() const {
     size_t bytes = sizeof(*this) + stepName.capacity() + mergeKey.capacity();
     for (const Item& item : items) bytes += sizeof(item) + item.content.capacity() + item.path.native().size();
-    for (const Previous& prev : previous) bytes += sizeof(prev) + prev.content.capacity();
+    for (const Previous& prev : previous) bytes += sizeof(prev) + prev.content.capacity() + prev.createdMeta.capacity();
     return bytes;
 }

@@ -22,7 +22,10 @@
 #include "texture/Material.h"
 #include "texture/TextureCookQueue.h"
 #include "texture/TextureExport.h"
+#include "command/CommandHistory.h"
+#include "util/AssetDatabase.h"
 #include "util/PngWriter.h"
+#include "util/ProjectFileWrites.h"
 
 #include "support/PosixCompat.h"
 #include "support/TestTempDir.h"
@@ -254,6 +257,56 @@ TEST(ProjectResolveAsset, AMissOutsideTheProjectImportsNothing) {
     }
     std::error_code ec;
     EXPECT_FALSE(fs::exists(h.root / "outside.txt.meta", ec)) << "no identity is written next to a file outside the project";
+}
+
+// A tool that writes a new asset and then names it (edit_tile_rules output, then edit_tilemap and
+// check_level): with the MCP server's sync hook, the database learns of the file from a disk walk
+// a later frame applies. The file is an asset, with its GUID and meta, when the write returns; the
+// walk landing after it writes nothing; undo takes file and meta, and redo gives back the same GUID.
+TEST(ProjectFileWritesIdentity, ANewFileIsAnAssetWhenTheWriteReturnsAndRedoKeepsItsGuid) {
+    AssetFilesProject& h = assetFilesProject();
+    ASSERT_TRUE(h.ready);
+    // the server's hook: it takes the files and leaves the database to the walk (never applied here)
+    ProjectFileWrites::setSyncHook([](Project*, const std::vector<fs::path>&) { return true; });
+    struct HookReset {
+        ~HookReset() { ProjectFileWrites::setSyncHook({}); }
+    } hookReset;
+    const std::string relative = "assets/race/screen.tilerules";
+    const fs::path file = h.project->getProjectPath() / relative;
+    const fs::path meta = h.project->getProjectPath() / (relative + ".meta");
+    const AssetDatabase& database = h.project->getAssetDatabase();
+    std::string error;
+    ASSERT_TRUE(ProjectFileWrites::writeUndoable(h.project.get(), {{file, "{\"values\": []}\n"}}, error)) << error;
+
+    const AssetDatabase::Resolution written = database.lookupPath(relative);
+    ASSERT_TRUE(written.found()) << "the database knows the file when the write returns";
+    std::error_code ec;
+    ASSERT_TRUE(fs::is_regular_file(meta, ec)) << "its meta is on disk";
+    const std::string metaBytes = projectAssetFilesReadBytes(meta);
+    const auto metaTime = fs::last_write_time(meta, ec);
+
+    // the walk lands: the same asset, its meta not written again
+    h.project->refreshAssetDatabase(true);
+    EXPECT_EQ(database.lookupPath(relative).guid, written.guid);
+    EXPECT_EQ(projectAssetFilesReadBytes(meta), metaBytes);
+    EXPECT_EQ(fs::last_write_time(meta, ec), metaTime);
+
+    ASSERT_TRUE(h.project->getProjectCommandHistory()->undo());
+    EXPECT_FALSE(fs::exists(file, ec));
+    EXPECT_FALSE(fs::exists(meta, ec)) << "no orphan meta after the creation is undone";
+    h.project->refreshAssetDatabase(true);
+    EXPECT_FALSE(database.lookupPath(relative).found());
+
+    ASSERT_TRUE(h.project->getProjectCommandHistory()->redo());
+    const AssetDatabase::Resolution redone = database.lookupPath(relative);
+    ASSERT_TRUE(redone.found()) << "the database knows the file when the redo returns";
+    EXPECT_EQ(redone.guid, written.guid) << "a redo gives the file back its GUID, not a new one";
+    EXPECT_EQ(projectAssetFilesReadBytes(meta), metaBytes);
+    h.project->refreshAssetDatabase(true);
+    EXPECT_EQ(database.lookupPath(relative).guid, written.guid);
+
+    ASSERT_TRUE(h.project->getProjectCommandHistory()->undo());
+    fs::remove_all(h.project->getProjectPath() / "assets/race", ec);
 }
 
 // #995: a Skybox of six PNG faces imported with the defaults, exported, loads in a game with the

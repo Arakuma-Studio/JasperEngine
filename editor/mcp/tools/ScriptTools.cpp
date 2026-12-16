@@ -203,6 +203,8 @@ bool writeFilesUndoable(McpContext& ctx, std::vector<WriteFilesCmd::Item> items,
     auto* cmd = new WriteFilesCmd(std::move(items), [context, alsoSync](const std::vector<fs::path>& changed) {
         std::vector<fs::path> files = changed;
         files.insert(files.end(), alsoSync.begin(), alsoSync.end());
+        // a new file is in the asset database before the tool returns, not when the sync's walk lands
+        ProjectFileWrites::identifyNewFiles(context->project(), changed);
         syncFiles(*context, files, false);
     });
     cmd->setNoMerge();
