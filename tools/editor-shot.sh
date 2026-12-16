@@ -25,11 +25,11 @@
 # the editor on its NVIDIA X server instead of an Xvfb, so the canvas renders on the real GPU.
 # SHOT_FONTS=<dir> copies that directory's font files into the run's ~/.local/share/fonts, where
 # fontconfig (and so the editor's system font search) finds them: e.g. a CJK font the image lacks.
+# The image is tools/build.sh's linux one (JASPER_DOCKER_IMAGE=<id|tag> runs that image instead).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EDITOR=build/linux/editor-install/bin/jasperengine-editor
-IMAGE=jasperengine/linux-build
 
 [[ $# -ge 1 && -f "$1/project.yaml" ]] || { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 PROJECT="$(cd "$1" && pwd)"
@@ -38,7 +38,9 @@ SECS="${3:-15}"
 [[ -x "$ROOT/$EDITOR" ]] || { echo "No editor at $EDITOR; run tools/build.sh linux" >&2; exit 1; }
 
 WORK="build/shots/$NAME.run"
-docker run --rm -v "$ROOT:/src" "$IMAGE" rm -rf "/src/$WORK"
+# In tools/build.sh's linux image, which it resolves (a fresh machine has no local tag of it)
+in_image() { DOCKER_GPU="${SHOT_GPU:-0}" "$ROOT/tools/build.sh" exec linux "$@"; }
+in_image rm -rf "$WORK"
 mkdir -p "$ROOT/$WORK/home"
 cp -r "$PROJECT" "$ROOT/$WORK/project"
 # The editor reads settings.yaml from its working directory when writable.
@@ -65,6 +67,7 @@ fi
 # Runs inside the container, from $WORK.
 cat > "$ROOT/$WORK/run.sh" <<'EOF'
 set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
 shots=0
 alive() { kill -0 "$pid" 2>/dev/null || { echo "FAIL: editor exited $1"; tail -30 "../$NAME.log"; exit 1; }; }
 shot() { import -window root "../$NAME$1.png"; echo "ok: build/shots/$NAME$1.png"; }
@@ -130,13 +133,7 @@ fi
 kill "$pid"
 EOF
 
-GPU_ARGS=()
-[[ "${SHOT_GPU:-0}" == 1 ]] && GPU_ARGS=(--gpus all -e SHOT_GPU=1)
-docker run --rm "${GPU_ARGS[@]}" \
-    --user "$(id -u):$(id -g)" \
-    -v /etc/passwd:/etc/passwd:ro -v /etc/group:/etc/group:ro \
-    -v "$ROOT:/src" -w "/src/$WORK" \
-    -e HOME="/src/$WORK/home" \
-    -e NAME="$NAME" -e SECS="$SECS" -e EDITOR="$EDITOR" \
-    -e KEYS="${KEYS:-}" -e KEYS_WAIT="${KEYS_WAIT:-5}" -e CLICKS="${CLICKS:-}" -e STEPS="${STEPS:-}" \
-    "$IMAGE" bash run.sh
+in_image env HOME="/src/$WORK/home" SHOT_GPU="${SHOT_GPU:-0}" \
+    NAME="$NAME" SECS="$SECS" EDITOR="$EDITOR" \
+    KEYS="${KEYS:-}" KEYS_WAIT="${KEYS_WAIT:-5}" CLICKS="${CLICKS:-}" STEPS="${STEPS:-}" \
+    bash "$WORK/run.sh"

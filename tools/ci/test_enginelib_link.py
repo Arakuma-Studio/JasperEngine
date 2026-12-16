@@ -314,6 +314,7 @@ class Routes(unittest.TestCase):
             d = Path(d)
             ns = self.ns(d, "android")
             ns.out = d / "build" / "enginelib-link"
+            ns.project = d / "project"
             build = el.Build(ns, "prebuilt")
             build.game_out.mkdir(parents=True)
             (build.game_out / "game.apk").write_bytes(b"apk")
@@ -328,7 +329,16 @@ class Routes(unittest.TestCase):
                     mock.patch.dict(el.os.environ, {"JASPER_DOCKER_IMAGE": "ghcr.io/x/jasperengine-android-build:0"}), \
                     mock.patch.object(Path, "exists", lambda p, *a, **k: str(p) == "/dev/kvm" or exists(p, *a, **k)):
                 el.run_game(build)
+                self.assertNotIn("--rotation-check", seen["args"])  # a different game
+                ns.project = d / "tools/fixtures/cpp-cube"
+                build.mode = "local"
+                el.run_game(build)
+                self.assertNotIn("--rotation-check", seen["args"])
+                build.mode = "prebuilt"
+                el.run_game(build)
             self.assertTrue(seen["args"][0].endswith("tools/android-emulator-test.sh"))
+            self.assertEqual(seen["args"].count("--rotation-check"), 1)
+            self.assertIn("--shaders-shipped", seen["args"])
             # Only a final clear-task compares the survivor's screen with the cold start.
             modes = [mode for flag, mode in zip(seen["args"], seen["args"][1:]) if flag == "--task-relaunch"]
             self.assertEqual(modes, ["launcher", "stack", "clear-task"])

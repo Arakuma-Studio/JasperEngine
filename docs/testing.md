@@ -399,6 +399,10 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   start's first scene, and its audio not paused by the old run's pause: the last `[android] lifecycle`
   line); the nightly's
   Android emulator check (tools/ci/enginelib_link.py) runs all three.
+- `--rotation-check` on `tools/fixtures/cpp-cube` turns the emulator to 90°, 270° and back to 0°.
+  After each turn it waits for Android (`dumpsys window displays`), the engine and the game's
+  `Screen.orientation` and view dimensions to agree. `rotation-check.txt` records each reading.
+  The nightly runs this on the prebuilt APK after the task relaunches.
 - `--quit-relaunch new-process|same-process` presses Back once the game is ready (the
   `tools/test-projects/app-quit` fixture quits on it: `Engine.quit`), waits for its engine run to end,
   then starts it from the launcher. new-process (Player > Android > End Process On Quit, the
