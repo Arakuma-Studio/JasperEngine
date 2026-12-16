@@ -134,6 +134,7 @@ namespace jasperengine::input {
         AppViewLost, AppViewRestored,       // the GPU view lost and loaded again (S95 REQ-18; host_.appViewLost)
         AppOrientation,                     // string: portrait, landscape_left...
         AppBack,                            // Back, as Android's Back button (Engine::systemBack)
+        Accelerometer,                      // value, value2, value3: a sample's x, y, z (g, device frame)
     };
 
     JASPERENGINE_API const char* actionTypeName(ActionType type);
@@ -157,7 +158,7 @@ namespace jasperengine::input {
         int32_t mods = 0;
         int32_t count = 0;
         int32_t string = -1;            // ParsedScript::strings
-        float value = 0.0f, value2 = 0.0f;
+        float value = 0.0f, value2 = 0.0f, value3 = 0.0f;
         ScriptPoint point, to;
         bool operator==(const ScriptAction& other) const;
     };

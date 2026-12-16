@@ -9,6 +9,7 @@
 
 #include "log/LogCategory.h"
 
+#include <cstdint>
 #include <set>
 #include <string>
 #include <vector>
@@ -58,6 +59,33 @@ namespace jasperengine::editor {
         std::set<std::string> seen;
         size_t count = 0;
         std::string last;
+    };
+
+    // The diagnostics a build run's log brings, each with the log id of its line: the first kMaxErrors errors and
+    // kMaxWarnings warnings kept (repeats once), all counted. An attempt the build gave up and retried (the
+    // prebuilt engine library its configure refused, then the engine built from source) is dropped: its errors are
+    // not the build's, and lines of it read later are not taken
+    class BuildRunDiagnostics {
+    public:
+        static constexpr size_t kMaxErrors = 50;
+        static constexpr size_t kMaxWarnings = 20;
+
+        // a build output line of the log record logId (parsed; a line that is no diagnostic is ignored)
+        void add(const std::string& line, uint64_t logId);
+        // forgets everything of the log up to and including logId
+        void dropUpTo(uint64_t logId);
+        size_t errorCount() const { return errorIds.size(); }
+        size_t warningCount() const { return warningIds.size(); }
+        const std::vector<BuildDiagnostic>& kept() const { return diagnostics; }
+        // " N compiler error(s), first: <file:line: message>" ("" without errors)
+        std::string errorSummary() const;
+
+    private:
+        std::vector<BuildDiagnostic> diagnostics;
+        std::vector<uint64_t> keptIds;
+        std::vector<uint64_t> errorIds;
+        std::vector<uint64_t> warningIds;
+        uint64_t dropped = 0;
     };
 
 }

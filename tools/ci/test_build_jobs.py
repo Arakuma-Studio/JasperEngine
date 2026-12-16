@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of tools/ci/build_jobs.py (python3 -I tools/ci/test_build_jobs.py): the compiles at once when JOBS
-is unset are what the memory holds, 4 GB a unity or sanitizer unit and 2 another, never more than the
+is unset are what the memory holds, 4 GB a unity or sanitizer unit and 2.5 another, never more than the
 cores. Ninja's default (cores + 2) ran 10 unity compiles on a Namespace 8x16 runner and the kernel killed
 the build (nightly 46187736762, job 141111432170: exit 137 at [1241/2310]).
 """
@@ -21,15 +21,16 @@ import build_jobs as bj  # noqa: E402
 class Rule(unittest.TestCase):
     def test_namespace_and_hosted_shapes(self):
         # (cores, GB) -> (plain, unity, sanitizer)
-        for (cores, gb), want in {(8, 16): (8, 4, 4), (4, 16): (4, 4, 4), (4, 8): (4, 2, 2), (8, 14): (7, 3, 3),
-                                  (16, 32): (16, 8, 8), (24, 94): (24, 23, 23)}.items():
+        for (cores, gb), want in {(8, 16): (6, 4, 4), (4, 16): (4, 4, 4), (4, 8): (3, 2, 2), (8, 14): (5, 3, 3),
+                                  (16, 32): (12, 8, 8), (24, 94): (24, 23, 23)}.items():
             got = (bj.build_jobs(cores, gb), bj.build_jobs(cores, gb, unity=True), bj.build_jobs(cores, gb, sanitize=True))
             self.assertEqual(got, want, (cores, gb))
 
     def test_the_memory_a_kernel_reports(self):
         # a 16 GB machine's kernel reports less (MemTotal 15.6 GiB): still 4 unity compiles, not 3
         self.assertEqual(bj.build_jobs(8, 15.6, unity=True), 4)
-        self.assertEqual(bj.build_jobs(8, 15.6), 8)
+        # and 6 plain ones: 8 at 2 GB each were killed on a Namespace 8x16 runner (queue run 49565878966)
+        self.assertEqual(bj.build_jobs(8, 15.6), 6)
 
     def test_at_least_one(self):
         self.assertEqual(bj.build_jobs(2, 1.5, unity=True), 1)

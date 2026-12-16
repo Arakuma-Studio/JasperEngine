@@ -748,3 +748,7 @@ wait until clicked, shot). Red controls are named per criterion.
   no version bump), and the editor's replays gain pause points, Pause At Divergence, Speed, Fast
   Forward and Run To (backward: a restart plus a run to the point). §2's "no timeline editor" and
   "no state snapshots" stand: there is no scrub timeline and no marker editor.
+- **R10, R2 accelerometer (#967).** `Engine::systemAcceleration` is a recorder site too, and
+  `accelerometer {x, y, z}` (g, the device's frame) an event of files and `send_input`: a frame keeps
+  its last sample, a sample that repeats the last value at 4 decimals is not kept, and a replay
+  blocks the real sensor as it blocks other device input (`input-device-motion.md` R12, R14).

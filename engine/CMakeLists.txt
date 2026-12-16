@@ -935,6 +935,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
             "-framework AudioToolbox"
             "-framework CoreGraphics"
             "-framework CoreMedia"
+            "-framework CoreMotion"
             "-framework CoreVideo"
             "-framework Foundation"
             "-framework GameController"
@@ -1591,6 +1592,7 @@ set(JASPERENGINE_SRCS
     core/audio/AudioMixer.cpp
     core/audio/AudioMixerIO.cpp
     core/audio/AudioTap.cpp
+    core/audio/PitchShiftFilter.cpp
     core/audio/SoloudEngineFile.cpp
     core/audio/SourceEffects.cpp
     core/audio/TruePeak.cpp
@@ -2913,6 +2915,11 @@ endif()
 # (R17): it is built for size. Its result does not depend on it: no fast-math, no contraction here.
 if(NOT MSVC)
     set_source_files_properties(core/audio/AudioEffects.cpp PROPERTIES COMPILE_OPTIONS "-Os")
+endif()
+# The Pitch Shifter's loop runs per sample on every shifted voice or group: it keeps the default
+# optimisation. No contraction, so that its splice search picks the same lag on every CPU.
+if(NOT MSVC)
+    set_source_files_properties(core/audio/PitchShiftFilter.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 # The bundles module's cold code (content-bundles.md, Deviations: what the module costs): what runs
 # at start, at a mount, a compare and a state write (the manifests', catalogs' and state's JSON, the

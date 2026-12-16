@@ -49,6 +49,8 @@ namespace jasperengine::editor{
         Quaternion importedRootRotation;
         bool hasDropRotation = false;
         Quaternion dropRotation;
+        bool hasDropScale = false;
+        Vector3 dropScale = Vector3::UNIT_SCALE;
         std::string rootName;   // empty: the prefab root's
 
     public:
@@ -75,6 +77,8 @@ namespace jasperengine::editor{
         // MCP instantiate_prefab: the root's local rotation, and its name instead of the prefab
         // root's (numbered as that one is, when a sibling where it lands has it), on every execute
         void setDropRotation(const Quaternion& rotation) { hasDropRotation = true; dropRotation = rotation; }
+        // ...and its local scale (a generator places scaled pieces in one step, #1067)
+        void setDropScale(const Vector3& scale) { hasDropScale = true; dropScale = scale; }
         void setRootName(const std::string& name) { rootName = name; }
         Entity getRootEntity() const;
         // the root's rotation as the prefab gives it (before a surface alignment)
