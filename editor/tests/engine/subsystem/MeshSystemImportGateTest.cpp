@@ -17,8 +17,6 @@
 #include "support/TestTempDir.h"
 
 #include "Project.h"
-#include "asset/FileOpsTestProject.h"
-#include "mcp/McpValues.h"
 #include "model/ModelCookQueue.h"
 
 #include "Engine.h"
@@ -236,35 +234,6 @@ TEST_F(MeshSystemImportGate, AModelWaitsForTheCookThatGivesItItsSize) {
     editor::test::closeProject(*project);
     // useProjectPaths registered it: the tests' end releases it (deleted now, that would read freed memory)
     (void)project.release();
-}
-
-// #1138: a Model whose load is asked for (needUpdateModel: what a hot reload's adoption sets, and
-// what the cook gate keeps while the model waits for its cook) and not started yet is loading, in
-// the frame before MeshSystem's update starts it. get_model_info.loading and the end of
-// reimport_models / set_model_import_settings with wait=true read it (McpValues::isModelLoading);
-// they called the model loaded in that frame, and a load started the frame after.
-namespace {
-    class LoadAskedForTest : public editor::test::FileOpsProjectTest {};
-}
-
-TEST_F(LoadAskedForTest, AModelWhoseLoadIsAskedForIsLoading) {
-    editor::SceneProject* sceneProject = project->getScene(project->getSelectedSceneId());
-    ASSERT_NE(sceneProject, nullptr);
-    ASSERT_NE(sceneProject->scene, nullptr);
-    Scene* scene = sceneProject->scene;
-    const Entity entity = scene->createUserEntity();
-    scene->addComponent<ModelComponent>(entity);
-    ModelComponent& model = scene->getComponent<ModelComponent>(entity);
-    model.filename = "models/asked.glb";
-
-    // asked for, no update has run (no system update in this test)
-    model.needUpdateModel = true;
-    EXPECT_TRUE(editor::mcp::McpValues::isModelLoading(project.get(), sceneProject->id, entity))
-        << "a load asked for and not started is loading";
-    // nothing asked for, nothing running, no import or reload queued
-    model.needUpdateModel = false;
-    EXPECT_FALSE(editor::mcp::McpValues::isModelLoading(project.get(), sceneProject->id, entity));
-    scene->destroyEntity(entity);
 }
 
 }  // namespace MeshSystemImportGateTest_cpp

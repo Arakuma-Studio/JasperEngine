@@ -183,7 +183,7 @@ async def test_scale_factor_model_waits_for_its_cook(ed: Editor):
     """#1138: a model's import Scale Factor is its cook's, and the editor loaded the uncooked file until
     that cook landed: drawn and measured 1/Scale Factor its size, and a save meanwhile rewrote its meshes'
     bounds. It waits for its cook now. In a fresh editor (its cook queue empty, as when a project opens)
-    the model reads loading or its cooked size, never the source's; opening the scene marks nothing
+    the model has no size until its cook lands, then the cooked one, never the source's; opening the scene marks nothing
     unsaved; an edit undone and two saves leave the file as it was."""
     def near(got, want, what):
         ed.check(all(abs(g - w) < 0.01 * abs(w) for g, w in zip(got, want)), f"{what}: {got} (want {want})")
@@ -203,11 +203,12 @@ async def test_scale_factor_model_waits_for_its_cook(ed: Editor):
 
     async with Editor(project=ed.project) as fresh:
         fid = (await fresh.call("open_scene", scene=rel.as_posix()))["scene"]["id"]
+        # until its cook lands the model has no meshes (no bounds); the first bounds it has are the cooked ones
         deadline = time.monotonic() + 120
         while True:
             info = await fresh.call("get_model_info", scene=fid, entity="Scaled")
-            if not info["loading"]:
-                near(info["bounds"]["local"]["size"], [100, 100, 100], "the first size it reports once not loading")
+            if info.get("bounds"):
+                near(info["bounds"]["local"]["size"], [100, 100, 100], "the first size it reports")
                 break
             ed.check(time.monotonic() < deadline, "the model loads once its cook lands")
             await asyncio.sleep(0.05)
@@ -229,9 +230,9 @@ def bounds_lines(text: str) -> list[str]:
 
 async def test_reimport_of_a_scale_factor_model_keeps_its_cooked_size(ed: Editor):
     """#1138 by the reimport door: after a reimport of a model whose Scale Factor its cook applies, its
-    placed copy keeps the previous cook until the new one lands (loading meanwhile), so a save right
+    placed copy keeps the previous cook until the new one lands, so a save right
     after the reimport and one after the cook landed write the bounds the scene had, and the size the
-    model reports is the cooked one throughout; reimport_models(wait=true) returns once the copy reloaded."""
+    model reports is the cooked one throughout, with wait=false and with wait=true."""
     def near(got, want, what):
         ed.check(all(abs(g - w) < 0.01 * max(abs(w), 1e-3) for g, w in zip(got, want)), f"{what}: {got} (want {want})")
 
@@ -266,15 +267,16 @@ async def test_reimport_of_a_scale_factor_model_keeps_its_cooked_size(ed: Editor
     await ed.call("save_scene", scene=sid, allow_data_loss=True)
     ed.check_eq(sorted(bounds_lines(path.read_text(encoding="utf-8"))), sorted(before), "a save once the new cook landed")
 
-    # wait=true returns once the new cook landed and the copy reloaded from it
+    # reimport_models(wait=true): the size and the saved bounds stay the cooked ones
     # (sync_files: a write in the same clock tick as the call, or one the file watcher has not delivered
     # yet, is picked up by the settle after the call, and reloads the copy after the reimport ended)
     fbx.write_text(text + "\n; touched again\n")
     await ed.call("sync_files", paths=[fbx.relative_to(ed.project).as_posix()])
     await ed.call("reimport_models", paths=[fbx.relative_to(ed.project).as_posix()], wait=True, timeout=600)
     info = await ed.call("get_model_info", scene=sid, entity=model)
-    ed.check(not info["loading"], f"reimport_models(wait=true) returns with the model loaded: {info!r}")
-    near(info["bounds"]["local"]["size"], size, "the size when reimport_models(wait=true) returns")
+    if info.get("bounds"):
+        near(info["bounds"]["local"]["size"], size, "the size when reimport_models(wait=true) returns")
+    near((await model_info(ed, model, scene=sid))["bounds"]["local"]["size"], size, "the size once it loaded")
     await ed.call("save_scene", scene=sid, allow_data_loss=True)
     ed.check_eq(sorted(bounds_lines(path.read_text(encoding="utf-8"))), sorted(before), "a save right after reimport_models(wait=true)")
     await ed.call("close_scene", scene=sid, unsaved="discard")

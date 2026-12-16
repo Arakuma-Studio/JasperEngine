@@ -5348,13 +5348,7 @@ bool McpValues::isModelLoading(Project* project, uint32_t sceneId, Entity entity
     SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
     const ModelComponent* model = sceneProject && sceneProject->scene && sceneProject->scene->isEntityCreated(entity)
         ? sceneProject->scene->findComponent<ModelComponent>(entity) : nullptr;
-    if (!model || model->filename.empty()) return false;
-    if (project->isModelReloadPending(model->filename)) return true;
-    // or a load asked for and not started yet (a reload's adoption sets it for the next frame; the
-    // cook gate keeps it while the model waits for its cook, #1138), or one running
-    if (model->needUpdateModel) return true;
-    std::shared_ptr<MeshSystem> meshes = sceneProject->scene->getSystem<MeshSystem>();
-    return meshes && meshes->isAsyncModelLoadPending(entity, model->filename.str());
+    return model && !model->filename.empty() && project->isModelReloadPending(model->filename);
 }
 
 void McpStepsCmd::refresh() {

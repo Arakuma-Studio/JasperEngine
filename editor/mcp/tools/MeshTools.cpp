@@ -16,7 +16,6 @@
 #include "mcp/McpRefs.h"
 #include "mcp/McpRegistry.h"
 #include "mcp/McpSchema.h"
-#include "mcp/McpValues.h"
 
 #include "EditorHost.h"
 #include "Project.h"
@@ -27,7 +26,6 @@
 #include "model/ModelAudit.h"
 #include "model/ModelSettingsEdit.h"
 #include "pose/PoseRigProvider.h"
-#include "reload/HotReloadService.h"
 #include "util/FileUtils.h"
 #include "util/FbxImporter.h"
 #include "window/ProjectWindow.h"
@@ -36,7 +34,6 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
-#include <future>
 #include <map>
 #include <set>
 #include <thread>
@@ -209,42 +206,6 @@ void finishWhenCooked(const JobPtr& job, const std::vector<std::string>& paths, 
             finish(job);
         });
     }).detach();
-}
-
-// whether a Model of the open scenes using one of `paths` (asset-relative) still loads, as
-// get_model_info.loading says (McpValues::isModelLoading: a load asked for and not started yet
-// counts, #1138). Main thread
-bool anyPlacedCopyLoading(Project* project, const std::vector<std::string>& paths) {
-    std::set<fs::path> files;
-    for (const std::string& path : paths) files.insert(project->resolveAssetPath(FileUtils::pathFromUtf8(path)).lexically_normal());
-    // a reload of the file the call's pick-up of external changes started (the copies load again)
-    if (!HotReloadService::get().idleFor(std::vector<fs::path>(files.begin(), files.end()))) return true;
-    for (SceneProject* sceneProject : project->getScenesAndPrefabStages()) {
-        Scene* scene = sceneProject->scene;
-        if (!scene || !scene->isComponentRegistered<ModelComponent>()) continue;
-        auto models = scene->getComponentArray<ModelComponent>();
-        for (size_t i = 0; i < models->size(); i++) {
-            const ModelComponent& model = models->getComponentFromIndex(i);
-            if (model.filename.empty() || !files.count(project->resolveAssetPath(FileUtils::pathFromUtf8(model.filename.str())).lexically_normal())) continue;
-            if (McpValues::isModelLoading(project, sceneProject->id, models->getEntity(i))) return true;
-        }
-    }
-    return false;
-}
-
-// finishWhenCooked's alsoPending for a call whose cooks reload the placed copies: their reloads
-// queued or loading, read on the main thread (the poll runs on a thread of its own)
-std::function<bool()> placedCopiesPending(Project* project, const std::vector<std::string>& paths) {
-    return [project, paths]() {
-        for (const std::string& path : paths)
-            if (project->isModelReloadPending(path)) return true;
-        auto loading = std::make_shared<std::promise<bool>>();
-        std::future<bool> answer = loading->get_future();
-        editor::getEditorHost().enqueueMainThreadTask([project, paths, loading]() {
-            loading->set_value(anyPlacedCopyLoading(project, paths));
-        });
-        return answer.wait_for(std::chrono::seconds(10)) != std::future_status::ready || answer.get();
-    };
 }
 
 // inspect_models' records of `paths` for one platform, and the text's worst line
@@ -529,11 +490,10 @@ void setModelImportSettingsTool(const CallPtr& call) {
             }
             if (failed) job->fail(text, result);
             else job->succeed(text, result);
-        }, [project, fbxPaths, copies = placedCopiesPending(project, paths)]() {
+        }, [project, fbxPaths]() {
             for (const fs::path& fbx : fbxPaths)
                 if (project->isModelImportPending(fbx)) return true;
-            // and the placed copies reloaded from the new cook (#1138)
-            return copies();
+            return false;
         });
         replyWhenJobDone(call, job, args.value("wait", true), 300.0, [](const McpJob& finished) {
             Json data = finished.result();
@@ -585,9 +545,7 @@ void reimportModelsTool(const CallPtr& call) {
                                      (failed ? ", " + std::to_string(failed) + " failed (each record names its error)." : ".");
             if (failed) job->fail(text, {{"models", models}});
             else job->succeed(text, {{"models", models}});
-        // and the placed copies reloaded (a model whose cook its Scale Factor needs reloads once
-        // that cook lands, #1138): what get_model_info.loading reports
-        }, placedCopiesPending(project, paths));
+        });
         replyWhenJobDone(call, job, args.value("wait", true), 300.0, [](const McpJob& finished) {
             Json data = finished.result();
             data["job_id"] = finished.id();
