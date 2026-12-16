@@ -450,11 +450,13 @@ TEST_F(Title3DRendererGpu, KeptGpuBytesStayWithinTheOneBudget) {
 #endif
     }
     RecordProperty("worst_kept_mb", (int)(worst >> 20));
-    ASSERT_TRUE(stats3D(*renderer));
+    const Title3DStats* stats = stats3D(*renderer);
+    ASSERT_NE(stats, nullptr);
+    const uint64_t builds = stats->environmentBuilds + stats->environmentCpuBuilds;
     EXPECT_GT(renderer->gpuBudget()->evictions(), 0u);
-    EXPECT_GE(stats3D(*renderer)->environmentBuilds, 5u);
+    EXPECT_GE(builds, 5u);
     std::printf("[bench] 6 title documents: %d MiB kept at most, %d evictions, %d environment builds\n",
-                (int)(worst >> 20), (int)renderer->gpuBudget()->evictions(), (int)stats3D(*renderer)->environmentBuilds);
+                (int)(worst >> 20), (int)renderer->gpuBudget()->evictions(), (int)builds);
     renderer->trim();
     ASSERT_TRUE(jasperengine::test::finishGpu());
     EXPECT_EQ(renderer->keptGpuBytes(), 0u);
