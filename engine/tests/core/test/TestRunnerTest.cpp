@@ -12,15 +12,20 @@
 #include "Engine.h"
 #include "Input.h"
 #include "Log.h"
+#include "Scene.h"
 #include "audio/AudioMixer.h"
+#include "component/ScriptComponent.h"
+#include "component/Transform.h"
 #include "diag/UserReport.h"
 #include "input/InputRecorder.h"
 #include "input/InputReplay.h"
 #include "input/InputScriptRunner.h"
 #include "io/UserDataOverride.h"
+#include "manager/SceneManager.h"
 #include "native/NativeBridge.h"
 #include "player/PlayerTests.h"
 #include "script/LuaBinding.h"
+#include "script/ScriptRuntime.h"
 #include "subsystem/AudioSystem.h"
 #include "support/AllocationCounter.h"
 #include "util/Scheduler.h"
@@ -837,6 +842,55 @@ TEST(TestRunnerCore, CancelDuringARestart) {
     EXPECT_EQ(host.began, (std::vector<std::string>{""})) << "no session after the cancel";
     EXPECT_TRUE(host.events().empty());
     EXPECT_TRUE(runner.result().cases.empty()) << "a cancelled case is not reported";
+}
+
+// The launch scene already made a persistent layer before the first case asked for a fresh VM.
+TEST(TestRunnerCore, ANewPersistentSingletonGetsItsFirstUpdateAfterPlayerReset) {
+    Scene scene;
+    struct Cleanup {
+        Scene* scene;
+        ~Cleanup() {
+            LuaBinding::cleanupLuaScripts(scene);
+            SceneManager::destroyPersistentScene();
+        }
+    } cleanup{&scene};
+    ASSERT_NE(SceneManager::ensurePersistentScene(), nullptr);
+    player::PlayerSession::resetLua();
+
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    const char code[] = R"(
+local Keeper = {}
+function Keeper:init()
+    if GameObject.persistSingleton(self) ~= self then return end
+    RegisterEngineEvent(self, "onUpdate")
+end
+function Keeper:onUpdate() keeperUpdates = (keeperUpdates or 0) + 1 end
+return Keeper
+)";
+    ASSERT_EQ(luaL_loadbuffer(L, code, sizeof(code) - 1, "@Keeper.lua"), LUA_OK) << lua_tostring(L, -1);
+    LuaBinding::setScriptChunk(L, "Keeper.lua", -1);
+    lua_pop(L, 1);
+    ScriptRuntime::awakeScene(&scene);
+    const Entity keeper = scene.createUserEntity();
+    scene.addComponent<Transform>(keeper, {});
+    ScriptEntry entry;
+    entry.type = ScriptType::LUA;
+    entry.path = "Keeper.lua";
+    entry.className = "Keeper";
+    entry.enabled = true;
+    ScriptComponent scripts;
+    scripts.scripts.push_back(entry);
+    scene.addComponent<ScriptComponent>(keeper, scripts);
+    LuaBinding::initializeLuaScripts(&scene, {keeper});
+    SceneManager::flushPersistentMoves();
+    ASSERT_FALSE(scene.isEntityCreated(keeper));
+    ASSERT_NE(SceneManager::getPersistentScene(), nullptr);
+    ScriptRuntime::flushStarts();
+    Engine::onUpdate.call();
+    lua_getglobal(L, "keeperUpdates");
+    EXPECT_EQ(lua_tointeger(L, -1), 1);
+    lua_pop(L, 1);
 }
 
 // R24, R25: a player's case starts from a new Lua state in a data:// sandbox of its own; nothing the

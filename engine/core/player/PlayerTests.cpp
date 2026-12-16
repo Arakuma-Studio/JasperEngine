@@ -238,6 +238,9 @@ void PlayerSession::resetLua() {
     if (Scene* persistent = SceneManager::getPersistentScene())
         if (std::find(scenes.begin(), scenes.end(), persistent) == scenes.end()) scenes.push_back(persistent);
     for (Scene* scene : scenes) LuaBinding::cleanupLuaScripts(scene);
+    // Cleanup stopped the persistent scene too. Reusing it would strand scripts moved there
+    // before their first start. Persistence spans scene loads within a case only.
+    SceneManager::destroyPersistentScene();
     // Also covers the launch scene and callbacks registered by onDestroy after end().
     releasePlayerCaseCallbacks();
     LuaBinding::recreateLuaState();
