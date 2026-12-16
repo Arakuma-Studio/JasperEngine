@@ -12,13 +12,18 @@
 #include "Engine.h"
 #include "Input.h"
 #include "Log.h"
+#include "audio/AudioMixer.h"
+#include "diag/UserReport.h"
 #include "input/InputRecorder.h"
 #include "input/InputReplay.h"
 #include "input/InputScriptRunner.h"
 #include "io/UserDataOverride.h"
+#include "native/NativeBridge.h"
 #include "player/PlayerTests.h"
 #include "script/LuaBinding.h"
+#include "subsystem/AudioSystem.h"
 #include "support/AllocationCounter.h"
+#include "util/Scheduler.h"
 
 #include "lua.hpp"
 
@@ -885,6 +890,69 @@ end)
     EXPECT_NE(std::filesystem::path(host.folders[1]).generic_string().find(".jasper-test-runs/run-test/2"), std::string::npos) << host.folders[1];
     EXPECT_FALSE(std::filesystem::exists(host.folders[0])) << "the sandbox goes with its case";
     EXPECT_TRUE(getUserDataOverride().empty()) << "data:// is the game's again after the run";
+}
+
+TEST(TestRunnerCore, PlayerCasesReleasePendingCallbacksAndRestartTheMixer) {
+    struct Restore {
+        double fixed = Engine::getFixedDeltatime();
+        std::string folder;
+        ~Restore() {
+            if (!folder.empty()) player::PlayerSession::end(folder, false);
+            Engine::setFixedDeltatime(fixed);
+            AudioMixer::unload();
+        }
+    } restore;
+    std::string error;
+    const char* mixer = R"({
+        "format": "jasperengine.mixer",
+        "groups": [{"id":"00000001", "name":"Master"}, {"id":"00000002", "name":"SFX", "parent":"00000001"}],
+        "snapshots": [{"name":"Normal", "values":{"00000002/volume":-3}},
+                      {"name":"GameEffects", "values":{"00000002/volume":-12}}],
+        "startSnapshot": "Normal"
+    })";
+    ASSERT_TRUE(AudioMixer::loadFromText(mixer, "test.mixer", &error)) << error;
+    // The start scene also runs before the first case, without a preceding end().
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    ASSERT_EQ(luaL_dostring(L, "Timer.after(1, function() error('launch') end)"), LUA_OK) << lua_tostring(L, -1);
+    Scheduler& scheduler = Scheduler::game();
+    ASSERT_TRUE(player::PlayerSession::begin(CaseSpec(), "run-audio", 1, restore.folder, error)) << error;
+    EXPECT_TRUE(scheduler.pending().empty());
+    L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    const char* setup = R"(
+        Timer.after(0.35, function() error("old timer") end)
+        Timer.run(function() Timer.waitFrames(10) end)
+        Native.on("Example", "ready", function() end)
+        Crash.beginReport(function() end)
+        assert(AudioMixer.transitionTo("GameEffects", 0))
+        AudioMixer.getGroup("SFX").mute = true
+        AudioListener.volume = 0.25
+        AudioListener.pause = true
+        AudioSystem.pauseAll()
+    )";
+    ASSERT_EQ(luaL_dostring(L, setup), LUA_OK) << lua_tostring(L, -1);
+    EXPECT_EQ(scheduler.pending().size(), 2u);
+    EXPECT_EQ(NativeBridge::getStats().handlers, 1u);
+    EXPECT_TRUE(diag::userreport::wantsCapture());
+    EXPECT_TRUE(AudioMixer::getGroupMute("SFX"));
+    EXPECT_EQ(AudioMixer::getCurrentSnapshot(), "GameEffects");
+    player::PlayerSession::end(restore.folder, false);
+    EXPECT_TRUE(scheduler.pending().empty());
+    EXPECT_EQ(NativeBridge::getStats().handlers, 0u);
+    EXPECT_FALSE(diag::userreport::wantsCapture());
+
+    ASSERT_TRUE(player::PlayerSession::begin(CaseSpec(), "run-audio", 2, restore.folder, error)) << error;
+    EXPECT_EQ(AudioMixer::getCurrentSnapshot(), "Normal");
+    EXPECT_FALSE(AudioMixer::getGroupMute("SFX"));
+    EXPECT_FALSE(AudioMixer::isMasterPaused());
+    EXPECT_FALSE(AudioSystem::isListenerPaused());
+    EXPECT_FLOAT_EQ(AudioSystem::getGlobalVolume(), 1.0f);
+    L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    ASSERT_EQ(luaL_dostring(L, "Timer.after(0, function() fired = true end)"), LUA_OK) << lua_tostring(L, -1);
+    EXPECT_EQ(scheduler.process(TimeDomain::Game), 1u);
+    ASSERT_EQ(luaL_dostring(L, "assert(fired)"), LUA_OK) << lua_tostring(L, -1);
 }
 
 TEST(TestRunnerBench, FrameOverhead) {

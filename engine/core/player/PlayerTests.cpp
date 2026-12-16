@@ -6,16 +6,33 @@
 #include "Engine.h"
 #include "Log.h"
 #include "System.h"
+#include "audio/AudioMixer.h"
+#include "audio/Microphone.h"
+#include "diag/UserReport.h"
+#if JASPERENGINE_HTMLUI
+#include "htmlui/anim/AnimEngine.h"
+#endif
 #include "io/AtomicFile.h"
 #include "io/Data.h"
 #include "io/UserDataOverride.h"
 #include "io/UserSettingsStore.h"
 #include "manager/SceneManager.h"
+#include "media/MediaCache.h"
+#include "native/NativeBridge.h"
+#include "net/Http.h"
+#include "pixelart/PixelFxPlayer.h"
+#include "pixelart/ScreenTransition.h"
 #include "script/LuaBinding.h"
 #include "script/ScriptRuntime.h"
+#include "script/ScriptScheduler.h"
+#include "subsystem/AudioSystem.h"
+#if JASPERENGINE_SOUND_LAYER
+#include "audio/MusicPlayer.h"
+#endif
 #include "test/TestResults.h"
 #include "test/TestRunner.h"
 #include "test/TestScan.h"
+#include "util/Scheduler.h"
 
 #include "lua.hpp"
 #include "stb_image_write.h"
@@ -63,6 +80,26 @@ namespace {
     gametest::Json& snapshotIndex() {
         static auto* index = new gametest::Json(gametest::Json::object());
         return *index;
+    }
+
+    // These callbacks can outlive their scenes. Release their registry references while the
+    // originating VM is still live. Timer.* runs on the game scheduler, separate from self:invoke.
+    void releasePlayerCaseCallbacks() {
+        ScriptScheduler::clear();
+        Scheduler::game().clear();
+#if JASPERENGINE_HTMLUI
+        AnimEngine::instance().reset();
+#endif
+        pixelart::PixelFxPlayer::reset();
+        pixelart::ScreenTransition::reset();
+        diag::userreport::reset();
+        Http::shutdown();
+        MediaCache::shutdown();
+        NativeBridge::shutdown();
+        Microphone::shutdown(Microphone::StopReason::PlayStopped);
+#if JASPERENGINE_SOUND_LAYER
+        MusicPlayer::reset();
+#endif
     }
 
     void appendPng(void* context, void* data, int size) {
@@ -201,6 +238,8 @@ void PlayerSession::resetLua() {
     if (Scene* persistent = SceneManager::getPersistentScene())
         if (std::find(scenes.begin(), scenes.end(), persistent) == scenes.end()) scenes.push_back(persistent);
     for (Scene* scene : scenes) LuaBinding::cleanupLuaScripts(scene);
+    // Also covers the launch scene and callbacks registered by onDestroy after end().
+    releasePlayerCaseCallbacks();
     LuaBinding::recreateLuaState();
 }
 
@@ -247,11 +286,18 @@ bool PlayerSession::begin(const gametest::CaseSpec& spec, const std::string& run
             }
         }
     }
+    // Run the previous scene's teardown before selecting the new case's data://.
+    resetLua();
     UserSettingsStore::instance().save();
     UserSettingsStore::instance().unload();
     setUserDataOverride(folder);
-    // a fresh Lua state, as the editor's Play has: nothing a case left in Lua reaches this one
-    resetLua();
+    // A Play starts at the authored snapshot with overrides from its own PlayerPrefs.
+    AudioSystem::setListenerPaused(false);
+    AudioSystem::setGlobalVolume(1.0f);
+    AudioMixer::setMasterPaused(false);
+    AudioMixer::resetRuntime(true);
+    AudioMixer::loadRemembered();
+    AudioSystem::resetSoundEventRuntime();
     if (lua_State* L = LuaBinding::getLuaState()) {
         lua_getglobal(L, "math");
         lua_getfield(L, -1, "randomseed");
@@ -264,6 +310,8 @@ bool PlayerSession::begin(const gametest::CaseSpec& spec, const std::string& run
 }
 
 void PlayerSession::end(const std::string& folder, bool keep) {
+    // The player can still draw frames between this case and the next.
+    releasePlayerCaseCallbacks();
     UserSettingsStore::instance().save();
     UserSettingsStore::instance().unload();
     setUserDataOverride(launchFolder());
