@@ -201,6 +201,11 @@ const std::vector<jasperengine::editor::EngineAPISymbol>& getScriptMacroSymbols(
          "ScrollbarComponent event: onChange (handler takes float value). Destructor counterpart: "
          "UNREGISTER_SCROLLBAR_EVENT(eventName, methodName).",
          ""},
+        {"REGISTER_SLIDER_EVENT", "Macro",
+         "REGISTER_SLIDER_EVENT(eventName, methodName); shortcut for REGISTER_COMPONENT_EVENT(SliderComponent, ...). "
+         "SliderComponent event: onValueChanged (handler takes float value). Destructor counterpart: "
+         "UNREGISTER_SLIDER_EVENT(eventName, methodName).",
+         ""},
         {"REGISTER_PANEL_EVENT", "Macro",
          "REGISTER_PANEL_EVENT(eventName, methodName); shortcut for REGISTER_COMPONENT_EVENT(PanelComponent, ...). "
          "PanelComponent events: onMove (no args), onResize (int width, int height). Destructor counterpart: "
@@ -235,7 +240,7 @@ const std::vector<jasperengine::editor::EngineAPISymbol>& getLuaGlobalSymbols() 
          "component/UI events get the event object from a runtime wrapper, e.g. local b = Button(self.scene, self.entity); "
          "RegisterEvent(self, b:getButtonComponent().onPress, \"onPress\"). The handler arg count must match the event "
          "(ButtonComponent onPress/onRelease take none; UIComponent onClick/onPointer* take x, y; ScrollbarComponent "
-         "onChange takes a value).",
+         "onChange and SliderComponent onValueChanged take a value).",
          ""},
         {"properties", "LuaScript",
          "Lua editor property declaration. In the returned module table set "

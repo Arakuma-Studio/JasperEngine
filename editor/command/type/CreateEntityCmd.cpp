@@ -62,6 +62,7 @@
 #include "component/ScaleTracksComponent.h"
 #include "component/ScaleTweenComponent.h"
 #include "component/ScrollbarComponent.h"
+#include "component/SliderComponent.h"
 #include "component/ShadowCaster2DComponent.h"
 #include "component/SkyboxComponent.h"
 #include "component/SpriteAnimationComponent.h"
@@ -447,6 +448,25 @@ bool editor::CreateEntityCmd::execute(){
         layout.anchorPointTop = 0.0f;
         layout.anchorPointBottom = 1.0f;
         scene->getComponent<UIComponent>(entity).color = Vector4(1.0f, 1.0f, 1.0f, 0.0f);
+
+    }else if (type == EntityCreationType::SLIDER){
+
+        // Unity's GameObject > UI > Slider: the root has no Image, its children draw
+        scene->addComponent<Transform>(entity, {});
+        scene->addComponent<RectTransformComponent>(entity, {});
+        scene->addComponent<UIComponent>(entity, {});
+        scene->addComponent<SliderComponent>(entity, {});
+
+        const bool vertical = sliderDirection == SliderDirection::BOTTOM_TO_TOP || sliderDirection == SliderDirection::TOP_TO_BOTTOM;
+        RectTransformComponent& layout = scene->getComponent<RectTransformComponent>(entity);
+        layout.width = vertical ? 20 : 160;
+        layout.height = vertical ? 160 : 20;
+
+        SliderComponent& sliderComp = scene->getComponent<SliderComponent>(entity);
+        sliderComp.direction = sliderDirection;
+        for (Entity part : scene->getSystem<UISystem>()->createSliderObjects(entity, sliderComp)){
+            registerChildEntity(part, scene->getComponent<Transform>(part).parent);
+        }
 
     }else if (type == EntityCreationType::INPUT_FIELD){
 

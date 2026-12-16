@@ -1,6 +1,6 @@
 # Native UI (`jasper://docs/ui`)
 
-The component UI (Image, Text, Button, Panel, Scrollbar, Progressbar, InputField, Layout Group:
+The component UI (Image, Text, Button, Panel, Scrollbar, Slider, Progressbar, InputField, Layout Group:
 Unity's uGUI) built with `create_ui` or GameObject > UI. Layout rules: the `create_ui` and
 `set_rect_layout` tool descriptions. Here: Canvas Group, Buttons (states, transitions, keyboard,
 gamepad and TV navigation), UI scaling (Canvas Scaler), fitting text to its box, text in the 3D
@@ -21,7 +21,7 @@ is on and every descendant.
 | Field | Effect |
 |---|---|
 | `alpha` (0-1) | multiplied into every UI element's draw alpha; nested groups multiply. The elements' own colours are unchanged (`Image.color` reads back as set) |
-| `interactable` | false: Buttons (no press, no click, the disabled look), Input Fields (no focus; a focused one loses it), Scrollbars (no drag) and Panels (no move, resize or bring-to-front) stop reacting. Plain pointer callbacks (`ui.onClick` of an Image) still fire, as Unity's EventTrigger |
+| `interactable` | false: Buttons (no press, no click, the disabled look), Input Fields (no focus; a focused one loses it), Scrollbars and Sliders (no drag) and Panels (no move, resize or bring-to-front) stop reacting. Plain pointer callbacks (`ui.onClick` of an Image) still fire, as Unity's EventTrigger |
 | `blocksRaycasts` | false: pointers go through the elements below to whatever is behind |
 | `ignoreParentGroups` | the groups above stop counting |
 | `renderMode` | `PER_ELEMENT` (Unity) or `FLATTEN` (CSS opacity), below |
@@ -132,6 +132,43 @@ and `Engine.scalingMode` at runtime update the cameras at once and fire `onCanva
 `button.color` / `button:setTexture` set Normal; a stick held while a menu closes reaches the game;
 Android TV's remote centre key arrives as `KEY_ENTER`. Navigation is opt-in: nothing changes until
 a Button is selected.
+
+## Sliders and Scrollbars
+
+**Slider** (Unity's UI Slider; component key `slider`; Lua and C++ `Slider`): `create_ui` type `slider`
+(`value`, `min`, `max`, `whole_numbers`, `direction`), `create_entity type=slider` or GameObject > UI >
+Slider make it with Unity's children: Background, Fill Area > Fill, Handle Slide Area > Handle (plain
+Images: restyle or resize them). The Slider writes only the anchors of its `fillRect` and `handleRect`
+along `direction` (`left_to_right`, `right_to_left`, `bottom_to_top`, `top_to_bottom`). Make a vertical
+slider with its direction (`create_ui`): setting `direction` later does not turn the children.
+
+| Field | Effect |
+|---|---|
+| `value` | between `minValue` and `maxValue`; `wholeNumbers` rounds it |
+| `minValue`, `maxValue` | the range (Lua `normalizedValue` is the value from 0 to 1) |
+| `interactable` | false: no drag (a Canvas Group can also turn it off) |
+
+How the value is set, and whether `onValueChanged(value)` fires:
+- Lua `slider.value = v`, `slider.normalizedValue`, `slider.minValue` / `maxValue` / `wholeNumbers`:
+  clamped at once; `onValueChanged` once when the value changed. A handler that sets the value again
+  stops when the value is equal (Unity's rule).
+- Lua `slider:setValueWithoutNotify(v)`: clamped, no `onValueChanged`.
+- A mouse or finger drag: `onValueChanged` once per change. A press on the track jumps the value
+  there; a press on the Handle drags it from where it was taken.
+- `set_properties`, `set_runtime_property`, the Inspector, animation clips and `SliderComponent.value`
+  from a script: clamped at the next UI update, no `onValueChanged`.
+
+Listen with Lua `slider:getSliderComponent().onValueChanged:add(tag, fn)` or C++
+`REGISTER_SLIDER_EVENT(onValueChanged, method)`. The whole Slider rect takes the press: on phones keep
+a horizontal slider at least 44 px tall (vertical: 44 px wide); the Handle may be larger than the
+track. Not in the Slider: keyboard and gamepad navigation (only Buttons are navigation targets) and
+Handle state tints (tint it yourself when `interactable` changes).
+
+**Scrollbar value.** `step` is the bar's position along its track, 0 (top or left) to 1; `barSize` is
+the bar's share of the track (0 to 1). Lua `Scrollbar(scene, entity).step = v`,
+`ScrollbarComponent.step` and `set_properties` all move the bar at the next UI update:
+`needUpdateScrollbar` is internal, never set it. `onChange(step)` fires on a drag, not when a script
+or a tool sets `step`. A Progressbar's `value` (0 to 1) works the same way.
 
 ## Clipping and anchors
 

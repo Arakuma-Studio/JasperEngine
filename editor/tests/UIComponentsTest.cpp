@@ -20,6 +20,9 @@
 #include "component/LayoutGroupComponent.h"
 #include "component/TextComponent.h"
 #include "component/ScrollbarComponent.h"
+#include "component/SliderComponent.h"
+#include "component/Transform.h"
+#include "object/ui/Slider.h"
 #include "object/Camera.h"
 #include "object/ui/PointerEventData.h"
 #include "util/CanvasScaler.h"
@@ -1230,6 +1233,176 @@ TEST_F(UIComponentsTest, GamepadStaysWithTheMenuWhileTheHistoryGivesBack) {
     ui().setSelected(inner);
     scene->setEntityActive(panel, false);   // no update yet
     EXPECT_TRUE(Engine::wantsGamepadNavigation());
+}
+
+
+// ---- Slider (#1004, docs/specs/ui-slider.md)
+
+// Unity's Slider.Set: the value clamped to [min, max] (the minimum first), rounded halves to even
+// with Whole Numbers; the normalized value 0 when min == max
+TEST_F(UIComponentsTest, SliderValueClampsAndRoundsWholeNumbers) {
+    SliderComponent slider;
+    slider.minValue = -2.0f;
+    slider.maxValue = 8.0f;
+    EXPECT_FLOAT_EQ(UISystem::clampSliderValue(slider, 9.5f), 8.0f);
+    EXPECT_FLOAT_EQ(UISystem::clampSliderValue(slider, -3.0f), -2.0f);
+    EXPECT_FLOAT_EQ(UISystem::clampSliderValue(slider, 3.25f), 3.25f);
+    EXPECT_FLOAT_EQ(UISystem::clampSliderValue(slider, std::nanf("")), -2.0f);
+    slider.wholeNumbers = true;
+    EXPECT_FLOAT_EQ(UISystem::clampSliderValue(slider, 3.4f), 3.0f);
+    EXPECT_FLOAT_EQ(UISystem::clampSliderValue(slider, 2.5f), 2.0f);
+    EXPECT_FLOAT_EQ(UISystem::clampSliderValue(slider, 3.5f), 4.0f);
+    slider.value = 3.0f;
+    EXPECT_FLOAT_EQ(UISystem::getSliderNormalizedValue(slider), 0.5f);
+    slider.maxValue = slider.minValue;
+    EXPECT_FLOAT_EQ(UISystem::getSliderNormalizedValue(slider), 0.0f);
+
+    // a raw write (Inspector, MCP, Lua's component field) is clamped by the update, without a callback
+    Slider made(scene);
+    int calls = 0;
+    made.getComponent<SliderComponent>().onValueChanged.add("t", std::function<void(float)>([&](float) { calls++; }));
+    made.getComponent<SliderComponent>().value = 4.0f;
+    made.getComponent<SliderComponent>().needUpdateSlider = true;
+    frame();
+    EXPECT_FLOAT_EQ(made.getValue(), 1.0f);
+    EXPECT_EQ(calls, 0);
+}
+
+// each direction: the Fill from the start to the value, the Handle at it, across the other axis
+TEST_F(UIComponentsTest, SliderDirectionsPlaceFillAndHandle) {
+    struct Case { SliderDirection direction; Vector4 fill; float handle; bool vertical; };
+    const Case cases[] = {
+        {SliderDirection::LEFT_TO_RIGHT, Vector4(0.0f, 0.0f, 0.25f, 1.0f), 0.25f, false},
+        {SliderDirection::RIGHT_TO_LEFT, Vector4(0.75f, 0.0f, 1.0f, 1.0f), 0.75f, false},
+        {SliderDirection::BOTTOM_TO_TOP, Vector4(0.0f, 0.75f, 1.0f, 1.0f), 0.75f, true},
+        {SliderDirection::TOP_TO_BOTTOM, Vector4(0.0f, 0.0f, 1.0f, 0.25f), 0.25f, true},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(static_cast<int>(c.direction));
+        Slider slider(scene);
+        slider.setMinValue(10.0f);
+        slider.setMaxValue(50.0f);
+        slider.setDirection(c.direction);
+        slider.setValueWithoutNotify(20.0f);
+        EXPECT_FLOAT_EQ(slider.getNormalizedValue(), 0.25f);
+        frame();
+        const RectTransformComponent& fill = scene->getComponent<RectTransformComponent>(slider.getFillRect());
+        EXPECT_FLOAT_EQ(fill.anchorPointLeft, c.fill.x);
+        EXPECT_FLOAT_EQ(fill.anchorPointTop, c.fill.y);
+        EXPECT_FLOAT_EQ(fill.anchorPointRight, c.fill.z);
+        EXPECT_FLOAT_EQ(fill.anchorPointBottom, c.fill.w);
+        const RectTransformComponent& handle = scene->getComponent<RectTransformComponent>(slider.getHandleRect());
+        EXPECT_FLOAT_EQ(c.vertical ? handle.anchorPointTop : handle.anchorPointLeft, c.handle);
+        EXPECT_FLOAT_EQ(c.vertical ? handle.anchorPointBottom : handle.anchorPointRight, c.handle);
+        EXPECT_FLOAT_EQ(c.vertical ? handle.anchorPointLeft : handle.anchorPointTop, 0.0f);
+        EXPECT_FLOAT_EQ(c.vertical ? handle.anchorPointRight : handle.anchorPointBottom, 1.0f);
+    }
+}
+
+// a press on the track jumps the value under the pointer and drags it, Right To Left reversed; a
+// press on the Handle keeps the point it took; onValueChanged once per change; not interactable
+// (its own flag): no drag
+TEST_F(UIComponentsTest, SliderDragMapsThePointerToTheValue) {
+    Slider slider(scene);
+    const Entity e = slider.getEntity();
+    Transform& transform = scene->getComponent<Transform>(e);
+    transform.position = Vector3(100, 100, 0);
+    transform.needUpdate = true;
+    std::vector<float> changes;
+    slider.getComponent<SliderComponent>().onValueChanged.add("t", std::function<void(float)>([&](float v) { changes.push_back(v); }));
+    start();
+    frame();
+    frame();
+    const Entity area = scene->getComponent<Transform>(slider.getHandleRect()).parent;
+    const float areaX = scene->getComponent<Transform>(area).worldPosition.x;
+    const float areaW = static_cast<float>(scene->getComponent<RectTransformComponent>(area).width);
+    ASSERT_GT(areaW, 0.0f);
+    EXPECT_FLOAT_EQ(areaX, 110.0f) << "Handle Slide Area: 10 inside the 160-wide slider";
+
+    ui().eventOnPointerDown(areaX + areaW * 0.5f, 110);
+    EXPECT_NEAR(slider.getValue(), 0.5f, 1e-4f);
+    ui().eventOnPointerMove(areaX + areaW * 0.5f, 110);
+    ui().eventOnPointerMove(areaX + areaW + 40.0f, 110);
+    EXPECT_FLOAT_EQ(slider.getValue(), 1.0f);
+    ui().eventOnPointerMove(areaX - 40.0f, 110);
+    EXPECT_FLOAT_EQ(slider.getValue(), 0.0f);
+    ui().eventOnPointerUp(areaX - 40.0f, 110);
+    ASSERT_EQ(changes.size(), 3u) << "once per change (the move to the same place changes nothing)";
+    EXPECT_NEAR(changes[0], 0.5f, 1e-4f);
+    EXPECT_FLOAT_EQ(changes[2], 0.0f);
+
+    // on the Handle (now at 0.5): no jump; the drag keeps the 5 units it took off its centre
+    slider.setValueWithoutNotify(0.5f);
+    frame();
+    frame();
+    changes.clear();
+    const float centre = areaX + areaW * 0.5f;
+    ui().eventOnPointerDown(centre + 5.0f, 110);
+    EXPECT_FLOAT_EQ(slider.getValue(), 0.5f);
+    EXPECT_TRUE(changes.empty());
+    ui().eventOnPointerMove(centre + 5.0f + areaW * 0.25f, 110);
+    EXPECT_NEAR(slider.getValue(), 0.75f, 1e-4f);
+    ui().eventOnPointerUp(centre + 5.0f + areaW * 0.25f, 110);
+
+    // Right To Left: the pointer near the left end is near the maximum
+    slider.setDirection(SliderDirection::RIGHT_TO_LEFT);
+    frame();
+    frame();
+    ui().eventOnPointerDown(areaX + areaW * 0.1f, 110);
+    EXPECT_NEAR(slider.getValue(), 0.9f, 1e-4f);
+    ui().eventOnPointerUp(areaX + areaW * 0.1f, 110);
+
+    // not interactable: a press changes nothing
+    slider.setInteractable(false);
+    changes.clear();
+    ui().eventOnPointerDown(areaX + areaW * 0.5f, 110);
+    ui().eventOnPointerMove(areaX + areaW * 0.2f, 110);
+    ui().eventOnPointerUp(areaX + areaW * 0.2f, 110);
+    EXPECT_TRUE(changes.empty());
+    EXPECT_NEAR(slider.getValue(), 0.9f, 1e-4f);
+}
+
+// Lua: value = fires once when it changed, setValueWithoutNotify never; a handler that sets the
+// value again stops when it is equal (Unity's guard); min/max re-clamp and notify; the
+// component's raw value needs no flag
+TEST_F(UIComponentsTest, SliderLuaValueNotifiesOnChangeOnly) {
+    Slider slider(scene);
+    start();
+    setScene("scn", scene);
+    lua("s = Slider(scn, " + std::to_string(slider.getEntity()) + "); n = 0; last = -1\n"
+        "s:getSliderComponent().onValueChanged:add('t', function(v) n = n + 1; last = v end)");
+    lua("s.value = 0.3");
+    EXPECT_EQ(lua("return n"), "1");
+    lua("s.value = 0.3");
+    EXPECT_EQ(lua("return n"), "1") << "an equal value calls nothing";
+    lua("s:setValueWithoutNotify(0.6)");
+    EXPECT_EQ(lua("return n"), "1");
+    EXPECT_EQ(lua("return math.abs(s.value - 0.6) < 1e-6"), "true");
+    lua("s.maxValue = 0.5");
+    EXPECT_EQ(lua("return n == 2 and last == 0.5"), "true") << "the new maximum clamps the value and says so";
+    // a handler setting the value: one more call, then the equal value stops it
+    lua("s:getSliderComponent().onValueChanged:add('again', function(v) s.value = 0.1 end)");
+    lua("s.value = 0.4");
+    EXPECT_EQ(lua("return n == 4 and math.abs(s.value - 0.1) < 1e-6"), "true") << lua("return n .. ' ' .. s.value");
+    // the component field: clamped and laid out at the next update, no callback
+    lua("s:getSliderComponent().value = 0.45");
+    frame();
+    EXPECT_EQ(lua("return n"), "4");
+    EXPECT_FLOAT_EQ(scene->getComponent<RectTransformComponent>(slider.getHandleRect()).anchorPointLeft, 0.9f);
+}
+
+// #1004: a Scrollbar's step written through its component from Lua moves the bar with no
+// needUpdateScrollbar (what the Dou port had to add by hand)
+TEST_F(UIComponentsTest, ScrollbarComponentStepFromLuaMovesTheBar) {
+    start();
+    setScene("scn", scene);
+    lua("sb = Scrollbar(scn); sb:setSize(20, 200); sb.barSize = 0.25; sb.barColor = Vector4(1, 1, 1, 1)");
+    frame();
+    const Entity bar = static_cast<Entity>(std::stoul(lua("return sb:getBarObject().entity")));
+    const float before = scene->getComponent<RectTransformComponent>(bar).anchorPointTop;
+    lua("sb:getScrollbarComponent().step = 1");
+    frame();
+    EXPECT_GT(scene->getComponent<RectTransformComponent>(bar).anchorPointTop, before + 0.5f) << "the bar went to the end";
 }
 
 }  // namespace UIComponentsTest_cpp
