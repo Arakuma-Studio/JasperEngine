@@ -1507,6 +1507,10 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/PostProcessingProfileAssets.cpp
 
     ${EDITOR_DIR}/window/InspectorWindow.cpp
+    ${EDITOR_DIR}/window/InspectorWindowPropertyRow.cpp
+    ${EDITOR_DIR}/window/InspectorWindowScene.cpp
+    ${EDITOR_DIR}/window/InspectorWindowComponents.cpp
+    ${EDITOR_DIR}/window/InspectorWindowRenderers.cpp
     ${EDITOR_DIR}/window/InspectorWindowClips.cpp
     ${EDITOR_DIR}/window/InspectorSplines.cpp
     ${EDITOR_DIR}/window/InputActionsWindow.cpp
