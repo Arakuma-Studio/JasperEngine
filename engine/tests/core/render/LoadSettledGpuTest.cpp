@@ -11,12 +11,17 @@
 
 #include "Engine.h"
 #include "Scene.h"
+#include "component/LineRendererComponent.h"
 #include "component/ModelComponent.h"
+#include "component/TrailRendererComponent.h"
 #include "object/Camera.h"
 #include "object/Mesh.h"
 #include "object/Model.h"
 #include "object/Primitive.h"
+#include "object/TrailRenderer.h"
 #include "subsystem/RenderSystem.h"
+
+#include "sokol_gfx.h"
 
 #include <gtest/gtest.h>
 
@@ -71,6 +76,30 @@ TEST_F(LoadSettledGpu, AMissingModelAndAnEmptyMeshDoNotKeepTheSceneLoading){
            }();
     EXPECT_TRUE(system->describeNotLoaded().empty());
     EXPECT_FALSE(model.needUpdateModel) << "the failed load is over, not retried";
+}
+
+TEST_F(LoadSettledGpu, ATrailCanGrowWhileItsTextureIsPending){
+    JASPER_REQUIRE_GPU();
+    const auto surface = std::make_shared<Framebuffer>();
+    TrailRenderer trail(&scene);
+    auto& component = trail.getComponent<TrailRendererComponent>();
+    component.shaderTextures.emplace_back(LINE_BASE_TEXTURE_UNIFORM, Texture(surface.get()));
+
+    // An uncreated framebuffer keeps the first load waiting at the texture binding.
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return !component.libraryBindings.textures.empty(); }));
+    ASSERT_FALSE(component.loaded);
+
+    // Check the allocation before any draw can read past it. Leave indexCount zero.
+    auto& ribbon = component.ribbon;
+    ribbon.vertices.resize(128);
+    ribbon.indices.resize(384);
+    surface->setWidth(16);
+    surface->setHeight(16);
+    surface->create();
+    ASSERT_TRUE(surface->isCreated());
+    ASSERT_TRUE(render()->loadTrail(trail.getEntity(), component, render()->getScenePipelines()));
+    EXPECT_GE(sg_query_buffer_size(component.buffer.getRender()->backend.get()), ribbon.vertices.size() * sizeof(LineRibbonVertex));
+    EXPECT_GE(sg_query_buffer_size(ribbon.indexBuffer.getRender()->backend.get()), ribbon.indices.size() * sizeof(uint16_t));
 }
 
 }  // namespace LoadSettledGpuTest_cpp
