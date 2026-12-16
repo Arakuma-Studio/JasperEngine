@@ -147,12 +147,35 @@ std::vector<std::string> androidnative::stripArguments(const NativeTools& tools,
     return {tools.llvmStrip.string(), "--strip-unneeded", "-o", output.string(), input.string()};
 }
 
-std::vector<std::string> androidnative::debugMetadataArguments(const NativeTools& tools, const fs::path& input, const fs::path& output) {
-    return {tools.llvmObjcopy.string(), "--only-keep-debug", input.string(), output.string()};
+bool androidnative::isDebugSymbolsLevel(const std::string& level) {
+    return level == DEBUG_SYMBOLS_FULL || level == DEBUG_SYMBOLS_SYMBOL_TABLE || level == DEBUG_SYMBOLS_NONE;
 }
 
-std::string androidnative::debugMetadataPath(const std::string& abi, const std::string& library) {
-    return "com.android.tools.build.debugsymbols/" + abi + "/" + library + ".dbg";
+std::string androidnative::gradleDebugSymbolLevel(const std::string& level) {
+    if (level == DEBUG_SYMBOLS_SYMBOL_TABLE) return "SYMBOL_TABLE";
+    if (level == DEBUG_SYMBOLS_NONE) return "NONE";
+    return "FULL";
+}
+
+std::string androidnative::gradleDebugSymbolLevelLine(const std::string& level) {
+    return "debugSymbolLevel = '" + gradleDebugSymbolLevel(level) + "'";
+}
+
+bool androidnative::bundlesDebugMetadata(const std::string& level, bool development, bool appBundle, bool buildAndRun) {
+    return !development && appBundle && !buildAndRun && gradleDebugSymbolLevel(level) != "NONE";
+}
+
+std::vector<std::string> androidnative::debugMetadataArguments(const NativeTools& tools, const fs::path& input, const fs::path& output,
+                                                               const std::string& level) {
+    return {tools.llvmObjcopy.string(), level == DEBUG_SYMBOLS_SYMBOL_TABLE ? "--strip-debug" : "--only-keep-debug", input.string(), output.string()};
+}
+
+std::string androidnative::debugMetadataFile(const std::string& library, const std::string& level) {
+    return library + (level == DEBUG_SYMBOLS_SYMBOL_TABLE ? ".sym" : ".dbg");
+}
+
+std::string androidnative::debugMetadataPath(const std::string& abi, const std::string& library, const std::string& level) {
+    return "com.android.tools.build.debugsymbols/" + abi + "/" + debugMetadataFile(library, level);
 }
 
 bool androidnative::readPrefabPackage(const fs::path& root, PrefabPackage& package, std::string& error) {

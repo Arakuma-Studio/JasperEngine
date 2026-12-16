@@ -200,3 +200,27 @@ async def test_create_audio_source_spatial_blend(ed: Editor):
         ed.check_eq(values[0], [False, 0, True], "sound3D, spatialBlend, getGameObject")
     finally:
         await stop(ed)
+
+
+async def test_pitch_shifter_group(ed: Editor):
+    """S97 REQ-48, REQ-51, REQ-53: Unity's Pitch Shifter as a group effect: its pitch, the average delay it adds in
+    latency_ms (none at pitch 1), the valid parameters in an error, and one undo step per edit."""
+    before = (ed.project / MIXER).read_text()
+    r = await ed.call("audio_mixer", action="edit", ops=[
+        {"op": "add_group", "name": "Demon"},
+        {"op": "add_effect", "group": "Demon", "type": "Pitch Shifter", "params": {"pitch": 0.75}},
+    ])
+    demon = [g for g in r["groups"] if g["name"] == "Demon"][0]
+    ed.check_eq([e["type"] for e in demon["effects"]], ["pitchshift"], "Unity's name adds a pitchshift")
+    ed.check_eq(demon["effects"][0]["params"]["pitch"], 0.75, "its pitch")
+    ed.check(15 <= demon["latency_ms"] <= 25, f"its average delay: {demon['latency_ms']} ms")
+    await ed.check_error("audio_mixer", action="edit",
+                         ops=[{"op": "set_effect", "group": "Demon", "type": "pitchshift", "params": {"semitones": -5}}],
+                         contains="pitch")
+    r = await ed.call("audio_mixer", action="edit", ops=[
+        {"op": "set_effect", "group": "Demon", "type": "pitchshift", "params": {"pitch": 1}}])
+    demon = [g for g in r["groups"] if g["name"] == "Demon"][0]
+    ed.check_eq(demon["latency_ms"], 0, "at pitch 1 it is off: no delay")
+    await ed.call("undo", scope="project")
+    await ed.call("undo", scope="project")
+    ed.check_eq((ed.project / MIXER).read_text(), before, "two undos restore the file")

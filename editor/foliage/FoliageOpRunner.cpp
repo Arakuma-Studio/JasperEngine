@@ -657,7 +657,9 @@ void editor::FoliageOpRunner::commit() {
         outcome.error = "The Terrain went away while its operation ran.";
     } else if (!outcome.result.ok) {
         outcome.error = outcome.result.error;
-    } else if (!request.dryRun) {
+    } else if (!request.dryRun && !outcome.cancelled) {
+        // a cancel that won applies nothing, as on a World: a scatter that stops can still leave an
+        // ok result of what ran before it, and the outcome says cancelled
         Scene* scene = sceneProject->scene;
         TerrainComponent& terrain = scene->getComponent<TerrainComponent>(request.terrain);
         FoliageSystem* foliage = scene->getSystem<FoliageSystem>().get();

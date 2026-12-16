@@ -6,6 +6,7 @@
 #include "Log.h"
 #include "asset/AssetMap.h"
 #include "audio/AudioCapture.h"
+#include "audio/AudioClock.h"
 #include "audio/AudioImport.h"
 #include "audio/AudioMixer.h"
 #include "audio/ClipSource.h"
@@ -125,6 +126,9 @@ namespace {
         // the section playing: from its report, entered in the frame whose mix holds its start
         Begun section;
         bool entered = false;
+        // the one before it: the smooth position trails the mix by up to a block, into it
+        Begun previous;
+        bool hasPrevious = false;
         // the next beat to call back in it
         int64_t nextBeat = 0;
         // the section numbers Audio.advanceMusic shortened
@@ -234,6 +238,25 @@ namespace {
         return seconds > 0.0 ? (uint64_t)std::llround(seconds * track.rate) : 0;
     }
 
+    // the track frames played so far as a picture should show them (Audio.getMusicSmoothPosition, #1201): the
+    // last mix's block run through on the steady clock, so it moves between device callbacks. The exact
+    // count where the mix runs on this thread in step with the frame (the deterministic and null drivers),
+    // and before the voice stamped a block (the first ask, a new track): AudioSmoothClock::position.
+    uint64_t smoothPlayedFrames(const Track& track){
+        if (AudioSystem::isDeterministic() || !track.stream) return playedFrames(track);
+        track.stream->wantBlocks();
+        // the block and the position in one hold of the mutex the mix writes both under: a mix
+        // between two reads would pair a block with a position it does not end at
+        SoLoud::Soloud& engine = soloud();
+        engine.lockAudioMutex_internal();
+        const int voice = engine.getVoiceFromHandle_internal(track.handle);
+        const double cursor = voice >= 0 && engine.mVoice[voice] ? (double)engine.mVoice[voice]->mStreamPosition : 0.0;
+        const AudioMixedBlock block = track.stream->lastBlock();
+        engine.unlockAudioMutex_internal();
+        const double seconds = AudioSmoothClock::position(block, cursor, AudioSmoothClock::now()) - track.delayStream;
+        return seconds > 0.0 ? (uint64_t)std::llround(seconds * track.rate) : 0;
+    }
+
     // source frames to output frames, and back
     int64_t toOutput(const Track& track, double frames){
         return (int64_t)std::llround(frames * (double)track.outputRate / ((double)track.rate * (double)track.speed));
@@ -264,9 +287,11 @@ namespace {
         musicLine(action, track, [](auto&) {});
     }
 
-    // the section the reports say plays at track frame `frame`, and its first frame
-    const Begun* sectionAt(const Track& track, uint64_t frame){
+    // the section the reports say plays at track frame `frame`, and its first frame; `trailing`: a frame
+    // before the section entered is the previous one's (the smooth position)
+    const Begun* sectionAt(const Track& track, uint64_t frame, bool trailing = false){
         const Begun* found = track.entered ? &track.section : nullptr;
+        if (trailing && found && frame < found->startFrame && track.hasPrevious) found = &track.previous;
         for (const Begun& begun : track.begun) {
             if (begun.startFrame <= frame) found = &begun;
         }
@@ -445,6 +470,8 @@ namespace {
     }
 
     void enterSection(Track& track, const Begun& begun){
+        track.previous = track.section;
+        track.hasPrevious = track.entered;
         track.section = begun;
         track.entered = true;
         track.nextBeat = firstBeatIndex(gridOf(track, begun.clipIndex));
@@ -1002,31 +1029,48 @@ std::string MusicPlayer::current(){
     return liveTrack(currentTrack) ? currentTrack->name : std::string();
 }
 
+namespace {
+
+    // the music position at track frame `played`; `trailing` as sectionAt
+    std::optional<MusicPosition> musicPositionAt(const Track& track, uint64_t played, bool trailing){
+        const Begun* section = sectionAt(track, played, trailing);
+        if (!section) return std::nullopt;
+        const Grid grid = gridOf(track, section->clipIndex);
+        if (!grid.valid) return std::nullopt;
+        MusicPosition out;
+        out.section = section->index + 1;
+        out.bpm = grid.bpm;
+        out.beatsPerBar = grid.beatsPerBar;
+        const double beats = ((double)played - (double)section->startFrame - grid.firstBeat) / grid.framesPerBeat;
+        if (beats >= 0.0) {
+            const int64_t k = (int64_t)std::floor(beats);
+            out.bar = (int)(k / grid.beatsPerBar) + 1;
+            out.beat = (int)(k % grid.beatsPerBar) + 1;
+            out.beatFraction = beats - (double)k;
+        }
+        return out;
+    }
+
+}
+
 double MusicPlayer::time(){
     if (!liveTrack(currentTrack)) return 0.0;
     return (double)playedFrames(*currentTrack) / (double)currentTrack->rate;
 }
 
+double MusicPlayer::smoothTime(){
+    if (!liveTrack(currentTrack)) return 0.0;
+    return (double)smoothPlayedFrames(*currentTrack) / (double)currentTrack->rate;
+}
+
 std::optional<MusicPosition> MusicPlayer::position(){
     if (!liveTrack(currentTrack)) return std::nullopt;
-    const Track& track = *currentTrack;
-    const uint64_t played = playedFrames(track);
-    const Begun* section = sectionAt(track, played);
-    if (!section) return std::nullopt;
-    const Grid grid = gridOf(track, section->clipIndex);
-    if (!grid.valid) return std::nullopt;
-    MusicPosition out;
-    out.section = section->index + 1;
-    out.bpm = grid.bpm;
-    out.beatsPerBar = grid.beatsPerBar;
-    const double beats = ((double)played - (double)section->startFrame - grid.firstBeat) / grid.framesPerBeat;
-    if (beats >= 0.0) {
-        const int64_t k = (int64_t)std::floor(beats);
-        out.bar = (int)(k / grid.beatsPerBar) + 1;
-        out.beat = (int)(k % grid.beatsPerBar) + 1;
-        out.beatFraction = beats - (double)k;
-    }
-    return out;
+    return musicPositionAt(*currentTrack, playedFrames(*currentTrack), false);
+}
+
+std::optional<MusicPosition> MusicPlayer::smoothPosition(){
+    if (!liveTrack(currentTrack)) return std::nullopt;
+    return musicPositionAt(*currentTrack, smoothPlayedFrames(*currentTrack), true);
 }
 
 MusicPlayer::Status MusicPlayer::status(){
