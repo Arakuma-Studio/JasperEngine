@@ -120,6 +120,9 @@ namespace jasperengine::editor{
         // a terrain layer's Physics Material: its heightfield colliders take the layers again
         // (docs/specs/physics-gameplay-volumes.md R21)
         UpdateFlags_Terrain_Physics     = (uint64_t)1 << 59,
+        // a Scrollbar, Progress Bar or Slider field: it lays out again (its needUpdate flag) from any
+        // edit path, the Inspector, MCP or undo (#1004)
+        UpdateFlags_UI_Widget           = (uint64_t)1 << 60,
         // handlers that touch the whole scene, must be masked out when applying all flags
         UpdateFlags_SceneWide = UpdateFlags_Scene_Mesh_Reload | UpdateFlags_Scene_Mesh_Variant | UpdateFlags_Reflection_Probe_Recapture_All
     };
@@ -302,12 +305,14 @@ namespace jasperengine::editor{
         AreaEffectorComponent,
         AreaEffector2DComponent,
         SurfaceEffectorComponent,
-        SurfaceEffector2DComponent
+        SurfaceEffector2DComponent,
+        // Unity's UI Slider (docs/specs/ui-slider.md)
+        SliderComponent
     };
 
     // The last ComponentType: loops over every type (MCP lists, name lookups) run to it.
     // Move it with each new type appended above.
-    constexpr ComponentType LastComponentType = ComponentType::SurfaceEffector2DComponent;
+    constexpr ComponentType LastComponentType = ComponentType::SliderComponent;
     constexpr int ComponentTypeCount = static_cast<int>(LastComponentType) + 1;
     // (S12's name for it)
     constexpr ComponentType LAST_COMPONENT_TYPE = LastComponentType;

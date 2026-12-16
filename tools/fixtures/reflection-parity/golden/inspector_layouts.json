@@ -1153,6 +1153,22 @@
    "label": "Texture Scale",
    "path": "textureScaleFactor",
    "read_only": false
+  },
+  {
+   "component": "image",
+   "group": "Nine-patch rect",
+   "kind": "Float",
+   "label": "Pixels Per Unit Multiplier",
+   "path": "pixelsPerUnitMultiplier",
+   "read_only": false
+  },
+  {
+   "component": "image",
+   "group": "Nine-patch rect",
+   "kind": "Bool",
+   "label": "Children Inside Margins",
+   "path": "childrenInsideMargins",
+   "read_only": false
   }
  ],
  "camera#0": [
@@ -2933,6 +2949,30 @@
    "label": "Texture Scale",
    "path": "textureScaleFactor",
    "read_only": false
+  },
+  {
+   "component": "image",
+   "group": "Nine-patch rect",
+   "kind": "Float",
+   "label": "Pixels Per Unit Multiplier",
+   "path": "pixelsPerUnitMultiplier",
+   "read_only": false
+  },
+  {
+   "component": "image",
+   "group": "Nine-patch rect",
+   "kind": "Bool",
+   "label": "Children Inside Margins",
+   "path": "childrenInsideMargins",
+   "read_only": false
+  },
+  {
+   "component": "image",
+   "group": "Nine-patch rect",
+   "kind": "Bool",
+   "label": "Clip Children",
+   "path": "clipChildren",
+   "read_only": false
   }
  ],
  "input_field#0": [
@@ -3102,6 +3142,30 @@
    "kind": "Float",
    "label": "Texture Scale",
    "path": "textureScaleFactor",
+   "read_only": false
+  },
+  {
+   "component": "image",
+   "group": "Nine-patch rect",
+   "kind": "Float",
+   "label": "Pixels Per Unit Multiplier",
+   "path": "pixelsPerUnitMultiplier",
+   "read_only": false
+  },
+  {
+   "component": "image",
+   "group": "Nine-patch rect",
+   "kind": "Bool",
+   "label": "Children Inside Margins",
+   "path": "childrenInsideMargins",
+   "read_only": false
+  },
+  {
+   "component": "image",
+   "group": "Nine-patch rect",
+   "kind": "Bool",
+   "label": "Clip Children",
+   "path": "clipChildren",
    "read_only": false
   },
   {
@@ -5383,6 +5447,30 @@
    "read_only": false
   },
   {
+   "component": "image",
+   "group": "Nine-patch rect",
+   "kind": "Float",
+   "label": "Pixels Per Unit Multiplier",
+   "path": "pixelsPerUnitMultiplier",
+   "read_only": false
+  },
+  {
+   "component": "image",
+   "group": "Nine-patch rect",
+   "kind": "Bool",
+   "label": "Children Inside Margins",
+   "path": "childrenInsideMargins",
+   "read_only": false
+  },
+  {
+   "component": "image",
+   "group": "Nine-patch rect",
+   "kind": "Bool",
+   "label": "Clip Children",
+   "path": "clipChildren",
+   "read_only": false
+  },
+  {
    "component": "panel",
    "group": "",
    "kind": "LocalEntity",
@@ -6232,6 +6320,30 @@
    "kind": "Float",
    "label": "Texture Scale",
    "path": "textureScaleFactor",
+   "read_only": false
+  },
+  {
+   "component": "image",
+   "group": "Nine-patch rect",
+   "kind": "Float",
+   "label": "Pixels Per Unit Multiplier",
+   "path": "pixelsPerUnitMultiplier",
+   "read_only": false
+  },
+  {
+   "component": "image",
+   "group": "Nine-patch rect",
+   "kind": "Bool",
+   "label": "Children Inside Margins",
+   "path": "childrenInsideMargins",
+   "read_only": false
+  },
+  {
+   "component": "image",
+   "group": "Nine-patch rect",
+   "kind": "Bool",
+   "label": "Clip Children",
+   "path": "clipChildren",
    "read_only": false
   },
   {
@@ -7226,6 +7338,30 @@
    "kind": "Float",
    "label": "Texture Scale",
    "path": "textureScaleFactor",
+   "read_only": false
+  },
+  {
+   "component": "image",
+   "group": "Nine-patch rect",
+   "kind": "Float",
+   "label": "Pixels Per Unit Multiplier",
+   "path": "pixelsPerUnitMultiplier",
+   "read_only": false
+  },
+  {
+   "component": "image",
+   "group": "Nine-patch rect",
+   "kind": "Bool",
+   "label": "Children Inside Margins",
+   "path": "childrenInsideMargins",
+   "read_only": false
+  },
+  {
+   "component": "image",
+   "group": "Nine-patch rect",
+   "kind": "Bool",
+   "label": "Clip Children",
+   "path": "clipChildren",
    "read_only": false
   },
   {

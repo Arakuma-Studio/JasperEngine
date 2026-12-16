@@ -71,6 +71,7 @@
 #include "component/Rigidbody2DComponent.h"
 #include "component/RigidbodyComponent.h"
 #include "component/ScrollbarComponent.h"
+#include "component/SliderComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/Joint3DComponent.h"
 #include "component/ReflectionProbeComponent.h"
@@ -349,6 +350,7 @@ namespace luabridge
     template<> struct Stack<jasperengine::TextFontSizeUnit> : EnumWrapper<jasperengine::TextFontSizeUnit>{};
 
     template<> struct Stack<jasperengine::ScrollbarType> : EnumWrapper<jasperengine::ScrollbarType>{};
+    template<> struct Stack<jasperengine::SliderDirection> : EnumWrapper<jasperengine::SliderDirection>{};
     // ui-components: the Button's Selectable enums
     template<> struct Stack<jasperengine::ButtonTransition> : EnumWrapper<jasperengine::ButtonTransition>{};
     template<> struct Stack<jasperengine::NavigationMode> : EnumWrapper<jasperengine::NavigationMode>{};

@@ -715,6 +715,28 @@ CONSUMER_STEPS = 6   # include steps nearest_consumers walks before it gives up
 VENDORED = ("engine/libs/", "editor/libs/", "libs/")
 
 
+def vendored_library(path: str) -> str:
+    """The directory of the vendored library a path is in (libs/vorbis/), or ""."""
+    for prefix in VENDORED:
+        if path.startswith(prefix) and "/" in path[len(prefix):]:
+            return prefix + path[len(prefix):].split("/", 1)[0] + "/"
+    return ""
+
+
+def library_consumers(library: str, deps: dict[str, list[str]]) -> dict[str, str]:
+    """The sources outside the vendored libraries that include a file of this one, each with the first
+    such file: what the tree runs of the library's code, without a walk through its insides (CI's
+    compacted dumps keep the library's headers in its consumers' dependencies, not its own)."""
+    found = {}
+    for paths in deps.values():
+        if not paths or paths[0].startswith(VENDORED):
+            continue
+        included = next((p for p in paths[1:] if p.startswith(library)), None)
+        if included:
+            found.setdefault(paths[0], included)
+    return found
+
+
 def nearest_consumers(path: str, deps: dict[str, list[str]]) -> tuple[list[str], dict[str, str], int]:
     """A changed source the tree links but no test unit includes: the test units that include its
     nearest consumers (a source of the tree that includes it, through that source's own header, then
@@ -785,9 +807,27 @@ def select_tree(changes: Changes, plan: Plan, name: str, text: str, tree: Path) 
             units.append(f)
             why[f] = f
             suites = sorted(set(suites) | set(gtest_suites((ROOT / f).read_text(errors="replace"))))
+    # a vendored library's file: the library's consumers stand for it (PR #1257's libs/vorbis patch selected
+    # nothing, though the editor's audio cook runs that encoder under ASan)
+    stand_ins = []
+    for library in sorted({vendored_library(f) for f in cxx if f.endswith(CXX) and f not in changes.deleted} - {""}):
+        consumers = library_consumers(library, deps)
+        others = [s for s in sorted(consumers) if not is_test_source(s)]
+        stand_ins += others
+        through = {s: consumers[s] for s in consumers if is_test_source(s)}
+        select_units(others, deps, why=through)
+        for unit in sorted(set(through) - set(why)):
+            why[unit] = through[unit]
+            units.append(unit)
+            found = gtest_suites((ROOT / unit).read_text(errors="replace")) if (ROOT / unit).is_file() else []
+            suites = sorted(set(suites) | set(found))
+            plan.add_suites(name, found, "dependency", f"{unit} includes {through[unit]}, "
+                            + ("a file of " if unit in consumers else "a consumer of ") + library)
+        if consumers:
+            plan.unit_notes.append(f"{name}: {library} changed: {len(consumers)} source(s) outside it include it")
     # a linked source no test unit includes (a .cpp behind another one's header): its nearest consumers
     reached = set(why.values())
-    for f in cxx:
+    for f in cxx + sorted(set(stand_ins) - set(cxx)):
         if not f.endswith(CXX) or is_test_source(f) or f in changes.deleted or f.startswith(VENDORED) \
                 or reached.intersection(siblings(f)):
             continue

@@ -33,6 +33,8 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "mcp"))
 import check_changed as cc  # noqa: E402
 import coverage_map  # noqa: E402
+sys.path.append(str(HERE / "ci"))   # (after tools/: a tools/ci module never shadows a tools one)
+import plan_lanes  # noqa: E402
 
 REAL_ROOT = cc.ROOT
 
@@ -505,6 +507,73 @@ CMakeFiles/jasperengine.dir/core/Lone.cpp.o: #deps 1, deps mtime 1 (VALID)
         self.assertEqual(p.unit_core, ["Foo", "FooFixture", "FooParam"])
         self.assertEqual(p.unit_reasons["core"]["Foo"][0], "dependency")
         self.assertIn("nearest consumer", p.unit_reasons["core"]["Foo"][1])
+
+    def test_a_vendored_library_selects_its_consumers_tests(self):
+        # PR #1257 patched libs/vorbis/lib/psy.c and floor1.c: the editor's audio cook (AudioCook.cpp, which
+        # includes libvorbis's headers) runs that encoder in AudioCookTest's suites, under ASan too. Before,
+        # a vendored source was skipped: no unit or asan test ran. The library's insides are not walked
+        # (lpc.c includes psy.h, and is no consumer); a test unit that includes the library is one itself
+        editor = """\
+tests/CMakeFiles/jasperengine-editor-tests.dir/audio/AudioCookTest.cpp.o: #deps 2, deps mtime 1 (VALID)
+    /src/editor/tests/audio/AudioCookTest.cpp
+    /src/editor/audio/AudioCook.h
+
+tests/CMakeFiles/jasperengine-editor-tests.dir/audio/OggHeaderTest.cpp.o: #deps 2, deps mtime 1 (VALID)
+    /src/editor/tests/audio/OggHeaderTest.cpp
+    /src/libs/ogg/include/ogg/ogg.h
+
+tests/CMakeFiles/jasperengine-editor-tests.dir/OtherTest.cpp.o: #deps 2, deps mtime 1 (VALID)
+    /src/editor/tests/OtherTest.cpp
+    /src/editor/Other.h
+
+CMakeFiles/jasperengine-editor.dir/audio/AudioCook.cpp.o: #deps 4, deps mtime 1 (VALID)
+    /src/editor/audio/AudioCook.cpp
+    /src/editor/audio/AudioCook.h
+    /src/libs/vorbis/include/vorbis/vorbisenc.h
+    /src/libs/ogg/include/ogg/ogg.h
+
+CMakeFiles/vorbis_encoder.dir/libs/vorbis/lib/psy.c.o: #deps 1, deps mtime 1 (VALID)
+    /src/libs/vorbis/lib/psy.c
+
+CMakeFiles/vorbis_encoder.dir/libs/vorbis/lib/lpc.c.o: #deps 1, deps mtime 1 (VALID)
+    /src/libs/vorbis/lib/lpc.c
+"""
+        sources = {**SOURCES, "editor/tests/audio/AudioCookTest.cpp": "TEST(AudioResampler, A) {}\nTEST(AudioCook, B) {}\n",
+                   "editor/tests/audio/OggHeaderTest.cpp": "TEST(OggHeader, A) {}\n", "editor/tests/OtherTest.cpp": "TEST(Other, A) {}\n"}
+        tmp = Path(tempfile.mkdtemp(prefix="cc-vendored-"))
+        plans = {}
+        try:
+            cc.use_root(tmp)
+            for unit, text in sources.items():
+                (tmp / unit).parent.mkdir(parents=True, exist_ok=True)
+                (tmp / unit).write_text(text)
+            for files in (["libs/vorbis/lib/psy.c", "libs/vorbis/lib/floor1.c"], ["libs/ogg/src/framing.c"],
+                          ["libs/imgui/imgui.cpp"]):
+                p = plans[files[0]] = cc.Plan()
+                cc.plan_builds(files, p)
+                cc.plan_units(cc.Changes("b", "x", files), p, DEPS, editor)
+                plans[files[0]] = (p, cc.plan_document(cc.Changes("b", "x", files), p, "", None))
+        finally:
+            cc.use_root(REAL_ROOT)
+            shutil.rmtree(tmp, ignore_errors=True)
+        p, doc = plans["libs/vorbis/lib/psy.c"]
+        self.assertEqual((p.unit_core, p.unit_editor, p.unit_all), ([], ["AudioCook", "AudioResampler"], False))
+        self.assertEqual(p.unit_reasons["editor"]["AudioResampler"],
+                         ("dependency", "editor/tests/audio/AudioCookTest.cpp includes editor/audio/AudioCook.h, "
+                                        "a consumer of libs/vorbis/"))
+        # the PR's Check: the unit lane runs those suites, and the asan lane the same under ASan and UBSan
+        lanes = plan_lanes.decide("pull_request", doc, "", [], {}, {})
+        self.assertTrue(lanes["lanes"]["unit"]["run"] and lanes["lanes"]["asan"]["run"], lanes["lanes"])
+        self.assertEqual(lanes["asan_run"], {"core": False, "editor": True})
+        self.assertEqual(lanes["asan_filter"]["editor"], cc.suite_filter(["AudioCook", "AudioResampler"]))
+        # a test unit that includes the library itself, and the consumer's tests
+        p, _doc = plans["libs/ogg/src/framing.c"]
+        self.assertEqual(p.unit_editor, ["AudioCook", "AudioResampler", "OggHeader"])
+        self.assertEqual(p.unit_reasons["editor"]["OggHeader"],
+                         ("dependency", "editor/tests/audio/OggHeaderTest.cpp includes libs/ogg/include/ogg/ogg.h, "
+                                        "a file of libs/ogg/"))
+        # a library nothing in the tree includes: nothing
+        self.assertEqual(plans["libs/imgui/imgui.cpp"][0].unit_editor, [])
 
     def test_cmake_or_no_database_runs_every_unit_test(self):
         for files, deps in ((["engine/CMakeLists.txt"], (DEPS, DEPS)), (["engine/core/Foo.cpp"], (None, DEPS))):

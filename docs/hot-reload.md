@@ -28,7 +28,10 @@ that changed is listed again, keeping the selection, the scroll and a rename in 
 the asset database: an asset renamed or moved by git or the file manager keeps its GUID (with
 its `.meta`, or without it when the file is the only candidate for the meta left behind), so
 every reference to it, closed scenes included, still finds it. The database looks at the disk
-only when the watcher reports a change, or on **Assets > Refresh**.
+only when the watcher reports a change, or on **Assets > Refresh**. A `.meta` deleted while its file
+stays keeps the asset's GUID: the editor writes it again at the next save, **Assets > Refresh**,
+`sync_files`, commit or move, or when the project closes, never on its own while it watches the
+disk, so a folder being deleted file by file is left alone.
 
 The editor's own saves are not reported back as changes: saving a scene does not reload it,
 saving a material does not reload the submesh it came from (other submeshes linked to the same

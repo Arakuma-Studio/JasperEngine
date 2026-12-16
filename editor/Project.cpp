@@ -164,6 +164,7 @@
 #include "audio/AudioCapture.h"
 #include "audio/AudioMixer.h"
 #include "audio/AudioMixerDocument.h"
+#include "audio/Microphone.h"
 #include "audio/MusicPlayer.h"
 #include "audio/SoundEventLibrary.h"
 #include "audio/AudioImportRegistry.h"
@@ -2295,6 +2296,65 @@ int editor::Project::getBitmapTextCacheMiB() const{
     return bitmapTextCacheMiB;
 }
 
+void editor::Project::setUIDefaultFont(const std::string& path){
+    uiDefaultFont = path;
+    if (!settingsSnapshot) UISystem::setDefaultFont(uiDefaultFont);
+}
+
+bool editor::Project::normalizeUIDefaultFont(const std::string& input, std::string& out, std::string& error) const{
+    out.clear();
+    if (input.empty()) {
+        return true;
+    }
+    const fs::path assets = getAssetsPath().lexically_normal();
+    const fs::path given = FileUtils::pathFromUtf8(input);
+    std::error_code ec;
+    fs::path file;
+    for (const fs::path& candidate : {given.is_absolute() ? given : assets / given, projectPath / given}) {
+        if (fs::is_regular_file(candidate, ec)) {
+            file = candidate.lexically_normal();
+            break;
+        }
+    }
+    if (file.empty()) {
+        error = "\"" + input + "\" is no file of the project: give a .ttf or .otf path relative to the assets folder (e.g. fonts/Title.ttf).";
+        return false;
+    }
+    const fs::path relative = file.lexically_relative(assets);
+    if (relative.empty() || *relative.begin() == "..") {
+        error = "\"" + input + "\" is outside the assets folder: import the font into it first.";
+        return false;
+    }
+    std::string extension = FileUtils::pathToUtf8(file.extension());
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (extension != ".ttf" && extension != ".otf") {
+        error = "\"" + input + "\" is not a TrueType or OpenType font (.ttf, .otf); a bitmap font is named on each Text instead.";
+        return false;
+    }
+    out = FileUtils::pathToGenericUtf8(relative);
+    return true;
+}
+
+bool editor::Project::moveUIDefaultFontHint(const std::filesystem::path& oldPath, const std::filesystem::path& newPath){
+    if (projectPath.empty() || uiDefaultFont.empty()) {
+        return false;
+    }
+    const fs::path oldRelative = normalizeToProjectRelative(oldPath);
+    const fs::path newRelative = normalizeToProjectRelative(newPath);
+    if (oldRelative.empty() || newRelative.empty()) {
+        return false;
+    }
+    // the setting is assets-relative, the move project-relative
+    const fs::path current = normalizeToProjectRelative(getAssetsPath() / FileUtils::pathFromUtf8(uiDefaultFont));
+    fs::path moved;
+    if (current.empty() || !remapRelativePath(oldRelative, newRelative, current, moved)) {
+        return false;
+    }
+    setUIDefaultFont(FileUtils::pathToGenericUtf8((projectPath / moved).lexically_normal().lexically_relative(getAssetsPath().lexically_normal())));
+    saveProject();
+    return true;
+}
+
 bool editor::Project::isValidHtmlUiGlyphAtlasMiB(int mib){
     return mib == 0 || (mib >= minHtmlUiGlyphAtlasMiB && mib <= maxHtmlUiGlyphAtlasMiB);
 }
@@ -4392,6 +4452,10 @@ void editor::Project::resetPlayAudio(bool starting) const{
     else SoundPool::endPlayPins();
     if (starting) AudioImportRegistry::registerProject(*this);
     else AudioImportTable::clear();
+    // the microphone exists in a Play of a project that declares it, as in its builds; a real
+    // device opens only when a script starts a recording
+    Microphone::shutdown(Microphone::StopReason::PlayStopped);
+    Microphone::setDeclared(starting && !applicationSettings.microphoneUsageDescription.empty());
 }
 
 const editor::LoadingSettings& editor::Project::getLoadingSettings() const{
@@ -7544,6 +7608,7 @@ void editor::Project::resetConfigs() {
     setHtmlUiMsaaSamples(defaultHtmlUiMsaaSamples);
     setPixelsPerUnit(defaultPixelsPerUnit);
     setBitmapTextCacheMiB(0);
+    setUIDefaultFont("");
     setHtmlUiRenderSettings(HtmlUiRenderSettings());
     setDrawSubmissionSettings(DrawSubmissionSettings());
     setTransitionDefaults(jasperengine::pixelart::TransitionDefaults());
@@ -8518,6 +8583,8 @@ bool editor::Project::saveProjectFile(DegradedSavePolicy policy, SaveResult* out
     if (outcome) {
         *outcome = SaveResult::Failed;
     }
+    // the GUIDs it records have their metas on disk: a meta deleted alone is written now (no refresh writes it)
+    assetDatabase.writeMissingMetas();
     if (projectPath.empty()) {
         return false;
     }
@@ -9179,6 +9246,8 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
     if (outcome) {
         *outcome = SaveResult::Failed;
     }
+    // the GUIDs it records have their metas on disk: a meta deleted alone is written now (no refresh writes it)
+    assetDatabase.writeMissingMetas();
     if (!sceneProject || path.empty()) {
         return false;
     }

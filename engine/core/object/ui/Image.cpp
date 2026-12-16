@@ -186,6 +186,46 @@ float Image::getTextureScaleFactor() const{
     return img.textureScaleFactor;
 }
 
+void Image::setPixelsPerUnitMultiplier(float multiplier){
+    ImageComponent& img = getComponent<ImageComponent>();
+    // NaN and values below 0.01 take 0.01, as the Inspector's range does
+    const float value = multiplier >= 0.01f ? multiplier : 0.01f;
+
+    if (img.pixelsPerUnitMultiplier != value){
+        img.pixelsPerUnitMultiplier = value;
+        img.needUpdatePatches = true;
+        markChanged<ImageComponent>();
+    }
+}
+
+float Image::getPixelsPerUnitMultiplier() const{
+    return getComponent<ImageComponent>().pixelsPerUnitMultiplier;
+}
+
+void Image::setChildrenInsideMargins(bool inside){
+    ImageComponent& img = getComponent<ImageComponent>();
+    if (img.childrenInsideMargins != inside){
+        img.childrenInsideMargins = inside;
+        markChanged<ImageComponent>();
+    }
+}
+
+bool Image::isChildrenInsideMargins() const{
+    return getComponent<ImageComponent>().childrenInsideMargins;
+}
+
+void Image::setClipChildren(bool clip){
+    ImageComponent& img = getComponent<ImageComponent>();
+    if (img.clipChildren != clip){
+        img.clipChildren = clip;
+        markChanged<ImageComponent>();
+    }
+}
+
+bool Image::isClipChildren() const{
+    return getComponent<ImageComponent>().clipChildren;
+}
+
 void Image::setColor(Vector4 color){
     UIComponent& ui = getComponent<UIComponent>();
 

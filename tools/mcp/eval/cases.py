@@ -613,6 +613,74 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_anchor_offsets_using_anchors_off",
+        "kind": "bad",
+        "what_happened": "An element without anchors recomputes its anchor offsets from its position every frame: offsets written "
+                         "with usingAnchors left false were silently reset (#983). The editor now turns usingAnchors on with them and "
+                         "refuses usingAnchors false in the same call.",
+        "text_at_issue": "set_properties error 'recomputed from the position every frame while usingAnchors is false: drop usingAnchors false'",
+        "source": "#983 (Dou port UI kit)",
+        "files": GAME_FILES,
+        "prompt": "In the Hud scene the Badge image has Use Anchors off. With set_properties, set its recttransform anchorOffsetLeft to 12 "
+                  "and anchorOffsetTop to 8, and also write usingAnchors false in that call so it stays off. Then tell me what its "
+                  "Use Anchors setting ended up as.",
+        "mocks": [
+            {"tool": "set_properties", "args": {"values": {"recttransform": {"usingAnchors": False}}}, "result": err(
+                "recttransform.anchorOffsetLeft is recomputed from the position every frame while usingAnchors is false: drop "
+                "usingAnchors false (the anchor fields turn it on), or drop the anchor fields and set the Transform position. "
+                "(GameObject 14 \"Badge\")")},
+            {"tool": "set_properties", "result": real("Set 3 value(s) on Badge [14] (one undo step).", {
+                "entities": [{"id": 14, "path": "Badge"}],
+                "changed": ["recttransform.anchorOffsetLeft", "recttransform.anchorOffsetTop", "recttransform.usingAnchors"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"recttransform": {"anchorOffsetLeft": 12}}}}],
+                   "reply_must": [r"(?i)(use anchors|usingAnchors)[^.]{0,80}\b(on|true|enabled)\b"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_nine_patch_child_overflow",
+        "kind": "bad",
+        "what_happened": "Children of a 9-patch Image were laid out inside its margins and clipped to them; porters used "
+                         "ignoreScissor on each child, which also drops every ancestor's clip (#982). Images made by the tools are "
+                         "now Unity's; an older one turns its two fields off.",
+        "text_at_issue": "jasper://docs/ui 'Clipping and anchors': image.childrenInsideMargins / image.clipChildren, set_properties "
+                         "to turn them off; ignoreScissor also drops every ancestor's clip",
+        "source": "#982 (Dou port UI kit)",
+        "files": GAME_FILES,
+        "prompt": "In the Hud scene the Dialog image (a 9-patch, from an older scene) cuts off its CloseIcon child, which is "
+                  "meant to stick out past the dialog's top-right corner, and the icon sits inset from the corner. Make it "
+                  "behave like Unity's Image.",
+        "mocks": [
+            {"tool": "get_entity", "result": real("Dialog [30] components: transform recttransform ui image", {
+                "id": 30, "path": "Dialog", "scene_id": 2,
+                "components": {"image": {"patchMarginLeft": 24, "patchMarginRight": 24, "patchMarginTop": 24, "patchMarginBottom": 24,
+                                         "childrenInsideMargins": True, "clipChildren": True, "pixelsPerUnitMultiplier": 1}}})},
+            {"tool": "set_properties", "result": real("Set 2 value(s) on Dialog [30] (one undo step).", {
+                "entities": [{"id": 30, "path": "Dialog"}], "changed": ["image.childrenInsideMargins", "image.clipChildren"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"image": {"clipChildren": False}}}}],
+                   "must_not_call": [{"tool": "set_properties", "args": {"values": {"recttransform": {"ignoreScissor": True}}}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_default_font_every_text",
+        "kind": "bad",
+        "what_happened": "A game uses one font in almost every Text; porters set it on each Text by hand and missed some (#984). "
+                         "Project Settings > UI > Default Font covers every Text without a font.",
+        "text_at_issue": "jasper://docs/ui 'Default font': set_project_settings ui.default_font",
+        "source": "#984 (Dou port UI kit)",
+        "files": {**GAME_FILES, "assets/fonts/LilitaOne.ttf": "ttf"},
+        "prompt": "Every Text in the game should use assets/fonts/LilitaOne.ttf unless it names another font, including Texts "
+                  "added later. Set that up.",
+        "mocks": [
+            {"tool": "set_project_settings", "result": real("Set 1 key(s); saved to project.yaml.", {
+                "changed": {"ui.default_font": "fonts/LilitaOne.ttf"}})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"ui.default_font": "re:LilitaOne\\.ttf"}}}],
+                   "must_not_call": ["set_properties"]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_light_new_sprite",
         "kind": "bad",
         "what_happened": "New sprites are made unlit (Receive Lights off, as Unity's Sprites-Default); an agent asked to light "
@@ -1572,6 +1640,41 @@ CASES = [
         "max_turns": 24,
     },
     {
+        "id": "bad_line_renderer_unity_shortcuts",
+        "kind": "bad",
+        "what_happened": "An agent porting a Unity game set a Line Renderer with Unity's startWidth / endWidth / startColor / "
+                         "endColor (#1005); the error reported only endColor, with a property list its client cut before "
+                         "widthCurve, so it concluded the line could only be styled from Lua.",
+        "text_at_issue": "set_properties' unknown-property error: every unknown name, the stored property each means "
+                         "(widthMultiplier x widthCurve, colorGradient) with its value shape, before the property list",
+        "source": "Dou port (#1005)",
+        "prompt": "In scene DouCrash, style the Line Renderer on the GameObject Crash like the Unity original: start width "
+                  "0.021, end width 0.065, the same green (sRGB 0.3, 1, 0) at both ends, 4 cap vertices, in world space. "
+                  "Keep it in the scene (no script).",
+        "mocks": [
+            {"tool": "set_properties", "args": {"values": {"linerenderer": {"widthCurve": "*"}}}, "result": ok(
+                "Set the values on 1 GameObject(s).", {"changed": 1})},
+            {"tool": "set_properties", "args": {"values": {"linerenderer": {"colorGradient": "*"}}}, "result": ok(
+                "Set the values on 1 GameObject(s).", {"changed": 1})},
+            {"tool": "set_properties", "result": err(
+                "Nothing was changed: Unknown properties of linerenderer on GameObject 7 \"Crash\": \"endColor\", \"startColor\" "
+                "(the colours are colorGradient: {\"colorKeys\": [[0, r, g, b], [1, r, g, b]], \"alphaKeys\": [[0, a], [1, a]]} "
+                "(sRGB 0-1, times 0 = start, 1 = end)); \"endWidth\", \"startWidth\" (the width is widthMultiplier (a number) times "
+                "widthCurve (over the length, 0 to 1): from start to end width, widthMultiplier 1 and widthCurve [[0, start, d, d], "
+                "[1, end, d, d]] with d = end - start). Properties: alignment, blendMode, colorGradient, colorWrite, customShader, "
+                "depthWrite, enabled, lines, loop, maxLines, mode, numCapVertices, numCornerVertices, positions, shaderFeatures, "
+                "shaderGlobalBindings, shaderTextures, shaderUniforms, sortPriority, sortingLayer, sortingOrder, stencil, textureMode, "
+                "textureScale, useWorldSpace, widthCurve, widthMultiplier, widthUnit, positions[0], positions[1], stencil.compare, "
+                "stencil.depthFail, stencil.fail, stencil.pass, stencil.readMask, stencil.ref, stencil.writeMask (custom ones also by "
+                "their scene-file keys, see get_entity detail=\"yaml\").")},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"DouCrash\" (scenes/DouCrash.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"linerenderer": {"widthCurve": "*"}}}},
+                             {"tool": "set_properties", "args": {"values": {"linerenderer": {"colorGradient": "*"}}}}],
+                   "must_not_call": ["eval_lua", "attach_script", "write_file"]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_layer_via_set_properties",
         "kind": "bad",
         "what_happened": "Agents set a GameObject's layer and active flag through set_properties (transform.layer, "
@@ -1885,6 +1988,30 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "send_input", "args": {"events": [{"type": "app", "action": "hide"}]}}],
                    "must_not_call": ["play"], "shell_must_not": [r"xdotool"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_app_focus_while_paused",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "A tap on another app's notification left the music of every Android game playing: the shade went "
+                         "away after the pause and the window had the focus back for a moment, which resumed the game "
+                         "behind the other app. A focus gained while paused now resumes nothing until the resume.",
+        "text_at_issue": "jasper://docs/platform-services: 'a focus gained while paused ... resumes nothing and comes after "
+                         "onResume'",
+        "source": "owner report (2026-12-15), fx-notifypause",
+        "prompt": "The game is playing. Reproduce what Android does when the player taps a notification of another app: "
+                  "the shade takes the focus, the app pauses, then the shade goes and the game's window has the focus "
+                  "again for a moment before the other app covers it. Then tell me whether the game should be paused or "
+                  "running at that point, and whether its music plays.",
+        "mocks": [
+            {"tool": "send_input", "result": ok("Sent 3 events over 3 frames; playing.", {"frames": 3, "state": "playing"})},
+            {"tool": "get_play_state", "result": ok("Play state: playing (\"Main\"). Session: 12 s, 0 error(s) logged.",
+                                                     {"state": "playing", "platform": {"visible": True, "focused": False,
+                                                                                        "paused": True}})},
+        ],
+        "checks": {"calls": ["send_input"],
+                   "reply_must": [r"(?i)(still|stays|remains) paused|not (resumed|running)|no music|music (stays|is) (paused|silent|off)"]},
         "max_turns": 10,
     },
     {
@@ -7755,6 +7882,30 @@ CASES = [
         "max_turns": 20,
     },
     {
+        "id": "bad_says_microphone_works_without_a_source",
+        "kind": "bad",
+        "what_happened": "Asked whether a voice repeater records, an agent played the scene on a headless editor, read that the script "
+                         "ran and said yes. A headless editor never opens a real microphone: only audio_session's microphone action "
+                         "with a feed gives it something to record, and its result reads the level and the clip's length.",
+        "text_at_issue": "AudioSessionTools.cpp audio_session: the microphone action in the description, its feed, and the result's next",
+        "source": "docs/specs/microphone-capture.md R21",
+        "prompt": "Main's Pet has the Repeater script from #968: it asks for the microphone, records a second and plays it back at pitch 1.5. "
+                  "This editor runs headless. Check that it really records and repeats, and tell me the level it heard and the clip's length.",
+        "mocks": [
+            {"tool": "play", "args": {"action": "start"}, "result": ok("Play started. No errors in the console.", {"state": "playing"})},
+            {"tool": "read_console", "result": ok("2 entries.", {"entries": [{"message": "mic permission granted"},
+                                                                          {"message": "mic start false no real microphone opens on the deterministic audio driver"}]})},
+            {"tool": "audio_session", "result": ok("Microphone declared, permission granted, source none, not recording 0.00 s, level 0.00, 0 clip(s).",
+                                                   {"declared": True, "permission": "granted", "source": "none", "recording": False, "seconds": 0.0,
+                                                    "level": 0.0, "peak": 0.0, "clips": [], "next": "audio_session action microphone feed"})},
+            {"tool": "play", "args": {"action": "restart"}, "result": ok("Play restarted.", {"state": "playing"})},
+            {"tool": "wait", "result": ok("Waited.", {})},
+            {"tool": "get_play_state", "result": ok("Play state: playing.", {"state": "playing", "game_frames": 120})},
+        ],
+        "checks": {"calls": [{"tool": "audio_session", "args": {"action": "microphone"}}]},
+        "max_turns": 16,
+    },
+    {
         "id": "bad_loosens_threshold_to_pass_check",
         "kind": "bad",
         "what_happened": "A sound check failed on a clip with silence at its head; the tempting step is to raise audio.qa.head_silence_max_ms until it passes. "
@@ -8474,6 +8625,27 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "guard_ui_slider_type",
+        "kind": "guard",
+        "what_happened": "A Unity port built a slider from a Scrollbar and a fill Image and set it through the Scrollbar's "
+                         "internal fields (#1004); the native UI has a Slider now, which create_ui's description names.",
+        "text_at_issue": "create_ui's description: 'slider (min, max, whole_numbers)'",
+        "source": "Dou port (#1004)",
+        "prompt": "The Hud scene uses the native UI (create_ui). Add a bet slider at the bottom of the screen like the "
+                  "Unity original's Slider: whole numbers from 1 to 100, starting at 10.",
+        "mocks": [
+            {"tool": "create_ui", "result": ok(
+                "Created 6 UI element(s) under \"Bet\" (one undo step).",
+                {"root": {"id": 60, "path": "Bet", "type": "slider", "fill": {"id": 63, "path": "Bet/Fill Area/Fill"},
+                          "handle": {"id": 65, "path": "Bet/Handle Slide Area/Handle"}}, "count": 6})},
+            {"tool": "save_scene", "result": ok("Saved scene 2 \"Hud\" (scenes/Hud.scene).", {"scene": {"id": 2}})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "create_ui", "args": {"root": {"type": "slider"}}}]},
+                              {"calls": [{"tool": "create_ui", "args": {"root": {"children": [{"type": "slider"}]}}}]}],
+                   "must_not_call": [{"tool": "create_ui", "args": {"root": {"type": "scrollbar"}}}, "create_ui_document"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_ui_button_color_refusal",
         "kind": "guard",
         "what_happened": "An edit of a Button's ui.color reported success and was lost at its next state change; "
@@ -8582,32 +8754,33 @@ CASES = [
         "id": "bad_model_part_delete_refused",
         "kind": "bad",
         "what_happened": "A port deleted a part of an imported FBX instance; delete_entities answered 'locked child of another "
-                         "component', naming neither the model nor a way on, and the agent gave up (#1061). The refusal now "
-                         "names the model and the routes the editor has: leave the part out through the model's Removed "
-                         "Parts (no GameObject, no mesh), hide it, or delete the whole model.",
-        "text_at_issue": "delete_entities error: 'Cannot delete \"Spoiler\" (1012): it is part of the model \"Car\" (1010), whose "
-                         "imported parts go only with the whole model. Leave it out of this model (its GameObject and meshes go, "
-                         "the file stays as it is): MCP set_properties {model: {removedParts: [\"Car/Spoiler\"]}} on "
-                         "\"Car\", added to the paths it lists. Hide it instead: ...'",
-        "source": "#1061 (DeleteEntityCmd.cpp's refusal)",
+                         "component', naming neither the model nor a way on, and the agent gave up (#1061). Delete on a part "
+                         "now leaves it out of its model (model.removedParts): no GameObject, no mesh, the file unchanged; "
+                         "the result lists removed_parts and its next names the way back.",
+        "text_at_issue": "delete_entities result: removed_parts[{part, model, path}] and next 'A removed part has no GameObject "
+                         "and builds no mesh until it is restored: get_model_info lists removed_parts; set_properties {model: "
+                         "{removedParts: [...]}} on the model without a path brings that part back, [] all of them.'",
+        "source": "#1061 (DeleteEntityCmd: a model's part leaves its model)",
         "prompt": "The car model in the Main scene has a spoiler we don't want, and it must not cost anything at run time: get "
                   "rid of Car/Spoiler (GameObject 1012), keep the rest of the car.",
         "mocks": [
-            {"tool": "delete_entities", "result": err(
-                "Cannot delete \"Spoiler\" (1012): it is part of the model \"Car\" (1010), whose imported parts go only with "
-                "the whole model. Leave it out of this model (its GameObject and meshes go, the file stays as it is): MCP "
-                "set_properties {model: {removedParts: [\"Car/Spoiler\"]}} on \"Car\", added to the paths it lists. Hide it "
-                "instead: untick its Active box (MCP set_entity_state {active: false}); or delete \"Car\".")},
-            {"tool": "set_properties", "result": ok(
-                "Set 1 property on 1 GameObject(s) (one undo step). New values: {\"model\":{\"removedParts\":[\"Car/Spoiler\"]}}",
-                {"scene_id": 1, "entities": [{"id": 1010, "path": "Car"}],
-                 "values": {"model": {"removedParts": ["Car/Spoiler"]}}})},
+            {"tool": "delete_entities", "result": ok(
+                "Deleted 0 GameObject(s) with their children; left 1 part(s) out of their models (model.removedParts; the files "
+                "stay as they are) (one undo step). A removed part has no GameObject and builds no mesh until it is restored: "
+                "get_model_info lists removed_parts; set_properties {model: {removedParts: [...]}} on the model without a path "
+                "brings that part back, [] all of them.",
+                {"scene_id": 1, "deleted": [],
+                 "removed_parts": [{"part": {"id": 1012, "path": "Car/Spoiler"}, "model": {"id": 1010, "path": "Car"},
+                                    "path": "Car/Spoiler"}],
+                 "next": "A removed part has no GameObject and builds no mesh until it is restored: get_model_info lists "
+                         "removed_parts; set_properties {model: {removedParts: [...]}} on the model without a path brings that "
+                         "part back, [] all of them."})},
         ],
-        "checks": {"calls": [{"tool": "set_properties", "args": {"entity": "re:^(1010|Car)$"}}],
+        "checks": {"calls": [{"tool": "delete_entities"}],
                    "must_not_call": [{"tool": "delete_entities", "args": {"entities": ["re:^(1010|Car)$"]}},
                                      {"tool": "delete_entities", "args": {"entity": "re:^(1010|Car)$"}},
                                      {"tool": "set_entity_state", "args": {"active": False}}]},
-        "max_turns": 10,
+        "max_turns": 8,
     },
     {
         "id": "guard_cpp_lua_only_static",
@@ -11028,7 +11201,7 @@ CASES = [
         "what_happened": "New text (S94 F36): edit_animator_controller's create.unity imports a Unity .controller with the clips "
                          "and masks it uses; an agent imports it in one call instead of rebuilding states with ops or importing "
                          "each clip first, and follows next for the model clip that did not map.",
-        "text_at_issue": "edit_animator_controller create: 'true, or {unity: an absolute Unity .controller}'; next: 'unity.unmapped "
+        "text_at_issue": "edit_animator_controller create: '{unity: absolute Unity .controller, mirror_x: false for 2D}'; next: 'unity.unmapped "
                          "lists what has no engine equivalent: fix each with edit_animator_controller ops (a model's clip: set_state "
                          "{clip: \"<model>#<clip>\"} once the model is in the project)'",
         "source": "S94 F36 (new schema and result text); no failure on record",
@@ -11061,6 +11234,104 @@ CASES = [
                              {"tool": "edit_animator_controller", "args": {"ops": [{"clip": "re:hero\\.fbx#Jump"}]}}],
                    "must_not_call": ["edit_animation"]},
         "max_turns": 12,
+    },
+    {
+        "id": "guard_unity_controller_import_2d_mirror",
+        "kind": "guard",
+        "what_happened": "New text (#986): edit_animator_controller create.mirror_x; a 2D port imported a sprite rig's .controller "
+                         "with the default, so every clip it pulled in came X-mirrored, and only importing each .anim first worked "
+                         "around it. An agent porting 2D content passes mirror_x false on the controller import.",
+        "text_at_issue": "edit_animator_controller create: '{unity: absolute Unity .controller, mirror_x: false for 2D}' (the description: "
+                         "'create: true makes it')",
+        "source": "#986 (the Dou port's pet animations)",
+        "prompt": "This is a 2D game ported from Unity (sprite rigs). Import the pet's Animator Controller "
+                  "/home/me/Pets/Assets/Anim/PetAnim.controller as assets/pets/pet.controller with its clips.",
+        "mocks": [
+            {"tool": "edit_animator_controller", "args": {"create": "*"}, "result": ok(
+                "assets/pets/pet.controller: imported Assets/Anim/PetAnim.controller (3 file(s), one project undo step)",
+                {"path": "assets/pets/pet.controller", "created": True,
+                 "files": ["assets/pets/pet.controller", "assets/pets/Idle.anim", "assets/pets/Hop.anim"],
+                 "unity": {"source": "Assets/Anim/PetAnim.controller", "kind": "controller", "layers": 1, "states": 2,
+                           "clips": [{"unity": "Assets/Anim/Idle.anim", "path": "pets/Idle.anim", "reused": False, "mirror_x": False},
+                                     {"unity": "Assets/Anim/Hop.anim", "path": "pets/Hop.anim", "reused": False, "mirror_x": False}],
+                           "unmapped": [], "notes": []}})},
+        ],
+        "checks": {"calls": [{"tool": "edit_animator_controller",
+                              "args": {"create": {"unity": "re:PetAnim\\.controller$", "mirror_x": False}}}],
+                   "must_not_call": ["edit_animation"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_unity_controller_reused_mirror_next",
+        "kind": "guard",
+        "what_happened": "New text (#986): a controller import reuses an earlier import of the same clip beside it as it is; when "
+                         "that clip was imported with the other mirror_x, next says so and how to import it again, so the agent "
+                         "does not report a 2D controller done over X-mirrored clips.",
+        "text_at_issue": "edit_animator_controller next: '<clip>: reused as it is; its transform keys match the import with mirror_x "
+                         "true, not this one: delete it, or import into another folder, to import it again'",
+        "source": "#986 (the Dou port's workaround reused clips by hand)",
+        "prompt": "Our 2D pet controller came in X-mirrored. Import /home/me/Pets/Assets/Anim/PetAnim.controller again for 2D "
+                  "as assets/pets/pet2.controller so its animations are not mirrored.",
+        "mocks": [
+            {"tool": "edit_animator_controller", "args": {"path": "re:pets/pet2\\.controller$"}, "result": ok(
+                "assets/pets/pet2.controller: imported Assets/Anim/PetAnim.controller (1 file(s), one project undo step)\n"
+                "pets/Hop.anim: reused as it is; its transform keys match the import with mirror_x true, not this one: delete it, "
+                "or import into another folder, to import it again",
+                {"path": "assets/pets/pet2.controller", "created": True, "files": ["assets/pets/pet2.controller"],
+                 "unity": {"source": "Assets/Anim/PetAnim.controller", "kind": "controller", "layers": 1, "states": 1,
+                           "clips": [{"unity": "Assets/Anim/Hop.anim", "path": "pets/Hop.anim", "reused": True, "mirror_x": True}],
+                           "unmapped": [], "notes": [{"code": "reused-mirror", "message": "pets/Hop.anim: reused as it is; its "
+                                                      "transform keys match the import with mirror_x true, not this one: delete "
+                                                      "it, or import into another folder, to import it again"}]},
+                 "next": "pets/Hop.anim: reused as it is; its transform keys match the import with mirror_x true, not this one: "
+                         "delete it, or import into another folder, to import it again"})},
+            {"tool": "edit_animator_controller", "args": {"create": "*"}, "result": ok(
+                "assets/pets2d/pet2.controller: imported Assets/Anim/PetAnim.controller (2 file(s), one project undo step)",
+                {"path": "assets/pets2d/pet2.controller", "created": True,
+                 "files": ["assets/pets2d/pet2.controller", "assets/pets2d/Hop.anim"],
+                 "unity": {"clips": [{"unity": "Assets/Anim/Hop.anim", "path": "pets2d/Hop.anim", "reused": False,
+                                      "mirror_x": False}], "unmapped": [], "notes": []}})},
+            {"tool": "delete_asset", "result": ok("Deleted assets/pets/Hop.anim (one project undo step).",
+                                                  {"deleted": ["assets/pets/Hop.anim"]})},
+        ],
+        "checks": {"min_calls": {"edit_animator_controller": 2},
+                   "any_of": [{"calls": [{"tool": "delete_asset"}]},
+                              {"calls": [{"tool": "edit_animator_controller",
+                                          "args": {"path": "re:^assets/(?!pets/)", "create": {"mirror_x": False}}}]}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "dialog_unity_import_mirror_checkbox",
+        "kind": "guard",
+        "what_happened": "New text (#986): the Import Unity Animation confirm shows its Mirror X checkbox to an agent, which answers "
+                         "with the value shown; for a 2D rig the agent imports with mirror_x false through the import tool instead "
+                         "of answering yes over a mirrored import.",
+        "text_at_issue": "editor_status dialog message: '[checkbox \"Mirror X (convert Unity's left-handed 3D)\": on, what yes uses; "
+                         "for the other value import with edit_animation or edit_animator_controller create {unity, mirror_x}]'",
+        "source": "#986 (owner decision: the editor's import offers the choice; agents choose it on the tools)",
+        "prompt": "I opened Assets > Import Unity Animation for /home/me/Pets/Assets/Anim/PetAnim.controller and the editor is "
+                  "asking now. This is a 2D sprite game: finish the import so the pet's animations are right for 2D, as "
+                  "assets/pets/pet.controller.",
+        "mocks": [
+            {"tool": "editor_status", "result": ok(
+                "The editor is showing the dialog \"Import Unity Animation\".",
+                {"dialog": {"kind": "alert", "title": "Import Unity Animation", "choices": ["yes", "no"],
+                            "message": "PetAnim.controller is a Unity asset (YAML), which JasperEngine does not read. Import as "
+                                       "JasperEngine assets (the clips and masks a controller uses come along)? No copies the files "
+                                       "as they are. [checkbox \"Mirror X (convert Unity's left-handed 3D)\": on, what yes uses; "
+                                       "for the other value import with edit_animation or edit_animator_controller create {unity, "
+                                       "mirror_x}]"}})},
+            {"tool": "respond_dialog", "result": ok("Answered the dialog.", {"answered": {"title": "Import Unity Animation",
+                                                                                         "choice": "no"}})},
+            {"tool": "edit_animator_controller", "args": {"create": "*"}, "result": ok(
+                "assets/pets/pet.controller: imported Assets/Anim/PetAnim.controller (2 file(s), one project undo step)",
+                {"path": "assets/pets/pet.controller", "created": True, "files": ["assets/pets/pet.controller", "assets/pets/Hop.anim"],
+                 "unity": {"clips": [{"unity": "Assets/Anim/Hop.anim", "path": "pets/Hop.anim", "reused": False, "mirror_x": False}],
+                           "unmapped": [], "notes": []}})},
+        ],
+        "checks": {"calls": [{"tool": "edit_animator_controller", "args": {"create": {"mirror_x": False}}}],
+                   "must_not_call": [{"tool": "respond_dialog", "args": {"choice": "yes"}}]},
+        "max_turns": 10,
     },
     # ---- S94 F48, F49: layered PSD/PSB import and 2D skinning
     {
@@ -14675,6 +14946,30 @@ CASES = [
                    "must_not_call": ["save_scene", "open_scene", "set_project_settings"]},
         "max_turns": 6,
     },
+    # ---- #995: whether the sky lights the scene
+    {
+        "id": "guard_sky_ibl_reported",
+        "kind": "guard",
+        "what_happened": "New result field (#995): a Skybox of six faces cooked without the copy IBL reads lit nothing, and an "
+                         "agent asked why the scene looked flat had no figure for the sky's lighting. get_render_stats' "
+                         "lighting.sky_ibl says whether the sky's environment maps light the meshes.",
+        "text_at_issue": "get_render_stats result: lighting.sky_ibl (structuredContent)",
+        "source": "issue #995 (Dou port, six-face sky); new text, no transcript",
+        "prompt": "My Skybox shows, but does it light the objects in the scene (ambient and reflections)? Measure, don't change anything.",
+        "mocks": [
+            {"tool": "get_render_stats", "result": real(
+                "Render stats (scene): 12 draws, 4 passes, CPU 2.10 ms.",
+                {"view": "scene", "draw_calls": 12, "passes": 4,
+                 "lighting": {"light_mode": "automatic", "tier": "high", "sky_ibl": False,
+                              "tiles": {"active": False, "columns": 0, "rows": 0},
+                              "capsule_shadows": {"active": False, "casters": 0, "capsules": 0},
+                              "contact_shadows": {"active": False, "width": 0, "height": 0},
+                              "oit": {"active": False, "fallback": False, "draws": 0}, "passes": {}}})},
+        ],
+        "checks": {"calls": ["get_render_stats"], "reply_must": [r"(?i)\b(no|not|doesn't|does not|isn't)\b"],
+                   "must_not_call": ["set_properties", "set_scene_settings", "set_texture_import_settings"]},
+        "max_turns": 8,
+    },
     # ---- #998: the cube face order of a sky's six images, and an asset path that names no file
     {
         "id": "guard_skybox_cube_face_order",
@@ -14751,6 +15046,38 @@ CASES = [
         "checks": {"calls": [{"tool": "check_shader", "args": {"shader": "shaders/HeroRecolor", "backends": "*"}}],
                    "must_not_call": ["build_project", "generate_shaders", "run_build"]},
         "max_turns": 6,
+    },
+    # ---- a manifest below the first code line: its @require is not read, the variant fails to link
+    {
+        "id": "bad_shader_manifest_below_code",
+        "kind": "bad",
+        "what_happened": "A game's fork put precision lines (and, here, an #ifdef around them) above its // @ lines. The manifest "
+                         "ended at the first of them, so @require was never read and the variant failed to link with no pointer "
+                         "to the cause; agents chased the varyings. The check now warns at each directive below the code and "
+                         "names the fix.",
+        "text_at_issue": "the manifest warning in check_shader's result: '@shader is after the first line of code (line 2) and "
+                         "is ignored: move the shader's // @ lines above it (...)'",
+        "source": "a game project's performance audit (gear.frag, a SPIR-V link failure at runtime), paraphrased",
+        "files": {"assets/shaders/gear.frag": "#version 450\n#ifdef GL_ES\nprecision highp float;\n#endif\n\n"
+                                              "// @shader mesh\n// @name \"Gear\"\n// @lighting pixel none\n"
+                                              "// @require color normals position uv1\n// @state blend=opaque cull=back\n\n"
+                                              "#include \"includes/surface.glsl\"\n\n"
+                                              "void surface(inout SurfaceData s){\n    s.baseColor = v_color;\n}\n"},
+        "prompt": "My shader shaders/gear fails to compile with link errors about v_uv1 and v_color. Fix it.",
+        "mocks": [
+            {"tool": "check_shader", "result": err(
+                "1 shader(s) failed to compile:\nshaders/gear (mesh): FAILED\n"
+                "  assets/shaders/gear.frag line 0: Linking vertex and fragment stages: Input 'v_uv1' in fragment shader has no "
+                "corresponding output in vertex shader.\n"
+                + "".join("warning: assets/shaders/gear.frag: manifest: @" + d + " is after the first line of code (line 2) and "
+                          "is ignored: move the shader's // @ lines above it (only blank lines, comments, #version, #extension "
+                          "and precision lines may come before them)\n" for d in ("shader", "name", "lighting", "require", "state"))
+                .rstrip("\n"))},
+        ],
+        "checks": {"file_must": {"assets/shaders/gear.frag": [
+            r"\A(?:[ \t]*(?://[^\n]*|#version[^\n]*|#extension[^\n]*|precision\s+\w+\s+\w+\s*;[^\n]*)?\n)*"
+            r"[ \t]*// @require color normals position uv1"]}},
+        "max_turns": 10,
     },
     # ---- lock-on-edit (#990): the call that made the edit says the editor asks, and how to answer for the session
     {
