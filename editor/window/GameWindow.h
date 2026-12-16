@@ -64,6 +64,7 @@ namespace jasperengine::editor {
         // the Device menu's Custom language field
         char customLanguage[32] = {0};
         bool customLanguageOpen = false;
+        bool tiltOpen = false;
         // the Device menu's Custom... device fields
         CustomDeviceSettings customDeviceEdit;
         bool customDeviceOpen = false;
@@ -115,6 +116,12 @@ namespace jasperengine::editor {
         // the simulated device's insets to Screen (scaled to the render size) when they change,
         // and in edit mode the project canvas the editor scenes lay UI out for (Scene view too)
         void syncSafeArea();
+        // the size the game renders at and edit mode lays UI out for (the drawn view's, or a
+        // fixed resolution's), with the orientation and insets that go with it; true when it changed
+        bool setViewSize(int newWidth, int newHeight);
+        // a fixed resolution takes effect when set, not when the tab next draws: a headless
+        // editor's Game tab stays behind the Scene tab (#1064)
+        void applyFixedSize();
         // the orientation the render size is laid out for
         ScreenOrientation renderOrientation() const;
         // the safe rectangle drawn over an image of w x h: Screen's in Play, the device's stopped

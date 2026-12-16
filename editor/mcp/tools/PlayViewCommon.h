@@ -134,6 +134,10 @@ namespace jasperengine::editor::mcp::w3 {
 
     // {state, scene, ...} of the play session (or "stopped")
     Json playStateJson(McpContext& ctx);
+    // The first Game view screenshot after a send_input while playing: what ran since the input
+    // ended when the game ran on (no auto_pause), with how to hold the game the first time in a
+    // session; "" otherwise and on every later call until the next send_input
+    std::string takeInputDriftNext(McpContext& ctx);
     // The scene the Game view shows: the playing scene, else the selected one (behind a prefab stage)
     SceneProject* gameViewScene(Project* project);
     // The scene play start runs by default: the start scene if open, else gameViewScene

@@ -8,6 +8,7 @@
 // their magic, split symbols left out; and a release build fails on a binary with symbols, naming
 // it, where a Development Build is not checked.
 
+#include "Project.h"
 #include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
 
@@ -18,6 +19,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -234,6 +236,53 @@ TEST(BinarySymbols, AReleaseBuildFailsOnABinaryWithSymbols) {
         EXPECT_TRUE(ExporterTestAccess::checkReleaseSymbols(exporter, {dir / "game-with-symbols"}, true, error, found)) << error;
         EXPECT_EQ(found, "not checked: Development Build");
     }
+}
+
+// S30 R23: a Compile build keeps its split symbols under .jasperengine/symbols, where the content manifest names
+// them for publish prepare. An Android Compile build's native build copies each ABI's unstripped library into
+// <target>/build/symbols/<abi>, also when it links the prebuilt engine library, whose desktop tree is build-prebuilt/
+// (red before the fix: nothing kept on the prebuilt engine library, publish prepare then said W-BUILD-SYMBOLS)
+TEST(BuildSymbols, AnAndroidBuildKeepsItsSymbolsWhicheverEngineLibraryItLinked) {
+    TestTempDir dir("build-symbols-android");
+    TestTempDir::write(dir / "game/project.yaml", "name: KeptSymbols\nassetsDir: assets\nluaDir: scripts\n");
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir / "game", false));
+    for (const bool prebuiltEngine : {false, true}) {
+        SCOPED_TRACE(prebuiltEngine ? "the prebuilt engine library" : "the shared compile tree");
+        const fs::path target = dir / (prebuiltEngine ? "export-prebuilt" : "export-shared");
+        const std::string tag = prebuiltEngine ? "prebuilt" : "shared";
+        std::map<std::string, std::vector<fs::path>> libraries;
+        for (const std::string abi : {"arm64-v8a", "x86_64"}) {
+            const fs::path packaged = target / ("build-android-" + abi) / "package" / "libjasperengine-android.so";
+            TestTempDir::write(packaged, "stripped " + abi + " " + tag);
+            TestTempDir::write(target / "build" / "symbols" / abi / "libjasperengine-android.so", "unstripped " + abi + " " + tag);
+            libraries[abi].push_back(packaged);
+        }
+        Exporter exporter;
+        fs::path kept;
+        std::string error;
+        ASSERT_TRUE(ExporterTestAccess::keepBuildSymbols(exporter, &project, target, prebuiltEngine, libraries, libraries.begin()->second.front(),
+                                                         kept, error))
+            << error;
+        ASSERT_FALSE(kept.empty()) << "no symbols kept";
+        EXPECT_EQ(kept.parent_path().lexically_normal(), fs::absolute(project.getProjectInternalPath() / "symbols").lexically_normal());
+        for (const std::string abi : {"arm64-v8a", "x86_64"}) {
+            ASSERT_TRUE(fs::is_regular_file(kept / abi / "libjasperengine-android.so")) << (kept / abi).string();
+            EXPECT_EQ(TestTempDir::read(kept / abi / "libjasperengine-android.so"), "unstripped " + abi + " " + tag);
+        }
+    }
+
+    // a desktop build on the prebuilt engine library: its link split them into that tree
+    const fs::path target = dir / "export-desktop";
+    TestTempDir::write(target / "build-prebuilt" / "symbols" / "game.debug", "desktop debug");
+    TestTempDir::write(target / "game", "desktop executable");
+    Exporter exporter;
+    fs::path kept;
+    std::string error;
+    ASSERT_TRUE(ExporterTestAccess::keepBuildSymbols(exporter, &project, target, true, {}, target / "game", kept, error)) << error;
+    ASSERT_FALSE(kept.empty()) << "no symbols kept";
+    EXPECT_EQ(TestTempDir::read(kept / "game.debug"), "desktop debug");
 }
 
 }  // namespace BinarySymbolsTest_cpp

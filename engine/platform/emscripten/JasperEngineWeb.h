@@ -167,6 +167,9 @@ public:
     virtual void setKeepScreenOn(bool keepOn) override;
     virtual void applyOrientationPolicy(jasperengine::ScreenOrientation requested, uint8_t allowedMask) override;
     virtual jasperengine::ScreenOrientation getScreenOrientation() override;
+    // devicemotion: samples come as events (no poll); a device is known by its first sample
+    virtual void setAccelerometerActive(bool active) override;
+    virtual int getDisplayRotation() override;
 
     virtual void initializeCrazyGamesSDK() override;
     virtual void showCrazyGamesAd(const std::string& type) override;

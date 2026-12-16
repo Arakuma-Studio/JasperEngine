@@ -141,4 +141,12 @@ std::optional<MusicPosition> Audio::getMusicPosition() {
     return MusicPlayer::position();
 }
 
+double Audio::getMusicSmoothTime() {
+    return MusicPlayer::smoothTime();
+}
+
+std::optional<MusicPosition> Audio::getMusicSmoothPosition() {
+    return MusicPlayer::smoothPosition();
+}
+
 #endif // JASPERENGINE_SOUND_LAYER

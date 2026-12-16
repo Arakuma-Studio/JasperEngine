@@ -41,6 +41,7 @@
 #include "System.h"
 #include "render/Render.h"
 #include "render/ObjectRender.h"
+#include "manager/SceneManager.h"
 #include "render/SystemRender.h"
 #include "render/UIDrawColor.h"
 #include "render/PipelineState.h"
@@ -1886,6 +1887,12 @@ void RenderSystem::updateSpotMaskAtlas(int numLights){
                 0.1f, 10.0f);
             return true;
         };
+
+        // the atlas reads the mask's pixels on the CPU: no other Texture of the image (a
+        // material's GPU-only use) releases them from under it while it holds the mask
+        if (!light.spotMask.isKeepCpuData()){
+            light.spotMask.setKeepCpuData(true);
+        }
 
         std::shared_ptr<std::array<TextureData, 6>> pooledSource = TextureDataPool::get(sourceId);
         bool hasSource = acceptSource(pooledSource);
@@ -8018,6 +8025,32 @@ void RenderSystem::setDisableFixedResolution(bool disableFixedResolution){
     this->disableFixedResolution = disableFixedResolution;
 }
 
+// what the unfed vertex input warning names of a component's load (ObjectRender::LoadOwner): the
+// entity's name and id, and its scene's name when SceneManager knows it (a game's or the editor's
+// Play scenes)
+static std::string describeRenderLoadEntity(const ObjectRender::LoadOwner& owner){
+    const Scene* scene = static_cast<const Scene*>(owner.object);
+    if (!scene)
+        return std::string();
+    const Entity entity = (Entity)owner.id;
+    std::string text = (entity != NULL_ENTITY && scene->isEntityCreated(entity))
+        ? "'" + scene->getEntityName(entity) + "' (entity " + std::to_string(entity) + ")"
+        : std::string("an object of no GameObject");
+    const std::string sceneName = SceneManager::getSceneNameOf(scene);
+    if (!sceneName.empty())
+        text += " of scene '" + sceneName + "'";
+    return text;
+}
+
+ObjectRender::LoadOwner RenderSystem::entityLoadOwner(const char* path, const Scene* scene, Entity entity){
+    ObjectRender::LoadOwner owner;
+    owner.path = path;
+    owner.describe = describeRenderLoadEntity;
+    owner.object = scene;
+    owner.id = (uint32_t)entity;
+    return owner;
+}
+
 bool RenderSystem::bindSubmeshTextures(MeshComponent& mesh, Submesh& submesh, ShaderData& shaderData, ObjectRender& render,
                                        ShaderLibraryBindings& libraryBindings, const PbrMap* pbrMaps, uint64_t meshProperties){
     // what the variant enables, from the property bits (see ShaderPool::getMeshProperties)
@@ -8060,6 +8093,8 @@ bool RenderSystem::bindSubmeshTextures(MeshComponent& mesh, Submesh& submesh, Sh
 }
 
 bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelines, InstancedMeshComponent* instmesh, TerrainComponent* terrain){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("mesh", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
     // a ready variant draws for one still being built or created (spec S32 R8)
     bool standIn = false;
 
@@ -8910,6 +8945,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         }
 
         mesh.submeshes[i].libraryBindings.postColorBlend = postColorBlendOf(colorState, mesh.submeshes[i].manifest != nullptr);
+        loadOwner.path = "mesh";
         if (!render.endLoad(pipelines, colorState, msaaPipelineSamples)){
             return false;
         }
@@ -9099,6 +9135,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
                 if (pipelines & PIP_RTT) depthPipelines |= PIP_ZPREPASS_RTT;
                 if (pipelines & (PIP_MSAA | PIP_MSAA_NODEPTH)) depthPipelines |= PIP_ZPREPASS_MSAA;
             }
+            loadOwner.path = "mesh depth (shadows, depth pre-pass)";
             if (!depthRender.endLoad(depthPipelines, depthState, msaaPipelineSamples)){
                 fallBackFromDepthNormals(variant.depthProperties);
                 return false;
@@ -9251,6 +9288,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
             CullingMode gbufferCullingMode = colorState.cullingMode;
             bool gbufferFaceCulling = (mesh.submeshes[i].textureShadow)? false : colorState.faceCulling;
 
+            loadOwner.path = "mesh G-buffer";
             if (!gbufferRender.endLoad(PIP_GBUFFER, gbufferFaceCulling, true, gbufferCullingMode, mesh.windingOrder)){
                 return false;
             }
@@ -9268,6 +9306,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         }
 
         // the batch variants, on the layouts just loaded (GPU Instancing, spec S55)
+        loadOwner.path = "mesh batch (GPU instancing)";
         loadSubmeshBatchVariants(mesh, mesh.submeshes[i], pipelines, colorState, needDepthPass ? depthPipelines : 0, depthState,
                                  allDepthAttributes, msaaPipelineSamples, buffers, bufferNameToRender, bufferStride, batchPending);
         if (SubmeshBatchVariants* batch = mesh.submeshes[i].batch.get()){
@@ -10913,6 +10952,8 @@ void RenderSystem::releaseSubmeshExtraPass(Submesh& submesh, bool keepShader){
 bool RenderSystem::loadSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsigned int submeshIndex, const SubmeshShaderInputs& submeshInputs,
                                         const MeshShaderEnvironment& environment, uint16_t pipelines, BufferMap& buffers,
                                         BufferRenderMap& bufferNameToRender, BufferStrideMap& bufferStride, InstancedMeshComponent* instmesh){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("mesh extra pass", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
     Submesh& submesh = mesh.submeshes[submeshIndex];
     if (!hasExtraPass(submesh, submeshInputs.terrain)){
         // nothing is kept for a submesh without one
@@ -11191,6 +11232,8 @@ void RenderSystem::drawSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsi
 // beside the extra pass it loads like, for the binding helpers this file keeps to itself
 bool RenderSystem::loadOutlineRender(Entity entity, MeshComponent& mesh, unsigned int submeshIndex, InstancedMeshComponent* instmesh,
                                      OutlineRender& outline){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("outline", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
     Submesh& submesh = mesh.submeshes[submeshIndex];
     SubmeshExtraPass& extra = outline.pass;
 
@@ -14318,6 +14361,7 @@ RenderSystem::SceneInputDetails RenderSystem::getSceneInputDetails(){
     for (const auto& entry : secondaryViews)
         usage.targets += (uint32_t)entry.second->sceneInputTargets.size();
 #endif
+    usage.targetsCreated = sceneInputStats.targetsCreated;
     usage.depthPrograms = sceneDepthPrograms;
     usage.colorRedirect = sceneColorRedirect;
     return usage;
@@ -16016,9 +16060,12 @@ void RenderSystem::destroyMesh(Entity entity, MeshComponent& mesh, bool clearAss
         }
 
         if (instmesh){
-            //Destroy instmesh buffer
+            // the frame's instance bytes go; the layout stays: the Instanced Mesh owns it
+            // (MeshSystem::onComponentAdded made it once), not the mesh's load, so a structural
+            // reload (prepareMeshForDataReload) drew the instanced variant with its instance
+            // inputs unfed
             if (!preserveAssets){
-                instmesh->buffer.clearAll();
+                instmesh->buffer.setData(nullptr, 0);
             }
             instmesh->buffer.getRender()->destroyBuffer();
             instmesh->vatBuffer.getRender()->destroyBuffer();
@@ -16185,6 +16232,8 @@ void RenderSystem::prepareMeshForDataReload(Entity entity, MeshComponent& mesh){
 }
 
 bool RenderSystem::loadUI(Entity entity, UIComponent& ui, uint16_t pipelines, bool isText){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("UI", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
 
     if (!Engine::isViewLoaded()) 
         return false;
@@ -16478,6 +16527,8 @@ void RenderSystem::destroyUI(Entity entity, UIComponent& ui){
 }
 
 bool RenderSystem::loadPoints(Entity entity, PointsComponent& points, uint16_t pipelines){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("points", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
 
     if (!Engine::isViewLoaded()) 
         return false;
@@ -16787,6 +16838,8 @@ void RenderSystem::updateLinesGeometry(Entity entity, LineRendererComponent& lin
 
 template<typename T>
 bool RenderSystem::loadRibbonRender(Entity entity, T& component, uint16_t pipelines, uint64_t ribbonVariant, BufferUsage usage){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("line or trail ribbon", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
     (void)entity;
     ObjectRender& render = component.render;
 
@@ -17134,6 +17187,8 @@ bool RenderSystem::drawTrail(Entity entity, TrailRendererComponent& trail, Trans
 }
 
 bool RenderSystem::loadLines(Entity entity, LineRendererComponent& lines, uint16_t pipelines){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("lines", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
 
     if (!Engine::isViewLoaded()) 
         return false;
@@ -17550,6 +17605,8 @@ namespace {
 }
 
 bool RenderSystem::loadSky(Entity entity, SkyboxComponent& sky, uint16_t pipelines){
+    ObjectRender::LoadOwner loadOwner = entityLoadOwner("sky", scene, entity);
+    const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
 
     if (!Engine::isViewLoaded()) 
         return false;	
@@ -22951,11 +23008,16 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         return SystemRender::getUniformSkippedDraws() + SystemRender::getDescriptorSkippedDraws() +
                ObjectRender::getWaitingDrawCount() + unavailableDepthDraws + batcher.getStats().runsSkipped;
     };
+    // A render-to-texture scene camera shares its view with the display's UI-only pass (the
+    // default camera, drawsWorldThrough). Only the camera that draws the view's world may release
+    // its effects' targets or reset their stats, else that pass frees what the world pass just drew
+    // and makes it again next frame (#1197).
+    const bool ownsView = isMainCamera && (passWorld || !primaryPass || pass.entity == scene->getFrameCamera());
     bool gbufferComplete = true;
     bool useSSR = false;
     FramebufferRender* ssrDestination = nullptr;
     // the view's SSR stats are this frame's: none until its G-buffer pass runs (get_render_stats)
-    if (isMainCamera)
+    if (ownsView)
         rv().ssr.stats.valid = false;
     if (isMainCamera && passWorld && scene->isSSREnabled() && (target || pass.renderToTexture || useFixedRes || useUber || swapchainRedirect)){
         loadSSR();
@@ -22990,7 +23052,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     TextureRender* ssrReflection = nullptr;
     // the SSR targets of a view that draws no SSR go (SSR off; a pass without SSR's conditions),
     // a layer scene's too
-    if (isMainCamera && !useSSR)
+    if (ownsView && !useSSR)
         releaseSSRTargets();
 
     // Reuse packed opaque depth from the G-buffer only when the visible geometry
@@ -23061,7 +23123,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     passPrepassNormals = !gbufferMatches && (useCavity || (useCortao && prepassNormalsReady));
     passNormalsDepth = nullptr;
     passNormalsTexture = nullptr;
-    if (cavityHeld && isMainCamera && !passPrepassNormals)
+    if (cavityHeld && ownsView && !passPrepassNormals)
         releaseCavityTargets(rv());
 
     // what the uber pass reads: the scene colour pass or SSR write it (the fixed-resolution
@@ -23160,10 +23222,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // image or a letterboxed view can all differ from the window and from one another.
     TextureRender* postDepth = nullptr;
     TextureRender* postVisibility = nullptr;
-    // A render-to-texture main camera can also have a UI-only display pass.
-    // Only the camera that owns this view may invalidate its history and stats.
-    const bool ownsSSAO = isMainCamera && (passWorld || !primaryPass || pass.entity == scene->getFrameCamera());
-    if (ownsSSAO){
+    // (the display's UI-only pass leaves the world pass's AO history and stats: ownsView)
+    if (ownsView){
         SSAOFrameStats& stats = rv().ssaoStats;
         stats = {};
         stats.valid = true;
@@ -24456,7 +24516,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
 
     // what the frame's own view drew of Cavity (get_post_processing_status; destroyCavity left
     // the default while it is off)
-    if (cavityHeld && isMainCamera && &rv() == &primaryView){
+    if (cavityHeld && ownsView && &rv() == &primaryView){
         cavityStatus = CavityStatus();
         if (useCavity){
             const PostProcessingSettings& settings = postSettings();
@@ -24519,7 +24579,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     if (usePostProcess){
         chainResult = renderPostProcess(postDestination, uberReadsChain, postDepth, postVisibility);
     }
-    if (ownsSSAO && rv().ssaoStats.active){
+    if (ownsView && rv().ssaoStats.active){
         SSAOFrameStats& stats = rv().ssaoStats;
         stats.receivers = ObjectRender::getTaggedSubmissionCount() - receiversBefore;
         if (!stats.receivers && !*stats.reason)
@@ -24527,7 +24587,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     }
     // The Scene and Game cameras can use different post settings. Keep the
     // overlap hint with the frame that actually received both effects.
-    if (ownsSSAO && useCavity && rv().ssaoStats.active && rv().ssaoStats.receivers){
+    if (ownsView && useCavity && rv().ssaoStats.active && rv().ssaoStats.receivers){
         const auto& post = postSettings();
         rv().ssaoStats.cavityValleys = !post.cavityDebug &&
             ((post.cavityType != CavityType::WORLD && post.cavityScreenValley > 0.0f) ||
