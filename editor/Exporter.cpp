@@ -1930,6 +1930,10 @@ std::vector<std::string> editor::Exporter::compiledModules() const {
     // a prebuilt engine library's variant (S102 R5(d), a superset is allowed): also after a fingerprint
     // fallback, whose tree was generated with them
     if (!prebuiltModules.empty()) return prebuiltModules;
+    return neededModules();
+}
+
+std::vector<std::string> editor::Exporter::neededModules() const {
     std::vector<std::string> modules = settingsModules(*settings, *project);
     // of them, those the project reaches (a source export: all of them)
     // a Development Build keeps input scripts whatever the project uses: its test runner replays
@@ -4769,6 +4773,14 @@ bool editor::Exporter::writeBuildReport(const fs::path& outputDir, const std::st
         return false;
     }
     if (const std::string over = buildReport.overBudgetMessage(budget); !over.empty()) warn("W-BUILD-OVER-BUDGET", over);
+    // a release build of a prebuilt engine library: what it costs and the smaller build (a note, not a warning:
+    // the default route must not fail a project that fails on warnings)
+    if (getResult().engineLibrary == "prebuilt" && !config.developmentBuild && config.buildType != "Debug") {
+        const std::string note = EngineLibrary::prebuiltCostNote(getResult().engineLibraryId, prebuiltModules, neededModules());
+        Out::info("%s", note.c_str());
+        std::lock_guard<std::mutex> lock(progressMutex);
+        result.notes.push_back(note);
+    }
     std::string historyWarning;
     BuildReportHistory::record(project->getProjectPath(), buildReport, text, historyWarning);
     if (!historyWarning.empty()) warn("W-BUILD-REPORT-HISTORY", historyWarning);
