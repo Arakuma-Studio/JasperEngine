@@ -609,6 +609,9 @@ tools/build.sh exec linux tools/check-changed # inside the Linux image (no web o
   test unit includes one (`nearest_consumers`; on `main`'s dumps of 2026-11-20 it takes the core
   tree's sources that selected nothing from 620 of 2,175 to 240, the editor tree's from 1,659 of
   4,333 to 600; what is left registers itself, as the Lua bindings do, and no include reaches it).
+  A change inside a vendored library (`libs/<lib>/`, `engine/libs/<lib>/`, `editor/libs/<lib>/`) is
+  not walked through the library: the sources outside it that include any of its files stand for it,
+  and their units run as above (PR #1257's `libs/vorbis` patch had selected nothing).
   What `tools/lua_api` reads (the bindings, their stub fragments, the `engine/core` headers, its
   scripts) also runs the units that read the Lua API data it generates: those that include
   `lua_api_data.h` or `engine_api_suggestions.h`, or the header of a source that does
