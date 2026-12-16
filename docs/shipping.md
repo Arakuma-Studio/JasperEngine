@@ -515,6 +515,17 @@ Project Settings > Player > Target Platforms records where the game ships; Build
   Unselect the ABIs a game does not need under Architectures (arm64-v8a covers nearly every
   device sold since 2017).
 
+  Project Settings > Android > Debug Symbols picks what a compiled release App Bundle carries for
+  Google Play's crash reports. Players never download them, but every upload carries them.
+  - **Debugging** (`full`, the default): function names, files and lines. The largest upload.
+  - **Public** (`symbol_table`): function names only.
+  - **Disabled** (`none`): no symbols; Play shows addresses.
+
+  Whatever the level, the build keeps the full symbols of each ABI in `.jasperengine/symbols`,
+  and `publish prepare` copies them into the release. A prebuilt player's bundle carries none at
+  any level. A bundle whose symbols are over 800 MB compressed or 1.6 GB uncompressed gets
+  `W-ANDROID-SYMBOLS-SIZE`, which quotes both limits Google documents.
+
   Both routes declare the app a game (`android:appCategory="game"`): an app targeting API 36 or
   later that is not a game loses its orientation lock and fixed size on large screens (600 dp and
   wider: tablets, foldables), while a game keeps the orientation Player settings give it.

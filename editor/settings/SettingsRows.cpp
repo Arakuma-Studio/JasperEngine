@@ -41,6 +41,7 @@
 #include "command/UndoOrigin.h"
 #include "DebugSettings.h"
 #include "Generator.h"
+#include "audio/AudioCookSettings.h"
 #include "audio/AudioMixer.h"
 #include "util/ShaderGlobalsJson.h"
 #include "reflect/Reflect.h"
@@ -1693,6 +1694,10 @@ std::vector<Setting> mcpSettingsTable() {
                    "(apk-per-abi), or one universal APK of every selected ABI (apk).", {"aab", "apk-per-abi", "apk"},
                    [](Project& p) { return p.getAndroidProjectSettings().packageFormat; },
                    [](Project& p, const std::string& v) { p.getAndroidProjectSettings().packageFormat = v; });
+        nameChoice("android.debug_symbols", "Debug Symbols: the native debug metadata a release Android App Bundle carries for Google Play: "
+                   "full (function names, files, lines), symbol_table (function names) or none. The build keeps the full symbols either way.",
+                   {"full", "symbol_table", "none"}, [](Project& p) { return p.getAndroidProjectSettings().debugSymbols; },
+                   [](Project& p, const std::string& v) { p.getAndroidProjectSettings().debugSymbols = v; });
         add(pathSetting("android.keystore_path", "The keystore that signs Android release builds (passwords are asked at build time, never saved).",
                         [](Project& p) -> fs::path& { return p.getAndroidProjectSettings().keystorePath; }));
         add(stringSetting("android.keystore_alias", "The key alias of the Android keystore.",
@@ -5298,6 +5303,7 @@ const Placement placements[] = {
     {"player.download_budget_mb.mobile", "Player", "Publishing Settings", "Download Budget MB (Mobile)", "build size budget android ios W-BUILD-OVER-BUDGET"},
     {"player.download_budget_mb.web", "Player", "Publishing Settings", "Download Budget MB (Web)", "build size budget gzip W-BUILD-OVER-BUDGET"},
     {"android.package_format", "Player", "Android", "Package Format", "android apk aab bundle abi universal split"},
+    {"android.debug_symbols", "Player", "Android", "Debug Symbols", "android debug symbols symbol table full none play crash native stack size"},
     {"android.keystore_path", "Player", "Android", "Keystore", "android signing key"},
     {"android.keystore_alias", "Player", "Android", "Key Alias", "android signing key"},
     {"android.allowed_signing_certificates", "Player", "Android", "Allowed Signing Certificates",

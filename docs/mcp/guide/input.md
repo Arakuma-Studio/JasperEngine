@@ -31,7 +31,8 @@ its release inside one window are **both** seen: `getKeyDown` and `getKeyUp` are
 `getKey` is false. A tap is never lost, however short. Key repeat is never a press.
 
 A paused game (or one held by `auto_pause`) latches nothing: the events wait for the next
-frame that runs, so `play step` sees what `send_input` sent while paused.
+frame that runs. `send_input` refuses a game paused with `play pause`; under `auto_pause` it
+runs the game for its own frames and the game holds again after.
 
 **Fixed steps.** Inside `onFixedUpdate` the edges are those of the fixed window: each one is
 seen by exactly one fixed step, the first one at or after its frame. A frame with 0 steps
@@ -79,6 +80,40 @@ local held = fingerId and Input.getTouchById(fingerId)   -- never index Input.to
   the simulated mouse); the fingers-down list and the UI still get every finger.
   `Input.touchSupported` is `System.isTouchDevice()`.
 
+## Accelerometer
+
+`Input.acceleration` is Unity's: a Vector3 in g, x right, y up, z toward you, reading along gravity
+at rest (face up `(0, 0, -1)`, upright in portrait `(0, -1, 0)`; tilting the right edge down gives
+x > 0). `Input.compensateSensors` (default true, as Unity) turns it with `Screen.orientation`, so x
+stays the screen's right in landscape; false gives the device's own frame.
+
+- **The first read reads `(0, 0, 0)`.** Reading starts the sensor (nothing runs before); the first
+  sample comes a few frames later on a device. Calibrate once `Input.accelerationEventCount > 0`,
+  never in `init` or on the first frame:
+
+```lua
+local Tilt = { properties = {} }
+-- (onUpdate registered in Tilt:init())
+function Tilt:onUpdate()
+    local a = Input.acceleration
+    if not self.baseline then
+        if Input.accelerationEventCount > 0 then self.baseline = a.x end
+        return
+    end
+    self:move((a.x - self.baseline) * self.speed)
+end
+```
+
+- `Input.hasAccelerometer`: false on desktops, in the editor without a simulated device, and on the
+  web until the first sample (iOS Safari asks the player at the first tap after the read; https
+  only). Then `acceleration` stays `(0, 0, 0)`: offer touch or keys instead.
+- The sensor runs at 60 Hz while the game reads it; it stops 3 s after the last read, while the app
+  is paused and when Play stops. `accelerationEventCount` counts this frame's samples.
+- Editor: Game view Device menu > **Tilt...** (a simulated device lies face up until moved).
+  Agents: `send_input {type: "accelerometer", x, y, z}` (g, the device's frame; it stays until the
+  next one, works without a device) and `get_play_state` `platform.acceleration` (`value` as the
+  game reads it, `device`, `has`, `active`). Recordings keep the samples and replay them.
+
 ## Pointer lock
 
 `Engine.mouseMode = MouseMode.CAPTURED` locks the pointer for mouse-look. Desktop players lock
@@ -123,6 +158,10 @@ gamepads too (platform-services.md, Hidden windows).
   input, freeze the game between calls (`play {action: "set", auto_pause: true}`) and send it
   with `frames_after: 0`: the last frame that ran is then the one the input landed in (with
   the default `frames_after: 1` one more frame runs, and its window is empty).
+- To see a short effect an input starts (a 0.3 s flash, a popup scale-in): hold the game
+  between calls, `play {action: "set", auto_pause: true, fixed_fps: 60}`, then `send_input`
+  with `frames_after` K and `screenshot`: the image is K frames after the input, the same on
+  every run; `wait {frames}` steps on. Without the hold the game runs in real time between calls.
 - To count edges from a script, keep counters in a Lua script and read them with `eval_lua`.
 - `send_input {type:"text", text:"a😀b"}` delivers the string at once (a paste or an IME commit);
   with `per_unit: true` each UTF-16 unit is its own character event, as Windows (`WM_CHAR`) and

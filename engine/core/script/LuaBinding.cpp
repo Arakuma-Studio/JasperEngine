@@ -2228,6 +2228,9 @@ void LuaBinding::cleanup(){
         lua_close(luastate);
         luastate = NULL;
     }
+    // the instances of the closed state: the next state hands out their refs again (a second engine
+    // run in the same process, a test case's fresh state)
+    ScriptRuntime::forgetLuaInstances();
 }
 
 void LuaBinding::recreateLuaState(){

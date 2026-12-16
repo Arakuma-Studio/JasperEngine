@@ -7,7 +7,6 @@
 #include "Project.h"
 #include "ShippingTypes.h"
 #include "buildprofile/BuildProfile.h"
-#include "audio/AudioImport.h"
 #include "cook/BuildReport.h"
 #include "cook/LightBakeCook.h"
 #include "cook/SceneCooker.h"
@@ -33,6 +32,10 @@
 #include "io/ScopedFileLock.h"
 
 #include <memory>
+
+namespace jasperengine {
+    struct ClipImportSettings;
+}
 
 namespace jasperengine::voxel {
     class BaseSource;

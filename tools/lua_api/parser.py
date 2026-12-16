@@ -3089,6 +3089,8 @@ PROPERTY_OVERRIDES = {
     ('Device', 'gpuQuirks'): ('string[]', True),
     # Wear on Skeleton: a GameObject or its id; nil when the model wears its own skeleton
     ('Model', 'rootBoneSource'): ('GameObject|nil', False),
+    # Removed Parts (#1061): the node paths the next load leaves out (a copy)
+    ('Model', 'removedParts'): ('string[]', True),
     # the Particle System module views (binding/stubs/ParticleSystemModules.lua, from
     # tools/gen_particle_stubs.py): live views, not copies
     **{('ParticleSystem', _m): ('ParticleSystem' + _m[0].upper() + _m[1:] + 'Module', False) for _m in (

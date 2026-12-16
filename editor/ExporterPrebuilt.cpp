@@ -1559,6 +1559,7 @@ bool editor::Exporter::finalizeAndroid() {
         }
         outputs.push_back(package.output);
     }
+    for (BuildWarning& warning : platform::bundleSymbolsSizeWarnings(outputs)) warnings.push_back(std::move(warning));
     // one warning per kind, though each package of a per-ABI build gives its own
     std::set<std::string> warned;
     for (const BuildWarning& warning : warnings)
