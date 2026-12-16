@@ -400,10 +400,11 @@ nothing ops, did-you-mean errors); `synthesize_texture` (preview, then the same 
 - **R48.** Shaping and outlines of 64 CJK glyphs with two fallback fonts ≤ 6 ms CPU, cached per
   (font set, text, layout members).
 - **R49.** With no title previewed or baking, the renderer does no work and holds no targets
-  (0 passes, 0 bytes, checked by the module's counters). Its owner calls `trimIfIdle()` on its
-  own idle clock: the editor's host 2 s of the editor's Real clock after the last render began (a
-  timer: an idle editor draws no frames but runs its timers), again later while a job is alive;
-  S81's scheduler keeps its Release Delay.
+  (0 passes, 0 bytes, checked by the module's counters). Starting a render arms a single editor
+  timer. Every two seconds of real time it checks whether another render has started or a job is
+  still alive. After a quiet interval it calls `trimIfIdle()` and stops. This also works while the
+  editor draws no frames. The S81 player scheduler uses its configured Release Delay, including
+  after the last live title returns its displayed image to the pool.
 
 ### Editor UX (human)
 
@@ -1025,19 +1026,17 @@ back to the compositor. S81's Realtime intermediates and S86's bake targets come
 `RendererLimits::poolBytes` (an acquire beyond it frees idle targets first, then fails the render
 with problem `out_of_target_memory`, never an exhaustion of the engine's GPU pools).
 
-**The one GPU budget** (R44, R49). `RendererLimits::poolBytes` is also the ceiling of everything a
-renderer keeps on the GPU between renders (`TitleGpuBudget`, TitleTargetPool.h): the pool's
-targets, the node cache's uploads (coverage, LUTs, pictures), the 3D renderer's environment cubes
-of every face size, meshes, pictures and gem copies, and the glyph atlases of the live titles it
-renders. Each holder stamps its items with one use clock; before a holder makes a new item, and
-at the end of every render, the budget frees the least recently used items across holders until
-what is kept fits, never an item the 3D call in progress or a live job's lent targets use. The one
-exception: an environment build's source (and reduce) cube passes the budget for the render that
-builds it and is freed at the build's end; a 2048 px bake cube peaks near the limit + 270 MB. Each
-holder's own cap stays (pool `poolBytes`, node cache `nodeCacheBytes`, 3 cubes of 1024 px and 1 of
-2048 px, 8 meshes, 4 pictures, a glyph atlas's 256 MB pool); before, those were the only limits and
-cubes of 512 and 256 px were never freed, so the sum could pass `poolBytes` by the 3D renderer's
-whole cache. `TitleArtRenderer::keptGpuBytes()` reads the total.
+**Shared GPU budget** (R44, R49). The renderer uses `RendererLimits::poolBytes` as its budget
+for retained GPU resources. `TitleGpuBudget` in `TitleTargetPool.h` counts pooled targets, node
+cache uploads, 3D environment cubes of all face sizes, meshes, pictures, gem copies and the glyph
+atlases of live titles. `TitleArtRenderer::keptGpuBytes()` reports this total.
+
+The caches share a clock so the renderer can evict the least recently used resources across all
+of them. It makes room on allocation and checks the total again at the end of each render. A live
+job can keep a target on loan, and a 3D call can pin the resources it uses. If nothing else can be
+evicted, the active working set can exceed the budget. The temporary cubes used to build an
+environment also consume memory until that build finishes. The separate limits of the target
+pool, node cache, 3D caches and glyph atlas still apply.
 
 **Regions of interest** (R13). For each node, bounds = content bounds (glyph and shape outline
 bounds after transform, image and SVG quads, generator `bounds(params)`; a group the union of its
