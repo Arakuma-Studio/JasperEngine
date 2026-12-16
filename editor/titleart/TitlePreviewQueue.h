@@ -120,6 +120,9 @@ namespace jasperengine::editor {
         void setVisible(uint64_t id, bool visible);
         void cancel(uint64_t id);
         void cancelAll(TitlePreviewOwner owner);
+        // drops every request of every owner (the project closed: a begun job reads that project's
+        // asset resolver, which the close frees); each owner then reads Unknown and asks again
+        void cancelEverything();
 
         void runFrame(double budgetMs = 4.0);
         // main-thread work done for previews outside their jobs, counted in this frame's budget
