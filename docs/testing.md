@@ -399,6 +399,24 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   start's first scene, and its audio not paused by the old run's pause: the last `[android] lifecycle`
   line); the nightly's
   Android emulator check (tools/ci/enginelib_link.py) runs all three.
+- `--quit-relaunch new-process|same-process` presses Back once the game is ready (the
+  `tools/test-projects/app-quit` fixture quits on it: `Engine.quit`), waits for its engine run to end,
+  then starts it from the launcher. new-process (Player > Android > End Process On Quit, the
+  default) needs the process gone within 10 s and not started again by itself in the next 10 s,
+  `dumpsys activity exit-info` recording `reason=1 (EXIT_SELF)` with `status=0`, no crash or ANR dialog
+  in the window focus, and the relaunch in a new process drawing what the first run drew;
+  same-process (the setting off: `ANDROID_END_PROCESS_ON_QUIT=false tools/build.sh android`) needs
+  the relaunch in the old process. Both need one engine run at a time and a new view.
+  `--process-stays config|dont-keep` destroys the activity the ways that must keep the process: a
+  configuration change the manifest does not handle (bold text) and "Don't keep activities" with Home
+  and the launcher.
+
+  ```sh
+  ANDROID_PROJECT=app-quit ANDROID_ABIS=x86_64 tools/build.sh android
+  tools/android-emulator-test.sh build/android-app-quit/app-debug.apk --quit-relaunch new-process --ordered \
+      --expect-file tools/test-projects/app-quit/android-expect.txt \
+      --forbid '[quit] init 2' --forbid 'Component added to same entity more than once'
+  ```
 - `--notify-leave` leaves the game by a tap on another app's notification (its own opening Settings,
   else the system's keyboard-layout one, which opens Settings: shade pulled, the notification found
   with `uiautomator dump`; when no tap opens it, a simulated notification click: the shade down, `am
