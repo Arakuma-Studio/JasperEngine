@@ -405,7 +405,7 @@ TEST_F(Title3DRendererGpu, MoreEnvironmentsThanTheCacheKeepsBuildOnce) {
 TEST_F(Title3DRendererGpu, KeptGpuBytesStayWithinTheOneBudget) {
     // R44's ceiling for everything a renderer keeps between renders (S80 RendererLimits::poolBytes):
     // its pool's targets, the node cache's uploads and the 3D renderer's cubes and meshes. Six
-    // documents, each lit by two environments of its own (1024 px cubes, about 67 MB each), and
+    // documents with different face and band environments (Low uses 256 px cubes), and
     // 2D documents between them: after every render the renderer keeps at most the limit (an
     // environment build's source cube, the one exception, is gone by then), and a trim with no
     // job alive frees it all (R49)
@@ -413,7 +413,7 @@ TEST_F(Title3DRendererGpu, KeptGpuBytesStayWithinTheOneBudget) {
     const uint64_t baseline = gpumem::report(false).totalBytes;
 #endif
     RendererLimits limits;
-    limits.poolBytes = 192u << 20;
+    limits.poolBytes = 24u << 20;
     auto renderer = std::make_unique<TitleArtRenderer>(limits);
     renderer->setContentProvider(makeGeometryTitleContentProvider());
 #if JASPERENGINE_PROFILER
@@ -433,7 +433,9 @@ TEST_F(Title3DRendererGpu, KeptGpuBytesStayWithinTheOneBudget) {
         Json band = materialPreset("chrome");
         band["environment"] = Json{{"preset", presets[(i + 1) % 4]}};
         layer["style_3d"]["bands"][0]["material"] = band;
-        const Pixels image = render(*renderer, title3DRendererRequestOf(doc3D(layer)));
+        RenderRequest request = title3DRendererRequestOf(doc3D(layer));
+        request.tier = 3;  // Low keeps the total small while still forcing eviction across caches
+        const Pixels image = render(*renderer, request);
         ASSERT_GT(image.width, 0);
         EXPECT_GT(image.at(256, 128)[3], 0.99f) << "document " << i << " drew";
         const Pixels flat = render(*renderer, title3DRendererRequestOf(makeDoc({{"canvas", canvas(1024, 512)}, {"layers", Json::array({shapeLayer("00000001", "ellipse", 200 + 20 * i, solidFace("#2040ff"))})}})));
@@ -449,6 +451,8 @@ TEST_F(Title3DRendererGpu, KeptGpuBytesStayWithinTheOneBudget) {
     }
     RecordProperty("worst_kept_mb", (int)(worst >> 20));
     ASSERT_TRUE(stats3D(*renderer));
+    EXPECT_GT(renderer->gpuBudget()->evictions(), 0u);
+    EXPECT_GE(stats3D(*renderer)->environmentBuilds, 5u);
     std::printf("[bench] 6 title documents: %d MiB kept at most, %d evictions, %d environment builds\n",
                 (int)(worst >> 20), (int)renderer->gpuBudget()->evictions(), (int)stats3D(*renderer)->environmentBuilds);
     renderer->trim();
