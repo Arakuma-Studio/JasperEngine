@@ -405,6 +405,7 @@ Details: [mcp/guide/ui.md](mcp/guide/ui.md) (Buttons, Keyboard, gamepad and TV n
 | `ISelectHandler.OnSelect`, `IDeselectHandler`, `IMoveHandler` (`AxisEventData.moveDir`), `ISubmitHandler`, `ICancelHandler` | script methods `onSelect(e)`, `onDeselect(e)`, `onMove(e)` (`e.moveDir`), `onSubmit(e)`, `onCancel(e)` |
 | StandaloneInputModule: Submit (Enter, keypad Enter, Space, joystick button 0), Cancel (Escape, joystick button 1), Horizontal/Vertical | the same keys and gamepad A, B, d-pad and left stick, plus Tab / Shift+Tab and Android TV's remote |
 | A pointer click selects a Selectable | only while its scene has a selection (a clicked HUD button never takes Space or the arrows from the game) |
+| `Slider` (`value`, `minValue`, `maxValue`, `wholeNumbers`, `direction`, `normalizedValue`, `fillRect`, `handleRect`, `interactable`, `onValueChanged`, `SetValueWithoutNotify`); GameObject > UI > Slider | the Slider component (`slider`), Lua `Slider` with the same names (`setValueWithoutNotify`), `SliderDirection.LEFT_TO_RIGHT` ...; GameObject > UI > Slider, `create_ui` type `slider`; no keyboard or gamepad navigation ([mcp/guide/ui.md](mcp/guide/ui.md)) |
 
 ## UI (Canvas Group)
 

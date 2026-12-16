@@ -26,6 +26,18 @@ namespace jasperengine {
         EntityRegistry::markChangedComponent(self);
     }
 
+    // setTrackedMember that also raises the component's update flag, so a script never sets it by
+    // hand (the Scrollbar's needUpdateScrollbar: #1004)
+    //   .addProperty("step", &ScrollbarComponent::step,
+    //                &setTrackedMemberAndFlag<&ScrollbarComponent::step, &ScrollbarComponent::needUpdateScrollbar>)
+    template<auto Member, auto Flag>
+    void setTrackedMemberAndFlag(typename lua_detail::MemberOf<decltype(Member)>::Class* self,
+                                 const typename lua_detail::MemberOf<decltype(Member)>::Value& value){
+        self->*Member = value;
+        self->*Flag = true;
+        EntityRegistry::markChangedComponent(self);
+    }
+
 }
 
 #endif // LUACOMPONENTSETTERS_H

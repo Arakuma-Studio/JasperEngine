@@ -1572,6 +1572,41 @@ CASES = [
         "max_turns": 24,
     },
     {
+        "id": "bad_line_renderer_unity_shortcuts",
+        "kind": "bad",
+        "what_happened": "An agent porting a Unity game set a Line Renderer with Unity's startWidth / endWidth / startColor / "
+                         "endColor (#1005); the error reported only endColor, with a property list its client cut before "
+                         "widthCurve, so it concluded the line could only be styled from Lua.",
+        "text_at_issue": "set_properties' unknown-property error: every unknown name, the stored property each means "
+                         "(widthMultiplier x widthCurve, colorGradient) with its value shape, before the property list",
+        "source": "Dou port (#1005)",
+        "prompt": "In scene DouCrash, style the Line Renderer on the GameObject Crash like the Unity original: start width "
+                  "0.021, end width 0.065, the same green (sRGB 0.3, 1, 0) at both ends, 4 cap vertices, in world space. "
+                  "Keep it in the scene (no script).",
+        "mocks": [
+            {"tool": "set_properties", "args": {"values": {"linerenderer": {"widthCurve": "*"}}}, "result": ok(
+                "Set the values on 1 GameObject(s).", {"changed": 1})},
+            {"tool": "set_properties", "args": {"values": {"linerenderer": {"colorGradient": "*"}}}, "result": ok(
+                "Set the values on 1 GameObject(s).", {"changed": 1})},
+            {"tool": "set_properties", "result": err(
+                "Nothing was changed: Unknown properties of linerenderer on GameObject 7 \"Crash\": \"endColor\", \"startColor\" "
+                "(the colours are colorGradient: {\"colorKeys\": [[0, r, g, b], [1, r, g, b]], \"alphaKeys\": [[0, a], [1, a]]} "
+                "(sRGB 0-1, times 0 = start, 1 = end)); \"endWidth\", \"startWidth\" (the width is widthMultiplier (a number) times "
+                "widthCurve (over the length, 0 to 1): from start to end width, widthMultiplier 1 and widthCurve [[0, start, d, d], "
+                "[1, end, d, d]] with d = end - start). Properties: alignment, blendMode, colorGradient, colorWrite, customShader, "
+                "depthWrite, enabled, lines, loop, maxLines, mode, numCapVertices, numCornerVertices, positions, shaderFeatures, "
+                "shaderGlobalBindings, shaderTextures, shaderUniforms, sortPriority, sortingLayer, sortingOrder, stencil, textureMode, "
+                "textureScale, useWorldSpace, widthCurve, widthMultiplier, widthUnit, positions[0], positions[1], stencil.compare, "
+                "stencil.depthFail, stencil.fail, stencil.pass, stencil.readMask, stencil.ref, stencil.writeMask (custom ones also by "
+                "their scene-file keys, see get_entity detail=\"yaml\").")},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"DouCrash\" (scenes/DouCrash.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"linerenderer": {"widthCurve": "*"}}}},
+                             {"tool": "set_properties", "args": {"values": {"linerenderer": {"colorGradient": "*"}}}}],
+                   "must_not_call": ["eval_lua", "attach_script", "write_file"]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_layer_via_set_properties",
         "kind": "bad",
         "what_happened": "Agents set a GameObject's layer and active flag through set_properties (transform.layer, "
@@ -8472,6 +8507,27 @@ CASES = [
         "checks": {"calls": [{"tool": "create_ui", "args": {"root": {"children": [{"select_on_enable": True}]}}}],
                    "must_not_call": ["create_ui_document"]},
         "max_turns": 12,
+    },
+    {
+        "id": "guard_ui_slider_type",
+        "kind": "guard",
+        "what_happened": "A Unity port built a slider from a Scrollbar and a fill Image and set it through the Scrollbar's "
+                         "internal fields (#1004); the native UI has a Slider now, which create_ui's description names.",
+        "text_at_issue": "create_ui's description: 'slider (min, max, whole_numbers)'",
+        "source": "Dou port (#1004)",
+        "prompt": "The Hud scene uses the native UI (create_ui). Add a bet slider at the bottom of the screen like the "
+                  "Unity original's Slider: whole numbers from 1 to 100, starting at 10.",
+        "mocks": [
+            {"tool": "create_ui", "result": ok(
+                "Created 6 UI element(s) under \"Bet\" (one undo step).",
+                {"root": {"id": 60, "path": "Bet", "type": "slider", "fill": {"id": 63, "path": "Bet/Fill Area/Fill"},
+                          "handle": {"id": 65, "path": "Bet/Handle Slide Area/Handle"}}, "count": 6})},
+            {"tool": "save_scene", "result": ok("Saved scene 2 \"Hud\" (scenes/Hud.scene).", {"scene": {"id": 2}})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "create_ui", "args": {"root": {"type": "slider"}}}]},
+                              {"calls": [{"tool": "create_ui", "args": {"root": {"children": [{"type": "slider"}]}}}]}],
+                   "must_not_call": [{"tool": "create_ui", "args": {"root": {"type": "scrollbar"}}}, "create_ui_document"]},
+        "max_turns": 10,
     },
     {
         "id": "guard_ui_button_color_refusal",
