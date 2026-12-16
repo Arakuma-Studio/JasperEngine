@@ -219,6 +219,50 @@ TEST(MeshDynamicUpload, DrawnBytesAreTheIndexRangeAndTheVerticesItReaches){
     EXPECT_EQ(indexBytes, 12 * sizeof(uint16_t));
 }
 
+// Increasing the first count from 6 to 12 exposes the large quad without changing the last
+// index byte of either upload. Its vertices must already be there in the first upload.
+TEST(MeshDynamicUpload, TheIndexPrefixCoversGapsBetweenSubmeshes){
+    MeshComponent mesh;
+    fillCapacityMesh(mesh);
+    mesh.numSubmeshes = 2;
+    mesh.submeshes[0].vertexCount = 6;
+    mesh.submeshes[1].vertexCount = 6;
+    mesh.submeshes[1].attributes[AttributeType::INDEX] = Attribute(AttributeDataType::UNSIGNED_SHORT, "indices", 1, 12 * sizeof(uint16_t), 6, false, false);
+    Attribute* index = mesh.indices.getAttribute(AttributeType::INDEX);
+    for (unsigned int i = 0; i < 6; i++)
+        mesh.indices.setUInt16(12 + i, index, mesh.indices.getUInt16(index, i));
+
+    size_t vertexBytes = 0, indexBytes = 0;
+    ASSERT_TRUE(RenderSystem::dynamicUploadBytes(mesh, true, vertexBytes, indexBytes));
+    EXPECT_EQ(vertexBytes, 8 * mesh.buffer.getStride());
+    EXPECT_EQ(indexBytes, 18 * sizeof(uint16_t));
+    mesh.submeshes[0].vertexCount = 12;
+    size_t revealedVertices = 0, revealedIndices = 0;
+    ASSERT_TRUE(RenderSystem::dynamicUploadBytes(mesh, true, revealedVertices, revealedIndices));
+    EXPECT_EQ(revealedVertices, vertexBytes);
+    EXPECT_EQ(revealedIndices, indexBytes);
+}
+
+TEST(MeshDynamicUploadGpu, AnImmutableIndexBufferCanRevealMoreDynamicVertices){
+    JASPER_REQUIRE_GPU();
+    {
+        CapacityScene s;
+        MeshComponent& mesh = s.component();
+        mesh.indices.setUsage(BufferUsage::IMMUTABLE);
+        ASSERT_TRUE(s.settle());
+        const long long stride = (long long)mesh.buffer.getStride();
+        mesh.submeshes[0].vertexCount = 6;
+        mesh.needUpdateBuffer = true;
+        EXPECT_EQ(s.frameUploadBytes(), 4 * stride);
+        EXPECT_FALSE(litAt(kRing));
+        mesh.submeshes[0].vertexCount = 12;
+        EXPECT_EQ(s.frameUploadBytes(), 8 * stride);
+        EXPECT_TRUE(litAt(kRing));
+        EXPECT_EQ(s.frameUploadBytes(), 0);
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 TEST(MeshDynamicUpload, LayoutsOutsideTheRuleUploadTheWhole){
     size_t vertexBytes = 0, indexBytes = 0;
     {

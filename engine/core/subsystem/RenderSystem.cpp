@@ -10792,6 +10792,7 @@ std::shared_ptr<ShadowIndexBuffer> RenderSystem::shadowIndexBuffer(MeshComponent
     const size_t elementSize = wide ? 4 : 2;
     result->bytes.resize((size_t)count * elementSize);
     for (unsigned int k = 0; k < count; k++){
+        result->vertexEnd = std::max(result->vertexEnd, remapped[k] + 1);
         if (wide){
             const uint32_t v = remapped[k];
             std::memcpy(result->bytes.data() + (size_t)k * 4, &v, 4);
@@ -10809,8 +10810,6 @@ std::shared_ptr<ShadowIndexBuffer> RenderSystem::shadowIndexBuffer(MeshComponent
             return std::make_shared<ShadowIndexBuffer>();
     }
     result->count = count;
-    for (unsigned int v : remapped)
-        result->vertexEnd = std::max(result->vertexEnd, v + 1);
     {
         std::lock_guard<std::mutex> lock(sharedMutex);
         shared[key] = result;
@@ -12361,7 +12360,7 @@ namespace{
     // only the bytes its draws read, from the start of each buffer. Every backend writes an
     // update from offset 0 and leaves the rest of the GPU buffer to older bytes (GL and Metal
     // rotate their slots, D3D11 discards, Vulkan copies the range), so the range must cover every
-    // draw: each submesh's index range in mesh.indices, and up to the largest vertex those indices
+    // draw: the index prefix through the last submesh, and up to the largest vertex those indices
     // (or a non-indexed submesh's count, its shadow indices or its LOD levels) reach in mesh.buffer.
     // What this rule does not know (another index buffer or format, an attribute past the stride or
     // per instance, a Vertex Colors split drawing over the vertices) uploads the whole.
@@ -12376,8 +12375,8 @@ namespace{
 
     // a vertex attribute of mesh.buffer read per vertex within the stride
     bool dynamicUploadVertexAttribute(const Attribute& attribute, unsigned int stride){
-        return !attribute.getPerInstance() &&
-               attribute.getOffset() + (size_t)attribute.getElements() * dynamicUploadTypeSize(attribute.getDataType()) <= stride;
+        return !attribute.getPerInstance() && attribute.getOffset() <= stride &&
+               attribute.getElements() <= (stride - attribute.getOffset()) / dynamicUploadTypeSize(attribute.getDataType());
     }
 
 }
@@ -12390,30 +12389,31 @@ bool RenderSystem::dynamicUploadBytes(const MeshComponent& mesh, bool scan, size
         if (mesh.eBuffers[i].isRenderAttributes() && mesh.eBuffers[i].getType() == BufferType::INDEX_BUFFER)
             return false;
     if (mesh.buffer.isRenderAttributes())
-        for (const auto& attribute : mesh.buffer.getAttributes())
+        for (const auto& attribute : mesh.buffer.attributesView())
             if (!dynamicUploadVertexAttribute(attribute.second, stride))
                 return false;
     // the mesh's own index binding, as loadMesh makes it
     const bool meshIndexed = mesh.indices.getSize() > 0 && mesh.indices.isRenderAttributes() &&
                              mesh.indices.getType() == BufferType::INDEX_BUFFER;
     const Attribute* meshIndex = nullptr;
-    Attribute meshIndexAttribute;
     if (meshIndexed){
-        const std::map<AttributeType, Attribute> attributes = mesh.indices.getAttributes();
+        const auto& attributes = mesh.indices.attributesView();
         const auto found = attributes.find(AttributeType::INDEX);
         if (found == attributes.end())
             return false;
-        meshIndexAttribute = found->second;
-        meshIndex = &meshIndexAttribute;
+        meshIndex = &found->second;
     }
-    size_t vertexEnd = 0, indexEnd = 0;
+    size_t vertexEnd = 0, indexEnd = 0, element = 0;
     for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
         const Submesh& submesh = mesh.submeshes[s];
         if (submesh.vertexColors)
             return false;
         // the levels draw from their own index buffer over these vertices
-        if (submesh.lodData && submesh.lodData->numLevels > 1)
+        if (submesh.lodData && submesh.lodData->numLevels > 1){
+            if (submesh.lodData->vertexEnd == 0)
+                return false;
             vertexEnd = std::max(vertexEnd, (size_t)submesh.lodData->vertexEnd);
+        }
         const Attribute* index = meshIndex;
         for (const auto& attribute : submesh.attributes){
             if (attribute.first == AttributeType::INDEX){
@@ -12431,33 +12431,41 @@ bool RenderSystem::dynamicUploadBytes(const MeshComponent& mesh, bool scan, size
         const AttributeDataType type = index->getDataType();
         if (type != AttributeDataType::UNSIGNED_SHORT && type != AttributeDataType::UNSIGNED_INT)
             return false;
-        const size_t element = dynamicUploadTypeSize(type);
-        const size_t end = index->getOffset() + (size_t)submesh.vertexCount * element;
-        if (end > mesh.indices.getSize())
+        const size_t width = dynamicUploadTypeSize(type);
+        const size_t offset = index->getOffset();
+        if ((element && width != element) || offset % width || offset > mesh.indices.getSize() ||
+                submesh.vertexCount > (mesh.indices.getSize() - offset) / width)
             return false;
-        indexEnd = std::max(indexEnd, end);
+        element = width;
+        if (submesh.vertexCount)
+            indexEnd = std::max(indexEnd, offset + submesh.vertexCount * width);
         if (submesh.shadowIndices && submesh.shadowIndices->count > 0)
             vertexEnd = std::max(vertexEnd, (size_t)submesh.shadowIndices->vertexEnd);
-        if (!scan)
-            continue;
+    }
+    // A submesh can grow into a gap without moving the last index byte. Include every vertex
+    // named in the prefix so this only needs one scan per upload, even for overlapping ranges.
+    if (scan && indexEnd && mesh.buffer.getUsage() == BufferUsage::DYNAMIC){
         const unsigned char* bytes = mesh.indices.getData();
         if (!bytes || mesh.indices.isDataReleased())
             return false;
-        bytes += index->getOffset();
-        for (unsigned int k = 0; k < submesh.vertexCount; k++){
+        uint32_t largest = 0;
+        for (size_t at = 0; at < indexEnd; at += element){
             uint32_t v = 0;
             if (element == 2){
                 uint16_t narrow = 0;
-                std::memcpy(&narrow, bytes + (size_t)k * 2, 2);
+                std::memcpy(&narrow, bytes + at, 2);
                 v = narrow;
             }else{
-                std::memcpy(&v, bytes + (size_t)k * 4, 4);
+                std::memcpy(&v, bytes + at, 4);
             }
-            vertexEnd = std::max(vertexEnd, (size_t)v + 1);
+            largest = std::max(largest, v);
         }
+        if (largest >= mesh.buffer.getSize() / stride)
+            return false;
+        vertexEnd = std::max(vertexEnd, (size_t)largest + 1);
     }
-    vertexBytes = std::min(vertexEnd * stride, mesh.buffer.getSize());
-    indexBytes = std::min(indexEnd, mesh.indices.getSize());
+    vertexBytes = vertexEnd > mesh.buffer.getSize() / stride ? mesh.buffer.getSize() : vertexEnd * stride;
+    indexBytes = indexEnd;
     return true;
 }
 
@@ -12546,17 +12554,21 @@ void RenderSystem::updateMeshBuffers(Entity entity, MeshComponent& mesh){
     size_t vertexUpload = mesh.buffer.getSize(), indexUpload = mesh.indices.getSize();
     size_t vertexDrawn = 0, indexDrawn = 0;
     // (a tilemap draws chunk ranges, a terrain its own patches: not this rule's draws)
-    const bool ownDraws = scene->findComponent<TilemapComponent>(entity) || scene->findComponent<TerrainComponent>(entity);
-    if (!ownDraws && dynamicUploadBytes(mesh, true, vertexDrawn, indexDrawn)){
+    if ((mesh.buffer.getUsage() == BufferUsage::DYNAMIC || mesh.indices.getUsage() == BufferUsage::DYNAMIC) &&
+            !scene->findComponent<TilemapComponent>(entity) && !scene->findComponent<TerrainComponent>(entity) &&
+            dynamicUploadBytes(mesh, true, vertexDrawn, indexDrawn)){
         if (mesh.buffer.getUsage() == BufferUsage::DYNAMIC)
             vertexUpload = vertexDrawn;
         if (mesh.indices.getUsage() == BufferUsage::DYNAMIC)
             indexUpload = indexDrawn;
     }
-    if (vertexUpload < mesh.buffer.getSize() || indexUpload < mesh.indices.getSize())
-        partialUploads[entity] = {vertexUpload, indexUpload};
-    else if (!partialUploads.empty())
+    if (vertexUpload < mesh.buffer.getSize() || indexUpload < mesh.indices.getSize()){
+        // An immutable index buffer is resident in full, but only the scanned prefix is covered
+        // by a partial vertex upload.
+        partialUploads[entity] = {vertexUpload, indexDrawn};
+    }else if (!partialUploads.empty()){
         partialUploads.erase(entity);
+    }
 
     // a STREAM upload past the frame's stream staging buffer is tried again next frame
     bool refused = false;

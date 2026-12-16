@@ -349,26 +349,6 @@ uint64_t MeshLodPool::hash(uint64_t seed, const void* data, size_t size){
     return h ? h : 1;
 }
 
-namespace{
-    void meshLodVertexEnd(MeshLodData& data){
-        const bool wide = data.indexType == AttributeDataType::UNSIGNED_INT;
-        const size_t element = wide ? 4 : 2;
-        unsigned int end = 0;
-        for (size_t at = 0; at + element <= data.indices.size(); at += element){
-            uint32_t v = 0;
-            if (wide){
-                std::memcpy(&v, data.indices.data() + at, 4);
-            }else{
-                uint16_t narrow = 0;
-                std::memcpy(&narrow, data.indices.data() + at, 2);
-                v = narrow;
-            }
-            end = std::max(end, v + 1);
-        }
-        data.vertexEnd = end;
-    }
-}
-
 std::shared_ptr<MeshLodData> MeshLodPool::get(uint64_t key){
     std::lock_guard<std::mutex> lock(getMutex());
     auto it = getMap().find(key);
@@ -384,7 +364,6 @@ std::shared_ptr<MeshLodData> MeshLodPool::get(uint64_t key){
         // a build that failed or was cancelled settles to no levels: nothing waits for it forever
         entry.data = built ? std::move(built) : std::make_shared<MeshLodData>();
         entry.task.reset();
-        meshLodVertexEnd(*entry.data);
     }
     return entry.data;
 }
@@ -435,7 +414,6 @@ void MeshLodPool::prefill(uint64_t key, std::shared_ptr<MeshLodData> data){
     }
     entry.task.reset();
     entry.data = data ? std::move(data) : std::make_shared<MeshLodData>();
-    meshLodVertexEnd(*entry.data);
 }
 
 jobs::TaskRef MeshLodPool::pendingBuildHandle(uint64_t key){
@@ -574,6 +552,7 @@ std::shared_ptr<MeshLodData> MeshLodPool::buildLevels(const MeshLodSource& sourc
             }
         }
 
+        data->vertexEnd = std::max(data->vertexEnd, *std::max_element(levelIndices.begin(), levelIndices.end()) + 1);
         data->numLevels = l + 1;
         previousCount = count;
         previousError = error;
@@ -637,6 +616,7 @@ std::shared_ptr<MeshLodData> MeshLodPool::readGltfLevels(const tinygltf::Model& 
             const size_t index = readGltfIndex(bytes.data() + begin + i * stride, component);
             if (index >= vertexCount || (indexSize == 2 && index > 0xFFFF))
                 return nullptr;
+            data->vertexEnd = std::max(data->vertexEnd, (unsigned int)index + 1);
             if (indexSize == 4){
                 const uint32_t v = (uint32_t)index;
                 std::memcpy(data->indices.data() + offset + i * 4, &v, 4);

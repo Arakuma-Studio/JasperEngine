@@ -2001,7 +2001,7 @@ namespace jasperengine{
 		// (refreshImmutableBuffer); a second change within the window goes private
 		std::unordered_map<Entity, uint32_t> immutableChanges;
 		// a mesh whose last upload of a DYNAMIC buffer sent only the bytes its draws read
-		// (updateMeshBuffers): those bytes from the start of mesh.buffer and mesh.indices; the rest
+		// (updateMeshBuffers): resident vertex bytes and the index prefix they cover. The rest
 		// of the GPU buffer holds older bytes, so a draw reaching past them uploads again first
 		std::unordered_map<Entity, std::pair<size_t, size_t>> partialUploads;
 		static constexpr uint32_t IMMUTABLE_CHANGE_WINDOW = 30;
