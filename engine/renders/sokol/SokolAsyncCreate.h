@@ -94,7 +94,7 @@ namespace jasperengine {
         // the compiled-shader cache (Cache Compiled Shaders): GL program binaries, or the Vulkan
         // pipeline cache; why it is off
         static ShaderCacheInfo getCacheInfo();
-        // removes the cache's entries (on the queue of its writes: none lands after it); the
+        // removes the cache's entries (on the IO thread of its writes: none lands after it); the
         // Vulkan pipeline cache's file goes and this run does not save it again
         static void clearCache();
         // the cache's file work done (tests)

@@ -18,7 +18,6 @@
 #include "profiler/Profile.h"
 #include "render/GpuWorkerContext.h"
 #include "render/ShaderBinaryCache.h"
-#include "jobs/SerialQueue.h"
 
 #include <algorithm>
 #include <atomic>
@@ -29,6 +28,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -122,7 +122,7 @@ namespace {
     enum class Stage : uint8_t { Waiting, Running, Completed };
     enum class Path : uint8_t { Worker, GlIssued, GlCached, Metal };
 
-    // A cached program's bytes, read on the cache's queue for the render thread's GL modes
+    // A cached program's bytes, read on the cache's IO thread for the render thread's GL modes
     struct ProgramRead {
         std::atomic<bool> done{false};
         bool ok = false;
@@ -186,6 +186,72 @@ namespace {
     struct Completion {
         bool pipeline = false;
         uint32_t id = 0;
+    };
+
+    // The compiled-shader cache's file work (the scan, the render thread's reads, the writes, a
+    // clear), in order, on a thread of its own: the job system's lanes belong to the scenes' loads
+    // (a Background lane full of decodes, or a single-thread pool, would leave a cached program's
+    // read unrun, and its scene loading, for as long as they last). Its tasks never touch GL
+    class CacheIoThread {
+    public:
+        void start(){
+            stopping = false;
+            thread = std::thread([this](){ run(); });
+        }
+        // the tasks asked for still run, then the thread ends
+        void stop(){
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                stopping = true;
+            }
+            wake.notify_all();
+            if (thread.joinable())
+                thread.join();
+        }
+        bool running() const { return thread.joinable(); }
+        void push(std::function<void()> task){
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                tasks.push_back(std::move(task));
+            }
+            wake.notify_one();
+        }
+        void waitIdle(){
+            std::unique_lock<std::mutex> lock(mutex);
+            idle.wait(lock, [this](){ return tasks.empty() && !busy; });
+        }
+
+    private:
+        void run(){
+            JE_PROFILE_THREAD("Shader Cache IO");
+            for (;;){
+                std::function<void()> task;
+                {
+                    std::unique_lock<std::mutex> lock(mutex);
+                    wake.wait(lock, [this](){ return stopping || !tasks.empty(); });
+                    if (tasks.empty())
+                        break;
+                    task = std::move(tasks.front());
+                    tasks.pop_front();
+                    busy = true;
+                }
+                task();
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    busy = false;
+                }
+                idle.notify_all();
+            }
+            idle.notify_all();
+        }
+
+        std::thread thread;
+        std::mutex mutex;
+        std::condition_variable wake;
+        std::condition_variable idle;
+        std::deque<std::function<void()>> tasks;
+        bool stopping = false;
+        bool busy = false;
     };
 
     struct State {
@@ -252,12 +318,12 @@ namespace {
 
         // the compiled-shader cache of GL program binaries (Cache Compiled Shaders, spec S32
         // deviation 9): on for GL in the worker, parallel and deferred modes when the driver keeps
-        // binaries. Its file work runs on the queue (the scan, the render thread's reads, the
+        // binaries. Its file work runs on cacheIo (the scan, the render thread's reads, the
         // writes and a clear, in that order); the GL worker reads its own entries
         ShaderBinaryCache programCache;
         bool programCacheOn = false;
         std::string programCacheReason;
-        std::unique_ptr<jobs::SerialQueue> cacheQueue;
+        CacheIoThread cacheIo;
     };
 
     // never destroyed: a process that exits through exit() without the engine's shutdown (a test host, a
@@ -337,7 +403,7 @@ namespace {
     void saveProgramBinary(State& s, void* slot, const ShaderCacheKey& key){
         const uint32_t program = sgj_gl_slot_program(slot);
         const size_t size = sgj_gl_get_binary(program, nullptr, 0, nullptr);
-        if (size == 0 || !s.cacheQueue)
+        if (size == 0 || !s.cacheIo.running())
             return;
         auto data = std::make_shared<std::vector<uint8_t>>(size);
         uint32_t format = 0;
@@ -346,7 +412,7 @@ namespace {
             return;
         data->resize(written);
         ShaderBinaryCache* cache = &s.programCache;
-        s.cacheQueue->push([cache, key, format, data](){ cache->write(key, format, data->data(), data->size()); }, "shader-cache-write");
+        s.cacheIo.push([cache, key, format, data](){ cache->write(key, format, data->data(), data->size()); });
     }
 
     // A program of a job with the cache on, on the context that compiles (the worker's, or the
@@ -371,10 +437,10 @@ namespace {
                 return sgj_gl_adopt(job.slot, &job.desc.desc, &prog);
             }
             job.cacheRejected = true;
-            if (s.cacheQueue){
+            if (s.cacheIo.running()){
                 ShaderBinaryCache* cache = &s.programCache;
                 const ShaderCacheKey key = job.cacheKey;
-                s.cacheQueue->push([cache, key](){ cache->remove(key); }, "shader-cache-remove");
+                s.cacheIo.push([cache, key](){ cache->remove(key); });
             }
         }
         if (!sgj_gl_issue_retrievable(&job.desc.desc, &prog))
@@ -814,9 +880,9 @@ namespace {
         std::string device = sgj_driver_version();
         device += "|" + SokolSystem::getDeviceName() + "|" + std::to_string(formats) + "|gl-program-binary-1";
         s.programCache.open(System::instance().getCachePath(), "gl", device);
-        s.cacheQueue = std::make_unique<jobs::SerialQueue>("shader-cache", jobs::Lane::Background);
+        s.cacheIo.start();
         ShaderBinaryCache* cache = &s.programCache;
-        s.cacheQueue->push([cache](){ cache->scan(); }, "shader-cache-scan");
+        s.cacheIo.push([cache](){ cache->scan(); });
         s.programCacheOn = true;
     }
 
@@ -1024,7 +1090,7 @@ void SokolAsyncCreate::shutdown(){
     s.vkCachePath.clear();
     s.vkCacheCleared = false;
     // the cache's file work ends (its pending writes run first)
-    s.cacheQueue.reset();
+    s.cacheIo.stop();
     s.programCache.close();
     s.programCacheOn = false;
     sgj_async_shutdown();
@@ -1117,18 +1183,18 @@ void SokolAsyncCreate::initShader(sg_shader shader, const sg_shader_desc& desc){
         break;
     case GpuCreationMode::GlParallel:
     case GpuCreationMode::GlDeferred:
-        // in the cache: its bytes are read on the cache's queue, the program made from them when
+        // in the cache: its bytes are read on the cache's IO thread, the program made from them when
         // it is published
-        if (job->cacheOn && s.cacheQueue && s.programCache.contains(job->cacheKey)){
+        if (job->cacheOn && s.cacheIo.running() && s.programCache.contains(job->cacheKey)){
             job->path = Path::GlCached;
             job->read = std::make_shared<ProgramRead>();
             ShaderBinaryCache* cache = &s.programCache;
             std::shared_ptr<ProgramRead> read = job->read;
             const ShaderCacheKey key = job->cacheKey;
-            s.cacheQueue->push([cache, read, key](){
+            s.cacheIo.push([cache, read, key](){
                 read->ok = cache->read(key, read->format, read->data);
                 read->done.store(true, std::memory_order_release);
-            }, "shader-cache-read");
+            });
             addPendingShader(s, shader.id, std::move(job));
             return;
         }
@@ -1402,7 +1468,7 @@ namespace {
                     deferredTaken = true;
                 }
             }else if (job->path == Path::GlCached){
-                // its bytes read on the cache's queue (a wait polls until they are); held like
+                // its bytes read on the cache's IO thread (a wait polls until they are); held like
                 // the driver's creations by JASPER_ASYNC_SHADERS_DELAY_MS
                 ready = job->read->done.load(std::memory_order_acquire) && (unlimited || s.delayMs <= 0 || msSince(job->start) >= (double)s.delayMs);
             }else if (job->path == Path::Metal){
@@ -1608,10 +1674,10 @@ ShaderCacheInfo SokolAsyncCreate::getCacheInfo(){
 
 void SokolAsyncCreate::clearCache(){
     State& s = state();
-    if (s.programCacheOn && s.cacheQueue){
-        // on the queue of the writes, after the ones already asked for: none lands after it
+    if (s.programCacheOn && s.cacheIo.running()){
+        // on the IO thread of the writes, after the ones already asked for: none lands after it
         ShaderBinaryCache* cache = &s.programCache;
-        s.cacheQueue->push([cache](){ cache->clear(); }, "shader-cache-clear");
+        s.cacheIo.push([cache](){ cache->clear(); });
     }
     if (!s.vkCachePath.empty()){
         // the cache in memory keeps what this run made: it is not saved again, the next launch starts empty
@@ -1623,8 +1689,8 @@ void SokolAsyncCreate::clearCache(){
 
 void SokolAsyncCreate::waitCacheIdle(){
     State& s = state();
-    if (s.cacheQueue)
-        s.cacheQueue->waitIdle();
+    if (s.cacheIo.running())
+        s.cacheIo.waitIdle();
 }
 
 void SokolAsyncCreate::resetMaxMainMs(){

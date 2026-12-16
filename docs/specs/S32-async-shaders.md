@@ -790,7 +790,7 @@ public:
      by sokol's existing hook, so its uniform and sampler set-up run as for a compiled one; a miss
      is compiled from source with `GL_PROGRAM_BINARY_RETRIEVABLE_HINT` and its binary saved. In
      worker mode the worker reads and loads the entry; in parallel and deferred modes the entry is
-     read on the cache's queue and loaded when the program is published, inside the frame's
+     read on the cache's IO thread and loaded when the program is published, inside the frame's
      publishing budget, which also holds a miss's `glGetProgramBinary`. A binary the driver refuses
      (link status false) is removed, the program compiled from source, and that is logged once.
    - **Vulkan**: the pipeline cache S32 made follows the same setting (off: none
@@ -799,7 +799,8 @@ public:
      driver, its version and formats>/<program hash>-<length>.bin`, one file per program written
      with `io::writeFileAtomic` (`Durability::Cache`), a header the read verifies (key, length,
      checksum), 64 MB per backend (the oldest go first), other device keys' directories removed at
-     start. File work runs on the cache's queue (or the GL worker): never on the render thread.
+     start. File work runs on the cache's own IO thread (or the GL worker), never on the render thread
+     and never on the job system's lanes, which the scenes' loads may fill.
    - **Surfaces**: `ShaderPool.getCachedShaderCount()` and `ShaderPool.clearShaderCache()` (Lua and
      C++); the editor command Clear Compiled Shader Cache (the Clear button beside the setting; the
      editor's own cache); `get_render_stats` `shader_creation.cache`; the setup line
