@@ -284,4 +284,52 @@ TEST(AndroidTemplate, DebugPackageSuffixSetting) {
     EXPECT_EQ(project->getAndroidProjectSettings().debugPackageSuffix, ".dbg");
 }
 
+// Project Settings > Android > Debug Symbols (android.debugSymbols): an old project without the key is full and writes
+// nothing; an unknown word loads as full with a warning naming it; the settings row takes the three levels; one undo step;
+// the Android Studio export builds its release bundle at the level (red before: no setting)
+TEST(AndroidTemplate, DebugSymbolsSetting) {
+    Project old;
+    Stream::decodeProject(&old, YAML::Load("name: Old\n"), Workspace());
+    EXPECT_EQ(old.getAndroidProjectSettings().debugSymbols, "full");
+    EXPECT_FALSE(Stream::encodeProject(&old)["android"]) << "the default writes nothing";
+    {
+        jasperengine::test::LogCapture log;
+        Project unknown;
+        Stream::decodeProject(&unknown, YAML::Load("name: Odd\nandroid:\n  debugSymbols: public\n"), Workspace());
+        EXPECT_EQ(unknown.getAndroidProjectSettings().debugSymbols, "full");
+        EXPECT_EQ(log.count(D_LOG_WARN, "android.debugSymbols 'public' is not full, symbol_table or none: full is used"), 1u);
+    }
+
+    TestTempDir dir("android-debug-symbols-setting");
+    auto project = androidTemplateProjectIn(dir / "game");
+    SettingsContext ctx;
+    ctx.projectPtr = project.get();
+    const SettingRow* row = SettingsRegistry::get().find("android.debug_symbols");
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(row->get(ctx), mcp::Json("full"));
+    std::string error;
+    EXPECT_FALSE(row->set(ctx, mcp::Json("public"), false, error));
+    for (const char* level : {"full", "symbol_table", "none"}) EXPECT_TRUE(row->set(ctx, mcp::Json(level), false, error)) << level << ": " << error;
+    ASSERT_TRUE(row->set(ctx, mcp::Json("symbol_table"), true, error)) << error;
+
+    const std::string yaml = YAML::Dump(Stream::encodeProject(project.get()));
+    EXPECT_NE(yaml.find("debugSymbols: symbol_table"), std::string::npos) << yaml;
+    Project loaded;
+    Stream::decodeProject(&loaded, YAML::Load(yaml), Workspace());
+    EXPECT_EQ(loaded.getAndroidProjectSettings().debugSymbols, "symbol_table");
+
+    const std::string gradle = exportGradle(*project, dir / "export", error);
+    ASSERT_FALSE(gradle.empty()) << error;
+    EXPECT_NE(block(gradle, "        release {").find("debugSymbolLevel = 'SYMBOL_TABLE'"), std::string::npos) << gradle;
+    EXPECT_EQ(gradle.find("debugSymbolLevel = 'FULL'"), std::string::npos) << gradle;
+
+    AndroidProjectSettings changed = project->getAndroidProjectSettings();
+    changed.debugSymbols = "none";
+    AndroidSettingsCmd command(project.get(), changed);
+    ASSERT_TRUE(command.execute());
+    EXPECT_EQ(project->getAndroidProjectSettings().debugSymbols, "none");
+    command.undo();
+    EXPECT_EQ(project->getAndroidProjectSettings().debugSymbols, "symbol_table");
+}
+
 }  // namespace android_template_test
