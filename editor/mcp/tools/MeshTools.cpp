@@ -195,7 +195,9 @@ bool fbxReloadsPending(Project* project, const std::vector<fs::path>& files) {
         auto models = sp->scene->getComponentArray<ModelComponent>();
         for (size_t i = 0; i < models->size(); i++) {
             const ModelComponent& model = models->getComponentFromIndex(i);
-            if (model.filename.empty() || !std::binary_search(files.begin(), files.end(), project->resolveAssetPath(model.filename))) continue;
+            if (model.filename.empty()) continue;
+            const fs::path file = project->resolveAssetPath(FileUtils::pathFromUtf8(model.filename.str()));
+            if (!std::binary_search(files.begin(), files.end(), file)) continue;
             if (McpValues::isModelLoading(project, sp->id, models->getEntity(i))) return true;
         }
     }

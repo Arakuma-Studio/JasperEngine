@@ -263,10 +263,10 @@ async def test_reimport_of_a_scale_factor_model_keeps_its_cooked_size(ed: Editor
     await ed.call("save_scene", scene=sid, allow_data_loss=True)
     ed.check_eq(sorted(bounds_lines(path.read_text(encoding="utf-8"))), sorted(before), "a save right after the reimport")
 
-    job = await ed.call("get_job", job_id=started["job_id"])
-    while job["status"] == "running":
-        await ed.call("wait", frames=1)
+    async def finished():
         job = await ed.call("get_job", job_id=started["job_id"])
+        return job if job["status"] != "running" else None
+    job = await wait_until(ed, "the reimport job to finish", finished)
     ed.check_eq(job["status"], "succeeded", f"the reimport job: {job!r}")
     near((await model_info(ed, model, scene=sid))["bounds"]["local"]["size"], size, "the size once the new cook landed")
     await ed.call("wait", frames=10)
