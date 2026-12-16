@@ -5481,6 +5481,40 @@ bool addButtonNodeKeys(UiBuild& build, const Json& node, Entity entity, const st
     return true;
 }
 
+// A node's properties {component: {property: value}}. RectTransform anchor points and offsets
+// follow set_properties' rules (McpValues::withAnchorWrites, #983): usingAnchors goes on with them,
+// written one by one in that order (usingAnchors last), and a node's layout places the element
+// itself, so the two together are refused
+bool addUiNodeProperties(UiBuild& build, const Json& node, Entity entity, MultiPropertyCmd& multi, std::string& error) {
+    const Target& target = build.target;
+    const Json& components = node["properties"];
+    if (!components.is_object()) return addComponentProperties(target.project, target.scene, entity, components, multi, error);
+    for (auto it = components.begin(); it != components.end(); ++it) {
+        ComponentType type;
+        if (!McpRefs::resolveComponent(it.key(), type, error)) return false;
+        if (type != ComponentType::RectTransformComponent || !it.value().is_object()) {
+            if (!addCatalogProperties(target.project, target.scene, entity, type, it.value(), multi, error)) return false;
+            continue;
+        }
+        std::vector<McpValues::Change> changes;
+        std::string anchorField;
+        for (auto prop = it.value().begin(); prop != it.value().end(); ++prop) {
+            changes.push_back(McpValues::Change{type, prop.key(), "set", prop.value(), -1});
+            if (anchorField.empty() && (prop.key().rfind("anchorPoint", 0) == 0 || prop.key().rfind("anchorOffset", 0) == 0)) anchorField = prop.key();
+        }
+        if (!anchorField.empty() && has(node, "layout")) {
+            error = "recttransform." + anchorField + " and layout both place the element: give layout {anchor: \"stretch\", margins: "
+                    "[l, t, r, b]}, or the anchor fields without layout.";
+            return false;
+        }
+        if (!McpValues::withAnchorWrites(target.engineScene(), entity, changes, error)) return false;
+        for (const McpValues::Change& change : changes) {
+            if (!addCatalogProperties(target.project, target.scene, entity, type, Json{{change.property, change.value}}, multi, error)) return false;
+        }
+    }
+    return true;
+}
+
 bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::string& where, Json& out, std::string& error) {
     if (!node.is_object()) {
         error = where + " must be an object {type, name, layout, ...}.";
@@ -5872,7 +5906,7 @@ bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::str
         error = where + ".layout: " + error;
         return false;
     }
-    if (has(node, "properties") && !addComponentProperties(target.project, target.scene, entity, node["properties"], *multi, error)) {
+    if (has(node, "properties") && !addUiNodeProperties(build, node, entity, *multi, error)) {
         error = where + ".properties: " + error;
         return false;
     }

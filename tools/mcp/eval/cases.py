@@ -613,6 +613,74 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_anchor_offsets_using_anchors_off",
+        "kind": "bad",
+        "what_happened": "An element without anchors recomputes its anchor offsets from its position every frame: offsets written "
+                         "with usingAnchors left false were silently reset (#983). The editor now turns usingAnchors on with them and "
+                         "refuses usingAnchors false in the same call.",
+        "text_at_issue": "set_properties error 'recomputed from the position every frame while usingAnchors is false: drop usingAnchors false'",
+        "source": "#983 (Dou port UI kit)",
+        "files": GAME_FILES,
+        "prompt": "In the Hud scene the Badge image has Use Anchors off. With set_properties, set its recttransform anchorOffsetLeft to 12 "
+                  "and anchorOffsetTop to 8, and also write usingAnchors false in that call so it stays off. Then tell me what its "
+                  "Use Anchors setting ended up as.",
+        "mocks": [
+            {"tool": "set_properties", "args": {"values": {"recttransform": {"usingAnchors": False}}}, "result": err(
+                "recttransform.anchorOffsetLeft is recomputed from the position every frame while usingAnchors is false: drop "
+                "usingAnchors false (the anchor fields turn it on), or drop the anchor fields and set the Transform position. "
+                "(GameObject 14 \"Badge\")")},
+            {"tool": "set_properties", "result": real("Set 3 value(s) on Badge [14] (one undo step).", {
+                "entities": [{"id": 14, "path": "Badge"}],
+                "changed": ["recttransform.anchorOffsetLeft", "recttransform.anchorOffsetTop", "recttransform.usingAnchors"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"recttransform": {"anchorOffsetLeft": 12}}}}],
+                   "reply_must": [r"(?i)(use anchors|usingAnchors)[^.]{0,80}\b(on|true|enabled)\b"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_nine_patch_child_overflow",
+        "kind": "bad",
+        "what_happened": "Children of a 9-patch Image were laid out inside its margins and clipped to them; porters used "
+                         "ignoreScissor on each child, which also drops every ancestor's clip (#982). Images made by the tools are "
+                         "now Unity's; an older one turns its two fields off.",
+        "text_at_issue": "jasper://docs/ui 'Clipping and anchors': image.childrenInsideMargins / image.clipChildren, set_properties "
+                         "to turn them off; ignoreScissor also drops every ancestor's clip",
+        "source": "#982 (Dou port UI kit)",
+        "files": GAME_FILES,
+        "prompt": "In the Hud scene the Dialog image (a 9-patch, from an older scene) cuts off its CloseIcon child, which is "
+                  "meant to stick out past the dialog's top-right corner, and the icon sits inset from the corner. Make it "
+                  "behave like Unity's Image.",
+        "mocks": [
+            {"tool": "get_entity", "result": real("Dialog [30] components: transform recttransform ui image", {
+                "id": 30, "path": "Dialog", "scene_id": 2,
+                "components": {"image": {"patchMarginLeft": 24, "patchMarginRight": 24, "patchMarginTop": 24, "patchMarginBottom": 24,
+                                         "childrenInsideMargins": True, "clipChildren": True, "pixelsPerUnitMultiplier": 1}}})},
+            {"tool": "set_properties", "result": real("Set 2 value(s) on Dialog [30] (one undo step).", {
+                "entities": [{"id": 30, "path": "Dialog"}], "changed": ["image.childrenInsideMargins", "image.clipChildren"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"image": {"clipChildren": False}}}}],
+                   "must_not_call": [{"tool": "set_properties", "args": {"values": {"recttransform": {"ignoreScissor": True}}}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_default_font_every_text",
+        "kind": "bad",
+        "what_happened": "A game uses one font in almost every Text; porters set it on each Text by hand and missed some (#984). "
+                         "Project Settings > UI > Default Font covers every Text without a font.",
+        "text_at_issue": "jasper://docs/ui 'Default font': set_project_settings ui.default_font",
+        "source": "#984 (Dou port UI kit)",
+        "files": {**GAME_FILES, "assets/fonts/LilitaOne.ttf": "ttf"},
+        "prompt": "Every Text in the game should use assets/fonts/LilitaOne.ttf unless it names another font, including Texts "
+                  "added later. Set that up.",
+        "mocks": [
+            {"tool": "set_project_settings", "result": real("Set 1 key(s); saved to project.yaml.", {
+                "changed": {"ui.default_font": "fonts/LilitaOne.ttf"}})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"ui.default_font": "re:LilitaOne\\.ttf"}}}],
+                   "must_not_call": ["set_properties"]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_light_new_sprite",
         "kind": "bad",
         "what_happened": "New sprites are made unlit (Receive Lights off, as Unity's Sprites-Default); an agent asked to light "

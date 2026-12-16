@@ -1362,7 +1362,11 @@ void editor::InspectorWindow::drawFontSlot(ComponentType cpType, const std::stri
         fontName = std::filesystem::path(fontName).filename().string();
     }
     if (fontName.empty()) {
-        fontName = (slot == 0) ? "< Default >" : "< Not set >";
+        // the main slot's default: Project Settings > UI > Default Font (#984), else the engine font
+        const std::string& projectDefault = project->getUIDefaultFont();
+        fontName = (slot != 0) ? "< Not set >"
+                 : projectDefault.empty() ? "< Default >"
+                 : "Default (" + FileUtils::pathToUtf8(FileUtils::pathFromUtf8(projectDefault).filename()) + ")";
     }
 
     float textWidth = ImGui::CalcTextSize(fontName.c_str()).x;
@@ -10175,8 +10179,28 @@ void editor::InspectorWindow::drawImageComponent(ComponentType cpType, SceneProj
     propertyRow(RowPropertyType::UInt, cpType, "patchMarginBottom", "Margin Bottom", sceneProject, entities, settingsInt);
     endTable();
 
-    beginTable(cpType, getLabelSize("Texture Scale"));
+    // #981: the corners as drawn; #982: what the margins do to the children (a Button never clips
+    // its children, so it has no Clip Children row)
+    RowSettings settingsMultiplier;
+    settingsMultiplier.secondColSize = 6 * ImGui::GetFontSize();
+    settingsMultiplier.stepSize = 0.01f;
+    settingsMultiplier.help = "The margins cut the texture as they are and draw on screen divided by this: 2 halves the corners, 0.5 doubles them";
+    RowSettings settingsInside;
+    settingsInside.help = "Children are laid out inside the patch margins. Off (Unity's Image): against the whole rect";
+    RowSettings settingsClip;
+    settingsClip.help = "Children are cut to the inside of the patch margins. Off (Unity's Image): not cut";
+    bool anyButton = false;
+    for (Entity entity : entities) {
+        anyButton = anyButton || sceneProject->scene->findComponent<ButtonComponent>(entity) != nullptr;
+    }
+
+    beginTable(cpType, getLabelSize("Pixels Per Unit Multiplier"));
     propertyRow(RowPropertyType::Float, cpType, "textureScaleFactor", "Texture Scale", sceneProject, entities, settingsTexScale);
+    propertyRow(RowPropertyType::Float, cpType, "pixelsPerUnitMultiplier", "Pixels Per Unit Multiplier", sceneProject, entities, settingsMultiplier);
+    propertyRow(RowPropertyType::Bool, cpType, "childrenInsideMargins", "Children Inside Margins", sceneProject, entities, settingsInside);
+    if (!anyButton) {
+        propertyRow(RowPropertyType::Bool, cpType, "clipChildren", "Clip Children", sceneProject, entities, settingsClip);
+    }
     endTable();
 }
 

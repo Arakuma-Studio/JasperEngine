@@ -11,6 +11,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -111,6 +112,11 @@ namespace jasperengine{
         double lastClickTime; // monotonic wall-clock seconds (Engine::getSystemTime)
 
         static bool reducedMotion;
+        // the project's Default Font (#984): a path, "" for the engine font; failed after it could
+        // not be loaded (until it is set again); the generation Texts compare to follow a change
+        static std::string defaultFont;
+        static bool defaultFontFailed;
+        static uint64_t defaultFontGeneration;
 
         bool textEffectsHeld = false;
         bool textEffectsPaused = false;
@@ -480,6 +486,15 @@ namespace jasperengine{
         // grow, unfold) and keep colour and reveal ones. Global, default false.
         static void setReducedMotion(bool reducedMotion);
         static bool isReducedMotion();
+
+        // Project Settings > UI > Default Font, UI.defaultFont (#984): the TrueType/OpenType font of
+        // every Text that names none (after the game language's font, game-ui-localization R14).
+        // Global, "" (default) the engine font; a change reaches every Text without a font
+        static void setDefaultFont(const std::string& path);
+        static const std::string& getDefaultFont();
+        // the default unless it failed to load ("" then)
+        static std::string getUsableDefaultFont();
+        static uint64_t getDefaultFontGeneration();
 
         // the editor's edit mode: Text Effects hold still unless the Inspector previews them
         void setTextEffectsHeld(bool held);

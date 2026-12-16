@@ -40,6 +40,7 @@ namespace jasperengine::editor {
         int m_scalingModeIndex = 0;
         int m_pixelsPerUnit = 1;
         int m_bitmapTextCacheMiB = 0;
+        std::string m_uiDefaultFont;   // #984, assets-relative
         CanvasScalerSettings m_uiScale;
         int m_textureStrategyIndex = 0;
         bool m_vsyncEnabled = true;
@@ -358,6 +359,7 @@ namespace jasperengine::editor {
         // Preset Manager (scene-check-presets-build-content R25): its rows apply at once, each change
         // one undo step of the project history
         void drawPresetManagerSettings();
+        void drawUISettings();
         char m_presetFilterInput[128] = {};
         void draw2DSettings();
         void drawAnimationSettings();

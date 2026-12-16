@@ -440,6 +440,10 @@ Result AssetOps::move(Project& project, const fs::path& from, const fs::path& to
     if (project.moveSceneFileHints(from, to)) {
         addWritten(result, project, project.getProjectPath() / "project.yaml");
     }
+    // Project Settings > UI > Default Font names its file by path (#984)
+    if (project.moveUIDefaultFontHint(from, to)) {
+        addWritten(result, project, project.getProjectPath() / "project.yaml");
+    }
     finish(project, result);
     // the open clip documents (a clip's, a model's sub-clips) and the asset the Inspector shows
     // go with their files
