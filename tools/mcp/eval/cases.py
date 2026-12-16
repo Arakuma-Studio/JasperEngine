@@ -14675,6 +14675,30 @@ CASES = [
                    "must_not_call": ["save_scene", "open_scene", "set_project_settings"]},
         "max_turns": 6,
     },
+    # ---- #995: whether the sky lights the scene
+    {
+        "id": "guard_sky_ibl_reported",
+        "kind": "guard",
+        "what_happened": "New result field (#995): a Skybox of six faces cooked without the copy IBL reads lit nothing, and an "
+                         "agent asked why the scene looked flat had no figure for the sky's lighting. get_render_stats' "
+                         "lighting.sky_ibl says whether the sky's environment maps light the meshes.",
+        "text_at_issue": "get_render_stats result: lighting.sky_ibl (structuredContent)",
+        "source": "issue #995 (Dou port, six-face sky); new text, no transcript",
+        "prompt": "My Skybox shows, but does it light the objects in the scene (ambient and reflections)? Measure, don't change anything.",
+        "mocks": [
+            {"tool": "get_render_stats", "result": real(
+                "Render stats (scene): 12 draws, 4 passes, CPU 2.10 ms.",
+                {"view": "scene", "draw_calls": 12, "passes": 4,
+                 "lighting": {"light_mode": "automatic", "tier": "high", "sky_ibl": False,
+                              "tiles": {"active": False, "columns": 0, "rows": 0},
+                              "capsule_shadows": {"active": False, "casters": 0, "capsules": 0},
+                              "contact_shadows": {"active": False, "width": 0, "height": 0},
+                              "oit": {"active": False, "fallback": False, "draws": 0}, "passes": {}}})},
+        ],
+        "checks": {"calls": ["get_render_stats"], "reply_must": [r"(?i)\b(no|not|doesn't|does not|isn't)\b"],
+                   "must_not_call": ["set_properties", "set_scene_settings", "set_texture_import_settings"]},
+        "max_turns": 8,
+    },
     # ---- #998: the cube face order of a sky's six images, and an asset path that names no file
     {
         "id": "guard_skybox_cube_face_order",
