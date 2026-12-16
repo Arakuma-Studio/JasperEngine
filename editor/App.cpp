@@ -226,7 +226,6 @@
 #include "util/ProjectChecks.h"
 #include "titleart/TitleArtDocument.h"
 #include "titleart/TitlePreviewQueue.h"
-#include "titleart/TitleArtRenderHost.h"
 #include "particles/ParticleEffectPreview.h"
 #include "vfx/VfxPreviewStage.h"
 #include "pixelart/fx/EffectCapture.h"
@@ -5144,7 +5143,6 @@ void editor::App::engineRender(){
     // Title Art: every preview of the editor within one budget (S80 R45), then Auto Bake's slice
     // (the budget is Preferences > Title Designer > Preview Budget, S82 R67)
     TitlePreviewQueue::editor().runFrame(titleDesignerWindow->previewBudgetMs());
-    TitleArtRenderHost::editor().idleFrame();
     if (titleDesignerWindow->needsFrames()) requestRedraw();
     if (!project.getProjectPath().empty()) TitleArtAutoBake::get().tick(&project);
     // S81: the scenes' Realtime and Glyph Atlas titles render with the project's assets and

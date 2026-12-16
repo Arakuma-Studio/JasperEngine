@@ -3,6 +3,7 @@
 
 #include "TitleArtRenderHost.h"
 
+#include "EditorHost.h"
 #include "Project.h"
 #include "asset/Guid.h"
 #include "asset/AssetFileWrite.h"
@@ -11,6 +12,7 @@
 #include "texture/TexturePrepare.h"
 #include "titleart/TitleArtHash.h"
 #include "titleart/render/TitleGpu.h"
+#include "util/Scheduler.h"
 #include "util/AssetDatabase.h"
 #include "util/FontFace.h"
 #include "util/FontRegistry.h"
@@ -186,7 +188,9 @@ struct TitleArtRenderHost::Backend {
 };
 
 TitleArtRenderHost::TitleArtRenderHost() = default;
-TitleArtRenderHost::~TitleArtRenderHost() = default;
+TitleArtRenderHost::~TitleArtRenderHost() {
+    idleTrimTimer.cancel();
+}
 
 TitleArtRenderHost& TitleArtRenderHost::editor() {
     static TitleArtRenderHost host;
@@ -217,6 +221,7 @@ std::unique_ptr<titleart::TitleRenderJob> TitleArtRenderHost::begin(Project* pro
     if (!request.assets) request.assets = resolver(project);
     std::unique_ptr<titleart::TitleRenderJob> job = rendererInstance().begin(request);
     if (!job) error = "the renderer refused the request";
+    armIdleTrim();
     return job;
 }
 
@@ -375,8 +380,16 @@ const titleart::RendererStats* TitleArtRenderHost::stats() const {
     return backend ? &backend->renderer.stats() : nullptr;
 }
 
-void TitleArtRenderHost::idleFrame() {
-    if (backend) backend->renderer.idleFrame();
+void TitleArtRenderHost::armIdleTrim() {
+    if (idleTrimTimer.active() || !backend) return;
+    idleTrimRenders = backend->renderer.rendersBegun();
+    idleTrimTimer = scheduler().after(IDLE_TRIM_SECONDS, [this]() {
+        idleTrimTimer = TimerHandle();
+        if (!backend) return;
+        // a render began meanwhile, or a job is still alive: look again later; trimmed, nothing
+        // stays armed (an idle editor is not woken again until the next render)
+        if (backend->renderer.rendersBegun() != idleTrimRenders || !backend->renderer.trimIfIdle()) armIdleTrim();
+    }, TimeDomain::Real);
 }
 
 void TitleArtRenderHost::trim() {
@@ -384,6 +397,8 @@ void TitleArtRenderHost::trim() {
 }
 
 void TitleArtRenderHost::reset() {
+    idleTrimTimer.cancel();
+    idleTrimTimer = TimerHandle();
     projectResolver.reset();
     resolverProject = nullptr;
     resolverPath.clear();

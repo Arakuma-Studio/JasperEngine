@@ -417,8 +417,6 @@ struct TitleArtRenderer::Impl {
     TitleRenderServices services;
     mutable RendererStats counters;
     std::string path;
-    int idleFrames = 0;
-    bool trimmed = true;
 };
 
 TitleArtRenderer::TitleArtRenderer(const RendererLimits& limits) : impl(std::make_unique<Impl>(limits)) {
@@ -457,8 +455,6 @@ std::unique_ptr<TitleRenderJob> TitleArtRenderer::begin(const RenderRequest& req
     planner.state()->job = job.get();
     job->keepAlive(planner.state());
     job->keepAlive(svc.jobsAlive);
-    impl->idleFrames = 0;
-    impl->trimmed = false;
     job->resultSplits().liveInputsUsed = planner.liveInputsUsed;
     // a request that draws nothing (an empty region) still reports what planning found
     if (job->passesTotal() == 0 && job->done()) {
@@ -488,15 +484,14 @@ void TitleArtRenderer::trim() {
     if (!svc.anyJobAlive() && svc.trim3D) svc.trim3D();
 }
 
-void TitleArtRenderer::idleFrame(int frames) {
-    if (impl->trimmed) return;
-    if (impl->services.anyJobAlive()) {
-        impl->idleFrames = 0;
-        return;
-    }
-    if (++impl->idleFrames < frames) return;
+bool TitleArtRenderer::trimIfIdle() {
+    if (impl->services.anyJobAlive()) return false;
     trim();
-    impl->trimmed = true;
+    return true;
+}
+
+uint64_t TitleArtRenderer::rendersBegun() const {
+    return impl->counters.renders;
 }
 
 size_t TitleArtRenderer::keptGpuBytes() const {

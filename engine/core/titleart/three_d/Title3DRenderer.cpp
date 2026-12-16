@@ -8,6 +8,7 @@
 #include "Glint3D.h"
 
 #include "pool/ShaderPool.h"
+#include "profiler/Profile.h"
 #include "render/BufferRender.h"
 #include "render/CameraRender.h"
 #include "render/ObjectRender.h"
@@ -436,6 +437,7 @@ struct Title3DRenderer::Impl {
         const int levels = titleEnvironmentLevels(face);
         const bool panorama = env.hdri != nullptr;
         auto createCube = [&](TextureRender& t) {
+            JE_GPU_ALLOC_SCOPE(RenderTargets, "Title Art 3D environments");
             stats.floatRenderTargets++;
             return t.createFramebufferTexture(TextureType::TEXTURE_CUBE, false, false, face, face, TextureFilter::LINEAR_MIPMAP_LINEAR,
                                               TextureFilter::LINEAR, TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE, ColorFormat::RGBA16F,
@@ -691,6 +693,7 @@ struct Title3DRenderer::Impl {
         made->levels = (int)data.getLevels().size();
         for (const TextureLevel& level : data.getLevels()) made->bytes += level.size;
         makeRoom(made->bytes);
+        JE_GPU_ALLOC_SCOPE(Textures, "Title Art 3D environments");
         if (!made->texture.createTextureLevels(label, TextureType::TEXTURE_CUBE, data.getGpuFormat(), data.getWidth(), data.getHeight(), 6,
                                                data.getLevels(), TextureFilter::LINEAR_MIPMAP_LINEAR, TextureFilter::LINEAR,
                                                TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE)) {
@@ -990,6 +993,7 @@ struct Title3DRenderer::Impl {
             makeRoom(bytes * 2);
         }
         auto make = [&](TextureRender& t) {
+            JE_GPU_ALLOC_SCOPE(RenderTargets, "Title Art 3D gem copies");
             if (isFloatColorFormat(format)) stats.floatRenderTargets++;
             return t.createFramebufferTexture(TextureType::TEXTURE_2D, false, false, width, height, TextureFilter::LINEAR_MIPMAP_LINEAR,
                                               TextureFilter::LINEAR, TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE, format, 1, false,

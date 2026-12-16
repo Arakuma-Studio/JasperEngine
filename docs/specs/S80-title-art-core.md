@@ -400,9 +400,10 @@ nothing ops, did-you-mean errors); `synthesize_texture` (preview, then the same 
 - **R48.** Shaping and outlines of 64 CJK glyphs with two fallback fonts ≤ 6 ms CPU, cached per
   (font set, text, layout members).
 - **R49.** With no title previewed or baking, the renderer does no work and holds no targets
-  (0 passes, 0 bytes, checked by the module's counters). Its owner calls `idleFrame()` once a
-  frame: after `TITLE_IDLE_TRIM_FRAMES` (120) frames with no job alive and no render begun it
-  trims once (the editor's host each editor frame; S81's scheduler keeps its Release Delay).
+  (0 passes, 0 bytes, checked by the module's counters). Its owner calls `trimIfIdle()` on its
+  own idle clock: the editor's host 2 s of the editor's Real clock after the last render began (a
+  timer: an idle editor draws no frames but runs its timers), again later while a job is alive;
+  S81's scheduler keeps its Release Delay.
 
 ### Editor UX (human)
 
