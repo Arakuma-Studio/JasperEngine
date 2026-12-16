@@ -57,6 +57,11 @@ namespace jasperengine::editor {
         const std::filesystem::path& assetsPath() const { return assets; }
         // the project-relative path of an assets-relative one
         std::string projectRelative(const std::string& assetsRelative) const;
+        // its project closed: from now on it finds nothing (every lookup answers missing, so a job
+        // begun in that project ends through the missing-asset path instead of reading another
+        // project's assets) and drops its loaded fonts; TitleArtRenderHost keeps the object alive
+        void retire();
+        bool isRetired() const;
 
     private:
         const AssetDatabase* database = nullptr;
@@ -66,6 +71,7 @@ namespace jasperengine::editor {
         mutable std::mutex lock;
         mutable std::map<std::pair<std::string, int>, std::shared_ptr<FontFace>> fonts;
         mutable std::shared_ptr<FontFace> builtin;
+        bool retired = false;               // under `lock`
     };
 
     // a finished render on the CPU
@@ -116,7 +122,8 @@ namespace jasperengine::editor {
         // R49: seconds of the editor's Real clock without a render begun after which the renderer
         // frees what it keeps (a timer: an idle editor draws no frames but runs its timers)
         static constexpr double IDLE_TRIM_SECONDS = 2.0;
-        // the project closed: drop the resolver and the renderer's caches
+        // the project closed: drop the resolver and the renderer's caches, and every preview job of
+        // the editor's TitlePreviewQueue first (a begun one reads the resolver)
         void reset();
 
     private:
@@ -126,6 +133,11 @@ namespace jasperengine::editor {
         struct Backend;
         std::unique_ptr<Backend> backend;
         std::unique_ptr<EditorTitleAssetResolver> projectResolver;
+        // the resolvers of earlier projects, their caches dropped: a raw pointer handed out
+        // (a request's `assets`, a job, a window's base resolver) may outlive its project, so a
+        // resolver is never freed while the editor runs (a few hundred bytes a project change)
+        std::vector<std::unique_ptr<EditorTitleAssetResolver>> retiredResolvers;
+        void retireResolver();
         Project* resolverProject = nullptr;
         std::filesystem::path resolverPath;
         uint64_t notReadyRenders = 0;

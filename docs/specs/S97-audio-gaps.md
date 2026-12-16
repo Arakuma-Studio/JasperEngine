@@ -672,3 +672,8 @@ REQ-18 to REQ-23, REQ-31.
   (`ReflectParity`, `CatalogSnapshot`, `AbsentS97KeysAreTheirDefaults`, a compiled-export smoke with a filtered
   slot). The cooked loader repairs slots too. The three eval cases have their static checks only: the paid eval
   has not run.
+
+## Related
+
+- Microphone capture (device input, not the mix: issue #968) is its own spec: `docs/specs/microphone-capture.md`.
+  Its clips are SoundPool memory clips (`microphone:<name>`), pinned until released, outside REQ-8's cache budget.

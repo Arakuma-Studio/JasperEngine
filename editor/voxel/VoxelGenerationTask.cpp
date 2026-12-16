@@ -99,8 +99,10 @@ bool VoxelGenerationTask::poll(VoxelGenerateResult& result) {
     SceneProject* sceneProject = project->getScene(sceneId);
     VoxelGenerateUndo undo;
     if (sceneProject && sceneProject->scene) {
-        result = steps->finish(sceneProject->scene, record ? &undo : nullptr);
-        if (record && result.ok && !result.estimate && !cancelled.load()) {
+        // the stop is read once: a cancel after the worker ended but before this poll wins and applies
+        // nothing; one after it is too late, and what was applied keeps its undo step
+        result = steps->finish(sceneProject->scene, record ? &undo : nullptr, cancelled.load());
+        if (record && result.ok && !result.estimate) {
             CommandHandle::get(sceneId)->addCommandNoMerge(new VoxelGenerateCmd(project, sceneId, target, std::move(undo)));
         }
     } else {

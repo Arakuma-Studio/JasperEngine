@@ -1592,6 +1592,9 @@ set(JASPERENGINE_SRCS
     core/audio/AudioMixer.cpp
     core/audio/AudioMixerIO.cpp
     core/audio/AudioTap.cpp
+    core/audio/Microphone.cpp
+    core/audio/MicrophoneBuffer.cpp
+    core/audio/MicrophoneDevice.cpp
     core/audio/PitchShiftFilter.cpp
     core/audio/SoloudEngineFile.cpp
     core/audio/SourceEffects.cpp
@@ -1975,6 +1978,7 @@ set(JASPERENGINE_SRCS
     core/object/ui/Polygon.cpp
     core/object/ui/Scrollbar.cpp
     core/object/ui/Progressbar.cpp
+    core/object/ui/Slider.cpp
     core/object/ui/Text.cpp
     core/object/ui/InputField.cpp
     core/object/ui/RectTransform.cpp
@@ -2103,6 +2107,10 @@ set(JASPERENGINE_SRCS
     core/script/binding/ParticleClassesLua.cpp
     core/script/binding/FoliageLua.cpp
     core/script/binding/GameObjectClassesLua.cpp
+    core/script/binding/GameObjectClassesLua2Meshes.cpp
+    core/script/binding/GameObjectClassesLua3Ui.cpp
+    core/script/binding/GameObjectClassesLua4Animation.cpp
+    core/script/binding/GameObjectClassesLua5Physics.cpp
     core/script/binding/TitleArtClassesLua.cpp
     core/script/binding/ProfilerClassesLua.cpp
     core/script/binding/DebugClassesLua.cpp
@@ -2141,6 +2149,7 @@ set(JASPERENGINE_SRCS
     core/script/binding/HtmlUIAnimeLua.cpp
     core/script/binding/CoroutineClassesLua.cpp
     core/script/binding/ScriptClassesLua.cpp
+    core/script/binding/ComponentWrappersLua.cpp
     core/shader/RuntimeShaderCompiler.cpp
     core/shader/ShaderData.cpp
     core/shader/ShaderDataSerializer.cpp
@@ -2371,6 +2380,21 @@ else()
     set(JASPERENGINE_NATIVE_PLATFORM core/native/NativePlatformNone.cpp)
 endif()
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_NATIVE_PLATFORM})
+# The microphone's platform layer (core/audio/MicrophoneBackend.h): each platform's permission, the
+# browser's getUserMedia on the Web, miniaudio's capture device elsewhere. Outside JASPERENGINE_SRCS
+# like the HTTP backend: the Xcode workspace compiles the Apple file (tools/xcode_sync_engine.py).
+if(EMSCRIPTEN)
+    set(JASPERENGINE_MICROPHONE platform/emscripten/MicrophoneWeb.cpp)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")
+    set(JASPERENGINE_MICROPHONE platform/android/MicrophoneAndroid.cpp)
+elseif(APPLE)
+    set(JASPERENGINE_MICROPHONE platform/apple/MicrophoneApple.mm)
+    set_source_files_properties(platform/apple/MicrophoneApple.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+else()
+    # Windows, Linux and FreeBSD: no permission API
+    set(JASPERENGINE_MICROPHONE core/audio/MicrophoneDesktop.cpp)
+endif()
+list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_MICROPHONE})
 
 # The video module (docs/specs/S34-player-size.md R1): <video>, its decoders and its Lua API
 if(NOT JASPERENGINE_VIDEO)
@@ -2683,6 +2707,10 @@ jasperengine_skip_unity_build(
         core/pool/VertexAnimationPool.cpp
         core/pose/HumanoidMap.cpp
         core/script/binding/GameObjectClassesLua.cpp
+        core/script/binding/GameObjectClassesLua2Meshes.cpp
+        core/script/binding/GameObjectClassesLua3Ui.cpp
+        core/script/binding/GameObjectClassesLua4Animation.cpp
+        core/script/binding/GameObjectClassesLua5Physics.cpp
         core/script/binding/IOClassesLua.cpp
         core/script/binding/NativeClassesLua.cpp
         core/script/binding/NetClassesLua.cpp

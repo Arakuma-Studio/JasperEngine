@@ -540,44 +540,57 @@ TEST_F(AssetDatabaseTest, AFolderDeletedFileByFileMetaFirstLeavesNothingBehind){
     std::error_code ec;
     EXPECT_TRUE(std::filesystem::remove(project.path() / "extra", ec)) << ec.message() << ": the folder is not empty";
     EXPECT_FALSE(database.contains(icon));
-    EXPECT_FALSE(database.isMetaRestoreDue());
+    EXPECT_TRUE(database.missingMetas().empty());
 }
 
-// A meta deleted alone comes back with its GUID: from the next refresh due after the one that
-// found it gone, and not while other files of its folder change (a delete going on there)
-TEST_F(AssetDatabaseTest, AMetaDeletedAloneIsWrittenAgainOnceItsFolderIsQuiet){
-    struct NoDelay {
-        NoDelay(){ AssetDatabase::setMetaRestoreDelayForTesting(std::chrono::milliseconds(0)); }
-        ~NoDelay(){ AssetDatabase::setMetaRestoreDelayForTesting(std::chrono::seconds(1)); }
-    } noDelay;
+// The same delete with a pause between the meta and its file, however long (a deleter under load):
+// walks that find nothing else changed in the folder write nothing into it either
+TEST_F(AssetDatabaseTest, AFolderDeletedFileByFileWithAPauseLeavesNothingBehind){
     project.write("extra/icon.png", "png");
-    project.write("extra/a.prefab", prefab(assetDatabaseGuidA));
+    project.write("extra/other.png", "png");
+    open();
+    ASSERT_TRUE(project.exists("extra/icon.png.meta"));
+
+    std::filesystem::remove(project.file("extra/icon.png.meta"));
+    database.refresh();
+    // the deleter's pause: the editor walks again, nothing else changed in the folder
+    database.refresh();
+    database.refresh();
+    EXPECT_FALSE(project.exists("extra/icon.png.meta")) << "written back while the folder was being deleted";
+    for (const char* file : {"extra/icon.png", "extra/other.png.meta", "extra/other.png"}) {
+        std::filesystem::remove(project.file(file));
+        database.refresh();
+    }
+    std::error_code ec;
+    EXPECT_TRUE(std::filesystem::remove(project.path() / "extra", ec)) << ec.message() << ": the folder is not empty";
+}
+
+// A meta deleted alone keeps its GUID in memory through every refresh, and comes back with that
+// GUID at the editor's next moment that writes (an explicit sync, a save, close())
+TEST_F(AssetDatabaseTest, AMetaDeletedAloneIsWrittenAgainByTheNextSyncWithItsGuid){
+    project.write("extra/icon.png", "png");
     open();
     const std::string icon = database.getGuid("extra/icon.png");
     ASSERT_FALSE(icon.empty());
 
     std::filesystem::remove(project.file("extra/icon.png.meta"));
     EXPECT_TRUE(database.refresh().empty());
-    EXPECT_FALSE(project.exists("extra/icon.png.meta")) << "written by the refresh that found it gone";
+    EXPECT_TRUE(database.refresh().empty());
+    EXPECT_FALSE(project.exists("extra/icon.png.meta")) << "written by a refresh";
     EXPECT_EQ(database.getGuid("extra/icon.png"), icon) << "still the same asset meanwhile";
-    EXPECT_TRUE(database.isMetaRestoreDue());
+    EXPECT_EQ(database.missingMetas(), std::vector<std::string>{"extra/icon.png"});
 
-    std::filesystem::remove(project.file("extra/a.prefab"));
-    EXPECT_EQ(count(database.refresh(), AssetDatabaseChange::Type::Removed), 1u);
-    EXPECT_FALSE(project.exists("extra/icon.png.meta")) << "written while another file of its folder went";
-
-    const std::vector<AssetDatabaseChange> changes = database.refresh();
-    ASSERT_EQ(changes.size(), 1u);
-    EXPECT_EQ(changes[0].type, AssetDatabaseChange::Type::Modified);
+    EXPECT_EQ(database.writeMissingMetas(), 1u);
     ASSERT_TRUE(project.exists("extra/icon.png.meta"));
     EXPECT_EQ(AssetDatabase::readGuid(project.file("extra/icon.png.meta")), icon);
-    EXPECT_FALSE(database.isMetaRestoreDue());
+    EXPECT_TRUE(database.missingMetas().empty());
     EXPECT_TRUE(database.refresh().empty());
+    EXPECT_EQ(database.writeMissingMetas(), 0u);
 }
 
-// A file written again without its meta (a tool replacing the file and its meta) gets the meta
-// back from the refresh that sees it, its GUID kept: only an unchanged file waits for a delete
-TEST_F(AssetDatabaseTest, AFileWrittenAgainWithoutItsMetaGetsItAtOnce){
+// A file written again without its meta (a tool replacing the file and its meta): the same asset,
+// its GUID in memory until the editor writes the meta, as for a meta deleted alone
+TEST_F(AssetDatabaseTest, AFileWrittenAgainWithoutItsMetaKeepsItsGuidUntilTheSync){
     project.write("sfx/tone.wav", "riff");
     open();
     const std::string tone = database.getGuid("sfx/tone.wav");
@@ -586,12 +599,14 @@ TEST_F(AssetDatabaseTest, AFileWrittenAgainWithoutItsMetaGetsItAtOnce){
     const std::vector<AssetDatabaseChange> changes = database.refresh();
     ASSERT_EQ(changes.size(), 1u);
     EXPECT_EQ(changes[0].type, AssetDatabaseChange::Type::Modified);
+    EXPECT_FALSE(project.exists("sfx/tone.wav.meta")) << "written by a refresh";
+    EXPECT_EQ(database.getGuid("sfx/tone.wav"), tone);
+    EXPECT_EQ(database.writeMissingMetas(), 1u);
     ASSERT_TRUE(project.exists("sfx/tone.wav.meta"));
     EXPECT_EQ(AssetDatabase::readGuid(project.file("sfx/tone.wav.meta")), tone);
-    EXPECT_FALSE(database.isMetaRestoreDue());
 }
 
-// Closed before it was due: written then, or the next open would give the file a new GUID
+// Closed with a meta still missing: written then, so the next open finds the same GUID on disk
 TEST_F(AssetDatabaseTest, CloseWritesADeletedMetaStillWaiting){
     project.write("icon.png", "png");
     open();
@@ -603,6 +618,47 @@ TEST_F(AssetDatabaseTest, CloseWritesADeletedMetaStillWaiting){
     EXPECT_TRUE(project.exists("icon.png.meta"));
     open();
     EXPECT_EQ(database.getGuid("icon.png"), icon);
+}
+
+// The editor gone without close() (a crash) after a meta was deleted alone: the next open finds
+// the file as the session cache knew it and gives it the GUID the cache kept
+TEST_F(AssetDatabaseTest, OpenAfterACrashKeepsTheGuidOfAMetaDeletedAlone){
+    project.write("icon.png", "png");
+    database.setBackgroundHashing(false);
+    open();
+    const std::string icon = database.getGuid("icon.png");
+    std::filesystem::remove(project.file("icon.png.meta"));
+    database.refresh();
+    ASSERT_FALSE(project.exists("icon.png.meta"));
+
+    AssetDatabase afterCrash;
+    afterCrash.setBackgroundHashing(false);
+    afterCrash.open(project.path());
+    EXPECT_EQ(afterCrash.getGuid("icon.png"), icon);
+    ASSERT_TRUE(project.exists("icon.png.meta"));
+    EXPECT_EQ(AssetDatabase::readGuid(project.file("icon.png.meta")), icon);
+}
+
+// A meta deleted while the editor was closed, the file unchanged: the GUID the cache kept. A file
+// whose cached GUID another file holds now (its meta went with a copy) gets a new one, as before
+TEST_F(AssetDatabaseTest, OpenAdoptsTheCachedGuidOnlyForTheSameFileAndAFreeGuid){
+    project.write("icon.png", "png");
+    project.write("logo.png", "logo");
+    database.setBackgroundHashing(false);
+    open();
+    const std::string icon = database.getGuid("icon.png");
+    const std::string logo = database.getGuid("logo.png");
+    database.close();
+
+    std::filesystem::remove(project.file("icon.png.meta"));
+    // logo.png's meta now names copy.png, a copy of it; logo.png keeps its bytes
+    std::filesystem::copy_file(project.file("logo.png"), project.file("copy.png"));
+    std::filesystem::rename(project.file("logo.png.meta"), project.file("copy.png.meta"));
+    open();
+    EXPECT_EQ(database.getGuid("icon.png"), icon) << "the same file, its GUID free: the cached one";
+    EXPECT_EQ(database.getGuid("copy.png"), logo) << "the meta's GUID is its file's";
+    EXPECT_NE(database.getGuid("logo.png"), logo) << "a GUID another file holds is not adopted";
+    EXPECT_FALSE(database.getGuid("logo.png").empty());
 }
 
 TEST_F(AssetDatabaseTest, RefreshGivesACopyANewGuid){

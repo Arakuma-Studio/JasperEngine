@@ -200,9 +200,8 @@ void editor::Project::refreshAssetDatabase(bool force) {
         } else {
             found = assetDatabase.refresh(scan);
         }
-    } else if (assetScanRequested || assetDatabase.isMetaRestoreDue()) {
-        // the file watcher saw a change (applyFileChanges): one walk for every batch since. Or a
-        // deleted meta is due to be written again (no event comes for that)
+    } else if (assetScanRequested) {
+        // the file watcher saw a change (applyFileChanges): one walk for every batch since
         assetScanRequested = false;
         const AssetDatabase* database = &assetDatabase;
         jobs::SubmitOptions options;
@@ -776,6 +775,8 @@ std::vector<std::filesystem::path> editor::Project::findPrefabFiles() const {
 // ---- Prefab files ----
 
 editor::SaveResult editor::Project::savePrefabToDisk(const std::filesystem::path& filepath, DegradedSavePolicy policy) {
+    // the GUIDs it records have their metas on disk: a meta deleted alone is written now (no refresh writes it)
+    assetDatabase.writeMissingMetas();
     Prefab* prefab = getPrefab(filepath);
     if (!prefab) {
         return SaveResult::Failed;

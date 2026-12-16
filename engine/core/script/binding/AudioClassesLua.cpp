@@ -1,7 +1,8 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The Lua Audio table, SoundHandle and AudioPlayOn (docs/specs/S37-sound-events.md R13)
+// The Lua Audio table, SoundHandle and AudioPlayOn (docs/specs/S37-sound-events.md R13), and
+// Microphone (docs/specs/microphone-capture.md R15)
 
 #include "LuaBinding.h"
 
@@ -14,12 +15,14 @@
 #include "Scene.h"
 #include "audio/Ambience.h"
 #include "audio/AudioCapture.h"
+#include "audio/Microphone.h"
 #include "component/AudioSourceComponent.h"
 #include "object/GameObject.h"
 #include "object/sound/Audio.h"
 #include "subsystem/AudioSystem.h"
 
 #include <cmath>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -275,6 +278,106 @@ namespace {
 #endif
 #endif
 
+#ifndef DISABLE_LUA_BINDINGS
+namespace {
+
+    // the onStopped function the Microphone holds (through its callback): gone with it
+    std::weak_ptr<luabridge::LuaRef> microphoneOnStopped;
+
+    // Microphone.requestPermission(function(granted, permission) ... end)
+    int luaMicrophoneRequestPermission(lua_State* L) {
+        Microphone::PermissionCallback answer;
+        if (!lua_isnoneornil(L, 1)) {
+            luaL_checktype(L, 1, LUA_TFUNCTION);
+            auto callback = std::make_shared<luabridge::LuaRef>(luabridge::LuaRef::fromStack(L, 1));
+            answer = [callback](bool granted, MicrophonePermission permission) {
+                auto called = (*callback)(granted, std::string(Microphone::permissionName(permission)));
+                if (!called) Log::error("Microphone.requestPermission callback: %s", called.errorMessage().c_str());
+            };
+        }
+        Microphone::requestPermission(std::move(answer));
+        return 0;
+    }
+
+    // Microphone.start([{device, seconds, loop, sampleRate}]) -> true | false, reason
+    int luaMicrophoneStart(lua_State* L) {
+        Microphone::StartOptions options;
+        if (!lua_isnoneornil(L, 1)) {
+            luaL_checktype(L, 1, LUA_TTABLE);
+            lua_getfield(L, 1, "device");
+            if (lua_isstring(L, -1)) options.device = lua_tostring(L, -1);
+            lua_pop(L, 1);
+            lua_getfield(L, 1, "seconds");
+            if (lua_isnumber(L, -1)) options.seconds = lua_tonumber(L, -1);
+            lua_pop(L, 1);
+            lua_getfield(L, 1, "loop");
+            if (!lua_isnil(L, -1)) options.loop = lua_toboolean(L, -1) != 0;
+            lua_pop(L, 1);
+            lua_getfield(L, 1, "sampleRate");
+            if (lua_isnumber(L, -1)) options.sampleRate = (int)lua_tointeger(L, -1);
+            lua_pop(L, 1);
+        }
+        std::string error;
+        if (Microphone::start(options, error)) {
+            lua_pushboolean(L, 1);
+            return 1;
+        }
+        lua_pushboolean(L, 0);
+        lua_pushstring(L, error.c_str());
+        return 2;
+    }
+
+    // Microphone.createClip(name [, fromSeconds [, lengthSeconds]]) -> "microphone:<name>" | nil, reason
+    int luaMicrophoneCreateClip(lua_State* L) {
+        const std::string name = luaL_checkstring(L, 1);
+        const double from = luaL_optnumber(L, 2, -1.0);
+        const double length = luaL_optnumber(L, 3, -1.0);
+        std::string error;
+        const std::string clip = Microphone::createClip(name, from, length, error);
+        if (!clip.empty()) {
+            lua_pushstring(L, clip.c_str());
+            return 1;
+        }
+        lua_pushnil(L);
+        lua_pushstring(L, error.c_str());
+        return 2;
+    }
+
+    luabridge::LuaRef luaMicrophoneDevices(lua_State* L) {
+        luabridge::LuaRef table = luabridge::newTable(L);
+        int index = 1;
+        for (const std::string& name : Microphone::getDevices()) table[index++] = name;
+        return table;
+    }
+
+    luabridge::LuaRef luaMicrophoneGetOnStopped(lua_State* L) {
+        std::shared_ptr<luabridge::LuaRef> callback = microphoneOnStopped.lock();
+        if (callback && Microphone::hasOnStopped()) return *callback;
+        return luabridge::LuaRef(L);
+    }
+
+    // Microphone.onStopped = function(reason) ... end (nil removes it)
+    void luaMicrophoneSetOnStopped(lua_State* L) {
+        const int index = lua_gettop(L);
+        if (lua_isnil(L, index)) {
+            Microphone::setOnStopped(nullptr);
+            return;
+        }
+        if (!lua_isfunction(L, index)) {
+            Log::error("Microphone.onStopped must be a function or nil, got %s", luaL_typename(L, index));
+            return;
+        }
+        auto callback = std::make_shared<luabridge::LuaRef>(luabridge::LuaRef::fromStack(L, index));
+        microphoneOnStopped = callback;
+        Microphone::setOnStopped([callback](Microphone::StopReason reason) {
+            auto called = (*callback)(std::string(Microphone::stopReasonName(reason)));
+            if (!called) Log::error("Microphone.onStopped: %s", called.errorMessage().c_str());
+        });
+    }
+
+}
+#endif
+
 void LuaBinding::registerAudioClasses(lua_State* L) {
     (void)L;
 #if JASPERENGINE_SOUND_LAYER
@@ -351,5 +454,45 @@ void LuaBinding::registerAudioClasses(lua_State* L) {
     lua_setglobal(L, "Audio");
 #else
     (void)L;
+#endif
+
+#ifndef DISABLE_LUA_BINDINGS
+    // Unity's Microphone with a permission of its own. Off unless Project Settings > Player > Microphone
+    // Usage Description is set: then permission is not_declared and start fails. One recording at a
+    // time, mono; createClip gives a clip AudioSource.loadSound plays (its pitch changes speed and pitch).
+    luabridge::getGlobalNamespace(L)
+        .beginClass<Microphone>("Microphone")
+        // "granted", "denied", "undetermined" (requestPermission asks), "not_declared" or "unavailable"
+        .addStaticProperty("permission", +[]() { return std::string(Microphone::permissionName(Microphone::getPermission())); })
+        // Shows the OS prompt when undetermined; the function(granted, permission) runs on a later frame
+        .addStaticFunction("requestPermission", &luaMicrophoneRequestPermission)
+        // The microphones' names, the default first; empty until the permission is granted
+        .addStaticProperty("devices", &luaMicrophoneDevices)
+        // Records {device = "", seconds = 10, loop = false, sampleRate = 0 (the output's)}; true, or false and the reason
+        .addStaticFunction("start", &luaMicrophoneStart)
+        // Ends the recording; what it recorded stays for createClip
+        .addStaticFunction("stop", &Microphone::stop)
+        .addStaticProperty("isRecording", &Microphone::isRecording)
+        // Frames recorded since start (in a loop, those recorded over too)
+        .addStaticProperty("position", +[]() { return (double)Microphone::getPosition(); })
+        // Seconds recorded since start
+        .addStaticProperty("seconds", &Microphone::getSeconds)
+        .addStaticProperty("sampleRate", &Microphone::getSampleRate)
+        // The input's RMS over the last few milliseconds, 0..1: a threshold tells speech from silence
+        .addStaticProperty("level", &Microphone::getLevel)
+        // The largest magnitude over the last few milliseconds, 0..1
+        .addStaticProperty("peak", &Microphone::getPeak)
+        // The longest recording, in seconds (60)
+        .addStaticProperty("maxSeconds", +[]() { return Microphone::MAX_SECONDS; })
+        // Why the last recording ended: "none", "stopped", "paused", "device_lost", "full" or "play_stopped"
+        .addStaticProperty("stopReason", +[]() { return std::string(Microphone::stopReasonName(Microphone::getStopReason())); })
+        // A function(reason) called on the frame after a recording ended by itself or by a pause (not after stop)
+        .addStaticProperty("onStopped", &luaMicrophoneGetOnStopped, &luaMicrophoneSetOnStopped)
+        // Copies the last recording (from fromSeconds, lengthSeconds long; default all of it) into a clip; its
+        // name for AudioSource:loadSound ("microphone:<name>"), or nil and the reason
+        .addStaticFunction("createClip", &luaMicrophoneCreateClip)
+        // Frees a clip createClip made; a source playing it keeps it until it lets go
+        .addStaticFunction("releaseClip", +[](const std::string& name) { return Microphone::releaseClip(name); })
+        .endClass();
 #endif
 }

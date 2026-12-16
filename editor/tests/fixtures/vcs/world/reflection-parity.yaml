@@ -459,6 +459,11 @@ AllComponents:
     rotation: {x: 0, y: 0, z: 0, w: 1}
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 7, 0, 0, 1]
+  SliderComponent:
+    position: [131, 0, 0]
+    rotation: {x: 0, y: 0, z: 0, w: 1}
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 131, 0, 0, 1]
   SortingGroupComponent:
     position: [95, 0, 0]
     rotation: {x: 0, y: 0, z: 0, w: 1}

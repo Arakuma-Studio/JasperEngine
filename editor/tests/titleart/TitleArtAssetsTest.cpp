@@ -4,7 +4,8 @@
 // S80 R4, R5, AC5, AC6 on a headless project: a .titleart's dependency edges (fonts and images
 // as title_art_asset with their JSON path, the baked PNGs as title_art_output), the relink of a
 // moved font's path hint, and a moved document carrying its derived PNG, meta and sidecar with
-// the recipe naming the new path; plus the document checks of the registry.
+// the recipe naming the new path; plus the document checks of the registry, and a project close
+// dropping the preview jobs that read its asset resolver, and a resolver outliving its project.
 
 #include <gtest/gtest.h>
 
@@ -22,6 +23,8 @@
 #include "titleart/TitleArtDocument.h"
 #include "titleart/TitleArtIO.h"
 #include "titleart/TitleArtRenderHost.h"
+#include "titleart/TitlePreviewQueue.h"
+#include "render/preview/TitleArtPreviewRender.h"
 #include "util/AssetDatabase.h"
 
 #include "support/PosixCompat.h"
@@ -207,6 +210,53 @@ TEST_F(TitleArtAssetsTest, DocumentChecks) {
     EXPECT_EQ(report.verdict, TitleCheckStatus::Fail);
     // the ids S80 registers are all there, once
     for (const std::string& id : builtinTitleCheckIds()) EXPECT_TRUE(TitleArtChecks::find(id)) << id;
+}
+
+TEST_F(TitleArtAssetsTest, AProjectCloseDropsThePreviewJobsOfItsResolver) {
+    // a preview job begun in a project holds that project's asset resolver (RenderRequest::assets)
+    // and reads it on its later steps; a project close frees the resolver (TitleArtRenderHost::reset),
+    // so its jobs go first and their owners read Unknown and ask again (red control: the job
+    // outlived the close, still queued against the freed resolver)
+    TitlePreviewQueue& queue = TitlePreviewQueue::editor();
+    titleart::TitleArtDoc doc = titleart::makeNewTitleArt();
+    auto snapshot = std::make_shared<const titleart::TitleArtDoc>(doc);
+    const uint64_t id = requestTitleArtPreview(titleArtAssetsProject(), snapshot, "projectclose:" + doc.guid(), 128,
+                                               TitlePreviewPriority::Thumbnails, 0x434c4f53, true);
+    ASSERT_NE(id, 0u);
+    // one tiny frame: the job begins with the project's resolver
+    queue.runFrame(0.001);
+    ASSERT_NE(queue.state(id), TitlePreviewState::Unknown);
+    TitleArtRenderHost::editor().reset();
+    EXPECT_EQ(queue.state(id), TitlePreviewState::Unknown) << "the job of the freed resolver outlived the project close";
+    EXPECT_EQ(queue.stats().queued, 0u);
+    // the frames after the close step nothing of it (under ASan: no read of the freed resolver)
+    for (int i = 0; i < 5; i++) queue.runFrame();
+    queue.cancel(id);
+}
+
+TEST_F(TitleArtAssetsTest, AResolverOutlivesItsProject) {
+    // what began with a project's resolver keeps the raw pointer across frames (MCP render_title
+    // and check_title jobs, the Title Designer's canvas, the runtime titles' job factory): a project
+    // close, or a resolver made for another project, must not free it under them (red control,
+    // under ASan: a heap-use-after-free read of the freed resolver)
+    // and, retired, it finds nothing: a job that spans the switch ends through the missing-asset
+    // path, never with the next project's files (the asset database is the same object)
+    titleArtAssetsWriteAll(titleArtAssetsRoot() / "assets" / "retired" / "Kept-Regular.ttf", "font bytes");
+    refresh();
+    TitleArtRenderHost& host = TitleArtRenderHost::editor();
+    const EditorTitleAssetResolver* before = host.resolver(titleArtAssetsProject());
+    ASSERT_TRUE(before);
+    titleart::TitleAssetRef kept;
+    kept.path = "retired/Kept-Regular.ttf";
+    ASSERT_TRUE(before->resolve(kept, titleart::TitleAssetKind::Font).found) << "the project's font resolves while its project is open";
+    const fs::path path = before->projectPath();
+    host.reset();
+    EXPECT_EQ(before->projectPath(), path) << "the closed project's resolver still reads";
+    EXPECT_FALSE(before->resolve(kept, titleart::TitleAssetKind::Font).found) << "a retired resolver finds nothing";
+    EXPECT_TRUE(before->projectFonts().empty());
+    const EditorTitleAssetResolver* again = host.resolver(titleArtAssetsProject());
+    ASSERT_TRUE(again);
+    EXPECT_EQ(again->projectPath(), path);
 }
 
 }  // namespace TitleArtAssetsTest_cpp

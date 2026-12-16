@@ -11,9 +11,13 @@
 //   margin the fade has already shrunk to nothing, so small moves rebuild nothing;
 // - the near fade (Near Fade Start/End, a far level of detail's inner edge) shrinks and cuts the
 //   instances inside it, and the fade cuts and shrinks under SSR too (its G-buffer has it).
-// And an Instanced Mesh on a Model keeps its instance layout when the model loads again (a
-// structural reload: prepareMeshForDataReload): its instances draw where and as they were, and no
-// pipeline leaves the instance inputs without a buffer.
+// - an Instanced Mesh's own sort (particle.sort, set by code) holds whatever its alignment; a
+//   batch whose blend commutes (additive, multiply, writing no depth) is not sorted by its Auto
+//   sort, and is sorted again once its material blends with alpha;
+// - a blended batch listed before its load said it blends was not sorted until the camera moved;
+// - an Instanced Mesh on a Model keeps its instance layout when the model loads again (a
+//   structural reload: prepareMeshForDataReload): its instances draw where and as they were, and no
+//   pipeline leaves the instance inputs without a buffer.
 // glcore and Vulkan.
 
 #include "Engine.h"
@@ -28,6 +32,7 @@
 #include "pool/ShaderPool.h"
 #include "render/ObjectRender.h"
 #include "subsystem/RenderSystem.h"
+#include "texture/Material.h"
 
 #include "GpuEnvironment.h"
 #include "LogCapture.h"
@@ -38,6 +43,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -81,6 +87,16 @@ namespace {
             GpuEnvironment::drawFrames(2);
         }
 
+        // loaded, then a camera move: what sorts a blended batch whatever its load's timing
+        // (its first instance build can come before its material says it blends)
+        void settleAndMoveCamera(){
+            settle();
+            moves++;
+            camera.setPosition(0.0f, 8.0f, 0.01f + 0.01f * (float)moves);
+            GpuEnvironment::drawFrames(2);
+        }
+        int moves = 0;
+
         InstancedMeshComponent& instances(){
             return scene.getComponent<InstancedMeshComponent>(batch.getEntity());
         }
@@ -90,6 +106,41 @@ namespace {
             Quaternion rotation;
             rotation.fromRotationMatrix(scene.getComponent<CameraComponent>(camera.getEntity()).viewMatrix.inverse());
             return rotation;
+        }
+
+        // two unlit quads seen from straight above, over each other in the middle of the view:
+        // a red one 1 m up (near the camera) and a green one on the ground, listed in that order
+        // or the other way round; half their colour covers what is behind them
+        static constexpr float NEAR_HEIGHT = 1.0f;
+        void stackedQuads(MaterialBlendMode blend, bool nearFirst){
+            scene.setBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
+            camera.setPosition(0.0f, 8.0f, 0.01f);
+            camera.setTarget(0.0f, 0.0f, 0.0f);
+            batch.setFaceCulling(false);
+            setQuadBlend(blend);
+            listQuads(nearFirst, true);
+        }
+
+        void setQuadBlend(MaterialBlendMode blend){
+            Material material = batch.getMaterial();
+            material.lighting = MaterialLighting::NONE;
+            material.blendMode = blend;
+            batch.setMaterial(material);
+        }
+
+        void listQuads(bool nearFirst, bool add){
+            const Vector3 nearPosition(0.0f, NEAR_HEIGHT, 0.0f);
+            const Vector3 farPosition(0.0f, 0.0f, 0.0f);
+            const Vector4 red(1.0f, 0.0f, 0.0f, 0.5f);
+            const Vector4 green(0.0f, 1.0f, 0.0f, 0.5f);
+            const Vector3 size(2.0f, 1.0f, 2.0f);
+            for (size_t i = 0; i < 2; i++){
+                const bool nearQuad = (i == 0) == nearFirst;
+                if (add)
+                    batch.addInstance(nearQuad ? nearPosition : farPosition, Quaternion(), size, nearQuad ? red : green);
+                else
+                    batch.updateInstance(i, nearQuad ? nearPosition : farPosition, Quaternion(), size, nearQuad ? red : green);
+            }
         }
 
         // a column of the first render instance's matrix (0 x, 1 y, 2 z), unit length
@@ -108,6 +159,29 @@ namespace {
         for (size_t i = 0; i + 3 < rgba.size(); i += 4)
             covered += (rgba[i] + rgba[i + 1] + rgba[i + 2] > 30) ? 1 : 0;
         return covered;
+    }
+
+    // the whole target, RGBA8
+    std::vector<uint8_t> readFadeTarget(){
+        Framebuffer& target = GpuEnvironment::target();
+        std::vector<uint8_t> rgba;
+        readTexture(target.getRender().getColorTexture(), (int)target.getWidth(), (int)target.getHeight(), rgba);
+        return rgba;
+    }
+
+    // the RGBA of the target's centre pixel
+    std::vector<int> centrePixel(){
+        Framebuffer& target = GpuEnvironment::target();
+        const std::vector<uint8_t> rgba = readFadeTarget();
+        const size_t at = ((size_t)(target.getHeight() / 2) * (size_t)target.getWidth() + (size_t)(target.getWidth() / 2)) * 4;
+        if (rgba.size() < at + 4)
+            return {0, 0, 0, 0};
+        return {rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]};
+    }
+
+    // the height of a render instance (its translation's y; the batch has no transform)
+    float renderInstanceHeight(const InstancedMeshComponent& instmesh, size_t index){
+        return instmesh.renderInstances.at(index).instanceMatrix[3][1];
     }
 
     void expectAxisNear(const Vector3& actual, const Vector3& expected, const char* what){
@@ -248,6 +322,93 @@ TEST_F(InstancedFadeGpu, TheNearBandShrinksTheInstance){
     const int band = fadeCoveredPixels();
     EXPECT_GT(band, whole / 10) << "the instance half way through the band vanished";
     EXPECT_LT(band, whole / 2) << "the instance half way through the band is not shrunk";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// particle.sort = Keep held only for an aligned (Particle System) batch: with alignment None the
+// blended batch was sorted back to front anyway, and the red quad drew over the green one
+TEST_F(InstancedFadeGpu, KeepSortHoldsTheListOrderWithoutAnAlignment){
+    JASPER_REQUIRE_GPU();
+    stackedQuads(MaterialBlendMode::ALPHA, true);
+    instances().particle.sort = InstanceSortMode::Keep;
+    settleAndMoveCamera();
+    ASSERT_EQ(instances().particle.alignment, InstanceAlignment::None);
+    ASSERT_EQ(instances().renderInstances.size(), 2u);
+    EXPECT_FLOAT_EQ(renderInstanceHeight(instances(), 0), NEAR_HEIGHT) << "the Keep batch was sorted";
+    // the far green quad, listed last, draws over the near red one
+    const std::vector<int> pixel = centrePixel();
+    EXPECT_GT(pixel[1], pixel[0]) << "the quads did not draw in their listed order";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// an additive batch draws the same picture in any order: Auto leaves it as listed (no sort on a
+// camera move), and both lists give the same frame
+TEST_F(InstancedFadeGpu, AnAdditiveBatchIsNotSorted){
+    JASPER_REQUIRE_GPU();
+    stackedQuads(MaterialBlendMode::ADDITIVE, true);
+    settleAndMoveCamera();
+    EXPECT_TRUE(scene.getComponent<MeshComponent>(batch.getEntity()).orderFreeBlend);
+    ASSERT_EQ(instances().renderInstances.size(), 2u);
+    EXPECT_FLOAT_EQ(renderInstanceHeight(instances(), 0), NEAR_HEIGHT) << "a camera move sorted the additive batch";
+    const std::vector<uint8_t> nearFirst = readFadeTarget();
+
+    listQuads(false, false);
+    GpuEnvironment::drawFrames(2);
+    EXPECT_FLOAT_EQ(renderInstanceHeight(instances(), 0), 0.0f) << "the additive batch did not keep its new list";
+    const std::vector<uint8_t> farFirst = readFadeTarget();
+    ASSERT_EQ(nearFirst.size(), farFirst.size());
+    ASSERT_FALSE(nearFirst.empty());
+    int differing = 0;
+    int lit = 0;
+    for (size_t i = 0; i < nearFirst.size(); i++){
+        differing += (std::abs((int)nearFirst[i] - (int)farFirst[i]) > 1) ? 1 : 0;
+        lit += (nearFirst[i] > 30) ? 1 : 0;
+    }
+    EXPECT_GT(lit, 50) << "the quads do not draw";
+    EXPECT_EQ(differing, 0) << "the additive frame depends on the instances' order";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// an alpha-blended batch is still sorted back to front (the near red quad over the green one),
+// and so is an additive one once its material turns to alpha at run time
+TEST_F(InstancedFadeGpu, AnAlphaBatchIsSortedBackToFront){
+    JASPER_REQUIRE_GPU();
+    stackedQuads(MaterialBlendMode::ALPHA, true);
+    settleAndMoveCamera();
+    EXPECT_FALSE(scene.getComponent<MeshComponent>(batch.getEntity()).orderFreeBlend);
+    ASSERT_EQ(instances().renderInstances.size(), 2u);
+    EXPECT_FLOAT_EQ(renderInstanceHeight(instances(), 0), 0.0f) << "the alpha batch was not sorted back to front";
+    const std::vector<int> pixel = centrePixel();
+    EXPECT_GT(pixel[0], pixel[1]) << "the near quad does not draw over the far one";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(InstancedFadeGpu, AnAdditiveBatchTurnedAlphaIsSortedAgain){
+    JASPER_REQUIRE_GPU();
+    stackedQuads(MaterialBlendMode::ADDITIVE, true);
+    settle();
+    ASSERT_TRUE(scene.getComponent<MeshComponent>(batch.getEntity()).orderFreeBlend);
+
+    setQuadBlend(MaterialBlendMode::ALPHA);
+    settleAndMoveCamera();
+    EXPECT_FALSE(scene.getComponent<MeshComponent>(batch.getEntity()).orderFreeBlend) << "the blend switch kept the order-free flag";
+    ASSERT_EQ(instances().renderInstances.size(), 2u);
+    EXPECT_FLOAT_EQ(renderInstanceHeight(instances(), 0), 0.0f) << "the batch turned alpha is not sorted";
+    const std::vector<int> pixel = centrePixel();
+    EXPECT_GT(pixel[0], pixel[1]) << "the near quad does not draw over the far one";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// a blended batch is sorted by its load, with no camera move: it was listed before its load said
+// it blends, and kept that order (the far quad over the near one) until the camera moved
+TEST_F(InstancedFadeGpu, AnAlphaBatchIsSortedByItsLoad){
+    JASPER_REQUIRE_GPU();
+    stackedQuads(MaterialBlendMode::ALPHA, true);
+    settle();
+    ASSERT_EQ(instances().renderInstances.size(), 2u);
+    EXPECT_FLOAT_EQ(renderInstanceHeight(instances(), 0), 0.0f) << "the loaded alpha batch keeps its list order";
+    const std::vector<int> pixel = centrePixel();
+    EXPECT_GT(pixel[0], pixel[1]) << "the near quad does not draw over the far one";
     EXPECT_NO_ENGINE_ERRORS();
 }
 

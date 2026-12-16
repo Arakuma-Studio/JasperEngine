@@ -360,6 +360,14 @@ namespace jasperengine {
         // this class's statics, leaves them in the exit handlers (Scene::~Scene)
         static std::vector<Scene*>& sceneList();
         static std::unordered_set<Scene*>& oneTimeScenes();
+        // Scenes taken out of the draw list (a removed layer, a replaced main scene, a retired
+        // one-shot) that may still hold render targets: each drawn frame ticks them until their
+        // RenderSystem gives the targets back (RenderSystem::UNDRAWN_RELEASE_FRAMES). Guarded by
+        // sceneListMutex; empty in a game that never removes a scene.
+        static std::vector<Scene*>& parkedScenes();
+        static void parkSceneLocked(Scene* scene);
+        static void unparkSceneLocked(Scene* scene);
+        static void tickParkedScenes();
 
         static Scene* mainScene;
         
@@ -617,6 +625,8 @@ namespace jasperengine {
         static void removeScene(Scene* scene);
         static void removeAllSceneLayers(bool removeOneTimeScenes);
         static void removeAllScenes();
+        // a Scene being deleted leaves the parked scenes (Scene::~Scene)
+        static void forgetParkedScene(Scene* scene);
 
         static bool isSceneRunning(Scene* scene);
         // a game whose build can draw a screen transition (S48): objects bake the composite
@@ -1150,8 +1160,9 @@ namespace jasperengine {
         // each frame by NativeBridge::update); false at Play stop. Idempotent.
         static void setNativePause(bool held);
         // The app became frontmost and gets input (true), or something covers it: a system
-        // dialog, the notification shade, another window (false). Idempotent; gaining focus
-        // while the OS holds the pause resumes first. Fires onFocus.
+        // dialog, the notification shade, another window (false). Idempotent; a focus gained
+        // while the OS holds the pause does not resume: systemResume brings it after onResume.
+        // Fires onFocus.
         static void systemFocus(bool hasFocus);
         // The platform's window can (not) be seen: minimized, unmapped or hidden by the window
         // manager, fully covered (macOS), a hidden page (web). Desktop platforms then call

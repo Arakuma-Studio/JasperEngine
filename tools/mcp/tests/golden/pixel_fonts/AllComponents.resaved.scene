@@ -3582,3 +3582,25 @@ entities:
         speed: -96
         speedVariation: 8
         forceScale: 0.25
+  - type: Entity
+    entity: 1132
+    name: SliderComponent
+    components:
+      transform:
+        position: [131, 0, 0]
+        rotation: {x: 0, y: 0, z: 0, w: 1}
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: {x: 0, y: 0, z: 0, w: 1}
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      slider:
+        interactable: false
+        fillRect: 0
+        handleRect: 0
+        direction: bottom_to_top
+        minValue: -2.5
+        maxValue: 7.5
+        wholeNumbers: true
+        value: 3

@@ -42,9 +42,10 @@ foreach(shader_file IN LISTS shaderlib_files)
     # carriage returns are dropped so a CRLF checkout embeds the same text
     string(REPLACE "\r" "" shader_source "${shader_source}")
     if(MANIFESTS)
-        # the leading blank, "//" comment, #version and #extension lines (a newline in
-        # front of every line, so the match is never empty, which CMake rejects)
-        string(REGEX MATCH "^(\n[ \t]*(//[^\n]*|#version[^\n]*|#extension[^\n]*)?)*" shader_source "\n${shader_source}")
+        # the leading blank, "//" comment, #version, #extension and precision statement lines
+        # (ShaderManifest.cpp's isHeaderLine; a newline in front of every line, so the match
+        # is never empty, which CMake rejects)
+        string(REGEX MATCH "^(\n[ \t]*(//[^\n]*|#version[^\n]*|#extension[^\n]*|precision[ \t]+(lowp|mediump|highp)[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*;[ \t]*(//[^\n]*)?)?)*" shader_source "\n${shader_source}")
         string(SUBSTRING "${shader_source}" 1 -1 shader_source)
     endif()
     string(REPLACE "\\" "\\\\" shader_source "${shader_source}")

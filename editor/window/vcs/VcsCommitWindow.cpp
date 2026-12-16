@@ -231,6 +231,8 @@ void VcsCommitWindow::show() {
 
 void VcsCommitWindow::commit(bool saveFirst) {
     Project* project = ui->getProject();
+    // a meta deleted alone is written back first: the commit does not record its deletion
+    project->getAssetDatabase().writeMissingMetas();
     VcsService& service = project->getVcs();
     std::vector<RepoPath> keys;
     for (const Row& row : rows) {

@@ -304,6 +304,22 @@ lowpass:setParameter("cutoff", 525, 0.9)
 - The Web needs a user gesture before sound starts (browsers): the first key press, click or touch
   starts it (a key the browser does not count, Escape, waits for the next); mixing and meters run before it.
 
+### The microphone
+
+- `Microphone.permission` is `not_declared` until Project Settings > Player > Microphone Usage Description
+  (`player.microphone_usage_description`) is set: set it, then restart the Play. Exports then add Android's
+  RECORD_AUDIO, the iOS/macOS usage string and macOS's audio-input entitlement; without it they add none.
+- Ask first: `Microphone.requestPermission(cb)`, then `Microphone.start({seconds = 5})` in the callback when
+  `granted`. Recordings are mono, at most 60 s; a pause or the app going to the background stops them
+  (`onStopped("paused")`): start again on resume.
+- Voice activity: compare `Microphone.level` with a threshold each frame (silence reads near 0). Repeat it:
+  `Microphone.stop()`, `local clip = Microphone.createClip("take")`, `source:loadSound(clip)`, `source.pitch = 1.5`,
+  `source:play()`.
+- A Play on the deterministic driver (headless editors, audio captures) never opens a real microphone:
+  `audio_session` action `microphone` with `feed = {hz = 440, level = 0.5}` (or `{sound = "audio/voice.ogg"}`) gives
+  it a test source, `feed = {permission = "denied"}` what its prompt answers; the result reads levels and lengths, never samples.
+- The Web needs https (or localhost) and, inside an iframe, `allow="microphone"`; ask from a click or key handler.
+
 ## 9. Recipes
 
 **Unity's VolumeController** (settings toggles, remembered): expose `MusicVolume`, `SFXVolume`,
