@@ -164,6 +164,7 @@
 #include "audio/AudioCapture.h"
 #include "audio/AudioMixer.h"
 #include "audio/AudioMixerDocument.h"
+#include "audio/Microphone.h"
 #include "audio/MusicPlayer.h"
 #include "audio/SoundEventLibrary.h"
 #include "audio/AudioImportRegistry.h"
@@ -4451,6 +4452,10 @@ void editor::Project::resetPlayAudio(bool starting) const{
     else SoundPool::endPlayPins();
     if (starting) AudioImportRegistry::registerProject(*this);
     else AudioImportTable::clear();
+    // the microphone exists in a Play of a project that declares it, as in its builds; a real
+    // device opens only when a script starts a recording
+    Microphone::shutdown(Microphone::StopReason::PlayStopped);
+    Microphone::setDeclared(starting && !applicationSettings.microphoneUsageDescription.empty());
 }
 
 const editor::LoadingSettings& editor::Project::getLoadingSettings() const{
@@ -8578,6 +8583,8 @@ bool editor::Project::saveProjectFile(DegradedSavePolicy policy, SaveResult* out
     if (outcome) {
         *outcome = SaveResult::Failed;
     }
+    // the GUIDs it records have their metas on disk: a meta deleted alone is written now (no refresh writes it)
+    assetDatabase.writeMissingMetas();
     if (projectPath.empty()) {
         return false;
     }
@@ -9239,6 +9246,8 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
     if (outcome) {
         *outcome = SaveResult::Failed;
     }
+    // the GUIDs it records have their metas on disk: a meta deleted alone is written now (no refresh writes it)
+    assetDatabase.writeMissingMetas();
     if (!sceneProject || path.empty()) {
         return false;
     }

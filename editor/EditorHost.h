@@ -52,6 +52,15 @@ namespace jasperengine::editor {
         std::function<void()> openAnyway;
     };
 
+    // A checkbox a confirm alert shows under its message (registerConfirmAlert)
+    struct ConfirmCheckbox {
+        std::string label;
+        std::string tooltip;
+        // what MCP's view of the alert adds: an agent answers with the shown value, so how to choose another
+        std::string agentNote;
+        bool value = true;
+    };
+
     class EditorHost {
     public:
         virtual ~EditorHost() = default;
@@ -105,6 +114,9 @@ namespace jasperengine::editor {
 
         virtual void registerAlert(std::string title, std::string message);
         virtual void registerConfirmAlert(std::string title, std::string message, std::function<void()> onYes, std::function<void()> onNo = nullptr);
+        // Yes / No with a checkbox under the message; onYes gets its value (the base host: the default)
+        virtual void registerCheckboxConfirmAlert(std::string title, std::string message, ConfirmCheckbox checkbox, std::function<void(bool)> onYes,
+                                          std::function<void()> onNo = nullptr);
         virtual void registerThreeButtonAlert(std::string title, std::string message, std::function<void()> onYes, std::function<void()> onNo = nullptr, std::function<void()> onCancel = nullptr);
         // Save / Discard Changes / Cancel (Unity's dialog for leaving modified content)
         virtual void registerSaveDiscardAlert(std::string title, std::string message, std::function<void()> onSave,

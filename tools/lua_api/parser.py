@@ -3992,6 +3992,28 @@ OVERRIDES[('PixelFX', 'set')] = {
     'overloads': [([('go', 'EntityHandle'), ('name', 'string'), ('value', 'number|Vector2|Vector3|Vector4')], '')]}
 PROPERTY_OVERRIDES[('PixelFXHandle', 'onFinished')] = ('fun()|nil', False)
 
+# Microphone (docs/specs/microphone-capture.md R15): its lua_CFunctions and the shapes of stubs/Microphone.lua
+OVERRIDES[('Microphone', 'requestPermission')] = {
+    'doc': ['Shows the OS prompt when the permission is "undetermined" (Android, iOS, macOS, the Web); the function',
+            'runs on a later frame with the answer, also when it was known already. Without a Microphone Usage',
+            'Description in Project Settings > Player it answers false, "not_declared".'],
+    'overloads': [([('callback?', 'fun(granted: boolean, permission: MicrophonePermission)')], '')]}
+OVERRIDES[('Microphone', 'start')] = {
+    'doc': ["Unity's Microphone.Start: records the device (default the system's) into a buffer of `seconds` (at most",
+            'Microphone.maxSeconds); with loop it keeps the last `seconds`, else it stops when full (onStopped "full").',
+            'Mono, at sampleRate (default the audio output\'s). A recording in progress is replaced. True, or false and',
+            'the reason (not declared, the permission, no device).'],
+    'overloads': [([('opts?', 'MicrophoneStartOptions')], 'boolean, string?')]}
+OVERRIDES[('Microphone', 'createClip')] = {
+    'doc': ['Copies the last recording (from `fromSeconds`, `lengthSeconds` long; default all it holds) into a clip and',
+            'returns its name ("microphone:<name>") for AudioSource:loadSound: its pitch then plays it higher and',
+            'shorter. A clip of the same name is replaced; at most 8. Nil and the reason when nothing is recorded.'],
+    'overloads': [([('name', 'string'), ('fromSeconds?', 'number'), ('lengthSeconds?', 'number')], 'string?, string?')]}
+PROPERTY_OVERRIDES[('Microphone', 'permission')] = ('MicrophonePermission', True)
+PROPERTY_OVERRIDES[('Microphone', 'devices')] = ('string[]', True)
+PROPERTY_OVERRIDES[('Microphone', 'stopReason')] = ('MicrophoneStopReason', True)
+PROPERTY_OVERRIDES[('Microphone', 'onStopped')] = ('fun(reason: MicrophoneStopReason)|nil', False)
+
 # HTML UI (phase 4, p4-guide): class doc lines appended to the generated ones (the guide's URI)
 HTML_UI_CLASS_DOCS = {
     'UIDocument': ['Get it with `UIDocument(self.scene, self.entity)` in a script on the document\'s GameObject.',

@@ -55,6 +55,11 @@ namespace jasperengine {
         static HtmlUIContext* getDebuggerContext();
         static bool isDebuggerVisible();     // shown in getDebuggerContext()
         static bool isDebuggerCompiled();    // JASPERENGINE_HTMLUI_DEBUGGER
+
+        // A build without the video module (docs/specs/S34-player-size.md R1) makes <video> a plain
+        // element that draws nothing, and logs that once per document. acquire() registers it in
+        // such a build only; it is compiled in every build so a test can register it.
+        static void registerVideoStubInstancer();
     };
 
 }

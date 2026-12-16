@@ -153,3 +153,82 @@ async def test_image_lanes(ed: Editor):
 async def test_report_is_read_only(ed: Editor):
     tool = ed.tool("audio_session")
     ed.check(tool.input_schema["properties"]["expect"]["items"]["additionalProperties"] is False, "expect items are closed")
+
+
+# the microphone (docs/specs/microphone-capture.md R21, AC11): the voice repeater of #968 on a headless
+# editor, which never opens a real microphone, fed a test tone through audio_session
+REPEATER = """---@class Repeater : ScriptInstance
+local Repeater = { properties = {} }
+
+function Repeater:init()
+    self.frame = 0
+    self.recorded = 0
+    self.granted = false
+    RegisterEngineEvent(self, "onUpdate")
+    Microphone.requestPermission(function(granted, permission)
+        print("mic permission " .. permission)
+        self.granted = granted
+    end)
+end
+
+function Repeater:onUpdate()
+    self.frame = self.frame + 1
+    -- tried every 10 frames until it records: play start runs frames before the agent feeds the test source
+    if self.granted and self.recorded == 0 and not Microphone.isRecording and self.frame % 10 == 0 then
+        local ok, why = Microphone.start({ seconds = 5 })
+        print("mic start " .. tostring(ok) .. " " .. tostring(why))
+    end
+    if not Microphone.isRecording then return end
+    self.recorded = self.recorded + 1
+    -- the frame that starts it records nothing yet: 60 frames of 1/60 s after it
+    if self.recorded == 61 then
+        print(string.format("mic level %.2f", Microphone.level))
+        Microphone.stop()
+        local clip = Microphone.createClip("take")
+        self.source = AudioSource(self.scene)
+        self.source:loadSound(clip)
+        self.source.pitch = 1.5
+        self.source:play()
+        print("mic clip " .. clip)
+    end
+end
+
+return Repeater
+"""
+
+
+async def test_microphone_off_until_declared(ed: Editor):
+    mic = await ed.call("audio_session", action="microphone")
+    ed.check_eq((mic["declared"], mic["permission"], mic["source"]), (False, "not_declared", "none"), f"{mic}")
+    ed.check("player.microphone_usage_description" in mic["next"], f"the result says how to declare it: {mic}")
+    refused = await ed.call("audio_session", action="microphone", feed={"hz": 440}, expect_error=True)
+    ed.check("play" in refused, f"feed acts on a Play: {refused}")
+
+
+async def test_microphone_repeats_the_test_tone(ed: Editor):
+    await ed.call("set_project_settings", values={"player.microphone_usage_description": "The pet repeats what you say."})
+    scene = (await ed.call("create_scene", name="Mic", type="2D", path="scenes/Mic.scene"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="empty", name="Pet")
+    await ed.call("create_script", kind="lua", name="Repeater", content=REPEATER, entity="Pet", scene=scene)
+    await ed.call("save_scene", scene=scene)
+    await ed.console_since(None, limit=1)
+    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True)
+    fed = await ed.call("audio_session", action="microphone", feed={"hz": 440, "level": 0.5})
+    ed.check_eq((fed["declared"], fed["permission"]), (True, "granted"), f"{fed}")
+    await ed.call("wait", frames=90)
+    mic = await ed.call("audio_session", action="microphone")
+    lines = [e["message"] for e in await ed.console_since("last", limit=200) if e.get("message", "").startswith("mic ")]
+    ed.check("mic permission granted" in lines, f"{lines}")
+    ed.check("mic start true nil" in lines, f"{lines}")
+    levels = [float(line.split()[-1]) for line in lines if line.startswith("mic level ")]
+    # a 0.5 sine is 0.354 RMS; a frame's 800 frames hold 7.3 of its periods, a little off the whole ones
+    ed.check(len(levels) == 1 and 0.33 <= levels[0] <= 0.38, f"a 0.5 sine is about 0.35 RMS: {lines}")
+    ed.check("mic clip microphone:take" in lines, f"{lines}")
+    ed.check_eq((mic["source"], mic["recording"], mic["stop_reason"]), ("test", False, "stopped"), f"{mic}")
+    ed.check_eq([(c["name"], c["seconds"], c["source"]) for c in mic["clips"]], [("microphone:take", 1.0, "test")], f"{mic}")
+    ed.check(all(not isinstance(v, (list, dict)) for k, v in mic.items() if k != "clips"), f"levels and lengths only: {mic}")
+    denied = await ed.call("audio_session", action="microphone", feed={"permission": "denied"})
+    ed.check_eq(denied["permission"], "denied", f"{denied}")
+    await ed.call("play", action="stop")
+    after = await ed.call("audio_session", action="microphone")
+    ed.check_eq((after["declared"], after["clips"]), (False, []), f"a stopped Play keeps nothing: {after}")

@@ -3,7 +3,8 @@ edit_animation create.unity imports a Unity YAML .anim (tracks, the report with 
 its `next`, the clip's Unity source, one project undo step), refuses a muscle-only clip with the
 limit named, and an engine call on a Unity .anim names the import route; edit_animator_controller
 create.unity brings the controller with the clips and the mask it uses (GUIDs through the fixture
-Unity project), a model clip reported with its name; edit_avatar_mask create.unity. Inputs:
+Unity project), a model clip reported with its name, and create.mirror_x (#986) for every clip it imports
+and the mirror of a clip it reuses; edit_avatar_mask create.unity. Inputs:
 editor/tests/fixtures/unity (hand-written Unity YAML)."""
 
 from __future__ import annotations
@@ -71,3 +72,31 @@ async def test_import_unity_controller_and_mask(ed: Editor):
     await ed.check_error("edit_avatar_mask", {"path": mask, "create": {"unity": str(ANIMATIONS / "UpperBody.mask")}}, contains="already exists")
     await ed.call("undo", scope="project")
     ed.check(not (ed.project / mask).exists(), "undo removes the imported mask")
+
+
+async def test_import_unity_controller_without_mirror(ed: Editor):
+    """#986: a 2D port imports a .controller with create.mirror_x false: its clips keep Unity's X; a
+    later import with the default reuses them and says their mirror differs (next), and a mask refuses
+    the key."""
+    path = "assets/pets/pet.controller"
+    out = await ed.call("edit_animator_controller", {"path": path, "create": {"unity": str(ANIMATIONS / "Hero.controller"),
+                                                                                 "mirror_x": False}})
+    clips = out["unity"]["clips"]
+    ed.check_eq(len(clips), 3, f"{clips}")
+    ed.check(all(not c["reused"] and c["mirror_x"] is False for c in clips), f"{clips}")
+    walk = json.loads((ed.project / "assets" / "pets" / "Walk.anim").read_text())
+    hips = [t for t in walk["tracks"] if t.get("path") == "Hips" and t.get("channel") == "position"]
+    ed.check_eq(len(hips), 1, f"{walk['tracks']}")
+    ed.check_eq(round(max(k["value"][0] for k in hips[0]["keys"]), 4), 1.0, "Unity's X, not mirrored")
+
+    out = await ed.call("edit_animator_controller", {"path": "assets/pets/pet 2.controller",
+                                                    "create": {"unity": str(ANIMATIONS / "Hero.controller")}})
+    clips = {c["unity"].rsplit("/", 1)[-1]: c for c in out["unity"]["clips"]}
+    ed.check(all(c["reused"] for c in clips.values()), f"{clips}")
+    # Walk and Run move along X: their keys match mirror_x false; Idle's x is 0, so both mirrors give it
+    ed.check_eq([clips[n]["mirror_x"] for n in ("Walk.anim", "Run.anim", "Idle.anim")], [False, False, True], f"{clips}")
+    ed.check("mirror_x false" in out.get("next", ""), f"reused clips of the other mirror give a next: {out.get('next')}")
+
+    await ed.check_error("edit_avatar_mask", {"path": "assets/pets/upper.mask",
+                                              "create": {"unity": str(ANIMATIONS / "UpperBody.mask"), "mirror_x": False}},
+                         contains="mirror_x applies to a Unity .controller")
