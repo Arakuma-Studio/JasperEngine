@@ -96,6 +96,25 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // the shader step of an export of `project` into targetDir: an Android Compile build's
+        // (androidCompile), else a Desktop Compile build's, with `backends`, `keys` and the export's
+        // default shader format; the export's error on failure
+        static bool buildShaders(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, const std::set<ShaderBackend>& backends,
+                                 const std::set<ShaderKey>& keys, bool androidCompile, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = androidCompile ? ExportMode::Player : ExportMode::Desktop;
+            exporter.config.targetDir = targetDir;
+            exporter.config.selectedBackends = backends;
+            exporter.config.selectedShaderKeys = keys;
+            exporter.config.shaderOutputFormat = ExportConfig().shaderOutputFormat;
+            exporter.androidCompile = androidCompile;
+            const bool ok = exporter.buildAndSaveShaders();
+            exporter.androidCompile = false;
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
         // a prebuilt iOS player's staged Xcode project (projectDir: the runtime's template copied there)
         // given the game's native plugins and settings; the export's error on failure
         static bool addNativeToIosPlayer(Exporter& exporter, Project* project, const std::filesystem::path& projectDir, std::string& error) {

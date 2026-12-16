@@ -103,6 +103,11 @@
 #                       DIR/<scene>.png (DIR/screen.png without --scene) beyond the tolerances of
 #                       tools/android-screen-check.py. JASPER_UPDATE_GOLDEN=1 writes the goldens
 #                       from the screenshots instead (they must still pass the content check).
+#   --shaders-shipped   the game draws with the shaders its build shipped: the player arguments
+#                       get --log-level trace (one debug.jasperengine.args: give no other), and a
+#                       line naming a missing shader, a stand-in variant or one compiled or cached
+#                       at runtime fails the run; the screen after the 'Engine presented:' line
+#                       must not be black or one colour (tools/android-screen-check.py, no golden)
 #   --push-data FILE PATH  before the launch, FILE (in the checkout) becomes files/PATH of the app,
 #                       its data:// (repeatable), as a download the game made leaves it there, e.g. a
 #                       content bundle into bundles/ (docs/specs/content-bundles.md AC12). Needs a
@@ -160,7 +165,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
-    sed -n '2,142p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,147p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -194,6 +199,7 @@ FORBIDS=()
 SCENES=()
 SETPROPS=()
 GOLDEN=""
+SHADERS_SHIPPED=0
 ORDERED=0
 EXPECT_NATIVE_CRASH=0
 READY=1
@@ -256,6 +262,7 @@ while [[ $# -gt 0 ]]; do
             setprop_valid "$2" || { echo "android-emulator-test: --setprop takes NAME=VALUE, VALUE of letters, digits, spaces and _ . - : , = / (got $2)" >&2; exit 2; }
             SETPROPS+=("$2"); shift 2 ;;
         --golden) GOLDEN="$2"; shift 2 ;;
+        --shaders-shipped) SHADERS_SHIPPED=1; shift ;;
         --out) OUT="$2"; shift 2 ;;
         --bundletool) BUNDLETOOL="$2"; shift 2 ;;
         --push-data)
@@ -281,6 +288,18 @@ if [[ -n "$GOLDEN" ]]; then
     command -v python3 >/dev/null || { echo "android-emulator-test: --golden needs python3 on the host" >&2; exit 2; }
     mkdir -p "$GOLDEN"
     GOLDEN="$(cd "$GOLDEN" && pwd)"
+fi
+
+# --shaders-shipped: what the shader pool says when the build's own shaders are not found
+# (ShaderPool::get, RenderSystem's missing-shader report, RuntimeShaderCompiler at trace level)
+if (( SHADERS_SHIPPED )); then
+    (( READY )) || { echo "android-emulator-test: --shaders-shipped needs the ready line (no --no-ready)" >&2; exit 2; }
+    command -v python3 >/dev/null || { echo "android-emulator-test: --shaders-shipped needs python3 on the host" >&2; exit 2; }
+    for prop in ${SETPROPS[@]+"${SETPROPS[@]}"}; do
+        [[ "$prop" != debug.jasperengine.args=* ]] || { echo "android-emulator-test: --shaders-shipped sets debug.jasperengine.args itself" >&2; exit 2; }
+    done
+    SETPROPS+=("debug.jasperengine.args=--log-level trace")
+    FORBIDS+=("Missing shader:" "is not in this build, using" "compiled at runtime in" "loaded from the runtime shader cache")
 fi
 
 # The APK and the results are seen through the /src mount
@@ -329,7 +348,7 @@ fi
 # the expectations go in through a file: any character survives (the ready line last: it comes
 # after what the scenes log as they start; the presented line after it)
 (( READY && ! VIEW_LOSS )) && EXPECTS+=("I/JasperEngine: Engine ready:")
-[[ -n "$GOLDEN" ]] && EXPECTS+=("I/JasperEngine: Engine presented:")
+[[ -n "$GOLDEN" ]] || (( SHADERS_SHIPPED )) && EXPECTS+=("I/JasperEngine: Engine presented:")
 printf '%s\n' ${EXPECTS[@]+"${EXPECTS[@]}"} > "$ROOT/$OUT/expect-all.txt"
 printf '%s\n' ${FORBIDS[@]+"${FORBIDS[@]}"} > "$ROOT/$OUT/forbid.txt"
 printf '%s\n' ${ONCES[@]+"${ONCES[@]}"} > "$ROOT/$OUT/once.txt"
@@ -351,7 +370,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
     -e TWO_FINGER_TAP="$TWO_FINGER_TAP" -e TAP_AFTER="$TAP_AFTER" -e RELAUNCH="$RELAUNCH" -e TASK_RELAUNCH="$TASK_RELAUNCH" -e TASK_RELAUNCH_AFTER="$TASK_RELAUNCH_AFTER" -e TASK_RELAUNCH_AT="$TASK_RELAUNCH_AT" -e PLAIN_START="$PLAIN_START" -e NOTIFY_LEAVE="$NOTIFY_LEAVE" -e VIEW_LOSS="$VIEW_LOSS" -e READY="$READY" -e LOCALE_CHANGE="$LOCALE_CHANGE" \
     -e IME_AFTER="$IME_AFTER" -e IME_EDITOR_INFO="$IME_EDITOR_INFO" \
     -e EXPECT_NATIVE_CRASH="$EXPECT_NATIVE_CRASH" -e KILL_AFTER="$KILL_AFTER" \
-    -e SCENES="${SCENES[*]+"${SCENES[*]}"}" -e SETPROPS="$SETPROP_LINES" -e PUSHES="$PUSH_LINES" -e SCREENSHOT_ON_PRESENT="$([[ -n "$GOLDEN" ]] && echo 1 || echo 0)" \
+    -e SCENES="${SCENES[*]+"${SCENES[*]}"}" -e SETPROPS="$SETPROP_LINES" -e PUSHES="$PUSH_LINES" -e SCREENSHOT_ON_PRESENT="$([[ -n "$GOLDEN" ]] || (( SHADERS_SHIPPED )) && echo 1 || echo 0)" \
     -e GPU="${EMULATOR_GPU:-swangle_indirect}" \
     -e BOOT_TIMEOUT="${EMULATOR_BOOT_TIMEOUT:-600}" -e MEMORY="${EMULATOR_MEMORY:-3072}" -e CORES="${EMULATOR_CORES:-4}" \
     --tmpfs "/avd:rw,exec,size=${EMULATOR_TMPFS_GB:-10}g,mode=1777" \
@@ -1066,6 +1085,32 @@ if [[ -n "$GOLDEN" && $status -ne 2 ]]; then
         python3 "$ROOT/tools/android-screen-check.py" "$png" --golden "$GOLDEN/$name.png" > "$dir/screen-check.txt" || screen_status=$?
         sed "s/^/SCREEN       /" "$dir/screen-check.txt" >> "$dir/result.txt"
         sed "s/^/android-emulator-test: [$name] SCREEN /" "$dir/screen-check.txt"
+        if (( screen_status )); then
+            echo "FAIL (screen)" >> "$dir/result.txt"
+            (( status == 0 )) && status=1
+        fi
+    done
+fi
+
+# --shaders-shipped without a golden: the screen's content check alone (the golden check makes it too)
+if (( SHADERS_SHIPPED )) && [[ -z "$GOLDEN" && $status -ne 2 ]]; then
+    shots=()
+    if (( ${#SCENES[@]} )); then
+        for scene in "${SCENES[@]}"; do shots+=("$ROOT/$OUT/$scene/$scene.png"); done
+    else
+        shots=("$ROOT/$OUT/screen.png")
+    fi
+    for png in "${shots[@]}"; do
+        dir="$(dirname "$png")"
+        screen_status=0
+        if [[ -s "$png" ]]; then
+            python3 "$ROOT/tools/android-screen-check.py" "$png" > "$dir/screen-check.txt" || screen_status=$?
+        else
+            echo "no screenshot $(basename "$png")" > "$dir/screen-check.txt"
+            screen_status=1
+        fi
+        sed "s/^/SCREEN       /" "$dir/screen-check.txt" >> "$dir/result.txt"
+        sed "s/^/android-emulator-test: SCREEN /" "$dir/screen-check.txt"
         if (( screen_status )); then
             echo "FAIL (screen)" >> "$dir/result.txt"
             (( status == 0 )) && status=1

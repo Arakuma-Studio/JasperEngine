@@ -8877,6 +8877,26 @@ bool editor::Exporter::buildAndSaveShaders() {
         backends.push_back(ShaderBackend::GLCore);
     }
 
+    // a compiled game's tree (its ShaderPool includes <lang>.h) holds one export's shaders: an
+    // earlier export's files go, here and in the assets the content was copied into (the game reads
+    // an embedded shader before a shader:// file, and ships what its assets hold)
+    const bool compiledTree = project && !bundleCook && (androidCompile || config.mode != ExportMode::Player);
+    // an Android Compile build ships its shaders as files, as the prebuilt player does: a library's
+    // read-only data is stored uncompressed in the package, once per ABI
+    if (androidCompile && compiledTree) config.shaderOutputFormat = ShaderOutputFormat::Binary;
+    const fs::path shaderAssets = getExportProjectRoot() / "assets" / "shaders";
+    if (compiledTree) {
+        std::vector<fs::path> earlier;
+        for (const fs::directory_entry& entry : fs::directory_iterator(shadersDst, ec)) {
+            if (entry.path().extension() == ".sdat" || entry.path().filename() == "warmup.json") earlier.push_back(entry.path().filename());
+        }
+        for (const fs::path& name : earlier) {
+            fs::remove(shadersDst / name, ec);
+            fs::remove(shaderAssets / name, ec);
+        }
+        ec.clear();
+    }
+
     int total = (int)config.selectedShaderKeys.size() * backends.size();
     int current = 0;
     // each shader that failed, named with its language and the builder's reason
@@ -8975,7 +8995,8 @@ bool editor::Exporter::buildAndSaveShaders() {
         }
     }
 
-    if (config.shaderOutputFormat == ShaderOutputFormat::Header) {
+    // (a compiled tree's binary export: headers of no shader, so the game reads its files)
+    if (config.shaderOutputFormat == ShaderOutputFormat::Header || compiledTree) {
         setProgress("Writing shader headers...", 0.95f);
         for (ShaderBackend backend : backends) {
             const std::string fmtStr = ShaderPool::getShaderLangStr(backend);
@@ -8987,6 +9008,18 @@ bool editor::Exporter::buildAndSaveShaders() {
                 fail(fmtStr + ".h", "writing the header: " + err);
             }
         }
+    }
+
+    // where the game reads them: shader:// is the assets' shaders/ folder, as in a prebuilt build
+    if (compiledTree && config.shaderOutputFormat == ShaderOutputFormat::Binary) {
+        fs::create_directories(shaderAssets, ec);
+        for (const fs::directory_entry& entry : fs::directory_iterator(shadersDst, ec)) {
+            if (entry.path().extension() != ".sdat" && entry.path().filename() != "warmup.json") continue;
+            std::string copyError;
+            if (!exportfiles::copyFile(entry.path(), shaderAssets / entry.path().filename(), copyError))
+                fail(entry.path().filename().string(), copyError);
+        }
+        if (ec) fail(shadersDst.string(), "listing the shaders: " + ec.message());
     }
 
     if (!failures.empty()) {
