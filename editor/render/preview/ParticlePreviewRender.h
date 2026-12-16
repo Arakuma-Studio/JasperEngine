@@ -6,13 +6,16 @@
 #include "Scene.h"
 #include "object/Camera.h"
 #include "object/Light.h"
-#include "object/ParticleSystem.h"
 #include "object/environment/Skybox.h"
 #include "texture/Texture.h"
 
 #include <memory>
 #include <string>
 #include <vector>
+
+namespace jasperengine {
+    class ParticleSystem;
+}
 
 namespace jasperengine::editor{
 
@@ -90,7 +93,8 @@ namespace jasperengine::editor{
         void frameCamera(bool follow);
 
     public:
-        ParticlePreviewRender() = default;
+        // (out of line, as the destructor: the systems are held by a type this header only names)
+        ParticlePreviewRender();
         ~ParticlePreviewRender();
 
         ParticlePreviewRender(const ParticlePreviewRender&) = delete;
