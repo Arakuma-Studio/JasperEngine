@@ -2307,6 +2307,11 @@ void editor::ProjectUtils::setupNewLineRenderer(LineRendererComponent& lines, bo
     lines.needUpdateRibbon = true;
 }
 
+void editor::ProjectUtils::setupNewImage(ImageComponent& image){
+    image.childrenInsideMargins = false;
+    image.clipChildren = false;
+}
+
 void editor::ProjectUtils::setupNewTrailRenderer(TrailRendererComponent& trail, bool scene2D){
     trail.widthMultiplier = scene2D ? 8.0f : 0.2f;
     if (scene2D){

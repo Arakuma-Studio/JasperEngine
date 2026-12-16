@@ -94,6 +94,8 @@ namespace jasperengine::player {
         bool defaultFilterPoint = false;
         // Project Settings > Graphics > Bitmap Text Cache (S51), 0 = the platform's default
         int bitmapTextCacheMiB = 0;
+        // Project Settings > UI > Default Font (#984): assets-relative, "" the engine font
+        std::string uiDefaultFont;
 
         // loading
         uint32_t loadingScene = 0;         // 0: none

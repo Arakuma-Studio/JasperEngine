@@ -125,6 +125,9 @@ namespace jasperengine {
         STBText(const STBText&) = delete;
         STBText& operator=(const STBText&) = delete;
 
+        // false when load() could not open the primary font
+        bool isLoaded() const { return fontLoaded; }
+
         float getAscent();
         float getDescent();
         float getLineGap();

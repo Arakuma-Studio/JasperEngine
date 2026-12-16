@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "LuaBinding.h"
+#include "LuaComponentSetters.h"
 #include "script/binding/LocalizationArgsLua.h"
 #include "component/MeshComponent.h"
 #include "component/Transform.h"
@@ -4112,19 +4113,40 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .deriveClass<RectTransform, GameObject>("RectTransform")
         .addConstructor(sceneconstructors::ofScene<RectTransform>(), sceneconstructors::ofEntity<RectTransform>())
         .addProperty("enabled", &RectTransform::isEnabled, &RectTransform::setEnabled)
-        .addFunction("setSize", &RectTransform::setSize)
-        .addProperty("width", &RectTransform::getWidth, &RectTransform::setWidth)
-        .addProperty("height", &RectTransform::getHeight, &RectTransform::setHeight)
+        // whole UI units: a Lua number is rounded to the nearest (luaRoundedValue)
+        .addFunction("setSize", +[](RectTransform* self, double width, double height, lua_State* L) {
+            const unsigned int w = luaRoundedValue<unsigned int>(L, width, "width");
+            self->setSize(w, luaRoundedValue<unsigned int>(L, height, "height"));
+        })
+        .addProperty("width", &RectTransform::getWidth, +[](RectTransform* self, double value, lua_State* L) {
+            self->setWidth(luaRoundedValue<unsigned int>(L, value, "width"));
+        })
+        .addProperty("height", &RectTransform::getHeight, +[](RectTransform* self, double value, lua_State* L) {
+            self->setHeight(luaRoundedValue<unsigned int>(L, value, "height"));
+        })
         .addFunction("setAnchorPoints", &RectTransform::setAnchorPoints)
         .addProperty("anchorPointLeft", &RectTransform::getAnchorPointLeft, &RectTransform::setAnchorPointLeft)
         .addProperty("anchorPointTop", &RectTransform::getAnchorPointTop, &RectTransform::setAnchorPointTop)
         .addProperty("anchorPointRight", &RectTransform::getAnchorPointRight, &RectTransform::setAnchorPointRight)
         .addProperty("anchorPointBottom", &RectTransform::getAnchorPointBottom, &RectTransform::setAnchorPointBottom)
-        .addFunction("setAnchorOffsets", &RectTransform::setAnchorOffsets)
-        .addProperty("anchorOffsetLeft", &RectTransform::getAnchorOffsetLeft, &RectTransform::setAnchorOffsetLeft)
-        .addProperty("anchorOffsetTop", &RectTransform::getAnchorOffsetTop, &RectTransform::setAnchorOffsetTop)
-        .addProperty("anchorOffsetRight", &RectTransform::getAnchorOffsetRight, &RectTransform::setAnchorOffsetRight)
-        .addProperty("anchorOffsetBottom", &RectTransform::getAnchorOffsetBottom, &RectTransform::setAnchorOffsetBottom)
+        .addFunction("setAnchorOffsets", +[](RectTransform* self, double left, double top, double right, double bottom, lua_State* L) {
+            const int l = luaRoundedValue<int>(L, left, "anchorOffsetLeft");
+            const int t = luaRoundedValue<int>(L, top, "anchorOffsetTop");
+            const int r = luaRoundedValue<int>(L, right, "anchorOffsetRight");
+            self->setAnchorOffsets(l, t, r, luaRoundedValue<int>(L, bottom, "anchorOffsetBottom"));
+        })
+        .addProperty("anchorOffsetLeft", &RectTransform::getAnchorOffsetLeft, +[](RectTransform* self, double value, lua_State* L) {
+            self->setAnchorOffsetLeft(luaRoundedValue<int>(L, value, "anchorOffsetLeft"));
+        })
+        .addProperty("anchorOffsetTop", &RectTransform::getAnchorOffsetTop, +[](RectTransform* self, double value, lua_State* L) {
+            self->setAnchorOffsetTop(luaRoundedValue<int>(L, value, "anchorOffsetTop"));
+        })
+        .addProperty("anchorOffsetRight", &RectTransform::getAnchorOffsetRight, +[](RectTransform* self, double value, lua_State* L) {
+            self->setAnchorOffsetRight(luaRoundedValue<int>(L, value, "anchorOffsetRight"));
+        })
+        .addProperty("anchorOffsetBottom", &RectTransform::getAnchorOffsetBottom, +[](RectTransform* self, double value, lua_State* L) {
+            self->setAnchorOffsetBottom(luaRoundedValue<int>(L, value, "anchorOffsetBottom"));
+        })
         .addProperty("positionXOffset", &RectTransform::getPositionXOffset, &RectTransform::setPositionXOffset)
         .addProperty("positionYOffset", &RectTransform::getPositionYOffset, &RectTransform::setPositionYOffset)
         .addProperty("positionOffset", &RectTransform::getPositionOffset, &RectTransform::setPositionOffset)
@@ -4329,8 +4351,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .deriveClass<Text, RectTransform>("Text")
         .addConstructor(sceneconstructors::ofScene<Text>(), sceneconstructors::ofEntity<Text>())
         // the box, laid out first when the text, font or size changed (S94 F25)
-        .addProperty("width", &Text::getWidth, +[](Text* self, unsigned int width) { self->setWidth(width); })
-        .addProperty("height", &Text::getHeight, +[](Text* self, unsigned int height) { self->setHeight(height); })
+        .addProperty("width", &Text::getWidth, +[](Text* self, double width, lua_State* L) { self->setWidth(luaRoundedValue<unsigned int>(L, width, "width")); })
+        .addProperty("height", &Text::getHeight, +[](Text* self, double height, lua_State* L) { self->setHeight(luaRoundedValue<unsigned int>(L, height, "height")); })
         .addFunction("updateLayout", &Text::updateLayout)
         .addProperty("anchorHorizontal", &Text::getAnchorHorizontal, &Text::setAnchorHorizontal)
         .addProperty("anchorVertical", &Text::getAnchorVertical, &Text::setAnchorVertical)
@@ -4602,6 +4624,10 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             luabridge::overload<const Texture&>(&Image::setTexture))
         .addFunction("getTexture", &Image::getTexture)
         .addProperty("textureScaleFactor", &Image::getTextureScaleFactor, &Image::setTextureScaleFactor)
+        // #981, #982 (an Image made here starts with both true: the layout scripts had before)
+        .addProperty("pixelsPerUnitMultiplier", &Image::getPixelsPerUnitMultiplier, &Image::setPixelsPerUnitMultiplier)
+        .addProperty("childrenInsideMargins", &Image::isChildrenInsideMargins, &Image::setChildrenInsideMargins)
+        .addProperty("clipChildren", &Image::isClipChildren, &Image::setClipChildren)
         .addProperty("color", &Image::getColor, (void(Image::*)(Vector4))&Image::setColor)
         .addFunction("setColor", 
             luabridge::overload<const float, const float, const float>(&Image::setColor),

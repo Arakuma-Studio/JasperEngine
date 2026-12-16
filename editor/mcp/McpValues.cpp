@@ -4702,27 +4702,38 @@ namespace {
 
 // A RectTransform's anchor points and offsets are the preset's while it has one (UISystem applies
 // it every layout, as the Inspector greys them out): written alone, the preset goes to none in the
-// same command so they hold; written with a preset other than none, the call is refused
-static bool withAnchorWrites(Scene* scene, Entity entity, std::vector<McpValues::Change>& changes, std::string& error) {
+// same command so they hold; written with a preset other than none, the call is refused. Without
+// usingAnchors the layout recomputes them from the position every frame (#983): written alone it
+// goes on in the same command, last (a size or position write while it is on would recompute them
+// at once); written with usingAnchors false, the call is refused
+bool McpValues::withAnchorWrites(Scene* scene, Entity entity, std::vector<Change>& changes, std::string& error) {
     const RectTransformComponent* rect = scene->findComponent<RectTransformComponent>(entity);
     if (!rect) return true;
-    const McpValues::Change* firstAnchor = nullptr;
-    const McpValues::Change* preset = nullptr;
-    for (const McpValues::Change& change : changes) {
+    const Change* firstAnchor = nullptr;
+    const Change* preset = nullptr;
+    const Change* usingWrite = nullptr;
+    for (const Change& change : changes) {
         if (change.component != ComponentType::RectTransformComponent || change.op != "set") continue;
         if (!firstAnchor && isAnchorField(change.property)) firstAnchor = &change;
         if (change.property == "anchorPreset") preset = &change;
+        if (change.property == "usingAnchors") usingWrite = &change;
     }
     if (!firstAnchor) return true;
-    if (preset) {
-        if (isNoAnchorPreset(preset->value)) return true;
+    if (preset && !isNoAnchorPreset(preset->value)) {
         error = "recttransform." + firstAnchor->property + " is overwritten by anchorPreset " + preset->value.dump() +
                 " set in the same call (a preset places the anchors itself): set anchorPreset \"none\" with the anchor fields, "
                 "or use set_rect_layout.";
         return false;
     }
-    if (rect->anchorPreset == AnchorPreset::NONE) return true;
-    changes.insert(changes.begin(), McpValues::Change{ComponentType::RectTransformComponent, "anchorPreset", "set", Json("none"), -1});
+    if (usingWrite && usingWrite->value.is_boolean() && !usingWrite->value.get<bool>()) {
+        error = "recttransform." + firstAnchor->property + " is recomputed from the position every frame while usingAnchors is false: "
+                "drop usingAnchors false (the anchor fields turn it on), or drop the anchor fields and set the Transform position.";
+        return false;
+    }
+    if (!usingWrite && !rect->usingAnchors) changes.push_back(Change{ComponentType::RectTransformComponent, "usingAnchors", "set", Json(true), -1});
+    if (!preset && rect->anchorPreset != AnchorPreset::NONE) {
+        changes.insert(changes.begin(), Change{ComponentType::RectTransformComponent, "anchorPreset", "set", Json("none"), -1});
+    }
     return true;
 }
 
@@ -4964,7 +4975,7 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
         const std::string label = "GameObject " + std::to_string(entity) + " \"" + scene->scene->getEntityName(entity) + "\"";
         std::vector<Change> changes = withCameraTargetWrites(scene->scene, entity,
             withCameraClipWrites(scene->scene, entity, withPlayerLayerList(project, scene->scene, entity, allChanges)));
-        if (!withAnchorWrites(scene->scene, entity, changes, error) || !withLightModeWrites(scene->scene, entity, changes, error)) {
+        if (!McpValues::withAnchorWrites(scene->scene, entity, changes, error) || !withLightModeWrites(scene->scene, entity, changes, error)) {
             error += " (" + label + ")";
             return false;
         }

@@ -960,17 +960,36 @@ void LuaBinding::registerECSClasses(lua_State *L){
 #endif
 
     luabridge::getGlobalNamespace(L)
+        // whole UI units: a Lua number is rounded to the nearest (luaRoundedValue)
         .beginClass<RectTransformComponent>("RectTransformComponent")
-        .addProperty("width", &RectTransformComponent::width, &setTrackedMember<&RectTransformComponent::width>)
-        .addProperty("height", &RectTransformComponent::height, &setTrackedMember<&RectTransformComponent::height>)
+        .addProperty("width", &RectTransformComponent::width, +[](RectTransformComponent* self, double value, lua_State* L) {
+            self->width = luaRoundedValue<unsigned int>(L, value, "width");
+            EntityRegistry::markChangedComponent(self);
+        })
+        .addProperty("height", &RectTransformComponent::height, +[](RectTransformComponent* self, double value, lua_State* L) {
+            self->height = luaRoundedValue<unsigned int>(L, value, "height");
+            EntityRegistry::markChangedComponent(self);
+        })
         .addProperty("anchorPointLeft", &RectTransformComponent::anchorPointLeft, &setTrackedMember<&RectTransformComponent::anchorPointLeft>)
         .addProperty("anchorPointTop", &RectTransformComponent::anchorPointTop, &setTrackedMember<&RectTransformComponent::anchorPointTop>)
         .addProperty("anchorPointRight", &RectTransformComponent::anchorPointRight, &setTrackedMember<&RectTransformComponent::anchorPointRight>)
         .addProperty("anchorPointBottom", &RectTransformComponent::anchorPointBottom, &setTrackedMember<&RectTransformComponent::anchorPointBottom>)
-        .addProperty("anchorOffsetLeft", &RectTransformComponent::anchorOffsetLeft, &setTrackedMember<&RectTransformComponent::anchorOffsetLeft>)
-        .addProperty("anchorOffsetTop", &RectTransformComponent::anchorOffsetTop, &setTrackedMember<&RectTransformComponent::anchorOffsetTop>)
-        .addProperty("anchorOffsetRight", &RectTransformComponent::anchorOffsetRight, &setTrackedMember<&RectTransformComponent::anchorOffsetRight>)
-        .addProperty("anchorOffsetBottom", &RectTransformComponent::anchorOffsetBottom, &setTrackedMember<&RectTransformComponent::anchorOffsetBottom>)
+        .addProperty("anchorOffsetLeft", &RectTransformComponent::anchorOffsetLeft, +[](RectTransformComponent* self, double value, lua_State* L) {
+            self->anchorOffsetLeft = luaRoundedValue<int>(L, value, "anchorOffsetLeft");
+            EntityRegistry::markChangedComponent(self);
+        })
+        .addProperty("anchorOffsetTop", &RectTransformComponent::anchorOffsetTop, +[](RectTransformComponent* self, double value, lua_State* L) {
+            self->anchorOffsetTop = luaRoundedValue<int>(L, value, "anchorOffsetTop");
+            EntityRegistry::markChangedComponent(self);
+        })
+        .addProperty("anchorOffsetRight", &RectTransformComponent::anchorOffsetRight, +[](RectTransformComponent* self, double value, lua_State* L) {
+            self->anchorOffsetRight = luaRoundedValue<int>(L, value, "anchorOffsetRight");
+            EntityRegistry::markChangedComponent(self);
+        })
+        .addProperty("anchorOffsetBottom", &RectTransformComponent::anchorOffsetBottom, +[](RectTransformComponent* self, double value, lua_State* L) {
+            self->anchorOffsetBottom = luaRoundedValue<int>(L, value, "anchorOffsetBottom");
+            EntityRegistry::markChangedComponent(self);
+        })
         .addProperty("positionOffset", &RectTransformComponent::positionOffset, &setTrackedMember<&RectTransformComponent::positionOffset>)
         .addProperty("pivot", &RectTransformComponent::pivot, &setTrackedMember<&RectTransformComponent::pivot>)
         .addProperty("anchorPreset", &RectTransformComponent::anchorPreset, &setTrackedMember<&RectTransformComponent::anchorPreset>)
