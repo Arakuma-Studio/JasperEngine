@@ -28,7 +28,7 @@ async def keep_shot(ed: Editor, name: str) -> None:
         (Path(folder) / f"{name}.png").write_bytes(shot.images[0][0])
 
 
-async def test_setup(ed: Editor):
+async def test_shaker_rows(ed: Editor):
     scene = (await ed.call("create_scene", name="Feel", type="2D"))["scene"]["id"]
     S["scene"] = scene
     cam = (await ed.call("create_entity", scene=scene, type="camera", name="Pixel Camera"))["entity_id"]
@@ -38,9 +38,6 @@ async def test_setup(ed: Editor):
     await ed.call("add_component", scene=scene, entity=hero, component="animationplayer")
     S.update(cam=cam, hero=hero)
     await ed.call("select_scene", scene=scene)
-
-
-async def test_shaker_rows(ed: Editor):
     ui = Ui(ed)
     await ed.call("select_entities", scene=S["scene"], entities=[S["cam"]])
     await ed.call("focus_window", window="inspector")

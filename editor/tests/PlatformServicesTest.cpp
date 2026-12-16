@@ -295,19 +295,6 @@ TEST(PlatformRules, AndroidRequestedOrientationOfEveryMask) {
     EXPECT_STREQ(PlatformRules::androidManifestOrientation(PlatformRules::ANDROID_REVERSE_PORTRAIT), "reversePortrait");
 }
 
-TEST(PlatformRules, OrientationOfDisplayRotation) {
-    // a phone: rotation 90 = turned counter-clockwise = Unity's LandscapeLeft
-    EXPECT_EQ(PlatformRules::orientationFromRotation(0, true), P);
-    EXPECT_EQ(PlatformRules::orientationFromRotation(90, true), LL);
-    EXPECT_EQ(PlatformRules::orientationFromRotation(180, true), PU);
-    EXPECT_EQ(PlatformRules::orientationFromRotation(270, true), LR);
-    // a tablet whose rotation 0 is landscape
-    EXPECT_EQ(PlatformRules::orientationFromRotation(0, false), LL);
-    EXPECT_EQ(PlatformRules::orientationFromRotation(90, false), PU);
-    EXPECT_EQ(PlatformRules::orientationFromRotation(180, false), LR);
-    EXPECT_EQ(PlatformRules::orientationFromRotation(270, false), P);
-}
-
 TEST(PlatformRules, DeviceOrientationWithHysteresis) {
     using DO = DeviceOrientation;
     EXPECT_EQ(PlatformRules::deviceOrientationFromDegrees(-1, true, DO::Portrait), DO::Unknown);

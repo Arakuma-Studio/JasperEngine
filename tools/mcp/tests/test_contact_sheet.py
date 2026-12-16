@@ -2,7 +2,6 @@
 editor/pixelart/fx/, editor/pixelart/lint/EffectLints.cpp) on a new project with pixels per unit 16 and the assets of
 tools/fixtures/pixel-fx copied in:
 
-- the pixel_art group hides the tool until tool_groups enables it;
 - AC22: an isolated sheet of an 8x8 sprite: the grid (columns x rows per backdrop band), integer scale (every scaled
   art pixel one colour), labels, backdrop rows; two identical calls give the same PNG bytes; the automatic scale is the
   largest that fits max_width; output: true writes the PNG as one project undo step and undo removes it; scene mode
@@ -89,14 +88,6 @@ async def sprite(ed: Editor, name: str, texture: str, size: int, at=(0.0, 0.0)) 
     return made["entity_id"]
 
 
-async def test_hidden_until_enabled(ed: Editor):
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check("capture_contact_sheet" not in listed, "pixel_art is hidden by default")
-    await ed.call("tool_groups", enable=["pixel_art"])
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check("capture_contact_sheet" in listed, "listed once tool_groups enables pixel_art")
-
-
 async def test_annotations_are_true(ed: Editor):
     # a capture in Play reloads the played scene for determinism and output: true writes a file
     tool = next(t for t in await ed.tools() if t.name == "capture_contact_sheet")
@@ -105,7 +96,7 @@ async def test_annotations_are_true(ed: Editor):
     ed.check(not getattr(ann, "idempotent_hint", False), f"capture_contact_sheet is not idempotent: {ann}")
 
 
-async def test_setup(ed: Editor):
+async def test_grid_scale_labels_and_backdrops(ed: Editor):
     await ed.call("get_project_summary")
     (ed.project / "assets").mkdir(exist_ok=True)
     await ed.call("set_project_settings", values={"editor.assets_dir": "assets", "graphics.pixels_per_unit": 16,
@@ -123,8 +114,6 @@ async def test_setup(ed: Editor):
     S["hero"] = await sprite(ed, "Hero", HERO_PNG, 8)
     await ed.call("select_scene", scene=S["scene"])
 
-
-async def test_grid_scale_labels_and_backdrops(ed: Editor):
     value, png, width, height, rgba = await sheet(ed, "grid", target={"entity": S["hero"]}, frames=6, columns=3, scale=4, margin=4,
                                                   backdrops=["dark", "light"])
     # the frame: the 8x8 sprite and twice the margin each side

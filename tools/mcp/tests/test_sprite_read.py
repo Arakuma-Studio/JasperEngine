@@ -18,7 +18,7 @@ GROUPS = "assets/sprites/groups.aseprite"
 FIXTURES = REPO / "editor" / "tests" / "fixtures" / "aseprite"
 
 
-async def test_setup(ed: Editor):
+async def test_region_read_and_its_cap(ed: Editor):
     await enable(ed)
     await ok(ed, "create_sprite", path=BIG, size=[128, 128], palette=["#ff0000", "#00ff00", "#0000ff"])
     await ok(ed, "edit_sprite", sprite=BIG, ops=[{"op": "rect", "rect": [0, 0, 4, 4], "color": 1, "fill": True},
@@ -26,9 +26,6 @@ async def test_setup(ed: Editor):
     (ed.project / "assets" / "sprites").mkdir(parents=True, exist_ok=True)
     shutil.copy(FIXTURES / "aseprite-tests" / "groups2.aseprite", ed.project / GROUPS)
     await ed.call("sync_files", paths=[GROUPS])
-
-
-async def test_region_read_and_its_cap(ed: Editor):
     r = await ok(ed, "read_sprite_pixels", sprite=BIG, rect=[0, 0, 64, 64])
     frame = r["frames"][0]
     ed.check(r["encoding"] == "chars" and len(frame["rows"]) == 64 and len(frame["rows"][0]) == 64, f"a 64x64 region: {r['encoding']}")

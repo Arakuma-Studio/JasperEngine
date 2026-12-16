@@ -101,7 +101,7 @@ async def test_new_project_strips(ed: Editor):
     ed.check("assetStripping: referencedOnly" in text, f"project.yaml says so:\n{text}")
 
 
-async def test_prepare(ed: Editor):
+async def prepare(ed: Editor) -> None:
     if (await ed.call("get_project_settings", keys=["editor.assets_dir"]))["settings"]["editor.assets_dir"] != "assets":
         await ed.call("set_project_settings", values={"editor.assets_dir": "assets"})
     assets = ed.project / "assets"
@@ -152,6 +152,7 @@ async def drop_editor_import(ed: Editor, glb: Path) -> None:
 async def test_play_imports_only_shipped_fbx(ed: Editor):
     """AC11: Referenced Only with an FBX nothing uses: Play start leaves it unimported; under Ship All
     Assets Play imports it, as before"""
+    await prepare(ed)
     glb = ed.project / ".jasperengine" / "imported" / "models" / "unused.fbx.glb"
     await drop_editor_import(ed, glb)
     await ed.call("play", action="start", scene=S["scene"], timeout_seconds=120)

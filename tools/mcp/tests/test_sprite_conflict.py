@@ -36,20 +36,15 @@ async def wait_warning(ed: Editor, since: int, what: str, seconds: float = 30.0)
     ed.fail(f"no Console warning about {what} within {seconds}s")
 
 
-async def test_setup(ed: Editor):
+async def test_undo_refused_after_an_outside_save(ed: Editor):
     await enable(ed)
     # the person's version of the file: made first, so the agent's edit stays the newest step
     await ok(ed, "create_sprite", path="assets/sprites/person.aseprite", size=[16, 16], palette=["#ff0000", "#00ff00"])
     await ok(ed, "edit_sprite", sprite="assets/sprites/person.aseprite", ops=[{"op": "pixel", "points": [[9, 9]], "color": 2}])
     await ok(ed, "create_sprite", path=PATH, size=[16, 16], palette=["#ff0000", "#00ff00"])
-    S["clean"] = (ed.project / PATH).read_bytes()
     r = await ok(ed, "edit_sprite", sprite=PATH, ops=[{"op": "pixel", "points": [[0, 0]], "color": 1}])
     S["undo"] = r["undo"]["id"]
-    S["agent"] = (ed.project / PATH).read_bytes()
     S["revision"] = r["revision"]
-
-
-async def test_undo_refused_after_an_outside_save(ed: Editor):
     since = await cursor(ed)
     theirs = (ed.project / "assets/sprites/person.aseprite").read_bytes()
     (ed.project / PATH).write_bytes(theirs)

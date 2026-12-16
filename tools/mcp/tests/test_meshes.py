@@ -2,7 +2,7 @@
 
 Detail levels (docs/specs/S54-lod-crossfade.md R14, R15, AC7): capture_model_lods on a model file
 (levels built on the CPU, a contact sheet) and on a GameObject (the renderer, a forced level per
-tile), its group hidden until tool_groups enables it, and the LOD numbers of get_render_stats.
+tile) and the LOD numbers of get_render_stats.
 
 Vertex colors (docs/specs/V1-vertex-colors.md R120-R124, AC6, AC7): edit_mesh_colors' result and
 next, dry runs and failed batches that write nothing, undo and redo by hash, sample_mesh_colors'
@@ -120,19 +120,6 @@ def check_levels(ed: Editor, data: dict, what: str) -> None:
         ed.check(entry["error"] > 0.0, f"{what}: a coarser level deviates ({entry})")
         ed.check(entry["switches_below_px"] is not None and entry["switches_below_px"] > 0, f"{what}: a switch height ({entry})")
         ed.check(entry["psnr_db"] is None or entry["psnr_db"] > 10.0, f"{what}: a level looks like LOD 0 ({entry})")
-
-
-MESH_COLOR_TOOLS = {"edit_mesh_colors", "sample_mesh_colors", "bake_mesh_colors"}
-
-
-async def test_meshes_group_is_hidden_until_enabled(ed: Editor):
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("capture_model_lods" not in default, "capture_model_lods is hidden until the meshes group is enabled")
-    ed.check(not (MESH_COLOR_TOOLS & default), f"the vertex color tools are hidden too: {MESH_COLOR_TOOLS & default}")
-    await ed.call("tool_groups", enable=["meshes"])
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check("capture_model_lods" in listed, "listed once meshes is enabled")
-    ed.check(MESH_COLOR_TOOLS <= listed, f"and the vertex color tools: {MESH_COLOR_TOOLS - listed}")
 
 
 async def test_capture_model_lods_of_a_model_file(ed: Editor):

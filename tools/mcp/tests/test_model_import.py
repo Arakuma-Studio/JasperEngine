@@ -1,5 +1,5 @@
-"""The `meshes` group over MCP (docs/specs/S53-model-import-cook.md AC10): the tools are hidden
-until the group is on; inspect_models reads every model from its header and cook record; a dry run
+"""The `meshes` group over MCP (docs/specs/S53-model-import-cook.md AC10):
+inspect_models reads every model from its header and cook record; a dry run
 writes nothing and predicts exactly what the applied settings cook; set_model_import_settings is one
 undo step and a cook job (wait false returns a job id); bad settings name the valid keys and write
 nothing; setting is refused while playing; check_render_budgets fails (isError, so `call` exits 1)
@@ -24,7 +24,7 @@ from pathlib import Path
 import yaml
 
 import harness
-from harness import Editor, tool_meta
+from harness import Editor
 from model_fixture import grid_glb
 
 REPO = Path(__file__).resolve().parents[3]
@@ -57,17 +57,6 @@ async def cooked(ed: Editor, rel: str, platform: str = "desktop") -> dict:
     model = result["models"][0]
     ed.check_eq(model["status"], "cooked", f"{rel} cooked: {model}")
     return model
-
-
-async def test_tools_hidden_until_enabled(ed: Editor):
-    ed.require_tools(*TOOLS)
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check(not default & set(TOOLS), f"meshes tools listed by default: {sorted(default & set(TOOLS))}")
-    await ed.call("tool_groups", enable=["meshes"])
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check(set(TOOLS) <= listed, "meshes tools listed once the group is on")
-    for name in TOOLS:
-        ed.check_eq(tool_meta(ed.tool(name)).get("jasper/group"), "meshes", f"{name} group")
 
 
 async def test_inspect_reads_every_model(ed: Editor):

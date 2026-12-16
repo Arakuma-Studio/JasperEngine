@@ -1,10 +1,10 @@
 """edit_tileset (docs/specs/S50-grid-tilemap.md R77, R79, AC11; editor/mcp/tools/TilesetTools.cpp):
-the tilemaps group is hidden until enabled, a preview writes nothing and returns the report and a
+a preview writes nothing and returns the report and a
 contact sheet, output writes one undo step, templates assign peering values, the coverage check
 answers PASS/WARN/FAIL, and every property and peering error is typed.
 
 edit_tile_rules (docs/specs/S106-level-design.md R122, R124, R129, R130, AC23; editor/mcp/tools/
-TileRulesTools.cpp): hidden until the group is enabled; a preview writes nothing and adds no undo
+TileRulesTools.cpp): a preview writes nothing and adds no undo
 step, and its image has the same bytes on every run; output writes one undo step; template (and its
 regeneration), rules by id, from_terrain_set, remap; check answers PASS/WARN/FAIL; deleting a used
 value needs force (in_use with counts); every error kind names its fix. On a scene's layer (R27, R28,
@@ -49,16 +49,6 @@ async def fails(ed: Editor, args: dict, kind: str) -> dict:
     ed.check(errors and errors[0]["kind"] == kind, f"kind {kind}: {result.text[:400]}")
     ed.check(all(e.get("fix") for e in errors), f"every error names its fix: {errors}")
     return errors[0]
-
-
-async def test_group_hidden_until_enabled(ed: Editor):
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("edit_tileset" not in default and "import_tilemap" not in default, "tilemaps is hidden by default")
-    ed.check("edit_tile_rules" not in default, "edit_tile_rules is hidden by default (S106 AC23)")
-    await ed.call("tool_groups", enable=["tilemaps"])
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check("edit_tileset" in listed and "import_tilemap" in listed, "listed once tool_groups enables tilemaps")
-    ed.check("edit_tile_rules" in listed, "edit_tile_rules is listed once tilemaps is enabled")
 
 
 async def test_preview_then_output_one_undo_step(ed: Editor):

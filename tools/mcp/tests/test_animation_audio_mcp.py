@@ -37,7 +37,7 @@ def on_disk(ed: Editor) -> dict:
     return json.loads((ed.project / CLIP).read_text())
 
 
-async def test_setup(ed: Editor):
+async def test_edit_audio_cues(ed: Editor):
     write_tone(ed.project / "sounds/step.wav", seconds=0.3, amplitude=0.5, frequency=600)
     write_tone(ed.project / "sounds/step2.wav", seconds=0.2, amplitude=0.5, frequency=700)
     await ed.call("sync_files")
@@ -50,8 +50,6 @@ async def test_setup(ed: Editor):
     STATE["step_guid"] = info.get("guid")
     ed.check(STATE["step_guid"] and len(STATE["step_guid"]) == 32, f"the clip's GUID: {json.dumps(info)[:400]}")
 
-
-async def test_edit_audio_cues(ed: Editor):
     made = await edit(ed, clip=CLIP, create={}, audio=[
         {"time": 0.25, "sound": EVENT, "spatial": True, "path": "Body/LeftFoot", "volume_db": -2, "name": "Left step"},
         {"time": 0.0, "source": "Body/Engine", "stop": "state_exit"},

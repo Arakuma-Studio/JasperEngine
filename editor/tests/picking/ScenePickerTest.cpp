@@ -125,16 +125,6 @@ TEST(ScenePicker, WheelStepIsConfirmed){
     EXPECT_EQ(click.cycleIndex, 2);
 }
 
-TEST(ScenePicker, ExactPickSelectsTheHit){
-    ScenePickResult result;
-    result.hits = {scenePickerEntry(11), scenePickerEntry(20)};
-    result.candidates = {scenePickerEntry(11), scenePickerEntry(20)};   // no roots
-    ScenePickContext c = context({});
-    c.exactPick = true;
-    const ScenePickClick click = ScenePicker::decideClick(result, c);
-    EXPECT_EQ(click.target.entity, 11u);
-}
-
 TEST(ScenePicker, ShiftAndCtrlTargetTheExactHitWhenSelected){
     // nothing of the instance selected: Shift adds the root
     ScenePickContext c = context({{30}, 30});

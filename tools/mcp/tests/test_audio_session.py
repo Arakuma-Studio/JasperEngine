@@ -32,21 +32,16 @@ return Steps
 """
 
 
-async def test_hidden_until_enabled(ed: Editor):
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("audio_session" not in default, "hidden until audio is enabled")
-    await ed.call("tool_groups", enable=["audio"])
-    ed.check("audio_session" in {t.name for t in await ed.tools(groups=None)}, "listed once enabled")
-
-
 async def test_status_without_sessions(ed: Editor):
+    tool = ed.tool("audio_session")
+    ed.check(tool.input_schema["properties"]["expect"]["items"]["additionalProperties"] is False, "expect items are closed")
     status = await ed.call("audio_session", action="status")
     ed.check_eq(status["sessions"], [], "no sessions yet")
     ed.check_eq(status["capturing"], False, f"{status}")
     ed.check_eq(status["armed"], None, f"{status}")
 
 
-async def test_setup(ed: Editor):
+async def test_arm_false_then_no_session(ed: Editor):
     write_tone(ed.project / "sounds/tone.wav", seconds=0.6, frequency=1000.0, amplitude=0.5, rate=48000)
     await ed.call("sync_files")
     await ed.call("audio_mixer", action="edit", ops=[{"op": "add_group", "name": "Music"}])
@@ -55,8 +50,6 @@ async def test_setup(ed: Editor):
     await ed.call("create_script", kind="lua", name="Steps", content=STEPS, entity="Stepper", scene=STATE["scene"])
     await ed.call("save_scene", scene=STATE["scene"])
 
-
-async def test_arm_false_then_no_session(ed: Editor):
     armed = await ed.call("audio_session", action="arm", capture=False)
     ed.check_eq(armed["armed"]["capture"], False, f"{armed}")
     ed.check_eq((await ed.call("audio_session", action="status"))["armed"]["capture"], False, "status says so")
@@ -148,8 +141,3 @@ async def test_image_lanes(ed: Editor):
     drawn = meta["event_labels"] + meta["marker_labels"] + meta["hidden_labels"]
     voice_lines = sum(1 for e in report["events"] if e["kind"] in ("voice_start", "voice_stop"))
     ed.check_eq(drawn, voice_lines + len(report["markers"]), "every numbered moment is on a lane or counted as hidden")
-
-
-async def test_report_is_read_only(ed: Editor):
-    tool = ed.tool("audio_session")
-    ed.check(tool.input_schema["properties"]["expect"]["items"]["additionalProperties"] is False, "expect items are closed")

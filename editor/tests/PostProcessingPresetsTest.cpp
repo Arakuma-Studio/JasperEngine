@@ -59,52 +59,6 @@ namespace {
 
 }
 
-TEST(PostProcessingPresets, S13PresetsAndTheirLooks) {
-    const PostProcessingPreset* film = findPostProcessingPreset("film");
-    const PostProcessingPreset* vhs = findPostProcessingPreset("VHS Tape");
-    const PostProcessingPreset* adaptive = findPostProcessingPreset("mobile_adaptive");
-    const PostProcessingPreset* mobile = findPostProcessingPreset("mobile");
-    ASSERT_NE(film, nullptr);
-    ASSERT_NE(vhs, nullptr);
-    ASSERT_NE(adaptive, nullptr);
-    ASSERT_NE(mobile, nullptr);
-    EXPECT_EQ(vhs->id, "vhs");
-
-    // Film: neutral curve, warm grade, Lens grain, halation, light damage without a gate mask, vignette
-    EXPECT_EQ(film->settings.tonemap, TonemapMode::NEUTRAL);
-    EXPECT_TRUE(film->settings.colorGradingEnabled);
-    EXPECT_GT(film->settings.temperature, 0.0f);
-    EXPECT_TRUE(film->settings.filmGrainEnabled);
-    EXPECT_EQ(film->settings.filmGrainType, FilmGrainType::LENS);
-    EXPECT_TRUE(film->settings.halationEnabled);
-    EXPECT_TRUE(film->settings.filmDamageEnabled);
-    EXPECT_EQ(film->settings.filmGateMask, FilmGateMask::NONE);
-    EXPECT_TRUE(film->settings.vignetteEnabled);
-
-    // VHS Tape: the VHS defaults, classic grain 0.1, a desaturating grade, no CRT
-    EXPECT_TRUE(vhs->settings.vhsEnabled);
-    EXPECT_FLOAT_EQ(vhs->settings.vhsIntensity, PostProcessingSettings().vhsIntensity);
-    EXPECT_TRUE(vhs->settings.filmGrainEnabled);
-    EXPECT_EQ(vhs->settings.filmGrainType, FilmGrainType::CLASSIC);
-    EXPECT_FLOAT_EQ(vhs->settings.filmGrainIntensity, 0.1f);
-    EXPECT_LT(vhs->settings.saturation, 1.0f);
-    EXPECT_FALSE(vhs->settings.crtEnabled);
-
-    // Mobile Adaptive: Mobile plus dynamic resolution at min 0.6
-    PostProcessingSettings expected = mobile->settings;
-    expected.dynamicResolutionEnabled = true;
-    expected.dynamicResolutionMinScale = 0.6f;
-    EXPECT_TRUE(adaptive->settings == expected);
-    EXPECT_FALSE(mobile->settings.dynamicResolutionEnabled);
-
-    // every preset is recognised from its own settings and passes (saved scenes keep their preset name)
-    for (const PostProcessingPreset& preset : getPostProcessingPresets()) {
-        const PostProcessingPreset* matched = matchPostProcessingPreset(preset.settings, nullptr, &preset.passes);
-        ASSERT_NE(matched, nullptr) << preset.id;
-        EXPECT_EQ(matched->id, preset.id);
-    }
-}
-
 TEST(PostProcessingPresets, RowStatesExplainInactiveRows) {
     PostProcessingSettings settings;
     EXPECT_FALSE(getPostProcessingRowState(settings, "lut_input_encoding", false).shown);
@@ -287,6 +241,7 @@ namespace {
         mobile.bloomKnee = 0.5f;
         mobile.bloomIntensity = 0.6f;
         mobile.bloomScatter = 0.5f;
+        mobile.dynamicResolutionEnabled = false;
         frozen.push_back({{"mobile", "Mobile"}, mobile});
         PostProcessingSettings adaptive = mobile;
         adaptive.dynamicResolutionEnabled = true;
@@ -360,6 +315,7 @@ namespace {
         film.filmScratchAmount = 0.2f;
         film.filmDustAmount = 1.5f;
         film.filmGateWeave = 0.3f;
+        film.filmGateMask = FilmGateMask::NONE;
         frozen.push_back({{"film", "Film"}, film});
         PostProcessingSettings vhs;
         vhs.colorGradingEnabled = true;
@@ -368,6 +324,8 @@ namespace {
         vhs.vhsEnabled = true;
         vhs.filmGrainEnabled = true;
         vhs.filmGrainIntensity = 0.1f;
+        vhs.filmGrainType = FilmGrainType::CLASSIC;
+        vhs.crtEnabled = false;
         frozen.push_back({{"vhs", "VHS Tape"}, vhs});
         PostProcessingSettings handheld;
         handheld.paletteEnabled = true;
@@ -447,6 +405,7 @@ TEST(PostProcessingPresets, BuiltInPresetsAreFrozen) {
         EXPECT_FALSE(all[i].isLook());
         EXPECT_EQ(findPostProcessingPreset(frozen[i].first.first), &all[i]);
         EXPECT_EQ(findPostProcessingPreset(frozen[i].first.second), &all[i]);
+        EXPECT_EQ(matchPostProcessingPreset(frozen[i].second, nullptr, &all[i].passes), &all[i]);
     }
     // the aliases still find theirs
     EXPECT_EQ(findPostProcessingPreset("stylized")->id, "stylised");

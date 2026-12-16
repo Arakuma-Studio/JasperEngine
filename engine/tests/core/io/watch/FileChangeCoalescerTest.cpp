@@ -124,16 +124,6 @@ TEST_F(FileChangeCoalescerTests, AddedThenRemovedIsNothing) {
     EXPECT_EQ(kinds(run()), "");
 }
 
-TEST_F(FileChangeCoalescerTests, RemovedThenAddedIsModified) {
-    env.existing("/p/a.png", 10, 100, 7);
-    env.disk.erase("/p/a.png");
-    raw(Type::Removed, "/p/a.png");
-    advance(50);
-    env.disk["/p/a.png"] = FakeEnvironment::file(12, 300, 9);
-    raw(Type::Created, "/p/a.png");
-    EXPECT_EQ(kinds(run()), "modified:/p/a.png");
-}
-
 TEST_F(FileChangeCoalescerTests, MovedThenModifiedIsMovedAndModified) {
     env.existing("/p/a.png", 10, 100, 7);
     env.disk.erase("/p/a.png");

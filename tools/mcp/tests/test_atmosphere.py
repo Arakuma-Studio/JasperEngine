@@ -47,10 +47,8 @@ async def setup(ed: Editor) -> dict:
 
 
 async def info(ed: Editor, view: str = "game") -> dict:
-    """What the view ran, after it drew a few frames."""
-    await ed.screenshot(view)
-    await ed.call("wait", frames=4)
-    await ed.screenshot(view)
+    """One capture waits for the view to be visible, loaded and rendered."""
+    await ed.screenshot(view, max_width=64)
     return await ed.call("get_atmosphere_info", scene=S["scene"], view=view)
 
 
@@ -92,12 +90,15 @@ async def test_legacy_fog_identical(ed: Editor):
     await ed.call("wait", frames=10)
     after = await ed.screenshot("game")
     ed.check_eq(image_difference(before, after), 0.0, "the linear fog renders the same")
-    ed.check_eq((await info(ed))["passes"], [], "a linear fog marked volumetric still runs nothing")
+    got = await ed.call("get_atmosphere_info", scene=s["scene"], view="game")
+    ed.check_eq(got["passes"], [], "a linear fog marked volumetric still runs nothing")
 
 
 async def test_volumetric_tiers(ed: Editor):
     s = await setup(ed)
     await set_values(ed, s["fog"], "fog", type="height", volumetric=True, attenuationDistance=120.0, maximumHeight=40.0)
+    # The remaining tests inspect pass counts, tier limits and Lua state, independent of resolution.
+    await ed.call("configure_game_view", resolution="320x180")
     steps = {"low": 16, "medium": 32, "high": 64}
     for quality, count in steps.items():
         await ed.call("configure_game_view", atmosphere_quality=quality)

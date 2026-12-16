@@ -94,7 +94,7 @@ async def settings(ed: Editor, *keys: str) -> dict:
     return await ed.call("get_project_settings", keys=list(keys))
 
 
-async def test_setup(ed: Editor):
+async def test_declarations_and_glsl(ed: Editor):
     ed.require_tools("create_scene", "create_entity", "set_properties", "screenshot", "set_main_camera", "delete_entities",
                      "get_scene_tree", "get_project_settings", "set_project_settings", "play", "eval_lua", "wait",
                      "check_shader", "get_shader_uniforms", "attach_script", "undo", "set_transform")
@@ -116,8 +116,6 @@ async def test_setup(ed: Editor):
     await ed.call("set_main_camera", entity=cam)
     S["camera"] = cam
 
-
-async def test_declarations_and_glsl(ed: Editor):
     got = await settings(ed, "graphics.shader_globals")
     listed = got["settings"]["graphics.shader_globals"]
     names = [g["name"] for g in listed]

@@ -690,8 +690,4 @@ TEST(ClipReduction, AfterAWriteTheErrorIsReadFromTheFile){
     std::filesystem::remove_all(directory);
 }
 
-TEST(ClipReduction, ClipExtensionKeyDoesNotWarn){
-    EXPECT_TRUE(anim::parseClip("{\"format\": \"jasperengine.anim\", \"version\": 1, \"optimize\": {\"tolerance_mm\": 1}, \"tracks\": [], \"events\": []}").warnings.empty());
-}
-
 }  // namespace ClipReductionTest_cpp

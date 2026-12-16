@@ -694,7 +694,7 @@ TEST_F(TerrainMaterialsGpu, TwelveLayers){
 namespace {
 
     // Every variant T3 makes, one test each, drawn on a small frame: each layer set (none, nine colour, nine
-    // PBR) at each tier, with Limit Layers Per Pixel and without, with holes and without, at each Lit Quality,
+    // PBR) at each tier, both layer limits on High, with holes and without, at each Lit Quality,
     // and each feature, limited, at each tier and Lit Quality. A whole combination no test drew once crashed
     // llvmpipe's JIT (LimitedHighDraws*); one test per variant names each one that fails. Every case sets only
     // what a terrain can set (its layers and fields, the tier, Lit Quality) and the engine's own rule picks the
@@ -721,12 +721,17 @@ namespace {
             for (LitQuality lit : {LitQuality::STANDARD, LitQuality::HIGH}){
                 for (terraincore::TerrainQuality tier : {terraincore::TerrainQuality::HIGH, terraincore::TerrainQuality::MEDIUM, terraincore::TerrainQuality::LOW}){
                     for (bool limit : {false, true}){
+                        // Medium and Low always cap the layer count. Only High reads the switch.
+                        if (limit && tier != terraincore::TerrainQuality::HIGH) continue;
                         for (bool holes : {false, true}){
                             cases.push_back({layers, lit, tier, limit, holes, VariantFeature::NONE});
                         }
                     }
                     for (int f = static_cast<int>(VariantFeature::MACRO_NOISE); f <= static_cast<int>(VariantFeature::MACRO_NORMAL); f++){
-                        cases.push_back({layers, lit, tier, true, false, static_cast<VariantFeature>(f)});
+                        // Cliff projection is set on each layer. With none, the base case already drew it.
+                        const auto feature = static_cast<VariantFeature>(f);
+                        if (layers == VariantLayers::NONE && feature == VariantFeature::CLIFF) continue;
+                        cases.push_back({layers, lit, tier, true, false, feature});
                     }
                     // the Scene view's Terrain views (R42), which the editor draws on any terrain
                     if (lit == LitQuality::STANDARD){

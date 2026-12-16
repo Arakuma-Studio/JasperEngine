@@ -1491,26 +1491,6 @@ TEST(SpriteNormalsWindowDeathTest, QuickJobChecksItsTargetAndIgnoresARepeat) {
     });
 }
 
-TEST(SpriteNormalsWindowDeathTest, UndoRoutingKnowsItsOwnStep) {
-    IN_EDITOR("undoidentity", {
-        SpriteNormalsWindow window(w.p);
-        std::string error;
-        std::vector<std::string> written;
-        uint32_t sceneId = 0;
-        ASSERT_TRUE(window.openForEntity(w.sceneId, w.hero, 0, false, error)) << error;
-        ASSERT_TRUE(spriteNormalsWindowSettle(window));
-        ASSERT_TRUE(window.save(false, written, error)) << error;
-        ASSERT_TRUE(window.undoGoesToScene(sceneId));
-        // undone, then another edit takes the same position: not the assign
-        ASSERT_TRUE(w.scene()->undo());
-        auto* move = new PropertyCmd<Vector3>(w.p, w.sceneId, w.walker, ComponentType::Transform, "position", Vector3(7, 7, 0));
-        move->setNoMerge();
-        w.scene()->addCommand(move);
-        EXPECT_FALSE(window.undoGoesToScene(sceneId)) << "the newest step is the move, at the assign's old position";
-        EXPECT_FALSE(window.redoGoesToScene(sceneId));
-    });
-}
-
 TEST(SpriteNormalsWindowDeathTest, ShiftClickUsesTheDefaultMapsRecipe) {
     IN_EDITOR("shiftrecipe", {
         std::string error;
@@ -1623,6 +1603,7 @@ TEST(SpriteNormalsWindowDeathTest, UndoRoutingSurvivesUndoEditCycles) {
             move->setNoMerge();
             w.scene()->addCommand(move);
             EXPECT_FALSE(window.undoGoesToScene(sceneId)) << i;
+            EXPECT_FALSE(window.redoGoesToScene(sceneId)) << i;
             ASSERT_TRUE(w.scene()->undo());
             EXPECT_FALSE(window.redoGoesToScene(sceneId)) << "the redoable step is the move, not the assign: " << i;
         }

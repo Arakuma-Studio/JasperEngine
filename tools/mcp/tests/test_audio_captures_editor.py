@@ -40,7 +40,7 @@ async def keep_shot(ed: Editor, name: str) -> None:
     await ed.screenshot(view="editor", path=folder / f"{name}.png", max_width=0)
 
 
-async def test_setup(ed: Editor):
+async def test_banner_while_capturing(ed: Editor):
     if not shutil.which("xdotool"):
         ed.fail("xdotool is needed for this real-input UI test (the linux image has it)")
     write_tone(ed.project / "sounds/tone.wav", seconds=2.0, frequency=800.0, rate=48000)
@@ -52,8 +52,6 @@ async def test_setup(ed: Editor):
     await ed.call("save_scene", scene=scene)
     STATE["scene"] = scene
 
-
-async def test_banner_while_capturing(ed: Editor):
     await ed.call("play", action="start", scene=STATE["scene"], fixed_fps=60)
     await ed.call("wait", frames=5)
     await rect_of(ed, "game.capturingAudio")

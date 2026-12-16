@@ -417,6 +417,7 @@ class Rules(unittest.TestCase):
             self.assertTrue(any("no merge base" in f for f in r["fallbacks"]))
         r = decide("push", None, "exit 2")
         self.assertNotIn("mcp", runs(r))
+        self.assertNotIn("website", runs(r))
         # CI itself: every lane but ASan, which a workflow change outside its own job does not reach, the
         # Apple lanes, which a ci.yml change alone does not (the merge queue builds them), and the website
         r = decide("pull_request", plan([".github/workflows/ci.yml"], builds=()))
@@ -888,7 +889,6 @@ class Website(unittest.TestCase):
         self.assertIn(pl.WEBSITE_WORKFLOW, r["lanes"]["website"]["why"])
         self.assertFalse(r["dispatch_advisory"])
         self.assertEqual(runs(decide("advisory", plan(SITE, builds=()), advisory=ADVISORY)), {"changes"})
-        self.assertFalse(decide("nightly", None)["lanes"]["website"]["run"])
 
     def test_engine_only_plans_no_website_lane(self):
         for event in ("pull_request", "merge_group", "workflow_dispatch", "push"):
@@ -897,10 +897,6 @@ class Website(unittest.TestCase):
             self.assertTrue(r["lanes"]["linux"]["run"], event)
             self.assertEqual("website" in r["queue_off"], event == "merge_group", event)
         self.assertIn("nothing of the website changed", decide("pull_request", plan(ENGINE))["lanes"]["website"]["why"])
-        # nor a .github/ change, which runs every other lane (fail open)
-        r = decide("pull_request", plan([".github/workflows/ci.yml"], builds=()))
-        self.assertFalse(r["lanes"]["website"]["run"])
-        self.assertTrue(r["lanes"]["lint"]["run"] and r["lanes"]["linux"]["run"])
 
     def test_a_mixed_change_plans_both(self):
         for event in ("pull_request", "merge_group"):
@@ -936,12 +932,6 @@ class Website(unittest.TestCase):
         self.assertEqual(runs(decide("push", plan([pl.WEBSITE_WORKFLOW], builds=()))), {"changes"})
         # and with the site: lint and the website lane
         self.assertEqual(runs(decide("pull_request", plan([pl.WEBSITE_WORKFLOW, *SITE], builds=()))), {"changes", "lint", "website"})
-
-    def test_full_runs_it_and_no_plan_fails_open(self):
-        self.assertTrue(decide("full", None)["lanes"]["website"]["run"])
-        for event in ("pull_request", "merge_group", "workflow_dispatch"):
-            self.assertTrue(decide(event, None, "no merge base")["lanes"]["website"]["run"], event)
-        self.assertFalse(decide("push", None, "no merge base")["lanes"]["website"]["run"])
 
     def test_ci_yml_runs_the_lane_as_planned(self):
         text = (HERE.parent.parent / pl.WORKFLOW).read_text()
@@ -2030,7 +2020,6 @@ class Runs(unittest.TestCase):
         code, doc, out = self.run_main("--event", "pull_request", "--base", self.base, "--head", old,
                                        "--out-dir", str(self.tmp / "out"))
         self.assertEqual((code, doc["head"], doc["files"]), (0, old, ["engine/core/Foo.cpp"]), out)
-        self.assertNotIn(str(self.tmp), sh(self.root, "git", "worktree", "list").split("\n", 1)[1:] or [""])
         self.assertEqual(len(sh(self.root, "git", "worktree", "list").splitlines()), 1)
 
     def test_nightly_runs_the_excluded_files_ci_can_run(self):

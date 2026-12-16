@@ -124,14 +124,12 @@ async def shot(ed: Editor, name: str):
     await ed.screenshot("editor", path=(Path(SHOTS) / f"graph-{name}.png") if SHOTS else None, max_width=1600)
 
 
-async def test_setup(ed: Editor):
+async def test_double_click_opens_the_graph(ed: Editor):
     ed.require_tools("focus_window", "sync_files", "get_graph", "editor_status", "screenshot")
     (ed.project / PATH).parent.mkdir(parents=True, exist_ok=True)
     (ed.project / PATH).write_text(json.dumps(GRAPH, indent=2) + "\n")
     await ed.call("sync_files")
 
-
-async def test_double_click_opens_the_graph(ed: Editor):
     await focus_x(ed, "project")
     entry = None
     for _ in range(12):

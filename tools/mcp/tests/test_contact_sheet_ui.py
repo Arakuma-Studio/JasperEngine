@@ -46,7 +46,7 @@ def ui_of(ed: Editor) -> ui_input.Ui:
     return STATE["ui"]
 
 
-async def test_contact_sheet_setup(ed: Editor):
+async def test_contact_sheet_button_needs_a_selection(ed: Editor):
     await ed.call("get_project_summary")
     (ed.project / "assets" / "sprites").mkdir(parents=True, exist_ok=True)
     await ed.call("set_project_settings", values={"editor.assets_dir": "assets", "graphics.pixels_per_unit": 16})
@@ -66,8 +66,6 @@ async def test_contact_sheet_setup(ed: Editor):
     await ed.call("focus_window", window="game")
     await ui_of(ed).frames(4)
 
-
-async def test_contact_sheet_button_needs_a_selection(ed: Editor):
     ui = ui_of(ed)
     button = await ui.find("Contact Sheet...##GameContactSheet", "Game")
     ed.check(button is not None, "the Game view's toolbar draws Contact Sheet...")

@@ -37,6 +37,8 @@ async def setup(ed: Editor) -> dict:
     camera = (await ed.call("create_entity", scene=S["scene"], type="camera", name="Main Camera", position=[0, 2, 10]))["entity_id"]
     await ed.call("set_main_camera", scene=S["scene"], entity=camera)
     S["fog"] = (await ed.call("create_entity", scene=S["scene"], type="fog", name="Fog"))["entity_id"]
+    # Diagnostics need the render pass data, independent of the number of pixels drawn.
+    await ed.call("configure_game_view", resolution="320x180")
     # no light shafts: whether the sun's shadow map draws is not what these tests are about
     await set_fog(ed, type="height", volumetric=True, attenuationDistance=120.0, maximumHeight=40.0, lightShafts=False)
     return S
@@ -47,10 +49,8 @@ async def set_fog(ed: Editor, **values):
 
 
 async def info(ed: Editor, view: str = "game") -> dict:
-    """What the view ran, after it drew a few frames."""
-    await ed.screenshot(view)
-    await ed.call("wait", frames=4)
-    await ed.screenshot(view)
+    """One capture waits for the view to be visible, loaded and rendered."""
+    await ed.screenshot(view, max_width=64)
     return await ed.call("get_atmosphere_info", scene=S["scene"], view=view)
 
 

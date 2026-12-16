@@ -48,7 +48,6 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
-#include <ctime>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
@@ -792,56 +791,6 @@ TEST(GpuContextGpu, AWarmUpEntryThatFailsIsReportedAndNotCountedDone){
     EXPECT_TRUE(log.contains("[gpu] warm-up done 1/2, 1 failed: " + name)) << log.describeErrors();
     ShaderWarmup::end();
     ShaderWarmup::clear();
-}
-
-// What a handle fetch costs (opt-in: --gtest_also_run_disabled_tests): the handles a draw's
-// bindings take (SokolObject), fetched 20 million times, and the frames of 1,500 boxes drawn one
-// draw each (GPU Instancing off)
-TEST(GpuContextGpu, DISABLED_BenchHandleFetch){
-    JASPER_REQUIRE_GPU();
-    BufferRender buffer;
-    ASSERT_TRUE(makeBuffer(buffer));
-    TextureRender texture;
-    ASSERT_TRUE(makeTexture(texture));
-    uint64_t sum = 0;
-    const auto start = std::chrono::steady_clock::now();
-    for (int i = 0; i < 10000000; i++){
-        sum += buffer.backend.get().id;
-        sum += texture.backend.getView().id;
-    }
-    const double fetchNs = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - start).count() / 20000000.0;
-
-    Engine::setGpuInstancingEnabled(false);
-    Scene scene;
-    Camera camera(&scene);
-    camera.setType(CameraType::CAMERA_PERSPECTIVE);
-    camera.setPosition(0.0f, 0.0f, 40.0f);
-    camera.setTarget(0.0f, 0.0f, 0.0f);
-    camera.activate();
-    std::vector<std::unique_ptr<Primitive>> boxes;
-    for (int i = 0; i < 1500; i++){
-        boxes.push_back(std::make_unique<Primitive>(&scene));
-        boxes.back()->createBox(0.3f, 0.3f, 0.3f);
-        boxes.back()->setReceiveLights(false);
-        boxes.back()->setPosition(-15.0f + 0.6f * (float)(i % 50), -9.0f + 0.6f * (float)(i / 50), 0.0f);
-    }
-    Engine::setScene(&scene);
-    Scene* current = &scene;
-    ASSERT_TRUE(GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }, 600));
-    GpuEnvironment::drawFrames(10);
-    // wall time and this process's CPU time (less of the other work on a shared machine)
-    const auto frames = std::chrono::steady_clock::now();
-    const std::clock_t cpu = std::clock();
-    GpuEnvironment::drawFrames(600);
-    const double frameMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frames).count() / 600.0;
-    const double frameCpuMs = 1000.0 * (double)(std::clock() - cpu) / (double)CLOCKS_PER_SEC / 600.0;
-    std::printf("[bench] handle fetch %.2f ns, frame of 1500 draws %.3f ms, cpu %.3f ms (checksum %llu)\n", fetchNs, frameMs, frameCpuMs,
-                (unsigned long long)(sum & 1));
-    Engine::removeScene(&scene);
-    boxes.clear();
-    Engine::setGpuInstancingEnabled(true);
-    buffer.destroyBuffer();
-    texture.destroyTexture();
 }
 
 // A process that exits through exit() while its frames are still on the GPU, without the engine's

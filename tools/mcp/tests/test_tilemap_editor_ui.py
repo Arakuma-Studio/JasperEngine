@@ -154,7 +154,9 @@ def menu_item(state: dict, label: str) -> list | None:
     return next((item["rect"] for item in state["project_window"]["context_menu"] if item["label"] == label), None)
 
 
-async def test_setup(ed: Editor):
+async def test_grid_inspector_fields_and_layers(ed: Editor):
+    """R68: Cell Size edits with undo; Add Layer (one step, the next Order in Layer), dragging a row
+    onto another reorders = Order in Layer (one step), the row's x deletes its layer"""
     if not ed._xvfb or not ed._xvfb.display:
         skip("needs the harness Xvfb")
     await ed.call("tool_groups", enable=["tilemaps", "editor_ux", "assets_pipeline"])
@@ -174,10 +176,6 @@ async def test_setup(ed: Editor):
     await ed.call("set_scene_camera", scene=sid, center=list(CENTER), zoom=ZOOM)
     ui(ed).focus()
 
-
-async def test_grid_inspector_fields_and_layers(ed: Editor):
-    """R68: Cell Size edits with undo; Add Layer (one step, the next Order in Layer), dragging a row
-    onto another reorders = Order in Layer (one step), the row's x deletes its layer"""
     sid, grid = STATE["scene"], STATE["grid"]
     await ed.call("select_entities", scene=sid, entities=[grid])
     await ui(ed).focus_window("inspector")

@@ -119,7 +119,7 @@ async def stop(ed: Editor):
     await ed.call("play", action="stop", keep_changes="none")
 
 
-async def test_setup(ed: Editor):
+async def test_lua_api(ed: Editor):
     ed.require_tools("create_scene", "create_entity", "save_scene", "play", "eval_lua", "wait", "screenshot",
                      "configure_game_view", "set_project_settings")
     await ed.call("configure_game_view", aspect="project", scale=1, maximize_on_play=True)
@@ -131,8 +131,6 @@ async def test_setup(ed: Editor):
         await ed.call("save_scene", scene=sid, path=f"{name}.scene")
     state["menu"] = menu
 
-
-async def test_lua_api(ed: Editor):
     await start_menu(ed)
     try:
         values = await lua(ed, "return type(Transition.play), type(Transition.loadScene), TransitionKind.IRIS, TransitionKind.FADE, "

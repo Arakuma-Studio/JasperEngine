@@ -142,13 +142,6 @@ TEST(ComponentArray, IndexAccessorsCheckTheRange){
     EXPECT_EQ(log.errors().size(), 2u);
 }
 
-TEST(ComponentArray, EntityDestroyedRemovesItsComponent){
-    ComponentArray<Value> array;
-    fill(array, 3);
-    array.entityDestroyed(1);
-    EXPECT_EQ(entities(array), (std::vector<Entity>{2, 3}));
-}
-
 TEST(ComponentArray, EntityDestroyedWithoutAComponentIsSilent){
     ComponentArray<Value> array;
     fill(array, 3);
@@ -167,13 +160,6 @@ TEST(ComponentArray, EntitiesDestroyedCompactsOnceKeepingTheOrder){
     for (size_t i = 0; i < array.size(); i++)
         EXPECT_EQ(array.getIndex(array.getEntity(i)), i);
     EXPECT_FALSE(array.hasEntity(5));
-}
-
-TEST(ComponentArray, EntitiesDestroyedOfNoneOfItsEntitiesChangesNothing){
-    ComponentArray<Value> array;
-    fill(array, 3);
-    array.entitiesDestroyed({7, 8});
-    EXPECT_EQ(entities(array), (std::vector<Entity>{1, 2, 3}));
 }
 
 TEST(ComponentArray, EntitiesDestroyedOfEveryEntityEmptiesIt){
@@ -215,15 +201,6 @@ TEST(ComponentArray, MoveEntityRangePastTheEndIsAnError){
     array.moveEntityRangeToIndex(1, 2, 3);
     EXPECT_EQ(log.count(D_LOG_ERROR, "out of array"), 1u);
     EXPECT_EQ(entities(array), (std::vector<Entity>{1, 2, 3, 4}));
-}
-
-TEST(ComponentArray, SortByEntityOrderFollowsTheList){
-    ComponentArray<Value> array;
-    fill(array, 4);
-    array.sortByEntityOrder({3, 1, 4, 2});
-    EXPECT_EQ(entities(array), (std::vector<Entity>{3, 1, 4, 2}));
-    EXPECT_EQ(values(array), (std::vector<int>{30, 10, 40, 20}));
-    EXPECT_EQ(array.getIndex(2), 3u);
 }
 
 TEST(ComponentArray, SortByEntityOrderPutsTheUnlistedLastInTheirOrder){

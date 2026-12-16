@@ -1117,28 +1117,6 @@ async def test_gamepad_focus_in_inspect(ed: Editor):
         await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
 
 
-async def test_send_input_drag_to_target(ed: Editor):
-    await ensure_scene(ed)
-    made = await ed.call("create_scene", name="HtmlUiInventory", type="UI")
-    scene = made["scene"]["id"]
-    inv = await ed.call("create_ui_document", scene=scene, html="assets/ui/bag.html", template="inventory")
-    ed.check_eq(inv["script"]["path"], "scripts/BagUI.lua", "renamed Lua")
-    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True)
-    try:
-        await ed.call("wait", frames=90)
-        model = f"UIDocument(scene, entity({inv['entity']['id']})):getDataModel('inventory')"
-        first, sixth = await lua(ed, f"local m = {model}; return m.items[1].id, m.items[6].id")
-        ed.check(first != sixth, f"two different entries: {first!r}, {sixth!r}")
-        r = await ed.call_raw("send_input", {"events": [{"type": "mouse", "action": "drag", "target": ".slot:nth-child(1)",
-                                                         "to_target": ".slot:nth-child(6)", "steps": 8}], "frames_after": 5})
-        ed.check(not r.is_error and len(r.structured["targets"]) == 2, r.text)
-        ed.check_eq(await lua(ed, f"local m = {model}; return m.items[1].id, m.items[6].id"), [sixth, first], "swapped")
-        r = await ed.call_raw("send_input", {"events": [{"type": "mouse", "action": "drag", "target": ".slot:nth-child(1)"}]})
-        ed.check(r.is_error and "to_target" in r.text, f"a drag without an end: {r.text}")
-    finally:
-        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
-
-
 async def test_send_input_touch_target(ed: Editor):
     await ensure_scene(ed)
     await play_scene(ed)

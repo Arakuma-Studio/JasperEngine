@@ -139,8 +139,8 @@ def runner_checks():
     run = runner + [str(HERE / "tests" / "test_protocol.py")]
     r = subprocess.run(run + ["-k", "test_protocol.py::test_initialize",
                               "-k", "test_protocol.py::test_batch"], capture_output=True, text=True)
-    ok(r.returncode == 0 and "0 failed" in r.stdout, "runner: selected tests pass on the fake")
-    for test in ("test_initialize", "test_batch"):
+    ok(r.returncode == 0 and "3 passed, 0 failed, 0 skipped" in r.stdout, "runner: -k selects both matches of test_batch and test_initialize")
+    for test in ("test_initialize", "test_batch", "test_batch_stop_on_error"):
         ok(f"PASS test_protocol.py::{test} (" in r.stdout, f"runner: {test} exercises the fake")
     with tempfile.TemporaryDirectory(prefix="jasper-runner-selftest-") as root:
         files = [Path(root) / f"parallel_{name}.py" for name in ("a", "b")]
@@ -259,8 +259,6 @@ async def test_parallel():
            and all(e["start"] > 0 and e["close"] > 0 and e["first_tool"] == "editor_status" for e in editors)
            and setup["totals"]["outside_tests"] > 0,
            f"runner: reports each editor's start, first call and close: {r.stdout[-400:]}")
-    r = subprocess.run(run + ["-k", "test_protocol.py::test_initialize"], capture_output=True, text=True)
-    ok(r.returncode == 0 and "1 passed, 0 failed, 0 skipped" in r.stdout, "runner: -k filters")
     env = dict(os.environ, FAKE_DIRTY_STDOUT="1")
     r = subprocess.run(run + ["-k", "stdio_raw"], capture_output=True, text=True, env=env)
     ok(r.returncode == 1 and "non-JSON-RPC stdout" in r.stdout and "Loading project" in r.stdout,

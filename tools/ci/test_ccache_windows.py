@@ -116,8 +116,7 @@ class CcacheWindows(unittest.TestCase):
         self.assertTrue((bin_dir / "ccache.exe").is_file())
         self.assertIn(f"ccache version {self.VERSION}", result.stdout)
 
-    def test_a_cached_zip_is_not_downloaded_again(self) -> None:
-        self.assertEqual(self.run_script().returncode, 0)
+        # A second install reuses the verified download.
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.curls(), 1)

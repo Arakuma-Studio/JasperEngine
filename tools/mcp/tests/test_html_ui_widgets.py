@@ -271,17 +271,26 @@ async def test_inventory_drag_swaps(ed: Editor):
     await ed.call("play", action="stop")
     made = await ed.call("create_scene", name="HtmlUiWidgetsInventory", type="UI")
     inv = await ed.call("create_ui_document", scene=made["scene"]["id"], html="assets/ui/bag.html", template="inventory")
-    await ed.call("play", action="start", scene=made["scene"]["id"], fixed_fps=60)
+    ed.check_eq(inv["script"]["path"], "BagUI.lua", "renamed script in the new project's Lua root")
+    await ed.call("play", action="start", scene=made["scene"]["id"], fixed_fps=60, auto_pause=True)
     try:
         await ed.call("wait", frames=60)
+        model = f"UIDocument(scene, entity({inv['entity']['id']})):getDataModel('inventory')"
+        ids = f"local m = {model}; return m.items[1].id, m.items[6].id"
+        first, sixth = await lua(ed, ids)
         before = (await ed.call("inspect_ui", entity=inv["entity"]["id"], models=True))["models"]["inventory"]["items"]
-        await ed.call("send_input", events=[{"type": "mouse", "action": "drag", "target": ".slot:nth-child(1)",
-                                             "to_target": ".slot:nth-child(6)", "steps": 8}], frames_after=5)
+        ed.check(first != sixth, f"two different entries: {first!r}, {sixth!r}")
+        ed.check_eq((before[0]["id"], before[5]["id"]), (first, sixth))
+        result = await ed.call("send_input", events=[{"type": "mouse", "action": "drag", "target": ".slot:nth-child(1)",
+                                                      "to_target": ".slot:nth-child(6)", "steps": 8}], frames_after=5)
+        ed.check_eq(len(result["targets"]), 2, "both drag targets resolved")
         after = (await ed.call("inspect_ui", entity=inv["entity"]["id"], models=True))["models"]["inventory"]["items"]
-        ed.check(before[0]["id"] != before[5]["id"], f"two different slots: {before[0]['id']!r}, {before[5]['id']!r}")
-        ed.check_eq((after[0]["id"], after[5]["id"]), (before[5]["id"], before[0]["id"]), "slot 0 and slot 5 swapped")
+        ed.check_eq((after[0]["id"], after[5]["id"]), (sixth, first), "slot 0 and slot 5 swapped")
+        ed.check_eq(await lua(ed, ids), [sixth, first], "the Lua model agrees")
+        r = await ed.call_raw("send_input", {"events": [{"type": "mouse", "action": "drag", "target": ".slot:nth-child(1)"}]})
+        ed.check(r.is_error and "to_target" in r.text, f"a drag without an end: {r.text}")
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
     await ed.call("play", action="start", scene=S["scene"], fixed_fps=60)
     await ed.call("wait", frames=10)
 
@@ -306,9 +315,6 @@ async def test_patch_reload_keeps_state(ed: Editor):
     lines = [e.get("message", "") for e in await ed.console_since(limit=200)]
     ed.check(any(line.startswith("[HTML UI] Patched ") and "widgets.html" in line for line in lines),
              f"one Console line for the reload: {lines[-5:]}")
-
-
-async def test_stop_and_errors(ed: Editor):
     await ed.call("play", action="stop")
     lines = [e.get("message", "") for e in await ed.console_since(types=["error", "warning"], limit=1000)]
     ed.check(not lines, f"errors or warnings: {lines[:10]}")

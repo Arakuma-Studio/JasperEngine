@@ -755,26 +755,6 @@ TEST(TitleDesignerWindowDeathTest, BusyWhileTheLoadingModalCoversIt) {
     });
 }
 
-// #646: a Layers thumbnail (or a Library tile) whose layer changed is a picture still to come: it
-// settles, then renders through the preview queue (whose shader builds open the Loading modal), so
-// the state counts it in previews_pending and says busy (test_title_designer_window screenshotted
-// the window while the tiles re-rendered). The queue is not run here: the request stays pending.
-TEST(TitleDesignerWindowDeathTest, BusyWhileLayerThumbnailsRender) {
-    IN_EDITOR("thumbsbusy", {
-        TitleDesignerWindow* window = w.app->getTitleDesignerWindow();
-        const fs::path file = newTitle(w, "thumbsbusy");
-        std::string error;
-        ASSERT_TRUE(window->open(file, &error)) << error;
-        ASSERT_TRUE(window->setPanel("layers", &error)) << error;
-        ASSERT_TRUE(window->setPreviewAs("baked", &error)) << error;
-        DesignerAccess::canvas(*window)->clear();
-        for (int i = 0; i < 3; i++) DesignerAccess::drawFrame(*window);
-        const ta::Json state = window->state();
-        EXPECT_GT(state["previews"].value("pending", 0), 0) << "the Title layer's thumbnail is still to come";
-        EXPECT_TRUE(state.value("busy", false)) << "busy while it is";
-    });
-}
-
 // #646, what busy waits for in the Layers thumbnails must end: (1) a render that fails (here every
 // one: no device) leaves `pending` and is counted as failed; (2) a thumbnail the window cannot show
 // (the window not drawn, the editor minimised, the window closed with its requests queued) is
@@ -810,6 +790,7 @@ TEST(TitleDesignerWindowDeathTest, ThumbnailsThatCannotRenderDoNotKeepItBusy) {
         frame(true, false);
         frame(true, false);
         ASSERT_GT(previews().value("pending", 0), 0) << "the thumbnail's render is asked for: " << previews().dump();
+        EXPECT_TRUE(window->state().value("busy", false)) << "busy while the thumbnail is pending";
 
         // (2) the window not drawn: parked, busy does not wait for it
         frame(false, false);

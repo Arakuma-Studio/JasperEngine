@@ -159,7 +159,9 @@ async def saved_scene(ed: Editor) -> str:
 
 # ---------------------------------------------------------------------------- setup, C1 empty state
 
-async def test_setup(ed: Editor):
+async def test_scene_keys_stay_off_in_the_empty_state(ed: Editor):
+    """C1: Delete / Backspace / Ctrl+D / F2 in the focused window (its empty state, Robot selected in the
+    Hierarchy) never delete, duplicate or rename the scene selection."""
     ed.require_tools("focus_window", "write_file", "add_component", "select_entities", "preview_animation", "edit_animation", "undo")
     S["rest_hero"] = await position(ed, "Hero")
     rest = S["rest_hero"]
@@ -177,10 +179,6 @@ async def test_setup(ed: Editor):
     S["heroes"] = await count_named(ed, "Hero*")
     S["robots"] = await count_named(ed, "Robot*")
 
-
-async def test_scene_keys_stay_off_in_the_empty_state(ed: Editor):
-    """C1: Delete / Backspace / Ctrl+D / F2 in the focused window (its empty state, Robot selected in the
-    Hierarchy) never delete, duplicate or rename the scene selection."""
     await ed.call("select_entities", entities=["Robot"])
     await focus_x(ed)
     ed.check(await ed.ui_rect("clip.emptyState.create"), f"Robot (no player) shows the empty state: {sorted(ed.ui_items())}")

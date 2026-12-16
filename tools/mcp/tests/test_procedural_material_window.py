@@ -138,14 +138,11 @@ async def shot(ed: Editor, name: str):
     await ed.screenshot("editor", path=(Path(SHOTS) / f"procmat-{name}.png") if SHOTS else None, max_width=1800)
 
 
-async def test_setup(ed: Editor):
+async def test_double_click_opens_the_material_with_its_images_and_device(ed: Editor):
     ed.require_tools("focus_window", "sync_files", "editor_status", "screenshot")
     (ed.project / PATH).parent.mkdir(parents=True, exist_ok=True)
     (ed.project / PATH).write_text(json.dumps(GRAPH, indent=2) + "\n")
     await ed.call("sync_files")
-
-
-async def test_double_click_opens_the_material_with_its_images_and_device(ed: Editor):
     got = await ed.call("focus_window", window="project")
     ed.check(got.get("shown"), f"the Project window: {got}")
     ids = xdo(ed, "search", "--onlyvisible", "--name", "JasperEngine").split()

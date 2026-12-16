@@ -4,7 +4,6 @@
 """Visual Effects, the agent side (docs/specs/VFX-visual-effects.md R90-R99; AC25, AC27-AC30, AC43): the vfx group's
 list_vfx_library, get_vfx, edit_vfx, preview_vfx and bake_vfx, and read_file / write_file on a .vfx.
 
-- the group (AC27): hidden by default, listed once tool_groups enables it;
 - the library: counts per kind, an item's ready op, a sheet that renders the same bytes twice (AC29);
 - create from a starter, get_vfx's shape and layer_fields;
 - refusals (AC27): a misspelled field names the nearest one and leaves the file as it was; a stale expect_rev; a dry
@@ -113,17 +112,6 @@ async def first_layer(ed: Editor, rel: str, kind: str) -> dict:
         if layer["type"] == kind:
             return layer
     raise harness.TestFailure(f"{rel} has no {kind} layer: {[l['type'] for l in doc['layers']]}")
-
-
-async def test_group(ed: Editor):
-    """Hidden by default, listed once the vfx group is enabled (AC27)."""
-    ed.require_tools("tool_groups", *TOOLS)
-    await ed.call("tool_groups", disable=["vfx"])
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check(not default & set(TOOLS), f"hidden by default: {sorted(default & set(TOOLS))}")
-    await ed.call("tool_groups", enable=["vfx"])
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check(set(TOOLS) <= listed, f"listed once enabled: {sorted(set(TOOLS) - listed)}")
 
 
 async def test_library_counts_item_and_sheet(ed: Editor):

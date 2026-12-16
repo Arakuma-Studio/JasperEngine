@@ -556,6 +556,8 @@ TEST_F(ProceduralMaterialWindowTest, AVariationIsAdoptedOnlyOnceItsImageIsCurren
     settle(window, frames);
     ASSERT_TRUE(window.isVariationCurrent(2));
     ASSERT_TRUE(window.setSeed(77));
+    EXPECT_FALSE(window.isVariationCurrent(2)) << "no frame since the edit";
+    EXPECT_FALSE(window.adoptVariation(2));
     step(window, frames);
     EXPECT_FALSE(window.isVariationCurrent(2)) << "the cell pictures the previous seeds";
     EXPECT_FALSE(window.adoptVariation(2));
@@ -682,21 +684,6 @@ TEST_F(ProceduralMaterialWindowTest, ADeviceFailureTheCpuTierContinuedPastIsAPro
         found = found || (row.severity == graph::Severity::Warning && row.message.find("Pass 1 (normal) failed") != std::string::npos);
     }
     EXPECT_TRUE(found);
-}
-
-// re-review N1: between an edit and the next frame, no Variations cell counts as current
-TEST_F(ProceduralMaterialWindowTest, AVariationCellIsNotCurrentRightAfterAnEdit) {
-    Fake fake;
-    ProceduralMaterialWindow window(proceduralMaterialWindowProject(), fake.services());
-    window.setOpen(true);
-    ASSERT_TRUE(window.openGraph(writeMaterial("cells_now")));
-    window.setVariationsOpen(true);
-    ProceduralMaterialWindowFrames frames;
-    settle(window, frames);
-    ASSERT_TRUE(window.isVariationCurrent(0));
-    ASSERT_TRUE(window.setSeed(5));
-    EXPECT_FALSE(window.isVariationCurrent(0)) << "no frame since the edit";
-    EXPECT_FALSE(window.adoptVariation(0));
 }
 
 // R27: a check with two fixes (two nodes named) is not a single edit: no Fix

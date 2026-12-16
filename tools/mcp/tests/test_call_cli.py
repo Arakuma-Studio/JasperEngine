@@ -37,7 +37,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -67,8 +66,9 @@ ATTACH = ["--port", str(PORT), "--token", TOKEN]
 class Cli:
     """The editor binary as the CLI, in an empty working directory with a HOME of its own."""
 
-    def __init__(self):
-        self.root = Path(tempfile.mkdtemp(prefix="jasper-call-cli-"))
+    def __init__(self, root: Path):
+        self.root = root
+        self.root.mkdir()
         self.cwd = self.root / "cwd"
         self.home = self.root / "home"
         self.cwd.mkdir()
@@ -98,9 +98,6 @@ class Cli:
             best = min(best, time.monotonic() - t0)
         return best
 
-    def remove(self) -> None:
-        shutil.rmtree(self.root, ignore_errors=True)
-
 
 def envelopes(proc: subprocess.CompletedProcess) -> list[dict]:
     return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
@@ -113,12 +110,10 @@ def flag(key: str) -> str:
 S: dict = {}
 
 
-async def test_setup(ed: Editor):
-    await wait_for_port(PORT)
-    S["cli"] = Cli()
-
-
 async def test_help_offline(ed: Editor):
+    await wait_for_port(PORT)
+    S["cli"] = Cli(ed.scratch.root / "call-cli")
+
     cli: Cli = S["cli"]
     p = await cli.arun("call", "create_entity", "--help")
     ed.check(p.returncode == 0, f"call create_entity --help exits 0: {p.returncode} {p.stderr[-500:]}")
@@ -552,7 +547,3 @@ async def test_check_shader_failure_is_error(ed: Editor):
     ed.check_eq(p.returncode, 1, f"the CLI exits 1 on a failed check: {p.stdout[-800:]} {p.stderr[-800:]}")
     p = await cli.arun("call", *ATTACH, "check_shader", "--shader", "shaders/Good", "--shader-type", "mesh")
     ed.check_eq(p.returncode, 0, f"and 0 on a passing one: {p.stdout[-800:]} {p.stderr[-800:]}")
-
-
-async def test_teardown(ed: Editor):
-    S["cli"].remove()

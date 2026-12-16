@@ -168,9 +168,6 @@ namespace jasperengine::editor::titledesigner {
         // every live view (tests)
         static size_t liveCount();
 
-        // test hooks: the next frame sees a new context id (R64)
-        void invalidateForTesting();
-
     private:
         friend struct TitleCanvasViewTestAccess;
         Project* project = nullptr;
@@ -202,7 +199,6 @@ namespace jasperengine::editor::titledesigner {
         int settle = SETTLE_FRAMES;
         int draws = 0;
         uint64_t contextId = 0;
-        bool forceInvalid = false;
         CanvasRenderInfo status;
         Scene* snapshotScene = nullptr;
         Entity snapshotCamera = NULL_ENTITY;

@@ -38,8 +38,6 @@ TIMEOUT = 900
 GROUP_FIXTURES = REPO / "tools" / "crash" / "fixtures" / "group"
 GROUP_KEYS = ("signature", "kind", "count", "versions", "platforms", "first_seen", "last_seen", "report_ids", "unresolved")
 
-S28_TOOLS = ["get_editor_health", "get_crash_reports", "dismiss_crash_notice", "set_hang_watchdog", "debug_crash"]
-
 RUNAWAY = """---@class Runaway : ScriptInstance
 local Runaway = { properties = {} }
 
@@ -59,17 +57,6 @@ end
 
 return Runaway
 """
-
-
-async def test_tools_are_in_the_diagnostics_group(ed: Editor):
-    default = {t.name for t in await ed.tools(groups=None)}
-    for name in S28_TOOLS:
-        ed.check(name not in default, f"{name} is hidden until diagnostics is enabled")
-        ed.check(ed.has_tool(name), f"{name} is registered")
-    await ed.call("tool_groups", enable=["diagnostics"])
-    listed = {t.name for t in await ed.tools(groups=None)}
-    for name in S28_TOOLS:
-        ed.check(name in listed, f"{name} is listed once diagnostics is enabled")
 
 
 async def test_debug_crash_is_refused_without_the_flag(ed: Editor):

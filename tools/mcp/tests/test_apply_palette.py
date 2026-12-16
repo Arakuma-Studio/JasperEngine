@@ -95,17 +95,14 @@ async def check_one_step(ed: Editor, before: list[dict], result: dict, what: str
     ed.check_eq(added[0]["origin"].get("tool"), "apply_palette", f"{what}: the step is the call's")
 
 
-async def test_setup(ed: Editor):
+async def test_preview_writes_nothing(ed: Editor):
     await ed.call("get_project_summary")  # the new project is made by then
     (ed.project / "assets").mkdir(exist_ok=True)
     await ed.call("set_project_settings", values={"editor.assets_dir": "assets"})
-    ed.check_eq((await ed.call("get_project_summary"))["assets_dir"], "assets")
     write_textures(ed)
     await ed.call("tool_groups", enable=["pixel_art"])
     await wait_for_port(PORT)
 
-
-async def test_preview_writes_nothing(ed: Editor):
     before = sha(ed.project / FIXABLE)
     r = await apply(ed, path=FIXABLE, palette="builtin:pico-8")
     ed.check(not r.is_error, f"preview: {r.text[:500]}")

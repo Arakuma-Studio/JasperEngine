@@ -44,7 +44,7 @@ async def keep_shot(ed: Editor, name: str) -> None:
     await ed.screenshot(view="editor", path=folder / f"{name}.png", max_width=0)
 
 
-async def test_setup(ed: Editor):
+async def test_search_arrow_and_space_audition(ed: Editor):
     if not shutil.which("xdotool"):
         ed.fail("xdotool is needed for this real-input UI test (the linux image has it)")
     write_tone(ed.project / "sounds/step_a.wav", seconds=0.6, amplitude=0.8, frequency=800)
@@ -61,8 +61,6 @@ async def test_setup(ed: Editor):
     await ed.call("run_command", id="window.soundBrowser")
     await rect_of(ed, "soundBrowser.card.step_a")
 
-
-async def test_search_arrow_and_space_audition(ed: Editor):
     ui = Ui(ed)
     ui.focus()
     await ed.console_since(limit=500)

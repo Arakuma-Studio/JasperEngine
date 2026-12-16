@@ -108,9 +108,9 @@ async def count_named(ed: Editor, pattern: str) -> int:
     return len(harness.find_key(found, "entities") or [])
 
 
-# ---------------------------------------------------------------------------- setup
+# ---------------------------------------------------------------------------- the window
 
-async def test_setup(ed: Editor):
+async def test_typed_source_lists_the_clips(ed: Editor):
     ed.require_tools("focus_window", "write_file", "sync_files", "add_component", "select_entities", "undo", "find_entities",
                      "read_console")
     src = harness.REPO / "tools" / "fixtures" / "vertex-animation" / "assets" / "models" / "rigid_arm.gltf"
@@ -131,11 +131,6 @@ async def test_setup(ed: Editor):
     await ed.call("save_scene", scene="Main Scene")
     await ed.console_since(None)
 
-
-# ---------------------------------------------------------------------------- the window
-
-
-async def test_typed_source_lists_the_clips(ed: Editor):
     await focus_x(ed)
     await type_into(ed, await rect_of(ed, "vatbaker.source", "the Source field"), ARM)
     await rect_of(ed, "vatbaker.clip.0", "the first clip row (Swing)")

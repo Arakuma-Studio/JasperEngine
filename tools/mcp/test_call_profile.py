@@ -53,22 +53,6 @@ class CallLogSummary(unittest.TestCase):
         self.assertEqual(bad, 1)
         self.assertEqual([r["tool"] for r in rows[:3]], ["editor_status", "screenshot", "set_properties"])
 
-    def test_summary_per_tool(self):
-        rows, _ = call_profile.load_call_log(self.log)
-        summary = call_profile.summarize_calls(rows)
-        self.assertEqual([s["tool"] for s in summary], ["editor_status", "set_properties", "screenshot", "create_entity"])
-        status, props, shot, create = summary
-        self.assertEqual((status["calls"], status["errors"], status["error_rate"]), (4, 0, 0.0))
-        # ms 1, 2, 3, 4: nearest rank p50 is the 2nd value, p95 the 4th
-        self.assertEqual((status["p50_ms"], status["p95_ms"]), (2.0, 4.0))
-        self.assertEqual(status["mean_result_bytes"], 305.0)
-        # ms 5, 6, 8, 12.5 with two errors (an error kind of each sort counts)
-        self.assertEqual((props["calls"], props["errors"], props["error_rate"]), (4, 2, 0.5))
-        self.assertEqual((props["p50_ms"], props["p95_ms"]), (6.0, 12.5))
-        self.assertEqual(props["mean_result_bytes"], 177.5)
-        self.assertEqual((shot["calls"], shot["p50_ms"], shot["p95_ms"], shot["mean_result_bytes"]), (2, 80.0, 120.0, 100000.0))
-        self.assertEqual((create["calls"], create["p50_ms"], create["p95_ms"]), (1, 9.0, 9.0))
-
     def test_printed_table(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

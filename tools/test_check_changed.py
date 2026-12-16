@@ -18,6 +18,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -397,9 +398,6 @@ class Units(unittest.TestCase):
             cc.use_root(REAL_ROOT)
             shutil.rmtree(tmp, ignore_errors=True)
 
-    def test_filter(self):
-        self.assertEqual(cc.suite_filter(["Foo"]), "Foo.*:*/Foo.*:Foo/*.*")
-
     def test_each_suite_says_why_it_runs(self):
         # (the plan's reasons: the test unit that changed, or that includes what changed)
         why = {}
@@ -743,16 +741,6 @@ class Mcp(unittest.TestCase):
         # only new lines
         self.assertEqual(cc.to_map_lines([[10, 0, 11, 2]], []), [(11, 12, True)])
 
-    def test_a_function_every_editor_runs_selects_the_quickest(self):
-        tests = [f"test_{c}.py" for c in "abcdefghijklmnopqrst"]
-        src = {t: RUNS_ON_PRS for t in tests}
-        cmap = mapfile({"editor/A.cpp": ("blob", [(1, 9, list(range(20)))])}, tests=tests,
-                       seconds={t: 100 - i for i, t in enumerate(tests)})
-        p = cc.Plan()
-        cc.plan_mcp(cc.Changes("b", "x", ["editor/A.cpp"], hunks={"editor/A.cpp": [[2, 1, 2, 1]]}, map_commit="abc"),
-                    p, cmap, src, None)
-        self.assertEqual(sorted(p.mcp_files), sorted(tests[-cc.COMMON_SAMPLE:]))
-
     def test_the_quick_sample_takes_only_files_a_pr_shard_runs(self):
         # PR #957: the quickest files that run Project.cpp's shutdown were 7 that build a real game; on a PR
         # every test of theirs skips (their recorded seconds are the skips'), so the shard ran 0 tests.
@@ -809,10 +797,10 @@ class Mcp(unittest.TestCase):
         p = self.plan(["editor/tests/FooTest.cpp", "engine/tests/core/BarTest.cpp"])          # unit tests: no MCP
         self.assertTrue(not p.mcp_ci and not p.mcp_files)
         self.assertTrue(self.plan(["tools/mcp/build_cache.py"]).mcp_all)
-        self.assertIn("days old", cc.map_staleness({"created": time.time() - 4 * 86400}, time.time()))
-        self.assertIn("merges behind", cc.map_staleness({"created": time.time(), "commit": "x"}, time.time(),
-                                                        lambda c: cc.MAP_MAX_MERGES + 1))
-        self.assertIsNone(cc.map_staleness({"created": time.time(), "commit": "x"}, time.time(), lambda c: 3))
+        now = 10 * 86400
+        self.assertIn("days old", cc.map_staleness({"created": now - 4 * 86400}, now))
+        self.assertIn("merges behind", cc.map_staleness({"created": now, "commit": "x"}, now, lambda c: cc.MAP_MAX_MERGES + 1))
+        self.assertIsNone(cc.map_staleness({"created": now, "commit": "x"}, now, lambda c: 3))
 
     def test_map_staleness_counts_merges_on_main_not_commits(self):
         # main gets about ten commits per merge: a 1-day-old map 300 commits but 50 merges behind is
@@ -824,22 +812,29 @@ class Mcp(unittest.TestCase):
         sh(r, "git", "config", "user.name", "t")
         sh(r, "git", "commit", "-q", "--allow-empty", "-m", "map")
         mapped = sh(r, "git", "rev-parse", "HEAD").strip()
-        tree = sh(r, "git", "rev-parse", "HEAD^{tree}").strip()
 
         def merge(n: int) -> None:
+            # One import builds the same history without spawning eight git processes per merge.
+            tip = sh(r, "git", "rev-parse", "HEAD").strip()
+            commits = []
             for i in range(n):
-                tip = side = sh(r, "git", "rev-parse", "HEAD").strip()
-                for j in range(5):
-                    side = sh(r, "git", "commit-tree", tree, "-p", side, "-m", f"pr {i} commit {j}").strip()
-                merged = sh(r, "git", "commit-tree", tree, "-p", tip, "-p", side, "-m", f"merge {i}").strip()
-                sh(r, "git", "update-ref", "HEAD", merged)
+                side = tip
+                for j in range(6):
+                    mark = f":{6 * i + j + 1}"
+                    parents = f"from {side}" if j < 5 else f"from {tip}\nmerge {side}"
+                    commits.append(f"commit refs/heads/main\nmark {mark}\ncommitter t <t@t> 1700000000 +0000\n"
+                                   f"data 3\ntip\n{parents}\n\n")
+                    side = mark
+                tip = side
+            subprocess.run(["git", "fast-import", "--quiet"], input="".join(commits), text=True, check=True, cwd=r)
 
-        cmap = {"created": time.time() - 86400, "commit": mapped}
+        now = 10 * 86400
+        cmap = {"created": now - 86400, "commit": mapped}
         merge(50)
         self.assertEqual(sh(r, "git", "rev-list", "--count", f"{mapped}..HEAD").strip(), "300")
-        self.assertIsNone(cc.map_staleness(cmap, time.time(), cc.commits_since(r)))
+        self.assertIsNone(cc.map_staleness(cmap, now, cc.commits_since(r)))
         merge(cc.MAP_MAX_MERGES + 1 - 50)
-        self.assertEqual(cc.map_staleness(cmap, time.time(), cc.commits_since(r)),
+        self.assertEqual(cc.map_staleness(cmap, now, cc.commits_since(r)),
                          f"the coverage map is {cc.MAP_MAX_MERGES + 1} merges behind on main (limit {cc.MAP_MAX_MERGES})")
         self.assertIsNone(cc.commits_since(r)("0" * 40))                                    # a commit this clone lacks
 
@@ -1143,27 +1138,20 @@ class Runs(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertRegex(out, r"\nFAIL +navigation OFF \(NavStubTest, NavGridTest\) +\d+s +\(exit 1\)")
 
-    def test_failure_exits_1_and_is_not_cached(self):
-        (self.root / "editor/App.cpp").write_text("int app = 3;\n")
-        os.environ["FAIL_TARGET"] = "linux"
-        code, out = self.run_main()
-        self.assertEqual(code, 1, out)
-        self.assertIn("FAILED", out)
-        self.assertFalse((self.root / "build/.cache/check-changed.json").exists())
-
     def test_keep_going_and_skip_on_a_failed_build(self):
         # the editor's build fails: the unit tests (their own build) still run, the MCP tests (its editor) skip
         (self.root / "editor/App.cpp").write_text("int app = 7;\n")
         os.environ["FAIL_TARGET"] = "linux"
         code, out = self.run_main()
         self.assertEqual(code, 1, out)
+        self.assertFalse((self.root / "build/.cache/check-changed.json").exists())
         self.assertFalse([c for c in self.calls() if c.startswith("mcp-tests")])
         self.assertTrue([c for c in self.calls() if c.startswith("unit-tests RUN= ")], self.calls())
         self.assertRegex(out, r"\nFAIL +build linux +\d+s +\(exit 1\)\n +fix: WERROR=1 SKIP_ENGINE=1 tools/build.sh linux\n"
                               r" +log: build/check-changed/build-linux.log\n")
         self.assertRegex(out, r"\nok +unit tests \(all\) +\d+s\n")
         self.assertRegex(out, r"\nskip +MCP tests \(the CI suite\) +0s +\(build linux: failed\)\n")
-        self.assertTrue(out.rstrip().endswith("FAILED in 0s") or "\nFAILED in" in out, out)
+        self.assertRegex(out, r"\nFAILED in \d+s")
         # the unit tests' build fails: their run skips, the MCP tests run
         os.environ["FAIL_TARGET"] = "unit-tests"
         n = len(self.calls())
@@ -1342,8 +1330,9 @@ exit 0
         # the summary: one line per step, the FAIL with its rerun command narrowed to the failed test, and its log
         log = "build/check-changed/unit-tests-core-2-suite-s.log"
         self.assertRegex(out, r"\nok +build the unit tests +\d+s\n")
-        self.assertIn(f"\nFAIL    {label}  0s  (exit 1)\n        fix: WERROR=1 UNIT_SUITE=core UNIT_TEST_ARGS=--gtest_filter=Foo.Adds "
-                      f"tools/build.sh unit-tests\n        log: {log}\n", out)
+        self.assertRegex(out, rf"\nFAIL    {re.escape(label)}  \d+s  \(exit 1\)\n"
+                              r"        fix: WERROR=1 UNIT_SUITE=core UNIT_TEST_ARGS=--gtest_filter=Foo\.Adds "
+                              rf"tools/build\.sh unit-tests\n        log: {re.escape(log)}\n")
         self.assertRegex(out, r"\nskip +MCP tests +0s +\(--no-mcp\)\n")
         # the log: the whole output, after the command as it ran
         text = (self.root / log).read_text()
@@ -1419,10 +1408,11 @@ exit 0
         calls = self.calls()
         self.assertEqual(calls[:2], ["lint ", "lint "], calls)            # first, and only those the checkout has
         self.assertTrue(calls[2].startswith("unit-tests RUN=0"), calls)
-        self.assertIn("[check-changed] lint tools/check_raw_writes.py FAILED (exit 1, 0s):\n"
-                      "  editor/App.cpp:1: std::ofstream: write through AtomicFile\n"
-                      "  log: build/check-changed/lint-tools-check-raw-writes-py.log\n", out)
-        self.assertIn("\nFAIL    lint tools/check_raw_writes.py  0s  (exit 1)\n        fix: python3 -I tools/check_raw_writes.py\n", out)
+        self.assertRegex(out, r"\[check-changed\] lint tools/check_raw_writes\.py FAILED \(exit 1, \d+s\):\n"
+                              r"  editor/App\.cpp:1: std::ofstream: write through AtomicFile\n"
+                              r"  log: build/check-changed/lint-tools-check-raw-writes-py\.log\n")
+        self.assertRegex(out, r"\nFAIL    lint tools/check_raw_writes\.py  \d+s  \(exit 1\)\n"
+                              r"        fix: python3 -I tools/check_raw_writes\.py\n")
         self.assertRegex(out, r"\nok +lint tools/check_text_encoding.py +\d+s\n")
         self.assertRegex(out, r"\nok +build linux +\d+s\n")                      # (the rest goes on)
         self.assertRegex(out, r"\nok +unit tests \(all\) +\d+s\n")

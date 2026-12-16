@@ -102,8 +102,12 @@ async def test_eval_lua_values_errors_and_timeout(ed: Editor):
         ed.check_eq(value["printed"], ["probe\t42"])
         error = await ed.call_raw("eval_lua", {"code": "error('evaluation-probe')"})
         ed.check(error.is_error and "evaluation-probe" in error.text, error.text)
-        loop = await ed.call_raw("eval_lua", {"code": "while true do end", "timeout_seconds": 0.1})
-        ed.check(loop.is_error and "timed out" in loop.text, loop.text)
+        # S98 REQ-24 / AC22: the expired limit, parameter and route for longer work.
+        loop = await ed.call_raw("eval_lua", {"code": "while true do end", "timeout_seconds": 0.2})
+        ed.check(loop.is_error, loop.text)
+        ed.check("timed out after 0.2 s" in loop.text, f"the limit that ran out: {loop.text}")
+        ed.check("timeout_seconds" in loop.text and "60" in loop.text, f"names the parameter and its maximum: {loop.text}")
+        ed.check("wait {until}" in loop.text, f"names the route for longer work: {loop.text}")
         # a coroutine.create the eval made runs on after it without the eval's timeout (#513)
         await ed.call("eval_lua", timeout_seconds=0.1, code=(
             "evalCoRuns, evalCoError = 0, nil "
@@ -119,20 +123,6 @@ async def test_eval_lua_values_errors_and_timeout(ed: Editor):
         ed.check(co[1] >= 5, f"it ran each frame: {co[1]} runs")
         ed.check_eq((await ed.call("get_play_state"))["state"], "playing",
                     "an evaluation failure does not crash the running scene")
-    finally:
-        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
-
-
-async def test_eval_lua_timeout_names_parameter(ed: Editor):
-    """S98 REQ-24 / AC22: the timeout error says the limit that ran out and names the parameter, its
-    maximum and the route for longer work."""
-    await ed.call("play", action="start", auto_pause=True, fixed_fps=60)
-    try:
-        loop = await ed.call_raw("eval_lua", {"code": "while true do end", "timeout_seconds": 0.2})
-        ed.check(loop.is_error, loop.text)
-        ed.check("timed out after 0.2 s" in loop.text, f"the limit that ran out: {loop.text}")
-        ed.check("timeout_seconds" in loop.text and "60" in loop.text, f"names the parameter and its maximum: {loop.text}")
-        ed.check("wait {until}" in loop.text, f"names the route for longer work: {loop.text}")
     finally:
         await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
 

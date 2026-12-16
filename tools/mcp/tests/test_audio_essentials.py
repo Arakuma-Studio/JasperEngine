@@ -228,8 +228,3 @@ async def test_embedder_refuses_a_corrupted_byte():
         clip.write_bytes(bytes(data))
         r = run_embed(root, out)
         assert r.returncode == 1 and "SHA-256" in r.stderr, r.stderr
-
-
-async def test_group_is_hidden_until_enabled(ed: Editor):
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check("generate_sound" not in listed and "search_sounds" not in listed, "group audio is off by default")

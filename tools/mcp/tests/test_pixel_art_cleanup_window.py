@@ -155,22 +155,19 @@ async def close_window(ed: Editor, ui: ui_input.Ui) -> None:
     ed.fail(f"no close button on the window's tab above {rect}")
 
 
-async def test_badge_reads_fixable(ed: Editor):
-    (ed.project / ART).mkdir(parents=True, exist_ok=True)
-    (ed.project / HERO).write_bytes(upscale(sprite()))
-    await ed.call("tool_groups", enable=["pixel_art", "editor_ux"])
-    await ed.call("sync_files", paths=[HERO], full=False)
-    item = await open_on(ed, HERO, "Fixable")
-    ed.check(badge(item).startswith("Fixable"), f"badge: {item['label']}")
-    await shot(ed, "1-opened")
-
-
 async def source_view(ed: Editor) -> None:
     await ui_of(ed).click_revealed("Source", WINDOW)
     await until_state(ed, lambda s: s["view"] == "source", "the Source view is shown")
 
 
 async def test_drag_grid_line_moves_it(ed: Editor):
+    (ed.project / ART).mkdir(parents=True, exist_ok=True)
+    (ed.project / HERO).write_bytes(upscale(sprite()))
+    await ed.call("tool_groups", enable=["pixel_art", "editor_ux"])
+    await ed.call("sync_files", paths=[HERO], full=False)
+    await open_on(ed, HERO, "Fixable")
+    await shot(ed, "1-opened")
+
     ui = ui_of(ed)
     await source_view(ed)
     await ui.click_revealed("Lines", WINDOW)

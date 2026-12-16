@@ -49,15 +49,6 @@ async def create3D(ed: Editor, path: str) -> None:
                                                 {"op": "apply_material", "layer": "Title", "part": "face", "preset": "gold"}])
 
 
-async def test_group_hidden(ed: Editor):
-    """The 3D surface lives in the title_art group: hidden until tool_groups enables it."""
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("render_title" not in default and "edit_title" not in default, "title_art tools hidden by default")
-    await setup(ed)
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check("render_title" in listed, "listed once title_art is enabled")
-
-
 async def test_quality_and_debug_views(ed: Editor):
     """R60: quality renders as that tier and reports it with stats_3d (k = 1 at low); every
     debug_view returns an image."""

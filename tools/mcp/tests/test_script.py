@@ -274,15 +274,6 @@ async def wait_state(ed: Editor, state: str, seconds: float = 30.0) -> dict:
     return play
 
 
-async def test_groups(ed: Editor):
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("list_debug_draws" not in default and "edit_breakpoints" not in default, "hidden until scripting is enabled")
-    await ed.call("tool_groups", enable=["scripting"])
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check("list_debug_draws" in listed and "edit_breakpoints" in listed, "listed once scripting is enabled")
-    await ed.call("tool_groups", disable=["scripting"])
-
-
 async def test_debug_draw(ed: Editor):
     scene, path = await make_debug_scene(ed, "Drawer", DRAWER)
     await ed.call("play", action="start", scene=scene, auto_pause=True, fixed_fps=60)

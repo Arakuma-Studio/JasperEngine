@@ -153,11 +153,6 @@ return {a:getValue(3, 1), a:getValue(1, 2), b:getValue(0, 1)}
     return sid
 
 
-async def test_listed_by_default(ed: Editor):
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("check_level" in default, "check_level is a core tool (scene-check-presets-build-content R18)")
-
-
 async def test_errors_are_typed(ed: Editor):
     sid = await world(ed)
 

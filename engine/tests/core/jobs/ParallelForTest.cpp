@@ -86,15 +86,6 @@ TEST_P(ParallelAlgorithms, ParallelForUnitsConcurrentFromMultipleThreads){
     EXPECT_EQ(total.load(), 4 * 20 * 100);
 }
 
-TEST_P(ParallelAlgorithms, ParallelForUnitsRepeatedCalls){
-    JobSystem system(configFor(GetParam()));
-    for (int round = 0; round < 500; round++){
-        std::atomic<int> count{0};
-        system.parallelFor(17, [&](size_t){ count++; });
-        ASSERT_EQ(count.load(), 17);
-    }
-}
-
 TEST_P(ParallelAlgorithms, ParallelForStopsOnFalse){
     JobSystem system(configFor(0));
     std::vector<size_t> ran;

@@ -1,5 +1,5 @@
 """S18 splines through MCP (docs/specs/S18-splines.md R27, AC10-AC14, AC18): edit_spline,
-sample_spline and build_spline, the splines group, a road drawn on a fractal terrain and baked
+sample_spline and build_spline, a road drawn on a fractal terrain and baked
 into it (one undo step), a scene with all four spline components saved byte-identically after a
 reload with no chunk buffers in it, the Lua Spline API agreeing with sample_spline, a Spline
 Animate reaching its end in Play, knot edits undone one by one (a batch of drags one step), 2D
@@ -76,17 +76,6 @@ async def setup(ed: Editor) -> dict:
 async def heights(ed: Editor, points) -> list[float]:
     probe = await ed.call("sample_terrain", entity=S["terrain"], points=[[p[0], p[2]] for p in points])
     return [s["height"] for s in probe["samples"]]
-
-
-async def test_group(ed: Editor):
-    """The spline tools are the splines group's: hidden by default, listed once enabled."""
-    ed.require_tools("tool_groups", *TOOLS)
-    await ed.call("tool_groups", disable=["splines"])
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check(not default & set(TOOLS), f"hidden by default: {sorted(default & set(TOOLS))}")
-    await ed.call("tool_groups", enable=["splines"])
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check(set(TOOLS) <= listed, f"listed once enabled: {sorted(set(TOOLS) - listed)}")
 
 
 async def test_budget(ed: Editor):

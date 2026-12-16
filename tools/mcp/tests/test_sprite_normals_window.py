@@ -34,7 +34,7 @@ import ui_input
 from harness import Editor
 
 EDITOR = {"create": True, "xvfb": "harness", "ui_probe": True}
-CI_EXCLUDED = ("long-running (about 4 minutes on a loaded server: 11 tests of the window with real X input); "
+CI_EXCLUDED = ("long-running (about 4 minutes on a loaded server: 10 tests of the window with real X input); "
                "in the full suite (MCP_SUITE=all) on the build servers")
 TIMEOUT = 900
 
@@ -173,9 +173,9 @@ async def normal_texture(ed: Editor, entity: str) -> str:
     return str(found)
 
 
-# ---------------------------------------------------------------------------- setup
+# ---------------------------------------------------------------------------- the window
 
-async def test_setup(ed: Editor):
+async def test_focus_window_opens_it(ed: Editor):
     ed.require_tools("focus_window", "sync_files", "create_scene", "create_entity", "set_properties", "set_sprite_frames",
                      "select_entities", "undo", "get_entity", "screenshot", "play")
     assets = ed.project / "assets"
@@ -191,10 +191,6 @@ async def test_setup(ed: Editor):
     await ed.call("create_entity", type="light_2d", name="Light 2D", position=[-40, 40, 0])
     await ed.call("save_scene")
 
-
-# ---------------------------------------------------------------------------- the window
-
-async def test_focus_window_opens_it(ed: Editor):
     await focus_x(ed)
     await rect_of(ed, "spriteNormals.view.Lit", "the Lit view radio")
     await rect_of(ed, "spriteNormals.source", "the Source field")

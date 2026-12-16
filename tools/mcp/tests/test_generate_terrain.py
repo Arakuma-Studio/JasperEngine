@@ -37,15 +37,6 @@ def map_files(ed: Editor) -> dict:
     return out
 
 
-async def test_group(ed: Editor):
-    """AC25: hidden until tool_groups enables terrain."""
-    hidden = [t.name for t in await ed.tools(groups=None)]
-    ed.check("generate_terrain" not in hidden and "preview_noise_graph" not in hidden, "the group starts hidden")
-    await ed.call("tool_groups", enable=["terrain"])
-    shown = [t.name for t in await ed.tools(groups=["terrain"])]
-    ed.check("generate_terrain" in shown and "preview_noise_graph" in shown, f"enabled: {shown}")
-
-
 async def test_create(ed: Editor):
     """AC10: create makes a file, a second is refused, undo removes it, from_preset copies."""
     path = "graphs/Made.noisegraph"

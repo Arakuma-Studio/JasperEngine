@@ -235,11 +235,6 @@ void TitleArtScheduler::setJobFactoryForTesting(TitleJobFactory factory){
     testFactory = std::move(factory);
 }
 
-void TitleArtScheduler::setClockForTesting(double seconds){
-    testClock = true;
-    clock = seconds;
-}
-
 size_t TitleArtScheduler::cacheBudgetBytes() const{
     // half the budget is for shown-before images (R20, as runFrame's limits)
     return (size_t)(config.cacheBudgetMiB[(size_t)platformGroup()] * 1024.0 * 1024.0) / 2;
@@ -311,9 +306,7 @@ TitleFrameReport TitleArtScheduler::schedule(const std::vector<TitleArtLive*>& e
 }
 
 void TitleArtScheduler::runFrame(double dt, bool editorEditMode){
-    if (!testClock){
-        clock += std::isfinite(dt) && dt > 0.0 ? dt : 0.0;
-    }
+    clock += std::isfinite(dt) && dt > 0.0 ? dt : 0.0;
     // R22: a lost device took every target: the live titles render again from their documents
     const uint64_t context = SystemRender::getContextId();
     if (contextId != 0 && context != contextId){

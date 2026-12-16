@@ -22,14 +22,6 @@ async def keys(ed: Editor) -> list[str]:
     return found
 
 
-async def test_group_lists_the_tool(ed: Editor):
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("edit_build_shaders" not in default, "hidden until the shipping group is enabled")
-    await ed.call("tool_groups", enable=["shipping"])
-    ed.check("edit_build_shaders" in {t.name for t in await ed.tools(groups=None)}, "listed once enabled")
-    await ed.call("tool_groups", disable=["shipping"])
-
-
 async def test_edit_without_building(ed: Editor):
     """red before the change: overrides changed only through build_project, which always builds"""
     key = (await keys(ed))[0]

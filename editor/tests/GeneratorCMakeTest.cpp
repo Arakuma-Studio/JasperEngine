@@ -70,11 +70,6 @@ TEST(GeneratorCMake, TitleIsCarriedAsEscapedBytes) {
     EXPECT_EQ(cmake.find("A; B"), std::string::npos) << cmake;
 }
 
-TEST(GeneratorCMake, PlainTitleStaysReadable) {
-    const std::string cmake = generatedCMake("plain", "My Game 2");
-    EXPECT_NE(cmake.find("-DJASPERENGINE_WINDOW_TITLE=\\\"My Game 2\\\""), std::string::npos) << cmake;
-}
-
 TEST(GeneratorCMake, AbiMacrosWhateverTheLibraryDirectory) {
     const std::string cmake = generatedCMake("abi", "Game");
     const size_t macros = cmake.find("add_compile_definitions(JASPERENGINE_SHARED JASPERENGINE_EDITOR)");

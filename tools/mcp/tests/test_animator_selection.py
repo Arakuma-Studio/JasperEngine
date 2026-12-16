@@ -61,7 +61,7 @@ async def open_window(ed: Editor) -> Ui:
     return ui
 
 
-async def test_setup(ed: Editor):
+async def test_window_is_begun_once_a_frame(ed: Editor):
     made = await ed.call_raw("edit_animator_controller", {"path": CONTROLLER, "create": True, "ops": [
         {"op": "add_state", "name": "A", "position": [300, 60]},
         {"op": "add_state", "name": "B", "position": [560, 60]},
@@ -72,8 +72,6 @@ async def test_setup(ed: Editor):
     await ed.call("add_component", entity="Rig", component="animator", values={"animator": {"controller": CONTROLLER}})
     await ed.call("sync_files")
 
-
-async def test_window_is_begun_once_a_frame(ed: Editor):
     ui = await open_window(ed)
     await ui.frames(4)
     begins = ed.ui_probe_state().get("begins")

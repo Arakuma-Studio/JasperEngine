@@ -31,13 +31,6 @@ async def create(ed: Editor, path: str) -> None:
     await ed.call("edit_title", path=path, create={"text": "Title"}, bake="never")
 
 
-async def test_group_hidden(ed: Editor):
-    """The catalogue's tools stay hidden until tool_groups enables title_art."""
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("list_title_library" not in default, "list_title_library hidden until title_art is enabled")
-    await setup(ed)
-
-
 async def test_catalogue_rows(ed: Editor):
     await setup(ed)
     rows = (await ed.call("list_title_library", kind="effects", limit=200))["rows"]

@@ -76,7 +76,7 @@ async def play_jump(ed: Editor, frames_before_stop: int = 180) -> "object":
     return await new_session(ed, before)
 
 
-async def test_setup(ed: Editor):
+async def test_deterministic_twice(ed: Editor):
     write_tone(ed.project / "sounds/init.wav", seconds=0.2, frequency=440.0, rate=48000)
     write_tone(ed.project / "sounds/jump.wav", seconds=0.3, frequency=880.0)
     write_tone(ed.project / "sounds/long.wav", seconds=30.0, frequency=1000.0, amplitude=0.5, rate=48000)
@@ -86,8 +86,6 @@ async def test_setup(ed: Editor):
     await ed.call("create_script", kind="lua", name="Jump", content=JUMP, entity="Player", scene=STATE["jump"])
     await ed.call("save_scene", scene=STATE["jump"])
 
-
-async def test_deterministic_twice(ed: Editor):
     first = await play_jump(ed)
     second = await play_jump(ed)
     ed.check(first != second, "two sessions")

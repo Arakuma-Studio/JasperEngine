@@ -202,13 +202,30 @@ async def test_instructions_name_tool_groups(ed: Editor):
 # The groups of the specs merged so far: hidden by default, listed once enabled (the pattern of
 # docs/mcp/conventions.md every spec's group follows)
 SPEC_GROUPS = {
-    "diagnostics": ["get_job_system_stats", "set_job_system_config", "get_memory_stats",   # S06
+    "gameplay": ["get_input_state", "get_input_actions", "edit_input_actions"],
+    "meshes": ["capture_model_lods", "edit_mesh_colors", "sample_mesh_colors", "bake_mesh_colors",
+               "inspect_models", "set_model_import_settings", "reimport_models", "check_render_budgets"],
+    "particles": ["create_particle_effect", "get_particle_effect", "edit_particle_effect", "add_particle_module",
+                  "remove_particle_module", "set_particle_effect", "control_particles", "get_particle_stats",
+                  "capture_particles", "get_particle_migration_report", "preview_particle_effect", "bake_particle_sheet"],
+    "tilemaps": ["edit_tileset", "import_tilemap", "edit_tile_rules"],
+    "pixel_art": ["fix_pixel_art", "lint_pixel_art", "edit_palette", "apply_palette", "capture_contact_sheet"],
+    "audio": ["audio_session", "edit_sound_event", "generate_sound", "search_sounds", "set_audio_import_settings", "analyze_audio"],
+    "splines": ["edit_spline", "sample_spline", "build_spline"],
+    "vfx": ["list_vfx_library", "get_vfx", "edit_vfx", "preview_vfx", "bake_vfx"],
+    "vcs": ["get_vcs_status", "diff_file", "get_vcs_log", "diff_scene", "revert_to_baseline", "lock_files", "unlock_files",
+            "commit_files", "revert_files", "sync_remote"],
+    "lighting": ["bake_lighting", "apply_light_preset", "get_lighting_info"],
+    "shipping": ["edit_build_shaders"],
+    "diagnostics": ["get_editor_health", "get_crash_reports", "dismiss_crash_notice", "set_hang_watchdog", "debug_crash",
+                    "get_job_system_stats", "set_job_system_config", "get_memory_stats",   # S06
                     "get_log_config", "set_log_level", "wait_for_log", "list_timers"],     # S09
     "data_safety": ["get_load_report", "list_scene_backups", "discard_scene_backup"],      # S03
-    "terrain": ["sculpt_terrain", "set_terrain_maps", "sample_terrain",                    # S31 (budget)
+    "terrain": ["edit_terrain_world", "generate_terrain", "preview_noise_graph",
+                "sculpt_terrain", "set_terrain_maps", "sample_terrain",                    # S31 (budget)
                 "edit_terrain_details",                                                    # agent-authoring
                 "edit_terrain", "export_terrain_heightmap", "visualize_terrain"],           # T1
-    "editor_ux": ["get_undo_history", "get_play_changes", "apply_play_changes", "discard_play_changes",  # S24
+    "editor_ux": ["configure_game_view", "get_undo_history", "get_play_changes", "apply_play_changes", "discard_play_changes",  # S24
                   "find_ui_item",                                                   # BF1 (UI tests)
                   "get_inspector_layout",                                           # S08
                   "pick_at", "edit_scene_view_bookmarks", "set_scene_view_layout", "measure_scene_view",  # S26
@@ -229,11 +246,20 @@ SPEC_GROUPS = {
 
 
 async def test_spec_groups_hidden_until_enabled(ed: Editor):
+    await ed.call("tool_groups", disable=["particles", "splines", "vfx"])
+    default = names(await ed.tools(groups=None))
+    terrain = set(SPEC_GROUPS["terrain"])
+    ed.check(terrain <= names(await ed.tools(groups=["terrain"])), "the array selector lists terrain with the group off")
     for group, tools in SPEC_GROUPS.items():
-        ed.require_tools(*tools)
+        missing = set(tools) - ed.tool_names
+        ed.check(not missing, f"{group} tools missing from the registry: {sorted(missing)}")
         ed.check(all(tool_meta(ed.tool(t)).get("jasper/group") == group for t in tools), f"{group}: _meta group")
-        default = names(await ed.tools(groups=None))
         ed.check(not default & set(tools), f"{group} tools hidden by default: {sorted(default & set(tools))}")
         await ed.call("tool_groups", enable=[group])
-        ed.check(set(tools) <= names(await ed.tools(groups=None)), f"{group} tools listed once enabled")
-        await ed.call("tool_groups", disable=[group])
+        try:
+            listed = names(await ed.tools(groups=None))
+            ed.check(set(tools) <= listed, f"{group} tools missing once enabled: {sorted(set(tools) - listed)}")
+            if group == "terrain":
+                ed.check(terrain <= names(await ed.tools(groups=["terrain"])), "the array selector lists enabled terrain tools")
+        finally:
+            await ed.call("tool_groups", disable=[group])

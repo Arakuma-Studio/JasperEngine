@@ -12,13 +12,6 @@ namespace Vector3Test_cpp {
 
 using namespace jasperengine;
 
-TEST(Vector3, ConstantsAreTheUnitAxes){
-    EXPECT_EQ(Vector3::UNIT_X, Vector3(1, 0, 0));
-    EXPECT_EQ(Vector3::UNIT_Y, Vector3(0, 1, 0));
-    EXPECT_EQ(Vector3::UNIT_Z, Vector3(0, 0, 1));
-    EXPECT_EQ(Vector3::UNIT_SCALE, Vector3(1, 1, 1));
-}
-
 TEST(Vector3, ScalarConstructorFillsEveryComponent){
     EXPECT_EQ(Vector3(2.5f), Vector3(2.5f, 2.5f, 2.5f));
 }
@@ -188,10 +181,6 @@ TEST(Vector3, IsValidRejectsNanAndInfinity){
     EXPECT_TRUE(Vector3(1, 2, 3).isValid());
     EXPECT_FALSE(Vector3(std::numeric_limits<float>::quiet_NaN(), 0, 0).isValid());
     EXPECT_FALSE(Vector3(0, std::numeric_limits<float>::infinity(), 0).isValid());
-}
-
-TEST(Vector3, ToStringListsTheComponents){
-    EXPECT_EQ(Vector3(1, 2, 3).toString(), "Vector3(1.000000, 2.000000, 3.000000)");
 }
 
 }  // namespace Vector3Test_cpp

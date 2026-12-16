@@ -1207,42 +1207,14 @@ TEST(ModelCook, ReadsMeshoptCompressedSourcesAndRejectsCorruptStreams){
 }
 
 TEST(ModelCookBench, HundredThousandTrianglesUnderTwoSeconds){
-    // spec S53 R28: a 100k-triangle model cooks in under 2 s on one build-server core (the
-    // budget holds on the benchmark run, JASPER_TEST_PERF_SLACK; elsewhere it is printed)
+    // S53 R28: a 100k-triangle model cooks in under 2 s on one build-server core, then loads
+    // and normalizes as fast as its source. The benchmark run enforces both budgets.
     ScratchDir scratch("model-cook-bench");
     GltfBuild build;
     GridOptions grid;
     grid.quads = 224;      // 100,352 triangles
     grid.welded = false;
     // the primitive first: adding its accessors may move the JSON that holds "meshes"
-    const GJson primitive = addGridPrimitive(build, grid);
-    build.json["meshes"].push_back({{"name", "Terrain"}, {"primitives", GJson::array({primitive})}});
-    build.json["nodes"] = GJson::array({{{"mesh", 0}}});
-    const fs::path source = writeSource(scratch, build.glb());
-    for (MeshCompression compression : {MeshCompression::Lossless, MeshCompression::Medium}){
-        const auto start = std::chrono::steady_clock::now();
-        Cooked cooked;
-        ASSERT_TRUE(cookModel(source, modelCookSettingsOf(OptimizeMesh::Everything, compression, GenerateLods::Automatic), cooked));
-        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        EXPECT_EQ(cooked.record.after.triangles, 100352);
-        std::printf("[bench] cook of 100,352 triangles (%s, LODs) %.3f s (cook %.0f ms; budget 2 s); %.2f MB -> %.2f MB\n",
-                    meshCompressionName(compression), seconds, cooked.record.cookMs, cooked.record.sourceBytes / 1048576.0,
-                    cooked.record.diskBytes / 1048576.0);
-        if (perfSlack() > 0.0){
-            EXPECT_LE(cooked.record.cookMs / 1000.0, 2.0 * perfSlack());
-        }
-    }
-}
-
-TEST(ModelCookBench, ACookedModelLoadsNoSlowerThanItsSource){
-    // spec S53 R28: reading a file and normalising it, what a load does before any draw: the
-    // cook's decode against the source's larger file (the budget holds on the benchmark run,
-    // JASPER_TEST_PERF_SLACK; elsewhere it is printed)
-    ScratchDir scratch("model-cook-load-bench");
-    GltfBuild build;
-    GridOptions grid;
-    grid.quads = 224;      // 100,352 triangles
-    grid.welded = false;
     const GJson primitive = addGridPrimitive(build, grid);
     build.json["meshes"].push_back({{"name", "Terrain"}, {"primitives", GJson::array({primitive})}});
     build.json["nodes"] = GJson::array({{{"mesh", 0}}});
@@ -1266,13 +1238,22 @@ TEST(ModelCookBench, ACookedModelLoadsNoSlowerThanItsSource){
     };
     const double sourceSeconds = loadSeconds(source);
     for (MeshCompression compression : {MeshCompression::Lossless, MeshCompression::Medium}){
+        const auto start = std::chrono::steady_clock::now();
         Cooked cooked;
         ASSERT_TRUE(cookModel(source, modelCookSettingsOf(OptimizeMesh::Everything, compression, GenerateLods::Automatic), cooked));
-        const fs::path file = writeSource(scratch, cooked.glb, std::string("cooked_") + meshCompressionName(compression) + ".glb");
-        const double seconds = loadSeconds(file);
-        std::printf("[bench] load of 100,352 triangles: source %.1f ms, %s cook %.1f ms\n", sourceSeconds * 1000.0, meshCompressionName(compression), seconds * 1000.0);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        EXPECT_EQ(cooked.record.after.triangles, 100352);
+        std::printf("[bench] cook of 100,352 triangles (%s, LODs) %.3f s (cook %.0f ms; budget 2 s); %.2f MB -> %.2f MB\n",
+                    meshCompressionName(compression), seconds, cooked.record.cookMs, cooked.record.sourceBytes / 1048576.0,
+                    cooked.record.diskBytes / 1048576.0);
         if (perfSlack() > 0.0){
-            EXPECT_LE(seconds, sourceSeconds * perfSlack());
+            EXPECT_LE(cooked.record.cookMs / 1000.0, 2.0 * perfSlack());
+        }
+        const fs::path file = writeSource(scratch, cooked.glb, std::string("cooked_") + meshCompressionName(compression) + ".glb");
+        const double loadTime = loadSeconds(file);
+        std::printf("[bench] load of 100,352 triangles: source %.1f ms, %s cook %.1f ms\n", sourceSeconds * 1000.0, meshCompressionName(compression), loadTime * 1000.0);
+        if (perfSlack() > 0.0){
+            EXPECT_LE(loadTime, sourceSeconds * perfSlack());
         }
     }
 }

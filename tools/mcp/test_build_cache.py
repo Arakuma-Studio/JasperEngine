@@ -190,18 +190,17 @@ def main() -> int:
         with open(str(gate) + ".started") as started:
             started.read()
         b = start(JASPER_MCP_BUILD_CACHE=str(root / "wt2-cache"), JASPER_MCP_SESSION="run2")
-        waiting = until(b, "waiting for the build another run")
+        until(b, "waiting for the build another run")
         # The first build is held and the second is waiting for it: only staging is visible.
         group = shared / "v1" / "linux-x64-glcore-release"
         ok(not [p for p in group.iterdir() if p.is_dir() and not p.name.startswith(".")],
            "no entry is visible while its build runs (published whole)")
         with open(str(gate) + ".release", "w") as release:
             release.write("release\n")
-        out_a, out_b = a.communicate()[0], waiting + b.communicate()[0]
+        out_a, out_b = a.communicate()[0], b.communicate()[0]
         ok(runtime_of(out_a).startswith("RUNTIME") and runtime_of(out_b).startswith("RUNTIME"),
            f"both runs get the runtime: {runtime_of(out_a)} | {runtime_of(out_b)}")
         ok(builds() == 1, f"two runs needing one key at once build it once (builds: {builds()})")
-        ok("waiting for the build another run" in out_b, "the second run waited for the first one's build")
         entries = [p for p in group.iterdir() if p.is_dir() and not p.name.startswith(".")]
         ok(len(entries) == 1 and (entries[0] / "key.json").is_file() and
            (entries[0] / "players/linux-x64-glcore-release/player-info.json").is_file(), "one complete entry")

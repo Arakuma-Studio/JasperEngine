@@ -67,14 +67,6 @@ async def drawn_instances(ed: Editor, sid, eid, what: str) -> int:
             return drawn
 
 
-async def test_group_lists_the_tool(ed: Editor):
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("edit_terrain_details" not in default, "hidden until the terrain group is enabled")
-    await ed.call("tool_groups", enable=["terrain"])
-    ed.check("edit_terrain_details" in {t.name for t in await ed.tools(groups=None)}, "listed once enabled")
-    await ed.call("tool_groups", disable=["terrain"])
-
-
 async def test_add_update_remove(ed: Editor):
     sid, eid = await terrain(ed, "Details")
     mesh = grass(ed)

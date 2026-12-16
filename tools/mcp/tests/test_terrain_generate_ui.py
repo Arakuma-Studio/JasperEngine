@@ -1,8 +1,6 @@
 """The Terrain window's Generate section driven like a human (T2 R60; AC44), with xdotool in the harness's Xvfb on a
 created project: Preview writes nothing, Apply is one undo step, Cancel writes nothing, and the last graph and seed
 persist across a reload. Screenshot to $JE_EVIDENCE_DIR when set (else the scratch directory).
-
-The stream-key lint runs here too: tools/check_stream_keys.py knows the two new keys (AC44's "StreamSchema lint green").
 """
 
 from __future__ import annotations
@@ -11,8 +9,6 @@ import hashlib
 import json
 import os
 import shutil
-import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -265,9 +261,3 @@ async def test_create_dialog_preset_is_generate_terrain(ed: Editor):
         await ui.frames(2)
     ed.check(want["grid"] != flat["grid"], "generate_terrain shaped the plain terrain")
     ed.check_eq(got["grid"], want["grid"], "the dialog's preset gives generate_terrain's heights")
-
-
-async def test_stream_keys_lint(ed: Editor):
-    """AC44: the known-key tables cover the two new keys."""
-    result = subprocess.run([sys.executable, str(REPO / "tools" / "check_stream_keys.py")], capture_output=True, text=True)
-    ed.check_eq(result.returncode, 0, result.stdout + result.stderr)

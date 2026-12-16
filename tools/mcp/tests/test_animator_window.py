@@ -183,7 +183,7 @@ def transition(got: dict, source: str, index: int = 0) -> dict:
     return next(s for s in controller_states(got) if s["name"] == source)["transitions"][index]
 
 
-async def test_setup(ed: Editor):
+async def test_inspector_layers_table(ed: Editor):
     for name, x in (("win_idle", 0.0), ("win_run", 0.4)):
         r = await ed.call_raw("edit_animation", {"clip": f"assets/anim/{name}.anim", "create": {}, "wrap": "loop", "tracks": [
             {"path": "Hero/mixamorig:Hips", "channel": "position", "keys": [{"time": 0, "value": [0, 0.9, 0]}, {"time": 1, "value": [x, 0.9, 0]}]}]})
@@ -207,8 +207,6 @@ async def test_setup(ed: Editor):
     ed.check(not r.is_error, r.text[:300])
     await ed.call("sync_files")
 
-
-async def test_inspector_layers_table(ed: Editor):
     ui = Ui(ed)
     await ed.call("select_entities", entities=["Layered"])
     await ed.call("focus_window", window="inspector")

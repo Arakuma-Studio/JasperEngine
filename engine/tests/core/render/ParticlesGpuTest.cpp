@@ -274,34 +274,6 @@ TEST_F(ParticlesGpu, LongRibbonDrawsEveryParticle){
     EXPECT_GT(upper, height / 10) << "the ribbon's oldest part, far from the emitter (" << upper << " lit rows)";
 }
 
-TEST_F(ParticlesGpu, PlayOnAwakeSystemsShowWithoutASeek){
-    JASPER_REQUIRE_GPU();
-    // a looping system that plays on awake in a running scene (no seek, no editor): after some
-    // frames its particles are on screen (an exported game's case)
-    systems.push_back(std::make_unique<ParticleSystem>(&scene));
-    ParticleSystem& ps = *systems.back();
-    ps.setPosition(Vector3(0.0f, 1.0f, 0.0f));
-    ASSERT_TRUE(ps.setInlineEffect(R"({"version": 1, "duration": 2, "seed": 3, "maxParticles": 400, "modules": [
-        {"type": "main", "startLifetime": 3, "startSpeed": 0.3, "startSize": 0.6, "startColor": [1, 0.75, 0.4, 1]},
-        {"type": "emission", "rateOverTime": 400},
-        {"type": "renderer", "renderMode": "billboard", "blend": "additive"}]})"));
-    Scene* current = &scene;
-    ASSERT_TRUE(GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
-    // frames at the real clock (a test's are short): until it has a crowd, then more to draw it
-    ASSERT_TRUE(GpuEnvironment::runFrames([&ps](){ return ps.getParticleCount() >= 50; }, 20000)) << ps.getParticleCount();
-    int frames = 0;
-    ASSERT_TRUE(GpuEnvironment::runFrames([&frames](){ return ++frames >= 5; }));
-    Framebuffer& target = GpuEnvironment::target();
-    const int width = (int)target.getWidth(), height = (int)target.getHeight();
-    std::vector<uint8_t> rgba;
-    ASSERT_TRUE(readTexture(target.getRender().getColorTexture(), width, height, rgba));
-    int lit = 0;
-    for (size_t i = 0; i < rgba.size(); i += 4){
-        if (rgba[i] > 120) lit++;
-    }
-    EXPECT_GT(lit, 100) << "its particles are drawn";
-}
-
 TEST_F(ParticlesGpu, DeathSubEmitterChildrenDraw){
     JASPER_REQUIRE_GPU();
     // BF23 F1: the parents die at 0.5 s, so at 1.5 s all that is left on screen is the children
@@ -538,8 +510,9 @@ TEST_F(ParticlesGpu, EditingAChildsFileShowsOnScreen){
 
 TEST_F(ParticlesGpu, ASystemPlaysAgainAfterTheViewComesBack){
     JASPER_REQUIRE_GPU();
-    // Android's pause under low memory, or a lost context: the scenes destroy their systems and
-    // keep their components
+    // Play on awake, with no seek, before and after a lost context destroys the systems.
+    ParticleClockRestore clocks;
+    Engine::setFixedDeltatime(1.0 / 60.0);
     systems.push_back(std::make_unique<ParticleSystem>(&scene));
     ParticleSystem& ps = *systems.back();
     ps.setPosition(Vector3(0.0f, 1.0f, 0.0f));
@@ -548,25 +521,27 @@ TEST_F(ParticlesGpu, ASystemPlaysAgainAfterTheViewComesBack){
         {"type": "emission", "rateOverTime": 400},
         {"type": "renderer", "renderMode": "billboard", "blend": "additive"}]})"));
     Scene* current = &scene;
-    ASSERT_TRUE(GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
-    ASSERT_TRUE(GpuEnvironment::runFrames([&ps](){ return ps.getParticleCount() >= 50; }, 20000)) << ps.getParticleCount();
+    auto expectParticles = [&]() {
+        ASSERT_TRUE(GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
+        ASSERT_TRUE(GpuEnvironment::runFrames([&ps](){ return ps.getParticleCount() >= 50; }, 20000)) << ps.getParticleCount();
+        int frames = 0;
+        ASSERT_TRUE(GpuEnvironment::runFrames([&frames](){ return ++frames >= 5; }));
+        Framebuffer& target = GpuEnvironment::target();
+        const int width = (int)target.getWidth(), height = (int)target.getHeight();
+        std::vector<uint8_t> rgba;
+        ASSERT_TRUE(readTexture(target.getRender().getColorTexture(), width, height, rgba));
+        int lit = 0;
+        for (size_t i = 0; i < rgba.size(); i += 4){
+            if (rgba[i] > 120) lit++;
+        }
+        EXPECT_GT(lit, 100) << "its particles are drawn";
+    };
+    ASSERT_NO_FATAL_FAILURE(expectParticles());
 
     Engine::systemViewDestroyed();
     Engine::systemViewLoaded();
     Engine::systemViewChanged();
-    ASSERT_TRUE(GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
-    ASSERT_TRUE(GpuEnvironment::runFrames([&ps](){ return ps.getParticleCount() >= 50; }, 20000)) << ps.getParticleCount();
-    int frames = 0;
-    ASSERT_TRUE(GpuEnvironment::runFrames([&frames](){ return ++frames >= 5; }));
-    Framebuffer& target = GpuEnvironment::target();
-    const int width = (int)target.getWidth(), height = (int)target.getHeight();
-    std::vector<uint8_t> rgba;
-    ASSERT_TRUE(readTexture(target.getRender().getColorTexture(), width, height, rgba));
-    int lit = 0;
-    for (size_t i = 0; i < rgba.size(); i += 4){
-        if (rgba[i] > 120) lit++;
-    }
-    EXPECT_GT(lit, 100) << "its particles are drawn again";
+    expectParticles();
 }
 
 // ---------------------------------------------------------------- S91 (docs/specs/S91-effect-authoring.md)

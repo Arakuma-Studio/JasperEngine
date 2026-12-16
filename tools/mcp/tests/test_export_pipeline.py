@@ -104,7 +104,9 @@ def saved_keys(path: Path) -> list[dict]:
     return yaml.safe_load(path.read_text()).get("shaderKeys") or []
 
 
-async def test_prepare(ed: Editor):
+async def test_failed_copy_fails_the_export(ed: Editor):
+    """A destination that exists as a folder where a file goes: the copy fails, and so does the
+    export, naming the file (before: success, the file missing from the game)"""
     await ed.call("create_entity", name="Box", type="cube")
     # named before its first save, so its file is scenes/Main.scene
     await ed.call("rename_scene", name="Main")
@@ -120,10 +122,6 @@ async def test_prepare(ed: Editor):
     await ed.call("write_file", path="inc/Util.h", content="#pragma once\n")
     ed.check((ed.project / "scenes" / "Main.scene").is_file(), f"the scene file: {sorted(p.name for p in ed.project.rglob('*.scene'))}")
 
-
-async def test_failed_copy_fails_the_export(ed: Editor):
-    """A destination that exists as a folder where a file goes: the copy fails, and so does the
-    export, naming the file (before: success, the file missing from the game)"""
     for rel in ("project/assets/ui/level.bin", "project/lua/Game.lua", "project/scripts/inc/Util.h", "project/main.cpp"):
         out = ed.scratch.root / ("blocked-" + rel.replace("/", "_"))
         (out / rel).mkdir(parents=True)

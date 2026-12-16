@@ -207,7 +207,7 @@ def vat_text(ed: Editor, name: str = "quad.vat") -> dict:
     return json.loads((ed.project / "assets" / "vat" / name).read_text())
 
 
-async def test_setup(ed: Editor):
+async def test_generated_badge_and_drop_into_the_scene(ed: Editor):
     if not shutil.which("xdotool"):
         ed.fail("xdotool is needed for the real-input UI tests (apt install xdotool)")
     # the project is made after initialize: a folder written into it first races its creation
@@ -222,8 +222,6 @@ async def test_setup(ed: Editor):
     await ed.call("create_scene", name="Crowds", type="3d")
     await ed.call("wait", frames=10)
 
-
-async def test_generated_badge_and_drop_into_the_scene(ed: Editor):
     ui = Ui(ed)
     await ui.project_file("quad.vat.glb")
     badge = await ed.ui_rect("project.generated.quad.vat.glb")

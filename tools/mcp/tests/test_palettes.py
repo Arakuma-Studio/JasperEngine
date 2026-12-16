@@ -1,7 +1,6 @@
 """edit_palette (docs/specs/S43-palettes.md R7-R9, R39, AC3, AC4, AC16, AC20; editor/mcp/tools/PaletteTools.cpp),
 on a new project:
 
-- the pixel_art group is hidden by default and listed once tool_groups enables it;
 - the project's assets directory is `assets/` (the fixtures' layout: `path` is project-relative, `asset_path` is
   relative to the assets directory);
 - Lospec (AC3) through the recorded mirror (tools/mcp/tests/fixtures/lospec-mirror, copied to a scratch folder the
@@ -65,22 +64,11 @@ def ramp_hexes(palette: dict, name: str) -> list[str]:
     return [palette["colors"][i] for i in ramp["colors"]]
 
 
-async def test_setup(ed: Editor):
+async def test_lospec(ed: Editor):
     await ed.call("get_project_summary")  # the new project is made by then
     (ed.project / "assets").mkdir(exist_ok=True)
     await ed.call("set_project_settings", values={"editor.assets_dir": "assets"})
-    ed.check_eq((await ed.call("get_project_summary"))["assets_dir"], "assets")
 
-
-async def test_group_hidden_until_enabled(ed: Editor):
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("edit_palette" not in default and "apply_palette" not in default, "pixel_art is hidden by default")
-    await ed.call("tool_groups", enable=["pixel_art"])
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check("edit_palette" in listed and "apply_palette" in listed, "listed once tool_groups enables pixel_art")
-
-
-async def test_lospec(ed: Editor):
     target = ed.project / "assets" / "Palettes" / "endesga-32.palette"
     preview = await ed.call("edit_palette", {"from": {"lospec": "endesga-32"}}, timeout=120)
     ed.check(not target.exists(), "a Lospec preview writes nothing")

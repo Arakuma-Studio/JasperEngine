@@ -39,11 +39,8 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
-#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <functional>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -447,49 +444,6 @@ TEST(TextureDataPoolThreadsGpu, TheRenderQueuesCleanupsComeFromAnotherThreadDuri
     for (int frame = 0; frame < 8; frame++)
         SystemRender::executeQueue();
     EXPECT_GT(ran.load(), 0);
-    EXPECT_NO_ENGINE_ERRORS();
-}
-
-// What the pools' lock costs (it is taken by a lookup a model's load or a binding makes): nanoseconds
-// per lookup among 2000 ids, printed as [bench] lines (docs/textures.md, Measurements): the map
-// lookup as it was without a lock, the same with an uncontended lock, and the pools' own.
-TEST(TextureDataPoolBench, Lookup){
-    constexpr int ids = 2000;
-    constexpr int lookups = 2000000;
-    std::vector<std::string> names;
-    std::map<std::string, std::shared_ptr<std::array<TextureData, 6>>> plain;
-    for (int i = 0; i < ids; i++){
-        names.push_back("models/some-folder/some-model.glb|gltf-image|" + std::to_string(i));
-        std::shared_ptr<std::array<TextureData, 6>> image = onePixelImage((uint8_t)i);
-        plain[names.back()] = image;
-        TextureDataPool::replace(names.back(), image);
-    }
-    const auto measure = [&](const char* what, const std::function<bool(const std::string&)>& lookup){
-        const auto start = std::chrono::steady_clock::now();
-        int found = 0;
-        for (int i = 0; i < lookups; i++)
-            found += lookup(names[(size_t)(i * 7) % names.size()]) ? 1 : 0;
-        const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - start).count() / lookups;
-        printf("[bench] %s: %.1f ns per lookup (%d found)\n", what, ns, found);
-    };
-    std::mutex mutex;
-    for (int run = 0; run < 3; run++){
-        measure("map, no lock", [&](const std::string& id){
-            auto it = plain.find(id);
-            std::shared_ptr<std::array<TextureData, 6>> copy = it != plain.end() ? it->second : nullptr;
-            return copy != nullptr;
-        });
-        measure("map, uncontended lock", [&](const std::string& id){
-            std::lock_guard<std::mutex> lock(mutex);
-            auto it = plain.find(id);
-            std::shared_ptr<std::array<TextureData, 6>> copy = it != plain.end() ? it->second : nullptr;
-            return copy != nullptr;
-        });
-        measure("TextureDataPool::get", [](const std::string& id){ return TextureDataPool::get(id) != nullptr; });
-        measure("TexturePool::get (a miss)", [](const std::string& id){ return TexturePool::get(id) != nullptr; });
-    }
-    for (const std::string& name : names)
-        TextureDataPool::invalidate(name);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

@@ -59,6 +59,7 @@ TEST_F(LoadingSceneStartTest, CoversTheStartScene) {
     EXPECT_EQ(Engine::getBaseScene(), loading) << "with no main scene yet it draws as the base (it clears the frame)";
 
     ASSERT_TRUE(runUntilStarted(60));
+    EXPECT_FALSE(logged("rror")) << "frames without a main scene log nothing";
     for (int i = 0; i < 60 && SceneManager::isLoading(); i++) frame();
     EXPECT_EQ(Engine::getBaseScene(), start);
     const std::vector<Scene*> layers = Engine::getSceneLayers();
@@ -78,15 +79,9 @@ TEST_F(LoadingSceneStartTest, StartStackWithTheLoadingSceneIsNotCovered) {
     // the start scene is the loading scene itself: nothing to cover it with
     ASSERT_TRUE(SceneManager::setLoadingScene("Start"));
     ASSERT_TRUE(SceneManager::loadScene("Start"));
+    ASSERT_NE(start, nullptr);
+    EXPECT_FALSE(SceneManager::isLoadPending());
     EXPECT_EQ(Engine::getMainScene(), start);
-}
-
-TEST_F(LoadingSceneStartTest, NoErrorsWhileCovering) {
-    registerStartAndLoading();
-    ASSERT_TRUE(SceneManager::setLoadingScene("Loading"));
-    ASSERT_TRUE(SceneManager::loadScene("Start"));
-    ASSERT_TRUE(runUntilStarted(60));
-    EXPECT_FALSE(logged("rror")) << "frames without a main scene log nothing";
 }
 
 }  // namespace LoadingSceneStartTest_cpp

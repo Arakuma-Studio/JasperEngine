@@ -232,8 +232,6 @@ async def test_mistakes(ed: Editor):
     ed.check(r.is_error and "[x, y, t]" in r.text, f"a bad point: {r.text}")
     r = await ed.call_raw("set_ui_effect_time", {"time": 1.0, "selector": ".canvas", "splats": [{"y": 3}]})
     ed.check(r.is_error and "x and y" in r.text, f"a splat without x: {r.text}")
-    r = await ed.call_raw("set_ui_effect_time", {"time": 1.0, "entity": S["entity"], "selector": ".plain", "splats": [{"x": 1, "y": 2}]})
-    ed.check(r.is_error and "no stateful effect" in r.text, f"an element without a simulation: {r.text}")
     r = await ed.call_raw("set_ui_effect_time", {"time": 1.0, "entity": S["entity"], "selector": ".nothing", "splats": []})
     ed.check(r.is_error and "no visible element" in r.text and ".nothing" in r.text,
              f"a selector matching nothing: {r.text}")

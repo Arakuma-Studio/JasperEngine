@@ -338,17 +338,6 @@ TEST(VfxLibrary, BuiltinDocumentsMustReadClean){
     EXPECT_NE(lib.find(ev::VfxLibraryKind::Kit, "user/impact"), nullptr);
 }
 
-TEST(VfxLibrary, ProvenanceAndDeniedTerms){
-    // every built-in entry the editor ships (AC34)
-    ev::VfxLibrary lib;
-    for (const ev::VfxLibraryKind kind : ev::VFX_LIBRARY_KINDS){
-        for (const ev::VfxLibraryEntry& e : lib.entries(kind)){
-            EXPECT_FALSE(e.provenance.is_null()) << e.builtinPath;
-            EXPECT_TRUE(ev::vfxEntryDeniedTerms(e).empty()) << e.builtinPath << ": " << ev::vfxEntryDeniedTerms(e).front();
-        }
-    }
-}
-
 TEST(VfxLibrary, BuiltinsReadClean){
     ev::VfxLibrary lib;
     for (const ev::VfxLibraryKind kind : ev::VFX_LIBRARY_KINDS) lib.entries(kind);

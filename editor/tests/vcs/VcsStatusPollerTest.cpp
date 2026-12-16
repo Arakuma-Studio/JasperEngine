@@ -40,16 +40,6 @@ namespace {
 
 }
 
-TEST(VcsStatusPoller, PollsOnceAtStart) {
-    std::atomic<int> polls{0};
-    VcsStatusPoller poller;
-    poller.setIntervalSeconds(kNeverSeconds);
-    poller.start("je-vcs-test", [&polls] { ++polls; });
-    EXPECT_TRUE(waitForPolls(polls, 1));
-    EXPECT_FALSE(poller.isStopping());
-    poller.stop();
-}
-
 TEST(VcsStatusPoller, WakePollsBeforeTheInterval) {
     std::atomic<int> polls{0};
     VcsStatusPoller poller;
@@ -88,12 +78,13 @@ TEST(VcsStatusPoller, StopJoinsAndIgnoresLaterWakes) {
     poller.setIntervalSeconds(kNeverSeconds);
     poller.start("je-vcs-test", [&polls] { ++polls; });
     ASSERT_TRUE(waitForPolls(polls, 1));
+    EXPECT_FALSE(poller.isStopping());
     poller.stop();
     EXPECT_TRUE(poller.isStopping());
     EXPECT_FALSE(poller.isRunning());
     const int pollsAtStop = polls.load();
     poller.wake();
-    std::this_thread::sleep_for(kSettleTime);
+    EXPECT_FALSE(poller.isRunning());
     EXPECT_EQ(polls.load(), pollsAtStop);
 }
 
@@ -132,10 +123,10 @@ TEST(VcsStatusPoller, ThrowingPollIsLoggedAndPollingContinues) {
 
 TEST(VcsStatusPoller, NonPositiveIntervalRestoresTheDefault) {
     VcsStatusPoller poller;
-    poller.setIntervalSeconds(0);
-    EXPECT_EQ(poller.getIntervalSeconds(), VcsStatusPoller::kDefaultIntervalSeconds);
     poller.setIntervalSeconds(30);
     EXPECT_EQ(poller.getIntervalSeconds(), 30);
+    poller.setIntervalSeconds(0);
+    EXPECT_EQ(poller.getIntervalSeconds(), VcsStatusPoller::kDefaultIntervalSeconds);
 }
 
 }  // namespace VcsStatusPollerTest_cpp

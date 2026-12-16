@@ -288,10 +288,6 @@ class ShardExitTest(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.editor_env(), [])
 
-    def test_a_passed_shard_passes_after_the_fetcher_ended(self):
-        p = self.shard("0")
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-
     def test_a_passed_shard_passes_and_stops_a_fetcher_still_waiting(self):
         t0 = time.monotonic()
         p = self.shard("30")
@@ -343,14 +339,12 @@ class NightlyWiringTest(unittest.TestCase):
         first = players.index("name: Build the full release runtime")
         self.assertIn("PLAYER_FLAVOURS=release PLAYER_VARIANTS=full ", players[first:players.index(early)])
         self.assertLess(players.index(early), players.index("name: Build the other runtimes"))
-        # (not a player-archives-* artifact: the release's hashes and assets take those, and would take it twice)
-        self.assertFalse(early.split(": ")[1].startswith("player-archives-"))
-        # and its engine library archive with it (S102 AC8), not an enginelib-archives-* one for the same reason
+        # The release takes player-archives-* and enginelib-archives-* into its hashes and assets.
+        # The early artifacts must use distinct names so the release takes each archive once.
         lib = "name: enginelib-full-release-linux-${{ matrix.backend }}\n"
         self.assertIn(lib + "          path: build/enginelibs/archives/jasperengine-enginelib-linux-x64-${{ matrix.backend }}-release-"
                       "${{ inputs.version }}.zip\n", players)
         self.assertLess(players.index(lib), players.index("name: Build the other runtimes"))
-        self.assertFalse(lib.split(": ")[1].startswith("enginelib-archives-"))
         # (the caller's job name prefixes the reusable workflow's: "Nightly release / Players (Linux glcore)")
         self.assertIn("\n  release:\n    name: Nightly release\n", self.nightly)
 

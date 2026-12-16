@@ -1,7 +1,7 @@
 """S20 particles through MCP (docs/specs/S20-particles.md R30, AC15): every tool of the particles group, their
 error paths (an invalid patch comes back with its diagnostics, an unknown module, a playing scene),
 create_particles on the new component, a capture at a seeked time against its golden
-(golden/particles/capture_t2.png; JASPER_PARTICLES_UPDATE_GOLDEN=1 writes it) and the tool group.
+(golden/particles/capture_t2.png; JASPER_PARTICLES_UPDATE_GOLDEN=1 writes it).
 
 Runs in one new empty project; tests run in order and share the editor.
 
@@ -29,10 +29,6 @@ CI = True
 EDITOR = {"create": True, "name": "Particles CI"}
 TIMEOUT = 1200
 
-TOOLS = ("create_particle_effect", "get_particle_effect", "edit_particle_effect", "add_particle_module",
-         "remove_particle_module", "set_particle_effect", "control_particles", "get_particle_stats", "capture_particles",
-         "get_particle_migration_report")
-
 HERO = harness.REPO / "tools" / "fixtures" / "pose-animation" / "assets" / "models" / "hero_animated.gltf"
 GOLDEN_DIR = harness.REPO / "tools" / "mcp" / "tests" / "golden" / "particles"
 UPDATE_GOLDEN = os.environ.get("JASPER_PARTICLES_UPDATE_GOLDEN") == "1"
@@ -55,17 +51,6 @@ async def setup(ed: Editor) -> dict:
     fire = await ed.call("create_particles", scene=S["scene"], name="Fire", preset="fire", position=[0, 0, 0])
     S["fire"] = fire["particle_system"]["id"]
     return S
-
-
-async def test_group(ed: Editor):
-    """The particles tools are the particles group's: hidden by default, listed once enabled."""
-    ed.require_tools("tool_groups", *TOOLS)
-    await ed.call("tool_groups", disable=["particles"])
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check(not default & set(TOOLS), f"hidden by default: {sorted(default & set(TOOLS))}")
-    await ed.call("tool_groups", enable=["particles"])
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check(set(TOOLS) <= listed, f"listed once enabled: {sorted(set(TOOLS) - listed)}")
 
 
 async def test_create_particles(ed: Editor):

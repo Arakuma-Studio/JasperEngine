@@ -1,7 +1,6 @@
 """S91 agent side (docs/specs/S91-effect-authoring.md R12, R26-R31, R33; AC10-AC13): preview_particle_effect and
 bake_particle_sheet, the small extensions (dry_run, module_fields, with_children) and check --particles.
 
-- the group: both tools hidden until the particles group is enabled;
 - determinism (AC11): the same request twice gives the same filmstrip bytes and state_hash; capacity_hit fails on a
   burst over Max Particles (and passes under it), invisible fails on an empty effect, fail_on makes an error result;
 - overdraw (AC12): the analytic layers agree with the GPU heat row (overdraw_map) at the cells within 10%;
@@ -31,7 +30,6 @@ CI = True
 EDITOR = {"create": True, "name": "Particle Preview CI"}
 TIMEOUT = 1500
 
-TOOLS = ("preview_particle_effect", "bake_particle_sheet")
 HERO = harness.REPO / "tools" / "fixtures" / "pose-animation" / "assets" / "models" / "hero_animated.gltf"
 CHECK_KEYS = {"id", "kind", "status", "round", "measured", "threshold", "threshold_source", "limited_by", "at", "fix_hint", "method"}
 
@@ -57,17 +55,6 @@ def check_of(result: dict, check_id: str) -> dict:
         if check["id"] == check_id:
             return check
     raise harness.TestFailure(f"no check {check_id} in {[c['id'] for c in result['checks']]}")
-
-
-async def test_group(ed: Editor):
-    """Hidden by default, listed once the particles group is enabled."""
-    ed.require_tools("tool_groups", *TOOLS)
-    await ed.call("tool_groups", disable=["particles"])
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check(not default & set(TOOLS), f"hidden by default: {sorted(default & set(TOOLS))}")
-    await ed.call("tool_groups", enable=["particles"])
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check(set(TOOLS) <= listed, f"listed once enabled: {sorted(set(TOOLS) - listed)}")
 
 
 async def test_same_request_same_bytes_and_capacity(ed: Editor):

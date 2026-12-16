@@ -8,7 +8,7 @@
 #include "diag/HangWatchdog.h"
 #include "support/AllocationCounter.h"
 #include "jobs/JobSystem.h"
-#include "jobs/detail/TimedWait.h"
+#include "jobs/Primitives.h"
 
 #include <gtest/gtest.h>
 #if defined(_WIN32)
@@ -24,7 +24,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -41,8 +40,8 @@ __declspec(noinline)
 #else
 __attribute__((noinline))
 #endif
-void stallFunctionOfTheTest(int ms) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+void stallFunctionOfTheTest(jobs::Event& reported) {
+    reported.waitFor(700.0);
     std::atomic_signal_fence(std::memory_order_seq_cst);
 }
 
@@ -110,46 +109,45 @@ namespace {
 }
 
 TEST(HangWatchdog, InjectedStallReports) {
-    std::mutex mutex;
-    std::condition_variable recovered;
+    jobs::Event reported, sampled, recovered;
     std::vector<HangReport> reports;
     size_t recoveries = 0;
+    bool sawUnresponsive = false;
     WatchdogConfig config;
     config.thresholdMs = 200;
     config.pollMs = 20;
     config.onReport = [&](const HangReport& report) {
-        std::lock_guard<std::mutex> lock(mutex);
-        if (report.recovered) recoveries++;
-        else reports.push_back(report);
-        recovered.notify_all();
+        if (report.recovered) {
+            recoveries++;
+            recovered.set();
+        } else {
+            reports.push_back(report);
+            sawUnresponsive = !watchdog::health().responsive;
+            reported.set();
+            // The main thread must be able to report recovery before the next poll.
+            sampled.wait();
+        }
     };
     watchdog::start(config);
-    // (Windows: the stack names its frames once the symbols loaded beside the watchdog)
-    ASSERT_TRUE(watchdog::detail::waitForSymbolsForTest(std::chrono::seconds(120)));
-    for (int i = 0; i < 4; i++) {
-        heartbeat();
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    // On Windows the stack names its frames once the symbols have loaded.
+    const bool ready = watchdog::detail::waitForSymbolsForTest(std::chrono::seconds(120));
+    if (!ready) {
+        sampled.set();
+        watchdog::stop();
     }
-    bool sawUnresponsive = false;
-    std::thread asker([&]() {
-        std::this_thread::sleep_for(std::chrono::milliseconds(450));
-        sawUnresponsive = !watchdog::health().responsive;
-    });
+    ASSERT_TRUE(ready);
     {
         PhaseScope phase("test:stall");
-        stallFunctionOfTheTest(700);
+        heartbeat();
+        stallFunctionOfTheTest(reported);
     }
-    asker.join();
+    const HealthSnapshot stalled = watchdog::health();
     heartbeat();
-    {
-        std::unique_lock<std::mutex> lock(mutex);
-        // Scheduling under a concurrent native build can exceed a fixed 100 ms
-        // sleep. Wait for the observed recovery, with a bounded failure deadline.
-        jobs::detail::timedWait(recovered, lock, std::chrono::seconds(1), [&] { return recoveries != 0; });
-    }
+    const HealthSnapshot alive = watchdog::health();
+    sampled.set();
+    recovered.waitFor(1000.0);
     watchdog::stop();
 
-    std::lock_guard<std::mutex> lock(mutex);
     ASSERT_EQ(reports.size(), 1u);
     EXPECT_GE(reports[0].stalledMs, 200u);
     EXPECT_EQ(reports[0].phase, "test:stall");
@@ -157,6 +155,10 @@ TEST(HangWatchdog, InjectedStallReports) {
     EXPECT_NE(reports[0].text.find("stack:\n"), std::string::npos);
     EXPECT_NE(reports[0].text.find("stallFunctionOfTheTest"), std::string::npos) << reports[0].text;
     EXPECT_EQ(recoveries, 1u);
+    EXPECT_FALSE(stalled.responsive);
+    EXPECT_GE(stalled.stalledMs, 200u);
+    EXPECT_TRUE(alive.responsive) << "the main thread beat again: alive before the watchdog polls";
+    EXPECT_EQ(alive.stalledMs, 0u);
     EXPECT_TRUE(sawUnresponsive) << "health() answers from another thread while the main thread stalls";
 }
 
@@ -454,25 +456,6 @@ TEST(HangWatchdog, DisabledByEnvironmentStartsNoThread) {
     watchdog::stop();
     EXPECT_FALSE(running);
     EXPECT_FALSE(watchdog::health().enabled);
-}
-
-TEST(HangWatchdog, HealthSeesABeatBeforeTheNextPoll) {
-    WatchdogConfig config;
-    config.thresholdMs = 200;
-    config.pollMs = 0;
-    watchdog::start(config);
-    heartbeat();
-    watchdog::poll();
-    stallFunctionOfTheTest(300);
-    watchdog::poll();
-    const HealthSnapshot stalled = watchdog::health();
-    heartbeat();
-    const HealthSnapshot alive = watchdog::health();
-    watchdog::stop();
-    EXPECT_FALSE(stalled.responsive);
-    EXPECT_GE(stalled.stalledMs, 200u);
-    EXPECT_TRUE(alive.responsive) << "the main thread beat again: alive before the watchdog polls";
-    EXPECT_EQ(alive.stalledMs, 0u);
 }
 
 #if defined(_WIN32)

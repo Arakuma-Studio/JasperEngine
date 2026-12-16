@@ -192,13 +192,6 @@ async def test_settings_that_stop_fitting_show_as_a_note(ed: Editor):
     ed.check(note and "gain_db" in note[0]["text"], f"a section that does not read: {item['notes']}")
 
 
-async def test_group_is_hidden_until_enabled(ed: Editor):
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check("set_audio_import_settings" not in listed and "analyze_audio" not in listed, "group audio is not in a new session's list")
-    every = {t.name for t in await ed.tools()}
-    ed.check({"set_audio_import_settings", "analyze_audio"} <= every, "listed once group audio is on")
-
-
 # -- Force To Mono (build-size-tools R15-R20, R34, R36)
 
 

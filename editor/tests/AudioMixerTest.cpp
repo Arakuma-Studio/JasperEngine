@@ -45,14 +45,11 @@
 #include "soloud.h"
 #include "audio/AudioTap.h"
 #include "soloud_wav.h"
-#include "support/AllocationCounter.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <fstream>
 #include <functional>
 #include <memory>
@@ -2077,7 +2074,6 @@ TEST_F(AudioSourceTest, ASilentOrDisabledSourceIsNotPlacedNorRouted) {
     audioMixerWriteTone(root / "assets" / "short.wav", 0.1);
     AudioConfig config;
     config.maxVoices = 1000;
-    // (all of them mixed, as the bench's table was measured)
     config.maxRealVoices = 255;
     AudioSystem::configure(config);
     loadMusicMixer();
@@ -2120,7 +2116,6 @@ TEST_F(AudioSourceTest, ASilentOrDisabledSourceCastsNoOcclusionRay) {
     audioMixerWriteTone(root / "assets" / "short.wav", 0.1);
     AudioConfig config;
     config.maxVoices = 1000;
-    // (all of them mixed, as the bench's table was measured)
     config.maxRealVoices = 255;
     AudioSystem::configure(config);
     camera(scene, CameraType::CAMERA_PERSPECTIVE, Vector3(0, 0, 0), Vector3(0, 0, -1));
@@ -2262,164 +2257,6 @@ TEST_F(AudioSourceTest, AMixerGroupChangedWhileSilentAppliesAtPlay) {
     ASSERT_NE(handle, 0u);
     EXPECT_EQ(AudioSystem::getGroupVoices("9b51c0de"), std::vector<unsigned int>{handle});
     EXPECT_TRUE(AudioSystem::getGroupVoices("5fx00001").empty());
-}
-
-// ================================================================== AudioIdleSourcesBench
-
-namespace {
-
-    // What sources that do not play cost a frame (a Unity report: 500 ended sources on a mixer
-    // group kept costing until disabled): the scene's audio update, its late pass, the mixer's
-    // frame (the null driver mixes it here) and one 512-frame block of SoLoud's mix, the device
-    // callback's work. Medians over the frames; printed, never asserted.
-    class AudioIdleSourcesBench : public AudioFixture {
-    protected:
-        enum class Idle { NeverPlayed, Ended, Stopped, Disabled, Inactive, Playing };
-
-        struct Cost {
-            double update = 0.0;
-            double late = 0.0;
-            double mix = 0.0;
-            double block = 0.0;
-            double allocations = 0.0;
-            unsigned int voices = 0;
-            unsigned int soloudActive = 0;
-        };
-
-        static double median(std::vector<double> values) {
-            if (values.empty()) return 0.0;
-            std::sort(values.begin(), values.end());
-            return values[values.size() / 2];
-        }
-
-        Cost measure(int count, Idle idle, bool is3D, const std::string& group, bool moving, bool occlusion = false) {
-            Engine::removeScene(scene);
-            delete scene;
-            AudioSystem::stopAll();
-            scene = new Scene();
-            Engine::setScene(scene);
-            // (a scene without sources does not open the output; the block below mixes it)
-            EXPECT_TRUE(AudioSystem::init());
-            if (is3D) camera(scene, CameraType::CAMERA_PERSPECTIVE, Vector3(0, 0, 0), Vector3(0, 0, -1));
-
-            std::vector<AudioSource> sources;
-            sources.reserve((size_t)count);
-            for (int i = 0; i < count; i++) {
-                AudioSource sound = is3D ? AudioSource(scene, true) : AudioSource(scene);
-                sound.loadSound("short.wav");
-                if (!group.empty()) sound.setOutputGroup(group);
-                if (is3D) place(sound, Vector3((float)(i % 20), 0.0f, -5.0f - (float)(i / 20)));
-                sound.setLooping(idle == Idle::Playing);
-                sound.getComponent<AudioSourceComponent>().occlusion = occlusion;
-                sources.push_back(std::move(sound));
-            }
-#ifdef JASPERENGINE_PHYSICS_3D
-            // a wall between the listener and every source: their rays hit it
-            if (occlusion) idleSourcesWall(scene, -3.0f);
-#endif
-            if (idle == Idle::Ended || idle == Idle::Stopped || idle == Idle::Playing) {
-                for (AudioSource& sound : sources) sound.play();
-            }
-            step(0.02);
-            if (idle == Idle::Stopped) {
-                for (AudioSource& sound : sources) sound.stop();
-            }
-            if (idle == Idle::Disabled) {
-                for (AudioSource& sound : sources) sound.setEnabled(false);
-            }
-            if (idle == Idle::Inactive) {
-                for (AudioSource& sound : sources) sound.setActive(false);
-            }
-            // the 0.1 s clip ends by itself well within this
-            run(1.0);
-            if (idle != Idle::Playing) {
-                int playing = 0;
-                for (AudioSource& sound : sources) playing += sound.isPlaying() ? 1 : 0;
-                EXPECT_EQ(playing, 0);
-            }
-
-            using Clock = std::chrono::steady_clock;
-            auto micros = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::micro>(b - a).count(); };
-            std::shared_ptr<AudioSystem> system = scene->getSystem<AudioSystem>();
-            std::vector<double> update, late, mix, allocations;
-            const double dt = 1.0 / 60.0;
-            for (int frame = 0; frame < 300; frame++) {
-                if (moving) {
-                    for (AudioSource& sound : sources) sound.getComponent<Transform>().worldPosition.x += 0.01f;
-                }
-                const auto t0 = Clock::now();
-                AudioMixer::update(dt, dt);
-                const auto t1 = Clock::now();
-                testsupport::ThreadAllocationCount counted;
-                system->update(dt);
-                const uint64_t allocated = counted.count();
-                const auto t2 = Clock::now();
-                system->updateLate(false);
-                const auto t3 = Clock::now();
-                mix.push_back(micros(t0, t1));
-                update.push_back(micros(t1, t2));
-                late.push_back(micros(t2, t3));
-                allocations.push_back((double)allocated);
-            }
-            std::vector<float> buffer(512 * 2);
-            std::vector<double> blocks;
-            for (int i = 0; i < 300; i++) {
-                const auto t0 = Clock::now();
-                soloud().mix(buffer.data(), 512);
-                blocks.push_back(micros(t0, Clock::now()));
-            }
-            Cost cost;
-            cost.update = median(update);
-            cost.late = median(late);
-            cost.mix = median(mix);
-            cost.block = median(blocks);
-            cost.allocations = median(allocations);
-            cost.voices = AudioSystem::getVoiceCount();
-            cost.soloudActive = soloud().getActiveVoiceCount();
-            return cost;
-        }
-
-        void report(const char* name, const Cost& cost) {
-            std::printf("[bench] idle sources %-44s update %8.1f us  late %6.1f us  mixer frame %7.1f us  block %6.1f us  allocs %5.0f  voices %u  soloud active %u\n",
-                        name, cost.update, cost.late, cost.mix, cost.block, cost.allocations, cost.voices, cost.soloudActive);
-            std::fflush(stdout);
-        }
-    };
-
-}
-
-TEST_F(AudioIdleSourcesBench, IdleSourcesTable) {
-    audioMixerWriteTone(root / "assets" / "short.wav", 0.1);
-    AudioConfig config;
-    config.maxVoices = 1000;
-    // (all of them mixed, as the bench's table was measured)
-    config.maxRealVoices = 255;
-    AudioSystem::configure(config);
-    loadMusicMixer();
-    const int n = 500;
-    report("0 sources", measure(0, Idle::NeverPlayed, false, "SFX", false));
-    report("500 2D SFX never played", measure(n, Idle::NeverPlayed, false, "SFX", false));
-    report("500 2D SFX ended", measure(n, Idle::Ended, false, "SFX", false));
-    report("500 2D SFX stopped", measure(n, Idle::Stopped, false, "SFX", false));
-    report("500 2D SFX disabled", measure(n, Idle::Disabled, false, "SFX", false));
-    report("500 2D SFX inactive object", measure(n, Idle::Inactive, false, "SFX", false));
-    report("500 2D Master ended", measure(n, Idle::Ended, false, "", false));
-    report("500 2D Music (2 effects) ended", measure(n, Idle::Ended, false, "Music", false));
-    report("500 3D SFX never played", measure(n, Idle::NeverPlayed, true, "SFX", false));
-    report("500 3D SFX ended", measure(n, Idle::Ended, true, "SFX", false));
-    report("500 3D SFX stopped", measure(n, Idle::Stopped, true, "SFX", false));
-    report("500 3D SFX disabled", measure(n, Idle::Disabled, true, "SFX", false));
-    report("500 3D SFX ended, moving", measure(n, Idle::Ended, true, "SFX", true));
-    report("500 3D SFX disabled, moving", measure(n, Idle::Disabled, true, "SFX", true));
-    report("500 3D Music (2 effects) ended", measure(n, Idle::Ended, true, "Music", false));
-#ifdef JASPERENGINE_PHYSICS_3D
-    report("500 3D SFX occlusion never played", measure(n, Idle::NeverPlayed, true, "SFX", false, true));
-    report("500 3D SFX occlusion ended", measure(n, Idle::Ended, true, "SFX", false, true));
-    report("500 3D SFX occlusion disabled", measure(n, Idle::Disabled, true, "SFX", false, true));
-#endif
-    report("500 2D SFX looping (reference)", measure(n, Idle::Playing, false, "SFX", false));
-    report("500 3D SFX looping (reference)", measure(n, Idle::Playing, true, "SFX", false));
-    AudioSystem::configure(AudioConfig());
 }
 
 // ---- virtual voices: a voice SoLoud does not mix keeps its time ----------------------------------

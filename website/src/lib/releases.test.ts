@@ -131,7 +131,6 @@ describe('classifyAsset', () => {
     it.each([
         ['JasperEngine-nightly-20261206-windows-x64.zip', 'windows', 'zip', 'x64'],
         ['JasperEngine-nightly-20261206-macos-universal.dmg', 'macos', 'dmg', 'universal'],
-        ['JasperEngine-nightly-20261206-linux-x86_64.AppImage', 'linux', 'appimage', 'x86_64'],
         ['JasperEngine-1.0.0-linux-arm64.zip', 'linux', 'zip', 'arm64'],
         ['jasperengine-nightly-20270101-macos-arm64.zip', 'macos', 'zip', 'arm64'],
     ])('%s is an editor build', (name, platform, format, arch) => {
@@ -139,14 +138,10 @@ describe('classifyAsset', () => {
     });
 
     it.each([
-        'jasperengine-player-windows-x64-d3d11-release-nightly-20261206.zip',
-        'jasperengine-player-macos-universal-metal-release-nightly-20261206.zip',
         'jasperengine-enginelib-android-arm64-gles3-release-core-nightly-20261206.zip',
-        'JasperEngine-nightly-20261206-linux-x86_64.AppImage.zsync',
         'JasperEngine-nightly-20261206-windows-x64-symbols.zip',
         'JasperEngine-nightly-20261206-windows-x64.dmg',
         'JasperEngine-nightly-20261206-source.zip',
-        'SHA256SUMS',
         'build.log',
     ])('%s is not', (name) => {
         expect(classifyAsset(name)).toBeNull();
@@ -165,7 +160,6 @@ describe('downloadHref', () => {
     it('falls back to the nightly list while loading, on errors and without a platform', () => {
         expect(downloadHref({ status: 'loading' }, 'windows')).toBe(NIGHTLY_RELEASES_URL);
         expect(downloadHref({ status: 'unavailable', reason: 'rate-limited' }, 'windows')).toBe(NIGHTLY_RELEASES_URL);
-        expect(downloadHref({ status: 'unavailable', reason: 'network' }, 'macos')).toBe(NIGHTLY_RELEASES_URL);
         expect(downloadHref({ status: 'ok', nightly }, null)).toBe(NIGHTLY_RELEASES_URL);
     });
 

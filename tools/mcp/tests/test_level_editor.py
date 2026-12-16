@@ -268,7 +268,7 @@ async def exercise(ed: Editor, layout: str) -> None:
     ed.check_eq(await rects(ed), start, f"{layout}: undo takes the copy away")
 
 
-async def test_setup(ed: Editor):
+async def test_free_layout(ed: Editor):
     if not ed._xvfb or not ed._xvfb.display:
         skip("needs the harness Xvfb")
     await ed.call("tool_groups", enable=["tilemaps", "editor_ux"])
@@ -279,8 +279,6 @@ async def test_setup(ed: Editor):
     ui(ed).focus()
     await ui_input.frames(ed, 6)
 
-
-async def test_free_layout(ed: Editor):
     await exercise(ed, "free")
     # Free snaps to another Level's edge before a cell: 21 units up brings A's bottom 1 from B's top
     await select(ed, "A")

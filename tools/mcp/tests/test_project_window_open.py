@@ -76,23 +76,12 @@ async def focused(ed: Editor) -> str:
     return (await ed.call("editor_status"))["windows"]["focused"]
 
 
-async def test_setup(ed: Editor):
-    await ed.call("create_scene", name="Linked", type="3D", path="scenes/Linked")
-    await ed.call("create_entity", name="Ball", type="box")
-    await ed.call("create_material", path=MATERIAL, values={"baseColorFactor": [0.8, 0.2, 0.1, 1.0], "metallicFactor": 0.75})
-    await ed.call("link_material", entity="Ball", material=MATERIAL)
-    await ed.call("tool_groups", enable=["particles"])
-    await ed.call("create_particle_effect", path=EFFECT, preset="smoke")
-    await ed.call("sync_files")
-    STATE["material"] = (ed.project / MATERIAL).read_bytes()
-
-
 async def ball_exists(ed: Editor) -> bool:
     return not (await ed.call_raw("get_entity", {"entity": "Ball"})).is_error
 
 
 async def fresh(ed: Editor) -> None:
-    """The file and the linked Ball as test_setup left them: a failed test leaves neither broken for the next"""
+    """Restore the file and linked Ball after an earlier test failed."""
     file = ed.project / MATERIAL
     if file.read_bytes() != STATE["material"]:
         file.write_bytes(STATE["material"])
@@ -104,6 +93,14 @@ async def fresh(ed: Editor) -> None:
 
 
 async def test_double_click_material_shows_it_in_the_inspector(ed: Editor):
+    await ed.call("create_scene", name="Linked", type="3D", path="scenes/Linked")
+    await ed.call("create_entity", name="Ball", type="box")
+    await ed.call("create_material", path=MATERIAL, values={"baseColorFactor": [0.8, 0.2, 0.1, 1.0], "metallicFactor": 0.75})
+    await ed.call("link_material", entity="Ball", material=MATERIAL)
+    await ed.call("tool_groups", enable=["particles"])
+    await ed.call("create_particle_effect", path=EFFECT, preset="smoke")
+    await ed.call("sync_files")
+    STATE["material"] = (ed.project / MATERIAL).read_bytes()
     ui = Ui(ed)
     rect = await project_file(ui, "Shiny.material")
     ui.ed.check(await ui.double_click(centre(ui, rect), until=lambda: inspector_focused(ui.ed)), "the double click focuses the Inspector")

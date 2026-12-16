@@ -16,7 +16,7 @@ export interface Sponsor {
  * With fewer sponsors than this the strip is a still, centred row showing each logo once; from
  * this many on it becomes an endless marquee (a short list scrolling past would only repeat itself).
  */
-export const MARQUEE_MIN_SPONSORS = 5;
+const MARQUEE_MIN_SPONSORS = 5;
 
 export type SponsorLayout = 'row' | 'marquee';
 

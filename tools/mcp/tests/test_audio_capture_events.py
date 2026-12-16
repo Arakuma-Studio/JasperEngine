@@ -49,7 +49,7 @@ async def capture(ed: Editor):
     return made[0]
 
 
-async def test_setup(ed: Editor):
+async def test_lines_carry_the_event_fields(ed: Editor):
     for i in range(2):
         write_tone(ed.project / f"sounds/c{i}.wav", seconds=1.0, frequency=500.0 + 200.0 * i, rate=48000)
     await ed.call("sync_files")
@@ -61,8 +61,6 @@ async def test_setup(ed: Editor):
     await ed.call("create_script", kind="lua", name="EventDriver", content=DRIVER, entity="Driver", scene=STATE["scene"])
     await ed.call("save_scene", scene=STATE["scene"])
 
-
-async def test_lines_carry_the_event_fields(ed: Editor):
     session = await capture(ed)
     lines = read_jsonl(session / "events.jsonl")[1:]
     starts = [l for l in lines if l["kind"] == "voice_start" and l.get("event_path") == "events/limited.soundevent"]

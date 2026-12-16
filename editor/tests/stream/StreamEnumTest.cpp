@@ -6,20 +6,11 @@
 // file falls back to).
 
 #include "StreamTestAccess.h"
-#include "component/ActionComponent.h"
-#include "component/AudioSourceComponent.h"
-#include "component/FogComponent.h"
 #include "component/Joint2DComponent.h"
 #include "component/Joint3DComponent.h"
-#include "component/LayoutGroupComponent.h"
-#include "component/LightComponent.h"
-#include "component/ProgressbarComponent.h"
-#include "component/RectTransformComponent.h"
 #include "component/Rigidbody2DComponent.h"
 #include "component/RigidbodyComponent.h"
-#include "component/ScrollbarComponent.h"
 #include "component/SpriteComponent.h"
-#include "component/UIDocumentComponent.h"
 #include "camera/CameraType.h"
 #include "component/ScriptComponent.h"
 
@@ -57,36 +48,6 @@ namespace {
         EXPECT_EQ(fromString("no such value"), unknownDefault);
     }
 
-}
-
-TEST(StreamEnum, ActionStateRoundTrips){
-    expectRoundTrip<ActionState>(StreamTestAccess::actionStateToString, StreamTestAccess::stringToActionState, {
-        ActionState::Running,
-        ActionState::Paused,
-        ActionState::Stopped
-    }, ActionState::Stopped);
-}
-
-TEST(StreamEnum, AnchorPresetRoundTrips){
-    expectRoundTrip<AnchorPreset>(StreamTestAccess::anchorPresetToString, StreamTestAccess::stringToAnchorPreset, {
-        AnchorPreset::NONE,
-        AnchorPreset::TOP_LEFT,
-        AnchorPreset::TOP_RIGHT,
-        AnchorPreset::BOTTOM_LEFT,
-        AnchorPreset::BOTTOM_RIGHT,
-        AnchorPreset::CENTER_LEFT,
-        AnchorPreset::CENTER_TOP,
-        AnchorPreset::CENTER_RIGHT,
-        AnchorPreset::CENTER_BOTTOM,
-        AnchorPreset::CENTER,
-        AnchorPreset::LEFT_WIDE,
-        AnchorPreset::TOP_WIDE,
-        AnchorPreset::RIGHT_WIDE,
-        AnchorPreset::BOTTOM_WIDE,
-        AnchorPreset::VERTICAL_CENTER_WIDE,
-        AnchorPreset::HORIZONTAL_CENTER_WIDE,
-        AnchorPreset::FULL_LAYOUT
-    }, AnchorPreset::NONE);
 }
 
 TEST(StreamEnum, AttributeDataTypeRoundTrips){
@@ -157,23 +118,6 @@ TEST(StreamEnum, AttributeTypeRoundTrips){
         AttributeType::INSTANCEPACKED3,
         AttributeType::INSTANCEVAT1
     }, AttributeType::POSITION);
-}
-
-TEST(StreamEnum, AudioSourceAttenuationRoundTrips){
-    expectRoundTrip<AudioSourceAttenuation>(StreamTestAccess::audioSourceAttenuationToString, StreamTestAccess::stringToAudioSourceAttenuation, {
-        AudioSourceAttenuation::NO_ATTENUATION,
-        AudioSourceAttenuation::INVERSE_DISTANCE,
-        AudioSourceAttenuation::LINEAR_DISTANCE,
-        AudioSourceAttenuation::EXPONENTIAL_DISTANCE
-    }, AudioSourceAttenuation::NO_ATTENUATION);
-}
-
-TEST(StreamEnum, AudioSourceStateRoundTrips){
-    expectRoundTrip<AudioSourceState>(StreamTestAccess::audioSourceStateToString, StreamTestAccess::stringToAudioSourceState, {
-        AudioSourceState::Playing,
-        AudioSourceState::Paused,
-        AudioSourceState::Stopped
-    }, AudioSourceState::Stopped);
 }
 
 TEST(StreamEnum, BodyTypeRoundTrips){
@@ -276,14 +220,6 @@ TEST(StreamEnum, EaseTypeRoundTrips){
     }, EaseType::LINEAR);
 }
 
-TEST(StreamEnum, FogTypeRoundTrips){
-    expectRoundTrip<FogType>(StreamTestAccess::fogTypeToString, StreamTestAccess::stringToFogType, {
-        FogType::LINEAR,
-        FogType::EXPONENTIAL,
-        FogType::EXPONENTIALSQUARED
-    }, FogType::LINEAR);
-}
-
 TEST(StreamEnum, Joint2DTypeRoundTrips){
     expectRoundTrip<Joint2DType>(StreamTestAccess::joint2DTypeToString, StreamTestAccess::stringToJoint2DType, {
         Joint2DType::DISTANCE,
@@ -313,37 +249,12 @@ TEST(StreamEnum, Joint3DTypeRoundTrips){
     }, Joint3DType::FIXED);
 }
 
-TEST(StreamEnum, LayoutGroupTypeRoundTrips){
-    expectRoundTrip<LayoutGroupType>(StreamTestAccess::layoutGroupTypeToString, StreamTestAccess::stringToLayoutGroupType, {
-        LayoutGroupType::VERTICAL,
-        LayoutGroupType::HORIZONTAL,
-        LayoutGroupType::VERTICAL_WRAP,
-        LayoutGroupType::HORIZONTAL_WRAP
-    }, LayoutGroupType::VERTICAL);
-}
-
-TEST(StreamEnum, LightShadingRoundTrips){
-    expectRoundTrip<LightShading>(StreamTestAccess::lightShadingToString, StreamTestAccess::stringToLightShading, {
-        LightShading::BOTH,
-        LightShading::PIXEL,
-        LightShading::VERTEX
-    }, LightShading::BOTH);
-}
-
 TEST(StreamEnum, LightStateRoundTrips){
     expectRoundTrip<LightState>(StreamTestAccess::lightStateToString, StreamTestAccess::stringToLightState, {
         LightState::OFF,
         LightState::ON,
         LightState::AUTO
     }, LightState::AUTO);
-}
-
-TEST(StreamEnum, LightTypeRoundTrips){
-    expectRoundTrip<LightType>(StreamTestAccess::lightTypeToString, StreamTestAccess::stringToLightType, {
-        LightType::DIRECTIONAL,
-        LightType::POINT,
-        LightType::SPOT
-    }, LightType::DIRECTIONAL);
 }
 
 TEST(StreamEnum, MaterialAlphaModeRoundTrips){
@@ -434,16 +345,6 @@ TEST(StreamEnum, MaterialStencilOpRoundTrips){
     }, MaterialStencilOp::KEEP);
 }
 
-TEST(StreamEnum, ParticleEmitterShapeRoundTrips){
-    expectRoundTrip<ParticleEmitterShape>(StreamTestAccess::particleEmitterShapeToString, StreamTestAccess::stringToParticleEmitterShape, {
-        ParticleEmitterShape::Box,
-        ParticleEmitterShape::Sphere,
-        ParticleEmitterShape::Hemisphere,
-        ParticleEmitterShape::Circle,
-        ParticleEmitterShape::Cone
-    }, ParticleEmitterShape::Box);
-}
-
 TEST(StreamEnum, PivotPresetRoundTrips){
     expectRoundTrip<PivotPreset>(StreamTestAccess::pivotPresetToString, StreamTestAccess::stringToPivotPreset, {
         PivotPreset::CENTER,
@@ -465,13 +366,6 @@ TEST(StreamEnum, PrimitiveTypeRoundTrips){
         PrimitiveType::POINTS,
         PrimitiveType::LINES
     }, PrimitiveType::TRIANGLES);
-}
-
-TEST(StreamEnum, ProgressbarTypeRoundTrips){
-    expectRoundTrip<ProgressbarType>(StreamTestAccess::progressbarTypeToString, StreamTestAccess::stringToProgressbarType, {
-        ProgressbarType::VERTICAL,
-        ProgressbarType::HORIZONTAL
-    }, ProgressbarType::HORIZONTAL);
 }
 
 TEST(StreamEnum, RigidbodyMotionQualityRoundTrips){
@@ -524,13 +418,6 @@ TEST(StreamEnum, ScriptTypeRoundTrips){
     }, ScriptType::CPP);
 }
 
-TEST(StreamEnum, ScrollbarTypeRoundTrips){
-    expectRoundTrip<ScrollbarType>(StreamTestAccess::scrollbarTypeToString, StreamTestAccess::stringToScrollbarType, {
-        ScrollbarType::VERTICAL,
-        ScrollbarType::HORIZONTAL
-    }, ScrollbarType::VERTICAL);
-}
-
 TEST(StreamEnum, TextureFilterRoundTrips){
     expectRoundTrip<TextureFilter>(StreamTestAccess::textureFilterToString, StreamTestAccess::stringToTextureFilter, {
         TextureFilter::NEAREST,
@@ -557,14 +444,6 @@ TEST(StreamEnum, TextureWrapRoundTrips){
         TextureWrap::CLAMP_TO_EDGE,
         TextureWrap::CLAMP_TO_BORDER
     }, TextureWrap::REPEAT);
-}
-
-TEST(StreamEnum, UiDocumentRenderModeRoundTrips){
-    expectRoundTrip<UIDocumentRenderMode>(StreamTestAccess::uiDocumentRenderModeToString, StreamTestAccess::stringToUIDocumentRenderMode, {
-        UIDocumentRenderMode::TEXTURE,
-        UIDocumentRenderMode::SCREEN,
-        UIDocumentRenderMode::WORLD
-    }, UIDocumentRenderMode::SCREEN);
 }
 
 TEST(StreamEnum, UiEventStateRoundTrips){

@@ -1,7 +1,6 @@
 """edit_sound_event (docs/specs/S37-sound-events.md R20; AC10): create, values, null reset, match_levels,
 audition with picks equal to the next Play picks under the same seed, problems for a missing clip and an
-unknown group, one undo step per call, the tool hidden until the audio group is enabled, and
-get_asset_info's block.
+unknown group, one undo step per call, and get_asset_info's block.
 """
 
 import json
@@ -20,13 +19,6 @@ STATE = {}
 
 def on_disk(ed: Editor) -> dict:
     return json.loads((ed.project / EVENT).read_text())
-
-
-async def test_the_group_hides_it_until_enabled(ed: Editor):
-    listed = [t.name for t in await ed.tools(groups=None)]
-    ed.check("edit_sound_event" not in listed, "not in a new session's list")
-    await ed.call("tool_groups", enable=["audio"])
-    ed.check_in("edit_sound_event", [t.name for t in await ed.tools()], "the audio group lists it")
 
 
 async def test_create_and_refuse_a_second_create(ed: Editor):

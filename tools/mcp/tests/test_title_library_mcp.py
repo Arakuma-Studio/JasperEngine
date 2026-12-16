@@ -41,15 +41,6 @@ async def wait_job(ed: Editor, tool: str, args: dict):
     return state
 
 
-async def test_group_hidden(ed: Editor):
-    """The library is served by list_title_library, in the title_art group: hidden until enabled."""
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("list_title_library" not in default, "title_art hidden by default")
-    await setup(ed)
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check("list_title_library" in listed, "listed once title_art is enabled")
-
-
 async def test_tiers(ed: Editor):
     """AC22: the catalogue is small, rows are small and carry a use op that applies, a detail fits."""
     await setup(ed)

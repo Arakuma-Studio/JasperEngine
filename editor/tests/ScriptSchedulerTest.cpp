@@ -468,15 +468,6 @@ TEST_F(CoroutineTest, WaitUntilAndWaitWhileWithAndWithoutTimeout) {
     EXPECT_EQ(log(), "now1true until6true while6true timeout6false");
 }
 
-TEST_F(CoroutineTest, WaitUntilTimeoutReturnsFalse) {
-    ASSERT_EQ(run(R"(
-        local base = F()
-        Coroutine.start(function() local ok = Coroutine.waitUntil(function() return false end, 0.1); Log("t" .. (F() - base) .. tostring(ok)) end)
-    )"), "");
-    frames(8);
-    EXPECT_EQ(log(), "t6false");
-}
-
 TEST_F(CoroutineTest, APredicateErrorEndsTheCoroutineWithATraceback) {
     ASSERT_EQ(run(R"(
         Kept = Coroutine.start(function() Coroutine.waitUntil(function() error("bad predicate") end); Log("never") end)

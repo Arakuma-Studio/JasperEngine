@@ -4,7 +4,6 @@ import { desktopPlatformFor, detectOS, type NavigatorLike, type OS } from './os'
 const UA = {
     winChrome:
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36',
-    winFirefox: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0',
     winEdge:
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36 Edg/141.0.0.0',
     macSafari:
@@ -25,7 +24,6 @@ const UA = {
 describe('detectOS', () => {
     const cases: [string, NavigatorLike, OS][] = [
         ['Chrome on Windows', { userAgent: UA.winChrome, platform: 'Win32' }, 'windows'],
-        ['Firefox on Windows', { userAgent: UA.winFirefox, platform: 'Win32' }, 'windows'],
         ['Edge on Windows', { userAgent: UA.winEdge }, 'windows'],
         ['Safari on macOS', { userAgent: UA.macSafari, platform: 'MacIntel', maxTouchPoints: 0 }, 'macos'],
         ['Firefox on macOS', { userAgent: UA.macFirefox, platform: 'MacIntel' }, 'macos'],

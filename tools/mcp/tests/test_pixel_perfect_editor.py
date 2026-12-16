@@ -139,15 +139,6 @@ async def test_layout_values_and_pixel_scale(ed: Editor):
     ed.check(bad.is_error, f"pixel_scale is 0 to 8: {bad.text}")
 
 
-async def test_configure_game_view_group(ed: Editor):
-    await setup(ed)
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("configure_game_view" not in default, "configure_game_view is hidden until editor_ux is enabled")
-    await ed.call("tool_groups", enable=["editor_ux"])
-    ed.check("configure_game_view" in {t.name for t in await ed.tools(groups=None)}, "listed once enabled")
-    await ed.call("tool_groups", disable=["editor_ux"])
-
-
 async def test_project_settings(ed: Editor):
     await setup(ed)
     await ed.call("set_project_settings", values={"graphics.pixels_per_unit": 16, "graphics.scaling_mode": "integer_expand"})

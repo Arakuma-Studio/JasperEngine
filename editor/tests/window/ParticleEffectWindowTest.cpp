@@ -7,7 +7,7 @@
 // the undo history; an edit while paused that re-simulates to the same time with the same seed
 // (the stage's state then equal to a fresh one seeked there); an edit as one undo step that undo
 // takes back; Reroll and the per-loop seed; a GameObject subtree's systems; the exposed
-// parameters and triggers; and every panel drawn in a frame.
+// parameters and triggers, and Overdraw on the stage only.
 
 #include <gtest/gtest.h>
 
@@ -42,7 +42,6 @@ using namespace jasperengine;
 using namespace jasperengine::editor;
 using namespace jasperengine::particles;
 namespace fs = std::filesystem;
-using Background = ParticleEffectWindow::Background;
 
 namespace {
 
@@ -225,8 +224,11 @@ TEST(ParticleEffectWindow, TheEyeChangesTheStageAndNeverTheFile) {
     EXPECT_EQ(ParticleEffectLibrary::get(key).document->subEmitters[0].effect, std::string(ParticleEffectWindow::STAGE_KEY_PREFIX) + "1.particles");
 
     window.setHidden(0, false);
+    window.setOverdraw(true);
     particleEffectWindowSettle(window);
     EXPECT_EQ(ParticleEffectLibrary::get(key).document->renderer.renderMode, RenderMode::Billboard);
+    EXPECT_EQ(ParticleEffectLibrary::get(key).document->renderer.blend, ParticleBlend::Additive);
+    EXPECT_EQ(ParticleEffectLibrary::get(parent).document->renderer.blend, ParticleBlend::Alpha);
     EXPECT_EQ(particleEffectWindowReadAll(particleEffectWindowProject()->getAssetsPath() / parent), parentBytes);
 }
 
@@ -411,28 +413,6 @@ TEST(ParticleEffectWindow, ExposedParametersAndTriggersDriveTheStageOnly) {
     ASSERT_EQ(system.exposedValues.size(), 1u);
     EXPECT_FLOAT_EQ(system.exposedValues[0].value.x, 5.0f);
     EXPECT_EQ(particleEffectWindowReadAll(particleEffectWindowProject()->getAssetsPath() / path), bytes);
-}
-
-TEST(ParticleEffectWindow, EveryPanelDrawsInAFrame) {
-    ASSERT_TRUE(particleEffectWindowHeadless().ready);
-    const std::string child = writeEffect("fx/frame_flash.particles", flash());
-    const std::string path = writeEffect("fx/frame_rocket.particles", fountain(child));
-    ParticleEffectWindow window(particleEffectWindowProject());
-    ParticleEffectWindowFrames frames;
-    frames.frame(window);           // closed: nothing
-    window.openEffect(path);
-    for (Background background : {Background::Dark, Background::Light, Background::Checker, Background::SceneSky}) {
-        window.setBackground(background);
-        frames.frame(window);
-    }
-    window.setOverdraw(true);
-    window.setMovingEmitter(true);
-    window.setHidden(1, true);
-    frames.frame(window);
-    frames.frame(window);
-    EXPECT_TRUE(window.isOverdraw());
-    window.close();
-    frames.frame(window);
 }
 
 // ---------------------------------------------------------------- review fix round 1

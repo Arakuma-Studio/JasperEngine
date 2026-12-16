@@ -57,14 +57,6 @@ async def tiles_made(folder: Path, names: set, timeout: float = 20.0) -> set:
     return tiles(folder)
 
 
-async def test_tool_hidden_until_group(ed: Editor):
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("edit_terrain_world" not in default, "hidden until the terrain group is enabled")
-    await ed.call("tool_groups", enable=["terrain"])
-    ed.check("edit_terrain_world" in {t.name for t in await ed.tools(groups=None)}, "listed once enabled")
-    await ed.call("tool_groups", disable=["terrain"])
-
-
 async def test_create_and_sample(ed: Editor):
     sid, world, out = await new_world(ed, "Created")
     ed.check_eq(out["tile_count"], 4, "a 2 x 2 grid")

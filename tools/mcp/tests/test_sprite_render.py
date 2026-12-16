@@ -28,7 +28,7 @@ async def render(ed: Editor, **args):
     return data, decode_png(imgs[0])
 
 
-async def test_setup(ed: Editor):
+async def test_scale_is_the_largest_that_fits(ed: Editor):
     await enable(ed)
     await ok(ed, "create_sprite", path=PATH, size=[8, 8], frames=2, palette=["#ff0000", "#00ff00", "#0000ff"])
     r = await ok(ed, "edit_sprite", sprite=PATH, ops=[
@@ -36,9 +36,6 @@ async def test_setup(ed: Editor):
         {"op": "pixel", "points": [[6, 6]], "color": 2, "frame": 2},
     ])
     S["rects"] = r["changed"]["rects"]
-
-
-async def test_scale_is_the_largest_that_fits(ed: Editor):
     data, image = await render(ed, max_width=200, labels=False)
     # 2 columns of 8 with 3 gaps of 2 px: (200 - 6) / 16 = 12
     ed.check(data["scale"] == 12, f"the largest integer scale: {data['scale']}")

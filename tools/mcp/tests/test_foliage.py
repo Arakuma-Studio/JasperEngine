@@ -71,13 +71,6 @@ async def tree_data_path(ed: Editor, sid: int, terrain: int) -> Path:
     return ed.project / relative
 
 
-async def test_group_hidden_until_enabled(ed: Editor):
-    default = {tool.name for tool in await ed.tools(groups=None)}
-    ed.check("edit_terrain" not in default and "visualize_terrain" not in default, "the terrain group is hidden")
-    chosen = {tool.name for tool in await ed.tools(groups=["terrain"])}
-    ed.check("edit_terrain" in chosen and "visualize_terrain" in chosen, "tool_groups lists it")
-
-
 async def test_scatter_by_rules_is_deterministic(ed: Editor):
     sid, terrain = await terrain_scene(ed, "Deterministic")
     dry = await ed.call("edit_terrain", scene=sid, entity=terrain, ops=[scatter()], dry_run=True)
