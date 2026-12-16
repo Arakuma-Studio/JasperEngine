@@ -345,6 +345,14 @@ TEST_F(UIComponentsTest, LuaRectTransformSettersRoundFractions) {
     // a size below zero or a value that is no number of units is refused, naming the field
     EXPECT_NE(luaError(rt + "rt.width = -1").find("width"), std::string::npos);
     EXPECT_NE(luaError(rt + "rt:setSize(10, -0.6)").find("height"), std::string::npos);
+    // below zero by a fraction is below zero too (it rounds to -0): the property and setSize forms
+    for (const char* below : {"-0.25", "-0.5"}) {
+        EXPECT_NE(luaError(rt + "rt.width = " + below).find("width"), std::string::npos) << below;
+        EXPECT_NE(luaError(rt + "rt.height = " + below).find("height"), std::string::npos) << below;
+        EXPECT_NE(luaError(rt + "rt:setSize(" + below + ", 1)").find("width"), std::string::npos) << below;
+        EXPECT_NE(luaError(rt + "rt:setSize(1, " + below + ")").find("height"), std::string::npos) << below;
+        EXPECT_NE(luaError(rt + "rt:getRectTransformComponent().width = " + below).find("width"), std::string::npos) << below;
+    }
     EXPECT_NE(luaError(rt + "rt.anchorOffsetLeft = 0 / 0").find("anchorOffsetLeft"), std::string::npos);
     EXPECT_NE(luaError(rt + "rt:getRectTransformComponent().height = 1 / 0").find("height"), std::string::npos);
     EXPECT_EQ(layout.width, 13u) << "a refused value changes nothing";
