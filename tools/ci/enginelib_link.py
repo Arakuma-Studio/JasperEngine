@@ -18,7 +18,7 @@ jobs:
    (R6). The units it compiled are printed.
 3. The game runs: headless with a screenshot (Linux under Xvfb, Windows, macOS), the browser gate (web), the
    emulator check (Android, tools/android-emulator-test.sh --relaunch --plain-start --task-relaunch launcher|stack|clear-task
-   --shaders-shipped --forbid E/JasperEngine and
+   --shaders-shipped, --rotation-check on the prebuilt CppCube, --forbid E/JasperEngine and
    E/SwappyDisplayManager), the simulator to `Engine ready:` (iOS); --no-run skips it (the lane's build-only legs).
 4. --compare-local (AC6): the same build with `--engine-library local` (the shared tree, which compiles the
    engine, every module of the archive's variant: Strip Engine Code off in its copy, so both games hold the same
@@ -619,9 +619,11 @@ def run_game(build: Build) -> Path | None:
         # intent stacking a second instance do: one engine run at a time in the process, the survivor drawing)
         # (--plain-start --task-relaunch launcher: the launcher icon after a start that was not the launcher's
         # puts a second instance on the first; it yields, as the stacked one does: one engine run in all)
+        # Only CppCube reports Screen.orientation. Exercise the turns once, on the prebuilt leg.
+        rotation = ["--rotation-check"] if build.mode == "prebuilt" and ns.project == REPO / "tools/fixtures/cpp-cube" else []
         run([REPO / "tools/android-emulator-test.sh", apk, "--relaunch", "--plain-start", "--task-relaunch", "launcher",
              "--task-relaunch", "stack", "--task-relaunch", "clear-task", "--shaders-shipped", "--forbid", "GameTextInput_init twice",
-             "--forbid", "E/JasperEngine",
+             *rotation, "--forbid", "E/JasperEngine",
              # Swappy's display manager from the app's dex (#971)
              "--forbid", "E/SwappyDisplayManager", "--out",
              emulator.relative_to(REPO)], cwd=REPO, env=env, timeout=1800, log=build.root / "run.log")
