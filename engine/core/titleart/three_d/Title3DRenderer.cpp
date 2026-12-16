@@ -212,7 +212,7 @@ struct Title3DRenderer::Impl {
     uint64_t clock = 0;
     // the one title GPU budget (TitleTargetPool.h) and what a call in progress uses: items
     // stamped since callStart, and the environments of its plan
-    TitleGpuBudget* budget = nullptr;
+    std::shared_ptr<TitleGpuBudget> budget;
     int budgetId = 0;
     uint64_t callStart = UINT64_MAX;
     const std::vector<Title3DEnvPlan>* callEnvironments = nullptr;
@@ -254,16 +254,17 @@ struct Title3DRenderer::Impl {
         return bytes;
     }
 
-    size_t behindBytes() const {
-        if (behindWidth <= 0) return 0;
-        size_t level = (size_t)behindWidth * (size_t)behindHeight * colorFormatBytes(behindFormat);
+    static size_t behindBytes(int width, int height, int levels, ColorFormat format) {
         size_t bytes = 0;
-        for (int l = 0; l < behindLevels; l++, level /= 4) bytes += level;
+        // A non-square copy still has one texel on the short side at its smallest levels.
+        for (int l = 0; l < levels; l++) {
+            bytes += (size_t)std::max(1, width >> l) * std::max(1, height >> l) * colorFormatBytes(format);
+        }
         return bytes * 2;                       // the copy and its scratch twin (their texel views alias them)
     }
 
     size_t keptBytes() const {
-        size_t bytes = behindBytes();
+        size_t bytes = behindBytes(behindWidth, behindHeight, behindLevels, behindFormat);
         // (a map slot may be empty while its item is being made: builds[key] before startBuild)
         for (const auto& [k, c] : cubes) bytes += c ? c->bytes : 0;
         for (const auto& [k, m] : meshes) bytes += m ? m->bytes : 0;
@@ -878,10 +879,11 @@ struct Title3DRenderer::Impl {
             lines.push_back(a);
             lines.push_back(b);
         }
-        if (lines.empty() ||
-            !g.edges.createBuffer((unsigned)(lines.size() * 4), lines.data(), BufferType::INDEX_BUFFER, BufferUsage::IMMUTABLE)) {
-            return false;
-        }
+        if (lines.empty()) return false;
+        const size_t bytes = lines.size() * sizeof(uint32_t);
+        makeRoom(bytes);
+        if (!g.edges.createBuffer((unsigned)bytes, lines.data(), BufferType::INDEX_BUFFER, BufferUsage::IMMUTABLE)) return false;
+        g.bytes += bytes;
         g.edgeIndexCount = (uint32_t)lines.size();
         return true;
     }
@@ -987,11 +989,7 @@ struct Title3DRenderer::Impl {
         releaseBehind();
         int levels = 1;
         while ((std::max(width, height) >> levels) > 0) levels++;
-        {
-            size_t level = (size_t)width * (size_t)height * colorFormatBytes(format), bytes = 0;
-            for (int l = 0; l < levels; l++, level /= 4) bytes += level;
-            makeRoom(bytes * 2);
-        }
+        makeRoom(behindBytes(width, height, levels, format));
         auto make = [&](TextureRender& t) {
             JE_GPU_ALLOC_SCOPE(RenderTargets, "Title Art 3D gem copies");
             if (isFloatColorFormat(format)) stats.floatRenderTargets++;
@@ -1165,7 +1163,7 @@ namespace {
 
 }
 
-void Title3DRenderer::joinBudget(TitleGpuBudget* budget) {
+void Title3DRenderer::joinBudget(const std::shared_ptr<TitleGpuBudget>& budget) {
     if (impl->budget) impl->budget->remove(impl->budgetId);
     impl->budget = budget;
     impl->budgetId = 0;
@@ -1180,10 +1178,6 @@ void Title3DRenderer::joinBudget(TitleGpuBudget* budget) {
     };
     holder.freeOldest = [im]() { return im->freeOldest(); };
     impl->budgetId = budget->add(std::move(holder));
-}
-
-size_t Title3DRenderer::keptBytes() const {
-    return impl->keptBytes();
 }
 
 void Title3DRenderer::trim() {
@@ -1842,7 +1836,7 @@ bool Title3DRenderer::renderPasses(const Title3DPlan& plan, const TitleRectI& re
 Title3DRenderer& jasperengine::titleart::title3DRenderer(TitleRenderServices& services) {
     if (!services.title3D) {
         auto made = std::make_shared<Title3DRenderer>();
-        made->joinBudget(services.budget.get());
+        made->joinBudget(services.budget);
         std::weak_ptr<Title3DRenderer> weak = made;
         services.trim3D = [weak]() {
             if (std::shared_ptr<Title3DRenderer> r = weak.lock()) r->trim();

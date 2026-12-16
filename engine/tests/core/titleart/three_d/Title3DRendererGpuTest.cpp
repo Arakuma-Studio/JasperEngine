@@ -403,18 +403,20 @@ TEST_F(Title3DRendererGpu, MoreEnvironmentsThanTheCacheKeepsBuildOnce) {
 }
 
 TEST_F(Title3DRendererGpu, KeptGpuBytesStayWithinTheOneBudget) {
-#if JASPERENGINE_PROFILER
     // R44's ceiling for everything a renderer keeps between renders (S80 RendererLimits::poolBytes):
     // its pool's targets, the node cache's uploads and the 3D renderer's cubes and meshes. Six
     // documents, each lit by two environments of its own (1024 px cubes, about 67 MB each), and
     // 2D documents between them: after every render the renderer keeps at most the limit (an
     // environment build's source cube, the one exception, is gone by then), and a trim with no
     // job alive frees it all (R49)
+#if JASPERENGINE_PROFILER
     const uint64_t baseline = gpumem::report(false).totalBytes;
+#endif
     RendererLimits limits;
     limits.poolBytes = 192u << 20;
     auto renderer = std::make_unique<TitleArtRenderer>(limits);
     renderer->setContentProvider(makeGeometryTitleContentProvider());
+#if JASPERENGINE_PROFILER
     // the renderer's own fixed objects (programs' buffers, placeholders): what a trim leaves of a 2D render
     render(*renderer, title3DRendererRequestOf(makeDoc({{"canvas", canvas(64, 32)}, {"layers", Json::array({shapeLayer("00000001", "rect", 16, solidFace("#00ff00"))})}})));
     renderer->trim();
@@ -422,6 +424,7 @@ TEST_F(Title3DRendererGpu, KeptGpuBytesStayWithinTheOneBudget) {
     const uint64_t fixed = gpumem::report(false).totalBytes - baseline;
     // the 3D renderer's placeholders and blocks, and the GL's rounding
     const uint64_t slack = 4u << 20;
+#endif
     const char* const presets[] = {"neon", "strips", "backlit", "under"};
     uint64_t worst = 0;
     for (int i = 0; i < 6; i++) {
@@ -436,17 +439,24 @@ TEST_F(Title3DRendererGpu, KeptGpuBytesStayWithinTheOneBudget) {
         const Pixels flat = render(*renderer, title3DRendererRequestOf(makeDoc({{"canvas", canvas(1024, 512)}, {"layers", Json::array({shapeLayer("00000001", "ellipse", 200 + 20 * i, solidFace("#2040ff"))})}})));
         ASSERT_GT(flat.width, 0);
         ASSERT_TRUE(jasperengine::test::finishGpu());
+        const uint64_t counted = renderer->keptGpuBytes();
+        worst = std::max(worst, counted);
+        EXPECT_LE(counted, limits.poolBytes) << "after document " << i;
+#if JASPERENGINE_PROFILER
         const uint64_t kept = gpumem::report(false).totalBytes - baseline - fixed;
-        worst = std::max(worst, kept);
         EXPECT_LE(kept, limits.poolBytes + slack) << "after document " << i << ": " << (kept >> 20) << " MB kept, the budget is " << (limits.poolBytes >> 20) << " MB";
+#endif
     }
     RecordProperty("worst_kept_mb", (int)(worst >> 20));
+    ASSERT_TRUE(stats3D(*renderer));
+    std::printf("[bench] 6 title documents: %d MiB kept at most, %d evictions, %d environment builds\n",
+                (int)(worst >> 20), (int)renderer->gpuBudget()->evictions(), (int)stats3D(*renderer)->environmentBuilds);
     renderer->trim();
     ASSERT_TRUE(jasperengine::test::finishGpu());
+    EXPECT_EQ(renderer->keptGpuBytes(), 0u);
+#if JASPERENGINE_PROFILER
     const uint64_t left = gpumem::report(false).totalBytes - baseline - fixed;
     EXPECT_LE(left, slack) << (left >> 20) << " MB kept after a trim with no job alive";
-#else
-    GTEST_SKIP() << "the VRAM tracker is compiled with the profiler only";
 #endif
 }
 

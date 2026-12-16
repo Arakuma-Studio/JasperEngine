@@ -169,8 +169,9 @@ namespace jasperengine::titleart {
         };
 
         SokolTitleTargetAllocator allocator;
+        // Pages can be returned after the renderer is gone. Keep their clock alive through pool teardown.
+        std::shared_ptr<TitleGpuBudget> joinedBudget;
         TitleTargetPool targetPool;
-        std::weak_ptr<TitleGpuBudget> joinedBudget;
         TitleGpu gpuLayer;
         int pageSide = 1024;
         int pageLimit = 4;

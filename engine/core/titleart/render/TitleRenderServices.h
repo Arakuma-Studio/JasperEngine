@@ -65,8 +65,6 @@ namespace jasperengine::titleart {
         // it); false when the cache is empty
         bool evictOldest();
         size_t bytes() const { return total; }
-        // the bytes of its uploads (its targets are the pool's)
-        size_t uploadBytes() const { return uploads; }
         size_t size() const { return entries.size(); }
         void setLimit(size_t bytes) { limit = bytes; }
         uint64_t hits = 0, misses = 0;

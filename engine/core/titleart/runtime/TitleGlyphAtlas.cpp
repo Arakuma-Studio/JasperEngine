@@ -191,13 +191,10 @@ TitleGlyphAtlas::TitleGlyphAtlas(): targetPool(allocator, ATLAS_POOL_BYTES){
 TitleGlyphAtlas::~TitleGlyphAtlas(){
     plates.clear();
     pages.clear();
-    if (joinedBudget.expired()) targetPool.forgetBudget();
-    else targetPool.joinBudget(nullptr);
 }
 
 void TitleGlyphAtlas::joinBudget(const std::shared_ptr<TitleGpuBudget>& budget){
-    if (joinedBudget.lock() == budget) return;
-    if (joinedBudget.expired()) targetPool.forgetBudget();
+    if (joinedBudget == budget) return;
     targetPool.joinBudget(budget.get());
     joinedBudget = budget;
 }

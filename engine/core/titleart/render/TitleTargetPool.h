@@ -152,8 +152,6 @@ namespace jasperengine::titleart {
         // the shared use clock: a holder stamps every item it uses with it
         uint64_t tick() { return ++clock; }
         size_t used() const;
-        size_t limit() const { return maxBytes; }
-        void setLimit(size_t bytes) { maxBytes = bytes; }
         // frees the oldest items across holders until `bytes` more fit; false when what is left is in use
         bool makeRoom(size_t bytes);
         // items freed to make room since construction
@@ -191,11 +189,6 @@ namespace jasperengine::titleart {
         // counts this pool's targets against `budget` (null: leaves it); the budget must outlive
         // the pool or be left first
         void joinBudget(TitleGpuBudget* budget);
-        // the budget went first (its owner was destroyed): nothing to leave
-        void forgetBudget() {
-            budget = nullptr;
-            budgetId = 0;
-        }
         size_t maxBytes() const { return limit; }
         const TitleTargetPoolStats& stats() const { return counters; }
         void resetPeak() { counters.peakBytes = counters.bytesLive; }

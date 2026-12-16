@@ -171,9 +171,7 @@ namespace jasperengine::titleart {
         // frees its least recently used item on its request, never one the call in progress uses
         // (null: leaves it). An environment build's source and reduce cubes are the budget's one
         // exception: they live for the build only.
-        void joinBudget(TitleGpuBudget* budget);
-        // the GPU bytes it keeps (the budget's count of it)
-        size_t keptBytes() const;
+        void joinBudget(const std::shared_ptr<TitleGpuBudget>& budget);
         // frees everything it keeps (no job of its renderer may be alive)
         void trim();
 

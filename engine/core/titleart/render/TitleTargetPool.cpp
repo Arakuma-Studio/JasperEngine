@@ -104,7 +104,7 @@ size_t TitleGpuBudget::used() const {
 }
 
 bool TitleGpuBudget::makeRoom(size_t bytes) {
-    while (used() + bytes > maxBytes) {
+    while (bytes > maxBytes || used() > maxBytes - bytes) {
         Holder* best = nullptr;
         uint64_t bestUse = std::numeric_limits<uint64_t>::max();
         for (auto& entry : holders) {

@@ -24,7 +24,7 @@
 //   before the next begin().
 // - Determinism (R17): every random element is seeded from document data (`seed` + an element
 //   seed); nothing depends on ids, id order, timing, cache state or slicing.
-// - Idle (R49): with no job alive the renderer holds no GPU memory after trim() and does no work;
+// - Idle (R49): with no job alive, trim() releases all cached targets and uploads;
 //   its owner calls trimIfIdle() on its own idle clock (the editor: a Real-time timer, which runs
 //   while an idle editor draws no frames).
 // - Thread-safety: main thread.
@@ -137,7 +137,7 @@ namespace jasperengine::titleart {
 
     struct RendererStats {
         uint64_t passes = 0;                // GPU passes run since construction
-        uint64_t renders = 0;               // jobs finished
+        uint64_t renders = 0;               // jobs begun
         size_t bytesLive = 0;               // targets lent now (pool) plus cached node pixels
         size_t peakBytes = 0;
         uint64_t cacheHits = 0, cacheMisses = 0;

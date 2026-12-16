@@ -214,6 +214,29 @@ namespace {
 
 }
 
+TEST_F(TitleGlyphAtlasGpu, TheAtlasCanReturnItsTargetsAfterTheRendererGoes) {
+    TitleGlyphAtlas atlas;
+    std::weak_ptr<TitleGpuBudget> first;
+    const TargetKey key{16, 16};
+    TargetRef page;
+    {
+        TitleArtRenderer previous;
+        first = previous.gpuBudget();
+        atlas.joinBudget(previous.gpuBudget());
+        page = atlas.pool().acquire(key);
+        ASSERT_TRUE(page);
+    }
+    // Returning a page stamps the budget's clock even between renderers.
+    ASSERT_FALSE(first.expired());
+    page.reset();
+    EXPECT_EQ(first.lock()->used(), targetBytes(key));
+    atlas.joinBudget(renderer.gpuBudget());
+    EXPECT_TRUE(first.expired());
+    EXPECT_EQ(renderer.keptGpuBytes(), targetBytes(key));
+    atlas.pool().trim();
+    EXPECT_EQ(renderer.keptGpuBytes(), 0u);
+}
+
 TEST_F(TitleGlyphAtlasGpu, CounterMatchesRealtimeAndAChangeComposesOnly) {
     // a counter's usual set-up: tabular figures, no kerning, so a new value keeps every glyph's place
     auto doc = titleGlyphAtlasCounterDoc(110, 0, {{"features", {{"tnum", 1}}}, {"kerning", false}});
