@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -61,6 +62,41 @@ namespace {
     // a reference to an engine asset from another one: relative to the assets folder
     std::string assetsRelativeRef(const fs::path& assets, const fs::path& file) {
         return genericImportPath(file.lexically_normal().lexically_relative(assets.lexically_normal()));
+    }
+
+    // How a clip in the project was mirrored, from its transform keys against this import's: Same
+    // (as this import, also when no key changes with the mirror), Opposite (the other mirror_x) or
+    // Changed (its tracks differ otherwise: edited, or made by another importer version)
+    enum class ReusedMirror { Same, Opposite, Changed };
+
+    ReusedMirror reusedMirror(const ClipData& existing, const ClipData& fresh) {
+        bool same = false, opposite = false;
+        auto approxEqual = [](float a, float b) { return std::fabs(a - b) <= 1e-4f * std::max(1.0f, std::max(std::fabs(a), std::fabs(b))); };
+        for (const ClipTrackData& track : fresh.tracks) {
+            if (track.channel != ClipChannel::Position && track.channel != ClipChannel::Rotation) continue;
+            const int index = existing.findTrack(track.path, track.channel);
+            if (index < 0) return ReusedMirror::Changed;
+            const ClipTrackData& other = existing.tracks[(size_t)index];
+            if (other.keys.size() != track.keys.size()) return ReusedMirror::Changed;
+            for (size_t k = 0; k < track.keys.size(); k++) {
+                const std::vector<float>& a = track.keys[k].value;
+                const std::vector<float>& b = other.keys[k].value;
+                if (a.size() != b.size() || !approxEqual(track.keys[k].time, other.keys[k].time)) return ReusedMirror::Changed;
+                for (size_t c = 0; c < a.size(); c++) {
+                    // the components the mirror negates: position x, quaternion y and z (UnityAnimImport.h)
+                    const bool mirrored = track.channel == ClipChannel::Position ? c == 0 : (c == 1 || c == 2);
+                    if (!mirrored) {
+                        if (!approxEqual(a[c], b[c])) return ReusedMirror::Changed;
+                    } else if (!approxEqual(a[c], 0.0f) || !approxEqual(b[c], 0.0f)) {
+                        if (approxEqual(a[c], b[c])) same = true;
+                        else if (approxEqual(a[c], -b[c])) opposite = true;
+                        else return ReusedMirror::Changed;
+                    }
+                }
+            }
+        }
+        if (same && opposite) return ReusedMirror::Changed;
+        return opposite ? ReusedMirror::Opposite : ReusedMirror::Same;
     }
 
     // what this import writes and references, shared by the controller and its dependencies
@@ -122,23 +158,39 @@ namespace {
                 return false;
             }
             bool reuse = false;
-            const fs::path path = dependencyPath(unityFile, [&](const fs::path& existing) {
+            ClipData existing;
+            const fs::path path = dependencyPath(unityFile, [&](const fs::path& candidate) {
                 bool ok = false;
-                const anim::ClipParseResult parsed = anim::parseClip(readImportText(existing, ok));
-                return ok && parsed.ok() && parsed.data->source.kind == "unity" && parsed.data->source.path == unityPath;
+                const anim::ClipParseResult parsed = anim::parseClip(readImportText(candidate, ok));
+                if (!ok || !parsed.ok() || parsed.data->source.kind != "unity" || parsed.data->source.path != unityPath) return false;
+                existing = *parsed.data;
+                return true;
             }, reuse);
             anim::AnimatorAssetRef ref;
             ref.path = assetsRelativeRef(options.engineAssets, path);
+            // the mirror the clip in the project has: null when it cannot be told
+            Json mirror = options.mirrorX;
             if (reuse) {
                 bool ok = false;
                 ref.guid = anim::readClipGuid(readImportText(path, ok));
+                const ReusedMirror how = reusedMirror(existing, clip.clip);
+                if (how == ReusedMirror::Opposite) {
+                    mirror = !options.mirrorX;
+                    note("reused-mirror", ref.path + ": reused as it is; its transform keys match the import with mirror_x " +
+                                          std::string(options.mirrorX ? "false" : "true") + ", not this one: delete it, or import into "
+                                          "another folder, to import it again");
+                } else if (how == ReusedMirror::Changed) {
+                    mirror = nullptr;
+                    note("reused-mirror", ref.path + ": reused as it is; its transform keys match neither mirror_x (changed since its "
+                                          "import), so its mirror cannot be told");
+                }
             } else {
                 clip.clip.guid = anim::generateClipGuid();
                 ref.guid = clip.clip.guid;
                 result.files.push_back({path, anim::writeClip(clip.clip)});
                 planned.insert(genericImportPath(path));
             }
-            clips.push_back({{"unity", unityPath}, {"path", ref.path}, {"reused", reuse}, {"tracks", clip.report["tracks"]},
+            clips.push_back({{"unity", unityPath}, {"path", ref.path}, {"reused", reuse}, {"mirror_x", mirror}, {"tracks", clip.report["tracks"]},
                              {"unmapped", clip.report["unmapped"].size()}, {"notes", clip.report["notes"]}});
             imported[guid] = ref;
             out = ref;

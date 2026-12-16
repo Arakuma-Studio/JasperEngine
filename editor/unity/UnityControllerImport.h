@@ -40,15 +40,17 @@ namespace jasperengine::editor::unity {
         std::filesystem::path dest;            // the engine file to write (absolute; the same extension)
         std::filesystem::path engineAssets;    // the engine project's assets folder (references are relative to it)
         std::filesystem::path unityProject;    // empty: the nearest ancestor with Assets/ and ProjectSettings/
-        bool mirrorX = true;                   // clips: Unity's left-handed X mirrored (UnityAnimImport.h)
+        bool mirrorX = true;                   // every clip it imports: Unity's left-handed X mirrored (UnityAnimImport.h)
     };
 
     struct AssetImportResult {
         bool ok = false;
         std::string error;
         // {source, kind, path, ...the asset's report: a clip's (UnityAnimImport.h); a controller's
-        //  parameters, layers, states, clips [{unity, path, reused}], masks, unmapped [{what,
-        //  reason}], notes; a mask's body_parts, paths, notes}
+        //  parameters, layers, states, clips [{unity, path, reused, mirror_x}], masks, unmapped
+        //  [{what, reason}], notes; a mask's body_parts, paths, notes}. A reused clip's mirror_x is
+        //  the one its transform keys match (null: neither, it changed since its import), with a
+        //  "reused-mirror" note when it is not options.mirrorX
         nlohmann::json report;
         // every file to write: the asset first, then the clips and masks it references
         std::vector<std::pair<std::filesystem::path, std::string>> files;

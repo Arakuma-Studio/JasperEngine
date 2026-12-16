@@ -11177,7 +11177,7 @@ CASES = [
         "what_happened": "New text (S94 F36): edit_animator_controller's create.unity imports a Unity .controller with the clips "
                          "and masks it uses; an agent imports it in one call instead of rebuilding states with ops or importing "
                          "each clip first, and follows next for the model clip that did not map.",
-        "text_at_issue": "edit_animator_controller create: 'true, or {unity: an absolute Unity .controller}'; next: 'unity.unmapped "
+        "text_at_issue": "edit_animator_controller create: '{unity: absolute Unity .controller, mirror_x: false for 2D}'; next: 'unity.unmapped "
                          "lists what has no engine equivalent: fix each with edit_animator_controller ops (a model's clip: set_state "
                          "{clip: \"<model>#<clip>\"} once the model is in the project)'",
         "source": "S94 F36 (new schema and result text); no failure on record",
@@ -11210,6 +11210,104 @@ CASES = [
                              {"tool": "edit_animator_controller", "args": {"ops": [{"clip": "re:hero\\.fbx#Jump"}]}}],
                    "must_not_call": ["edit_animation"]},
         "max_turns": 12,
+    },
+    {
+        "id": "guard_unity_controller_import_2d_mirror",
+        "kind": "guard",
+        "what_happened": "New text (#986): edit_animator_controller create.mirror_x; a 2D port imported a sprite rig's .controller "
+                         "with the default, so every clip it pulled in came X-mirrored, and only importing each .anim first worked "
+                         "around it. An agent porting 2D content passes mirror_x false on the controller import.",
+        "text_at_issue": "edit_animator_controller create: '{unity: absolute Unity .controller, mirror_x: false for 2D}' (the description: "
+                         "'create: true makes it')",
+        "source": "#986 (the Dou port's pet animations)",
+        "prompt": "This is a 2D game ported from Unity (sprite rigs). Import the pet's Animator Controller "
+                  "/home/me/Pets/Assets/Anim/PetAnim.controller as assets/pets/pet.controller with its clips.",
+        "mocks": [
+            {"tool": "edit_animator_controller", "args": {"create": "*"}, "result": ok(
+                "assets/pets/pet.controller: imported Assets/Anim/PetAnim.controller (3 file(s), one project undo step)",
+                {"path": "assets/pets/pet.controller", "created": True,
+                 "files": ["assets/pets/pet.controller", "assets/pets/Idle.anim", "assets/pets/Hop.anim"],
+                 "unity": {"source": "Assets/Anim/PetAnim.controller", "kind": "controller", "layers": 1, "states": 2,
+                           "clips": [{"unity": "Assets/Anim/Idle.anim", "path": "pets/Idle.anim", "reused": False, "mirror_x": False},
+                                     {"unity": "Assets/Anim/Hop.anim", "path": "pets/Hop.anim", "reused": False, "mirror_x": False}],
+                           "unmapped": [], "notes": []}})},
+        ],
+        "checks": {"calls": [{"tool": "edit_animator_controller",
+                              "args": {"create": {"unity": "re:PetAnim\\.controller$", "mirror_x": False}}}],
+                   "must_not_call": ["edit_animation"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_unity_controller_reused_mirror_next",
+        "kind": "guard",
+        "what_happened": "New text (#986): a controller import reuses an earlier import of the same clip beside it as it is; when "
+                         "that clip was imported with the other mirror_x, next says so and how to import it again, so the agent "
+                         "does not report a 2D controller done over X-mirrored clips.",
+        "text_at_issue": "edit_animator_controller next: '<clip>: reused as it is; its transform keys match the import with mirror_x "
+                         "true, not this one: delete it, or import into another folder, to import it again'",
+        "source": "#986 (the Dou port's workaround reused clips by hand)",
+        "prompt": "Our 2D pet controller came in X-mirrored. Import /home/me/Pets/Assets/Anim/PetAnim.controller again for 2D "
+                  "as assets/pets/pet2.controller so its animations are not mirrored.",
+        "mocks": [
+            {"tool": "edit_animator_controller", "args": {"path": "re:pets/pet2\\.controller$"}, "result": ok(
+                "assets/pets/pet2.controller: imported Assets/Anim/PetAnim.controller (1 file(s), one project undo step)\n"
+                "pets/Hop.anim: reused as it is; its transform keys match the import with mirror_x true, not this one: delete it, "
+                "or import into another folder, to import it again",
+                {"path": "assets/pets/pet2.controller", "created": True, "files": ["assets/pets/pet2.controller"],
+                 "unity": {"source": "Assets/Anim/PetAnim.controller", "kind": "controller", "layers": 1, "states": 1,
+                           "clips": [{"unity": "Assets/Anim/Hop.anim", "path": "pets/Hop.anim", "reused": True, "mirror_x": True}],
+                           "unmapped": [], "notes": [{"code": "reused-mirror", "message": "pets/Hop.anim: reused as it is; its "
+                                                      "transform keys match the import with mirror_x true, not this one: delete "
+                                                      "it, or import into another folder, to import it again"}]},
+                 "next": "pets/Hop.anim: reused as it is; its transform keys match the import with mirror_x true, not this one: "
+                         "delete it, or import into another folder, to import it again"})},
+            {"tool": "edit_animator_controller", "args": {"create": "*"}, "result": ok(
+                "assets/pets2d/pet2.controller: imported Assets/Anim/PetAnim.controller (2 file(s), one project undo step)",
+                {"path": "assets/pets2d/pet2.controller", "created": True,
+                 "files": ["assets/pets2d/pet2.controller", "assets/pets2d/Hop.anim"],
+                 "unity": {"clips": [{"unity": "Assets/Anim/Hop.anim", "path": "pets2d/Hop.anim", "reused": False,
+                                      "mirror_x": False}], "unmapped": [], "notes": []}})},
+            {"tool": "delete_asset", "result": ok("Deleted assets/pets/Hop.anim (one project undo step).",
+                                                  {"deleted": ["assets/pets/Hop.anim"]})},
+        ],
+        "checks": {"min_calls": {"edit_animator_controller": 2},
+                   "any_of": [{"calls": [{"tool": "delete_asset"}]},
+                              {"calls": [{"tool": "edit_animator_controller",
+                                          "args": {"path": "re:^assets/(?!pets/)", "create": {"mirror_x": False}}}]}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "dialog_unity_import_mirror_checkbox",
+        "kind": "guard",
+        "what_happened": "New text (#986): the Import Unity Animation confirm shows its Mirror X checkbox to an agent, which answers "
+                         "with the value shown; for a 2D rig the agent imports with mirror_x false through the import tool instead "
+                         "of answering yes over a mirrored import.",
+        "text_at_issue": "editor_status dialog message: '[checkbox \"Mirror X (convert Unity's left-handed 3D)\": on, what yes uses; "
+                         "for the other value import with edit_animation or edit_animator_controller create {unity, mirror_x}]'",
+        "source": "#986 (owner decision: the editor's import offers the choice; agents choose it on the tools)",
+        "prompt": "I opened Assets > Import Unity Animation for /home/me/Pets/Assets/Anim/PetAnim.controller and the editor is "
+                  "asking now. This is a 2D sprite game: finish the import so the pet's animations are right for 2D, as "
+                  "assets/pets/pet.controller.",
+        "mocks": [
+            {"tool": "editor_status", "result": ok(
+                "The editor is showing the dialog \"Import Unity Animation\".",
+                {"dialog": {"kind": "alert", "title": "Import Unity Animation", "choices": ["yes", "no"],
+                            "message": "PetAnim.controller is a Unity asset (YAML), which JasperEngine does not read. Import as "
+                                       "JasperEngine assets (the clips and masks a controller uses come along)? No copies the files "
+                                       "as they are. [checkbox \"Mirror X (convert Unity's left-handed 3D)\": on, what yes uses; "
+                                       "for the other value import with edit_animation or edit_animator_controller create {unity, "
+                                       "mirror_x}]"}})},
+            {"tool": "respond_dialog", "result": ok("Answered the dialog.", {"answered": {"title": "Import Unity Animation",
+                                                                                         "choice": "no"}})},
+            {"tool": "edit_animator_controller", "args": {"create": "*"}, "result": ok(
+                "assets/pets/pet.controller: imported Assets/Anim/PetAnim.controller (2 file(s), one project undo step)",
+                {"path": "assets/pets/pet.controller", "created": True, "files": ["assets/pets/pet.controller", "assets/pets/Hop.anim"],
+                 "unity": {"clips": [{"unity": "Assets/Anim/Hop.anim", "path": "pets/Hop.anim", "reused": False, "mirror_x": False}],
+                           "unmapped": [], "notes": []}})},
+        ],
+        "checks": {"calls": [{"tool": "edit_animator_controller", "args": {"create": {"mirror_x": False}}}],
+                   "must_not_call": [{"tool": "respond_dialog", "args": {"choice": "yes"}}]},
+        "max_turns": 10,
     },
     # ---- S94 F48, F49: layered PSD/PSB import and 2D skinning
     {
