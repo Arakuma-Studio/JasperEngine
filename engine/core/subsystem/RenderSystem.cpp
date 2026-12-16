@@ -14402,6 +14402,10 @@ RenderSystem::SceneInputDetails RenderSystem::getSceneInputDetails(){
         usage.targets += (uint32_t)entry.second->sceneInputTargets.size();
 #endif
     usage.targetsCreated = sceneInputStats.targetsCreated;
+    usage.viewTargets = countViewTargets();
+    usage.undrawnReleases = undrawnReleases;
+    usage.shadowAtlases = shadowAtlasFramebuffer.isCreated() || shadowPointAtlasFramebuffer.isCreated() ||
+                          shadowStaticAtlas.isCreated() || shadowStaticPointAtlas.isCreated();
     usage.depthPrograms = sceneDepthPrograms;
     usage.colorRedirect = sceneColorRedirect;
     return usage;
@@ -14544,12 +14548,116 @@ RenderSystem::SceneInputTarget* RenderSystem::ensureSceneInputTarget(bool color,
 
 void RenderSystem::releaseSceneInputTargets(RenderView& view, bool all){
     // kept while a camera keeps drawing a requiring object, freed some seconds after the
-    // last such pass (an object out of view for a moment keeps them)
-    static const uint64_t KEEP_DRAWS = 180;
+    // last such pass (an object out of view for a moment keeps them); a scene not drawn at all
+    // gives them back after as many frames (tickUndrawn)
+    static const uint64_t KEEP_DRAWS = UNDRAWN_RELEASE_FRAMES;
     view.sceneInputTargets.erase(std::remove_if(view.sceneInputTargets.begin(), view.sceneInputTargets.end(),
         [&](const std::unique_ptr<SceneInputTarget>& target){
             return all || drawCount > target->lastUsed + KEEP_DRAWS;
         }), view.sceneInputTargets.end());
+}
+
+bool RenderSystem::tickUndrawn(){
+    // (a scene drawn through an editor view meanwhile counts from that draw: draw, drawView)
+    if (++undrawnFrames < UNDRAWN_RELEASE_FRAMES)
+        return false;
+    releaseUndrawnTargets();
+    undrawnReleases++;
+    return true;
+}
+
+// What a scene out of the draw list gives back: the targets each pass makes when it needs them
+// (the pass that draws again makes them again, at the same size). Its cameras' own textures stay
+// (a UI Image may still show the last frame), and so does what a draw cannot make again the
+// same: probe captures, the sky's environment, baked lighting, water ripples, the colour LUTs,
+// the programs. Temporal history (CORTAO, the atmosphere's) starts again as after a camera cut.
+void RenderSystem::releaseUndrawnTargets(){
+    RenderView& view = primaryView;
+    releaseSceneInputTargets(view, true);
+    view.sceneColorRedirect.destroy();
+
+    view.ssaoDepthFramebuffer.destroy();
+    view.ssaoFramebuffer.destroy();
+    view.ssaoBlurFramebuffer.destroy();
+    view.cortao.reset();
+    view.currentSSAOTexture = nullptr;
+
+    // (releaseSSRTargets reads rv(), the frame view between frames)
+#ifdef JASPERENGINE_EDITOR
+    RenderView* drawing = activeView;
+    activeView = &primaryView;
+#endif
+    releaseSSRTargets();
+#ifdef JASPERENGINE_EDITOR
+    activeView = drawing;
+#endif
+
+    if (view.lightingTargets){
+        view.lightingTargets->contactMask.destroyFramebuffer();
+        view.lightingTargets->oit.destroyFramebuffer();
+        view.lightingTargets.reset();
+    }
+
+    view.fixedResFramebuffer.destroy();
+    view.fixedResWidth = 0;
+    view.fixedResHeight = 0;
+    for (Framebuffer& framebuffer : view.postProcessFramebuffer)
+        framebuffer.destroy();
+    view.postScaledTargets.clear();
+    view.postProcessWidth = 0;
+    view.postProcessHeight = 0;
+    view.postSceneFramebuffer.destroy();
+    view.postSceneWidth = 0;
+    view.postSceneHeight = 0;
+    if (frameBlurredScene && view.blurTargets.isCreated() &&
+            (frameBlurredScene == &view.blurTargets.up[0].getRender().getColorTexture() ||
+             frameBlurredScene == &view.blurTargets.down[0].getRender().getColorTexture()))
+        frameBlurredScene = nullptr;
+    view.bloomTargets.destroy();
+    view.blurTargets.destroy();
+    view.halationTargets.destroy();
+    view.dofTargets.destroy();
+    view.msaaFramebuffer.destroy();
+    view.msaaWidth = 0;
+    view.msaaHeight = 0;
+    view.msaaSamples = 1;
+    view.msaaResolveFramebuffer.destroy();
+
+    view.atmosphere.destroy();
+    releaseWaterReflections(view, true);
+
+    // the cameras' shadow maps and the atlases (their generations move: the next draw redraws
+    // them, the static casters' cache included)
+    passShadows = nullptr;
+    cameraShadows.clear();
+    view.shadows.release();
+    releaseShadowAtlases();
+
+    // the FLATTEN Canvas Group layers (their composite program stays)
+    for (auto& layer : canvasLayers)
+        layer->framebuffer.destroy();
+    canvasLayers.clear();
+    passCanvasLayers.clear();
+}
+
+uint32_t RenderSystem::countViewTargets(){
+    RenderView& view = primaryView;
+    uint32_t count = 0;
+    for (Framebuffer* framebuffer : {&view.ssaoDepthFramebuffer, &view.ssaoFramebuffer, &view.ssaoBlurFramebuffer,
+            &view.gbufferFramebuffer, &view.sceneColorFramebuffer, &view.ssrFramebuffer, &view.ssrBlurFramebuffer,
+            &view.fixedResFramebuffer, &view.postSceneFramebuffer, &view.postProcessFramebuffer[0],
+            &view.postProcessFramebuffer[1], &view.postProcessFramebuffer[2], &view.msaaFramebuffer,
+            &view.msaaResolveFramebuffer, &view.sceneColorRedirect})
+        count += framebuffer->isCreated() ? 1u : 0u;
+    count += (uint32_t)view.postScaledTargets.size();
+    for (const PostChainTargets* chain : {&view.bloomTargets, &view.blurTargets, &view.halationTargets, &view.dofTargets})
+        count += chain->isCreated() ? 1u : 0u;
+    count += view.cortao ? 1u : 0u;
+    count += view.lightingTargets ? 1u : 0u;
+    count += (uint32_t)view.waterReflections.size();
+    count += (uint32_t)canvasLayers.size();
+    count += (uint32_t)cameraShadows.size();
+    return count;
 }
 
 bool RenderSystem::ensureSceneColorRedirect(unsigned int width, unsigned int height){
@@ -22431,6 +22539,7 @@ void RenderSystem::render2DShadows(){
 }
 
 void RenderSystem::draw(){
+    undrawnFrames = 0;
     // the main view's next frame: its fades move on, the last frame's detail level stats are done
     advanceLodView(primaryView.lodView, primaryView.lodClock);
     primaryView.lodStatsDone = primaryView.lodStats;
@@ -25997,6 +26106,7 @@ void RenderSystem::renderViewMirrors(RenderView& view, CameraComponent& camera){
 }
 
 void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
+    undrawnFrames = 0;
     if (!Engine::isViewLoaded() || !desc.target)
         return;
     if (desc.viewRect.getWidth() <= 0.0f || desc.viewRect.getHeight() <= 0.0f)

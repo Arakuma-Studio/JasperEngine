@@ -361,6 +361,7 @@ RegisterEvent(self, self.scene:getPhysicsSystem().beginContact2D, "onBeginContac
 | `Image(...):getUIComponent()` (any UI element) | `onClick` (released over the element while interactable: a button's click), `onDoubleClick`, `onPointerDown`, `onPointerUp`, `onPointerMove`, `onPointerEnter`, `onPointerLeave`, `onDragStart`, `onDrag`, `onDragEnd` | `x, y` |
 | same | `onGetFocus`, `onLostFocus` | none |
 | `Scrollbar(...):getScrollbarComponent()` | `onChange` | `step` |
+| `Slider(...):getSliderComponent()` | `onValueChanged` (a drag, or `slider.value` changing it) | `value` |
 | `Panel(...):getPanelComponent()` | `onMove` / `onResize` | none / `width, height` |
 | `InputField(...):getInputFieldComponent()` | `onChange`, `onSubmit` | none |
 | `Action(...):getActionComponent()` (any Action/Tween/Animation entity) | `onStart`, `onPause`, `onStop`, `onStep` | none |
@@ -2434,7 +2435,7 @@ EntityHandle
  |   |   |- Primitive -> Mirror
  |   |   |- Sprite, Tilemap, Model, MeshPolygon, Terrain
  |   |- RectTransform
- |       |- Text, Polygon, LayoutGroup
+ |       |- Text, Polygon, LayoutGroup, Slider
  |       |- Image -> Button, Panel, Scrollbar, Progressbar, InputField
  |- AudioSource, PoseAnimator, AnimationPlayer, VertexAnimator, Rigidbody2D, Joint2D, Rigidbody, Fog, VolumetricClouds, Skybox
  |- Action -> Tween (AlphaTween, ColorTween, PositionTween, RotationTween, ScaleTween),
@@ -3526,7 +3527,7 @@ normal map (sprites by default) are lit the same at any height; Lit materials ke
 3D Lit, Unity and Godot: a map made for the engine's old 2D (DirectX) behaviour needs its green
 channel flipped.
 
-### 4.11 UI: RectTransform, Text, Image, Button, Panel, Scrollbar, Progressbar, InputField
+### 4.11 UI: RectTransform, Text, Image, Button, Panel, Scrollbar, Slider, Progressbar, InputField
 
 RectTransform (GameObject) rw: `width`, `height`, `anchorPreset` (`AnchorPreset.*`),
 `anchorPointLeft/Top/Right/Bottom`, `anchorOffsetLeft/Top/Right/Bottom`,
@@ -3553,6 +3554,7 @@ UI position: use `positionXOffset`/`positionYOffset` (as in the bundled example)
 | `Panel` (Image) | `title`, `titleColor`, `titleFont`, `titleFontSize`, `headerColor`, `minWidth`, `minHeight`, `canMove`, `canResize`, `canBringToFront` | `getPanelComponent()`, `setMinSize(w,h)` |
 | `Scrollbar` (Image) | `type` (`ScrollbarType.*`), `barSize`, `step`, `barColor`, `barAlpha` | `getScrollbarComponent()`, `setBarTexture(path)` |
 | `Progressbar` (Image) | `type`, `value` (0..1), `fillColor`, `fillAlpha` | `getProgressbarComponent()`, `setFillTexture(path)` |
+| `Slider` (RectTransform; `Slider(scene)` makes Unity's children) | `value` (clamped; `onValueChanged` when it changed), `normalizedValue`, `minValue`, `maxValue`, `wholeNumbers`, `direction` (`SliderDirection.*`), `interactable`, `fillRect`, `handleRect` (entities) | `setValueWithoutNotify(v)`, `getSliderComponent()` (jasper://docs/ui) |
 | `InputField` (Image) | `text`, `disabled`, `textColor`, `textFont`, `fontSize`, `maxTextSize`, `placeholder`, `placeholderColor`, `password`, `passwordChar`, `cursorIndex`, `cursorColor`, `selectionColor`, `cursorBlink`, `cursorWidth`; on the component: `keyboardType` (`InputFieldKeyboardType.EMAIL_ADDRESS`, ...: the phone keyboard), `characterLimit` (0 = none) | `getInputFieldComponent()`, `getTextObject()`, `setSelection(...)` |
 | `OnScreenStick` (Image) | `enabled`, `mode` (`OnScreenStickMode.*`), `background`, `handle` (entities), `handleRange`, `deadZone`, `moveThreshold`, `axes` (`OnScreenStickAxes.*`), `snapX`, `snapY`, `hideWhenReleased`, `clampToArea`, `horizontalAction`, `verticalAction`, `visibility`; ro `value` (Vector2, y up), `pressed`, `pointerId`; events `onValueChanged(x, y)`, `onPress`, `onRelease` | `getOnScreenStickComponent()` |
 | `OnScreenButton` (Image) | `enabled`, `action`, `value`, `pressWhenPointerEnters`, `releaseWhenPointerLeaves`, `visibility`; ro `pressed`; events `onPress`, `onRelease` | `getOnScreenButtonComponent()` |
@@ -3564,7 +3566,8 @@ without the component adds it.
 Component structs returned by `get*Component()` expose the event objects of section 1.3 and
 some raw fields (`ButtonComponent.pressed`, `hovered` ro; `disabled` rw;
 `ProgressbarComponent.value` rw; `InputFieldComponent.text` ro). Prefer the wrapper
-properties for changes; raw component writes need the matching `needUpdate*` flag.
+properties for changes; raw component writes need the matching `needUpdate*` flag, except
+`ScrollbarComponent`, `ProgressbarComponent` and `SliderComponent`, whose field writes set it.
 A Button's `colorDisabled` defaults to Unity's disabledColor (sRGB 200, 200, 200, 128): it also
 shows under a non-interactable Canvas Group.
 
@@ -4665,6 +4668,7 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `CanvasGroupRenderMode` | `PER_ELEMENT`, `FLATTEN` |
 | `AlphaTweenTarget` | `AUTO`, `COLOR`, `CANVAS_GROUP` |
 | `ScrollbarType`, `ProgressbarType` | `VERTICAL`, `HORIZONTAL` |
+| `SliderDirection` | `LEFT_TO_RIGHT`, `RIGHT_TO_LEFT`, `BOTTOM_TO_TOP`, `TOP_TO_BOTTOM` |
 | `OnScreenStickMode` | `FIXED`, `FLOATING`, `DYNAMIC` |
 | `OnScreenStickAxes` | `BOTH`, `HORIZONTAL`, `VERTICAL` |
 | `OnScreenVisibility` | `ALWAYS`, `TOUCH_DEVICES_ONLY`, `TOUCH_SCHEME` |

@@ -28,6 +28,7 @@ const std::vector<ScriptEventSourceInfo>& sourceList() {
         {S::UI, "UI", ICON_FA_SQUARE, "UIComponent.h", "UIComponent", "REGISTER_UI_EVENT", "Image"},
         {S::Button, "Button", ICON_FA_SQUARE_CHECK, "ButtonComponent.h", "ButtonComponent", "REGISTER_BUTTON_EVENT", "Button"},
         {S::Scrollbar, "Scrollbar", ICON_FA_ARROWS_UP_DOWN, "ScrollbarComponent.h", "ScrollbarComponent", "REGISTER_SCROLLBAR_EVENT", "Scrollbar"},
+        {S::Slider, "Slider", ICON_FA_SLIDERS, "SliderComponent.h", "SliderComponent", "REGISTER_SLIDER_EVENT", "Slider"},
         {S::Panel, "Panel", ICON_FA_WINDOW_MAXIMIZE, "PanelComponent.h", "PanelComponent", "REGISTER_PANEL_EVENT", "Panel"},
         {S::InputField, "Input Field", ICON_FA_KEYBOARD, "InputFieldComponent.h", "InputFieldComponent", "REGISTER_COMPONENT_EVENT", "InputField"},
         {S::Action, "Action", ICON_FA_PLAY, "ActionComponent.h", "ActionComponent", "REGISTER_COMPONENT_EVENT", "Action"},
@@ -104,6 +105,8 @@ const std::vector<ScriptEvent>& eventList() {
         {S::Button, "onClick", nullptr, "The button is clicked: released over it, or submitted (Enter, Space, gamepad A) while selected", {}},
 
         {S::Scrollbar, "onChange", nullptr, "The bar moves", {{"float", "step"}}},
+
+        {S::Slider, "onValueChanged", nullptr, "The value changes (a drag, or Slider.value from a script)", {{"float", "value"}}},
 
         {S::Panel, "onMove", nullptr, "The panel is moved", {}},
         {S::Panel, "onResize", nullptr, "The panel is resized", {{"int", "width"}, {"int", "height"}}},

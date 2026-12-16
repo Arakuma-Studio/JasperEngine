@@ -94,6 +94,7 @@
 #include "object/ui/Progressbar.h"
 #include "object/ui/RectTransform.h"
 #include "object/ui/Scrollbar.h"
+#include "object/ui/Slider.h"
 #include "object/ui/Text.h"
 #include "object/ui/WorldMarker.h"
 #include "action/Action.h"
@@ -214,6 +215,7 @@
 #include "component/ScaleTweenComponent.h"
 #include "component/ScrollbarComponent.h"
 #include "component/ShadowCaster2DComponent.h"
+#include "component/SliderComponent.h"
 #include "component/SimulationCullingComponent.h"
 #include "component/SkyboxComponent.h"
 #include "component/SortingGroupComponent.h"
@@ -361,6 +363,7 @@ const std::vector<LuaBinding::LuaWrapperType>& LuaBinding::getWrapperTypes() {
         JASPER_COMPONENT_WRAPPER(Button, ButtonComponent),
         JASPER_COMPONENT_WRAPPER(Panel, PanelComponent),
         JASPER_COMPONENT_WRAPPER(Scrollbar, ScrollbarComponent),
+        JASPER_COMPONENT_WRAPPER(Slider, SliderComponent),
         JASPER_COMPONENT_WRAPPER(Progressbar, ProgressbarComponent),
         JASPER_COMPONENT_WRAPPER(InputField, InputFieldComponent),
         JASPER_ADDING_WRAPPER(OnScreenStick, OnScreenStickComponent),

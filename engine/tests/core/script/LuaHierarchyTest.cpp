@@ -100,6 +100,7 @@
 #include "component/ScaleTweenComponent.h"
 #include "component/ScrollbarComponent.h"
 #include "component/ShadowCaster2DComponent.h"
+#include "component/SliderComponent.h"
 #include "component/SimulationCullingComponent.h"
 #include "component/SkyboxComponent.h"
 #include "component/SortingGroupComponent.h"
@@ -840,6 +841,7 @@ TEST(LuaHierarchy, EveryWrapperClassIsAComponentType){
         JASPER_WRAPPER_CASE(Button, ButtonComponent),
         JASPER_WRAPPER_CASE(Panel, PanelComponent),
         JASPER_WRAPPER_CASE(Scrollbar, ScrollbarComponent),
+        JASPER_WRAPPER_CASE(Slider, SliderComponent),
         JASPER_WRAPPER_CASE(Progressbar, ProgressbarComponent),
         JASPER_WRAPPER_CASE(InputField, InputFieldComponent),
         JASPER_WRAPPER_CASE(OnScreenStick, OnScreenStickComponent),

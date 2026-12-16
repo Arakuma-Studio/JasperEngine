@@ -105,6 +105,7 @@
 #include "component/RotateTracksComponent.h"
 #include "component/ScaleTracksComponent.h"
 #include "component/ScrollbarComponent.h"
+#include "component/SliderComponent.h"
 #include "component/ShadowCaster2DComponent.h"
 #include "component/SpriteAnimationComponent.h"
 #include "component/SpriteComponent.h"
@@ -5362,6 +5363,7 @@ const std::vector<std::pair<const char*, EntityCreationType>>& uiTypes() {
         {"panel", EntityCreationType::PANEL}, {"image", EntityCreationType::IMAGE}, {"text", EntityCreationType::TEXT},
         {"button", EntityCreationType::BUTTON}, {"input_field", EntityCreationType::INPUT_FIELD},
         {"progress_bar", EntityCreationType::PROGRESSBAR}, {"scrollbar", EntityCreationType::SCROLLBAR},
+        {"slider", EntityCreationType::SLIDER},
         {"layout_group", EntityCreationType::LAYOUT_GROUP}, {"container", EntityCreationType::GAMEOBJECT},
         {"safe_area", EntityCreationType::SAFE_AREA},
         {"polygon", EntityCreationType::POLYGON}, {"onscreen_stick", EntityCreationType::ONSCREEN_STICK_FIXED},
@@ -5514,6 +5516,18 @@ bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::str
     }
     auto* create = parent != NULL_ENTITY ? new CreateEntityCmd(target.project, target.sceneId(), name, type, parent)
                                          : new CreateEntityCmd(target.project, target.sceneId(), name, type);
+    // a slider is made along its direction: a vertical one's children are laid out turned
+    if (type == EntityCreationType::SLIDER && has(node, "direction")) {
+        static const std::vector<std::pair<const char*, SliderDirection>> table = {
+            {"left_to_right", SliderDirection::LEFT_TO_RIGHT}, {"right_to_left", SliderDirection::RIGHT_TO_LEFT},
+            {"bottom_to_top", SliderDirection::BOTTOM_TO_TOP}, {"top_to_bottom", SliderDirection::TOP_TO_BOTTOM}};
+        SliderDirection direction;
+        if (!pickName(table, lowerText(stringOr(node, "direction", "")), direction, where + ".direction", error)) {
+            delete create;
+            return false;
+        }
+        create->setSliderDirection(direction);
+    }
     if (!build.step->add(create)) {
         error = where + ": could not create the GameObject.";
         return false;
@@ -5654,9 +5668,44 @@ bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::str
             addProp<float>(*multi, target, entity, ComponentType::OnScreenButtonComponent, "value", std::clamp(numberOr(node, "value", 1.0f), -1.0f, 1.0f));
         } else if (scene->findComponent<ProgressbarComponent>(entity)) {
             addProp<float>(*multi, target, entity, ComponentType::ProgressbarComponent, "value", std::clamp(numberOr(node, "value", 0.5f), 0.0f, 1.0f));
-        } else {
-            error = where + ".value is for progress_bar (0-1) and onscreen_button (-1..1).";
+        } else if (!scene->findComponent<SliderComponent>(entity)) {
+            error = where + ".value is for progress_bar (0-1), slider (min-max) and onscreen_button (-1..1).";
             return false;
+        }
+    }
+    // a slider's range and value (Unity's minValue, maxValue, wholeNumbers, value): written as
+    // set_properties writes them, without onValueChanged
+    if (SliderComponent* slider = scene->findComponent<SliderComponent>(entity)) {
+        for (const char* key : {"min", "max", "value"}) {
+            if (has(node, key) && !node[key].is_number()) {
+                error = where + "." + key + " must be a number.";
+                return false;
+            }
+        }
+        if (has(node, "whole_numbers") && !node["whole_numbers"].is_boolean()) {
+            error = where + ".whole_numbers must be true or false.";
+            return false;
+        }
+        const float minValue = numberOr(node, "min", slider->minValue);
+        const float maxValue = numberOr(node, "max", slider->maxValue);
+        const float value = numberOr(node, "value", std::clamp(slider->value, std::min(minValue, maxValue), std::max(minValue, maxValue)));
+        if (maxValue < minValue || value < minValue || value > maxValue) {
+            const auto text = [](float v) { return Json(McpValues::number(v)).dump(); };
+            error = where + ": a slider needs min <= value <= max (min " + text(minValue) + ", max " + text(maxValue) + ", value " +
+                    text(value) + ").";
+            return false;
+        }
+        const ComponentType sc = ComponentType::SliderComponent;
+        if (has(node, "min")) addProp<float>(*multi, target, entity, sc, "minValue", minValue);
+        if (has(node, "max")) addProp<float>(*multi, target, entity, sc, "maxValue", maxValue);
+        if (has(node, "whole_numbers")) addProp<bool>(*multi, target, entity, sc, "wholeNumbers", node["whole_numbers"].get<bool>());
+        if (has(node, "value") || value != slider->value) addProp<float>(*multi, target, entity, sc, "value", value);
+    } else {
+        for (const char* key : {"min", "max", "whole_numbers"}) {
+            if (has(node, key)) {
+                error = where + "." + key + " is for slider.";
+                return false;
+            }
         }
     }
     if (has(node, "action")) {
@@ -5784,8 +5833,10 @@ bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::str
             ScrollbarType value;
             if (!pickName(table, direction, value, where + ".direction", error)) return false;
             addProp<ScrollbarType>(*multi, target, entity, ComponentType::ScrollbarComponent, "type", value);
+        } else if (scene->findComponent<SliderComponent>(entity)) {
+            // (read before the slider was made: it laid the children out)
         } else {
-            error = where + ".direction is for layout_group, progress_bar and scrollbar.";
+            error = where + ".direction is for layout_group, progress_bar, scrollbar and slider.";
             return false;
         }
     }
@@ -5836,6 +5887,10 @@ bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::str
     if (textEntity != NULL_ENTITY && textEntity != entity) out["text_entity"] = entityJson(target, textEntity);
     if (ProgressbarComponent* bar = scene->findComponent<ProgressbarComponent>(entity)) out["fill"] = entityJson(target, bar->fill);
     if (ScrollbarComponent* bar = scene->findComponent<ScrollbarComponent>(entity)) out["bar"] = entityJson(target, bar->bar);
+    if (SliderComponent* slider = scene->findComponent<SliderComponent>(entity)) {
+        out["fill"] = entityJson(target, slider->fillRect);
+        out["handle"] = entityJson(target, slider->handleRect);
+    }
     if (OnScreenStickComponent* stick = scene->findComponent<OnScreenStickComponent>(entity)) {
         out["background"] = entityJson(target, stick->background);
         out["handle"] = entityJson(target, stick->handle);
@@ -7474,12 +7529,12 @@ void registerWorldTools(McpRegistry& registry) {
         "A UI tree from one root node {type, name, layout, text, font_size, font, text_color, outline {width, "
         "color}, shadow {offset, color, softness}, color, colors, texture, value, placeholder, direction, multiline, "
         "properties, children}. Types: panel (text = "
-        "title), image, text, button (text = label, select_on_enable), input_field, progress_bar (value 0-1), scrollbar, "
-        "layout_group (direction), container, polygon, safe_area (Screen.safeArea), world_marker (marker {target, "
+        "title), image, text, button (text = label, select_on_enable), input_field, progress_bar (0-1), scrollbar, slider (min, max, whole_numbers), "
+        "layout_group (direction), container, polygon, safe_area, world_marker (marker {target, "
         "offscreen}: over a world target); Input touch controls: onscreen_stick, "
         "onscreen_button, touch_area. layout {anchor, size, position, pivot, margins}: px, y "
         "DOWN from the parent's top-left; an anchor (top_left, center, top_wide, ..., stretch) pins to the "
-        "parent (screen for roots), position offsets; stretch + margins [l,t,r,b] fills. Colors linear. canvas_group: true | {alpha, ...}.",
+        "parent, position offsets; stretch + margins [l,t,r,b] fills. Colors linear. canvas_group: true | {alpha, ...}.",
         object({
             {"scene", sceneRef()},
             {"parent", entityRef()},
