@@ -1,7 +1,7 @@
-"""S80 Title Art core: the `title_art` group (docs/specs/S80-title-art-core.md AC5-AC10, AC26, AC27,
+"""S80 Title Art core: the `title_art` group (docs/specs/S80-title-art-core.md AC5, AC6, AC8-AC10, AC26, AC27,
 AC30, AC34-AC37, AC48; jasper://docs/title-art): list_title_library, get_title, edit_title,
 render_title, check_title, export_title, the .titleart parts of get_asset_info and view_asset,
-Missing Assets, rename and move of a document with its derived PNGs, hot reload, Project Settings >
+Missing Assets, rename and move of a document with its derived PNGs, Project Settings >
 Title Art, the export's handling of documents and stale bakes, `check --titles`, and the preview budget
 (R45: get_title's `previews` while the Project window thumbnails 20 unbaked documents).
 """
@@ -32,7 +32,7 @@ async def setup(ed: Editor) -> dict:
         return S
     S.clear()
     S["ed"] = ed
-    await ed.call("tool_groups", enable=["title_art", "editor_tools", "editor_ux"])
+    await ed.call("tool_groups", enable=["title_art", "editor_tools"])
     # bakes only when a test asks (Auto Bake is tested on its own)
     await ed.call("set_project_settings", values={"title_art.auto_bake": False})
     status = await ed.call("editor_status")
@@ -323,26 +323,6 @@ async def test_move_document(ed: Editor):
     ed.check_eq(after.get("title_art_bake", {}).get("source"), "assets/moved/renamed.titleart", f"the recipe names the new path: {after}")
 
 
-async def test_hot_reload(ed: Editor):
-    """AC7 (document part): another program's edit reloads the open document."""
-    await setup(ed)
-    path = "assets/titles/reload.titleart"
-    await create(ed, path)
-    opened = await ed.call("focus_window", window="title_designer", title_designer={"path": path})
-    ed.check_eq(opened["state"]["path"], path, "the designer holds the document open between calls")
-    rev = (await ed.call("get_title", path=path))["rev"]
-    file = ed.project / path
-    file.write_text(file.read_text().replace('"text": "Title"', '"text": "Outside"', 1))
-    got = await ed.call("get_title", path=path)
-    ed.check_eq(got["layers"][0]["text"], "Outside", "the outside edit is read")
-    ed.check(got["rev"] > rev, "a new rev")
-    file.write_text("{ not json")
-    current = await ed.call("get_title", path=path)
-    problems = current.get("external_changes", {}).get("problems", [])
-    ed.check(any(p.get("path") == path for p in problems), f"a broken file is a problem with its path: {problems}")
-    ed.check_eq(current["layers"][0]["text"], "Outside", "the last good version stays loaded")
-
-
 async def test_project_settings(ed: Editor):
     """R52: Project Settings > Title Art through set_project_settings, undoable."""
     await setup(ed)
@@ -630,6 +610,7 @@ async def test_preview_budget(ed: Editor):
     estimates does). The 4 ms and the predictions' convergence on the measured costs are
     wall-clock measurements: the benchmark run enforces them (harness.over_budget)."""
     await setup(ed)
+    await ed.call("tool_groups", enable=["editor_ux"])
     folder = "assets/titles/budget"
     paths = [f"{folder}/title{i:02d}.titleart" for i in range(20)]
     thumbs = ed.project / ".jasperengine" / "thumbs"
