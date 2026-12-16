@@ -222,18 +222,14 @@ A changed `default` reaches values the scenes store only under `scripting.change
 A data class name wins over a script of the same name. The Inspector shows a list as rows with Add (+),
 reorder and Remove, and a Data Asset field as a picker of the class's assets.
 
-Wrapper class names accepted as `type` (case-insensitive): `GameObject`, `Camera`, `Light`,
-`Light2D`, `ShadowCaster2D`, `CapsuleShadowCaster`, `Mesh`, `Primitive`, `Mirror`, `Terrain`, `Tilemap`, `Model`,
-`MeshPolygon`, `Points`, `LineRenderer`, `TrailRenderer`, `Sprite`, `AudioSource`, `RectTransform`,
-`LayoutGroup`, `Polygon`, `Text`, `Image`, `Button`, `Panel`, `Scrollbar`, `Progressbar`, `Slider`,
-`InputField`, `Bone`, `Fog`, `FogZone`, `PostProcessingVolume`, `LocalVolumetricFog`, `VolumetricClouds`, `Skybox`, `ReflectionProbe`, `FluidSimulation`, `Rigidbody2D`, `Joint2D`, `CharacterController2D`,
-`Rigidbody`, `Joint3D`, `CharacterController`, `Action`, `Tween`, `AlphaTween`, `ColorTween`, `PositionTween`,
-`RotationTween`, `ScaleTween`, `Animation`, `ParticleSystem`, `SpriteAnimation`,
-`KeyframeTracks`, `MorphTracks`, `LatticeTracks`, `RotateTracks`, `ScaleTracks`, `TranslateTracks`, `Spline`, `SplineExtrude`,
-`SplineInstantiate`, `SplineAnimate`, `EntityHandle`.
+Wrapper class names accepted as `type` (case-insensitive): every wrapper class over a GameObject (section 4):
+the names `getComponent` takes (`Camera`, `Sprite`, `Animator`, `Rigidbody2D`...), and `GameObject`,
+`Primitive` and `EntityHandle`.
 An unknown name falls back to `EntityHandle` (with a warning in the log).
 
-The wrapper only wraps the entity; it does not check the entity really has that component.
+The wrapper only wraps the entity; it does not check the entity really has that component. A wrapper
+that would add its component when made (`Animator`, `Grid`, `CanvasGroup`, `SortingGroup`...) is an
+`EntityHandle` instead (with a warning in the log) for a GameObject without it: a reference never changes the scene.
 Pick the type that matches the referenced object (a sprite -> `"Sprite"`, a label -> `"Text"`,
 a sound -> `"AudioSource"`).
 
@@ -2507,7 +2503,7 @@ from the end of its unload's `onDestroy` calls; storing, comparing and printing 
 | `getScriptInChildren(className [, includeInactive])` | method: this GameObject first, then its descendants (pre-order); inactive GameObjects only with `includeInactive` |
 | `getScriptsInChildren(className [, includeInactive])` | method: list |
 | `getScriptInParent(className [, includeInactive])` | method: this GameObject, then its parents upward |
-| `hasComponent(className)`, `getComponent(className)` | methods: by a component wrapper's name (`"Mesh"`, `"Camera"`, `"Rigidbody2D"`): whether it has that component; that wrapper, or nil without it (Unity's `GetComponent<T>()`). An unknown name errors |
+| `hasComponent(className)`, `getComponent(className)` | methods: by a component wrapper's name (`"Mesh"`, `"Camera"`, `"Animator"`: every wrapper class of this section but `GameObject`, `Primitive` and `EntityHandle`): whether it has that component; that wrapper, or nil without it (Unity's `GetComponent<T>()`). An unknown name errors |
 
 Script instances (`self`) have the same seven methods for their own GameObject:
 `self:getScript("Weapon")`. Lua scripts only (C++ scripts are not reachable from Lua); a

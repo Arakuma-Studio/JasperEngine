@@ -2414,6 +2414,13 @@ void editor::App::showAlert(){
                 ImGui::Spacing();
                 ImGui::TextColored(Theme::Colors::WarningText, "%s", alert.note.c_str());
             }
+            if (!alert.checkboxLabel.empty()) {
+                ImGui::Spacing();
+                ImGui::Checkbox(alert.checkboxLabel.c_str(), &alert.checkboxValue);
+                if (!alert.checkboxTooltip.empty() && ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", alert.checkboxTooltip.c_str());
+                }
+            }
             ImGui::Separator();
 
             if (alert.type == AlertType::Info) {
@@ -4551,6 +4558,10 @@ bool editor::App::getOpenDialog(EditorDialogInfo& out) const {
         out.title = alert.title;
         out.message = alert.message;
         if (!alert.note.empty()) out.message += " (" + alert.note + ")";
+        if (!alert.checkboxLabel.empty()) {
+            out.message += " [checkbox \"" + alert.checkboxLabel + "\": " + (alert.checkboxValue ? "on" : "off") + ", what yes uses" +
+                           (alert.checkboxAgentNote.empty() ? std::string() : "; " + alert.checkboxAgentNote) + "]";
+        }
         switch (alert.type) {
             case AlertType::Info:
                 out.choices = {"ok"};
@@ -6580,6 +6591,7 @@ void editor::App::registerAlert(std::string title, std::string message, std::str
     alert.title = title;
     alert.message = message;
     alert.note = note;
+    alert.checkboxLabel.clear();
     alert.type = AlertType::Info;
     alert.onYes = nullptr;
     alert.onNo = nullptr;
@@ -6600,9 +6612,21 @@ void editor::App::registerConfirmAlert(std::string title, std::string message, s
     alert.title = title;
     alert.message = message;
     alert.note.clear();
+    alert.checkboxLabel.clear();
     alert.type = AlertType::Confirm;
     alert.onYes = onYes;
     alert.onNo = onNo;
+}
+
+void editor::App::registerCheckboxConfirmAlert(std::string title, std::string message, ConfirmCheckbox checkbox, std::function<void(bool)> onYes,
+                                       std::function<void()> onNo) {
+    // the value at the press: the Yes button, or an agent's respond_dialog yes
+    registerConfirmAlert(std::move(title), std::move(message),
+                         [this, onYes = std::move(onYes)]() { if (onYes) onYes(alert.checkboxValue); }, std::move(onNo));
+    alert.checkboxLabel = checkbox.label;
+    alert.checkboxTooltip = checkbox.tooltip;
+    alert.checkboxAgentNote = checkbox.agentNote;
+    alert.checkboxValue = checkbox.value;
 }
 
 void editor::App::registerThreeButtonAlert(std::string title, std::string message, std::function<void()> onYes, std::function<void()> onNo, std::function<void()> onCancel) {
@@ -6612,6 +6636,7 @@ void editor::App::registerThreeButtonAlert(std::string title, std::string messag
     alert.title = title;
     alert.message = message;
     alert.note.clear();
+    alert.checkboxLabel.clear();
     alert.type = AlertType::ThreeButton;
     alert.yesLabel = "Yes";
     alert.noLabel = "No";

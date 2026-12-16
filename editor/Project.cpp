@@ -480,6 +480,11 @@ editor::Project::Project(): vcsService(std::make_unique<vcs::VcsService>()), sce
     fbxImports = std::make_unique<FbxImportQueue>(std::move(importHooks));
     // a model whose import is queued or converting waits for it, without an error (REQ-33)
     MeshSystem::setModelImportGate([this](const std::string& filename) { return isModelLoadWaiting(filename); });
+    // and one whose cook changes its geometry waits for that cook, not drawn at its source's size (#1138)
+    MeshSystem::setModelCookGate([this](const std::string& filename) {
+        ModelCookQueue& cooks = ModelCookQueue::get();
+        return cooks.getProject() == this && cooks.waitsForCook(filename);
+    });
     modelImportGateProject = this;
     // a mesh job's result waits for the system's next update, which an idle editor would not run
     voxel::WorkQueue::setFinishedNotifier([]() { getEditorHost().enqueueMainThreadTask([]() {}); });
@@ -544,6 +549,7 @@ editor::Project::~Project(){
     // the jobs capture the project (the asset walk its database)
     if (modelImportGateProject == this) {
         MeshSystem::setModelImportGate(nullptr);
+        MeshSystem::setModelCookGate(nullptr);
         modelImportGateProject = nullptr;
     }
     fbxImports->wait();
@@ -1578,6 +1584,16 @@ bool editor::Project::reloadModelFile(const fs::path& fbxPath, bool synchronous)
     const std::string key = MeshSystem::getModelFilenameKey(filename);
     const fs::path glbPath = getImportedModelPath(fbxPath);
 
+    // A model whose cook changes its geometry (Scale Factor) reloads from that cook, not from the new
+    // import at another size (#1138): its placed copies keep the previous cook, and the reload is
+    // queued again (loading meanwhile) until the cook lands, fails or is cancelled. An export or a
+    // Play start that needs it now is told it is still loading (an export waits for those cooks first).
+    ModelCookQueue& cooks = ModelCookQueue::get();
+    if (cooks.getProject() == this && isInsideAssetsPath(fbxPath) &&
+            cooks.waitsForCook(normalizeToAssetsRelative(fbxPath.lexically_normal()).generic_string())) {
+        return false;
+    }
+
     // A parsed model of another import reloads to keep its part arrangement, unloaded ones read the
     // new file anyway. A load in flight would put the old file back in the pool, so the reload waits.
     std::vector<std::pair<SceneProject*, std::vector<Entity>>> reloads;
@@ -1709,6 +1725,26 @@ void editor::Project::setFbxImportsPaused(bool paused) {
         std::lock_guard<std::mutex> lock(fbxImportMutex);
         exportedImports.clear();
     }
+}
+
+int editor::Project::countModelReloadsWaitingForCook() {
+    ModelCookQueue& cooks = ModelCookQueue::get();
+    if (cooks.getProject() != this) {
+        return 0;
+    }
+    std::set<fs::path> reloads;
+    {
+        std::lock_guard<std::mutex> lock(fbxImportMutex);
+        reloads = modelReloads;
+    }
+    int waiting = 0;
+    for (const fs::path& fbxPath : reloads) {
+        if (isInsideAssetsPath(fbxPath) &&
+                cooks.isPending(normalizeToAssetsRelative(fbxPath.lexically_normal()).generic_string(), ModelFamily::Desktop)) {
+            waiting++;
+        }
+    }
+    return waiting;
 }
 
 bool editor::Project::flushFbxReloads(std::string& error) {

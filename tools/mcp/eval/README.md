@@ -1,7 +1,7 @@
 # MCP text eval
 
 Does the editor's MCP text (tool names, descriptions, schemas, results, errors and the agent
-guide) make agents act correctly at the moment they decide? Each case in `cases.py` is one
+guide) make agents act correctly at the moment they decide? Each case in `case_areas/` is one
 decision point taken from a real failure (`bad`), a real good behaviour to protect (`guard`), or
 ordinary work that must not pull in the wrong tool (`control`). Checks are deterministic: calls
 and must-not-calls with partial argument match, order, call caps, the last call, shell and
@@ -62,7 +62,13 @@ servers, plugins, skills) seen in the session's init event.
 
 ## Add a case
 
-A case is a dict in `cases.py`: `id`, `kind` (bad, guard, control), `what_happened`,
+A case is a dict in the `CASES` list of `case_areas/<area>_cases.py`; `cases.py` only joins the areas.
+Its area is the Group (`docs/mcp/TOOLS.md`) of the first tool its checks require; for a `core` tool it is
+`core_` plus the tool's TOOLS.md section, up to its first `:`, `,` or ` and `, in snake case (`core_play_mode`).
+A case that needs no tool goes in `no_tool`; a new group gets a new file. Put the case where its id sorts in
+that list, not at the end, so branches adding cases to one area rarely touch the same lines (`test_grade.py`
+checks the order and that ids are unique); shared results and scenes go in `case_helpers.py`.
+Its keys: `id`, `kind` (bad, guard, control), `what_happened`,
 `text_at_issue` (the current text, or "none"), `source` (the transcript, commit or doc it comes
 from, paraphrased: no user data), `prompt`, optional `history` (prior turns, written as a
 resumable session), `mocks` (results in the server's real shapes: `{"recorded": key}` reuses a

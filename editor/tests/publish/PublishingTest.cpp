@@ -241,7 +241,9 @@ TEST(PayloadValidator, AndroidLibrariesAreStoredAnd16KAligned) {
 }
 
 // S103 R6: an Android Compile build's library reads its content at the assets root, as a Gradle-built
-// game does; the check looks there (red before: "missing assets/game/content-manifest.json")
+// game does; the check looks there (red before: "missing assets/game/content-manifest.json"). Its
+// shaders are files there too, in shaders/, where shader:// reads them (red before: the check looked
+// for assets/shaders/ below the assets root)
 TEST(PayloadValidator, AndroidCompileBuildsHoldTheirContentAtTheAssetsRoot) {
     TestTempDir dir("payload");
     player::ContentManifest manifest;
@@ -251,6 +253,7 @@ TEST(PayloadValidator, AndroidCompileBuildsHoldTheirContentAtTheAssetsRoot) {
     manifest.backend = "gles3";
     manifest.startScene = 1;
     manifest.scenes = {"scenes/1.jscn"};
+    manifest.shaders = {"mesh_glsl300es.sdat"};
     const std::string text = manifest.toJson().dump(2);
     ValidationTarget target;
     target.platform = BuildPlatform::Android;
@@ -267,12 +270,15 @@ TEST(PayloadValidator, AndroidCompileBuildsHoldTheirContentAtTheAssetsRoot) {
         ASSERT_TRUE(zip.add("assets/content-manifest.json", text.data(), text.size(), false, error)) << error;
         if (withScene) {
             ASSERT_TRUE(zip.add("assets/scenes/1.jscn", "JSCN", 4, false, error)) << error;
+            ASSERT_TRUE(zip.add("assets/shaders/mesh_glsl300es.sdat", "SDAT", 4, false, error)) << error;
         }
         ASSERT_TRUE(zip.finish(error)) << error;
         std::vector<std::string> findings;
         validatePayload(dir.path(), target, findings);
         EXPECT_FALSE(hasFinding(findings, "content-manifest.json")) << join(findings);
         EXPECT_EQ(hasFinding(findings, "missing scene game.apk!assets/scenes/1.jscn"), !withScene) << join(findings);
+        EXPECT_EQ(hasFinding(findings, "missing shader game.apk!assets/shaders/mesh_glsl300es.sdat"), !withScene) << join(findings);
+        EXPECT_FALSE(hasFinding(findings, "assets/assets/shaders")) << join(findings);
     }
 }
 

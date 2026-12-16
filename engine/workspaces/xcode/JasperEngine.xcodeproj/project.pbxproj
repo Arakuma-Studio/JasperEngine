@@ -136,6 +136,7 @@
 		17235ADE2FD2F66D00AF8D04 /* Progressbar.h in Headers */ = {isa = PBXBuildFile; fileRef = 17235ADB2FD2F66D00AF8D04 /* Progressbar.h */; };
 		17235ADF2FD2F66D00AF8D04 /* Progressbar.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 17235ADC2FD2F66D00AF8D04 /* Progressbar.cpp */; };
 		172A59A52FC4CF36002FDFCA /* ShaderBuildTypes.h in Headers */ = {isa = PBXBuildFile; fileRef = 172A59A42FC4CF36002FDFCA /* ShaderBuildTypes.h */; };
+		4A534E53F5BFE2E98F0A325D /* GameObjectClassesLua3Ui.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5304C3D3B46C74685C /* GameObjectClassesLua3Ui.cpp */; };
 		175DCCB130066F7F008C19EC /* Interpolation.h in Headers */ = {isa = PBXBuildFile; fileRef = 175DCCB030066F7F008C19EC /* Interpolation.h */; };
 		175DCCB3300FA1C2008C19EC /* ReflectionProbeComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 175DCCB2300FA1C2008C19EC /* ReflectionProbeComponent.h */; };
 		175DCCB6300FA1F2008C19EC /* ReflectionProbe.h in Headers */ = {isa = PBXBuildFile; fileRef = 175DCCB4300FA1F2008C19EC /* ReflectionProbe.h */; };
@@ -318,6 +319,7 @@
 		7105CCEE2AD61DA6007C91BA /* Skeleton.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7105CB332AD61DA4007C91BA /* Skeleton.cpp */; };
 		7105CCEF2AD61DA6007C91BA /* SkeletonMapper.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7105CB342AD61DA4007C91BA /* SkeletonMapper.cpp */; };
 		7105CCF02AD61DA6007C91BA /* SkeletonMapper.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7105CB342AD61DA4007C91BA /* SkeletonMapper.cpp */; };
+		4A534E530BF169A91C75C3AA /* GameObjectClassesLua5Physics.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53717425287471EAB8 /* GameObjectClassesLua5Physics.cpp */; };
 		7105CCF32AD61DA6007C91BA /* SkeletalAnimation.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7105CB372AD61DA4007C91BA /* SkeletalAnimation.cpp */; };
 		7105CCF42AD61DA6007C91BA /* SkeletalAnimation.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7105CB372AD61DA4007C91BA /* SkeletalAnimation.cpp */; };
 		7105CCF62AD61DA6007C91BA /* SkeletonPose.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7105CB392AD61DA4007C91BA /* SkeletonPose.cpp */; };
@@ -1141,6 +1143,7 @@
 		503152450000000000000003 /* SokolPipelineCache.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 503152450000000000000001 /* SokolPipelineCache.cpp */; };
 		71A41CB629AC3D7C006953D3 /* SokolCmdQueue.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 71A41CB329AC3D7C006953D3 /* SokolCmdQueue.cpp */; };
 		71A41CB729AC3D7C006953D3 /* SokolCmdQueue.h in Headers */ = {isa = PBXBuildFile; fileRef = 71A41CB429AC3D7C006953D3 /* SokolCmdQueue.h */; };
+		4A534E535C4E1118D33635F5 /* GameObjectClassesLua4Animation.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53940731CF74245E10 /* GameObjectClassesLua4Animation.cpp */; };
 		71A800032AD9A001007C91BA /* harfbuzz.cc in Sources */ = {isa = PBXBuildFile; fileRef = 71A800012AD9A001007C91BA /* harfbuzz.cc */; };
 		71A800042AD9A001007C91BA /* harfbuzz.cc in Sources */ = {isa = PBXBuildFile; fileRef = 71A800012AD9A001007C91BA /* harfbuzz.cc */; };
 		71A800052AD9A001007C91BA /* hb.h in Headers */ = {isa = PBXBuildFile; fileRef = 71A800022AD9A001007C91BA /* hb.h */; };
@@ -2816,6 +2819,7 @@
 		434F4D50E078D11CDFB8B102 /* LucideTransform.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D50CBE65DD75C83B698 /* LucideTransform.cpp */; };
 		434F4D5049EADCF54EBCDBB4 /* LucideTransform.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D50CBE65DD75C83B698 /* LucideTransform.cpp */; };
 		434F4D500960317E1CB57707 /* HeadTransform.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D50111854240B665359 /* HeadTransform.cpp */; };
+		4A534E536188949DFE24D13A /* GameObjectClassesLua3Ui.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5304C3D3B46C74685C /* GameObjectClassesLua3Ui.cpp */; };
 		434F4D5043849FCFFE88430F /* HeadTransform.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D50111854240B665359 /* HeadTransform.cpp */; };
 		434F4D5004A3B591EC39C43A /* FormTransform.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D500C7E0235FC2841DC /* FormTransform.cpp */; };
 		434F4D50B46621DB4AA257EF /* FormTransform.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D500C7E0235FC2841DC /* FormTransform.cpp */; };
@@ -3457,6 +3461,7 @@
 		4C584252FED08BF209FCF9ED /* link_element.c in Sources */ = {isa = PBXBuildFile; fileRef = 4C58425278AEB41C01F67805 /* link_element.c */; };
 		4C58425232514C9809A8E075 /* map_element.c in Sources */ = {isa = PBXBuildFile; fileRef = 4C5842526DB8478EBDB58729 /* map_element.c */; };
 		4C5842520659661DD77970D8 /* marquee_element.c in Sources */ = {isa = PBXBuildFile; fileRef = 4C584252D33C589FB88EBD3E /* marquee_element.c */; };
+		4A534E535430EBBD10EE5012 /* GameObjectClassesLua2Meshes.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E530181FBC85D5534B2 /* GameObjectClassesLua2Meshes.cpp */; };
 		4C584252821CF97EF7E4BB83 /* media_element.c in Sources */ = {isa = PBXBuildFile; fileRef = 4C5842528A290A6CF9FF9AEA /* media_element.c */; };
 		4C5842520F081416E8F390AD /* menu_element.c in Sources */ = {isa = PBXBuildFile; fileRef = 4C5842520AAABC88E7B8BA63 /* menu_element.c */; };
 		4C5842527564449DFF7DC54A /* meta_element.c in Sources */ = {isa = PBXBuildFile; fileRef = 4C5842522A659BC50D34C708 /* meta_element.c */; };
@@ -3772,6 +3777,7 @@
 		56494445DDE7A66E69733C3B /* sum_sqr_shift.c in Sources */ = {isa = PBXBuildFile; fileRef = 56494445DA5DDC50B0C8D581 /* sum_sqr_shift.c */; };
 		56494445A8FE4CF786102BDF /* table_LSF_cos.c in Sources */ = {isa = PBXBuildFile; fileRef = 564944450AE90F976DE7BDAF /* table_LSF_cos.c */; };
 		5649444514A671D1EAF3A182 /* tables_LTP.c in Sources */ = {isa = PBXBuildFile; fileRef = 56494445AC8F361B7AE16BED /* tables_LTP.c */; };
+		4A534E53C012AD6F4E68DA0D /* GameObjectClassesLua4Animation.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53940731CF74245E10 /* GameObjectClassesLua4Animation.cpp */; };
 		564944459648ED61D7B181CF /* tables_NLSF_CB_NB_MB.c in Sources */ = {isa = PBXBuildFile; fileRef = 56494445212A417E46176F70 /* tables_NLSF_CB_NB_MB.c */; };
 		56494445D70802729FB6D0DB /* tables_NLSF_CB_WB.c in Sources */ = {isa = PBXBuildFile; fileRef = 564944451C06D1FD2559FA87 /* tables_NLSF_CB_WB.c */; };
 		56494445E9AD21397108F14E /* tables_gain.c in Sources */ = {isa = PBXBuildFile; fileRef = 5649444529328E1C41C57F2B /* tables_gain.c */; };
@@ -3905,6 +3911,7 @@
 		56494445923AB22D43EF78D5 /* filmgrain_avx2.asm in Sources */ = {isa = PBXBuildFile; fileRef = 56494445DF7E3C9A334624D2 /* filmgrain_avx2.asm */; };
 		564944457A681C47772E3B2E /* ipred_avx2.asm in Sources */ = {isa = PBXBuildFile; fileRef = 56494445DD4D3CA141489EC4 /* ipred_avx2.asm */; };
 		564944458A95008DB36DF49F /* loopfilter_avx2.asm in Sources */ = {isa = PBXBuildFile; fileRef = 5649444594100EBD43120942 /* loopfilter_avx2.asm */; };
+		4A534E53BD28E7FDEC6E6E9A /* GameObjectClassesLua2Meshes.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E530181FBC85D5534B2 /* GameObjectClassesLua2Meshes.cpp */; };
 		564944458D50495AC7FCF415 /* looprestoration_avx2.asm in Sources */ = {isa = PBXBuildFile; fileRef = 564944459AD322D0568B73E4 /* looprestoration_avx2.asm */; };
 		56494445211CBC2FD499BDD7 /* mc_avx2.asm in Sources */ = {isa = PBXBuildFile; fileRef = 56494445F0737FFF0F037E44 /* mc_avx2.asm */; };
 		564944450FFB30181BCA682C /* filmgrain_sse.asm in Sources */ = {isa = PBXBuildFile; fileRef = 564944459504581174BF5AAA /* filmgrain_sse.asm */; };
@@ -4022,6 +4029,7 @@
 		4A534E4738BEE50A166D3A1F /* PoseAnimator.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4727CA5891CD7459B0 /* PoseAnimator.cpp */; };
 		4A534E47BBADE1B907D4BE8A /* PoseAnimatorSystem.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E477CC0B9DD3FD92F03 /* PoseAnimatorSystem.cpp */; };
 		4A534E476C1029713165D592 /* PoseAnimatorSystem.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E477CC0B9DD3FD92F03 /* PoseAnimatorSystem.cpp */; };
+		4A534E476F6420EE5990CA9A /* GameObjectClassesLua.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47341659D247EEE67A /* GameObjectClassesLua.h */; };
 		4A534E47CD3DFF17685DA2AF /* PostColorLut.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47951BAE2F6DCE875F /* PostColorLut.cpp */; };
 		4A534E471A9458876F7C30C2 /* PostColorLut.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47951BAE2F6DCE875F /* PostColorLut.cpp */; };
 		4A534E4779F6167F8B761131 /* PoseAnimatorComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47C6821B885199BD43 /* PoseAnimatorComponent.h */; };
@@ -4376,12 +4384,14 @@
 		4A534E47596A1290685F8DCB /* ShakePresets.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E474055D2D3C55D7617 /* ShakePresets.cpp */; };
 		4A534E478D983354706E9325 /* ShakerRuntime.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E473AF067139F43BD5E /* ShakerRuntime.cpp */; };
 		4A534E47638384C30E26EFE7 /* ShakerRuntime.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E473AF067139F43BD5E /* ShakerRuntime.cpp */; };
+		4A534E473DE67FCD66FA3C85 /* ComponentWrappersLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4773FE0CBEAEB4E806 /* ComponentWrappersLua.cpp */; };
 		4A534E47C26B54EF4E5BDC09 /* CameraFollow.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E475622761E30F06B44 /* CameraFollow.cpp */; };
 		4A534E4725CB54339B6279C7 /* CameraFollow.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E475622761E30F06B44 /* CameraFollow.cpp */; };
 		4A534E47BADBC140AE5B070C /* CameraShaker.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47A0C142BC14B4F575 /* CameraShaker.cpp */; };
 		4A534E4707E0059A2D9869E3 /* CameraShaker.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47A0C142BC14B4F575 /* CameraShaker.cpp */; };
 		4A534E4739799404EF91B066 /* ShakePresetPool.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4715AC7BEF8A4014B1 /* ShakePresetPool.cpp */; };
 		4A534E475B2541096B24D6E9 /* ShakePresetPool.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4715AC7BEF8A4014B1 /* ShakePresetPool.cpp */; };
+		4A534E477F8DE53A316E9FFC /* ComponentWrappersLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4773FE0CBEAEB4E806 /* ComponentWrappersLua.cpp */; };
 		4A534E479DE1B0E1D1CEB86B /* ScriptScheduler.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E471A684BB3C1D35FD3 /* ScriptScheduler.cpp */; };
 		4A534E4758155DCB1F5F3A3C /* ScriptScheduler.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E471A684BB3C1D35FD3 /* ScriptScheduler.cpp */; };
 		4A534E47E6723A34FDEBCB89 /* CoroutineClassesLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4702DFA525BC1A4494 /* CoroutineClassesLua.cpp */; };
@@ -4404,6 +4414,7 @@
 		4A534E47F6A4FDB2A0324746 /* Timer.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47038A75D31A53C3F5 /* Timer.h */; };
 		4A534E47CE1FCBE31631EF08 /* CameraControlSystem.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47433C8BF3A3471BA4 /* CameraControlSystem.h */; };
 		4A534E47759C736B9546FF1B /* CanvasGroupTracks.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47CB75CAA034603A13 /* CanvasGroupTracks.h */; };
+		4A534E53CFCD82970C1356F1 /* GameObjectClassesLua5Physics.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53717425287471EAB8 /* GameObjectClassesLua5Physics.cpp */; };
 		4A534E47AC37D409692AA7D7 /* Http.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4787C9BCF72092DFEE /* Http.cpp */; };
 		4A534E47947208F6A52C0D79 /* Http.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4787C9BCF72092DFEE /* Http.cpp */; };
 		4A534E4707D0FB4D966D8BE5 /* HttpUtil.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47F788CC244AA03377 /* HttpUtil.cpp */; };
@@ -7777,6 +7788,7 @@
 		71E36B8625D5996400EFEED4 /* SubSystem.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SubSystem.h; sourceTree = "<group>"; };
 		71E36B8725D5996400EFEED4 /* Entity.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Entity.h; sourceTree = "<group>"; };
 		71E36B8C25D5999C00EFEED4 /* libtinyobjloader-macos.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libtinyobjloader-macos.a"; sourceTree = BUILT_PRODUCTS_DIR; };
+		4A534E47341659D247EEE67A /* GameObjectClassesLua.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = GameObjectClassesLua.h; sourceTree = "<group>"; };
 		71E36BB325D599C000EFEED4 /* tiny_obj_loader.cc */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = tiny_obj_loader.cc; sourceTree = "<group>"; };
 		71E36BB425D599C000EFEED4 /* tiny_obj_loader.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = tiny_obj_loader.h; sourceTree = "<group>"; };
 		71E36BDD25D59A1400EFEED4 /* libtinyobjloader-ios.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libtinyobjloader-ios.a"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -7793,6 +7805,7 @@
 		71E544FC284D5BB700C68FAB /* RotateTracks.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RotateTracks.h; sourceTree = "<group>"; };
 		71E544FD284D5BB700C68FAB /* ScaleTracks.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ScaleTracks.h; sourceTree = "<group>"; };
 		71E5450D284D5BDF00C68FAB /* MorphTracksComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = MorphTracksComponent.h; sourceTree = "<group>"; };
+		4A534E4773FE0CBEAEB4E806 /* ComponentWrappersLua.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ComponentWrappersLua.cpp; sourceTree = "<group>"; };
 		71E5450E284D5BDF00C68FAB /* ScaleTracksComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ScaleTracksComponent.h; sourceTree = "<group>"; };
 		71E5450F284D5BDF00C68FAB /* AnimationComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AnimationComponent.h; sourceTree = "<group>"; };
 		71E54510284D5BE000C68FAB /* RotateTracksComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RotateTracksComponent.h; sourceTree = "<group>"; };
@@ -8367,6 +8380,7 @@
 		48544D4C00000000000001E6 /* XMLNodeHandlerTemplate.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = XMLNodeHandlerTemplate.cpp; sourceTree = "<group>"; };
 		48544D4C00000000000001E9 /* XMLParseTools.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = XMLParseTools.cpp; sourceTree = "<group>"; };
 		48544D4C00000000000001EC /* XMLParser.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = XMLParser.cpp; sourceTree = "<group>"; };
+		4A534E530181FBC85D5534B2 /* GameObjectClassesLua2Meshes.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = GameObjectClassesLua2Meshes.cpp; sourceTree = "<group>"; };
 		48544D4C00000000000001F0 /* ElementForm.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ElementForm.cpp; sourceTree = "<group>"; };
 		48544D4C00000000000001F3 /* ElementFormControl.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ElementFormControl.cpp; sourceTree = "<group>"; };
 		48544D4C00000000000001F6 /* ElementFormControlInput.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ElementFormControlInput.cpp; sourceTree = "<group>"; };
@@ -9070,6 +9084,7 @@
 		4C58425221EF8ABDA565879E /* canvas_element.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = canvas_element.c; sourceTree = "<group>"; };
 		4C584252463BAB197A78C3DB /* canvas_element.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = canvas_element.h; sourceTree = "<group>"; };
 		4C584252BF7CA9513E271B03 /* d_list_element.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = d_list_element.c; sourceTree = "<group>"; };
+		4A534E5304C3D3B46C74685C /* GameObjectClassesLua3Ui.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = GameObjectClassesLua3Ui.cpp; sourceTree = "<group>"; };
 		4C5842520199C3DE784CB616 /* d_list_element.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = d_list_element.h; sourceTree = "<group>"; };
 		4C58425273CD9FF964C2B0B9 /* data_element.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = data_element.c; sourceTree = "<group>"; };
 		4C584252FF57DBDB08E31133 /* data_element.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = data_element.h; sourceTree = "<group>"; };
@@ -9151,6 +9166,7 @@
 		4C5842523E867D24A41C8FBD /* param_element.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = param_element.h; sourceTree = "<group>"; };
 		4C58425232D0EC98BF0DF49F /* picture_element.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = picture_element.c; sourceTree = "<group>"; };
 		4C58425211342EA9FD7C3970 /* picture_element.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = picture_element.h; sourceTree = "<group>"; };
+		4A534E53940731CF74245E10 /* GameObjectClassesLua4Animation.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = GameObjectClassesLua4Animation.cpp; sourceTree = "<group>"; };
 		4C5842525BB1D305D9DBE910 /* pre_element.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = pre_element.c; sourceTree = "<group>"; };
 		4C584252F895163CE2BE0DCB /* pre_element.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = pre_element.h; sourceTree = "<group>"; };
 		4C5842526D4E0B7857694F14 /* progress_element.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = progress_element.c; sourceTree = "<group>"; };
@@ -10232,6 +10248,7 @@
 		4A534E53BF518669372816BD /* PixelFxKey.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = PixelFxKey.cpp; sourceTree = "<group>"; };
 		4A534E530335C970F27D1837 /* PixelFxPlayer.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = PixelFxPlayer.cpp; sourceTree = "<group>"; };
 		4A534E530FDA112134A4C6BC /* ScreenTransition.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ScreenTransition.cpp; sourceTree = "<group>"; };
+		4A534E53717425287471EAB8 /* GameObjectClassesLua5Physics.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = GameObjectClassesLua5Physics.cpp; sourceTree = "<group>"; };
 		4A534E5389D865FAC6A9C583 /* TilemapColliders.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = TilemapColliders.cpp; sourceTree = "<group>"; };
 		4A534E538787E1C4ECC063A2 /* TilemapSystem.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = TilemapSystem.cpp; sourceTree = "<group>"; };
 		4A534E534379CAA5C009C7AA /* TerrainSolver.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = TerrainSolver.cpp; sourceTree = "<group>"; };
@@ -11163,6 +11180,8 @@
 				7105A55E28B305B20092EA05 /* MathClassesLua.cpp */,
 				7105A55C28B305B20092EA05 /* GameObjectClassesLua.cpp */,
 				716803C72DF75E6F00ED71BE /* ThreadClassesLua.cpp */,
+				4A534E53940731CF74245E10 /* GameObjectClassesLua4Animation.cpp */,
+				4A534E5304C3D3B46C74685C /* GameObjectClassesLua3Ui.cpp */,
 				5E5150000000000000000012 /* ProfilerClassesLua.cpp */,
 				434F4D50203B07DC5A549109 /* NavigationComponentsLua.cpp */,
 				434F4D50EAA5F8D796EE7407 /* NavigationClassesLua.cpp */,
@@ -11179,6 +11198,7 @@
 				4A534E47D748AD87F95BC4D0 /* ScriptClassesLua.cpp */,
 				4A534E4702DFA525BC1A4494 /* CoroutineClassesLua.cpp */,
 				4A534E47C7032EFC250E9A0E /* NetClassesLua.cpp */,
+				4A534E530181FBC85D5534B2 /* GameObjectClassesLua2Meshes.cpp */,
 				4A534E47C4CB6F074423D782 /* NetClassesLua.h */,
 				4A534E47D19A753B7302BC7B /* ParticleClassesLua.cpp */,
 				4A534E477E5EE04810DE8E23 /* NativeClassesLua.cpp */,
@@ -11190,8 +11210,10 @@
 				564F584C235DA717A8154716 /* VoxelClassesLua.cpp */,
 				54574C44F0E8D5E59490A0B1 /* TerrainWorldClassesLua.cpp */,
 				4A534E471F52730024ADE407 /* NoiseClassesLua.cpp */,
+				4A534E47341659D247EEE67A /* GameObjectClassesLua.h */,
 				4A534E474296E82A1489FA1A /* FoliageLua.cpp */,
 				4A534E4714A8A22B685105FF /* HitStopClassesLua.cpp */,
+				4A534E53717425287471EAB8 /* GameObjectClassesLua5Physics.cpp */,
 				4A534E47CFB46598B1647202 /* TransitionClassesLua.cpp */,
 				4A534E477282A8B98B0BC511 /* PixelFxClassesLua.cpp */,
 				4A534E47157896361DA814BE /* TilemapClassesLua.cpp */,
@@ -11211,6 +11233,7 @@
 				4A534E47EBC686B84702E8F6 /* LocalizationArgsLua.h */,
 				4A534E47ED1050B5CDC423D4 /* SceneConstructors.h */,
 				4A534E477E17544764F57217 /* DataAssetClassesLua.cpp */,
+				4A534E4773FE0CBEAEB4E806 /* ComponentWrappersLua.cpp */,
 				4A534E4782E9DA5FD47037A4 /* FogClassesLua.cpp */,
 				4A534E533E913C2E1D9CE542 /* DecalProjectorLua.cpp */,
 				4A534E532E68D926691DD156 /* LevelClassesLua.cpp */,
@@ -18185,6 +18208,7 @@
 				4A534E471650671540FAD6BB /* PoseFile.h in Headers */,
 				4A534E47215BF59D1A22F9D0 /* PoseIK.h in Headers */,
 				4A534E4780D6B49DD8D0F27E /* PoseMath.h in Headers */,
+				4A534E476F6420EE5990CA9A /* GameObjectClassesLua.h in Headers */,
 				4A534E47DC317417748FCE20 /* PoseRanges.h in Headers */,
 				4A534E47BFB91083AAA43E69 /* PoseRig.h in Headers */,
 				4A534E47ABF4BF063A8D3C72 /* PoseSampler.h in Headers */,
@@ -20463,6 +20487,7 @@
 				A5E05A7C0000000000000041 /* NullBackend.cpp in Sources */,
 				A5E05A7C0000000000000044 /* PollingBackend.cpp in Sources */,
 				A5E05A7C0000000000000047 /* RdcwBackend.cpp in Sources */,
+				4A534E53C012AD6F4E68DA0D /* GameObjectClassesLua4Animation.cpp in Sources */,
 				713D8304259D34F900567F9F /* Ray.cpp in Sources */,
 				713E581027BA9CE400376680 /* Polygon.cpp in Sources */,
 				717AD9852919E1CB007D7DB5 /* RectTransform.cpp in Sources */,
@@ -20480,6 +20505,7 @@
 				716803D02DF75EA200ED71BE /* ResourceProgress.cpp in Sources */,
 				61854776A660BA58B34ADB3C /* ThreadUtil.cpp in Sources */,
 				66D0DA1C2F98FBC52911FBE7 /* BackgroundGate.cpp in Sources */,
+				4A534E535430EBBD10EE5012 /* GameObjectClassesLua2Meshes.cpp in Sources */,
 				D44D6D7AD63CFC230F45D73B /* JobCounter.cpp in Sources */,
 				029F7A514D5507F1810BBEF4 /* JobSystem.cpp in Sources */,
 				7168F53B568117CEE62092EB /* ParallelFor.cpp in Sources */,
@@ -20807,6 +20833,7 @@
 				5052544347192AE879CA9AA9 /* ParticleCompiler.cpp in Sources */,
 				50525443C4ED7B3C4A7E8F4A /* ParticleChannels.cpp in Sources */,
 				50525443385486EBD83EE2A7 /* LegacyParticleConverter.cpp in Sources */,
+				4A534E536188949DFE24D13A /* GameObjectClassesLua3Ui.cpp in Sources */,
 				50525443460C16713BE5E36E /* EmitterRuntime.cpp in Sources */,
 				175DCCBE3022C5A2008C19EC /* ComponentManager.cpp in Sources */,
 				5A07EC5A07EC520A1B2C3D4E /* ChangeTracking.cpp in Sources */,
@@ -21175,6 +21202,7 @@
 				4A534E47236B792DE1D98A49 /* AnimatorRig.cpp in Sources */,
 				4A534E476146BD7B767F3B7C /* BlendTree.cpp in Sources */,
 				4A534E4777085AFD34BEDF34 /* CompiledController.cpp in Sources */,
+				4A534E473DE67FCD66FA3C85 /* ComponentWrappersLua.cpp in Sources */,
 				4A534E4744F07FF600222B55 /* Animator.cpp in Sources */,
 				4A534E47143B4D85C7260C54 /* AnimatorAssetPool.cpp in Sources */,
 				4A534E47B21F9A6344B4CC05 /* AnimatorSystem.cpp in Sources */,
@@ -21558,6 +21586,7 @@
 				4A534E4758500E6D485C997F /* LightProbes.cpp in Sources */,
 				4A534E478224C8C43D9204E2 /* DebugDraw.cpp in Sources */,
 				4A534E4747CFC39CD6833D65 /* PlayBreak.cpp in Sources */,
+				4A534E530BF169A91C75C3AA /* GameObjectClassesLua5Physics.cpp in Sources */,
 				4A534E471585575C67EDB81A /* EventTrace.cpp in Sources */,
 				4A534E47768A5264F19F0556 /* LuaHooks.cpp in Sources */,
 				4A534E474E19993EF4E8B0F9 /* LuaBreakpoints.cpp in Sources */,
@@ -22154,6 +22183,7 @@
 				434F4D503AEBB5B05B571DF9 /* EffectRegistry.cpp in Sources */,
 				434F4D506652F136209AEAD6 /* EffectManifest.cpp in Sources */,
 				434F4D506F3D7FC71093B70E /* EffectInstancers.cpp in Sources */,
+				4A534E535C4E1118D33635F5 /* GameObjectClassesLua4Animation.cpp in Sources */,
 				434F4D50B32D31489084D226 /* EffectCompat.cpp in Sources */,
 				434F4D505D1FE530999B724F /* BuiltinEffectManifests.gen.cpp in Sources */,
 				434F4D50F2AE031457ED6B91 /* CompatAtProperty.cpp in Sources */,
@@ -22269,6 +22299,7 @@
 				48544D4C0000000000000012 /* RmlFile.cpp in Sources */,
 				48544D4C0000000000000017 /* RmlFontEngine.cpp in Sources */,
 				48544D4C0000000052540004 /* RmlFontEffects.cpp in Sources */,
+				4A534E477F8DE53A316E9FFC /* ComponentWrappersLua.cpp in Sources */,
 				48544D4C0000000052540009 /* UIWorldRaycast.cpp in Sources */,
 				48544D4C000000000000001C /* RmlRenderer.cpp in Sources */,
 				48544D4C0000000000000021 /* RmlSystem.cpp in Sources */,
@@ -22539,6 +22570,7 @@
 				4A534E478469C2B2290A0F92 /* SpriteInstanceBatch.cpp in Sources */,
 				4A534E47E82EB01FB9878310 /* SortingGroup.cpp in Sources */,
 				4A534E47F365D5FFDBDEBD4B /* SpriteBatch.cpp in Sources */,
+				4A534E53CFCD82970C1356F1 /* GameObjectClassesLua5Physics.cpp in Sources */,
 				4A534E47003F1A87FE7176A7 /* SortingLayers.cpp in Sources */,
 				4A534E47F24F029740063154 /* PixelArtClassesLua.cpp in Sources */,
 				4A534E477E14978EC49DF043 /* SortingClassesLua.cpp in Sources */,
@@ -22768,10 +22800,12 @@
 				4A534E47A643B75287E67E1B /* DebugDraw.cpp in Sources */,
 				4A534E47560753B9DCB56BDA /* PlayBreak.cpp in Sources */,
 				4A534E47B7F4D508FB1D6140 /* EventTrace.cpp in Sources */,
+				4A534E53BD28E7FDEC6E6E9A /* GameObjectClassesLua2Meshes.cpp in Sources */,
 				4A534E4772CE459AE0EE57E3 /* LuaHooks.cpp in Sources */,
 				4A534E473B460C730E71B79E /* LuaBreakpoints.cpp in Sources */,
 				4A534E471EA6BB56B6612640 /* LuaValueSummary.cpp in Sources */,
 				4A534E471D3B2292F251A939 /* DebugClassesLua.cpp in Sources */,
+				4A534E53F5BFE2E98F0A325D /* GameObjectClassesLua3Ui.cpp in Sources */,
 				4A534E47649B194974D4F101 /* ModelWear.cpp in Sources */,
 				4A534E4776ED7DE328FD3D4B /* SpringBones.cpp in Sources */,
 				4A534E47DA927225334271D2 /* SpringBones.cpp in Sources */,

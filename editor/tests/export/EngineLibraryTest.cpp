@@ -20,6 +20,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -181,6 +182,47 @@ TEST(EngineLibrary, AGoodArchiveSelectsTheSmallestCoveringVariant) {
     development.development = true;
     selection = EngineLibrary::select(development, environment);
     EXPECT_EQ(selection.id, "linux-x64-glcore-development");
+}
+
+// A release build that linked a prebuilt engine library says what that costs: the archive's modules the game does not
+// use, by name, the missing optimisation across the engine, and Compile Locally with its cost. A game of all the
+// variant's modules gets no list; a Development build and a locally compiled engine get no note (red before: no note,
+// though a game port's APK carried 9.25 MB more per ABI than its Compile Locally build)
+TEST(EngineLibrary, AReleaseBuildSaysWhatThePrebuiltLibraryCosts) {
+    TestTempDir dir("engine-library-cost-note");
+    fs::create_directories(dir / "game" / "assets");
+    std::ofstream(dir / "game" / "project.yaml") << "name: CostNote\nassetsDir: assets\n";
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir / "game", false));
+    // the archive holds every module this project's settings allow, so a game of all of them uses all of the variant
+    const std::vector<std::string> full = ExporterTestAccess::settingsModules(project);
+    ASSERT_NE(std::find(full.begin(), full.end(), "titleart"), full.end());
+    ASSERT_NE(std::find(full.begin(), full.end(), "bundles"), full.end());
+    std::vector<std::string> fewer = full;
+    fewer.erase(std::remove(fewer.begin(), fewer.end(), "titleart"), fewer.end());
+    fewer.erase(std::remove(fewer.begin(), fewer.end(), "bundles"), fewer.end());
+    const std::string id = "android-arm64-gles3-release";
+    auto notes = [&](const std::string& library, const std::vector<std::string>& game, bool development, const char* name) {
+        Exporter exporter;
+        return ExporterTestAccess::buildReportNotes(exporter, &project, dir / name, library, id, full, game, development);
+    };
+    const std::vector<std::string> all = notes("prebuilt", full, false, "all");
+    ASSERT_EQ(all.size(), 1u);
+    EXPECT_NE(all[0].find("The prebuilt engine library android-arm64-gles3-release is linked without optimisation across the engine"),
+              std::string::npos) << all[0];
+    EXPECT_NE(all[0].find("Build Settings > Engine Library: Compile Locally (build.engineLibrary: local"), std::string::npos) << all[0];
+    EXPECT_NE(all[0].find("--engine-library local"), std::string::npos) << all[0];
+    EXPECT_NE(all[0].find("compiles the whole engine"), std::string::npos) << all[0];
+    EXPECT_EQ(all[0].find("does not use"), std::string::npos) << "every module of the variant is the game's: " << all[0];
+
+    const std::vector<std::string> some = notes("prebuilt", fewer, false, "fewer");
+    ASSERT_EQ(some.size(), 1u);
+    EXPECT_NE(some[0].find("holds modules this game does not use: Title Art (Realtime and Glyph Atlas), content bundles"), std::string::npos)
+        << some[0];
+
+    EXPECT_TRUE(notes("prebuilt", fewer, true, "development").empty()) << "a Development build is the fast path's own";
+    EXPECT_TRUE(notes("local", fewer, false, "local").empty()) << "a locally compiled engine is the small build";
 }
 
 TEST(EngineLibrary, AnInstalledArchiveIsUsedWithoutDownload) {

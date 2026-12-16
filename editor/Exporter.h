@@ -491,6 +491,9 @@ namespace jasperengine::editor {
         bool selectPlayerVariant();
         // the modules a Compile build compiles: those Project Settings allow, of the needed ones
         std::vector<std::string> compiledModules() const;
+        // the modules the game itself needs (Strip Engine Code: what Project Settings allow and the content
+        // reaches), whatever a prebuilt engine library's variant holds
+        std::vector<std::string> neededModules() const;
         // those Project Settings allow (`settings`: the build's settings, a Build Profile's snapshot or the project)
         static std::vector<std::string> settingsModules(const Project& settings, const Project& project);
         void reportModules(const std::vector<std::string>& shipped);
@@ -731,6 +734,8 @@ namespace jasperengine::editor {
         // Test hook (JASPER_TEST_EXPORT_HOLD=<path>): waits before the scenes are read while <path> exists
         void holdForTest();
         bool loadAndCookAllScenes();
+        // its first step: returns once `waiting` (reloads waiting for their model cook) is 0, or on cancel
+        void waitForModelCooks(const std::function<int()>& waiting);
         // runs checkHtmlUIReferences(...) on htmlUIDocuments; setError on a broken reference
         bool checkHtmlUIReferences();
         // S37 R24: an event whose clip is missing is a build warning naming both

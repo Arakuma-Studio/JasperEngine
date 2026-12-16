@@ -4045,7 +4045,7 @@ Edit a .controller: ops in order, all or nothing, one project undo step; create:
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `create` |  |  | true, or {unity: an absolute Unity .controller} |
+| `create` |  |  | {unity: absolute Unity .controller, mirror_x: false for 2D} |
 | `from_player` | integer or string |  | A GameObject with an Animation Player. |
 | `ops` | array of object |  |  |
 | `path` | string | yes |  |
@@ -4063,7 +4063,7 @@ Edit (create: true makes) a .mask (version 2): default (what nothing covers, 0..
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `body_parts` | object |  |  |
-| `create` |  |  | true, or {unity: an absolute Unity .mask} |
+| `create` |  |  | {unity: absolute Unity .mask} |
 | `default` | number (0..1) |  |  |
 | `from_model` | integer or string |  |  |
 | `from_model_weight` | number (0..1) |  |  |
