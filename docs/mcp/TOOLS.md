@@ -2123,22 +2123,23 @@ Sets how clips play, ship and where they came from, in their .meta: gain, trims,
 
 Group: `audio` (listed once `tool_groups` enables it, callable either way)
 
-You can't hear: a Play's capture as numbers. status; arm: whether the next Play captures; report: loudness, peaks, groups, numbered events and markers, an image; check: verdicts, what limits each, the fix. jasper://docs/sound.
+You can't hear: a Play's capture as numbers. status; arm: whether the next Play captures; report: loudness, peaks, groups, numbered events and markers, an image; check: verdicts, what limits each, the fix; microphone: its state, feed a test source. jasper://docs/sound.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `action` | `"status"` \| `"arm"` \| `"report"` \| `"check"` | yes |  |
-| `baseline` | string |  | A name or a session. |
+| `action` | `"status"` \| `"arm"` \| `"report"` \| `"check"` \| `"microphone"` | yes |  |
+| `baseline` | string |  |  |
 | `capture` | boolean |  | arm. |
-| `checks` | array of string |  | Default all. |
+| `checks` | array of string |  |  |
 | `end` | number |  | s. |
-| `events_limit` | integer |  | Default 200. |
+| `events_limit` | integer |  |  |
 | `expect` | array of object {align, entity, offset_ms, on, sound, within_ms} |  | What must sound. |
 | `fail_on` | `"fail"` \| `"warn"` |  | Error at this verdict or worse. |
+| `feed` | object |  |  |
 | `image` | boolean |  | Default report yes, check no. |
 | `max_seconds` | integer |  | arm. |
 | `max_width` | integer |  |  |
-| `save_baseline` | string |  | A name. |
+| `save_baseline` | string |  |  |
 | `session` | string |  | Default last; current, an id or a directory. |
 | `start` | number |  | s. |
 | `stems` | boolean |  | arm. |

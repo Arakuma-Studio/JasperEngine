@@ -1508,6 +1508,23 @@ Audio.mark("doc test")
 assert(type(Audio.isCapturing()) == "boolean")
 ```
 
+`Microphone` (static, Unity's Microphone; off until Project Settings > Player > Microphone Usage
+Description is set, then on every platform): `Microphone.permission` ("granted", "denied", "undetermined",
+"not_declared", "unavailable"); `Microphone.requestPermission(function(granted, permission) end)` shows the OS
+prompt when undetermined and answers on a later frame; `Microphone.start({device, seconds = 10 (at most
+`Microphone.maxSeconds`, 60), loop = false, sampleRate = 0 (the output's)})` -> true, or false and the reason;
+`Microphone.stop()`; `isRecording`, `position` (frames), `seconds`, `sampleRate`, `level` and `peak` (0..1, the
+last few milliseconds: a threshold on `level` tells speech from silence), `devices`, `stopReason`;
+`Microphone.onStopped = function(reason) end` ("full", "paused", "device_lost"); `Microphone.createClip(name
+[, fromSeconds [, lengthSeconds]])` -> "microphone:<name>" for `AudioSource:loadSound` (its `pitch` plays it higher
+and shorter), or nil and the reason; `Microphone.releaseClip(name)`. Rules: `jasper://docs/audio` 8.
+
+```lua run
+assert(type(Microphone.permission) == "string")
+assert(Microphone.isRecording == false)
+assert(Microphone.maxSeconds == 60)
+```
+
 The music (one track that survives scene loads; `jasper://docs/sound` Music): `Audio.playMusic(eventOrClip [, opts])`
 -> bool (a clip, or a Sound Event played as a playlist; `opts = {crossfade = 0 (s, equal power), sync = "now" | "beat"
 | "bar" | "section_end" (the playing track's next one), snapshot = "Combat" (reached at the switch), snapshotSeconds
