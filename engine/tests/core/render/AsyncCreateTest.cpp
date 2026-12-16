@@ -1716,8 +1716,9 @@ TEST_F(AsyncCreateGpu, DISABLED_BenchTheCompiledShaderCache){
 }
 
 // A cached program's read runs on the cache's own thread: with every Background job slot taken (a
-// scene's texture decodes, a cook), it is still read and the program published. The whole core
-// binary on a build machine hung on that: a scene waited for a read queued behind the lane's jobs
+// scene's texture decodes, a cook), it is still read and the program published while they hold the
+// lane. The whole core binary on a build machine hung on that: a scene waited for a read queued
+// behind the lane's jobs. The time is printed, not asserted
 TEST_F(AsyncCreateGpu, ACachedProgramIsReadWhileTheBackgroundLaneIsFull){
     JASPER_REQUIRE_GPU();
     ASSERT_TRUE(ShaderVariantCompiler::isAvailable());
@@ -1744,12 +1745,16 @@ TEST_F(AsyncCreateGpu, ACachedProgramIsReadWhileTheBackgroundLaneIsFull){
     }
     ShaderRender shader;
     ASSERT_TRUE(shader.createShader(data));
-    const bool published = SystemRender::waitGpuCreationIdle(10000);
+    // published while the lane is still held (the 60 s only ends a red run that would wait forever)
+    const auto start = std::chrono::steady_clock::now();
+    const bool published = SystemRender::waitGpuCreationIdle(60000) && shader.isCreated();
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    const bool laneStillHeld = !release.load();
     release.store(true);
     for (jobs::Task<void>& blocker : blockers)
         blocker.wait();
-    EXPECT_TRUE(published) << "the cached program's read waited for the Background lane";
-    EXPECT_TRUE(shader.isCreated());
+    EXPECT_TRUE(published && laneStillHeld) << "the cached program's read waited for the Background lane";
+    std::printf("[bench] a cached program with the Background lane full: published in %.1f ms\n", ms);
     EXPECT_EQ(SystemRender::getGpuCreationStats().cachedShaders, 1u);
     shader.destroyShader();
     EXPECT_NO_ENGINE_ERRORS();
