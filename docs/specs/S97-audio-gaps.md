@@ -401,7 +401,8 @@ Audio Source.
   feedback and lets a source with no other active effect play directly. With no taps, dry 0 at
   full Wet mutes the sound. No taps, bypass or wet 0 needs no tail. Otherwise allow one longest
   delay rounded up to whole frames and, with feedback, enough further periods to fall by 60 dB.
-  Keep the existing source fade, stop and 10 s cap.
+  Leave enough time for the block holding the first copy to play before the final tenth fades.
+  Keep the existing stop and 10 s cap.
 - **REQ-58 Cost.** Allocate delay storage at creation for 105 ms at twice the initial rate clamped
   to 96–192 kHz, plus two guard samples per channel. Higher playback rates shorten delays. The
   callback allocates nothing and skips tap work once silence has drained the line. Budget 40 µs
