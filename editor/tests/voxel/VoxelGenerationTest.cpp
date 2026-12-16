@@ -14,6 +14,12 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+
 namespace VoxelGenerationTest_cpp {
 
 using namespace jasperengine;
@@ -21,6 +27,29 @@ using namespace jasperengine::editor;
 using namespace jasperengine::editor::voxeltest;
 
 namespace {
+
+    // An editor's host that counts the main-thread tasks asked of it: each wakes a sleeping editor
+    class CountingHost : public EditorHost {
+    public:
+        std::atomic<int> tasks{0};
+        void enqueueMainThreadTask(std::function<void()> task) override {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                tasks++;
+            }
+            asked.notify_all();
+            EditorHost::enqueueMainThreadTask(std::move(task));
+        }
+        // the task's worker asks for its wake only once it has ended: then the next poll finishes it
+        bool waitForTask() {
+            std::unique_lock<std::mutex> lock(mutex);
+            return asked.wait_for(lock, std::chrono::seconds(60), [this]() { return tasks.load() > 0; });
+        }
+
+    private:
+        std::mutex mutex;
+        std::condition_variable asked;
+    };
 
     class VoxelGenerate : public VoxelSceneTest {
     protected:
@@ -118,6 +147,79 @@ TEST_F(VoxelGenerate, FinishedTaskWakesAnIdleEditor) {
     VoxelGenerateResult result;
     ASSERT_TRUE(task.poll(result));
     EXPECT_TRUE(result.ok) << result.error;
+}
+
+// A Cancel after the worker ended but before the poll that finishes it wins: the volume, its version,
+// its saved state and the undo history stay as they were, and the result says cancelled
+TEST_F(VoxelGenerate, CancelBeforeThePollAppliesNothing) {
+    addVolume();
+    system->finishPendingWork();
+    CommandHistory* history = CommandHandle::get(sceneProject->id);
+    ASSERT_NE(history, nullptr);
+    CountingHost host;
+    EditorHost& previous = getEditorHost();
+    setEditorHost(&host);
+    const uint64_t hashBefore = hash();
+    const uint64_t versionBefore = asset->store->version();
+    const bool dirtyBefore = asset->dirty;
+    const size_t stepsBefore = history->position();
+
+    VoxelGenerationTask task;
+    VoxelGenerateRequest request;
+    request.source = "preset";
+    request.preset = "caves";
+    request.seed = 3;
+    std::string error;
+    ASSERT_TRUE(task.start(project.get(), sceneProject->id, owner, request, true, error)) << error;
+    const bool ended = host.waitForTask();
+    task.cancel();
+    VoxelGenerateResult result;
+    const bool finished = task.poll(result);
+    setEditorHost(&previous);
+
+    ASSERT_TRUE(ended) << "the worker never asked for the poll that finishes it";
+    ASSERT_TRUE(finished);
+    EXPECT_FALSE(result.ok);
+    EXPECT_EQ(result.error, "cancelled");
+    EXPECT_EQ(hash(), hashBefore) << "a cancelled generation changed the volume";
+    EXPECT_EQ(asset->store->version(), versionBefore) << "a cancelled generation bumped the store's version";
+    EXPECT_EQ(asset->dirty, dirtyBefore) << "a cancelled generation marked the volume unsaved";
+    EXPECT_EQ(history->position(), stepsBefore) << "a cancelled generation added an undo step";
+}
+
+// A Cancel after the poll applied it is too late: the result stays ok, and its one undo step puts the
+// volume back
+TEST_F(VoxelGenerate, CancelAfterThePollKeepsItsUndoStep) {
+    addVolume();
+    system->finishPendingWork();
+    CommandHistory* history = CommandHandle::get(sceneProject->id);
+    ASSERT_NE(history, nullptr);
+    CountingHost host;
+    EditorHost& previous = getEditorHost();
+    setEditorHost(&host);
+    const uint64_t hashBefore = hash();
+    const size_t stepsBefore = history->position();
+
+    VoxelGenerationTask task;
+    VoxelGenerateRequest request;
+    request.source = "preset";
+    request.preset = "caves";
+    request.seed = 3;
+    std::string error;
+    ASSERT_TRUE(task.start(project.get(), sceneProject->id, owner, request, true, error)) << error;
+    const bool ended = host.waitForTask();
+    VoxelGenerateResult result;
+    const bool finished = task.poll(result);
+    task.cancel();
+    setEditorHost(&previous);
+
+    ASSERT_TRUE(ended) << "the worker never asked for the poll that finishes it";
+    ASSERT_TRUE(finished);
+    EXPECT_TRUE(result.ok) << result.error << ": " << result.message;
+    EXPECT_NE(hash(), hashBefore) << "the caves are not the solid ground they replaced";
+    ASSERT_EQ(history->position(), stepsBefore + 1) << "the applied generation has no undo step";
+    EXPECT_TRUE(history->undo());
+    EXPECT_EQ(hash(), hashBefore);
 }
 
 }  // namespace VoxelGenerationTest_cpp

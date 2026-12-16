@@ -11,10 +11,12 @@
 #include "Generator.h"
 #include "support/TestTempDir.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace GeneratorCMakeTest_cpp {
@@ -156,6 +158,31 @@ TEST(GeneratorCMake, VisualStudioBuildsOneProjectAtATime) {
         TestTempDir::write(dir / "CMakeCache.txt", std::string("CMAKE_GENERATOR:INTERNAL=") + generator + "\n");
         EXPECT_EQ(Generator::buildStepParallelJobs(dir.path(), 12), 12u) << generator;
     }
+}
+
+// Parallel Jobs "automatic" is what the memory holds, as CI's tools/ci/build_jobs.py: all cores OOM-killed 8 compiles on
+// a 16 GB machine. Memory as the kernel reports it (a 16 GB machine: 15.6 GiB)
+TEST(GeneratorCMake, AutomaticJobsAreWhatTheMemoryHolds) {
+    struct Row { unsigned cores; unsigned long long memoryMiB; bool unity; unsigned jobs; const char* machine; };
+    const Row rows[] = {
+        {24, 96256, false, 24, "the owner's PC, 24 threads / 94 GiB: the cores"},
+        {8, 15974, false, 6, "a laptop or a CI runner, 8 threads / 16 GB: 16 / 2.5"},
+        {4, 3891, false, 1, "4 threads / 4 GB: one compile"},
+        {64, 32051, false, 12, "64 threads / 32 GB: 31 / 2.5"},
+        {8, 15974, true, 4, "a unity build, 16 GB: 16 / 4"},
+        // a half GiB goes to the even neighbour, as Python's round() in tools/ci/build_jobs.py
+        {2, 4608, false, 1, "4.5 GiB rounds down to 4: 4 / 2.5"},
+        {6, 14848, false, 5, "14.5 GiB rounds down to 14: 14 / 2.5"},
+        {4, 5632, false, 2, "5.5 GiB rounds up to 6: 6 / 2.5"},
+        {8, 0, false, 8, "memory unknown: the cores"},
+        {0, 15974, false, 1, "cores unknown: one"},
+    };
+    for (const Row& row : rows) {
+        EXPECT_EQ(Generator::automaticParallelBuildJobs(row.cores, row.memoryMiB, row.unity), row.jobs) << row.machine;
+    }
+    // a number the user chose is never lowered for memory: the cap stays 4 a logical CPU
+    const unsigned long long cores = std::max(std::thread::hardware_concurrency(), 1u);
+    EXPECT_EQ(Generator::getMaxParallelBuildJobs(), std::min(cores * 4, 65536ULL));
 }
 
 }  // namespace GeneratorCMakeTest_cpp

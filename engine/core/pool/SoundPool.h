@@ -196,6 +196,13 @@ namespace jasperengine{
         // `filename` as loadClip would; any thread. Throws with the reason.
         static std::shared_ptr<SoLoud::AudioSource> decode(const std::string& id, const std::string& filename);
 
+        // Clips with no file behind them ("microphone:<name>", Microphone.createClip): loadClip finds
+        // them under that name whatever the load type, never reads a file for one and fails for one
+        // not added. Pinned until removeMemoryClip or clear(). Main thread.
+        static bool isMemoryClip(const std::string& filename);
+        static void addMemoryClip(const std::string& filename, std::shared_ptr<SoLoud::AudioSource> sample);
+        static void removeMemoryClip(const std::string& filename);
+
         // the clip's length in seconds (a Wav, a WavStream or a AudioClipSource's region)
         static double getLength(SoLoud::AudioSource* sample);
         // a voice's loop point in seconds: the component's, else a AudioClipSource's loop start

@@ -18,6 +18,7 @@
 #include "animation/ClipBinding.h"
 #include "command/CommandHandle.h"
 #include "command/type/CreateEntityCmd.h"
+#include "command/type/DeleteEntityCmd.h"
 #include "command/type/ModelLoadCmd.h"
 #include "command/type/MultiPropertyCmd.h"
 #include "component/MeshComponent.h"
@@ -1055,6 +1056,89 @@ TEST_F(HotReloadServiceTests, RemovedPartsLeaveTheModelInOneStepAndAReimportKeep
         error.clear();
         EXPECT_EQ(ModelLoadCmd::setRemovedParts(&project, sceneId, model, {""}, error), nullptr);
         EXPECT_NE(error.find("delete"), std::string::npos) << error;
+    }
+}
+
+TEST_F(HotReloadServiceTests, DeleteOnAPartLeavesItOutAndKeepOnlyThisPartKeepsOne) {
+    // #1061: Delete on a part of a model (Hierarchy, the Delete key, MCP delete_entities: one
+    // DeleteEntityCmd) leaves it out of its model in the same undo step as the other GameObjects
+    // deleted with it, for each model of the selection; Keep Only This Part leaves out the others
+    SceneProject* sceneProject = project.getSelectedScene();
+    ASSERT_NE(sceneProject, nullptr);
+    ASSERT_NE(sceneProject->scene, nullptr);
+    const uint32_t sceneId = sceneProject->id;
+    Scene& scene = *sceneProject->scene;
+    CommandHistory* history = CommandHandle::get(sceneId);
+    const ArcadeNode cabinet{"Cabinet", -2.0, 1.0, 0.0};
+    struct Layout { const char* name; bool preserve; };
+    for (const Layout& layout : {Layout{"flat_parts", false}, Layout{"node_hierarchy", true}}) {
+        SCOPED_TRACE(layout.name);
+        const fs::path fbx = (project.getAssetsPath() / "models" / (std::string("deleted_") + layout.name + ".fbx")).lexically_normal();
+        importArcade(project, fbx, arcadeFbx({kArcades, kPlane, cabinet}, "first"), false);
+        const Entity first = createArcadeModel(project, sceneId, fbx.generic_string(), layout.preserve);
+        const Entity second = createArcadeModel(project, sceneId, fbx.generic_string(), layout.preserve);
+        const Entity crate = scene.createUserEntity();
+        scene.addComponent<Transform>(crate);
+        scene.setEntityName(crate, "Crate");
+        sceneProject->entities.push_back(crate);
+        const Entity plane = hotReloadNamed(scene, first, "Plane");
+        const Entity secondCabinet = hotReloadNamed(scene, second, "Cabinet");
+        ASSERT_NE(plane, NULL_ENTITY);
+        ASSERT_NE(secondCabinet, NULL_ENTITY);
+        const Entity arcades = hotReloadNamed(scene, first, "Arcades");
+
+        // one selection: a part of each model and a GameObject of the scene
+        auto* remove = new DeleteEntityCmd(&project, sceneId, std::vector<Entity>{plane, secondCabinet, crate});
+        history->addCommandNoMerge(remove);
+        ASSERT_EQ(remove->getRemovedModelParts().size(), 2u);
+        EXPECT_EQ(remove->getRemovedModelParts()[0].model, first);
+        EXPECT_EQ(remove->getRemovedModelParts()[1].model, second);
+        EXPECT_EQ(hotReloadNamed(scene, first, "Plane"), NULL_ENTITY) << "the part left its model";
+        EXPECT_EQ(hotReloadNamed(scene, second, "Cabinet"), NULL_ENTITY);
+        EXPECT_FALSE(scene.isEntityCreated(crate)) << "the plain GameObject is deleted";
+        EXPECT_EQ(hotReloadNamed(scene, first, "Arcades"), arcades) << "the other parts stay the same GameObjects";
+        EXPECT_EQ(scene.getComponent<ModelComponent>(first).removedParts, (std::vector<std::string>{remove->getRemovedModelParts()[0].path}));
+        EXPECT_NE(scene.getComponent<ModelComponent>(first).removedParts[0].find("Plane"), std::string::npos);
+        EXPECT_TRUE(history->undo());
+        EXPECT_NE(hotReloadNamed(scene, first, "Plane"), NULL_ENTITY) << "one undo: the parts";
+        EXPECT_NE(hotReloadNamed(scene, second, "Cabinet"), NULL_ENTITY);
+        EXPECT_TRUE(scene.isEntityCreated(crate)) << "and the GameObject";
+        EXPECT_TRUE(scene.getComponent<ModelComponent>(first).removedParts.empty());
+        EXPECT_TRUE(history->redo());
+        EXPECT_EQ(hotReloadNamed(scene, first, "Plane"), NULL_ENTITY);
+        EXPECT_EQ(hotReloadNamed(scene, second, "Cabinet"), NULL_ENTITY);
+        EXPECT_FALSE(scene.isEntityCreated(crate));
+
+        // the last parts of a model: refused (the list's reason), nothing changes
+        const Entity secondArcades = hotReloadNamed(scene, second, "Arcades");
+        const Entity secondPlane = hotReloadNamed(scene, second, "Plane");
+        ASSERT_NE(secondArcades, NULL_ENTITY);
+        ASSERT_NE(secondPlane, NULL_ENTITY);
+        auto* refused = new DeleteEntityCmd(&project, sceneId, std::vector<Entity>{secondArcades, secondPlane});
+        EXPECT_FALSE(history->addCommandNoMerge(refused));
+        EXPECT_EQ(hotReloadNamed(scene, second, "Arcades"), secondArcades);
+        EXPECT_EQ(hotReloadNamed(scene, second, "Plane"), secondPlane);
+
+        // a part deleted with its model goes with it
+        auto* whole = new DeleteEntityCmd(&project, sceneId, std::vector<Entity>{secondArcades, second});
+        EXPECT_TRUE(history->addCommandNoMerge(whole));
+        EXPECT_TRUE(whole->getRemovedModelParts().empty());
+        EXPECT_FALSE(scene.isEntityCreated(second));
+        EXPECT_TRUE(history->undo());
+        EXPECT_TRUE(scene.isEntityCreated(second));
+
+        // Keep Only This Part: Arcades alone stays
+        std::string error;
+        Command* keep = ModelLoadCmd::keepOnlyPart(&project, sceneId, arcades, error);
+        ASSERT_NE(keep, nullptr) << error;
+        history->addCommandNoMerge(keep);
+        EXPECT_EQ(hotReloadNamed(scene, first, "Arcades"), arcades);
+        EXPECT_EQ(hotReloadNamed(scene, first, "Cabinet"), NULL_ENTITY);
+        EXPECT_EQ(hotReloadNamed(scene, first, "Plane"), NULL_ENTITY);
+        EXPECT_TRUE(history->undo());
+        EXPECT_NE(hotReloadNamed(scene, first, "Cabinet"), NULL_ENTITY) << "one undo";
+        EXPECT_EQ(hotReloadNamed(scene, first, "Plane"), NULL_ENTITY) << "the earlier removal stays";
+        EXPECT_EQ(ModelLoadCmd::keepOnlyPart(&project, sceneId, second, error), nullptr) << "a model is no part of a model";
     }
 }
 

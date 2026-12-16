@@ -335,6 +335,8 @@ namespace {
 
         row(Scope::Project, "scenes[].filepath", Shape::Asset, AssetType::Scene, Base::Project, Kind::SceneList);
         row(Scope::Project, "standalonePrefabs[]", Shape::PrefabRef, AssetType::Prefab, Base::Project, Kind::ScenePrefabList);
+        // Project Settings > UI > Default Font (#984): a build ships it even when no Text names it
+        row(Scope::Project, "uiDefaultFont", Shape::Asset, AssetType::Font, Base::Assets, Kind::Other);
         return rows;
     }
 

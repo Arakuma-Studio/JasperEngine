@@ -203,6 +203,7 @@
 #include "soloud.h"
 #include "soloud_wav.h"
 
+#include <cstddef>
 #include <optional>
 #include <cmath>
 #include <string_view>
@@ -1362,7 +1363,11 @@ void editor::InspectorWindow::drawFontSlot(ComponentType cpType, const std::stri
         fontName = std::filesystem::path(fontName).filename().string();
     }
     if (fontName.empty()) {
-        fontName = (slot == 0) ? "< Default >" : "< Not set >";
+        // the main slot's default: Project Settings > UI > Default Font (#984), else the engine font
+        const std::string& projectDefault = project->getUIDefaultFont();
+        fontName = (slot != 0) ? "< Not set >"
+                 : projectDefault.empty() ? "< Default >"
+                 : "Default (" + FileUtils::pathToUtf8(FileUtils::pathFromUtf8(projectDefault).filename()) + ")";
     }
 
     float textWidth = ImGui::CalcTextSize(fontName.c_str()).x;
@@ -9410,6 +9415,58 @@ void editor::InspectorWindow::drawModelComponent(ComponentType cpType, SceneProj
                               "Model's. Changing it reloads the model.");
     }
 
+    // Removed Parts (#1061): the file's nodes this model leaves out (Delete on a part, Keep Only This
+    // Part); each comes back with the file's values (one undo step). Shown while there are some
+    if (entities.size() == 1) {
+        const Entity entity = entities[0];
+        const ModelComponent& model = sceneProject->scene->getComponent<ModelComponent>(entity);
+        if (!model.removedParts.empty()) {
+            prefabRowProperty = "removedParts";
+            propertyHeader("Removed Parts");
+            UIProbe::item("model.removedParts");
+            recordLayoutRow(RowPropertyType::Label, cpType, "removedParts", "Removed Parts", sceneProject, entities);
+            const MeshSystem::RemovedParts resolved = model.gltfModel ? MeshSystem::resolveRemovedParts(*model.gltfModel, model.removedParts)
+                                                                      : MeshSystem::RemovedParts();
+            std::vector<std::string> restored;
+            bool restore = false;
+            ImGui::BeginDisabled(sceneProject->playState != ScenePlayState::STOPPED);
+            for (size_t i = 0; i < model.removedParts.size(); i++) {
+                ImGui::PushID(static_cast<int>(i));
+                if (ImGui::SmallButton("Restore")) {
+                    restored = model.removedParts;
+                    restored.erase(restored.begin() + static_cast<std::ptrdiff_t>(i));
+                    restore = true;
+                }
+                ImGui::SetItemTooltip("Brings the part back with the file's values");
+                ImGui::SameLine();
+                const bool inFile = i < resolved.matched.size() && resolved.matched[i] >= 0;
+                if (inFile) {
+                    ImGui::TextUnformatted(model.removedParts[i].c_str());
+                } else {
+                    ImGui::TextDisabled("%s (not in the file)", model.removedParts[i].c_str());
+                    ImGui::SetItemTooltip("The model's file has no such node: kept, so it is left out again when the file has it");
+                }
+                recordLayoutRow(RowPropertyType::Label, cpType, "removedParts[" + std::to_string(i) + "]", model.removedParts[i],
+                                sceneProject, entities);
+                ImGui::PopID();
+            }
+            if (ImGui::Button("Restore All")) {
+                restored.clear();
+                restore = true;
+            }
+            ImGui::EndDisabled();
+            if (restore) {
+                std::string error;
+                Command* command = ModelLoadCmd::setRemovedParts(project, sceneProject->id, entity, restored, error);
+                if (command) {
+                    CommandHandle::get(sceneProject->id)->addCommandNoMerge(command);
+                } else {
+                    Out::warning("%s", error.c_str());
+                }
+            }
+        }
+    }
+
     propertyRow(RowPropertyType::LocalEntity, cpType, "skeleton", "Skeleton", sceneProject, entities);
 
     // Wear on Skeleton (skeleton-sharing-spring-bones-variations.md R11): the character whose bones
@@ -10175,8 +10232,28 @@ void editor::InspectorWindow::drawImageComponent(ComponentType cpType, SceneProj
     propertyRow(RowPropertyType::UInt, cpType, "patchMarginBottom", "Margin Bottom", sceneProject, entities, settingsInt);
     endTable();
 
-    beginTable(cpType, getLabelSize("Texture Scale"));
+    // #981: the corners as drawn; #982: what the margins do to the children (a Button never clips
+    // its children, so it has no Clip Children row)
+    RowSettings settingsMultiplier;
+    settingsMultiplier.secondColSize = 6 * ImGui::GetFontSize();
+    settingsMultiplier.stepSize = 0.01f;
+    settingsMultiplier.help = "The margins cut the texture as they are and draw on screen divided by this: 2 halves the corners, 0.5 doubles them";
+    RowSettings settingsInside;
+    settingsInside.help = "Children are laid out inside the patch margins. Off (Unity's Image): against the whole rect";
+    RowSettings settingsClip;
+    settingsClip.help = "Children are cut to the inside of the patch margins. Off (Unity's Image): not cut";
+    bool anyButton = false;
+    for (Entity entity : entities) {
+        anyButton = anyButton || sceneProject->scene->findComponent<ButtonComponent>(entity) != nullptr;
+    }
+
+    beginTable(cpType, getLabelSize("Pixels Per Unit Multiplier"));
     propertyRow(RowPropertyType::Float, cpType, "textureScaleFactor", "Texture Scale", sceneProject, entities, settingsTexScale);
+    propertyRow(RowPropertyType::Float, cpType, "pixelsPerUnitMultiplier", "Pixels Per Unit Multiplier", sceneProject, entities, settingsMultiplier);
+    propertyRow(RowPropertyType::Bool, cpType, "childrenInsideMargins", "Children Inside Margins", sceneProject, entities, settingsInside);
+    if (!anyButton) {
+        propertyRow(RowPropertyType::Bool, cpType, "clipChildren", "Clip Children", sceneProject, entities, settingsClip);
+    }
     endTable();
 }
 

@@ -200,6 +200,35 @@ async def test_refusals(ed: Editor):
         ed.check_in("Emscripten", msg)
 
 
+async def test_build_jobs_reach_every_mode(ed: Editor):
+    """build_jobs is the argument, else Preferences' (preferences.build_jobs), 0 automatic, on player, desktop and web
+    alike (desktop and player ignored the argument: 8 compiles OOM-killed a CI slot). A bad shader key refuses each call
+    after the jobs are read and before a build starts: the Console's submit line names them."""
+    out = str(ed.scratch.root / "x")
+    bad_shaders = {"add": ["not-a-key"]}
+    try:
+        for mode in ("desktop", "player", "web"):
+            # (preference, argument, the line): the argument alone with no preference (the CI call), the preference
+            # alone, and 0 over a preference
+            for preference, given, expected in ((0, 3, "MCP: build jobs 3"), (JOBS, None, f"MCP: build jobs {JOBS}"),
+                                                (JOBS, 0, "MCP: build jobs automatic (")):
+                await ed.call("set_project_settings", values={"preferences.build_jobs": preference})
+                cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+                args = {"mode": mode, "output_dir": out, "shaders": bad_shaders}
+                if given is not None:
+                    args["build_jobs"] = given
+                msg = await ed.call("build_project", **args, expect_error=True)
+                ed.check_in("Bad shader key", msg)
+                lines = [e.get("message", "") for e in (await ed.call("read_console", since=cursor, limit=50))["entries"]]
+                ed.check([line for line in lines if line.startswith(expected)],
+                         f"{mode}, preference {preference}, build_jobs {given}: {expected!r} in {lines}")
+            for wrong in (1025, -1):
+                await ed.check_error("build_project", mode=mode, output_dir=out, build_jobs=wrong, shaders=bad_shaders,
+                                     contains="build_jobs must be 0 (automatic) to 1024")
+    finally:
+        await ed.call("set_project_settings", values={"preferences.build_jobs": JOBS})
+
+
 async def test_source_export(ed: Editor):
     out = ed.scratch.root / "export-source"
     r = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", timeout_seconds=600)
@@ -552,8 +581,14 @@ async def test_http_export(ed: Editor):
 
 async def test_cancel_desktop_build(ed: Editor):
     out = ed.scratch.root / "export-cancel"
+    # build_jobs alone, no preference (the call a CI slot was OOM-killed on: --parallel 8 for build_jobs 3): the compile
+    # command carries the argument, one apart from the automatic number so the two cannot be mistaken
+    automatic = (await ed.call("get_build_info"))["desktop"]["kit"]["automatic_jobs"]
+    jobs = 1 if automatic != 1 else 2
+    await ed.call("set_project_settings", values={"preferences.build_jobs": 0})
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
     # a compile (a prebuilt build could end before the cancel)
-    r = await ed.call("build_project", mode="desktop", output_dir=str(out), wait=False, build_jobs=JOBS, method="compile")
+    r = await ed.call("build_project", mode="desktop", output_dir=str(out), wait=False, build_jobs=jobs, method="compile")
     job_id = r["job_id"]
     ed.check_eq(r["status"], "running")
 
@@ -571,8 +606,24 @@ async def test_cancel_desktop_build(ed: Editor):
     msg = await ed.call("save_project", name="Renamed Mid Build", expect_error=True)
     ed.check_in(job_id, msg)
 
-    start = time.monotonic()
-    await ed.call("cancel_job", job_id=job_id)
+    # the compile step's own line (Exporter::runBuild: the cmake --build it runs), until it shows or the job ends
+    building = []
+    try:
+        for _ in range(20):
+            event = await ed.call("wait_for_log", since=cursor, regex="Building export with", timeout_ms=30000)
+            if not event["timed_out"]:
+                building = [e.get("message", "") for e in event["entries"]]
+                break
+            cursor = event["next_cursor"]
+            if (await ed.call("get_job", job_id=job_id))["status"] != "running":
+                break
+        ed.check(building, f"the compile step started: {await ed.call('get_job', job_id=job_id)}")
+        ed.check(building[0].startswith(f"Building export with {jobs} parallel job"), f"--parallel {jobs}, the argument: {building}")
+    finally:
+        # (a failed check must not leave the compile running for the next tests)
+        start = time.monotonic()
+        await ed.call_raw("cancel_job", {"job_id": job_id})
+
     job = await wait_job(ed, r)
     slow = harness.over_budget("Desktop build cancellation", {"cancel": time.monotonic() - start}, 180)
     ed.check(not slow, f"slow cancellation: {slow}")
@@ -580,6 +631,7 @@ async def test_cancel_desktop_build(ed: Editor):
     # the editor is still responsive and free to build again
     await ed.call("editor_status")
     ed.check((await ed.call("get_build_info"))["running_job"] is None, "no build running after cancel")
+    await ed.call("set_project_settings", values={"preferences.build_jobs": JOBS})
 
 
 async def test_generate_shaders(ed: Editor):

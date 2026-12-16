@@ -20,6 +20,9 @@
 #include "component/LayoutGroupComponent.h"
 #include "component/TextComponent.h"
 #include "component/ScrollbarComponent.h"
+#include "component/SliderComponent.h"
+#include "component/Transform.h"
+#include "object/ui/Slider.h"
 #include "object/Camera.h"
 #include "object/ui/PointerEventData.h"
 #include "util/CanvasScaler.h"
@@ -31,6 +34,9 @@
 #include "registry/EntityCloner.h"
 #include "input/TextEntry.h"
 #include "Stream.h"
+#include "localization/Localization.h"
+#include "localization/StringTableRuntime.h"
+#include "util/STBText.h"
 
 #include <cmath>
 #include <cstdio>
@@ -86,6 +92,7 @@ namespace {
             Engine::onGamepadButtonDown.remove("uicomponents");
             Engine::onGamepadAxisMove.remove("uicomponents");
             HtmlUIClock::reset();
+            UISystem::setDefaultFont("");
             Engine::setCanvasSize(previousCanvasWidth, previousCanvasHeight);
             EngineTestAccess::setViewLoaded(previousViewLoaded);
             cameras.clear();
@@ -302,6 +309,210 @@ TEST_F(UIComponentsTest, LuaButtonColorWritesNormal) {
     ui().eventOnPointerMove(-1, 50, 25, false);
     ui().eventOnPointerMove(-1, 900, 900, false);
     EXPECT_EQ(uic(e).color, Vector4(1, 0, 0, 1)) << "the hover went and Normal came back red";
+}
+
+// #983: Lua numbers are doubles; a RectTransform's whole-unit fields take a fraction (a
+// division's result) rounded to the nearest unit, on the GameObject and on its component
+TEST_F(UIComponentsTest, LuaRectTransformSettersRoundFractions) {
+    const Entity e = element("Box", 0, 0, 100, 50);
+    start();
+    setScene("scn", scene);
+    const std::string rt = "local rt = RectTransform(scn, " + std::to_string(e) + ")\n";
+    lua(rt + "rt:setAnchorOffsets(10.5, 100 / 3, -0.4, -7.5)");
+    RectTransformComponent& layout = scene->getComponent<RectTransformComponent>(e);
+    EXPECT_EQ(layout.anchorOffsetLeft, 11);
+    EXPECT_EQ(layout.anchorOffsetTop, 33);
+    EXPECT_EQ(layout.anchorOffsetRight, 0);
+    EXPECT_EQ(layout.anchorOffsetBottom, -8);
+    EXPECT_TRUE(layout.usingAnchors);
+    lua(rt + "rt.anchorOffsetLeft = 2.5; rt.anchorOffsetTop = -2.5; rt.anchorOffsetRight = 0.49; rt.anchorOffsetBottom = 1e0 / 4");
+    EXPECT_EQ(layout.anchorOffsetLeft, 3);
+    EXPECT_EQ(layout.anchorOffsetTop, -3);
+    EXPECT_EQ(layout.anchorOffsetRight, 0);
+    EXPECT_EQ(layout.anchorOffsetBottom, 0);
+    lua(rt + "rt:setSize(10.6, 20.4)");
+    EXPECT_EQ(layout.width, 11u);
+    EXPECT_EQ(layout.height, 20u);
+    lua(rt + "rt.width = 200 / 3; rt.height = 99.5");
+    EXPECT_EQ(layout.width, 67u);
+    EXPECT_EQ(layout.height, 100u);
+    lua(rt + "local c = rt:getRectTransformComponent()\n"
+             "c.anchorOffsetLeft = 4.5; c.anchorOffsetTop = 1 / 3; c.anchorOffsetRight = -4.5; c.anchorOffsetBottom = 7.7\n"
+             "c.width = 12.5; c.height = 0.4");
+    EXPECT_EQ(layout.anchorOffsetLeft, 5);
+    EXPECT_EQ(layout.anchorOffsetTop, 0);
+    EXPECT_EQ(layout.anchorOffsetRight, -5);
+    EXPECT_EQ(layout.anchorOffsetBottom, 8);
+    EXPECT_EQ(layout.width, 13u);
+    EXPECT_EQ(layout.height, 0u);
+    // a size below zero or a value that is no number of units is refused, naming the field
+    EXPECT_NE(luaError(rt + "rt.width = -1").find("width"), std::string::npos);
+    EXPECT_NE(luaError(rt + "rt:setSize(10, -0.6)").find("height"), std::string::npos);
+    // below zero by a fraction is below zero too (it rounds to -0): the property and setSize forms
+    for (const char* below : {"-0.25", "-0.5"}) {
+        EXPECT_NE(luaError(rt + "rt.width = " + below).find("width"), std::string::npos) << below;
+        EXPECT_NE(luaError(rt + "rt.height = " + below).find("height"), std::string::npos) << below;
+        EXPECT_NE(luaError(rt + "rt:setSize(" + below + ", 1)").find("width"), std::string::npos) << below;
+        EXPECT_NE(luaError(rt + "rt:setSize(1, " + below + ")").find("height"), std::string::npos) << below;
+        EXPECT_NE(luaError(rt + "rt:getRectTransformComponent().width = " + below).find("width"), std::string::npos) << below;
+    }
+    EXPECT_NE(luaError(rt + "rt.anchorOffsetLeft = 0 / 0").find("anchorOffsetLeft"), std::string::npos);
+    EXPECT_NE(luaError(rt + "rt:getRectTransformComponent().height = 1 / 0").find("height"), std::string::npos);
+    EXPECT_EQ(layout.width, 13u) << "a refused value changes nothing";
+    EXPECT_EQ(layout.anchorOffsetLeft, 5);
+}
+
+// #981: Pixels Per Unit Multiplier 1 draws the 9-patch exactly as before (the margins as the
+// corners, unsigned arithmetic's values); 0.5 doubles the corners on screen and keeps the UVs
+TEST_F(UIComponentsTest, NinePatchMultiplierScalesTheCornersOnly) {
+    const Entity e = element("Patch", 0, 0, 100, 50);
+    std::vector<unsigned char> pixels(40 * 20 * 4, 255);
+    uic(e).texture = Texture("patch40x20", TextureData(40, 20, 40 * 20 * 4, ColorFormat::RGBA, 4, pixels.data()));
+    ImageComponent& img = scene->getComponent<ImageComponent>(e);
+    img.patchMarginLeft = 10;
+    img.patchMarginRight = 12;
+    img.patchMarginTop = 8;
+    img.patchMarginBottom = 6;
+    start();
+    img.needUpdatePatches = true;
+    frame();
+    ASSERT_FALSE(img.needUpdatePatches) << "the patches were built";
+    Attribute* position = uic(e).buffer.getAttribute(AttributeType::POSITION);
+    Attribute* uv = uic(e).buffer.getAttribute(AttributeType::TEXCOORD1);
+    ASSERT_NE(position, nullptr);
+    ASSERT_EQ(uic(e).buffer.getCount(), 16u);
+    // today's vertices: (margin, margin) and (size - margin) in unsigned, then to float
+    const Vector3 legacy[16] = {
+        {0, 0, 0}, {100, 0, 0}, {100, 50, 0}, {0, 50, 0},
+        {10, 8, 0}, {(float)(100u - 12u), 8, 0}, {(float)(100u - 12u), (float)(50u - 6u), 0}, {10, (float)(50u - 6u), 0},
+        {10, 0, 0}, {0, 8, 0}, {(float)(100u - 12u), 0, 0}, {100, 8, 0},
+        {(float)(100u - 12u), 50, 0}, {100, (float)(50u - 6u), 0}, {10, 50, 0}, {0, (float)(50u - 6u), 0}};
+    std::vector<Vector2> uvsAtOne;
+    for (unsigned int i = 0; i < 16; i++) {
+        EXPECT_EQ(uic(e).buffer.getVector3(position, i), legacy[i]) << "vertex " << i << " at multiplier 1";
+        uvsAtOne.push_back(uic(e).buffer.getVector2(uv, i));
+    }
+    img.pixelsPerUnitMultiplier = 0.5f;
+    img.needUpdatePatches = true;
+    frame();
+    ASSERT_FALSE(img.needUpdatePatches);
+    EXPECT_EQ(uic(e).buffer.getVector3(position, 4), Vector3(20, 16, 0));
+    EXPECT_EQ(uic(e).buffer.getVector3(position, 6), Vector3(76, 38, 0));
+    for (unsigned int i = 0; i < 16; i++) {
+        EXPECT_EQ(uic(e).buffer.getVector2(uv, i), uvsAtOne[i]) << "uv " << i << " is the texture's cut, whatever the multiplier";
+    }
+}
+
+// #982: a child anchored to a 9-patch Image's whole box is laid out inside its drawn margins only
+// with Children Inside Margins (the stored default: old scenes and Lua-made Images), else against
+// the whole rect (Unity's, what the editor makes)
+TEST_F(UIComponentsTest, ChildrenInsideMarginsDecidesTheChildsBox) {
+    const Entity parent = element("Frame", 0, 0, 200, 100);
+    ImageComponent& img = scene->getComponent<ImageComponent>(parent);
+    img.patchMarginLeft = img.patchMarginRight = img.patchMarginTop = img.patchMarginBottom = 20;
+    const Entity child = element("Icon", 0, 0, 10, 10, parent);
+    RectTransformComponent& childLayout = scene->getComponent<RectTransformComponent>(child);
+    childLayout.anchorPreset = AnchorPreset::FULL_LAYOUT;
+    childLayout.usingAnchors = true;
+    start();
+    EXPECT_TRUE(img.childrenInsideMargins);
+    EXPECT_TRUE(img.clipChildren);
+    EXPECT_EQ(childLayout.width, 160u);
+    EXPECT_EQ(childLayout.height, 60u);
+    EXPECT_FLOAT_EQ(scene->getComponent<Transform>(child).position.x, 20.0f);
+    img.pixelsPerUnitMultiplier = 2.0f;   // margins drawn at 10
+    frame();
+    EXPECT_EQ(childLayout.width, 180u);
+    EXPECT_EQ(childLayout.height, 80u);
+    img.childrenInsideMargins = false;
+    frame();
+    EXPECT_EQ(childLayout.width, 200u);
+    EXPECT_EQ(childLayout.height, 100u);
+    EXPECT_FLOAT_EQ(scene->getComponent<Transform>(child).position.x, 0.0f);
+    // an Image made from Lua keeps the old layout until told
+    setScene("scn", scene);
+    EXPECT_EQ(lua("local i = Image(scn); return tostring(i.childrenInsideMargins) .. ' ' .. tostring(i.clipChildren) .. ' ' .. i.pixelsPerUnitMultiplier"),
+              "true true 1.0");
+    lua("local i = Image(scn, " + std::to_string(parent) + "); i.childrenInsideMargins = true; i.clipChildren = false; i.pixelsPerUnitMultiplier = 0");
+    EXPECT_TRUE(img.childrenInsideMargins);
+    EXPECT_FALSE(img.clipChildren);
+    EXPECT_FLOAT_EQ(img.pixelsPerUnitMultiplier, 0.01f) << "below 0.01 takes 0.01";
+}
+
+// #984: a Text without a font takes the game language's font, else the project's Default Font,
+// else the engine font; its own font always wins
+TEST_F(UIComponentsTest, DefaultFontResolutionOrder) {
+    const Entity e = entity(scene, "Label");
+    scene->addComponent<RectTransformComponent>(e, {});
+    scene->addComponent<UIComponent>(e, {});
+    scene->addComponent<TextComponent>(e, {});
+    TextComponent& text = scene->getComponent<TextComponent>(e);
+    UISystem::setDefaultFont("");
+    EXPECT_EQ(ui().getFontId(text).rfind("font|", 0), 0u) << ui().getFontId(text);
+    UISystem::setDefaultFont("fonts/Title.ttf");
+    EXPECT_EQ(ui().getFontId(text).rfind("fonts/Title.ttf|", 0), 0u) << ui().getFontId(text);
+    // an active localization needs a namespace: an empty table read from memory
+    Localization::registerReader(".fontorder", [](const std::string&, const std::string& language, std::string*) {
+        return l10n::StringTable::fromEntries(language, {});
+    });
+    LocalizationManifest manifest;
+    manifest.defaultLanguage = "en";
+    manifest.rememberLanguage = false;
+    manifest.languages = {"en", "ja"};
+    manifest.fonts["ja"] = {"fonts/Japanese.ttf"};
+    manifest.namespaces.push_back({"ui", "en", {{"en", "ui.en.fontorder"}, {"ja", "ui.ja.fontorder"}}});
+    Localization::setManifest(manifest);
+    ASSERT_TRUE(Localization::isActive());
+    ASSERT_TRUE(Localization::setLanguage("ja"));
+    EXPECT_EQ(ui().getFontId(text).rfind("fonts/Japanese.ttf|", 0), 0u) << "the language's font comes before the default";
+    ASSERT_TRUE(Localization::setLanguage("en"));
+    EXPECT_EQ(ui().getFontId(text).rfind("fonts/Title.ttf|", 0), 0u) << "a language without fonts takes the default";
+    text.font[0] = "fonts/Own.ttf";
+    EXPECT_EQ(ui().getFontId(text).rfind("fonts/Own.ttf|", 0), 0u);
+    Localization::resetForTesting();
+    UISystem::setDefaultFont("");
+}
+
+// #984: every Text without a font follows a Default Font change in a running scene; one that
+// cannot be loaded warns once (not per Text, not per frame) and those Texts take the engine font
+TEST_F(UIComponentsTest, DefaultFontChangeAndMissingFile) {
+    UISystem::setDefaultFont("");
+    auto text = [&](const std::string& name, const std::string& font) {
+        const Entity e = entity(scene, name);
+        scene->addComponent<RectTransformComponent>(e, {});
+        scene->addComponent<UIComponent>(e, {});
+        scene->addComponent<TextComponent>(e, {});
+        TextComponent& t = scene->getComponent<TextComponent>(e);
+        t.text = name;
+        t.font[0] = font;
+        return e;
+    };
+    const Entity a = text("A", "");
+    text("B", "");
+    const Entity own = text("Own", "fonts/own-missing.ttf");
+    start();
+    frame();
+    TextComponent& ta = scene->getComponent<TextComponent>(a);
+    ASSERT_TRUE(ta.loaded);
+    const std::shared_ptr<STBText> ownFont = scene->getComponent<TextComponent>(own).stbtext;
+    auto warnings = [&]() {
+        size_t n = 0;
+        for (const std::string& line : system.logLines) n += line.find("Default Font") != std::string::npos ? 1 : 0;
+        return n;
+    };
+    const size_t before = warnings();
+    UISystem::setDefaultFont("fonts/missing-default.ttf");
+    for (int i = 0; i < 5; i++) frame();
+    EXPECT_EQ(warnings() - before, 1u) << "one warning for two Texts over five frames";
+    EXPECT_TRUE(ta.loaded);
+    EXPECT_EQ(ui().getFontId(ta).rfind("font|", 0), 0u) << "the engine font after the failure: " << ui().getFontId(ta);
+    EXPECT_EQ(UISystem::getDefaultFont(), "fonts/missing-default.ttf") << "the setting is kept";
+    EXPECT_EQ(scene->getComponent<TextComponent>(own).stbtext, ownFont) << "a Text with its own font is left alone";
+    // set again (the file came back, or another one): tried again
+    UISystem::setDefaultFont("fonts/missing-other.ttf");
+    frame();
+    EXPECT_EQ(warnings() - before, 2u);
+    UISystem::setDefaultFont("");
 }
 
 // ---- no swallowing (the Doriax flaw's control)
@@ -1230,6 +1441,176 @@ TEST_F(UIComponentsTest, GamepadStaysWithTheMenuWhileTheHistoryGivesBack) {
     ui().setSelected(inner);
     scene->setEntityActive(panel, false);   // no update yet
     EXPECT_TRUE(Engine::wantsGamepadNavigation());
+}
+
+
+// ---- Slider (#1004, docs/specs/ui-slider.md)
+
+// Unity's Slider.Set: the value clamped to [min, max] (the minimum first), rounded halves to even
+// with Whole Numbers; the normalized value 0 when min == max
+TEST_F(UIComponentsTest, SliderValueClampsAndRoundsWholeNumbers) {
+    SliderComponent slider;
+    slider.minValue = -2.0f;
+    slider.maxValue = 8.0f;
+    EXPECT_FLOAT_EQ(UISystem::clampSliderValue(slider, 9.5f), 8.0f);
+    EXPECT_FLOAT_EQ(UISystem::clampSliderValue(slider, -3.0f), -2.0f);
+    EXPECT_FLOAT_EQ(UISystem::clampSliderValue(slider, 3.25f), 3.25f);
+    EXPECT_FLOAT_EQ(UISystem::clampSliderValue(slider, std::nanf("")), -2.0f);
+    slider.wholeNumbers = true;
+    EXPECT_FLOAT_EQ(UISystem::clampSliderValue(slider, 3.4f), 3.0f);
+    EXPECT_FLOAT_EQ(UISystem::clampSliderValue(slider, 2.5f), 2.0f);
+    EXPECT_FLOAT_EQ(UISystem::clampSliderValue(slider, 3.5f), 4.0f);
+    slider.value = 3.0f;
+    EXPECT_FLOAT_EQ(UISystem::getSliderNormalizedValue(slider), 0.5f);
+    slider.maxValue = slider.minValue;
+    EXPECT_FLOAT_EQ(UISystem::getSliderNormalizedValue(slider), 0.0f);
+
+    // a raw write (Inspector, MCP, Lua's component field) is clamped by the update, without a callback
+    Slider made(scene);
+    int calls = 0;
+    made.getComponent<SliderComponent>().onValueChanged.add("t", std::function<void(float)>([&](float) { calls++; }));
+    made.getComponent<SliderComponent>().value = 4.0f;
+    made.getComponent<SliderComponent>().needUpdateSlider = true;
+    frame();
+    EXPECT_FLOAT_EQ(made.getValue(), 1.0f);
+    EXPECT_EQ(calls, 0);
+}
+
+// each direction: the Fill from the start to the value, the Handle at it, across the other axis
+TEST_F(UIComponentsTest, SliderDirectionsPlaceFillAndHandle) {
+    struct Case { SliderDirection direction; Vector4 fill; float handle; bool vertical; };
+    const Case cases[] = {
+        {SliderDirection::LEFT_TO_RIGHT, Vector4(0.0f, 0.0f, 0.25f, 1.0f), 0.25f, false},
+        {SliderDirection::RIGHT_TO_LEFT, Vector4(0.75f, 0.0f, 1.0f, 1.0f), 0.75f, false},
+        {SliderDirection::BOTTOM_TO_TOP, Vector4(0.0f, 0.75f, 1.0f, 1.0f), 0.75f, true},
+        {SliderDirection::TOP_TO_BOTTOM, Vector4(0.0f, 0.0f, 1.0f, 0.25f), 0.25f, true},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(static_cast<int>(c.direction));
+        Slider slider(scene);
+        slider.setMinValue(10.0f);
+        slider.setMaxValue(50.0f);
+        slider.setDirection(c.direction);
+        slider.setValueWithoutNotify(20.0f);
+        EXPECT_FLOAT_EQ(slider.getNormalizedValue(), 0.25f);
+        frame();
+        const RectTransformComponent& fill = scene->getComponent<RectTransformComponent>(slider.getFillRect());
+        EXPECT_FLOAT_EQ(fill.anchorPointLeft, c.fill.x);
+        EXPECT_FLOAT_EQ(fill.anchorPointTop, c.fill.y);
+        EXPECT_FLOAT_EQ(fill.anchorPointRight, c.fill.z);
+        EXPECT_FLOAT_EQ(fill.anchorPointBottom, c.fill.w);
+        const RectTransformComponent& handle = scene->getComponent<RectTransformComponent>(slider.getHandleRect());
+        EXPECT_FLOAT_EQ(c.vertical ? handle.anchorPointTop : handle.anchorPointLeft, c.handle);
+        EXPECT_FLOAT_EQ(c.vertical ? handle.anchorPointBottom : handle.anchorPointRight, c.handle);
+        EXPECT_FLOAT_EQ(c.vertical ? handle.anchorPointLeft : handle.anchorPointTop, 0.0f);
+        EXPECT_FLOAT_EQ(c.vertical ? handle.anchorPointRight : handle.anchorPointBottom, 1.0f);
+    }
+}
+
+// a press on the track jumps the value under the pointer and drags it, Right To Left reversed; a
+// press on the Handle keeps the point it took; onValueChanged once per change; not interactable
+// (its own flag): no drag
+TEST_F(UIComponentsTest, SliderDragMapsThePointerToTheValue) {
+    Slider slider(scene);
+    const Entity e = slider.getEntity();
+    Transform& transform = scene->getComponent<Transform>(e);
+    transform.position = Vector3(100, 100, 0);
+    transform.needUpdate = true;
+    std::vector<float> changes;
+    slider.getComponent<SliderComponent>().onValueChanged.add("t", std::function<void(float)>([&](float v) { changes.push_back(v); }));
+    start();
+    frame();
+    frame();
+    const Entity area = scene->getComponent<Transform>(slider.getHandleRect()).parent;
+    const float areaX = scene->getComponent<Transform>(area).worldPosition.x;
+    const float areaW = static_cast<float>(scene->getComponent<RectTransformComponent>(area).width);
+    ASSERT_GT(areaW, 0.0f);
+    EXPECT_FLOAT_EQ(areaX, 110.0f) << "Handle Slide Area: 10 inside the 160-wide slider";
+
+    ui().eventOnPointerDown(areaX + areaW * 0.5f, 110);
+    EXPECT_NEAR(slider.getValue(), 0.5f, 1e-4f);
+    ui().eventOnPointerMove(areaX + areaW * 0.5f, 110);
+    ui().eventOnPointerMove(areaX + areaW + 40.0f, 110);
+    EXPECT_FLOAT_EQ(slider.getValue(), 1.0f);
+    ui().eventOnPointerMove(areaX - 40.0f, 110);
+    EXPECT_FLOAT_EQ(slider.getValue(), 0.0f);
+    ui().eventOnPointerUp(areaX - 40.0f, 110);
+    ASSERT_EQ(changes.size(), 3u) << "once per change (the move to the same place changes nothing)";
+    EXPECT_NEAR(changes[0], 0.5f, 1e-4f);
+    EXPECT_FLOAT_EQ(changes[2], 0.0f);
+
+    // on the Handle (now at 0.5): no jump; the drag keeps the 5 units it took off its centre
+    slider.setValueWithoutNotify(0.5f);
+    frame();
+    frame();
+    changes.clear();
+    const float centre = areaX + areaW * 0.5f;
+    ui().eventOnPointerDown(centre + 5.0f, 110);
+    EXPECT_FLOAT_EQ(slider.getValue(), 0.5f);
+    EXPECT_TRUE(changes.empty());
+    ui().eventOnPointerMove(centre + 5.0f + areaW * 0.25f, 110);
+    EXPECT_NEAR(slider.getValue(), 0.75f, 1e-4f);
+    ui().eventOnPointerUp(centre + 5.0f + areaW * 0.25f, 110);
+
+    // Right To Left: the pointer near the left end is near the maximum
+    slider.setDirection(SliderDirection::RIGHT_TO_LEFT);
+    frame();
+    frame();
+    ui().eventOnPointerDown(areaX + areaW * 0.1f, 110);
+    EXPECT_NEAR(slider.getValue(), 0.9f, 1e-4f);
+    ui().eventOnPointerUp(areaX + areaW * 0.1f, 110);
+
+    // not interactable: a press changes nothing
+    slider.setInteractable(false);
+    changes.clear();
+    ui().eventOnPointerDown(areaX + areaW * 0.5f, 110);
+    ui().eventOnPointerMove(areaX + areaW * 0.2f, 110);
+    ui().eventOnPointerUp(areaX + areaW * 0.2f, 110);
+    EXPECT_TRUE(changes.empty());
+    EXPECT_NEAR(slider.getValue(), 0.9f, 1e-4f);
+}
+
+// Lua: value = fires once when it changed, setValueWithoutNotify never; a handler that sets the
+// value again stops when it is equal (Unity's guard); min/max re-clamp and notify; the
+// component's raw value needs no flag
+TEST_F(UIComponentsTest, SliderLuaValueNotifiesOnChangeOnly) {
+    Slider slider(scene);
+    start();
+    setScene("scn", scene);
+    lua("s = Slider(scn, " + std::to_string(slider.getEntity()) + "); n = 0; last = -1\n"
+        "s:getSliderComponent().onValueChanged:add('t', function(v) n = n + 1; last = v end)");
+    lua("s.value = 0.3");
+    EXPECT_EQ(lua("return n"), "1");
+    lua("s.value = 0.3");
+    EXPECT_EQ(lua("return n"), "1") << "an equal value calls nothing";
+    lua("s:setValueWithoutNotify(0.6)");
+    EXPECT_EQ(lua("return n"), "1");
+    EXPECT_EQ(lua("return math.abs(s.value - 0.6) < 1e-6"), "true");
+    lua("s.maxValue = 0.5");
+    EXPECT_EQ(lua("return n == 2 and last == 0.5"), "true") << "the new maximum clamps the value and says so";
+    // a handler setting the value: one more call, then the equal value stops it
+    lua("s:getSliderComponent().onValueChanged:add('again', function(v) s.value = 0.1 end)");
+    lua("s.value = 0.4");
+    EXPECT_EQ(lua("return n == 4 and math.abs(s.value - 0.1) < 1e-6"), "true") << lua("return n .. ' ' .. s.value");
+    // the component field: clamped and laid out at the next update, no callback
+    lua("s:getSliderComponent().value = 0.45");
+    frame();
+    EXPECT_EQ(lua("return n"), "4");
+    EXPECT_FLOAT_EQ(scene->getComponent<RectTransformComponent>(slider.getHandleRect()).anchorPointLeft, 0.9f);
+}
+
+// #1004: a Scrollbar's step written through its component from Lua moves the bar with no
+// needUpdateScrollbar (what the Dou port had to add by hand)
+TEST_F(UIComponentsTest, ScrollbarComponentStepFromLuaMovesTheBar) {
+    start();
+    setScene("scn", scene);
+    lua("sb = Scrollbar(scn); sb:setSize(20, 200); sb.barSize = 0.25; sb.barColor = Vector4(1, 1, 1, 1)");
+    frame();
+    const Entity bar = static_cast<Entity>(std::stoul(lua("return sb:getBarObject().entity")));
+    const float before = scene->getComponent<RectTransformComponent>(bar).anchorPointTop;
+    lua("sb:getScrollbarComponent().step = 1");
+    frame();
+    EXPECT_GT(scene->getComponent<RectTransformComponent>(bar).anchorPointTop, before + 0.5f) << "the bar went to the end";
 }
 
 }  // namespace UIComponentsTest_cpp

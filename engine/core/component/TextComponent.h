@@ -139,6 +139,8 @@ namespace jasperengine{
         // the text and the language font were taken at
         LocalizationArgs textArgs;
         uint64_t localizationGeneration = 0;
+        // runtime: UISystem's Default Font generation the text was last checked at (#984)
+        uint64_t defaultFontGeneration = 0;
         // runtime: in a scene that is not running (the editor's Edit mode) the key's message is drawn
         // from here, so `text` keeps what a save writes (game-ui-localization.md R13, D-15); "" none
         std::string localizedPreview;

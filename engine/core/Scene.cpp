@@ -192,6 +192,8 @@ Scene::~Scene(){
     // loading thread deleting a scene it never listed takes no frame semaphore
     if (Engine::isSceneRunning(this))
         Engine::removeScene(this);
+    // nor stay among the scenes out of the draw list the frames tick (Engine::parkedScenes)
+    Engine::forgetParkedScene(this);
     // and by its id in SceneManager (an editor Play scene, a game's created scene)
     SceneManager::forgetScenePtr(this);
     {

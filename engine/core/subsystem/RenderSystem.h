@@ -1840,6 +1840,15 @@ namespace jasperengine{
 		uint64_t shadowEpoch = 1;
 		// drawCameras() calls, the clock of cameraShadows' lastUsed
 		uint64_t drawCount = 0;
+		// drawn engine frames since the scene last drew (ticked only while it is out of the
+		// engine's draw list: tickUndrawn)
+		uint32_t undrawnFrames = 0;
+		uint32_t undrawnReleases = 0;
+		// the frame view's render targets, which its next draw makes again, and the scene's
+		// shadow atlases and Canvas Group layers (tickUndrawn)
+		void releaseUndrawnTargets();
+		// the frame view's effect targets that exist now (getSceneInputDetails)
+		uint32_t countViewTargets();
 		// layers holding shadow casters this epoch, and those holding casters that depend on
 		// the camera drawing them (terrain cut, billboards, instance lists culled from it)
 		uint32_t shadowCasterLayers = 0;
@@ -5050,6 +5059,9 @@ namespace jasperengine{
 			uint32_t colorRecopies = 0;    // last frame: of them, taken again for readers over other readers
 			uint32_t targets = 0;          // depth and copy targets alive (the editor's views included)
 			uint32_t targetsCreated = 0;   // depth and copy targets made since the scene started (reuse keeps it)
+			uint32_t viewTargets = 0;      // the frame view's effect targets alive (SSAO, SSR, post, atmosphere, ...)
+			bool shadowAtlases = false;    // the scene's shadow atlases are made
+			uint32_t undrawnReleases = 0;  // times the scene gave its targets back undrawn (tickUndrawn)
 			bool depthPrograms = false;    // every mesh keeps a depth program for the scene depth
 			bool colorRedirect = false;    // the exported scene camera draws offscreen for the copy now
 		};
@@ -5065,6 +5077,17 @@ namespace jasperengine{
 		};
 
 		SceneInputDetails getSceneInputDetails();
+
+		// A scene out of the engine's draw list (a removed layer, a replaced main scene) gives
+		// back its render targets after this many drawn engine frames without a draw of its own:
+		// the scene inputs' KEEP_DRAWS (releaseSceneInputTargets), so a layer removed and added
+		// back within it makes nothing again. What a re-add cannot make again the same (probe
+		// captures, the sky's environment, baked lighting, water ripples) and its cameras' own
+		// textures stay.
+		static constexpr uint32_t UNDRAWN_RELEASE_FRAMES = 180;
+		// Engine: a drawn frame passed without this scene drawing; true once its targets are given
+		// back (it then leaves the engine's parked scenes)
+		bool tickUndrawn();
 		// what the last frame's water reflection passes were
 		PlanarReflectionStats getPlanarReflectionStats() const{ return lastPlanarReflectionStats; }
 	private:

@@ -229,6 +229,7 @@ const std::vector<EntityKind>& entityKinds() {
         {"button", EntityCreationType::BUTTON, "Button"},
         {"scrollbar", EntityCreationType::SCROLLBAR, "Scrollbar"},
         {"progressbar", EntityCreationType::PROGRESSBAR, "Progress Bar"},
+        {"slider", EntityCreationType::SLIDER, "Slider"},
         {"input_field", EntityCreationType::INPUT_FIELD, "Input Field"},
         {"onscreen_stick", EntityCreationType::ONSCREEN_STICK_FIXED, "On-Screen Stick"},
         {"onscreen_button", EntityCreationType::ONSCREEN_BUTTON, "On-Screen Button"},
@@ -906,16 +907,38 @@ void deleteEntitiesTool(const CallPtr& call) {
         call->fail(error);
         return;
     }
-    Json deleted = Json::array();
-    for (Entity entity : entities) deleted.push_back(McpRefs::entityJson(scene, entity));
+    std::map<Entity, Json> refs;
+    for (Entity entity : entities) refs[entity] = McpRefs::entityJson(scene, entity);
     const uint32_t sceneId = scene->id;
-    if (!runSceneCommand(sceneId, new DeleteEntityCmd(project, sceneId, entities), error,
-                         "The GameObjects could not be deleted (a locked or generated GameObject?).")) {
+    auto* cmd = new DeleteEntityCmd(project, sceneId, entities);
+    // the command is deleted by the history on failure: read it only after success
+    if (!runSceneCommand(sceneId, cmd, error, "The GameObjects could not be deleted (a locked or generated GameObject?).")) {
         call->fail(error);
         return;
     }
-    call->ok("Deleted " + std::to_string(entities.size()) + " GameObject(s) with their children (one undo step).",
-             Json{{"scene_id", sceneId}, {"deleted", deleted}});
+    // #1061: a part of a model leaves its model (its Removed Parts) instead of being deleted
+    SceneProject* current = project->getScene(sceneId);
+    Json removed = Json::array();
+    std::set<Entity> parts;
+    for (const RemovedModelPart& part : cmd->getRemovedModelParts()) {
+        parts.insert(part.part);
+        removed.push_back({{"part", refs[part.part]}, {"model", McpRefs::entityJson(current, part.model)}, {"path", part.path}});
+    }
+    Json deleted = Json::array();
+    for (Entity entity : entities) {
+        if (!parts.count(entity)) deleted.push_back(refs[entity]);
+    }
+    std::string text = "Deleted " + std::to_string(deleted.size()) + " GameObject(s) with their children";
+    Json data = {{"scene_id", sceneId}, {"deleted", deleted}};
+    if (!removed.empty()) {
+        text += "; left " + std::to_string(removed.size()) + " part(s) out of their models (model.removedParts; the files stay as they are)";
+        data["removed_parts"] = removed;
+        data["next"] = "A removed part has no GameObject and builds no mesh until it is restored: get_model_info lists removed_parts; "
+                       "set_properties {model: {removedParts: [...]}} on the model without a path brings that part back, [] all of them.";
+    }
+    text += " (one undo step).";
+    if (data.contains("next")) text += " " + data["next"].get<std::string>();
+    call->ok(text, data);
 }
 
 void duplicateEntitiesTool(const CallPtr& call) {

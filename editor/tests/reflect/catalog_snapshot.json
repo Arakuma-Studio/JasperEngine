@@ -8218,14 +8218,27 @@
    "icon": "ef80be",
    "key": "image",
    "known_keys": [
+    "childrenInsideMargins",
+    "clipChildren",
     "patchMarginBottom",
     "patchMarginLeft",
     "patchMarginRight",
     "patchMarginTop",
+    "pixelsPerUnitMultiplier",
     "textureScaleFactor"
    ],
    "name": "ImageComponent",
    "properties_of_default": {
+    "childrenInsideMargins": [
+     0,
+     0,
+     true
+    ],
+    "clipChildren": [
+     0,
+     0,
+     true
+    ],
     "patchMarginBottom": [
      9,
      128,
@@ -8243,6 +8256,11 @@
     ],
     "patchMarginTop": [
      9,
+     128,
+     true
+    ],
+    "pixelsPerUnitMultiplier": [
+     2,
      128,
      true
     ],
@@ -8253,6 +8271,16 @@
     ]
    },
    "properties_without_component": {
+    "childrenInsideMargins": [
+     0,
+     0,
+     true
+    ],
+    "clipChildren": [
+     0,
+     0,
+     true
+    ],
     "patchMarginBottom": [
      9,
      128,
@@ -8270,6 +8298,11 @@
     ],
     "patchMarginTop": [
      9,
+     128,
+     true
+    ],
+    "pixelsPerUnitMultiplier": [
+     2,
      128,
      true
     ],
@@ -10893,74 +10926,74 @@
    "properties_of_default": {
     "fill": [
      16,
-     0,
+     1152921504606846976,
      true
     ],
     "fillMarginBottom": [
      8,
-     0,
+     1152921504606846976,
      true
     ],
     "fillMarginLeft": [
      8,
-     0,
+     1152921504606846976,
      true
     ],
     "fillMarginRight": [
      8,
-     0,
+     1152921504606846976,
      true
     ],
     "fillMarginTop": [
      8,
-     0,
+     1152921504606846976,
      true
     ],
     "type": [
      13,
-     0,
+     1152921504606846976,
      true
     ],
     "value": [
      2,
-     0,
+     1152921504606846976,
      true
     ]
    },
    "properties_without_component": {
     "fill": [
      16,
-     0,
+     1152921504606846976,
      true
     ],
     "fillMarginBottom": [
      8,
-     0,
+     1152921504606846976,
      true
     ],
     "fillMarginLeft": [
      8,
-     0,
+     1152921504606846976,
      true
     ],
     "fillMarginRight": [
      8,
-     0,
+     1152921504606846976,
      true
     ],
     "fillMarginTop": [
      8,
-     0,
+     1152921504606846976,
      true
     ],
     "type": [
      13,
-     0,
+     1152921504606846976,
      true
     ],
     "value": [
      2,
-     0,
+     1152921504606846976,
      true
     ]
    },
@@ -11238,84 +11271,84 @@
    "properties_of_default": {
     "bar": [
      16,
-     0,
+     1152921504606846976,
      true
     ],
     "barMarginBottom": [
      8,
-     0,
+     1152921504606846976,
      true
     ],
     "barMarginLeft": [
      8,
-     0,
+     1152921504606846976,
      true
     ],
     "barMarginRight": [
      8,
-     0,
+     1152921504606846976,
      true
     ],
     "barMarginTop": [
      8,
-     0,
+     1152921504606846976,
      true
     ],
     "barSize": [
      2,
-     0,
+     1152921504606846976,
      true
     ],
     "step": [
      2,
-     0,
+     1152921504606846976,
      true
     ],
     "type": [
      13,
-     0,
+     1152921504606846976,
      true
     ]
    },
    "properties_without_component": {
     "bar": [
      16,
-     0,
+     1152921504606846976,
      true
     ],
     "barMarginBottom": [
      8,
-     0,
+     1152921504606846976,
      true
     ],
     "barMarginLeft": [
      8,
-     0,
+     1152921504606846976,
      true
     ],
     "barMarginRight": [
      8,
-     0,
+     1152921504606846976,
      true
     ],
     "barMarginTop": [
      8,
-     0,
+     1152921504606846976,
      true
     ],
     "barSize": [
      2,
-     0,
+     1152921504606846976,
      true
     ],
     "step": [
      2,
-     0,
+     1152921504606846976,
      true
     ],
     "type": [
      13,
-     0,
+     1152921504606846976,
      true
     ]
    },
@@ -29382,6 +29415,135 @@
    "type": 130,
    "type_of_key": 130,
    "type_of_name": 130
+  },
+  {
+   "display_name": "Slider",
+   "enum_options": {
+    "direction": [
+     [
+      0,
+      "left_to_right",
+      "Left To Right"
+     ],
+     [
+      1,
+      "right_to_left",
+      "Right To Left"
+     ],
+     [
+      2,
+      "bottom_to_top",
+      "Bottom To Top"
+     ],
+     [
+      3,
+      "top_to_bottom",
+      "Top To Bottom"
+     ]
+    ]
+   },
+   "has_enabled": false,
+   "icon": "ef879e",
+   "key": "slider",
+   "known_keys": [
+    "direction",
+    "fillRect",
+    "handleRect",
+    "interactable",
+    "maxValue",
+    "minValue",
+    "value",
+    "wholeNumbers"
+   ],
+   "name": "SliderComponent",
+   "properties_of_default": {
+    "direction": [
+     13,
+     1152921504606846976,
+     true
+    ],
+    "fillRect": [
+     16,
+     1152921504606846976,
+     true
+    ],
+    "handleRect": [
+     16,
+     1152921504606846976,
+     true
+    ],
+    "interactable": [
+     0,
+     1152921504606846976,
+     true
+    ],
+    "maxValue": [
+     2,
+     1152921504606846976,
+     true
+    ],
+    "minValue": [
+     2,
+     1152921504606846976,
+     true
+    ],
+    "value": [
+     2,
+     1152921504606846976,
+     true
+    ],
+    "wholeNumbers": [
+     0,
+     1152921504606846976,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "direction": [
+     13,
+     1152921504606846976,
+     true
+    ],
+    "fillRect": [
+     16,
+     1152921504606846976,
+     true
+    ],
+    "handleRect": [
+     16,
+     1152921504606846976,
+     true
+    ],
+    "interactable": [
+     0,
+     1152921504606846976,
+     true
+    ],
+    "maxValue": [
+     2,
+     1152921504606846976,
+     true
+    ],
+    "minValue": [
+     2,
+     1152921504606846976,
+     true
+    ],
+    "value": [
+     2,
+     1152921504606846976,
+     true
+    ],
+    "wholeNumbers": [
+     0,
+     1152921504606846976,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 131,
+   "type_of_key": 131,
+   "type_of_name": 131
   }
  ],
  "ease_options": [
@@ -31640,6 +31802,16 @@
    ]
   },
   "ImageComponent": {
+   "childrenInsideMargins": [
+    0,
+    0,
+    true
+   ],
+   "clipChildren": [
+    0,
+    0,
+    true
+   ],
    "patchMarginBottom": [
     9,
     128,
@@ -31657,6 +31829,11 @@
    ],
    "patchMarginTop": [
     9,
+    128,
+    true
+   ],
+   "pixelsPerUnitMultiplier": [
+    2,
     128,
     true
    ],
@@ -35867,37 +36044,37 @@
   "ProgressbarComponent": {
    "fill": [
     16,
-    0,
+    1152921504606846976,
     true
    ],
    "fillMarginBottom": [
     8,
-    0,
+    1152921504606846976,
     true
    ],
    "fillMarginLeft": [
     8,
-    0,
+    1152921504606846976,
     true
    ],
    "fillMarginRight": [
     8,
-    0,
+    1152921504606846976,
     true
    ],
    "fillMarginTop": [
     8,
-    0,
+    1152921504606846976,
     true
    ],
    "type": [
     13,
-    0,
+    1152921504606846976,
     true
    ],
    "value": [
     2,
-    0,
+    1152921504606846976,
     true
    ]
   },
@@ -36611,42 +36788,42 @@
   "ScrollbarComponent": {
    "bar": [
     16,
-    0,
+    1152921504606846976,
     true
    ],
    "barMarginBottom": [
     8,
-    0,
+    1152921504606846976,
     true
    ],
    "barMarginLeft": [
     8,
-    0,
+    1152921504606846976,
     true
    ],
    "barMarginRight": [
     8,
-    0,
+    1152921504606846976,
     true
    ],
    "barMarginTop": [
     8,
-    0,
+    1152921504606846976,
     true
    ],
    "barSize": [
     2,
-    0,
+    1152921504606846976,
     true
    ],
    "step": [
     2,
-    0,
+    1152921504606846976,
     true
    ],
    "type": [
     13,
-    0,
+    1152921504606846976,
     true
    ]
   },
@@ -36788,6 +36965,48 @@
    "visible": [
     0,
     0,
+    true
+   ]
+  },
+  "SliderComponent": {
+   "direction": [
+    13,
+    1152921504606846976,
+    true
+   ],
+   "fillRect": [
+    16,
+    1152921504606846976,
+    true
+   ],
+   "handleRect": [
+    16,
+    1152921504606846976,
+    true
+   ],
+   "interactable": [
+    0,
+    1152921504606846976,
+    true
+   ],
+   "maxValue": [
+    2,
+    1152921504606846976,
+    true
+   ],
+   "minValue": [
+    2,
+    1152921504606846976,
+    true
+   ],
+   "value": [
+    2,
+    1152921504606846976,
+    true
+   ],
+   "wholeNumbers": [
+    0,
+    1152921504606846976,
     true
    ]
   },
