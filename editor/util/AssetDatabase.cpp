@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <fstream>
 #include <random>
 #include <set>
@@ -198,12 +199,21 @@ namespace {
         return line + "]";
     }
 
+#ifdef _MSC_VER
+    // MSVC counts 100 ns ticks since 1601. Current dates fit in unsigned nanoseconds only.
+    // Keep the cache's signed 64-bit representation, but recover the high bit before dividing.
+    using AssetCacheNanoseconds = std::chrono::duration<uint64_t, std::nano>;
+#else
+    using AssetCacheNanoseconds = std::chrono::nanoseconds;
+#endif
+
     int64_t timeValue(const fs::file_time_type& time) {
-        return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count());
+        return static_cast<int64_t>(std::chrono::duration_cast<AssetCacheNanoseconds>(time.time_since_epoch()).count());
     }
 
     fs::file_time_type timeFrom(int64_t value) {
-        return fs::file_time_type(std::chrono::duration_cast<fs::file_time_type::duration>(std::chrono::nanoseconds(value)));
+        const AssetCacheNanoseconds ns(static_cast<AssetCacheNanoseconds::rep>(value));
+        return fs::file_time_type(std::chrono::duration_cast<fs::file_time_type::duration>(ns));
     }
 
     std::string swapCase(const std::string& text) {
