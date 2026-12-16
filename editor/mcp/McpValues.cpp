@@ -4505,19 +4505,50 @@ std::string McpValues::propertyNamesText(SceneProject* scene, Entity entity, Com
     if (MeshComponent* mesh = scene->scene->findComponent<MeshComponent>(entity)) {
         usedSubmeshes = std::max(mesh->numSubmeshes, scene->scene->findComponent<SpriteComponent>(entity) ? 1u : 0u);
     }
+    // the whole properties first, then their parts (list elements, struct fields): a reader that
+    // stops early (a client cutting the error) has seen every top-level name (#1005)
+    std::vector<std::string> whole;
+    std::vector<std::string> parts;
     for (const auto& [name, property] : Catalog::findEntityProperties(scene->scene, entity, component)) {
         if (component == ComponentType::MeshComponent && name.compare(0, 10, "submeshes[") == 0 &&
             std::strtoul(name.c_str() + 10, nullptr, 10) >= usedSubmeshes) {
             continue;
         }
-        if (count++ >= max) {
-            text += ", ...";
+        (name.find_first_of(".[") == std::string::npos ? whole : parts).push_back(name);
+    }
+    whole.insert(whole.end(), parts.begin(), parts.end());
+    for (const std::string& name : whole) {
+        if (count >= max) {
+            text += ", and " + std::to_string(whole.size() - count) + " more (get_entity lists them)";
             break;
         }
-        if (!text.empty()) text += ", ";
+        if (count++ > 0) text += ", ";
         text += name;
     }
     return text.empty() ? "(none)" : text;
+}
+
+std::string McpValues::unknownPropertiesText(const std::string& componentLabel, const std::string& entityLabel,
+                                             const std::vector<std::pair<std::string, std::string>>& unknown) {
+    if (unknown.size() == 1) {
+        return "Unknown property \"" + unknown[0].first + "\" of " + componentLabel + " on " + entityLabel + unknown[0].second + ".";
+    }
+    // the suggestions in the order they first come, each with the names it answers
+    std::vector<std::pair<std::string, std::string>> groups;
+    for (const auto& [name, suggestion] : unknown) {
+        auto group = suggestion.empty() ? groups.end()
+            : std::find_if(groups.begin(), groups.end(), [&](const auto& g) { return g.first == suggestion; });
+        if (group == groups.end()) {
+            groups.push_back({suggestion, "\"" + name + "\""});
+        } else {
+            group->second += ", \"" + name + "\"";
+        }
+    }
+    std::string text = "Unknown properties of " + componentLabel + " on " + entityLabel + ": ";
+    for (size_t i = 0; i < groups.size(); i++) {
+        text += (i ? "; " : "") + groups[i].second + groups[i].first;
+    }
+    return text + ".";
 }
 
 // Whether set_properties sets `property` as one typed value from the call's JSON (merged into its
@@ -4886,6 +4917,43 @@ bool McpValues::checkReflectedChanges(std::vector<Change>& changes, std::vector<
 
 namespace {
 
+    // Names a Unity user types for a property stored under another name (Unity's script-only
+    // shortcuts, which Lua has): an unknown-property error names the stored property and its value
+    // shape. Never accepted as aliases: get_entity answers the stored names only (#1005)
+    struct UnityPropertySynonym {
+        ComponentType component;
+        const char* name;
+        const char* hint;
+    };
+    constexpr const char* kRibbonWidthHint =
+        "the width is widthMultiplier (a number) times widthCurve (over the length, 0 to 1): from start to end width, "
+        "widthMultiplier 1 and widthCurve [[0, start, d, d], [1, end, d, d]] with d = end - start";
+    constexpr const char* kRibbonColorHint =
+        "the colours are colorGradient: {\"colorKeys\": [[0, r, g, b], [1, r, g, b]], \"alphaKeys\": [[0, a], [1, a]]} (sRGB 0-1, "
+        "times 0 = start, 1 = end)";
+    constexpr UnityPropertySynonym kUnityPropertySynonyms[] = {
+        {ComponentType::LineRendererComponent, "width", kRibbonWidthHint},
+        {ComponentType::LineRendererComponent, "startWidth", kRibbonWidthHint},
+        {ComponentType::LineRendererComponent, "endWidth", kRibbonWidthHint},
+        {ComponentType::LineRendererComponent, "color", kRibbonColorHint},
+        {ComponentType::LineRendererComponent, "startColor", kRibbonColorHint},
+        {ComponentType::LineRendererComponent, "endColor", kRibbonColorHint},
+        {ComponentType::LineRendererComponent, "worldSpace", "it is useWorldSpace"},
+        {ComponentType::TrailRendererComponent, "width", kRibbonWidthHint},
+        {ComponentType::TrailRendererComponent, "startWidth", kRibbonWidthHint},
+        {ComponentType::TrailRendererComponent, "endWidth", kRibbonWidthHint},
+        {ComponentType::TrailRendererComponent, "color", kRibbonColorHint},
+        {ComponentType::TrailRendererComponent, "startColor", kRibbonColorHint},
+        {ComponentType::TrailRendererComponent, "endColor", kRibbonColorHint},
+    };
+
+    const char* unityPropertySynonymHint(ComponentType component, const std::string& name) {
+        for (const UnityPropertySynonym& synonym : kUnityPropertySynonyms) {
+            if (synonym.component == component && name == synonym.name) return synonym.hint;
+        }
+        return nullptr;
+    }
+
     const char* mcpButtonTransitionName(ButtonTransition transition) {
         switch (transition) {
             case ButtonTransition::NONE: return "none";
@@ -5184,6 +5252,8 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                         return false;
                     }
                 }
+                // every unknown name of the call, with what each one meant (#1005: one error names them all)
+                std::vector<std::pair<std::string, std::string>> unknownNames;
                 for (const YamlEdit& edit : yamlEdits) {
                     std::string why;
                     if (!editYamlPath(value, edit.property, edit.op, edit.value, edit.index, why, edit.known)) {
@@ -5222,11 +5292,10 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                             if (meshSort) addNested("submeshes[0].material.sortPriority");
                             std::string nestedText;
                             for (const std::string& path : nested) nestedText += (nestedText.empty() ? "" : ", ") + path;
-                            const std::string suggestion = nested.empty() ? NearestIdentifierSuffix(edit.property, names)
+                            const char* synonymHint = unityPropertySynonymHint(component, edit.property);
+                            const std::string suggestion = synonymHint ? " (" + std::string(synonymHint) + ")"
+                                : nested.empty() ? NearestIdentifierSuffix(edit.property, names)
                                 : " (it is part of " + nestedText + (meshSort ? "; the renderer's Order in Layer is sortingOrder" : "") + ")";
-                            error = "Unknown property \"" + edit.property + "\" of " + componentLabel + " on " + label +
-                                    suggestion + ". Properties: " + propertyNamesText(scene, entity, component) +
-                                    " (custom ones also by their scene-file keys, see get_entity detail=\"yaml\").";
                             // the Vertex Animator's edit-mode Preview is a runtime flag, never saved
                             // (no undo step, no scene change): its route is Lua
                             if (component == ComponentType::VertexAnimatorComponent && edit.property == "preview") {
@@ -5234,13 +5303,20 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                                         "To animate it in edit mode: eval_lua {allow_edit_mode: true, code: \"object(" +
                                         std::to_string(entity) + ", 'Model'):getVertexAnimator().preview = true\"} (false to stop; "
                                         "play mode always animates).";
+                                return false;
                             }
-                        } else {
-                            error = componentLabel + "." + edit.property + " on " + label + ": " + why;
+                            unknownNames.push_back({edit.property, suggestion});
+                            continue;
                         }
+                        error = componentLabel + "." + edit.property + " on " + label + ": " + why;
                         return false;
                     }
                     syncListCount(value, edit.property);
+                }
+                if (!unknownNames.empty()) {
+                    error = unknownPropertiesText(componentLabel, label, unknownNames) + " Properties: " +
+                            propertyNamesText(scene, entity, component) + " (custom ones also by their scene-file keys, see get_entity detail=\"yaml\").";
+                    return false;
                 }
                 if (component == ComponentType::AnimationPlayerComponent) {
                     std::string why;

@@ -17,6 +17,7 @@
 #include "particles/LegacyParticleSystem.h"
 #include "component/ScriptComponent.h"
 #include "component/ScrollbarComponent.h"
+#include "component/SliderComponent.h"
 #include "component/UISelectable.h"
 #include "component/ShadowCaster2DComponent.h"
 #include "component/UIDocumentComponent.h"
@@ -873,6 +874,14 @@ namespace {
         {v(ScrollbarType::HORIZONTAL), "horizontal", "Horizontal", "ScrollbarType::HORIZONTAL"},
     };
 
+    // Unity's Slider.Direction
+    constexpr EnumItem kSliderDirectionItems[] = {
+        {v(SliderDirection::LEFT_TO_RIGHT), "left_to_right", "Left To Right", "SliderDirection::LEFT_TO_RIGHT"},
+        {v(SliderDirection::RIGHT_TO_LEFT), "right_to_left", "Right To Left", "SliderDirection::RIGHT_TO_LEFT"},
+        {v(SliderDirection::BOTTOM_TO_TOP), "bottom_to_top", "Bottom To Top", "SliderDirection::BOTTOM_TO_TOP"},
+        {v(SliderDirection::TOP_TO_BOTTOM), "top_to_bottom", "Top To Bottom", "SliderDirection::TOP_TO_BOTTOM"},
+    };
+
     constexpr EnumItem kShadowCaster2DShapeItems[] = {
         {v(ShadowCaster2DShape::AUTO_QUAD), "autoquad", "Auto Quad", "ShadowCaster2DShape::AUTO_QUAD", "auto_quad"},
         {v(ShadowCaster2DShape::POLYGON), "polygon", "Polygon", "ShadowCaster2DShape::POLYGON"},
@@ -1091,6 +1100,7 @@ namespace jasperengine::editor::reflect::enums {
     const EnumDesc kButtonTransition{"ButtonTransition", kButtonTransitionItems, v(ButtonTransition::COLOR_TINT_AND_SPRITE_SWAP)};
     const EnumDesc kNavigationMode{"NavigationMode", kNavigationModeItems, v(NavigationMode::AUTOMATIC)};
     const EnumDesc kScrollbarType{"ScrollbarType", kScrollbarTypeItems, v(ScrollbarType::VERTICAL)};
+    const EnumDesc kSliderDirection{"SliderDirection", kSliderDirectionItems, v(SliderDirection::LEFT_TO_RIGHT)};
     const EnumDesc kShadowCaster2DShape{"ShadowCaster2DShape", kShadowCaster2DShapeItems, v(ShadowCaster2DShape::AUTO_QUAD)};
     const EnumDesc kShadowUpdateMode{"ShadowUpdateMode", kShadowUpdateModeItems, v(ShadowUpdateMode::AUTO)};
     const EnumDesc kTransparencyMode{"TransparencyMode", kTransparencyModeItems, v(TransparencyMode::SORTED)};

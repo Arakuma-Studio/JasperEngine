@@ -416,6 +416,14 @@ void LuaBinding::registerECSClasses(lua_State *L){
         .endNamespace();
 
     luabridge::getGlobalNamespace(L)
+        .beginNamespace("SliderDirection")
+        .addVariable("LEFT_TO_RIGHT", SliderDirection::LEFT_TO_RIGHT)
+        .addVariable("RIGHT_TO_LEFT", SliderDirection::RIGHT_TO_LEFT)
+        .addVariable("BOTTOM_TO_TOP", SliderDirection::BOTTOM_TO_TOP)
+        .addVariable("TOP_TO_BOTTOM", SliderDirection::TOP_TO_BOTTOM)
+        .endNamespace();
+
+    luabridge::getGlobalNamespace(L)
         .beginNamespace("OnScreenStickMode")
         .addVariable("FIXED", OnScreenStickMode::FIXED)
         .addVariable("FLOATING", OnScreenStickMode::FLOATING)
@@ -1198,28 +1206,45 @@ void LuaBinding::registerECSClasses(lua_State *L){
     luabridge::getGlobalNamespace(L)
         .beginClass<ScrollbarComponent>("ScrollbarComponent")
         .addProperty("bar", &ScrollbarComponent::bar)
-        .addProperty("type", &ScrollbarComponent::type, &setTrackedMember<&ScrollbarComponent::type>)
+        .addProperty("type", &ScrollbarComponent::type, &setTrackedMemberAndFlag<&ScrollbarComponent::type, &ScrollbarComponent::needUpdateScrollbar>)
         .addProperty("onChange", [] (ScrollbarComponent* self, lua_State* L) { return &self->onChange; }, [] (ScrollbarComponent* self, lua_State* L) { self->onChange = L; })
-        .addProperty("barSize", &ScrollbarComponent::barSize, &setTrackedMember<&ScrollbarComponent::barSize>)
-        .addProperty("step", &ScrollbarComponent::step, &setTrackedMember<&ScrollbarComponent::step>)
-        .addProperty("barMarginLeft", &ScrollbarComponent::barMarginLeft, &setTrackedMember<&ScrollbarComponent::barMarginLeft>)
-        .addProperty("barMarginRight", &ScrollbarComponent::barMarginRight, &setTrackedMember<&ScrollbarComponent::barMarginRight>)
-        .addProperty("barMarginTop", &ScrollbarComponent::barMarginTop, &setTrackedMember<&ScrollbarComponent::barMarginTop>)
-        .addProperty("barMarginBottom", &ScrollbarComponent::barMarginBottom, &setTrackedMember<&ScrollbarComponent::barMarginBottom>)
+        .addProperty("barSize", &ScrollbarComponent::barSize, &setTrackedMemberAndFlag<&ScrollbarComponent::barSize, &ScrollbarComponent::needUpdateScrollbar>)
+        .addProperty("step", &ScrollbarComponent::step, &setTrackedMemberAndFlag<&ScrollbarComponent::step, &ScrollbarComponent::needUpdateScrollbar>)
+        .addProperty("barMarginLeft", &ScrollbarComponent::barMarginLeft, &setTrackedMemberAndFlag<&ScrollbarComponent::barMarginLeft, &ScrollbarComponent::needUpdateScrollbar>)
+        .addProperty("barMarginRight", &ScrollbarComponent::barMarginRight, &setTrackedMemberAndFlag<&ScrollbarComponent::barMarginRight, &ScrollbarComponent::needUpdateScrollbar>)
+        .addProperty("barMarginTop", &ScrollbarComponent::barMarginTop, &setTrackedMemberAndFlag<&ScrollbarComponent::barMarginTop, &ScrollbarComponent::needUpdateScrollbar>)
+        .addProperty("barMarginBottom", &ScrollbarComponent::barMarginBottom, &setTrackedMemberAndFlag<&ScrollbarComponent::barMarginBottom, &ScrollbarComponent::needUpdateScrollbar>)
         .addProperty("barPointerDown", &ScrollbarComponent::barPointerDown)
         .addProperty("barPointerPos", &ScrollbarComponent::barPointerPos)
         .addProperty("needUpdateScrollbar", &ScrollbarComponent::needUpdateScrollbar, &setTrackedMember<&ScrollbarComponent::needUpdateScrollbar>)
         .endClass();
 
     luabridge::getGlobalNamespace(L)
+        // the value raw (no clamp, no onValueChanged until the update clamps it): Slider.value
+        // and setValueWithoutNotify are the setters with Unity's rules
+        .beginClass<SliderComponent>("SliderComponent")
+        .addProperty("fillRect", &SliderComponent::fillRect, &setTrackedMemberAndFlag<&SliderComponent::fillRect, &SliderComponent::needUpdateSlider>)
+        .addProperty("handleRect", &SliderComponent::handleRect, &setTrackedMemberAndFlag<&SliderComponent::handleRect, &SliderComponent::needUpdateSlider>)
+        .addProperty("direction", &SliderComponent::direction, &setTrackedMemberAndFlag<&SliderComponent::direction, &SliderComponent::needUpdateSlider>)
+        .addProperty("minValue", &SliderComponent::minValue, &setTrackedMemberAndFlag<&SliderComponent::minValue, &SliderComponent::needUpdateSlider>)
+        .addProperty("maxValue", &SliderComponent::maxValue, &setTrackedMemberAndFlag<&SliderComponent::maxValue, &SliderComponent::needUpdateSlider>)
+        .addProperty("wholeNumbers", &SliderComponent::wholeNumbers, &setTrackedMemberAndFlag<&SliderComponent::wholeNumbers, &SliderComponent::needUpdateSlider>)
+        .addProperty("value", &SliderComponent::value, &setTrackedMemberAndFlag<&SliderComponent::value, &SliderComponent::needUpdateSlider>)
+        .addProperty("interactable", &SliderComponent::interactable, &setTrackedMember<&SliderComponent::interactable>)
+        .addProperty("onValueChanged", [] (SliderComponent* self, lua_State* L) { return &self->onValueChanged; }, [] (SliderComponent* self, lua_State* L) { self->onValueChanged = L; })
+        .addProperty("pointerDown", &SliderComponent::pointerDown)
+        .addProperty("needUpdateSlider", &SliderComponent::needUpdateSlider, &setTrackedMember<&SliderComponent::needUpdateSlider>)
+        .endClass();
+
+    luabridge::getGlobalNamespace(L)
         .beginClass<ProgressbarComponent>("ProgressbarComponent")
         .addProperty("fill", &ProgressbarComponent::fill)
-        .addProperty("type", &ProgressbarComponent::type, &setTrackedMember<&ProgressbarComponent::type>)
-        .addProperty("value", &ProgressbarComponent::value, &setTrackedMember<&ProgressbarComponent::value>)
-        .addProperty("fillMarginLeft", &ProgressbarComponent::fillMarginLeft, &setTrackedMember<&ProgressbarComponent::fillMarginLeft>)
-        .addProperty("fillMarginRight", &ProgressbarComponent::fillMarginRight, &setTrackedMember<&ProgressbarComponent::fillMarginRight>)
-        .addProperty("fillMarginTop", &ProgressbarComponent::fillMarginTop, &setTrackedMember<&ProgressbarComponent::fillMarginTop>)
-        .addProperty("fillMarginBottom", &ProgressbarComponent::fillMarginBottom, &setTrackedMember<&ProgressbarComponent::fillMarginBottom>)
+        .addProperty("type", &ProgressbarComponent::type, &setTrackedMemberAndFlag<&ProgressbarComponent::type, &ProgressbarComponent::needUpdateProgressbar>)
+        .addProperty("value", &ProgressbarComponent::value, &setTrackedMemberAndFlag<&ProgressbarComponent::value, &ProgressbarComponent::needUpdateProgressbar>)
+        .addProperty("fillMarginLeft", &ProgressbarComponent::fillMarginLeft, &setTrackedMemberAndFlag<&ProgressbarComponent::fillMarginLeft, &ProgressbarComponent::needUpdateProgressbar>)
+        .addProperty("fillMarginRight", &ProgressbarComponent::fillMarginRight, &setTrackedMemberAndFlag<&ProgressbarComponent::fillMarginRight, &ProgressbarComponent::needUpdateProgressbar>)
+        .addProperty("fillMarginTop", &ProgressbarComponent::fillMarginTop, &setTrackedMemberAndFlag<&ProgressbarComponent::fillMarginTop, &ProgressbarComponent::needUpdateProgressbar>)
+        .addProperty("fillMarginBottom", &ProgressbarComponent::fillMarginBottom, &setTrackedMemberAndFlag<&ProgressbarComponent::fillMarginBottom, &ProgressbarComponent::needUpdateProgressbar>)
         .addProperty("needUpdateProgressbar", &ProgressbarComponent::needUpdateProgressbar, &setTrackedMember<&ProgressbarComponent::needUpdateProgressbar>)
         .endClass();
 

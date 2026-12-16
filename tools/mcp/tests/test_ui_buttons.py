@@ -434,3 +434,74 @@ async def test_play_stop_play_resets_the_selection(ed: Editor):
                  f"after Stop {round_} the authored scale is kept: {component_values(after, 'transform')['scale']!r} vs {scale!r}")
         color = component_values(after, "ui")["color"]
         ed.check([round(c, 3) for c in color] == [1, 1, 1, 1], f"after Stop {round_} no Selected tint in edit mode: {color!r}")
+
+
+async def test_slider_created_set_and_dragged_in_play(ed: Editor):
+    """#1004: create_ui slider (Unity's GameObject > UI > Slider children, its range and value),
+    set_properties writes the value clamped by the next update and undoes it, and a mouse drag in
+    Play moves it once per change through onValueChanged; screenshots in the scratch directory"""
+    sid = await scene(ed)
+    made = await ed.call("create_ui", scene=sid, root={
+        "type": "slider", "name": "Bet", "min": 0, "max": 100, "whole_numbers": True, "value": 25,
+        "layout": {"anchor": "top_left", "position": [100, 300], "size": [400, 40]}})
+    ed.check(made, "create_ui made the slider")
+    root = made.get("root") or made
+    ed.check(root.get("fill") and root.get("handle"), f"the result names its Fill and Handle: {root!r}")
+    for path in ("Bet/Background", "Bet/Fill Area/Fill", "Bet/Handle Slide Area/Handle"):
+        found = await ed.call_raw("get_entity", {"scene": sid, "entity": path})
+        ed.check(not found.is_error, f"{path} exists: {found.text[:200]}")
+    got = component_values(await ed.call("get_entity", scene=sid, entity="Bet", components=["slider"]), "slider")
+    ed.check(got["value"] == 25 and got["minValue"] == 0 and got["maxValue"] == 100 and got["wholeNumbers"] is True
+             and got["direction"] == "left_to_right" and got["interactable"] is True, f"the slider's values: {got!r}")
+    bad = await ed.call_raw("create_ui", {"scene": sid, "root": {"type": "slider", "name": "Bad", "min": 0, "max": 1, "value": 3}})
+    ed.check(bad.is_error and "min <= value <= max" in bad.text, f"a value outside the range is refused: {bad.text[:200]}")
+
+    await ed.call("set_properties", scene=sid, entity="Bet", values={"slider": {"value": 60}})
+    await ed.call("set_properties", scene=sid, entity="Bet", values={"slider": {"value": 150}})
+    await frame(ed)
+    got = component_values(await ed.call("get_entity", scene=sid, entity="Bet", components=["slider"]), "slider")
+    ed.check(got["value"] == 100, f"the update clamps a written value to maxValue: {got['value']!r}")
+    await ed.call("undo", scene=sid)
+    await frame(ed)
+    got = component_values(await ed.call("get_entity", scene=sid, entity="Bet", components=["slider"]), "slider")
+    ed.check(got["value"] == 60, f"undo gives 60 back: {got['value']!r}")
+    await ed.call("set_properties", scene=sid, entity="Bet", values={"slider": {"value": 25}})
+    # a Scrollbar's step written over MCP moves its bar at the next layout, as a Slider's value does
+    made = await ed.call("create_ui", scene=sid, root={"type": "scrollbar", "name": "Scroll",
+                                                     "layout": {"anchor": "top_left", "position": [900, 100], "size": [20, 200]}})
+    bar = (made.get("root") or made)["bar"]["id"]
+    await ed.call("set_properties", scene=sid, entity="Scroll", values={"scrollbar": {"barSize": 0.25, "step": 0}})
+    await frame(ed)
+    before = component_values(await ed.call("get_entity", scene=sid, entity=bar, components=["recttransform"]), "recttransform")
+    await ed.call("set_properties", scene=sid, entity="Scroll", values={"scrollbar": {"step": 1}})
+    await frame(ed)
+    after = component_values(await ed.call("get_entity", scene=sid, entity=bar, components=["recttransform"]), "recttransform")
+    ed.check(after["anchorPointTop"] > before["anchorPointTop"] + 0.5, f"the bar went to the end: {before['anchorPointTop']} -> {after['anchorPointTop']}")
+    await ed.call("delete_entities", scene=sid, entity="Scroll")
+    shot = await ed.call_raw("screenshot", {"view": "game", "max_width": 1280})
+    (ed.scratch.root / "slider-edit.png").write_bytes(shot.images[0][0])
+    await ed.call("save_scene", scene=sid, path="scenes/Buttons")
+
+    await ed.call("play", action="start", scene=sid)
+    try:
+        await ed.call("wait", frames=3)
+        await lua(ed, """
+            changes = 0
+            last = nil
+            object('Bet', 'Slider'):getSliderComponent().onValueChanged:add('t', function(v) changes = changes + 1; last = v end)
+            return true""")
+        # the Handle Slide Area spans x 110..490 (10 inside both ends): from 50 to past the end
+        await ed.call("send_input", events=[{"type": "mouse", "action": "drag", "x": 300, "y": 320, "to": [520, 320], "steps": 8}],
+                      space="canvas", frames_after=2)
+        values = await lua(ed, "local s = object('Bet', 'Slider'); return s.value, changes, last")
+        ed.check(values[0] == 100 and values[2] == 100, f"the drag ends at maxValue: {values!r}")
+        ed.check(2 <= values[1] <= 9, f"onValueChanged once per change, not per frame: {values!r}")
+        shot = await ed.call_raw("screenshot", {"view": "game", "max_width": 1280})
+        (ed.scratch.root / "slider-dragged.png").write_bytes(shot.images[0][0])
+        await lua(ed, "object('Bet', 'Slider'):setValueWithoutNotify(10); return true")
+        after = await lua(ed, "return object('Bet', 'Slider').value, changes")
+        ed.check(after[0] == 10 and after[1] == values[1], f"setValueWithoutNotify calls nothing: {after!r} after {values!r}")
+    finally:
+        await ed.call("play", action="stop")
+    await ed.call("delete_entities", scene=sid, entity="Bet")
+    await ed.call("save_scene", scene=sid, path="scenes/Buttons")

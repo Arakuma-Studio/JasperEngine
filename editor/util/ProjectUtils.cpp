@@ -95,6 +95,7 @@
 #include "component/PanelComponent.h"
 #include "component/ScrollbarComponent.h"
 #include "component/ProgressbarComponent.h"
+#include "component/SliderComponent.h"
 #include "component/PolygonComponent.h"
 #include "component/MeshPolygonComponent.h"
 #include "component/Rigidbody2DComponent.h"
@@ -2187,6 +2188,7 @@ editor::ProjectUtils::EntityClassInfo editor::ProjectUtils::getEntityClassInfo(S
     if (signature.test(scene->getComponentId<ButtonComponent>()))      return objectClass("Button");
     if (signature.test(scene->getComponentId<ScrollbarComponent>()))   return objectClass("Scrollbar");
     if (signature.test(scene->getComponentId<ProgressbarComponent>())) return objectClass("Progressbar");
+    if (signature.test(scene->getComponentId<SliderComponent>()))      return objectClass("Slider");
     if (signature.test(scene->getComponentId<InputFieldComponent>()))    return objectClass("InputField");
     if (signature.test(scene->getComponentId<TextComponent>()))        return objectClass("Text");
     if (signature.test(scene->getComponentId<PanelComponent>()))       return objectClass("Panel");

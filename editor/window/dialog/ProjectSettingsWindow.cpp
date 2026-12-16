@@ -36,6 +36,7 @@
 #include "window/CanvasScalerFields.h"
 #include "audio/LoudnessMonitor.h"
 #include "command/type/AudioSettingsCmd.h"
+#include "audio/AudioCookSettings.h"
 #include "audio/AudioMixer.h"
 #include "subsystem/AudioSystem.h"
 #include "EditorHost.h"

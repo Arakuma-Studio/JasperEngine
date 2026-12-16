@@ -89,6 +89,7 @@
 #include "Button.h"
 #include "Panel.h"
 #include "Scrollbar.h"
+#include "Slider.h"
 #include "Progressbar.h"
 #include "InputField.h"
 #include "object/ui/OnScreenControls.h"
@@ -4832,6 +4833,22 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             luabridge::overload<int>(&Progressbar::setFillMargin),
             luabridge::overload<int, int, int, int>(&Progressbar::setFillMargin))
         .addFunction("getProgressbarComponent", &Progressbar::getComponent<ProgressbarComponent>)
+        .endClass();
+
+    luabridge::getGlobalNamespace(L)
+        .deriveClass<Slider, RectTransform>("Slider")
+        .addConstructor(sceneconstructors::ofScene<Slider>(), sceneconstructors::ofEntity<Slider>())
+        .addProperty("value", &Slider::getValue, &Slider::setValue)
+        .addFunction("setValueWithoutNotify", &Slider::setValueWithoutNotify)
+        .addProperty("normalizedValue", &Slider::getNormalizedValue, &Slider::setNormalizedValue)
+        .addProperty("minValue", &Slider::getMinValue, &Slider::setMinValue)
+        .addProperty("maxValue", &Slider::getMaxValue, &Slider::setMaxValue)
+        .addProperty("wholeNumbers", &Slider::isWholeNumbers, &Slider::setWholeNumbers)
+        .addProperty("direction", &Slider::getDirection, &Slider::setDirection)
+        .addProperty("interactable", &Slider::isInteractable, &Slider::setInteractable)
+        .addProperty("fillRect", &Slider::getFillRect, &Slider::setFillRect)
+        .addProperty("handleRect", &Slider::getHandleRect, &Slider::setHandleRect)
+        .addFunction("getSliderComponent", &Slider::getComponent<SliderComponent>)
         .endClass();
 
     luabridge::getGlobalNamespace(L)

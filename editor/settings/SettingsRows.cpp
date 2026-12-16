@@ -41,6 +41,7 @@
 #include "command/UndoOrigin.h"
 #include "DebugSettings.h"
 #include "Generator.h"
+#include "audio/AudioCookSettings.h"
 #include "audio/AudioMixer.h"
 #include "util/ShaderGlobalsJson.h"
 #include "reflect/Reflect.h"

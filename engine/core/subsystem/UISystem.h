@@ -75,10 +75,10 @@ namespace jasperengine{
         Entity hover = NULL_ENTITY;
         Entity buttonPressed = NULL_ENTITY;   // a Button this pointer holds pressed
         Entity panelGesture = NULL_ENTITY;    // a Panel this pointer moves or resizes
-        Entity scrollbar = NULL_ENTITY;       // a Scrollbar this pointer drags
+        Entity trackDrag = NULL_ENTITY;       // a Scrollbar or a Slider this pointer drags
         Entity inputFieldSelecting = NULL_ENTITY;
         bool legacyDragging = false;
-        bool internalGesture = false;         // panel move / resize, scrollbar: no legacy drag, no click
+        bool internalGesture = false;         // panel move / resize, scrollbar, slider: no legacy drag, no click
         Vector2 panelSizeAcc = Vector2(0, 0); // float to int accumulation of a resize
         Entity control = NULL_ENTITY;         // the on-screen control this pointer holds
         // an On-Screen Button (pressWhenPointerEnters) a finger that holds another control (or
@@ -290,6 +290,9 @@ namespace jasperengine{
         //Scrollbar
         void updateScrollbar(ScrollbarComponent& scrollbar, RectTransformComponent& layout);
 
+        //Slider: the Fill's and the Handle's anchors along its axis, the value clamped (no callback)
+        void updateSlider(SliderComponent& slider);
+
         //Progressbar
         void updateProgressbar(Entity entity, ProgressbarComponent& progressbar, ImageComponent& img, UIComponent& ui, RectTransformComponent& layout);
 
@@ -353,6 +356,9 @@ namespace jasperengine{
         void legacyPointerUp(UIPointerState& state, bool released, bool overWidget);
         void callLegacy(FunctionSubscribe<void(float, float)> UIComponent::* event, Entity entity, const UIPointerState& state);
         void applyScrollbarPointerPosition(Entity entity, float x, float y);
+        // a press on a Slider: the drag starts, from the Handle's grab point or jumping to the pointer
+        void startSliderDrag(Entity entity, float x, float y);
+        void applySliderPointerPosition(Entity entity, float x, float y);
         bool isWidgetGestureOwned(Entity entity, int exceptPointer) const;
 
         // ---- on-screen controls (UISystemPointer.cpp)
@@ -670,6 +676,17 @@ namespace jasperengine{
         void createScrollbarObjects(Entity entity, ScrollbarComponent& scrollbar);
         void createProgressbarObjects(Entity entity, ProgressbarComponent& progressbar);
         void createInputFieldObjects(Entity entity, InputFieldComponent& inputfield);
+        // the children GameObject > UI > Slider makes (Background, Fill Area > Fill, Handle Slide
+        // Area > Handle), laid out along the slider's direction; the references it lacks only.
+        // The entities made, parents first
+        std::vector<Entity> createSliderObjects(Entity entity, SliderComponent& slider);
+
+        // Unity's Slider.Set: the value clamped (rounded with Whole Numbers); onValueChanged once
+        // when it changed and `sendCallback` (Slider.value; not setValueWithoutNotify). True when it changed
+        bool setSliderValue(Entity entity, float value, bool sendCallback);
+        static float clampSliderValue(const SliderComponent& slider, float value);
+        // the value from 0 (minValue) to 1 (maxValue); 0 when they are equal
+        static float getSliderNormalizedValue(const SliderComponent& slider);
 
         void load() override;
         void draw() override;

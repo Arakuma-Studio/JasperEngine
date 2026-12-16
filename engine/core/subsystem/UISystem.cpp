@@ -20,6 +20,7 @@
 #include "component/ProgressbarComponent.h"
 #include "component/SafeAreaComponent.h"
 #include "component/ScrollbarComponent.h"
+#include "component/SliderComponent.h"
 #include "component/TextComponent.h"
 #include "component/TextEffectComponent.h"
 #include "component/Transform.h"
@@ -880,6 +881,159 @@ void UISystem::createScrollbarObjects(Entity entity, ScrollbarComponent& scrollb
 
         barlayout.ignoreEvents = true;
     }
+}
+
+namespace {
+
+    // a part of a Slider: a RectTransform (and an Image when it draws) that leaves the pointer
+    // to the Slider, placed by anchor points and offsets (left, top, right, bottom)
+    Entity createSliderPart(Scene* scene, Entity parent, const char* name, bool image, Vector4 color,
+                            const Vector4& anchors, const Vector4& offsets){
+        const Entity part = scene->createEntity();
+        scene->addComponent<Transform>(part);
+        scene->addComponent<RectTransformComponent>(part);
+        if (image){
+            scene->addComponent<UIComponent>(part);
+            scene->addComponent<ImageComponent>(part);
+            scene->getComponent<UIComponent>(part).color = color;
+        }
+        scene->addEntityChild(parent, part, false);
+        scene->setEntityName(part, name);
+
+        RectTransformComponent& layout = scene->getComponent<RectTransformComponent>(part);
+        layout.ignoreEvents = true;
+        layout.usingAnchors = true;
+        layout.anchorPreset = AnchorPreset::NONE;
+        layout.anchorPointLeft = anchors.x;
+        layout.anchorPointTop = anchors.y;
+        layout.anchorPointRight = anchors.z;
+        layout.anchorPointBottom = anchors.w;
+        layout.anchorOffsetLeft = static_cast<int>(offsets.x);
+        layout.anchorOffsetTop = static_cast<int>(offsets.y);
+        layout.anchorOffsetRight = static_cast<int>(offsets.z);
+        layout.anchorOffsetBottom = static_cast<int>(offsets.w);
+        return part;
+    }
+
+    bool isSliderPart(Scene* scene, Entity part){
+        return part != NULL_ENTITY && scene->isEntityCreated(part) && scene->findComponent<RectTransformComponent>(part);
+    }
+
+}
+
+std::vector<Entity> UISystem::createSliderObjects(Entity entity, SliderComponent& slider){
+    std::vector<Entity> created;
+    if (!isSliderPart(scene, slider.fillRect)) slider.fillRect = NULL_ENTITY;
+    if (!isSliderPart(scene, slider.handleRect)) slider.handleRect = NULL_ENTITY;
+    if (slider.fillRect != NULL_ENTITY && slider.handleRect != NULL_ENTITY)
+        return created;
+
+    // Unity's GameObject > UI > Slider, its axis turned for a vertical one: a track across the
+    // middle half, the fill inset 5 at its start and 15 at its end (it ends under the handle's
+    // centre), the 20-wide handle sliding 10 inside both ends
+    const bool vertical = slider.direction == SliderDirection::BOTTOM_TO_TOP || slider.direction == SliderDirection::TOP_TO_BOTTOM;
+    const bool reversed = slider.direction == SliderDirection::RIGHT_TO_LEFT || slider.direction == SliderDirection::BOTTOM_TO_TOP;
+    const Vector4 track = vertical ? Vector4(0.25f, 0.0f, 0.75f, 1.0f) : Vector4(0.0f, 0.25f, 1.0f, 0.75f);
+    // insets (start, end) along the axis as offsets (left, top, right, bottom)
+    auto inset = [&](float start, float end){
+        const float low = reversed ? end : start;
+        const float high = reversed ? start : end;
+        return vertical ? Vector4(0.0f, low, 0.0f, -high) : Vector4(low, 0.0f, -high, 0.0f);
+    };
+    auto across = [&](float half){
+        return vertical ? Vector4(0.0f, -half, 0.0f, half) : Vector4(-half, 0.0f, half, 0.0f);
+    };
+
+    if (slider.fillRect == NULL_ENTITY && slider.handleRect == NULL_ENTITY){
+        created.push_back(createSliderPart(scene, entity, "Background", true, Vector4(0.6f, 0.6f, 0.6f, 1.0f), track, Vector4(0, 0, 0, 0)));
+    }
+    if (slider.fillRect == NULL_ENTITY){
+        const Entity area = createSliderPart(scene, entity, "Fill Area", false, Vector4(1, 1, 1, 1), track, inset(5.0f, 15.0f));
+        slider.fillRect = createSliderPart(scene, area, "Fill", true, Vector4(0.3f, 0.7f, 0.4f, 1.0f), Vector4(0, 0, 0, 1), across(5.0f));
+        created.push_back(area);
+        created.push_back(slider.fillRect);
+    }
+    if (slider.handleRect == NULL_ENTITY){
+        const Entity area = createSliderPart(scene, entity, "Handle Slide Area", false, Vector4(1, 1, 1, 1), Vector4(0, 0, 1, 1), inset(10.0f, 10.0f));
+        slider.handleRect = createSliderPart(scene, area, "Handle", true, Vector4(1, 1, 1, 1), Vector4(0, 0, 0, 1), across(10.0f));
+        created.push_back(area);
+        created.push_back(slider.handleRect);
+    }
+    slider.needUpdateSlider = true;
+    return created;
+}
+
+float UISystem::clampSliderValue(const SliderComponent& slider, float value){
+    // Unity's Mathf.Clamp (the minimum first), then Mathf.Round (halves to even)
+    if (std::isnan(value) || value < slider.minValue){
+        value = slider.minValue;
+    }else if (value > slider.maxValue){
+        value = slider.maxValue;
+    }
+    if (slider.wholeNumbers){
+        value = std::nearbyint(value);
+    }
+    return value;
+}
+
+float UISystem::getSliderNormalizedValue(const SliderComponent& slider){
+    const float range = slider.maxValue - slider.minValue;
+    if (std::abs(range) <= std::numeric_limits<float>::epsilon() * std::max(1.0f, std::abs(slider.maxValue))){
+        return 0.0f;
+    }
+    return std::clamp((slider.value - slider.minValue) / range, 0.0f, 1.0f);
+}
+
+bool UISystem::setSliderValue(Entity entity, float value, bool sendCallback){
+    SliderComponent* slider = scene->findComponent<SliderComponent>(entity);
+    if (!slider){
+        return false;
+    }
+    const float clamped = clampSliderValue(*slider, value);
+    // the only guard against a handler that sets the value again (Unity's): an equal value
+    // calls nothing
+    if (clamped == slider->value){
+        return false;
+    }
+    slider->value = clamped;
+    slider->needUpdateSlider = true;
+    scene->markChanged<SliderComponent>(entity);
+    if (sendCallback){
+        slider->onValueChanged.call(clamped);
+    }
+    return true;
+}
+
+void UISystem::updateSlider(SliderComponent& slider){
+    // a raw write (Inspector, MCP, a scene file) is clamped without a callback, as Unity's OnValidate
+    slider.value = clampSliderValue(slider, slider.value);
+    const float normalized = getSliderNormalizedValue(slider);
+    const bool vertical = slider.direction == SliderDirection::BOTTOM_TO_TOP || slider.direction == SliderDirection::TOP_TO_BOTTOM;
+    // along the axis from the top left: Bottom To Top and Right To Left start at the far end
+    const bool fromFarEnd = slider.direction == SliderDirection::RIGHT_TO_LEFT || slider.direction == SliderDirection::BOTTOM_TO_TOP;
+    const float at = fromFarEnd ? 1.0f - normalized : normalized;
+
+    auto place = [&](Entity part, float low, float high){
+        RectTransformComponent* layout = part != NULL_ENTITY ? scene->findComponent<RectTransformComponent>(part) : nullptr;
+        if (!layout){
+            return;
+        }
+        if (vertical){
+            layout->anchorPointLeft = 0.0f;
+            layout->anchorPointRight = 1.0f;
+            layout->anchorPointTop = low;
+            layout->anchorPointBottom = high;
+        }else{
+            layout->anchorPointLeft = low;
+            layout->anchorPointRight = high;
+            layout->anchorPointTop = 0.0f;
+            layout->anchorPointBottom = 1.0f;
+        }
+        layout->anchorPreset = AnchorPreset::NONE;
+        layout->usingAnchors = true;
+    };
+    place(slider.fillRect, fromFarEnd ? at : 0.0f, fromFarEnd ? 1.0f : at);
+    place(slider.handleRect, at, at);
 }
 
 void UISystem::createProgressbarObjects(Entity entity, ProgressbarComponent& progressbar){
@@ -3350,6 +3504,16 @@ void UISystem::createOrUpdateUiComponent(RectTransformComponent& layout, Entity 
             createOrUpdatePolygon(polygon, ui, layout);
         }
 
+        // Sliders: their parts draw, the root has no Image (Unity's)
+        if (signature.test(scene->getComponentId<SliderComponent>())){
+            SliderComponent& slider = scene->getComponent<SliderComponent>(entity);
+
+            if (slider.needUpdateSlider){
+                slider.needUpdateSlider = false;
+                updateSlider(slider);
+            }
+        }
+
         // Images
         if (signature.test(scene->getComponentId<ImageComponent>())){
             ImageComponent& img = scene->getComponent<ImageComponent>(entity);
@@ -4322,7 +4486,7 @@ void UISystem::onComponentRemoved(Entity entity, ComponentId componentId) {
         for (auto& pair : pointers) {
             UIPointerState& state = pair.second;
             for (Entity* target : {&state.hit, &state.hover, &state.rawPress, &state.press, &state.drag, &state.widget,
-                                   &state.buttonPressed, &state.panelGesture, &state.scrollbar, &state.inputFieldSelecting}) {
+                                   &state.buttonPressed, &state.panelGesture, &state.trackDrag, &state.inputFieldSelecting}) {
                 if (*target == entity)
                     *target = NULL_ENTITY;
             }
@@ -4810,6 +4974,11 @@ bool UISystem::isInteractable(Entity entity) const{
             return false;
         }
     }
+    if (const SliderComponent* slider = scene->findComponent<SliderComponent>(entity)){
+        if (!slider->interactable){
+            return false;
+        }
+    }
     return true;
 }
 
@@ -4844,7 +5013,7 @@ void UISystem::processInteractabilityLost(){
         for (const auto& pair : pointers){
             const UIPointerState& state = pair.second;
             if (state.down && (state.widget == entity || state.buttonPressed == entity || state.panelGesture == entity ||
-                               state.scrollbar == entity || state.inputFieldSelecting == entity || state.control == entity)){
+                               state.trackDrag == entity || state.inputFieldSelecting == entity || state.control == entity)){
                 pressing.push_back(pair.first);
             }
         }
