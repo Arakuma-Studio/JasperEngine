@@ -144,6 +144,8 @@ SELF_TESTS = {"tools/check_changed.py": "tools/test_check_changed.py", "tools/ch
               "tools/ci/shadow.py": "tools/ci/test_shadow.py", "tools/ci/test_shadow.py": "tools/ci/test_shadow.py",
               "tools/ci/mcp_gate.py": "tools/ci/test_mcp_gate.py", "tools/ci/test_mcp_gate.py": "tools/ci/test_mcp_gate.py",
               "tools/ci/pr-evidence.sh": "tools/ci/test_pr_evidence.py", "tools/ci/test_pr_evidence.py": "tools/ci/test_pr_evidence.py"}
+# the eval's cases (tools/mcp/eval/cases.py, case_areas/): the grader's self-test loads and checks every case
+EVAL_CASES_TEST = "tools/mcp/eval/test_grade.py"
 # tools/<dir>/test_<x>.py beside a changed tools/<dir>/<x>.py is its owner test, unless it needs what
 # only its lane has (it takes arguments)
 SELF_TESTS_ELSEWHERE = {"tools/crash/test_symbolicate.py": "takes the built jasperengine-crash-test (the crash ctests run it)",
@@ -564,7 +566,7 @@ def owner_test(path: str) -> str | None:
 def plan_builds(files: list[str], plan: Plan, source_only_cmake=()) -> None:
     source_only = set(source_only_cmake)
     for f in files:
-        test = SELF_TESTS.get(f) or owner_test(f)
+        test = SELF_TESTS.get(f) or owner_test(f) or (EVAL_CASES_TEST if match(f, ("tools/mcp/eval/*.py",)) else None)
         if test and test not in plan.self_tests:
             plan.self_tests.append(test)
         if match(f, CI_SUITE_GUARD_TRIGGERS) and CI_SUITE_GUARD not in plan.self_tests:
