@@ -15,6 +15,7 @@
 #include "object/Mesh.h"
 #include "object/Primitive.h"
 #include "object/environment/Fog.h"
+#include "jobs/JobSystem.h"
 #include "player/RunControl.h"
 #include "pool/ShaderPool.h"
 #include "render/GpuCreation.h"
@@ -1712,6 +1713,46 @@ TEST_F(AsyncCreateGpu, DISABLED_BenchTheCompiledShaderCache){
                 cache.entries, (unsigned long long)cache.bytes);
     for (ShaderRender& shader : shaders)
         shader.destroyShader();
+}
+
+// A cached program's read runs on the cache's own thread: with every Background job slot taken (a
+// scene's texture decodes, a cook), it is still read and the program published. The whole core
+// binary on a build machine hung on that: a scene waited for a read queued behind the lane's jobs
+TEST_F(AsyncCreateGpu, ACachedProgramIsReadWhileTheBackgroundLaneIsFull){
+    JASPER_REQUIRE_GPU();
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable());
+    ShaderData data;
+    std::string error;
+    ASSERT_TRUE(compileFlat("tests/async_cache_lane.frag", data, error)) << error;
+    restartWithCache("deferred", true);
+    ASSERT_TRUE(SokolAsyncCreate::getCacheInfo().enabled) << SokolAsyncCreate::getCacheInfo().reason;
+    {
+        ShaderRender shader;
+        ASSERT_TRUE(shader.createShader(data));
+        ASSERT_TRUE(SystemRender::waitGpuCreationIdle(30000));
+        shader.destroyShader();
+    }
+    restartWithCache("deferred", true);
+    // more blocked Background jobs than the lane has slots: whatever queues on it waits
+    std::atomic<bool> release{false};
+    std::vector<jobs::Task<void>> blockers;
+    for (int i = 0; i < 64; i++){
+        blockers.push_back(jobs::submit([&release](){
+            while (!release.load())
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }, jobs::SubmitOptions{jobs::Lane::Background, jobs::GateClass::Default, "test-blocker"}));
+    }
+    ShaderRender shader;
+    ASSERT_TRUE(shader.createShader(data));
+    const bool published = SystemRender::waitGpuCreationIdle(10000);
+    release.store(true);
+    for (jobs::Task<void>& blocker : blockers)
+        blocker.wait();
+    EXPECT_TRUE(published) << "the cached program's read waited for the Background lane";
+    EXPECT_TRUE(shader.isCreated());
+    EXPECT_EQ(SystemRender::getGpuCreationStats().cachedShaders, 1u);
+    shader.destroyShader();
+    EXPECT_NO_ENGINE_ERRORS();
 }
 
 TEST_F(AsyncCreateGpu, AClearAskedWhileWritesAreQueuedLeavesNothing){
