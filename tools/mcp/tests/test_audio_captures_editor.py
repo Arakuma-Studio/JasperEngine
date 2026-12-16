@@ -10,17 +10,12 @@ from pathlib import Path
 import ui_input
 from audio_refs import capture_sessions, write_tone
 from harness import Editor
-from ui_input import Ui
 
 EDITOR = {"xvfb": "harness", "create": True, "name": "Captures", "ui_probe": True}
 CI = True
 TIMEOUT = 900
 
 STATE = {}
-
-
-def middle(ui: Ui, rect: list) -> tuple[int, int]:
-    return ui.at(rect, ((rect[2] - rect[0]) / 2, (rect[3] - rect[1]) / 2))
 
 
 async def keep_shot(ed: Editor, name: str) -> None:
@@ -70,11 +65,12 @@ async def test_lists_the_session_shows_the_lanes_and_plays_a_moment(ed: Editor):
     await ui.wait_probe("audioCaptures.session." + sessions[0].name)
     await ui.wait_probe("audioCaptures.listenBanner")
     await ui.wait_probe("audioCaptures.moment.2")
-    moment = await ui.wait_probe("audioCaptures.moment.0")
     await keep_shot(ed, "captures")
 
     ui.focus()
-    await ui.click(middle(ui, moment))
+    # The timeline can finish rendering and move the listen rows below it.
+    await ui.wait_probe("audioCaptures.moment.0", hover=True)
+    await ui.click()
     await ui.wait_probe("audioCaptures.previewPlaying", frames=600)
     await keep_shot(ed, "moment-playing")
     await ui.key("Escape")

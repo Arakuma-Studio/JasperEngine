@@ -132,7 +132,9 @@ async def test_fix_button_applies(ed: Editor):
         return sorted(k for group in ("items", "clipped") for k in state.get(group, {}) if k.startswith("vatbaker.fix.check."))
 
     await wait_for(ed, fixes, "a fix for output_exists", frames=200)
-    await click(ed, await ui(ed).wait_probe(fixes()[0]))
+    # Tab can still scroll the form when the issue first appears.
+    await ui(ed).wait_probe(fixes()[0], hover=True)
+    await ui(ed).click()
     await wait_for(ed, lambda: not fixes(), "the output_exists row to go", frames=28)
 
 
