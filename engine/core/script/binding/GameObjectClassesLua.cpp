@@ -88,6 +88,7 @@
 #include "Button.h"
 #include "Panel.h"
 #include "Scrollbar.h"
+#include "Slider.h"
 #include "Progressbar.h"
 #include "InputField.h"
 #include "object/ui/OnScreenControls.h"
@@ -3346,6 +3347,40 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("loadModel", &Model::loadModel)
         .addProperty("filename", &Model::getFilename)
         .addProperty("preserveHierarchy", &Model::isPreserveHierarchy, &Model::setPreserveHierarchy)
+        // Removed Parts (#1061): a table of node paths, read by the next load (set it before loadModel)
+        .addProperty("removedParts",
+            +[](const Model* self, lua_State* L) -> luabridge::LuaRef {
+                luabridge::LuaRef table = luabridge::newTable(L);
+                const std::vector<std::string> parts = self->getRemovedParts();
+                for (size_t i = 0; i < parts.size(); i++) table[(int)i + 1] = parts[i];
+                return table;
+            },
+            +[](Model* self, lua_State* L) {
+                // read off the stack without a LuaRef: luaL_error longjmps over its destructor
+                const int index = lua_gettop(L);
+                if (!lua_istable(L, index)){
+                    luaL_error(L, "Model.removedParts: a table of node paths (strings)");
+                    return;
+                }
+                const lua_Integer count = (lua_Integer)lua_rawlen(L, index);
+                // checked before any C++ object holds memory, for the same reason
+                for (lua_Integer i = 1; i <= count; i++){
+                    lua_rawgeti(L, index, i);
+                    const bool text = lua_type(L, -1) == LUA_TSTRING;
+                    lua_pop(L, 1);
+                    if (!text){
+                        luaL_error(L, "Model.removedParts: element %d is not a string (a node path)", (int)i);
+                        return;
+                    }
+                }
+                std::vector<std::string> parts;
+                for (lua_Integer i = 1; i <= count; i++){
+                    lua_rawgeti(L, index, i);
+                    parts.emplace_back(lua_tostring(L, -1));
+                    lua_pop(L, 1);
+                }
+                self->setRemovedParts(parts);
+            })
         // Wear on Skeleton: the GameObject whose Model's bones the skins use (set: a GameObject or its id); nil: its own
         .addProperty("rootBoneSource",
             +[](const Model* self, lua_State* L) -> luabridge::LuaRef {
@@ -4772,6 +4807,22 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             luabridge::overload<int>(&Progressbar::setFillMargin),
             luabridge::overload<int, int, int, int>(&Progressbar::setFillMargin))
         .addFunction("getProgressbarComponent", &Progressbar::getComponent<ProgressbarComponent>)
+        .endClass();
+
+    luabridge::getGlobalNamespace(L)
+        .deriveClass<Slider, RectTransform>("Slider")
+        .addConstructor(sceneconstructors::ofScene<Slider>(), sceneconstructors::ofEntity<Slider>())
+        .addProperty("value", &Slider::getValue, &Slider::setValue)
+        .addFunction("setValueWithoutNotify", &Slider::setValueWithoutNotify)
+        .addProperty("normalizedValue", &Slider::getNormalizedValue, &Slider::setNormalizedValue)
+        .addProperty("minValue", &Slider::getMinValue, &Slider::setMinValue)
+        .addProperty("maxValue", &Slider::getMaxValue, &Slider::setMaxValue)
+        .addProperty("wholeNumbers", &Slider::isWholeNumbers, &Slider::setWholeNumbers)
+        .addProperty("direction", &Slider::getDirection, &Slider::setDirection)
+        .addProperty("interactable", &Slider::isInteractable, &Slider::setInteractable)
+        .addProperty("fillRect", &Slider::getFillRect, &Slider::setFillRect)
+        .addProperty("handleRect", &Slider::getHandleRect, &Slider::setHandleRect)
+        .addFunction("getSliderComponent", &Slider::getComponent<SliderComponent>)
         .endClass();
 
     luabridge::getGlobalNamespace(L)

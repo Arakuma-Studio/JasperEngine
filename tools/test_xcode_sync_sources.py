@@ -4,12 +4,14 @@ and commands), the project.pbxproj parser and its structure check, the compariso
 small project that a second run leaves alone. The last case evaluates the repository's own CMake."""
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import xcode_sync_engine as engine  # noqa: E402
 import xcode_sync_sources as xs  # noqa: E402
 
 CMAKE = """\
@@ -309,6 +311,116 @@ class CompareAndSync(Fixture):
         self.assertIn(q[0][0], objects["A00000000000000000000002"]["children"])
         # the edits keep Xcode's layout: one object per line in the flat sections
         self.assertRegex(text, r"\n\t\t4A534E53[0-9A-F]{16} /\* M1.cpp \*/ = \{isa = PBXFileReference; [^\n]*\};\n")
+
+    def long_base(self):
+        """PBXPROJ synced with 40 more sources: lists long enough to pick from (the engine's hold a thousand
+        entries). Two new entries fall at one place when no existing key lies between theirs: about 2 in a list's
+        length, so likely in lists this short; the names the tests add do not (the replays of real merges on the
+        engine's project are the PRs' evidence)"""
+        existing = "".join("    core/E%d.cpp\n" % i for i in range(40))
+        for i in range(40):
+            (self.engine / ("core/E%d.cpp" % i)).write_text("")
+        self.base_cmake = CMAKE.replace("    core/A.cpp\n", "    core/A.cpp\n" + existing, 1)
+        (self.engine / "CMakeLists.txt").write_text(self.base_cmake)
+        _, results = self.analyse(PBXPROJ)
+        return xs.sync(PBXPROJ, self.project_dir, str(self.engine), results)
+
+    def merge3(self, ours, base, theirs):
+        files = []
+        for name, text in (("ours", ours), ("base", base), ("theirs", theirs)):
+            files.append(Path(self.tmp.name) / name)
+            files[-1].write_text(text)
+        merge = subprocess.run(["git", "merge-file", "-p", *map(str, files)], capture_output=True, text=True)
+        self.assertEqual(merge.returncode, 0, "the merge conflicts:\n" + merge.stdout)
+        return merge.stdout
+
+    def test_two_branches_adding_different_sources_merge_without_a_conflict(self):
+        # each sync puts its entries where their keys pick: two branches that each add a source change different
+        # lines, so git's three-way merge of their projects is clean (appended at the ends, they conflicted)
+        base = self.long_base()
+        merged_cmake = self.base_cmake.replace("    core/A.cpp\n", "    core/A.cpp\n    core/C.cpp\n    core/X.cpp\n", 1)
+        branches = []
+        for added in ("core/C.cpp", "core/X.cpp"):
+            (self.engine / added).write_text("")
+            other = "core/X.cpp" if added == "core/C.cpp" else "core/C.cpp"
+            (self.engine / "CMakeLists.txt").write_text(merged_cmake.replace("    %s\n" % other, "", 1))
+            _, results = self.analyse(base)
+            branches.append(xs.sync(base, self.project_dir, str(self.engine), results))
+        merged = self.merge3(branches[0], base, branches[1])
+        (self.engine / "CMakeLists.txt").write_text(merged_cmake)
+        root, results = self.analyse(merged)
+        self.assertEqual(xs.structure_errors(root), [])
+        self.assertEqual(xs.report(results), [])
+
+    def test_two_headers_added_by_the_engine_sync_merge_without_a_conflict(self):
+        # xcode_sync_engine.py's insert_object and add_child (a reference, in core's group) by the same rule
+        base = self.long_base()
+        branches = []
+        for oid, name in (("CAFE00000000000000000001", "Shape.h"), ("CAFE00000000000000000002", "Path.h")):
+            lines = base.split("\n")
+            objects = engine.parse_project(lines)
+            engine.insert_object(lines, objects, "PBXFileReference", "\t\t%s /* %s */ = {isa = PBXFileReference; "
+                                 "fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = %s; sourceTree = \"<group>\"; };"
+                                 % (oid, name, name))
+            engine.add_child(lines, objects, "A00000000000000000000003", oid, name)
+            branches.append("\n".join(lines))
+        merged = self.merge3(branches[0], base, branches[1])
+        root = xs.parse_pbxproj(merged)
+        self.assertEqual(xs.structure_errors(root), [])
+        core = root["objects"]["A00000000000000000000003"]["children"]
+        self.assertIn("CAFE00000000000000000001", core)
+        self.assertIn("CAFE00000000000000000002", core)
+        self.assertIn("\n\t\tCAFE00000000000000000001 /* Shape.h */ = {isa = PBXFileReference;", merged)
+        self.assertIn("\n\t\t\t\tCAFE00000000000000000002 /* Path.h */,\n", merged)
+
+    def test_two_library_sources_added_beside_one_anchor_merge_without_a_conflict(self):
+        # the module syncs (tools/htmlui/xcode_sync_compat.py and the scripts built on it) add a file beside an
+        # anchor entry: into the anchor's section or list, by the same rule, not right after the anchor
+        base = self.long_base()
+        branches = []
+        for n, name in ((1, "Lib.cpp"), (2, "Zip.cpp")):
+            lines = base.split("\n")
+            ref, build = "BEEF0000000000000000000%d" % n, "BEEF0000000000000000001%d" % n
+            xs.insert_beside(lines, "F00000000000000000000001 /* A.cpp */ = {isa = PBXFileReference;", [
+                "\t\t%s /* %s */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; "
+                "path = %s; sourceTree = \"<group>\"; };" % (ref, name, name)])
+            xs.insert_beside(lines, "F00000000000000000000001 /* A.cpp */,", ["\t\t\t\t%s /* %s */," % (ref, name)])
+            xs.insert_beside(lines, "B00000000000000000000001 /* A.cpp in Sources */ = {", [
+                "\t\t%s /* %s in Sources */ = {isa = PBXBuildFile; fileRef = %s /* %s */; };" % (build, name, ref, name)])
+            xs.insert_beside(lines, "B00000000000000000000001 /* A.cpp in Sources */,", ["\t\t\t\t%s /* %s in Sources */," % (build, name)])
+            branches.append("\n".join(lines))
+        merged = self.merge3(branches[0], base, branches[1])
+        root = xs.parse_pbxproj(merged)
+        self.assertEqual(xs.structure_errors(root), [])
+        objects = root["objects"]
+        for n in (1, 2):
+            self.assertIn("BEEF0000000000000000000%d" % n, objects["A00000000000000000000003"]["children"])
+            self.assertIn("BEEF0000000000000000001%d" % n, objects["D00000000000000000000001"]["files"])
+
+    def test_an_entry_goes_after_the_greatest_key_below_its_own_even_among_unsorted_ones(self):
+        # keys are the sha1 of the entry's text; the place depends on the text and the new entry only
+        entries = [(xs.sort_key("B%d /* F%d.cpp in Sources */," % (i, i)), 100 * (i + 1)) for i in range(40)]
+        self.assertNotEqual([k for k, _ in entries], sorted(k for k, _ in entries))   # unsorted, as Xcode leaves them
+        lines = ["N%d /* G%d.cpp in Sources */," % (i, i) for i in range(30)]
+        edits = xs.sorted_inserts(entries, 5, "\t", lines)
+        expected = {}
+        for line in lines:
+            below = [(k, end) for k, end in entries if k <= xs.sort_key(line)]
+            if below:
+                offset = max(below)[1]
+            else:
+                least = min(range(len(entries)), key=lambda i: entries[i][0])
+                offset = entries[least - 1][1] if least else 5
+            expected.setdefault(offset, []).append(line)
+        self.assertEqual(sorted(edits), sorted((o, o, "".join("\n\t" + line for line in sorted(group, key=xs.sort_key)))
+                                               for o, group in expected.items()))
+        self.assertEqual(sorted(xs.sorted_inserts(entries, 5, "\t", lines[::-1])), sorted(edits))
+        self.assertGreater(len(edits), 15, "new entries spread over the list")
+        # among sorted entries the place is where the key sorts
+        ordered = [(key, 100 * (i + 1)) for i, (key, _) in enumerate(sorted(entries))]
+        for line in lines:
+            rank = sum(1 for k, _ in ordered if k <= xs.sort_key(line))
+            self.assertEqual(xs.sorted_inserts(ordered, 5, "\t", [line])[0][0], 100 * rank if rank else 5)
 
     def test_header_paths_join_each_configuration_lacking_them_once(self):
         text = PBXPROJ.replace('\t\t\tname = "jasperengine-macos";',

@@ -123,7 +123,11 @@ Licences: their code is MIT. libktx is Apache-2.0, but we do **not** use it (D2)
 - **R3 CPU-readable slots.** Textures referenced by terrain `heightMap`/`densityMap`, post-process LUTs (S13)
   or marked `readable` cook to an uncompressed KTX2 (R16 for 16-bit sources, else R8/RGBA8) with zstd
   and stay CPU-addressable at runtime. Skybox cubemaps that feed IBL also cook a 256² RGBA8 cube sidecar
-  for `IBLEnvironment::generate`. `Texture:getData()` on a block-compressed texture returns empty data
+  for `IBLEnvironment::generate`. A face of a six-file cube (a Skybox's or a Reflection Probe's `texture`)
+  keeps the format its settings give and cooks a one-face ≤ 256² RGBA8 sidecar, decided at each cook
+  from the references and never stored in the `.meta` (#995: without it a game's six-file sky lit
+  nothing); the loader joins the six once all are read, and the editor cooks again with the sidecar a
+  face an open scene's sky uses (at most 1.5 MiB of memory a sky). `Texture:getData()` on a block-compressed texture returns empty data
   and logs once: `"<path>: pixels are GPU-compressed; enable Read/Write in its import settings"`.
 - **R4 Mip chain.** One `MipChain` implementation, built on `stb_image_resize2` (vendored), serves both the
   cook and the raw-load path. It replaces `SokolTexture::generateMipmaps` for every format:

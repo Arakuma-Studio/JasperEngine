@@ -935,6 +935,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
             "-framework AudioToolbox"
             "-framework CoreGraphics"
             "-framework CoreMedia"
+            "-framework CoreMotion"
             "-framework CoreVideo"
             "-framework Foundation"
             "-framework GameController"
@@ -1974,6 +1975,7 @@ set(JASPERENGINE_SRCS
     core/object/ui/Polygon.cpp
     core/object/ui/Scrollbar.cpp
     core/object/ui/Progressbar.cpp
+    core/object/ui/Slider.cpp
     core/object/ui/Text.cpp
     core/object/ui/InputField.cpp
     core/object/ui/RectTransform.cpp

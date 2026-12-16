@@ -7,7 +7,10 @@
 //   - library:panoramic_sky's Per-Vertex Mapping matches the per-pixel mapping away from the
 //     poles, with no atan, acos or derivative in its program (AC18);
 //   - the panorama's rotation and the cube map's faces against Unity's Skybox/Panoramic and
-//     Skybox/Cubemap through the mapping docs/unity-glossary.md gives (AC21).
+//     Skybox/Cubemap through the mapping docs/unity-glossary.md gives (AC21);
+//   - a sky of six faces cooked GPU-only (no CPU copy for IBL, #995): a game says so once, naming
+//     the faces; the editor is asked to cook them again once an image, at most three times, and
+//     nothing is logged while it waits.
 // Pixels are compared, so the suite holds no golden; glcore and Vulkan alike.
 
 #include "Engine.h"
@@ -17,9 +20,13 @@
 #include "object/Primitive.h"
 #include "object/environment/Skybox.h"
 #include "pool/ShaderPool.h"
+#include "pool/TextureDataPool.h"
+#include "pool/TexturePool.h"
 #include "render/SystemRender.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "subsystem/RenderSystem.h"
+#include "texture/CookedTextures.h"
+#include "texture/Ktx2.h"
 
 #include "GpuEnvironment.h"
 #include "LogCapture.h"
@@ -34,6 +41,8 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -194,6 +203,122 @@ namespace {
         }
     };
 
+}
+
+namespace {
+
+    // six 16 px faces cooked in a block format the device takes as it is (no CPU pixels, no CPU
+    // copy), offered as an export's index offers them; empty when the device takes none of them
+    struct GpuOnlyFaces {
+        std::map<std::string, CookedTextureEntry> entries;
+        std::string paths[6];
+        bool make(const TempDir& dir){
+            const TextureFormatSupport support = SystemRender::getTextureFormatSupport();
+            GpuTextureFormat format = GpuTextureFormat::BC1;
+            if (!support(format))
+                format = GpuTextureFormat::ETC2_RGB8;
+            if (!support(format))
+                return false;
+            const std::vector<uint8_t> blocks(16 * 8, 0xff);    // 16 blocks of 8 bytes
+            Ktx2::WriteDesc desc;
+            desc.format = format;
+            desc.srgb = true;
+            desc.width = desc.height = 16;
+            desc.levels.push_back(std::span<const uint8_t>(blocks));
+            std::vector<uint8_t> ktx2;
+            std::string error;
+            if (!Ktx2::write(desc, ktx2, error))
+                return false;
+            for (int f = 0; f < 6; f++){
+                paths[f] = "gpuonly/face" + std::to_string(f) + ".png";
+                const std::string file = dir.str() + "/face" + std::to_string(f) + ".ktx2";
+                std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(ktx2.data()), (std::streamsize)ktx2.size());
+                CookedTextureEntry entry;
+                entry.file = file;
+                entry.width = entry.height = 16;
+                entry.format = gpuFormatName(format);
+                entry.bytes = entry.tailBytes = ktx2.size();
+                entries[paths[f]] = entry;
+            }
+            std::map<std::string, CookedTextureEntry>* table = &entries;
+            CookedTextures::setProvider([table](const std::string& path, CookedTextureEntry& out){
+                auto it = table->find(path);
+                if (it == table->end())
+                    return false;
+                out = it->second;
+                return true;
+            }, "desktop");
+            return true;
+        }
+        ~GpuOnlyFaces(){
+            CookedTextures::setProvider(nullptr, "");
+            CookedTextures::setCpuCopyHandler(nullptr);
+        }
+    };
+
+    // the faces read, then a fixed number of frames for the sky's environment updates (these
+    // block-only faces are not waited for through RenderSystem::isAllLoaded, which a frame budget
+    // would spend in full)
+    void settleFaces(){
+        GpuEnvironment::runFrames([](){ return TextureDataPool::getLoadingCount() == 0; });
+        GpuEnvironment::drawFrames(30);
+    }
+
+    // the sky's image has new pixels, as a cook swapped in gives it (TextureCookQueue::collectSwaps)
+    void replaceSkyImage(Skybox& sky){
+        const std::string id = sky.getComponent<SkyboxComponent>().texture.getId();
+        TextureDataPool::replace(id, TextureDataPool::get(id));
+        TexturePool::invalidate(id);
+    }
+
+}
+
+// #995 in a game: IBL cannot read GPU-only faces and nothing can cook them again: one error that
+// names the faces and the fix, not one a frame
+TEST_F(SkyGpu, AGameSkyOfGpuOnlyFacesSaysSoOnce){
+    JASPER_REQUIRE_GPU();
+    GpuOnlyFaces faces;
+    ASSERT_TRUE(faces.make(dir)) << "the device takes neither BC1 nor ETC2";
+    ASSERT_FALSE(CookedTextures::hasCpuCopyHandler()) << "a game: nothing cooks them again";
+    LogCapture log;
+    Skybox sky(&scene);
+    sky.setTextures(faces.paths[0], faces.paths[1], faces.paths[2], faces.paths[3], faces.paths[4], faces.paths[5]);
+    settleFaces();
+    EXPECT_EQ(log.count(D_LOG_ERROR, "Cannot generate IBL environment"), 1u) << log.describeErrors();
+    EXPECT_EQ(log.count(D_LOG_ERROR, "+X (face 0)"), 1u) << "names the faces: " << log.describeErrors();
+    EXPECT_EQ(log.count(D_LOG_ERROR, "Read/Write"), 1u) << "names the fix: " << log.describeErrors();
+    EXPECT_FALSE(scene.getSystem<RenderSystem>()->getLightingStats().skyIbl);
+}
+
+// #995 in the editor: the faces are asked for with their CPU copy once an image (every face, every
+// time: a later image of the same faces asks again), nothing logged while it waits; after three
+// requests a new image without the copy gets the one error
+TEST_F(SkyGpu, AnEditorSkyOfGpuOnlyFacesAsksForTheirCopyBoundedAndQuietly){
+    JASPER_REQUIRE_GPU();
+    GpuOnlyFaces faces;
+    ASSERT_TRUE(faces.make(dir)) << "the device takes neither BC1 nor ETC2";
+    std::vector<std::string> asked;
+    CookedTextures::setCpuCopyHandler([&asked](const std::string& path){ asked.push_back(path); });
+    LogCapture log;
+    Skybox sky(&scene);
+    sky.setTextures(faces.paths[0], faces.paths[1], faces.paths[2], faces.paths[3], faces.paths[4], faces.paths[5]);
+    settleFaces();
+    ASSERT_EQ(asked.size(), 6u) << "one request for the image, not one a frame";
+    EXPECT_EQ(asked[0], faces.paths[0]);
+    EXPECT_EQ(log.count(D_LOG_ERROR), 0u) << "nothing while it waits: " << log.describeErrors();
+    EXPECT_EQ(log.count(D_LOG_WARN, "IBL"), 0u) << log.describeErrors();
+    for (size_t image = 2; image <= 3; image++){
+        replaceSkyImage(sky);
+        GpuEnvironment::drawFrames(30);
+        EXPECT_EQ(asked.size(), 6u * image) << "the same faces are asked for again for new pixels";
+        EXPECT_EQ(log.count(D_LOG_ERROR), 0u) << log.describeErrors();
+    }
+    replaceSkyImage(sky);
+    GpuEnvironment::drawFrames(30);
+    EXPECT_EQ(asked.size(), 18u) << "at most three requests";
+    EXPECT_EQ(log.count(D_LOG_ERROR, "Cannot generate IBL environment"), 1u) << log.describeErrors();
+    GpuEnvironment::drawFrames(30);
+    EXPECT_EQ(log.count(D_LOG_ERROR, "Cannot generate IBL environment"), 1u) << "once for that image";
 }
 
 // AC16 (F16): Skybox.visible false, then an inactive sky entity, each show the clear colour

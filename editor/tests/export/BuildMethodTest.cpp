@@ -1271,6 +1271,56 @@ TEST(BuildMethod, AndroidLibrariesAreStrippedAsGradleStripsThem) {
               "com.android.tools.build.debugsymbols/arm64-v8a/libjasperengine-android.so.dbg");
 }
 
+// Project Settings > Android > Debug Symbols: the metadata a release App Bundle carries, made as AGP's
+// ExtractNativeDebugMetadataTask makes it (full: --only-keep-debug into .dbg; symbol table: --strip-debug into .sym), and
+// none for an APK, a Build And Run, a Development Build or the level none; the Gradle line the export and the template
+// build write (red before: no level, every release bundle carried full .dbg metadata)
+TEST(BuildMethod, AndroidDebugSymbolsLevelDecidesTheBundlesMetadata) {
+    androidnative::NativeTools tools;
+    tools.llvmObjcopy = "/ndk/bin/llvm-objcopy";
+    EXPECT_EQ(androidnative::debugMetadataArguments(tools, "/b/lib.so", "/b/lib.so.dbg", "full"),
+              (std::vector<std::string>{"/ndk/bin/llvm-objcopy", "--only-keep-debug", "/b/lib.so", "/b/lib.so.dbg"}));
+    EXPECT_EQ(androidnative::debugMetadataArguments(tools, "/b/lib.so", "/b/lib.so.sym", "symbol_table"),
+              (std::vector<std::string>{"/ndk/bin/llvm-objcopy", "--strip-debug", "/b/lib.so", "/b/lib.so.sym"}));
+    EXPECT_EQ(androidnative::debugMetadataPath("x86_64", "libc++_shared.so", "symbol_table"),
+              "com.android.tools.build.debugsymbols/x86_64/libc++_shared.so.sym");
+    EXPECT_EQ(androidnative::debugMetadataPath("x86_64", "libc++_shared.so", "full"), "com.android.tools.build.debugsymbols/x86_64/libc++_shared.so.dbg");
+    // level, development, App Bundle, Build And Run
+    EXPECT_TRUE(androidnative::bundlesDebugMetadata("full", false, true, false));
+    EXPECT_TRUE(androidnative::bundlesDebugMetadata("symbol_table", false, true, false));
+    EXPECT_FALSE(androidnative::bundlesDebugMetadata("none", false, true, false));
+    EXPECT_FALSE(androidnative::bundlesDebugMetadata("full", true, true, false)) << "a Development Build";
+    EXPECT_FALSE(androidnative::bundlesDebugMetadata("full", false, false, false)) << "an APK";
+    EXPECT_FALSE(androidnative::bundlesDebugMetadata("full", false, true, true)) << "Build And Run";
+    EXPECT_EQ(androidnative::gradleDebugSymbolLevelLine("full"), androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE);
+    EXPECT_EQ(androidnative::gradleDebugSymbolLevelLine("symbol_table"), "debugSymbolLevel = 'SYMBOL_TABLE'");
+    EXPECT_EQ(androidnative::gradleDebugSymbolLevelLine("none"), "debugSymbolLevel = 'NONE'");
+    EXPECT_EQ(androidnative::gradleDebugSymbolLevelLine("public"), androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE) << "an unknown level is full";
+    // the template's own line, which both writers replace
+    EXPECT_NE(TestTempDir::read(fs::path(JASPER_TEST_REPO_DIR) / "engine/workspaces/androidstudio/app/build.gradle")
+                  .find(std::string("                ") + androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE + "\n"),
+              std::string::npos);
+}
+
+// W-ANDROID-SYMBOLS-SIZE: past either documented limit of a native debug symbols upload (800 MB, Play Console Help; 1.6 GB,
+// developer.android.com), as neither says compressed or uncompressed; both sizes and both sources in the warning
+TEST(BuildMethod, AndroidBundleSymbolsOverEitherLimitWarn) {
+    using platform::bundleSymbolsSizeWarnings;
+    EXPECT_TRUE(bundleSymbolsSizeWarnings(uint64_t{0}, uint64_t{0}).empty());
+    EXPECT_TRUE(bundleSymbolsSizeWarnings(uint64_t{800'000'000}, uint64_t{1'600'000'000}).empty()) << "at the limits";
+    EXPECT_EQ(bundleSymbolsSizeWarnings(uint64_t{800'000'001}, uint64_t{900'000'000}).size(), 1u) << "compressed over 800 MB";
+    // a game port's bundle (their measurement): 613,313,106 bytes compressed, 2,350,778,972 uncompressed
+    const std::vector<BuildWarning> port = bundleSymbolsSizeWarnings(uint64_t{613'313'106}, uint64_t{2'350'778'972});
+    ASSERT_EQ(port.size(), 1u);
+    EXPECT_EQ(port[0].code, "W-ANDROID-SYMBOLS-SIZE");
+    for (const char* text : {"613.3 MB (613313106 bytes) compressed", "2350.8 MB (2350778972 bytes) uncompressed", "800 MB", "1.6 GB",
+                             "answer/9848633", "developer.android.com/build/include-native-symbols", "neither says whether compressed or uncompressed",
+                             "Debug Symbols", "Public", ".jasperengine/symbols"})
+        EXPECT_NE(port[0].message.find(text), std::string::npos) << text << "\n" << port[0].message;
+    // an APK carries no debug symbols; a package that cannot be read gives no warning
+    EXPECT_TRUE(bundleSymbolsSizeWarnings(std::vector<fs::path>{"/no/such/game.apk", "/no/such/game.aab"}).empty());
+}
+
 // R4: GameActivity's and Swappy's prefab packages become the CMake packages find_package reads,
 // for the build's ABI only
 TEST(BuildMethod, AndroidPrefabPackagesImportEachModule) {

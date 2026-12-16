@@ -84,6 +84,13 @@ namespace jasperengine{
         // reload (off: the loader's own rule, which bakes a lone static mesh into the root).
         bool preserveHierarchy = false;
 
+        // Removed Parts (#1061): paths of the file's nodes relative to the model root
+        // (anim::modelNodePaths; a node's unique name also matches) that this model leaves out with
+        // everything under them: the next load or reload makes no GameObject for them and builds
+        // none of their meshes, materials or textures (the file is still parsed whole). An entry
+        // no node matches is kept: a later version of the file may have it again.
+        std::vector<std::string> removedParts;
+
         std::string loadedFilename;
         bool loadedMergeStaticMeshes = false;
         bool needUpdateModel = true;

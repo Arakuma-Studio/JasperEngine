@@ -245,6 +245,8 @@ dependencies {
     // the native bridge's Java side (MainActivity forwards its lifecycle to it)
     implementation project(':jasperbridge')
     implementation "androidx.appcompat:appcompat:1.6.1"
+    // MainActivity overrides every native entry of this version's GameActivity (MainActivity.nativeFree checks it at
+    // run time): an upgrade keeps them in step, or a second activity instance loses its native-free path
     implementation "androidx.games:games-activity:3.0.5"
     implementation "androidx.games:games-frame-pacing:2.0.0"
 }

@@ -225,7 +225,7 @@ reorder and Remove, and a Data Asset field as a picker of the class's assets.
 Wrapper class names accepted as `type` (case-insensitive): `GameObject`, `Camera`, `Light`,
 `Light2D`, `ShadowCaster2D`, `CapsuleShadowCaster`, `Mesh`, `Primitive`, `Mirror`, `Terrain`, `Tilemap`, `Model`,
 `MeshPolygon`, `Points`, `LineRenderer`, `TrailRenderer`, `Sprite`, `AudioSource`, `RectTransform`,
-`LayoutGroup`, `Polygon`, `Text`, `Image`, `Button`, `Panel`, `Scrollbar`, `Progressbar`,
+`LayoutGroup`, `Polygon`, `Text`, `Image`, `Button`, `Panel`, `Scrollbar`, `Progressbar`, `Slider`,
 `InputField`, `Bone`, `Fog`, `FogZone`, `PostProcessingVolume`, `LocalVolumetricFog`, `VolumetricClouds`, `Skybox`, `ReflectionProbe`, `FluidSimulation`, `Rigidbody2D`, `Joint2D`, `CharacterController2D`,
 `Rigidbody`, `Joint3D`, `CharacterController`, `Action`, `Tween`, `AlphaTween`, `ColorTween`, `PositionTween`,
 `RotationTween`, `ScaleTween`, `Animation`, `ParticleSystem`, `SpriteAnimation`,
@@ -365,6 +365,7 @@ RegisterEvent(self, self.scene:getPhysicsSystem().beginContact2D, "onBeginContac
 | `Image(...):getUIComponent()` (any UI element) | `onClick` (released over the element while interactable: a button's click), `onDoubleClick`, `onPointerDown`, `onPointerUp`, `onPointerMove`, `onPointerEnter`, `onPointerLeave`, `onDragStart`, `onDrag`, `onDragEnd` | `x, y` |
 | same | `onGetFocus`, `onLostFocus` | none |
 | `Scrollbar(...):getScrollbarComponent()` | `onChange` | `step` |
+| `Slider(...):getSliderComponent()` | `onValueChanged` (a drag, or `slider.value` changing it) | `value` |
 | `Panel(...):getPanelComponent()` | `onMove` / `onResize` | none / `width, height` |
 | `InputField(...):getInputFieldComponent()` | `onChange`, `onSubmit` | none |
 | `Action(...):getActionComponent()` (any Action/Tween/Animation entity) | `onStart`, `onPause`, `onStop`, `onStep` | none |
@@ -661,6 +662,10 @@ Functions:
 | `Input.isGamepadConnected(id)`, `Input.getGamepadName(id)`, `Input.isGamepadButtonPressed(id, button)`, `Input.getGamepadAxis(id, axis)`, `Input.numGamepads()`, `Input.getGamepadId(index)` | gamepad |
 | `Input.getModifiers()` | bitmask of `Input.MODIFIER_*` |
 | `Input.deviceOrientation` (property) | `DeviceOrientation.*`: how the device is held; `Unknown` on desktops and flat Android devices |
+| `Input.acceleration` (property) | `Vector3`, the accelerometer in g (x right, y up, z toward you; face up `(0, 0, -1)`), turned with `Screen.orientation` while `Input.compensateSensors`. The first read starts the sensor and reads `(0, 0, 0)` until its first sample: calibrate once `Input.accelerationEventCount > 0`. `(0, 0, 0)` without an accelerometer |
+| `Input.accelerationEventCount` (property) | integer, accelerometer samples this frame (starts the sensor too) |
+| `Input.hasAccelerometer` (property) | bool: false on desktops and on the web until a sample comes |
+| `Input.compensateSensors` (property) | bool, default true (Unity's): `acceleration` turned with the screen orientation; false: the device's frame |
 
 Unity-style polling with edges, touches and input actions (details: `jasper://docs/input`).
 `key` is an `Input.KEY_*` code or a control name (`"space"`, `"a"`, `"left_shift"`,
@@ -2434,7 +2439,7 @@ EntityHandle
  |   |   |- Primitive -> Mirror
  |   |   |- Sprite, Tilemap, Model, MeshPolygon, Terrain
  |   |- RectTransform
- |       |- Text, Polygon, LayoutGroup
+ |       |- Text, Polygon, LayoutGroup, Slider
  |       |- Image -> Button, Panel, Scrollbar, Progressbar, InputField
  |- AudioSource, PoseAnimator, AnimationPlayer, VertexAnimator, Rigidbody2D, Joint2D, Rigidbody, Fog, VolumetricClouds, Skybox
  |- Action -> Tween (AlphaTween, ColorTween, PositionTween, RotationTween, ScaleTween),
@@ -2807,7 +2812,9 @@ intervalMs, loop)`, plus Action: `start()`, `pause()`, `stop()`, `isRunning()`,
 `findAnimation(name)`, `playAnimation(indexOrName [, fadeTime])`, `stopAnimations(fadeTime)`,
 `getBone(indexOrName)`, `getMorphWeight(indexOrName)`, `setMorphWeight(indexOrName, w)`,
 `resetToBindPose()`, `enabled` (rw), `filename` (ro, the file it loaded), `preserveHierarchy` (rw: set it
-before `loadModel` to give every node of the file its own GameObject), `getAnimationCount()`,
+before `loadModel` to give every node of the file its own GameObject), `removedParts` (rw, a table of node paths
+such as `{"Car/Spoiler"}`: set it before `loadModel` and those nodes and everything under them get no GameObject and
+no mesh; the file is still read whole), `getAnimationCount()`,
 `getPoseAnimator()` (the model's PoseAnimator, added when missing),
 `getHumanoidInfo()` (`{humanoid, animationType ("generic"/"humanoid"), humanScale, missing = {slot names},
 extraMapped, error?}`: its Avatar; nil without bones), `rootBoneSource` (rw: the GameObject, set as a GameObject or its id, whose
@@ -3524,7 +3531,7 @@ normal map (sprites by default) are lit the same at any height; Lit materials ke
 3D Lit, Unity and Godot: a map made for the engine's old 2D (DirectX) behaviour needs its green
 channel flipped.
 
-### 4.11 UI: RectTransform, Text, Image, Button, Panel, Scrollbar, Progressbar, InputField
+### 4.11 UI: RectTransform, Text, Image, Button, Panel, Scrollbar, Slider, Progressbar, InputField
 
 RectTransform (GameObject) rw: `width`, `height`, `anchorPreset` (`AnchorPreset.*`),
 `anchorPointLeft/Top/Right/Bottom`, `anchorOffsetLeft/Top/Right/Bottom`,
@@ -3551,6 +3558,7 @@ UI position: use `positionXOffset`/`positionYOffset` (as in the bundled example)
 | `Panel` (Image) | `title`, `titleColor`, `titleFont`, `titleFontSize`, `headerColor`, `minWidth`, `minHeight`, `canMove`, `canResize`, `canBringToFront` | `getPanelComponent()`, `setMinSize(w,h)` |
 | `Scrollbar` (Image) | `type` (`ScrollbarType.*`), `barSize`, `step`, `barColor`, `barAlpha` | `getScrollbarComponent()`, `setBarTexture(path)` |
 | `Progressbar` (Image) | `type`, `value` (0..1), `fillColor`, `fillAlpha` | `getProgressbarComponent()`, `setFillTexture(path)` |
+| `Slider` (RectTransform; `Slider(scene)` makes Unity's children) | `value` (clamped; `onValueChanged` when it changed), `normalizedValue`, `minValue`, `maxValue`, `wholeNumbers`, `direction` (`SliderDirection.*`), `interactable`, `fillRect`, `handleRect` (entities) | `setValueWithoutNotify(v)`, `getSliderComponent()` (jasper://docs/ui) |
 | `InputField` (Image) | `text`, `disabled`, `textColor`, `textFont`, `fontSize`, `maxTextSize`, `placeholder`, `placeholderColor`, `password`, `passwordChar`, `cursorIndex`, `cursorColor`, `selectionColor`, `cursorBlink`, `cursorWidth`; on the component: `keyboardType` (`InputFieldKeyboardType.EMAIL_ADDRESS`, ...: the phone keyboard), `characterLimit` (0 = none) | `getInputFieldComponent()`, `getTextObject()`, `setSelection(...)` |
 | `OnScreenStick` (Image) | `enabled`, `mode` (`OnScreenStickMode.*`), `background`, `handle` (entities), `handleRange`, `deadZone`, `moveThreshold`, `axes` (`OnScreenStickAxes.*`), `snapX`, `snapY`, `hideWhenReleased`, `clampToArea`, `horizontalAction`, `verticalAction`, `visibility`; ro `value` (Vector2, y up), `pressed`, `pointerId`; events `onValueChanged(x, y)`, `onPress`, `onRelease` | `getOnScreenStickComponent()` |
 | `OnScreenButton` (Image) | `enabled`, `action`, `value`, `pressWhenPointerEnters`, `releaseWhenPointerLeaves`, `visibility`; ro `pressed`; events `onPress`, `onRelease` | `getOnScreenButtonComponent()` |
@@ -3562,7 +3570,8 @@ without the component adds it.
 Component structs returned by `get*Component()` expose the event objects of section 1.3 and
 some raw fields (`ButtonComponent.pressed`, `hovered` ro; `disabled` rw;
 `ProgressbarComponent.value` rw; `InputFieldComponent.text` ro). Prefer the wrapper
-properties for changes; raw component writes need the matching `needUpdate*` flag.
+properties for changes; raw component writes need the matching `needUpdate*` flag, except
+`ScrollbarComponent`, `ProgressbarComponent` and `SliderComponent`, whose field writes set it.
 A Button's `colorDisabled` defaults to Unity's disabledColor (sRGB 200, 200, 200, 128): it also
 shows under a non-interactable Canvas Group.
 
@@ -4663,6 +4672,7 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `CanvasGroupRenderMode` | `PER_ELEMENT`, `FLATTEN` |
 | `AlphaTweenTarget` | `AUTO`, `COLOR`, `CANVAS_GROUP` |
 | `ScrollbarType`, `ProgressbarType` | `VERTICAL`, `HORIZONTAL` |
+| `SliderDirection` | `LEFT_TO_RIGHT`, `RIGHT_TO_LEFT`, `BOTTOM_TO_TOP`, `TOP_TO_BOTTOM` |
 | `OnScreenStickMode` | `FIXED`, `FLOATING`, `DYNAMIC` |
 | `OnScreenStickAxes` | `BOTH`, `HORIZONTAL`, `VERTICAL` |
 | `OnScreenVisibility` | `ALWAYS`, `TOUCH_DEVICES_ONLY`, `TOUCH_SCHEME` |
