@@ -135,3 +135,19 @@ async def test_listener_reverb_zone_and_occlusion(ed: Editor):
         ed.check(audio.get("listener", {}).get("by") != "audio_listener", f"a disabled listener: the camera hears: {audio.get('listener')}")
     finally:
         await ed.call("play", action="stop")
+
+
+async def test_audio_chorus_filter_alias(ed: Editor):
+    await ed.call("create_entity", name="Doubled", type="empty")
+    added = await ed.call("add_component", entity="Doubled", component="Audio Chorus Filter")
+    ed.check_eq([a.get("effect") for a in added["added"]], ["chorus"], "the filter adds a Chorus")
+    await ed.call("undo")
+    ed.check(audio_of(await ed.call("get_entity", entity="Doubled")) is None, "one undo removes the source and filter")
+    await ed.call("redo")
+    await ed.call("set_properties", entity="Doubled", values={"audiosource": {"effects": [
+        {"type": "chorus", "params": {"delayMs": 54.2, "wet2": 0.708, "feedback": -0.5}}]}})
+    audio = audio_of(await ed.call("get_entity", entity="Doubled"))
+    fx = audio["effects"][0]
+    ed.check_eq(fx["type"], "chorus", "source effect type")
+    ed.check_eq(fx["params"]["feedback"], -0.5, "signed feedback")
+    ed.check(abs(fx["params"]["delayMs"] - 54.2) < 1e-5, f"milliseconds {fx}")
