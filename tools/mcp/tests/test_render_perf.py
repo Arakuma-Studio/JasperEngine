@@ -381,11 +381,16 @@ async def spun_frame(ed: Editor, scene: int, label: str) -> tuple[bytes, list[in
     try:
         await ed.call("wait", frames=5)
         capture = await ed.call("capture_profile", frames=10, gpu=False)
-        passes = []
-        for index in range(capture["first_frame"], capture["first_frame"] + capture["frames"]):
-            flat = await ed.call("get_cpu_profile", capture_id=capture["capture_id"], view="flat", frame=index,
-                                 filter="Render Objects", max_rows=5)
-            passes.append(sum(row["calls"] for row in flat.get("rows", []) if row["name"] == "Render Objects"))
+        # The capture is immutable. Read it in one trip while Play is still drawing.
+        first = capture["first_frame"]
+        batch = await ed.batch([
+            ("get_cpu_profile", {"capture_id": capture["capture_id"], "view": "flat", "frame": index,
+                                 "filter": "Render Objects", "max_rows": 5})
+            for index in range(first, first + capture["frames"])
+        ])
+        ed.check_eq(batch["succeeded"], 10, "all ten profiled frames were read")
+        passes = [sum(row["calls"] for row in result["structured"]["rows"] if row["name"] == "Render Objects")
+                  for result in batch["results"]]
     finally:
         await ed.call("play", action="stop")
     return shot, passes
@@ -410,7 +415,8 @@ async def test_play_updates_the_scene_once_a_frame(ed: Editor):
     for label, env in (("once", {}), ("early", {"JASPER_EDITOR_PLAY_EARLY_UPDATE": "1"})):
         async with Editor(project=ed.project, env=env, label=f"play-{label}") as run:
             opened = (await run.call("open_scene", scene="scenes/PlaySpin.scene"))["scene"]["id"]
-            await run.call("configure_game_view", aspect="16:9")
+            # Render at the size compared below instead of downsampling a full viewport.
+            await run.call("configure_game_view", resolution="640x360")
             runs[label] = await spun_frame(run, opened, label)
     (shot, passes), (before, early_passes) = runs["once"], runs["early"]
     evidence = harness.REPO / "build" / "test-results"
@@ -418,7 +424,8 @@ async def test_play_updates_the_scene_once_a_frame(ed: Editor):
     (evidence / "play-once.png").write_bytes(shot)
     (evidence / "play-early.png").write_bytes(before)
     width, height, a = pngdiff.decode(shot)
-    _, _, b = pngdiff.decode(before)
+    other_width, other_height, b = pngdiff.decode(before)
+    ed.check_eq((width, height), (other_width, other_height), "both editors drew the same size")
     differing = sum(1 for i in range(0, min(len(a), len(b)), 4) if a[i:i + 3] != b[i:i + 3])
     ed.check(len(a) == len(b) and differing == 0, f"the Game view after 20 steps differs in {differing} of {width * height} pixels")
     ed.check(early_passes and all(p == 2 for p in early_passes), f"the control: two passes a frame with the early update: {early_passes}")
