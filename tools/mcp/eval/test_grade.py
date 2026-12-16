@@ -21,7 +21,7 @@ sys.path.insert(0, str(HERE))
 import grade  # noqa: E402
 import sim_hook  # noqa: E402
 import stub_server  # noqa: E402
-from cases import CASES  # noqa: E402
+from cases import AREAS, CASES  # noqa: E402
 
 
 def stream(*blocks, result="done", subtype="success"):
@@ -46,11 +46,11 @@ class GradeTest(unittest.TestCase):
 
     def test_no_case_was_merged_into_another(self):
         # a merge that drops the "}, {" between two cases still parses: the later keys silently win
-        tree = ast.parse((Path(__file__).parent / "cases.py").read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Dict):
-                keys = [key.value for key in node.keys if isinstance(key, ast.Constant)]
-                self.assertEqual(len(keys), len(set(keys)), f"duplicate keys in the dict at line {node.lineno}")
+        for path in sorted((HERE / "case_areas").glob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Dict):
+                    keys = [key.value for key in node.keys if isinstance(key, ast.Constant)]
+                    self.assertEqual(len(keys), len(set(keys)), f"duplicate keys in {path.name}'s dict at line {node.lineno}")
 
     def test_parse(self):
         self.assertEqual([c["tool"] for c in self.trace.calls], ["editor_status", "play", "read_console"])
@@ -256,9 +256,21 @@ class HookTest(unittest.TestCase):
 
 
 class CasesTest(unittest.TestCase):
+    def test_ids_are_unique_across_areas(self):
+        seen = {}
+        for area, cases in AREAS.items():
+            for c in cases:
+                self.assertIsNone(seen.get(c["id"]), f"{c['id']} is in {seen.get(c['id'])}.py and {area}.py: rename one")
+                seen[c["id"]] = area
+
+    def test_each_area_is_in_id_order(self):
+        # a new case goes where its id sorts, not at the end: two branches adding to one area then rarely meet
+        for area, cases in AREAS.items():
+            ids = [c["id"] for c in cases]
+            for before, after in zip(ids, ids[1:]):
+                self.assertLess(before, after, f"case_areas/{area}.py: move {after} before {before} (cases sort by id)")
+
     def test_cases_are_well_formed(self):
-        ids = [c["id"] for c in CASES]
-        self.assertEqual(len(ids), len(set(ids)))
         for c in CASES:
             self.assertIn(c["kind"], {"bad", "guard", "control"}, c["id"])
             for key in ("prompt", "what_happened", "text_at_issue", "source", "checks"):

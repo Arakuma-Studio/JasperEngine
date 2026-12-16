@@ -224,6 +224,9 @@ class Builds(unittest.TestCase):
         self.assertEqual(self.plan("tools/crash/symbolicate.py").self_tests, [])
         self.assertEqual(self.plan("tools/ci/test_player_cli.py").self_tests, [])
         self.assertEqual(self.plan("tools/gen_blue_noise.py").self_tests, [])
+        # the eval's cases have no test beside them: the grader's test checks them all
+        for f in ("tools/mcp/eval/cases.py", "tools/mcp/eval/case_areas/audio_cases.py"):
+            self.assertEqual(self.plan(f).self_tests, ["tools/mcp/eval/test_grade.py"], f)
 
     def test_the_website_builds_nothing(self):
         # website/ is CI's website lane's alone (tools/ci/plan_lanes.py WEBSITE_PATHS): no build, lint or self-test
