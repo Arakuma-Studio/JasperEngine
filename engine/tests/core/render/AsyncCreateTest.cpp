@@ -37,6 +37,7 @@
 #include "lua.hpp"
 
 #include "GpuEnvironment.h"
+#include "support/AllocationCounter.h"
 #include "ImageCompare.h"
 #include "LogCapture.h"
 #include "Readback.h"
@@ -1718,7 +1719,7 @@ TEST_F(AsyncCreateGpu, DISABLED_BenchTheCompiledShaderCache){
 // A cached program's read runs on the cache's own thread: with every Background job slot taken (a
 // scene's texture decodes, a cook), it is still read and the program published while they hold the
 // lane. The whole core binary on a build machine hung on that: a scene waited for a read queued
-// behind the lane's jobs. The time is printed, not asserted
+// behind the lane's jobs. The time is printed, and a budget only under perfSlack()
 TEST_F(AsyncCreateGpu, ACachedProgramIsReadWhileTheBackgroundLaneIsFull){
     JASPER_REQUIRE_GPU();
     ASSERT_TRUE(ShaderVariantCompiler::isAvailable());
@@ -1755,6 +1756,10 @@ TEST_F(AsyncCreateGpu, ACachedProgramIsReadWhileTheBackgroundLaneIsFull){
         blocker.wait();
     EXPECT_TRUE(published && laneStillHeld) << "the cached program's read waited for the Background lane";
     std::printf("[bench] a cached program with the Background lane full: published in %.1f ms\n", ms);
+    // the time is a wall-clock budget: enforced only where perfSlack() asks (the benchmark run)
+    if (testsupport::perfSlack() > 0.0) {
+        EXPECT_LT(ms, 10000.0 * testsupport::perfSlack());
+    }
     EXPECT_EQ(SystemRender::getGpuCreationStats().cachedShaders, 1u);
     shader.destroyShader();
     EXPECT_NO_ENGINE_ERRORS();
