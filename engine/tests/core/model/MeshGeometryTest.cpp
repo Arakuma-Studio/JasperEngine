@@ -20,6 +20,7 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -93,6 +94,13 @@ TEST(MeshGeometry, RefusesArraysThatDoNotFit){
     EXPECT_NE(error.find("positions has 4 values: three a triangle"), std::string::npos) << error;
     EXPECT_FALSE(meshes.createMesh(component, {}, {}, {}, {}, {}, false, error));
     EXPECT_NE(error.find("positions is empty"), std::string::npos) << error;
+    EXPECT_FALSE(meshes.createMesh(component, kQuad, {}, {}, {}, kQuadIndices, false, error, 64, 96));
+    EXPECT_NE(error.find("dynamic = true"), std::string::npos) << error;
+    const unsigned int unsupported = std::numeric_limits<unsigned int>::max();
+    EXPECT_FALSE(meshes.createMesh(component, kQuad, {}, {}, {}, kQuadIndices, true, error, unsupported, 0));
+    EXPECT_NE(error.find("reserve.vertices"), std::string::npos) << error;
+    EXPECT_FALSE(meshes.createMesh(component, kQuad, {}, {}, {}, kQuadIndices, true, error, 0, unsupported));
+    EXPECT_NE(error.find("reserve.indices"), std::string::npos) << error;
     // the mesh is left as it was
     EXPECT_EQ(component.buffer.getCount(), 4u);
     EXPECT_EQ(component.indices.getCount(), 6u);
@@ -191,6 +199,20 @@ TEST(MeshGeometry, AReserveKeepsRoomForADynamicMeshToGrowInPlace){
     ASSERT_TRUE(small.setGeometry(kQuad, {}, {}, {}, kQuadIndices, true, error, 2, 3)) << error;
     EXPECT_EQ(smallComponent.buffer.getSize(), 4 * stride);
     EXPECT_EQ(smallComponent.indices.getSize(), 6 * sizeof(uint16_t));
+
+    // The byte sizes can both stay equal across a change in index format. The GPU binding
+    // must change from 16 to 32 bits for the wider draw.
+    ASSERT_TRUE(small.setGeometry(kQuad, {}, {}, {}, kQuadIndices, true, error, 65537, 12)) << error;
+    const size_t previousVertexBytes = smallComponent.buffer.getSize();
+    const size_t previousIndexBytes = smallComponent.indices.getSize();
+    smallComponent.loaded = true;
+    smallComponent.needReload = false;
+    many.resize(65537);
+    ASSERT_TRUE(small.setGeometry(many, {}, {}, {}, kQuadIndices, true, error, 65537, 6)) << error;
+    EXPECT_EQ(smallComponent.buffer.getSize(), previousVertexBytes);
+    EXPECT_EQ(smallComponent.indices.getSize(), previousIndexBytes);
+    EXPECT_EQ(smallComponent.indices.getStride(), sizeof(uint32_t));
+    EXPECT_TRUE(smallComponent.needReload);
 }
 
 TEST(MeshGeometry, LuaSetGeometry){

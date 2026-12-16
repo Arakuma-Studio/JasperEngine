@@ -66,6 +66,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cstddef>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -5732,6 +5733,28 @@ bool MeshSystem::createMesh(MeshComponent& mesh, const std::vector<Vector3>& pos
         }
     }
 
+    const bool wideIndices = vertexCount > (size_t)std::numeric_limits<uint16_t>::max() + 1;
+    const bool reserve = reserveVertices > 0 || reserveIndices > 0;
+    // BufferRender takes byte sizes as unsigned int. Check before changing the mesh, including
+    // on 32-bit targets where the multiplication itself could wrap.
+    constexpr size_t maxBytes = std::min<size_t>(std::numeric_limits<unsigned int>::max(), std::numeric_limits<std::ptrdiff_t>::max());
+    constexpr size_t maxVertices = maxBytes / ((3 + 2 + 3 + 4) * sizeof(float));
+    const size_t maxIndices = maxBytes / (wideIndices ? sizeof(uint32_t) : sizeof(uint16_t));
+    if (reserve){
+        if (!dynamic){
+            error = "reserve keeps room in dynamic buffers: add dynamic = true";
+            return false;
+        }
+        if (reserveVertices > maxVertices || vertexCount > maxVertices){
+            error = "reduce the vertex count and reserve.vertices to at most " + std::to_string(maxVertices);
+            return false;
+        }
+        if (reserveIndices > maxIndices || indexCount > maxIndices){
+            error = "reduce the index count and reserve.indices to at most " + std::to_string(maxIndices);
+            return false;
+        }
+    }
+
     // smooth normals from the triangles, each weighted by its area (the cross product's length)
     std::vector<Vector3> computedNormals;
     if (normals.empty()){
@@ -5785,7 +5808,6 @@ bool MeshSystem::createMesh(MeshComponent& mesh, const std::vector<Vector3>& pos
 
     // 16-bit indices as the primitives' while they reach every vertex, else 32-bit through the
     // submesh's index range (as a large OBJ)
-    const bool wideIndices = vertexCount > (size_t)std::numeric_limits<uint16_t>::max() + 1;
     Attribute* attIndex = mesh.indices.getAttribute(AttributeType::INDEX);
     if (wideIndices){
         std::vector<uint32_t> sequential;
@@ -5809,19 +5831,19 @@ bool MeshSystem::createMesh(MeshComponent& mesh, const std::vector<Vector3>& pos
     // a reserve: the buffers keep room past the data (zeros no draw reads), the room they had
     // while the data fits it (written in place below), else what the data needs, the reserve or
     // 1.5 times the room they had, whichever is largest
-    if (dynamic && (reserveVertices > 0 || reserveIndices > 0)){
+    if (reserve){
         const size_t stride = mesh.buffer.getStride();
         const size_t indexSize = mesh.indices.getStride();
         const bool sameLayout = wasDynamic && stride > 0 && indexSize > 0 && indexSize == previousIndexStride &&
                                 previousVertexBytes % stride == 0 && previousIndexBytes % indexSize == 0;
-        auto room = [](size_t needed, size_t reserved, size_t had){
+        auto room = [](size_t needed, size_t reserved, size_t had, size_t limit){
             const size_t wanted = std::max(needed, reserved);
             if (had >= wanted)
                 return had;
-            return std::max(wanted, needed > had ? had + had / 2 : (size_t)0);
+            return needed > had ? std::max(wanted, std::min(limit, had + had / 2)) : wanted;
         };
-        const size_t vertexRoom = room(vertexCount, reserveVertices, sameLayout ? previousVertexBytes / stride : 0);
-        const size_t indexRoom = room(mesh.indices.getCount(), reserveIndices, sameLayout ? previousIndexBytes / indexSize : 0);
+        const size_t vertexRoom = room(vertexCount, reserveVertices, sameLayout ? previousVertexBytes / stride : 0, maxVertices);
+        const size_t indexRoom = room(mesh.indices.getCount(), reserveIndices, sameLayout ? previousIndexBytes / indexSize : 0, maxIndices);
         if (!mesh.buffer.increase(vertexRoom * stride) && vertexRoom * stride > mesh.buffer.getSize()){
             error = "not enough memory for the reserve of " + std::to_string(vertexRoom) + " vertices";
             return false;

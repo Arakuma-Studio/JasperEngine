@@ -38,9 +38,9 @@ namespace jasperengine{
         // Unity's Mesh.vertices / normals / uv / colors / triangles (MeshSystem::createMesh): the
         // mesh's geometry from per-vertex arrays, one triangle submesh; empty arrays take
         // computed normals, uv (0, 0), white, the vertices in order. False with `error` when they
-        // do not fit together. With dynamic, a reserve keeps room for that many vertices and
-        // indices: while a later call with a reserve fits the room, the GPU buffers are written in
-        // place (only the filled bytes are sent); past it they grow to 1.5 times the room, or more
+        // do not fit together. Pass a reserve on each dynamic update to reuse GPU buffers while
+        // the data fits and the index format stays the same. When data exceeds the capacity, the buffer
+        // grows by half or enough to fit the data and reserve, whichever is larger.
         bool setGeometry(const std::vector<Vector3>& positions, const std::vector<Vector3>& normals, const std::vector<Vector2>& uvs,
                          const std::vector<Vector4>& colors, const std::vector<uint32_t>& indices, bool dynamic, std::string& error,
                          unsigned int reserveVertices = 0, unsigned int reserveIndices = 0);

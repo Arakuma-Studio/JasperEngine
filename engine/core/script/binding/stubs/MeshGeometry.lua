@@ -1,5 +1,5 @@
 ---@meta _
--- Hand-written shape of Mesh:setGeometry's argument (engine/core/script/binding/GameObjectClassesLua.cpp,
+-- Hand-written shape of Mesh:setGeometry's argument (engine/core/script/binding/GameObjectClassesLua2Meshes.cpp,
 -- MeshSystem::createMesh), appended to the generated stubs.
 
 ---A mesh's geometry from per-vertex arrays (Unity's Mesh.vertices, normals, uv, colors, triangles). Each
@@ -13,8 +13,8 @@
 ---@field dynamic? boolean # rebuilt often: the GPU buffers are rewritten in place while the counts stay (default false)
 ---@field reserve? MeshGeometryReserve # with dynamic: room kept for a geometry that grows and shrinks
 
----Room a dynamic mesh keeps (Mesh:setGeometry's reserve): while a later call with a reserve fits it, the GPU
----buffers are rewritten in place and only the filled part is sent; past it they grow to 1.5 times the room, or more
+---Pass reserve on each dynamic update to reuse GPU buffers while the data fits and the index format stays
+---the same. When the data exceeds capacity, the buffer grows by half or enough to fit the data and reserve, whichever is larger.
 ---@class MeshGeometryReserve
 ---@field vertices? integer # vertices (default: as many as given)
 ---@field indices? integer # indices, three a triangle (default: as many as given)

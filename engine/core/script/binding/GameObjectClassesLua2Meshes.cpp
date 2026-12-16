@@ -284,10 +284,6 @@ namespace {
                 }
                 reserve[f] = absent ? 0u : (unsigned int)value;
             }
-            if (!dynamic && (reserve[0] > 0 || reserve[1] > 0)){
-                lua_settop(L, table - 1);
-                throw std::runtime_error("Mesh:setGeometry: reserve keeps room in dynamic buffers: add dynamic = true");
-            }
         }else if (!lua_isnil(L, -1)){
             lua_settop(L, table - 1);
             throw std::runtime_error("Mesh:setGeometry: reserve must be a table, reserve = {vertices = 4096, indices = 8192}");
