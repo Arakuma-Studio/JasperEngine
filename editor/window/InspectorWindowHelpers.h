@@ -1,8 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The helpers more than one of the Inspector sources (InspectorWindow*.cpp) use, from
-// InspectorWindow.cpp
+// Helpers and member templates shared by the InspectorWindow translation units.
 
 #ifndef INSPECTORWINDOWHELPERS_H
 #define INSPECTORWINDOWHELPERS_H
@@ -174,7 +173,6 @@
 #include <algorithm>
 #include <unordered_set>
 #include <memory>
-// grid tilemaps (S50): the Grid and Tilemap Layer Inspectors at the end of this file
 #include "Catalog.h"
 #include "Project.h"
 #include "command/type/DeleteEntityCmd.h"
@@ -202,11 +200,11 @@ static inline std::string droppedAssetPath(editor::Project* project, const std::
                         : std::filesystem::path(path).generic_string();
 }
 
-[[maybe_unused]] static std::vector<editor::EnumEntry>& entriesAtmosphereQualityOverride = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kAtmosphereQualityOverride);
+inline std::vector<editor::EnumEntry>& entriesAtmosphereQualityOverride = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kAtmosphereQualityOverride);
 
-[[maybe_unused]] static std::vector<editor::EnumEntry>& entriesTextureFilter = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kTextureFilter, editor::reflect::enums::bit((int)TextureFilter::NEAREST) | editor::reflect::enums::bit((int)TextureFilter::LINEAR));
+inline std::vector<editor::EnumEntry>& entriesTextureFilter = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kTextureFilter, editor::reflect::enums::bit((int)TextureFilter::NEAREST) | editor::reflect::enums::bit((int)TextureFilter::LINEAR));
 
-[[maybe_unused]] static std::vector<editor::EnumEntry>& entriesEaseType = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kEaseType);
+inline std::vector<editor::EnumEntry>& entriesEaseType = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kEaseType);
 
 // S42 R7: an image assigned in the Inspector starts with its import's Filter Mode, and a Sprite or
 // Tilemap takes the import's Pixels Per Unit in the same undo step

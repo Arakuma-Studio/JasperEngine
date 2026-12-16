@@ -1,8 +1,6 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The Inspector's the scene rows: scene properties, shaders, post-processing, SSAO, HTML UI (InspectorWindow members, from InspectorWindow.cpp)
-
 #include "Log.h"
 #include "animation/ModelWear.h"
 #include "animation/ModelWearEdit.h"
@@ -168,7 +166,6 @@
 #include <algorithm>
 #include <unordered_set>
 #include <memory>
-// grid tilemaps (S50): the Grid and Tilemap Layer Inspectors at the end of this file
 #include "Catalog.h"
 #include "Project.h"
 #include "command/type/DeleteEntityCmd.h"

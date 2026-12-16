@@ -221,7 +221,6 @@
 #include <unordered_set>
 #include <memory>
 
-// grid tilemaps (S50): the Grid and Tilemap Layer Inspectors at the end of this file
 #include "Catalog.h"
 #include "Project.h"
 #include "command/type/DeleteEntityCmd.h"
@@ -2236,51 +2235,51 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         }
 
     }else if (type == RowPropertyType::Vector2){
-        if (const std::optional<bool> returned = propertyRowVector2(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowVector2(cpType, id, label, sceneProject, entities, settings, compThreshold);
     }else if (type == RowPropertyType::Vector3 || type == RowPropertyType::Direction){
-        if (const std::optional<bool> returned = propertyRowVector3(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowVector3(type, cpType, id, label, sceneProject, entities, settings, compThreshold);
     }else if (type == RowPropertyType::Vector4){
-        if (const std::optional<bool> returned = propertyRowVector4(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowVector4(cpType, id, label, sceneProject, entities, settings, compThreshold);
     }else if (type == RowPropertyType::Quat){
-        if (const std::optional<bool> returned = propertyRowQuat(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowQuat(cpType, id, label, sceneProject, entities, settings, compThreshold, zeroThreshold);
     }else if (type == RowPropertyType::Asset){
-        if (const std::optional<bool> returned = propertyRowAsset(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowAsset(cpType, id, label, sceneProject, entities, settings);
     }else if (type == RowPropertyType::String || type == RowPropertyType::MultilineString){
-        if (const std::optional<bool> returned = propertyRowString(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowString(type, cpType, id, label, sceneProject, entities, settings);
     }else if (type == RowPropertyType::StringSet && settings.stringChoices){
-        if (const std::optional<bool> returned = propertyRowStringSet(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowStringSet(cpType, id, label, sceneProject, entities, settings);
     }else if (type == RowPropertyType::Bool){
-        if (const std::optional<bool> returned = propertyRowBool(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowBool(cpType, id, label, sceneProject, entities, settings);
     }else if (type == RowPropertyType::Float || type == RowPropertyType::FloatPositive || type == RowPropertyType::Float_0_1 || type == RowPropertyType::HalfCone){
-        if (const std::optional<bool> returned = propertyRowFloat(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowFloat(type, cpType, id, label, sceneProject, entities, settings);
     }else if (type == RowPropertyType::Double || type == RowPropertyType::DoublePositive){
-        if (const std::optional<bool> returned = propertyRowDouble(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowDouble(type, cpType, id, label, sceneProject, entities, settings);
     }else if (type == RowPropertyType::LayerMask){
-        if (const std::optional<bool> returned = propertyRowLayerMask(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowLayerMask(cpType, id, label, sceneProject, entities, settings);
     }else if (type == RowPropertyType::UInt){
-        if (const std::optional<bool> returned = propertyRowUInt(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowUInt(cpType, id, label, sceneProject, entities, settings);
     }else if (type == RowPropertyType::Int){
-        if (const std::optional<bool> returned = propertyRowInt(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowInt(cpType, id, label, sceneProject, entities, settings);
     }else if (type == RowPropertyType::Color3L){
-        if (const std::optional<bool> returned = propertyRowColor3L(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowColor3L(cpType, id, label, sceneProject, entities, settings, compThreshold);
     }else if (type == RowPropertyType::Curve){
-        if (const std::optional<bool> returned = propertyRowCurve(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowCurve(cpType, id, label, sceneProject, entities, settings);
     }else if (type == RowPropertyType::Color4L){
-        if (const std::optional<bool> returned = propertyRowColor4L(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowColor4L(cpType, id, label, sceneProject, entities, settings, compThreshold);
     }else if ((type == RowPropertyType::IntSlider || type == RowPropertyType::UIntSlider) && settings.sliderValues){
-        if (const std::optional<bool> returned = propertyRowIntSlider(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowIntSlider(type, cpType, id, label, sceneProject, entities, settings);
     }else if (type == RowPropertyType::Enum && settings.enumEntries) {
-        if (const std::optional<bool> returned = propertyRowEnum(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowEnum(cpType, id, label, sceneProject, entities, settings);
     }else if (type == RowPropertyType::Ease) {
-        if (const std::optional<bool> returned = propertyRowEase(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowEase(cpType, id, label, sceneProject, entities, settings);
     }else if (type == RowPropertyType::Gradient){
-        if (const std::optional<bool> returned = propertyRowGradient(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowGradient(cpType, id, label, sceneProject, entities, settings);
     }else if (type == RowPropertyType::Font){
-        if (const std::optional<bool> returned = propertyRowFont(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowFont(cpType, id, label, sceneProject, entities, settings);
     }else if (type == RowPropertyType::Texture){
-        if (const std::optional<bool> returned = propertyRowTexture(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowTexture(cpType, id, label, sceneProject, entities, settings);
     }else if (type == RowPropertyType::TextureCube){
-        if (const std::optional<bool> returned = propertyRowTextureCube(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowTextureCube(cpType, id, label, sceneProject, entities, settings);
     }else if (type == RowPropertyType::Material){
         Material* value = nullptr;
         std::map<Entity, Material> eValue;
@@ -2357,7 +2356,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         ImVec2 arrowButtonSize = ImGui::CalcItemSize(ImVec2(0, 0), ImGui::GetFrameHeight(), ImGui::GetFrameHeight());
         ImVec2 unlinkButtonSize = arrowButtonSize;
         float frameWidth = -arrowButtonSize.x - unlinkButtonSize.x - ImGui::GetStyle().ItemSpacing.x * 2;
-        ImGui::BeginChild("textureframe", ImVec2(frameWidth, ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.y * 2), 
+        ImGui::BeginChild("textureframe", ImVec2(frameWidth, ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.y * 2),
             false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
         std::string matName = newValue.name;
@@ -2650,9 +2649,9 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         result = materialButtonGroups[id];
 
     }else if (type == RowPropertyType::LocalEntity){
-        if (const std::optional<bool> returned = propertyRowLocalEntity(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowLocalEntity(cpType, id, label, sceneProject, entities, settings);
     }else if (type == RowPropertyType::ExternalEntity){
-        if (const std::optional<bool> returned = propertyRowExternalEntity(type, cpType, id, label, sceneProject, entities, settings, result, compThreshold, zeroThreshold)) return *returned;
+        propertyRowExternalEntity(cpType, id, label, sceneProject, entities, settings);
     }
 
     if (ImGui::IsItemDeactivatedAfterEdit() || finishProperty) {
@@ -7643,4 +7642,3 @@ void editor::InspectorWindow::show(){
 
 // (here, not in a unit of their own: every Inspector unit includes the Mesh component through
 // InspectorWindow.h, and one more would rebuild with it: tools/check_fanout.py)
-

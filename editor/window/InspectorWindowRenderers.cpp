@@ -1,8 +1,6 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The Inspector's lights, shadows, probes, fog and atmosphere, cameras, terrain, textures and previews, action previews (InspectorWindow members, from InspectorWindow.cpp)
-
 #include "Log.h"
 #include "animation/ModelWear.h"
 #include "animation/ModelWearEdit.h"
@@ -179,7 +177,6 @@
 #include <algorithm>
 #include <unordered_set>
 #include <memory>
-// grid tilemaps (S50): the Grid and Tilemap Layer Inspectors at the end of this file
 #include "Catalog.h"
 #include "Project.h"
 #include "command/type/DeleteEntityCmd.h"

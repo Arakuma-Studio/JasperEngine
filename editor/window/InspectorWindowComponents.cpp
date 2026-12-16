@@ -1,8 +1,6 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The Inspector's the UI, audio, script, tilemap layer and grid components, sound preview and fonts (InspectorWindow members, from InspectorWindow.cpp)
-
 #include "Log.h"
 #include "animation/ModelWear.h"
 #include "animation/ModelWearEdit.h"
@@ -179,7 +177,6 @@
 #include <algorithm>
 #include <unordered_set>
 #include <memory>
-// grid tilemaps (S50): the Grid and Tilemap Layer Inspectors at the end of this file
 #include "Catalog.h"
 #include "Project.h"
 #include "command/type/DeleteEntityCmd.h"
@@ -1738,8 +1735,8 @@ void editor::InspectorWindow::drawScriptComponent(ComponentType cpType, ScenePro
             }
             const ScriptEntry& otherScript = otherScriptComp.scripts[i];
             // headerPath is where the properties come from, so entries not sharing it differ
-            if (refScript.type != otherScript.type || 
-                refScript.className != otherScript.className || 
+            if (refScript.type != otherScript.type ||
+                refScript.className != otherScript.className ||
                 refScript.path != otherScript.path ||
                 refScript.headerPath != otherScript.headerPath) {
                 isCommon = false;

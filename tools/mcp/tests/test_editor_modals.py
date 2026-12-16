@@ -129,9 +129,13 @@ SITES = {
     ("window/TestRunnerWindow.cpp", "Create Test Script##TestRunner"): "not driven: the Test Runner window's Create menu opens it; an agent writes Tests/<name>.test.lua as a file",
     ("lighting/LightingWindow.cpp", "Clear Baked Data?##lighting"): "not driven: the Lighting window's Bake menu opens it when the scene has baked data; bake_lighting mode clear does the same for agents",
 }
-# InspectorWindow's error boxes (InspectorWindow.cpp and the siblings its members moved to) share one
-# shape: they open when a file picker's answer is refused
-INSPECTOR_BOXES = {"window/InspectorWindow.cpp": 5, "window/InspectorWindowPropertyRow.cpp": 3, "window/InspectorWindowComponents.cpp": 2, "window/InspectorWindowRenderers.cpp": 1}
+# The Inspector's error boxes open when a file picker's answer is refused.
+INSPECTOR_BOXES = {
+    "window/InspectorWindow.cpp": 5,
+    "window/InspectorWindowPropertyRow.cpp": 3,
+    "window/InspectorWindowComponents.cpp": 2,
+    "window/InspectorWindowRenderers.cpp": 1,
+}
 
 
 async def dialog(ed: Editor):

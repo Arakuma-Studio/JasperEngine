@@ -1,8 +1,6 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The Inspector's propertyRow's per-type rows (propertyRow<Type>) (InspectorWindow members, from InspectorWindow.cpp)
-
 #include "Log.h"
 #include "animation/ModelWear.h"
 #include "animation/ModelWearEdit.h"
@@ -172,7 +170,6 @@
 #include <algorithm>
 #include <unordered_set>
 #include <memory>
-// grid tilemaps (S50): the Grid and Tilemap Layer Inspectors at the end of this file
 #include "Catalog.h"
 #include "Project.h"
 #include "command/type/DeleteEntityCmd.h"
@@ -272,8 +269,7 @@ namespace {
     }
 }
 
-// propertyRow's Vector2 rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowVector2(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowVector2(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, float compThreshold){
     Vector2* value = nullptr;
     bool difX = false;
     bool difY = false;
@@ -293,10 +289,10 @@ std::optional<bool> editor::InspectorWindow::propertyRowVector2(RowPropertyType 
     }
 
     Vector2 newValue = *value;
-bool clampNonNegativeTilePosition = cpType == ComponentType::TilemapComponent
-    && id.rfind("tiles[", 0) == 0
-    && id.size() >= 9
-    && id.compare(id.size() - 9, 9, ".position") == 0;
+    bool clampNonNegativeTilePosition = cpType == ComponentType::TilemapComponent
+        && id.rfind("tiles[", 0) == 0
+        && id.size() >= 9
+        && id.compare(id.size() - 9, 9, ".position") == 0;
 
     bool defChanged = false;
     if (defArr){
@@ -403,11 +399,9 @@ bool clampNonNegativeTilePosition = cpType == ComponentType::TilemapComponent
         ImGui::PopStyleColor();
 
     ImGui::EndGroup();
-    return std::nullopt;
 }
 
-// propertyRow's Vector3 rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowVector3(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowVector3(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, float compThreshold){
     Vector3* value = nullptr;
     bool difX = false;
     bool difY = false;
@@ -637,11 +631,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowVector3(RowPropertyType 
         ImGui::PopStyleColor();
 
     ImGui::EndGroup();
-    return std::nullopt;
 }
 
-// propertyRow's Vector4 rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowVector4(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowVector4(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, float compThreshold){
     Vector4* value = nullptr;
     bool difX = false;
     bool difY = false;
@@ -835,11 +827,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowVector4(RowPropertyType 
         ImGui::PopStyleColor();
 
     ImGui::EndGroup();
-    return std::nullopt;
 }
 
-// propertyRow's Quat rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowQuat(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowQuat(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, float compThreshold, float zeroThreshold){
     RotationOrder order = RotationOrder::ZYX;
     auto rotationHintKey = [&](Entity entity) {
         return std::to_string(sceneProject->id) + ":" + std::to_string(entity) + ":" + std::to_string(static_cast<int>(cpType)) + ":" + id;
@@ -1031,11 +1021,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowQuat(RowPropertyType typ
         ImGui::PopStyleColor();
 
     ImGui::EndGroup();
-    return std::nullopt;
 }
 
-// propertyRow's Asset rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowAsset(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowAsset(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     // an asset file reference (S04): its path, editable or dropped from the Project window,
     // kept by GUID; a missing asset shows red with its last path and stays until cleared
     AssetRef* value = nullptr;
@@ -1129,11 +1117,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowAsset(RowPropertyType ty
             }
         }
     }
-    return std::nullopt;
 }
 
-// propertyRow's String rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowString(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowString(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     std::string* value = nullptr;
     std::map<Entity, std::string> eValue;
     bool dif = false;
@@ -1237,11 +1223,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowString(RowPropertyType t
             ImGui::EndPopup();
         }
     }
-    return std::nullopt;
 }
 
-// propertyRow's StringSet rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowStringSet(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowStringSet(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     std::vector<std::string> first;
     bool dif = false, any = false;
     const std::vector<std::string>* defaults = nullptr;
@@ -1281,11 +1265,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowStringSet(RowPropertyTyp
         }
         ImGui::EndCombo();
     }
-    return std::nullopt;
 }
 
-// propertyRow's Bool rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowBool(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowBool(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     bool* value = nullptr;
     std::map<Entity, bool> eValue;
     bool dif = false;
@@ -1329,11 +1311,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowBool(RowPropertyType typ
     if (!settings.help.empty()){
         ImGui::SameLine(); helpMarker(settings.help);
     }
-    return std::nullopt;
 }
 
-// propertyRow's Float rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowFloat(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowFloat(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     float* value = nullptr;
     std::map<Entity, float> eValue;
     bool dif = false;
@@ -1417,11 +1397,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowFloat(RowPropertyType ty
     if (!settings.help.empty()){
         ImGui::SameLine(); helpMarker(settings.help);
     }
-    return std::nullopt;
 }
 
-// propertyRow's Double rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowDouble(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowDouble(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     double* value = nullptr;
     std::map<Entity, double> eValue;
     bool dif = false;
@@ -1474,11 +1452,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowDouble(RowPropertyType t
     if (!settings.help.empty()){
         ImGui::SameLine(); helpMarker(settings.help);
     }
-    return std::nullopt;
 }
 
-// propertyRow's LayerMask rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowLayerMask(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowLayerMask(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     std::map<Entity, unsigned int> eValue;
     bool dif = false;
     unsigned int* defArr = nullptr;
@@ -1555,11 +1531,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowLayerMask(RowPropertyTyp
     if (!settings.help.empty()){
         ImGui::SameLine(); helpMarker(settings.help);
     }
-    return std::nullopt;
 }
 
-// propertyRow's UInt rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowUInt(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowUInt(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     unsigned int* value = nullptr;
     std::map<Entity, unsigned int> eValue;
     bool dif = false;
@@ -1599,11 +1573,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowUInt(RowPropertyType typ
     }
     if (dif)
         ImGui::PopStyleColor();
-    return std::nullopt;
 }
 
-// propertyRow's Int rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowInt(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowInt(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     int* value = nullptr;
     std::map<Entity, int> eValue;
     bool dif = false;
@@ -1657,11 +1629,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowInt(RowPropertyType type
     }
     if (dif)
         ImGui::PopStyleColor();
-    return std::nullopt;
 }
 
-// propertyRow's Color3L rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowColor3L(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowColor3L(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, float compThreshold){
     Vector3* value = nullptr;
     std::map<Entity, Vector3> eValue;
     bool dif = false;
@@ -1707,11 +1677,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowColor3L(RowPropertyType 
             submitRowCommand(sceneProject, cpType, id);
         }
     }
-    return std::nullopt;
 }
 
-// propertyRow's Curve rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowCurve(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowCurve(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     // an animation curve (S27 R9): the Curve field, each window gesture one undo step
     Curve* value = nullptr;
     std::map<Entity, Curve> eValue;
@@ -1749,11 +1717,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowCurve(RowPropertyType ty
         }
         if (curvePhase == ui::EditPhase::Applied) finishProperty = true;
     }
-    return std::nullopt;
 }
 
-// propertyRow's Color4L rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowColor4L(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowColor4L(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, float compThreshold){
     Vector4* value = nullptr;
     std::map<Entity, Vector4> eValue;
     bool dif = false;
@@ -1799,11 +1765,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowColor4L(RowPropertyType 
             submitRowCommand(sceneProject, cpType, id);
         }
     }
-    return std::nullopt;
 }
 
-// propertyRow's IntSlider rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowIntSlider(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowIntSlider(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     int* value = nullptr;
     std::map<Entity, int> eValue;
     bool dif = false;
@@ -1877,11 +1841,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowIntSlider(RowPropertyTyp
 
     if (dif)
         ImGui::PopStyleColor();
-    return std::nullopt;
 }
 
-// propertyRow's Enum rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowEnum(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowEnum(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     int* value = nullptr;
     std::map<Entity, int> eValue;
     bool dif = false;
@@ -1974,11 +1936,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowEnum(RowPropertyType typ
     }
     if (dif)
         ImGui::PopStyleColor();
-    return std::nullopt;
 }
 
-// propertyRow's Ease rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowEase(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowEase(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     Ease* value = nullptr;
     std::map<Entity, Ease> eValue;
     bool dif = false;
@@ -2045,11 +2005,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowEase(RowPropertyType typ
     }
     if (dif)
         ImGui::PopStyleColor();
-    return std::nullopt;
 }
 
-// propertyRow's Gradient rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowGradient(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowGradient(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     // a colour gradient (S27 R12): the Gradient field, each Gradient Editor gesture one undo step
     Gradient* value = nullptr;
     std::map<Entity, Gradient> eValue;
@@ -2089,11 +2047,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowGradient(RowPropertyType
         ImGui::SameLine();
         helpMarker(settings.help);
     }
-    return std::nullopt;
 }
 
-// propertyRow's Font rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowFont(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowFont(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     FontArray* value = nullptr;
     std::map<Entity, FontArray> eValue;
     bool dif = false;
@@ -2152,11 +2108,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowFont(RowPropertyType typ
         ImGui::OpenPopup(fallbacksPopup.c_str());
     }
     drawFontFallbacksPopup(fallbacksPopup.c_str(), cpType, id, sceneProject, entities, settings.onValueChanged);
-    return std::nullopt;
 }
 
-// propertyRow's Texture rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowTexture(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowTexture(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     Texture* value = nullptr;
     std::map<Entity, Texture> eValue;
     bool dif = false;
@@ -2430,11 +2384,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowTexture(RowPropertyType 
     ImGui::EndGroup();
 
     dragDropResourcesTexture(cpType, id, sceneProject, entities);
-    return std::nullopt;
 }
 
-// propertyRow's TextureCube rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowTextureCube(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowTextureCube(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     Texture* value = nullptr;
     std::map<Entity, Texture> eValue;
     bool dif = false;
@@ -2727,11 +2679,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowTextureCube(RowPropertyT
 
     ImGui::PopID();
     ImGui::EndGroup();
-    return std::nullopt;
 }
 
-// propertyRow's LocalEntity rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowLocalEntity(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowLocalEntity(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     Entity* value = nullptr;
     std::map<Entity, Entity> eValue;
     bool different = false;
@@ -2876,11 +2826,9 @@ std::optional<bool> editor::InspectorWindow::propertyRowLocalEntity(RowPropertyT
     }
 
     ImGui::EndGroup();
-    return std::nullopt;
 }
 
-// propertyRow's ExternalEntity rows: a branch of it, whose `return x;` returns x from propertyRow
-std::optional<bool> editor::InspectorWindow::propertyRowExternalEntity(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, bool& result, float compThreshold, float zeroThreshold){
+void editor::InspectorWindow::propertyRowExternalEntity(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
     Entity* value = nullptr;
     std::map<Entity, Entity> eValue;
     std::map<Entity, uint32_t> eSceneId; // sceneId per selected entity
@@ -3091,5 +3039,4 @@ std::optional<bool> editor::InspectorWindow::propertyRowExternalEntity(RowProper
     }
 
     ImGui::EndGroup();
-    return std::nullopt;
 }
