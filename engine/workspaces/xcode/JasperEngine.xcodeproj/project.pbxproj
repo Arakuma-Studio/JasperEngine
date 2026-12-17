@@ -2654,6 +2654,7 @@
 		434F4D50F98D8F78A7190E67 /* TreeView.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D50968D771A89B440B1 /* TreeView.cpp */; };
 		434F4D505E6E0FB4F4E09C55 /* TooltipManager.h in Headers */ = {isa = PBXBuildFile; fileRef = 434F4D505ED0B96B6854EE98 /* TooltipManager.h */; };
 		434F4D5041C8580075B0CA11 /* TooltipManager.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D5000CFDEDDC79716FE /* TooltipManager.cpp */; };
+		4A534E539EEBC72AAACF6E8B /* ShaderBinaryCache.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53EEFDC3CB563B500D /* ShaderBinaryCache.cpp */; };
 		434F4D50334740514982B0F5 /* TooltipManager.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D5000CFDEDDC79716FE /* TooltipManager.cpp */; };
 		434F4D50E7FCB260EDD3C2DB /* TableView.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D50556B03334AB0014C /* TableView.cpp */; };
 		434F4D50C50BCEE1A119FB0F /* TableView.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D50556B03334AB0014C /* TableView.cpp */; };
@@ -4305,6 +4306,7 @@
 		4A534E4774A236D755C99296 /* AudioMixer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E479199D15D6008615D /* AudioMixer.cpp */; };
 		4A534E47C3AF8217E22D19F6 /* AudioMixerIO.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4765CE7C9CE0E42AC4 /* AudioMixerIO.cpp */; };
 		4A534E4746A10C8588F77C4D /* AudioMixerIO.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4765CE7C9CE0E42AC4 /* AudioMixerIO.cpp */; };
+		4A534E47F37BD34DA38AD617 /* ShaderBinaryCache.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47DE25E60CFC63D391 /* ShaderBinaryCache.h */; };
 		4A534E47CA9431D6992BFD69 /* SoloudEngineFile.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47DB43BCB03A1CEDEC /* SoloudEngineFile.cpp */; };
 		4A534E47DE9511EC092C4C67 /* SoloudEngineFile.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47DB43BCB03A1CEDEC /* SoloudEngineFile.cpp */; };
 		4A534E47694F5E4A08ECE63C /* AudioEffects.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47BE0095349F6E1099 /* AudioEffects.h */; };
@@ -4870,6 +4872,7 @@
 		4A534E47710D3CA667AFE394 /* BitmapTextCache.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47D6A78835B7D7B283 /* BitmapTextCache.cpp */; };
 		4A534E47489168141833AE26 /* BitmapTextRaster.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47D4B2D102EEF9DED1 /* BitmapTextRaster.cpp */; };
 		4A534E475119FD6969C6D5E4 /* BitmapTextRaster.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47D4B2D102EEF9DED1 /* BitmapTextRaster.cpp */; };
+		4A534E5391B4BAC149E7FEB7 /* ShaderBinaryCache.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53EEFDC3CB563B500D /* ShaderBinaryCache.cpp */; };
 		4A534E474964F91BBC729943 /* BuiltinPixelFont.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47DD9028B293E6B637 /* BuiltinPixelFont.cpp */; };
 		4A534E47470D3DA4CC9556CE /* BuiltinPixelFont.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47DD9028B293E6B637 /* BuiltinPixelFont.cpp */; };
 		4A534E47DACEC49793019016 /* FontPixelReport.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47EEDE4E6006AFE127 /* FontPixelReport.cpp */; };
@@ -10363,6 +10366,7 @@
 		4A534E4765D377C8A90FEE2C /* Localization.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = Localization.cpp; sourceTree = "<group>"; };
 		4A534E47D3194032526CE112 /* MessageFormat.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = MessageFormat.cpp; sourceTree = "<group>"; };
 		4A534E47EC2E2C87B4D75DE1 /* PluralRules.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = PluralRules.cpp; sourceTree = "<group>"; };
+		4A534E53EEFDC3CB563B500D /* ShaderBinaryCache.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ShaderBinaryCache.cpp; sourceTree = "<group>"; };
 		4A534E47264579824C6AA889 /* StringTableRuntime.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = StringTableRuntime.cpp; sourceTree = "<group>"; };
 		4A534E47213A81837C82EE4C /* DialogueRunnerComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DialogueRunnerComponent.h; sourceTree = "<group>"; };
 		4A534E4796E2C3866F22D77C /* SimulationCullingComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SimulationCullingComponent.h; sourceTree = "<group>"; };
@@ -10608,6 +10612,7 @@
 		4A534E4793E386056D74D86A /* PostProcessingProfile.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PostProcessingProfile.h; sourceTree = "<group>"; };
 		4A534E4781D348F307D3B1B7 /* PostProcessingResolve.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PostProcessingResolve.h; sourceTree = "<group>"; };
 		4A534E47A3778F4C9502DDDF /* RuntimeDecals.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RuntimeDecals.h; sourceTree = "<group>"; };
+		4A534E47DE25E60CFC63D391 /* ShaderBinaryCache.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ShaderBinaryCache.h; sourceTree = "<group>"; };
 		4A534E470E1030FCAAD74665 /* OffscreenIndicator.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = OffscreenIndicator.h; sourceTree = "<group>"; };
 		4A534E4735A7B2D5A587533B /* RenderCost.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = RenderCost.cpp; sourceTree = "<group>"; };
 		4A534E47F633029D188AEAC3 /* LoadTiming.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LoadTiming.cpp; sourceTree = "<group>"; };
@@ -13169,6 +13174,7 @@
 				5E0A1E00000000000000001D /* shadow */,
 				7162FC4125962A0E0075B97D /* BufferRender.cpp */,
 				7162FC3F25962A0E0075B97D /* BufferRender.h */,
+				4A534E47DE25E60CFC63D391 /* ShaderBinaryCache.h */,
 				71CC839926B8C4FD00EEBB93 /* FramebufferRender.cpp */,
 				71CC839826B8C4FC00EEBB93 /* FramebufferRender.h */,
 				7162FC3E25962A0E0075B97D /* ObjectRender.cpp */,
@@ -13224,6 +13230,7 @@
 				4A534E47FA1901109EC2D231 /* SSRProbeSlots.h */,
 				4A534E47E4CB01C31BC1D923 /* VulkanRobustness.h */,
 				4A534E4706670F9B31416A92 /* FrustumCull.cpp */,
+				4A534E53EEFDC3CB563B500D /* ShaderBinaryCache.cpp */,
 				4A534E4796F6995CA27FA950 /* DrawBatcher.cpp */,
 				4A534E475065F0D282851FFA /* DrawBatcher.h */,
 				4A534E47E7BE6C143B079A81 /* FrustumCull.h */,
@@ -18203,6 +18210,7 @@
 				4A534E47D924DECE71A5EA77 /* HumanoidMapIO.h in Headers */,
 				4A534E47679AB366F01EBFBF /* ModelRig.h in Headers */,
 				4A534E4790D8CA17F162E830 /* PoseAnimationIO.h in Headers */,
+				4A534E47F37BD34DA38AD617 /* ShaderBinaryCache.h in Headers */,
 				4A534E47A98F887AB972728B /* PoseAnimatorRuntime.h in Headers */,
 				4A534E47E7E989C1EE8E4762 /* PoseDofs.h in Headers */,
 				4A534E471650671540FAD6BB /* PoseFile.h in Headers */,
@@ -20559,6 +20567,7 @@
 				A6E1266199635F3E1FC4BE40 /* ObjectManager.cpp in Sources */,
 				A6E194178770F0B6D75DF7EE /* PrefabAsset.cpp in Sources */,
 				5E0A1E00000000000000000F /* CascadeFit.cpp in Sources */,
+				4A534E539EEBC72AAACF6E8B /* ShaderBinaryCache.cpp in Sources */,
 				5E0A1E000000000000000011 /* ShadowCache.cpp in Sources */,
 				5E0A1E000000000000000013 /* ShadowCasterRegistry.cpp in Sources */,
 				5E0A1E000000000000000015 /* ShadowSlotPlanner.cpp in Sources */,
@@ -22448,6 +22457,7 @@
 				4A534E47638384C30E26EFE7 /* ShakerRuntime.cpp in Sources */,
 				4A534E4725CB54339B6279C7 /* CameraFollow.cpp in Sources */,
 				4A534E4707E0059A2D9869E3 /* CameraShaker.cpp in Sources */,
+				4A534E5391B4BAC149E7FEB7 /* ShaderBinaryCache.cpp in Sources */,
 				4A534E475B2541096B24D6E9 /* ShakePresetPool.cpp in Sources */,
 				4A534E4758155DCB1F5F3A3C /* ScriptScheduler.cpp in Sources */,
 				4A534E4719BB138CE097F966 /* CoroutineClassesLua.cpp in Sources */,

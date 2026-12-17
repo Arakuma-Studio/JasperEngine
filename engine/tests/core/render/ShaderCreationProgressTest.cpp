@@ -47,6 +47,23 @@ TEST(ShaderCreationProgress, AQuickRunLogsNothing){
     EXPECT_EQ(progress.getTotal(), 40u);
 }
 
+TEST(ShaderCreationProgress, TheCacheReportIncludesProgramsReadyBeforeTheFirstFrame){
+    ShaderCreationProgress progress;
+    EXPECT_FALSE(progress.takeCacheReport(0, 0));
+    // Both programs were already published when the first frame sampled the counts.
+    EXPECT_TRUE(progress.update(1.0, 0, 0, 2, 2).empty());
+    EXPECT_EQ(progress.getTotal(), 0u) << "the loading bar never saw work pending";
+    EXPECT_TRUE(progress.takeCacheReport(2, 0));
+    EXPECT_FALSE(progress.takeCacheReport(2, 0));
+
+    ShaderCreationProgress cold;
+    EXPECT_TRUE(cold.update(1.0, 1, 0, 1).empty());
+    EXPECT_FALSE(cold.takeCacheReport(0, 1)) << "still creating";
+    EXPECT_TRUE(cold.update(1.1, 0, 0, 2).empty());
+    EXPECT_TRUE(cold.takeCacheReport(0, 2));
+    EXPECT_FALSE(cold.takeCacheReport(1, 3)) << "one report per process";
+}
+
 TEST(ShaderCreationProgress, ASlowRunLogsAtMostEveryFiveSecondsAndReadyOnce){
     ShaderCreationProgress progress;
     // 553 shaders, one every 0.25 s, at 4 frames a second: 138 s

@@ -453,7 +453,7 @@ std::unique_ptr<TitleRenderJob> TitleArtRenderer::begin(const RenderRequest& req
     for (TitleMeshReport& report : planner.title3DMeshReports()) job->addMeshReport(std::move(report));
 #endif
     planner.state()->job = job.get();
-    job->keepAlive(planner.state());
+    job->renderState = planner.state();
     job->keepAlive(svc.jobsAlive);
     job->resultSplits().liveInputsUsed = planner.liveInputsUsed;
     // a request that draws nothing (an empty region) still reports what planning found

@@ -31,6 +31,7 @@ namespace {
         {"gl_no_worker_context", "GL: no shared worker context; programs are made on the render thread (parallel or deferred)"},
         {"gl_no_compile_threads", "GL: the driver's compile threads stay off in parallel mode"},
         {"gl_no_warm_draws", "GL: the worker context never draws a new program before the frame does"},
+        {"gl_no_program_binary", "GL: programs are always compiled from source, never loaded from the compiled-shader cache"},
         {"test_tint", "tests only: the clear colour changes (the equivalence checks' red control)"},
     };
 

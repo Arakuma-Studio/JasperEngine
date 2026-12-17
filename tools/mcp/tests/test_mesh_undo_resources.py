@@ -15,6 +15,18 @@ CI = True
 KINDS = ("pipelines", "buffers", "images", "shaders")
 
 
+async def only_scene(ed: Editor, name: str) -> int:
+    """Device counts include other open scenes. An undrawn scene can release its shadow atlas
+    in the middle of the comparison (RenderSystem::tickUndrawn)."""
+    # Draw the mesh with its own buffers. Unused shared batch buffers also retire mid-test.
+    await ed.call("set_project_settings", values={"graphics.dynamic_batching": False})
+    sid = (await ed.call("create_scene", name=name, type="3D", path=f"scenes/{name}"))["scene"]["id"]
+    for scene in (await ed.call("list_scenes"))["scenes"]:
+        if scene["opened"] and scene["id"] != sid:
+            await ed.call("close_scene", scene=scene["id"], unsaved="discard")
+    return sid
+
+
 async def alive(ed: Editor, sid: int) -> dict:
     """The device's alive objects once the state is built: the Scene view drawn with its loads and
     shaders done (what a screenshot waits for), no shader or pipeline still being created, and two
@@ -94,7 +106,7 @@ async def cycle(ed: Editor, sid: int, before: dict, after: dict, what: str) -> N
 
 
 async def test_mesh_change_undo_frees_the_replaced_mesh(ed: Editor):
-    sid = (await ed.call("create_scene", name="MeshUndo", type="3D", path="scenes/MeshUndo"))["scene"]["id"]
+    sid = await only_scene(ed, "MeshUndo")
     shape = (await ed.call("create_entity", scene=sid, type="cube", name="Shape"))["entity_id"]
     await ed.call("set_mesh_geometry", scene=sid, entity=shape, shape="sphere", radius=1)
     before, after = await settled(ed, sid)
@@ -107,7 +119,7 @@ async def test_model_load_undo_frees_the_replaced_model_mesh(ed: Editor):
     one_mesh_gltf(models / "Fan5.gltf", 5)
     one_mesh_gltf(models / "Fan9.gltf", 9)
     await ed.call("sync_files", paths=["assets/models/Fan5.gltf", "assets/models/Fan9.gltf"])
-    sid = (await ed.call("create_scene", name="ModelUndo", type="3D", path="scenes/ModelUndo"))["scene"]["id"]
+    sid = await only_scene(ed, "ModelUndo")
     loaded = await ed.call("set_model", scene=sid, path="assets/models/Fan5.gltf", create={"name": "Fan"})
     model = loaded["model"]
     entity = model.get("id", model.get("entity_id")) if isinstance(model, dict) else model

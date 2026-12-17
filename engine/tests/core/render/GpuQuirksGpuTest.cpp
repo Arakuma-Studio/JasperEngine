@@ -141,6 +141,25 @@ TEST_F(GpuQuirksGpu, CompileThreadsLeverDrawsTheLitCube){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+#if defined(SOKOL_GLCORE) || defined(SOKOL_GLES3)
+TEST_F(GpuQuirksGpu, ProgramBinaryLeverDrawsTheLitCube){
+    JASPER_REQUIRE_GPU();
+    const ShaderCreationSettings kept = SokolAsyncCreate::getSettings();
+    ShaderCreationSettings settings = kept;
+    settings.cacheCompiledShaders = true;
+    SokolAsyncCreate::setSettings(settings);
+    forceQuirks({{GpuQuirk::GlNoProgramBinary, false}}, "deferred");
+    const std::vector<uint8_t> withBinaries = drawLitCube();
+    forceQuirks({{GpuQuirk::GlNoProgramBinary, true}}, "deferred");
+    EXPECT_FALSE(SokolAsyncCreate::getCacheInfo().enabled);
+    EXPECT_EQ(SokolAsyncCreate::getCacheInfo().reason, "GPU quirk gl_no_program_binary");
+    const std::vector<uint8_t> withoutBinaries = drawLitCube();
+    SokolAsyncCreate::setSettings(kept);
+    EXPECT_LE(maxDifference(withBinaries, withoutBinaries), 2);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+#endif
+
 // AC23: the comparison fails for a lever that changes the image (test_tint, the clear colour)
 TEST_F(GpuQuirksGpu, EquivalenceCheckCatchesAVisibleChange){
     JASPER_REQUIRE_GPU();

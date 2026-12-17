@@ -44,6 +44,8 @@
 
 namespace jasperengine::titleart {
 
+    class TitleJobState;
+
     constexpr int TITLE_MIN_TILE = 256;
 
     enum class StepKind : uint8_t { Cpu, Gpu };
@@ -211,6 +213,8 @@ namespace jasperengine::titleart {
         TitleSplits kept;
         std::vector<TitleProblem> found;
         std::vector<TitleMeshReport> meshes;
+        friend class TitleArtRenderer;
+        std::shared_ptr<TitleJobState> renderState;
         std::vector<std::shared_ptr<void>> held;
         bool blocked = false;
         TitleStepCosts* costModel = nullptr;

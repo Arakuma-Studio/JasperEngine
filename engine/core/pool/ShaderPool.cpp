@@ -1768,10 +1768,16 @@ namespace {
 
 void ShaderPool::updateCreationProgress(double nowSeconds){
     const GpuCreationStats stats = SystemRender::getGpuCreationStats();
-    const std::string line = shaderCreationProgress().update(nowSeconds, RuntimeShaderCompiler::getPendingCount() + stats.pendingShaders,
-                                                             stats.pendingPipelines, stats.createdShaders);
+    ShaderCreationProgress& progress = shaderCreationProgress();
+    const std::string line = progress.update(nowSeconds, RuntimeShaderCompiler::getPendingCount() + stats.pendingShaders,
+                                             stats.pendingPipelines, stats.createdShaders, stats.cachedShaders);
     if (!line.empty())
         Log::print("%s", line.c_str());
+    if (progress.takeCacheReport(stats.cachedShaders, stats.cacheMisses)){
+        Log::print("[gpu] compiled-shader cache: %llu of %llu programs loaded from the cache, %llu compiled",
+                   (unsigned long long)stats.cachedShaders, (unsigned long long)(stats.cachedShaders + stats.cacheMisses),
+                   (unsigned long long)stats.cacheMisses);
+    }
 }
 
 size_t ShaderPool::getCreatedShaderCount(){
@@ -1780,6 +1786,14 @@ size_t ShaderPool::getCreatedShaderCount(){
 
 size_t ShaderPool::getShaderCreationTotal(){
     return static_cast<size_t>(shaderCreationProgress().getTotal());
+}
+
+size_t ShaderPool::getCachedShaderCount(){
+    return static_cast<size_t>(SystemRender::getGpuCreationStats().cachedShaders);
+}
+
+void ShaderPool::clearShaderCache(){
+    SystemRender::clearShaderCache();
 }
 
 bool ShaderPool::isShaderCreationRunning(){

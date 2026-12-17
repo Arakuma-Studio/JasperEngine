@@ -140,6 +140,12 @@ namespace jasperengine{
         static size_t getShaderCreationTotal();
         // a creation run is in progress
         static bool isShaderCreationRunning();
+        // Shaders this run loaded from the compiled-shader cache instead of compiling them (Project
+        // Settings > Graphics > Shader Creation > Cache Compiled Shaders); 0 with it off
+        static size_t getCachedShaderCount();
+        // Removes the compiled-shader cache's entries of this device: the next launch compiles
+        // every shader again (and caches it anew)
+        static void clearShaderCache();
         // once a frame (Engine::updateGpuCreation): the run's counts, and its progress logged
         // when it is slow (render/ShaderCreationProgress.h)
         static void updateCreationProgress(double nowSeconds);

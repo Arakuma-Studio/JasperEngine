@@ -40,7 +40,7 @@
 
 namespace jasperengine::titleart {
 
-    // the state a job's steps share (TitleRenderJob::keepAlive holds it)
+    // the state a job's steps share (the TitleRenderJob holds it)
     class JASPERENGINE_API TitleJobState {
     public:
         TitleJobState(TitleRenderServices& services, std::shared_ptr<const TitleArtDoc> doc);

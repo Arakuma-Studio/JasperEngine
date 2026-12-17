@@ -19718,11 +19718,21 @@ void RenderSystem::forEachLoad(const std::function<void(bool, Entity, const char
     }
 #endif
 
+    // MeshSystem ran before updatePixelPerfect. On the update that starts snapping a sprite may
+    // already draw with a warm snapped program, but its next update still has to add the pivot
+    // and reload the mesh with the program for that layout.
+    const bool snappingStarted = pixelSnapVariants && std::none_of(previousPixelPerfectDrives.begin(), previousPixelPerfectDrives.end(),
+        [](const PixelPerfectDrive& drive){ return drive.snapping; });
     // Check MeshComponents
     auto meshes = scene->getComponentArray<MeshComponent>();
     for (int i = 0; i < meshes->size(); i++) {
         const MeshComponent& mesh = meshes->getComponentFromIndex(i);
         const Entity entity = meshes->getEntity(i);
+        bool awaitingPivot = false;
+        if (snappingStarted && mesh.loaded && mesh.enabled && !(mesh.batchAttributes & MeshBatchAttribute_SnapPivot)){
+            const SpriteComponent* sprite = scene->findComponent<SpriteComponent>(entity);
+            awaitingPivot = sprite && sprite->enabled;
+        }
         // nothing to load: no geometry, and no model (or its load is over: a missing or broken
         // file leaves the mesh empty for good). Not pending, as an empty UI or Lines is not; a
         // model still loading, or geometry that arrives later, is waited for (loadMesh runs then)
@@ -19731,7 +19741,7 @@ void RenderSystem::forEachLoad(const std::function<void(bool, Entity, const char
                                    mesh.numExternalBuffers == 0 && (!model || !model->needUpdateModel);
         // a mesh drawing its previous variant while the new one builds is still loading; one
         // whose load found a GPU pool full has failed (not drawn, nothing to wait for)
-        visit((mesh.loaded && !mesh.needVariantReload && !isMeshOitBuilding(mesh)) || mesh.loadFailed || mesh.loadMissingBuffer || (!mesh.loadCalled && isMeshShaderUnavailable(mesh)) ||
+        visit((mesh.loaded && !awaitingPivot && !mesh.needVariantReload && !isMeshOitBuilding(mesh)) || mesh.loadFailed || mesh.loadMissingBuffer || (!mesh.loadCalled && isMeshShaderUnavailable(mesh)) ||
               nothingToLoad || scene->findComponent<SplineExtrudeComponent>(entity) != nullptr, entity, "mesh");
     }
 

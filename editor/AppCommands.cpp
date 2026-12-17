@@ -43,6 +43,7 @@
 #include "Backend.h"
 #include "Out.h"
 #include "Engine.h"
+#include "render/SystemRender.h"
 #include "pixelart/PixelPerfectEditor.h"
 #include "util/Util.h"
 #include "util/FileDialogs.h"
@@ -115,6 +116,7 @@ void editor::App::registerCommands(){
     };
 
     bind("assets.clearShaderWarmup", [this](const CommandArgs&) { project.clearShaderWarmup(); });
+    bind("assets.clearCompiledShaderCache", [](const CommandArgs&) { SystemRender::clearShaderCache(); });
 
     auto busy = [this]() { return project.isAnyScenePlaying(); };
     auto notBusy = [busy]() { return !busy(); };

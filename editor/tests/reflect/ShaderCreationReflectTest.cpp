@@ -52,12 +52,14 @@ TEST(ShaderCreationReflect, EveryFieldRoundTrips){
     changed.recordDuringPlay = true;
     changed.includeInBuilds = false;
     changed.holdFirstScene = false;
+    changed.cacheCompiledShaders = false;
     const YAML::Node node = encodeSettings(changed);
     ASSERT_TRUE(node.IsMap());
     EXPECT_EQ(node.size(), reflect::shaderCreationStruct().fields.size()) << YAML::Dump(node);
     EXPECT_EQ(decodeSettings(node), changed);
     EXPECT_EQ(changed.engineSettings().mainThreadBudgetMs, 6.5f);
     EXPECT_FALSE(changed.engineSettings().holdFirstSceneForWarmup);
+    EXPECT_FALSE(changed.engineSettings().cacheCompiledShaders);
 }
 
 TEST(ShaderCreationReflect, TheBudgetIsClamped){
