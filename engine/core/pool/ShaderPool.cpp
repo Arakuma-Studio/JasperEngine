@@ -1773,14 +1773,10 @@ void ShaderPool::updateCreationProgress(double nowSeconds){
                                              stats.pendingPipelines, stats.createdShaders, stats.cachedShaders);
     if (!line.empty())
         Log::print("%s", line.c_str());
-    // the first creation run of the process (a game's start): what the compiled-shader cache gave,
-    // once, however quick the run was
-    static bool cacheReported = false;
-    if (!cacheReported && !progress.isRunning() && progress.getTotal() > 0 && (stats.cachedShaders > 0 || stats.cacheMisses > 0)){
-        cacheReported = true;
+    if (progress.takeCacheReport(stats.cachedShaders, stats.cacheMisses)){
         Log::print("[gpu] compiled-shader cache: %llu of %llu programs loaded from the cache, %llu compiled",
-                   (unsigned long long)progress.getCached(), (unsigned long long)progress.getCreated(),
-                   (unsigned long long)(progress.getCreated() - std::min(progress.getCreated(), progress.getCached())));
+                   (unsigned long long)stats.cachedShaders, (unsigned long long)(stats.cachedShaders + stats.cacheMisses),
+                   (unsigned long long)stats.cacheMisses);
     }
 }
 

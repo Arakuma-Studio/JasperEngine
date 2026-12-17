@@ -69,6 +69,15 @@ namespace jasperengine {
             return line;
         }
 
+        // The separate, once-per-process cache summary uses its own counters. The worker may
+        // have finished before update ever saw a pending program, leaving the bar's total at zero.
+        bool takeCacheReport(uint64_t hits, uint64_t misses){
+            if (cacheReported || running || (hits == 0 && misses == 0))
+                return false;
+            cacheReported = true;
+            return true;
+        }
+
         // the current run's (the last run's once nothing is pending; 0 before any)
         uint64_t getCreated() const { return created; }
         uint64_t getTotal() const { return total; }
@@ -78,6 +87,7 @@ namespace jasperengine {
     private:
         bool running = false;
         bool logged = false;
+        bool cacheReported = false;
         double startSeconds = 0.0;
         double lastLineSeconds = 0.0;
         uint64_t runStartCreated = 0;
