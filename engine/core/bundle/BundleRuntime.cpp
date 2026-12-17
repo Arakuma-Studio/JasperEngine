@@ -96,7 +96,8 @@ namespace {
             std::vector<unsigned char> bytes;
             if (!session.layers.back()->readCopy(served.bundle, key, bytes)) return false;
             out.bundle = served.bundle;
-            out.identity = key + "#" + served.file->sha256;
+            out.identity = key + "#";
+            out.identity.append(table.luaHash(key, served));
             out.bytes.assign(bytes.begin(), bytes.end());
             return true;
         }
