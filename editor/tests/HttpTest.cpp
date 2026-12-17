@@ -19,6 +19,7 @@
 #include "script/AsyncOwner.h"
 #include "texture/TextureData.h"
 #include "thread/MainThreadQueue.h"
+#include "util/Sha256.h"
 #include "log/Logger.h"
 
 #include <gtest/gtest.h>
@@ -618,6 +619,46 @@ TEST_F(HttpTest, DownloadResumesAndKeepsPartials) {
     EXPECT_GT(fs::file_size(root / "data" / "r" / "k.bin.part"), 0u);
     EXPECT_EQ(scriptdata::readFile(root / "data" / "r" / "k.bin.part.meta"), "\"t1\"\n");
     EXPECT_FALSE(fs::exists(root / "data" / "r" / "k.bin"));
+}
+
+TEST_F(HttpTest, LuaChecksTheWholeDownloadBeforeReplacingTheFile) {
+    const fs::path file = root / "data" / "bundles" / "bonus.jbundle";
+    const fs::path part = file.string() + ".part";
+    const fs::path meta = part.string() + ".meta";
+    const std::string bytes = TestHttpServer::pattern(300000);
+    const std::string sha = sha256Hex(bytes);
+    scriptdata::writeFile(file, "installed");
+    auto download = [&](const std::string& path, const std::string& digest) {
+        ASSERT_EQ(lua("received = nil; Http.download('" + server->url(path) + "', 'data://bundles/bonus.jbundle', "
+                      "{resume=true, keepPartial=true, expectedSha256='" + digest + "'}, function(r) received = r end)"), "");
+        ASSERT_TRUE(waitFor([&] { return luaTrue("received ~= nil"); }));
+    };
+
+    // HTTP success can still deliver a shorter file than the catalog describes.
+    ASSERT_NO_FATAL_FAILURE(download("/bytes/1000", sha));
+    EXPECT_EQ(luaValue("received.status"), "200");
+    EXPECT_EQ(luaValue("received.ok"), "false");
+    EXPECT_EQ(luaValue("received.errorCode"), "checksum");
+    EXPECT_EQ(scriptdata::readFile(file), "installed");
+    EXPECT_FALSE(fs::exists(part));
+    EXPECT_FALSE(fs::exists(meta));
+
+    // The suffix is right in both responses. Only the second prefix belongs to the file.
+    for (bool valid : {false, true}) {
+        scriptdata::writeFile(part, valid ? bytes.substr(0, 1000) : std::string(1000, 'x'));
+        scriptdata::writeFile(meta, "\"v1\"\n");
+        ASSERT_NO_FATAL_FAILURE(download("/bytes/300000", sha));
+        EXPECT_EQ(luaValue("received.status"), "206");
+        EXPECT_EQ(luaValue("received.ok"), valid ? "true" : "false");
+        EXPECT_EQ(luaValue("received.errorCode"), valid ? "" : "checksum");
+        EXPECT_EQ(scriptdata::readFile(file), valid ? bytes : "installed");
+        EXPECT_FALSE(fs::exists(part));
+        EXPECT_FALSE(fs::exists(meta));
+    }
+
+    ASSERT_NO_FATAL_FAILURE(download("/bytes/1000", ""));
+    EXPECT_EQ(luaValue("received.errorCode"), "file");
+    EXPECT_EQ(scriptdata::readFile(file), bytes);
 }
 
 TEST_F(HttpTest, OneDownloadPerFile) {
