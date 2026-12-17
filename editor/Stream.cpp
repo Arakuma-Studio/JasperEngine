@@ -3183,6 +3183,8 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (project->getBuildMethod() != "auto") exportNode["method"] = project->getBuildMethod();
         if (project->isPackContent()) exportNode["pack"] = true;
         if (!project->isStripEngineCode()) exportNode["stripEngineCode"] = false;
+        // written only when set: a project without it saves as it was
+        if (!project->getAlwaysIncludeModules().empty()) exportNode["alwaysIncludeModules"] = project->getAlwaysIncludeModules();
         // content-bundles R50, R55, R19: written only when set, so a project without them saves as it was
         if (project->isProtectContent()) exportNode["protectContent"] = true;
         if (project->isStripLuaLineNumbers()) exportNode["stripLuaLineNumbers"] = true;
@@ -4451,6 +4453,13 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         }
         project->setPackContent(exportNode["pack"] && exportNode["pack"].as<bool>());
         project->setStripEngineCode(!exportNode["stripEngineCode"] || exportNode["stripEngineCode"].as<bool>());
+        // every id as written, an unknown one too (the build and Project Settings say it is unknown)
+        std::vector<std::string> alwaysIncludeModules;
+        if (exportNode["alwaysIncludeModules"] && exportNode["alwaysIncludeModules"].IsSequence()) {
+            for (const YAML::Node& item : exportNode["alwaysIncludeModules"])
+                if (item.IsScalar()) alwaysIncludeModules.push_back(item.as<std::string>());
+        }
+        project->setAlwaysIncludeModules(alwaysIncludeModules);
         // absent: off, and Apply Updates At Next Start (every project before content-bundles)
         project->setProtectContent(exportNode["protectContent"] && YamlNumbers::as<bool>(exportNode["protectContent"]));
         project->setStripLuaLineNumbers(exportNode["stripLuaLineNumbers"] && YamlNumbers::as<bool>(exportNode["stripLuaLineNumbers"]));

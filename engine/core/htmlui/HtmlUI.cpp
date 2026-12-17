@@ -62,8 +62,8 @@ namespace {
             const std::string source = document ? document->GetSourceURL() : std::string();
             if (warned.insert(source).second) {
                 Log::warn("[HTML UI] the video module is not compiled into this build (JASPERENGINE_VIDEO is off): <video> in %s draws nothing. "
-                          "The export keeps the module when the shipped files show a video use; Project Settings > Player > Strip Engine Code "
-                          "off keeps every module",
+                          "The export keeps the module when the shipped files show a video use; Project Settings > Player > Always Include "
+                          "Modules > Video keeps it in every build (Strip Engine Code off keeps every module)",
                           source.empty() ? "an element a script created" : source.c_str());
             }
             (void)attributes;

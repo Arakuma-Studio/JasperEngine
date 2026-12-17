@@ -7644,6 +7644,7 @@ void editor::Project::resetConfigs() {
     packContent = false;
     includeTests = false;
     stripEngineCode = true;
+    alwaysIncludeModules.clear();
     assetStripping = AssetStrippingSettings();
     targetPlatforms = allTargetPlatforms;
     downloadBudgetMB = {};
