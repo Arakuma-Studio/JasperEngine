@@ -188,7 +188,10 @@ namespace {
             auto it = cache.find(key);
             if (it != cache.end()) return &it->second;
             TitleCheckImage image;
-            if (!ctx.render(request, image, error)) return nullptr;
+            ctx.renderKey = key;
+            const bool rendered = ctx.render(request, image, error);
+            ctx.renderKey.clear();
+            if (!rendered) return nullptr;
             return &(cache[key] = std::move(image));
         }
         const TitleCheckImage* base(std::string& error) { return get("base", request(), error); }

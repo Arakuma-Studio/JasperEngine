@@ -100,6 +100,7 @@ TEST(FallbackParityCheckTest, WaitingForTheFallbackKeepsBothIndependentDraws) {
         int draws = 0, isolated = 0, fallback = 0;
         context.render = [&](const titleart::RenderRequest& request, TitleCheckImage& out, std::string& error) {
             if (request.testFlags & titleart::TITLE_ART_TEST_NO_FLOAT_TARGETS) {
+                EXPECT_EQ(context.renderKey, "rgba8");
                 if (++fallback == 1) {
                     error = "not_ready: the fallback program is being built";
                     return false;
@@ -122,6 +123,7 @@ TEST(FallbackParityCheckTest, WaitingForTheFallbackKeepsBothIndependentDraws) {
         EXPECT_EQ(draws, 3) << "two fresh draws and a separate base for the fallback comparison";
         EXPECT_EQ(isolated, different ? 2 : 0) << "only a mismatch needs two draws of the layer";
         EXPECT_EQ(fallback, 2);
+        EXPECT_TRUE(context.renderKey.empty());
     }
 }
 

@@ -92,6 +92,8 @@ namespace jasperengine::editor {
         std::function<bool(const std::string& path, const std::string& guid)> assetExists;
         // the pixel checks' renders of this context, shared by its checks (TitleArtBuiltinChecks)
         std::shared_ptr<void> renders;
+        // Set only inside a cached render. A frame task can resume that exact image.
+        std::string renderKey;
     };
 
     struct TitleCheckResult {
