@@ -2,7 +2,8 @@
 # tools/ci/mcp_shard.sh <shard-id> <plan-dir>: one CI MCP shard (contract C2; CI design §8.2, §9).
 #
 # Runs <plan-dir>/mcp-plan/plan-<shard-id>.json (tools/ci/plan_lanes.py, tools/mcp/shard.py plan) in
-# the Linux image against build/linux/editor-install, -j 2, without the uncommitted default fixture
+# the Linux image against build/linux/editor-install, at the plan's "workers" editors (-j; 2 when it has
+# none, MCP_WORKERS overrides), without the uncommitted default fixture
 # (the CI suite needs none: run_tests.py's ci_files guard), with the MCP suite's slow opt-ins on (the
 # real player builds), then gates the results with tools/ci/mcp_gate.py. Writes
 # build/test-results/mcp.json and build/test-results/mcp-test-seconds.json.
