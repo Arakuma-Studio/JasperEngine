@@ -15,6 +15,7 @@
 #include "util/BuildGlob.h"
 
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -73,8 +74,8 @@ namespace jasperengine::editor {
         // content-bundles R8, R11: a build that ships bundles ships only their files (project-
         // relative; a folder is kept while it holds one of them), whatever their type. Every stage
         // that asks leftOutReason honours it, so no stage is forked for bundles.
-        void restrictTo(const std::string& bundles, std::set<std::string> files);
-        bool restricted() const { return restriction != nullptr; }
+        static AssetStrippingPlan forBundles(const AssetStrippingSettings& settings, const std::string& bundles, std::set<std::string> files);
+        bool restricted() const { return restriction.has_value(); }
         // true when a restriction leaves the file out
         bool outsideRestriction(const std::string& projectRelative) const;
 
@@ -103,15 +104,11 @@ namespace jasperengine::editor {
         };
 
     private:
-        struct Restriction {
-            std::string bundles;
-            std::set<std::string> files;
-        };
         AssetStrippingSettings settings;
         std::string assetsDir;
         std::set<std::string> kept;
         std::vector<RuntimePathKept> runtimeKept;
-        std::shared_ptr<const Restriction> restriction;
+        std::optional<std::string> restriction;
     };
 
 }

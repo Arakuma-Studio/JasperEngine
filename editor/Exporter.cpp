@@ -5512,9 +5512,10 @@ bool editor::Exporter::planAssetStripping() {
     auto plannedFuture = planned.get_future();
     editor::getEditorHost().enqueueMainThreadTask([this, &planned]() {
         try {
-            strippingPlan = AssetStrippingPlan::make(*project);
-            // content-bundles R8, R11: a cook of bundles ships their files only, at every stage
-            if (bundleCook) strippingPlan.restrictTo(bundleCook->label(), bundleCook->files);
+            // BundleClosure already applied stripping and followed Lua patterns and Extra Paths.
+            // A second, project-wide walk per cook can discard files only the bundle reaches.
+            strippingPlan = bundleCook ? AssetStrippingPlan::forBundles(project->getAssetStripping(), bundleCook->label(), bundleCook->files)
+                                       : AssetStrippingPlan::make(*project);
             planned.set_value();
         } catch (...) {
             planned.set_exception(std::current_exception());

@@ -12,6 +12,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <system_error>
@@ -135,13 +136,15 @@ namespace jasperengine::editor {
         }
 
         // a Desktop export's asset copy into targetDir/project/assets; the export's error on failure
-        static bool copyAssets(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error) {
+        static bool copyAssets(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error,
+                               const std::shared_ptr<const BundleCook>& cook = {}) {
             exporter.project = project;
             exporter.settings = project;
             exporter.config.mode = ExportMode::Desktop;
             exporter.config.assetsDir = project->getAssetsPath();
             exporter.config.targetDir = targetDir;
-            const bool ok = exporter.copyAssets();
+            exporter.bundleCook = cook;
+            const bool ok = (!cook || exporter.planAssetStripping()) && exporter.copyAssets();
             error = exporter.getProgress().errorMessage;
             return ok;
         }
