@@ -23,7 +23,7 @@ namespace jasperengine {
     // heard now (wet is passed apart).
     namespace EffectFilters {
         using ParamValue = std::function<float(const AudioEffectParamInfo&)>;
-        // a filter of a type a source can hold (lowpass .. bassboost) set to the values; null for
+        // a filter of a type a source can hold set to the values; null for
         // the others (the mixer makes duck and limiter itself)
         std::unique_ptr<SoLoud::Filter> make(AudioEffectType type, const ParamValue& value, float sampleRate);
         // what each SoLoud attribute gets now: the values clamped, with the A5 rule (a low-pass at
@@ -31,6 +31,8 @@ namespace jasperengine {
         std::vector<float> attributes(AudioEffectType type, const ParamValue& value, float wet, float sampleRate);
         // whether the A5 rule leaves an effect off at these values (a filter at its off value)
         bool atOffValue(AudioEffectType type, const ParamValue& value, float sampleRate);
+        // longest modulated delay, in seconds, for the voice tail
+        double chorusDelay(float delayMs, float depth);
         // every filter made, by the mixer or a source (AudioMixer::getDebugCounters)
         void countBuild();
         unsigned int builds();
