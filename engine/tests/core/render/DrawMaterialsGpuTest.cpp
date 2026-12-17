@@ -37,25 +37,35 @@
 #include "object/Mesh.h"
 #include "object/Model.h"
 #include "object/Primitive.h"
+#include "pool/TextureDataPool.h"
 #include "pool/TexturePool.h"
+#include "render/SystemRender.h"
 #include "shader/ShaderGlobals.h"
 #include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "subsystem/RenderSystem.h"
+#include "texture/CookedTextures.h"
+#include "texture/Ktx2.h"
 #include "texture/Texture.h"
 
 #include "GpuEnvironment.h"
 #include "LogCapture.h"
 #include "Readback.h"
 #include "TempDir.h"
+#include "TextureLoadTestAccess.h"
+#include "support/AsyncReceipts.h"
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
+#include <future>
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace DrawMaterialsGpuTest_cpp {
@@ -801,6 +811,192 @@ TEST_F(ShaderVariantGpu, LibraryShaderMainTextureTakesTheBaseColourTexture){
     pixel = at(Vector3(0.0f, 0.0f, 0.0f));
     EXPECT_GT(pixel.g, 200);
     EXPECT_LT(pixel.b, 40) << "the shader's own texture wins";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // A mobile cook on a GPU with no ASTC. Hold the worker after the file read, so the first
+    // frame must return with the texture still pending, even on a very fast machine.
+    struct HeldAstcDecode {
+        TempDir dir;
+        const bool async = Engine::isAsyncLoading();
+        const bool hadOverride = SystemRender::hasTextureFormatSupportOverride();
+        const TextureFormatSupport original = SystemRender::getTextureFormatSupport();
+        const std::string source;
+        std::promise<void> release;
+        std::shared_ptr<std::atomic<int>> decodes = std::make_shared<std::atomic<int>>(0);
+
+        explicit HeldAstcDecode(const std::string& path): source(path){
+            // The pool outlives each test. Stop earlier requests before counting our own.
+            TextureDataPool::markSceneSwitch();
+            TextureDataPool::cancelUnaskedLoads();
+
+            // One LDR void-extent block, opaque red (TextureFallback).
+            const std::vector<uint8_t> block = {0xfc, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                                                0xff, 0xff, 0, 0, 0, 0, 0xff, 0xff};
+            Ktx2::WriteDesc desc;
+            desc.format = GpuTextureFormat::ASTC_6x6;
+            // Keep a 36px tail in front of the 72px image. A synchronous load needs both.
+            desc.width = desc.height = 72;
+            std::vector<uint8_t> pixels;
+            for (int i = 0; i < 12 * 12; i++)
+                pixels.insert(pixels.end(), block.begin(), block.end());
+            desc.levels.push_back(pixels);
+            desc.levels.emplace_back(pixels.data(), pixels.size() / 4);
+            std::vector<uint8_t> file;
+            std::string error;
+            EXPECT_TRUE(Ktx2::write(desc, file, error)) << error;
+            CookedTextureEntry entry;
+            entry.file = dir.write("red.ktx2", std::string(file.begin(), file.end())).generic_string();
+            entry.format = "ASTC_6x6";
+            entry.width = entry.height = 72;
+            entry.levels = 2;
+            entry.bytes = file.size();
+            entry.tailBytes = file.size() - pixels.size();
+            CookedTextures::setProvider([entry, path](const std::string& name, CookedTextureEntry& out){
+                if (name != path)
+                    return false;
+                out = entry;
+                return true;
+            }, "mobile");
+            TextureFormatSupport support = original;
+            support.set(desc.format, false);
+            SystemRender::setTextureFormatSupportOverride(&support);
+            Engine::setAsyncLoading(false);
+            const auto frame = std::this_thread::get_id();
+            jasperengine::test::setTextureDecodeHook([path, frame, count = decodes, gate = release.get_future().share()](const std::string& image){
+                if (image != path)
+                    return;
+                if (std::this_thread::get_id() == frame){
+                    *count = -1;
+                    return;
+                }
+                ++*count;
+                gate.wait();
+            });
+        }
+
+        ~HeldAstcDecode(){
+            // A broken promise opens the gate too, including on an assertion failure.
+            release = std::promise<void>();
+            jasperengine::test::setTextureDecodeHook(nullptr);
+            Engine::setAsyncLoading(async);
+            SystemRender::setTextureFormatSupportOverride(hadOverride ? &original : nullptr);
+            CookedTextures::setProvider(nullptr, "");
+        }
+
+        void start(Primitive& plane){
+            plane.createPlane(6.0f, 6.0f);
+            plane.setReceiveLights(false);
+            Material material = plane.getMaterial();
+            material.shader = "library:unlit";
+            material.shaderTextures.emplace_back("u_baseTexture", Texture(source));
+            plane.setMaterial(material);
+            const Texture& texture = material.shaderTextures.front().second;
+            const uint32_t before = Texture::getLoadingAnswerCount();
+            ASSERT_TRUE(GpuEnvironment::runFrames([&](){
+                return texture.isReady() || (decodes->load() != 0 && Texture::getLoadingAnswerCount() != before);
+            }));
+            ASSERT_EQ(decodes->load(), 1) << "the draw decoded the image itself";
+            EXPECT_FALSE(texture.isReady());
+            EXPECT_TRUE(TextureDataPool::isLoading(texture.getId()));
+            EXPECT_FALSE(Engine::isAsyncLoading());
+        }
+    };
+}
+
+// #1274: HOME can arrive while a cold shader texture is being decoded. Even with synchronous
+// resource loads, the mesh can wait for another frame and a scene switch can drop the work.
+TEST_F(ShaderVariantGpu, AShaderAstcFallbackLetsTheFrameAndPauseFinish){
+    JASPER_REQUIRE_GPU();
+    Primitive plane(&scene);
+    HeldAstcDecode held("shader/pause.png");
+    ASSERT_NO_FATAL_FAILURE(held.start(plane));
+    Engine::systemPause();
+    TextureDataPool::markSceneSwitch();
+    EXPECT_EQ(TextureDataPool::cancelUnaskedLoads(), 1u);
+    EXPECT_FALSE(TextureDataPool::isLoading(held.source));
+    EXPECT_GT(TextureLoadTestAccess::stoppingCount(), 0u);
+    // A view loss can follow a pause. The pool must cancel the pending join without
+    // waiting for this worker to finish decoding or for a frame to take the result.
+    TextureDataPool::requestShutdown();
+    EXPECT_EQ(TextureLoadTestAccess::stoppingCount(), 0u);
+    TextureDataPool::cancelShutdown();
+    Engine::systemResume();
+    Engine::systemFocusChanged(true);
+    Engine::systemFocus(true);
+    held.release.set_value();
+    // The mesh asks again. The stopped job must not publish over the new one.
+    ASSERT_TRUE(settle());
+    EXPECT_EQ(held.decodes->load(), 2);
+    const DrawPixel pixel = at(Vector3(0.0f, 0.0f, 0.0f));
+    EXPECT_GT(pixel.r, 200);
+    EXPECT_LT(pixel.g, 40);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(ShaderVariantGpu, ASynchronousReaderTakesTheShaderAstcDecode){
+    JASPER_REQUIRE_GPU();
+    Primitive plane(&scene);
+    HeldAstcDecode held("shader/shared.png");
+    ASSERT_NO_FATAL_FAILURE(held.start(plane));
+    // The worker has the bytes. A second read of the same id would now fail.
+    ASSERT_TRUE(std::filesystem::remove(held.dir.file("red.ktx2")));
+    held.release.set_value();
+    Texture reader(held.source);
+    const TextureLoadResult result = reader.load();
+    ASSERT_EQ(result.state, ResourceLoadState::Finished) << result.errorMessage;
+    ASSERT_TRUE(result.data);
+    EXPECT_EQ(result.data->at(0).getGpuFormat(), GpuTextureFormat::RGBA8);
+    EXPECT_EQ(result.data->at(0).getWidth(), 72);
+    ASSERT_TRUE(settle());
+    EXPECT_EQ(held.decodes->load(), 1);
+    EXPECT_TRUE(reader.isReady());
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// An async read started with the 36px tail. Turning async off before taking it must
+// finish this image, leaving neither a short result nor a second copy in the queue.
+TEST_F(ShaderVariantGpu, ASynchronousReaderFinishesTheAsyncAstcMips){
+    JASPER_REQUIRE_GPU();
+    HeldAstcDecode held("shader/mips.png");
+    Texture streamed(held.source);
+    Engine::setAsyncLoading(true);
+    ASSERT_EQ(streamed.load().state, ResourceLoadState::Loading);
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return held.decodes->load() == 1; }));
+    Engine::setAsyncLoading(false);
+    held.release.set_value();
+    Texture reader(held.source);
+    const TextureLoadResult result = reader.load();
+    ASSERT_EQ(result.state, ResourceLoadState::Finished) << result.errorMessage;
+    ASSERT_TRUE(result.data);
+    EXPECT_EQ(result.data->at(0).getWidth(), 72);
+    EXPECT_EQ(result.data->at(0).getLevels().size(), 2u);
+    TextureDataPool::markSceneSwitch();
+    EXPECT_EQ(TextureDataPool::cancelUnaskedLoads(), 0u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// The other order: a loading thread is already reading this file when the draw asks.
+TEST_F(ShaderVariantGpu, AShaderCanWaitAFrameForASynchronousAstcReader){
+    JASPER_REQUIRE_GPU();
+    HeldAstcDecode held("shader/first.png");
+    TextureLoadResult result;
+    std::atomic<bool> done{false};
+    std::thread reader([&](){
+        result = TextureDataPool::loadFromFile(held.source, {held.source}, 1);
+        done = true;
+    });
+    EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return held.decodes->load() != 0 || done.load(); }));
+    Primitive plane(&scene);
+    held.start(plane);
+    EXPECT_FALSE(done.load());
+    held.release.set_value();
+    reader.join();
+    ASSERT_EQ(result.state, ResourceLoadState::Finished) << result.errorMessage;
+    ASSERT_TRUE(settle());
+    EXPECT_EQ(held.decodes->load(), 1);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

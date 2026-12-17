@@ -74,6 +74,7 @@
 #include "command/type/AssetStrippingSettingsCmd.h"
 #include "command/type/ProjectSettingsValuesCmd.h"
 #include "export/AssetStripping.h"
+#include "player/PlayerModules.h"
 #include "navigation/NavigationSettingsCmd.h"
 #include "titleart/TitleArtSettingsCmd.h"
 #include "titleart/localisation/TitleLanguageNames.h"
@@ -89,6 +90,7 @@
 #include "asset/ExcludedFolders.h"
 
 #include <algorithm>
+#include <map>
 #include <array>
 #include <fstream>
 #include <iterator>
@@ -607,6 +609,41 @@ static void drawSizeBudgetRows(Project* project) {
     }
     if (changed) applySizeBudgetValue(project, "player.size_budgets", sizebudget::toJson(rows),
                                       removed >= 0 ? "Remove Size Budget" : "Edit Size Budgets");
+}
+
+// Always Include Modules: one check per module the export can leave out, an unknown id kept as written
+// until it is unchecked; every toggle one step of the project history. Nothing to choose while Strip
+// Engine Code is off (every module ships then)
+static void drawAlwaysIncludeModules(Project* project, bool stripEngineCode) {
+    static const std::map<std::string, const char*> labels = {
+        {"htmlui", "HTML UI"}, {"video", "Video"}, {"runtimeshaders", "Runtime Shader Compiler"}, {"physics3d", "3D Physics"},
+        {"physics2d", "2D Physics"}, {"navigation", "Navigation"}, {"soundlayer", "Sound Layer"}, {"noise", "Noise Graphs"},
+        {"voxel", "Voxel Volumes"}, {"terrainworld", "Terrain Worlds"}, {"terrainedit", "Runtime Terrain Edits"},
+        {"titleart", "Title Art"}, {"dialogue", "Dialogue"}, {"inputscripts", "Input Scripts"}, {"vfx", "Visual Effects"},
+        {"bundles", "Content Bundles"}};
+    const std::vector<std::string> listed = project->getAlwaysIncludeModules();
+    std::vector<std::string> rows = player::allModules();
+    for (const std::string& id : listed)
+        if (std::find(rows.begin(), rows.end(), id) == rows.end()) rows.push_back(id);
+    if (!stripEngineCode) ImGui::TextDisabled("Strip Engine Code is off: every module is kept.");
+    ImGui::BeginDisabled(!stripEngineCode);
+    std::vector<std::string> next = listed;
+    bool changed = false;
+    std::string step;
+    for (const std::string& id : rows) {
+        auto label = labels.find(id);
+        const std::string text = label != labels.end() ? std::string(label->second) : id + " (unknown module)";
+        bool on = std::find(listed.begin(), listed.end(), id) != listed.end();
+        if (ImGui::Checkbox((text + "##AlwaysInclude_" + id).c_str(), &on)) {
+            if (on) next.push_back(id);
+            else next.erase(std::remove(next.begin(), next.end(), id), next.end());
+            changed = true;
+            step = std::string(on ? "Always Include " : "Stop Always Including ") + text;
+        }
+        UIProbe::item("player.always_include_modules." + id);
+    }
+    ImGui::EndDisabled();
+    if (changed) applySizeBudgetValue(project, "player.always_include_modules", mcp::Json(next), step.c_str());
 }
 
 // Width the value widget gives up so the marker fits beside it.
@@ -2126,6 +2163,13 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 endSettingsRow("Builds leave out the engine modules nothing in the project uses (HTML UI, video, the runtime shader "
                                "compiler, 3D or 2D physics): a smaller player that behaves the same. Build Settings shows what is kept and "
                                "why. Turn it off for a script that builds engine names at runtime from pieces.");
+            }
+            if (settingsui::beginRow("player.always_include_modules")) {
+                projectBeginSettingsRow("Always Include Modules");
+                drawAlwaysIncludeModules(m_project, m_stripEngineCode);
+                endSettingsRow("Modules every build keeps though nothing the build ships reaches them: a script that names an "
+                               "engine feature in a way the build cannot see. A module its own setting turns off (3D Physics, "
+                               "Runtime Shader Compilation ...) stays off, and the build says so.");
             }
             if (settingsui::beginRow("player.size_budgets")) {
                 projectBeginSettingsRow("Size Budgets");
