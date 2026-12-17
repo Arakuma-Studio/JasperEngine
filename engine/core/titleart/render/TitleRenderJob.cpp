@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "TitleRenderJob.h"
+#include "TitlePlanner.h"
 
 #include <algorithm>
 #include <chrono>
@@ -64,6 +65,12 @@ uint32_t TitleRenderJob::nextStepCostUs() const {
 bool TitleRenderJob::step(const StepBudget& budget, StepReport* report) {
     StepReport local;
     blocked = false;
+    // Readiness can request a shader on the new device. Fail the old job before
+    // it queues that work or waits for a cache read for targets it can no longer use.
+    if (renderState && failure.empty() && next < steps.size() && !renderState->alive(failure)) {
+        if (report) *report = local;
+        return false;
+    }
     const double callStart = nowUs();
     while (failure.empty() && next < steps.size()) {
         TitleRenderStep& s = steps[next];

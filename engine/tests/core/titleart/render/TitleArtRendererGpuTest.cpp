@@ -333,7 +333,13 @@ TEST_F(TitleArtRendererGpu, DeviceLoss) {
         job->step({0, 1});
         SystemRender::commit();
     }
+    ASSERT_FALSE(job->done());
+    ASSERT_FALSE(job->failed());
     renderer->simulateDeviceLossForTesting();
+    // A cached program may still need an asynchronous read. The lost job must
+    // report the loss on its next step even before the next creation update.
+    EXPECT_FALSE(job->step({}));
+    EXPECT_TRUE(job->failed());
     EXPECT_FALSE(runJob(*job, {}, 200));
     EXPECT_NE(job->error().find("device_lost"), std::string::npos) << job->error();
     EXPECT_EQ(renderer->cacheEntries(), 0u);
