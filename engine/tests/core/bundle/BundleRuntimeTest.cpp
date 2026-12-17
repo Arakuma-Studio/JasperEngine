@@ -795,6 +795,92 @@ TEST_F(BundleRuntimeTest, StartupProtectionDisablesABundleThatFailsTwoStarts) {
     EXPECT_TRUE(std::filesystem::exists(folder() / "base-fixed.jbundle"));
 }
 
+// R31: the app catches up with a download that already passed probation on the previous build.
+TEST_F(BundleRuntimeTest, AHealthyAppUpdateReleasesDownloadsItNowEmbeds) {
+    makeBuild({{"assets/menu.txt", "old"}}, baseManifest(50));
+    writeBundle("base.jbundle", spec("base", 100, {{"assets/menu.txt", "menu"}}));
+    writeBundle("extra.jbundle", spec("extra", 200, {{"assets/extra.txt", "extra"}}));
+    ASSERT_TRUE(startBundles().active);
+    ASSERT_EQ(fileStatus("base", 100), "active");
+    ASSERT_TRUE(Bundles::markHealthy());
+    BundleRuntime::end();
+
+    makeBuild({{"assets/menu.txt", "menu"}});
+    writeBundle("older.jbundle", spec("base", 80, {{"assets/menu.txt", "older"}}));
+    TestBundleSpec unsignedFile = spec("base", 60, {{"assets/menu.txt", "unsigned"}});
+    unsignedFile.signer.reset();
+    writeBundle("unsigned.jbundle", unsignedFile);
+    ASSERT_TRUE(startBundles().active);
+    ASSERT_EQ(fileStatus("base", 100), "superseded");
+    ASSERT_EQ(fileStatus("base", 80), "superseded");
+    BundleRuntime::startSceneLoaded(0.0);
+    BundleRuntime::scriptError(1.0);
+    BundleRuntime::tick(kHealthyWindowSeconds + 1.0);
+    EXPECT_TRUE(std::filesystem::exists(folder() / "base.jbundle"));
+    EXPECT_TRUE(std::filesystem::exists(folder() / "older.jbundle"));
+
+    ASSERT_TRUE(restart().active);
+    BundleRuntime::startSceneLoaded(0.0);
+    BundleRuntime::tick(kHealthyWindowSeconds - 1.0);
+    EXPECT_TRUE(std::filesystem::exists(folder() / "base.jbundle"));
+    BundleRuntime::tick(kHealthyWindowSeconds + 1.0);
+    EXPECT_FALSE(std::filesystem::exists(folder() / "base.jbundle"));
+    EXPECT_FALSE(std::filesystem::exists(folder() / "older.jbundle"));
+    EXPECT_EQ(fileStatus("base", 100), "<unknown>");
+    EXPECT_EQ(content("asset://menu.txt"), "menu");
+    EXPECT_TRUE(std::filesystem::exists(folder() / "unsigned.jbundle"));
+    EXPECT_TRUE(std::filesystem::exists(folder() / "extra.jbundle"));
+    EXPECT_EQ(content("asset://extra.txt"), "extra");
+}
+
+TEST_F(BundleRuntimeTest, AppCleanupKeepsADownloadThatArrivedDuringStartup) {
+    makeBuild({{"assets/menu.txt", "embedded"}});
+    writeBundle("old.jbundle", spec("base", 80, {{"assets/menu.txt", "older"}}));
+    writeBundle("base.jbundle", spec("base", 90, {{"assets/menu.txt", "old"}}));
+    ASSERT_TRUE(startBundles().active);
+    ASSERT_EQ(fileStatus("base", 90), "superseded");
+    writeBundle("base.jbundle", spec("base", 200, {{"assets/menu.txt", "new"}}));
+    EXPECT_FALSE(Bundles::markHealthy()) << "no bundle was on probation";
+    EXPECT_FALSE(std::filesystem::exists(folder() / "old.jbundle"));
+    ASSERT_TRUE(std::filesystem::exists(folder() / "base.jbundle"));
+    ASSERT_TRUE(restart().active);
+    EXPECT_EQ(fileStatus("base", 200), "active");
+    EXPECT_EQ(content("asset://menu.txt"), "new");
+}
+
+// Startup cleanup must not claim either a later download or a replacement already registered
+// for the next start. Both can arrive at paths previously occupied by fallback files.
+TEST_F(BundleRuntimeTest, HealthyDownloadOnlyRetiresTheFallbackItStartedWith) {
+    makeBuild({{"assets/menu.txt", "embedded"}});
+    writeBundle("old.jbundle", spec("base", 110, {{"assets/menu.txt", "old"}}));
+    writeBundle("pending.jbundle", spec("base", 120, {{"assets/menu.txt", "older"}}));
+    writeBundle("current.jbundle", spec("base", 200, {{"assets/menu.txt", "current"}}));
+    ASSERT_TRUE(startBundles().active);
+    ASSERT_EQ(fileStatus("base", 110), "superseded");
+    ASSERT_EQ(fileStatus("base", 120), "superseded");
+    ASSERT_EQ(fileStatus("base", 200), "active");
+
+    writeBundle("old.jbundle", spec("base", 300, {{"assets/menu.txt", "new"}}));
+    writeBundle("pending.jbundle", spec("base", 400, {{"assets/menu.txt", "later"}}));
+    const auto mounted = Bundles::mountNow("data://bundles/pending.jbundle", {});
+    ASSERT_FALSE(mounted.error) << mounted.error.message;
+    ASSERT_EQ(mounted.status, "pending_restart");
+    ASSERT_TRUE(Bundles::markHealthy());
+    EXPECT_TRUE(std::filesystem::exists(folder() / "old.jbundle"));
+    EXPECT_TRUE(std::filesystem::exists(folder() / "pending.jbundle"));
+    EXPECT_EQ(fileStatus("base", 400), "pending_restart");
+    EXPECT_EQ(content("asset://menu.txt"), "current");
+
+    ASSERT_TRUE(restart().active);
+    EXPECT_EQ(fileStatus("base", 300), "superseded");
+    EXPECT_EQ(fileStatus("base", 400), "active");
+    EXPECT_EQ(content("asset://menu.txt"), "later");
+    ASSERT_TRUE(Bundles::markHealthy());
+    EXPECT_FALSE(std::filesystem::exists(folder() / "old.jbundle"));
+    EXPECT_FALSE(std::filesystem::exists(folder() / "current.jbundle"));
+    EXPECT_TRUE(std::filesystem::exists(folder() / "pending.jbundle"));
+}
+
 // R25: only the Android index the player reads can supply a downloaded texture.
 TEST_F(BundleRuntimeTest, AndroidChecksTheTextureFamilyInUseBeforeMounting) {
     struct ResetProvider {

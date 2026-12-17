@@ -25,6 +25,7 @@ namespace jasperengine::bundle {
     struct SessionFile {
         BundleFileCheck check;
         int candidate = -1;                     // in the table, -1 none (not verified, locked)
+        bool replacedByApp = false;             // superseded by an embedded bundle at this start
         bool removed = false;                   // Bundles.remove deleted it (or will, at the end)
     };
 

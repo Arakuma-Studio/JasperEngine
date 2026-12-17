@@ -381,6 +381,7 @@ namespace {
         SessionFile& file = session.files[index];
         file.check = std::move(check);
         file.removed = false;
+        file.replacedByApp = false;
         if (!file.check.ok()) {
             result.status = file.check.status;
             result.error = {file.check.status, file.check.reason};
@@ -625,23 +626,36 @@ BundleMountResult sessionMountWhenMounted(BundleSession& session, BundleFileChec
     return result;
 }
 
+namespace {
+
+    bool runtimeReplacedByApp(const BundleTable& table, const SessionFile& file) {
+        if (table.statuses()[size_t(file.candidate)].status != BundleStatus::Superseded) return false;
+        const int active = table.activeOf(file.check.name());
+        return active >= 0 && table.candidates()[size_t(active)].source == BundleSource::Embedded &&
+               table.manifest(active).buildStamp >= file.check.stamp();
+    }
+
+}
+
 void sessionHealthy(BundleSession& session, const HealthReport& report) {
-    if (report.healthy.empty()) return;
+    if (!report.completed) return;
     std::string names;
     for (const BundleFileId& id : report.healthy) names += (names.empty() ? "" : ", ") + runtimeIdText(id);
-    Log::print("Bundles: the start is healthy: %s left probation", names.c_str());
+    if (!names.empty()) Log::print("Bundles: the start is healthy: %s left probation", names.c_str());
     if (!report.write.ok()) Log::warn("Bundles: %s: %s", kStateFileName, io::describeWriteError(report.write).c_str());
-    // R31: the files they replaced were kept only to fall back to
-    for (const std::string& fileName : report.deletableFiles) {
+    // A live mount may have changed the winner in the meantime. Only retire the original
+    // downloads still displaced by this app. sessionRemoveFile checks the build on disk.
+    for (SessionFile& file : session.files) {
+        if (file.replacedByApp && !file.removed && runtimeReplacedByApp(*session.table, file))
+            sessionRemoveFile(session, file, false);
+    }
+    // A replacement may already be registered for the next start at a fallback's old path.
+    // Match the startup identity before hiding the entry, then check the file on disk too.
+    for (const BundleStateFile& old : report.deletableFiles) {
         for (SessionFile& file : session.files) {
-            if (file.check.fileName != fileName) continue;
-            file.check.pack.reset();
-            file.removed = true;
+            if (file.removed || file.check.fileName != old.file || runtimeStateFile(file.check).id != old.id) continue;
+            sessionRemoveFile(session, file, false);
         }
-        std::error_code ec;
-        std::filesystem::remove(session.folder / watch::pathFromUtf8(fileName), ec);
-        if (ec) Log::warn("Bundles: %s could not be deleted (%s)", fileName.c_str(), ec.message().c_str());
-        else Log::print("Bundles: deleted %s, which a healthy newer build replaced", fileName.c_str());
     }
     sessionSyncData();
 }
@@ -742,18 +756,21 @@ BundleStart BundleRuntime::start(const BundleStartOptions& options) {
     BundleTable table = BundleTable::build(std::move(candidates), sessionCapabilities(session));
     session.packs.assign(table.candidates().size(), nullptr);
     std::vector<BundleStateFile> activeFiles;
+    bool waitForCleanup = false;
     for (SessionFile& file : session.files) {
         if (file.candidate < 0) continue;
         if (table.statuses()[size_t(file.candidate)].status == BundleStatus::Active) {
             session.packs[size_t(file.candidate)] = file.check.pack;
             activeFiles.push_back(runtimeStateFile(file.check));
         } else {
+            file.replacedByApp = runtimeReplacedByApp(table, file);
+            if (file.replacedByApp) waitForCleanup = true;
             // superseded, disabled, refused: not read this session
             file.check.pack.reset();
         }
     }
     if (session.stateInUse) {
-        const StartBegin begin = session.state.beginStart(activeFiles);
+        const StartBegin begin = session.state.beginStart(activeFiles, waitForCleanup);
         if (!begin.write.ok()) Log::warn("Bundles: %s: %s", kStateFileName, io::describeWriteError(begin.write).c_str());
         std::string names;
         for (const BundleFileId& id : begin.onProbation) names += (names.empty() ? "" : ", ") + runtimeIdText(id);
