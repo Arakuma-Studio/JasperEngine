@@ -408,12 +408,18 @@ namespace {
             removed.push_back(name);
         }
 
+        // Attached script classes take their defaults from the new chunk. Their live
+        // state is on each instance. Only a plain require() module keeps state here.
+        lua_pushstring(L, "__scriptInstanceClass");
+        lua_rawget(L, old);
+        const bool scriptClass = !lua_isnil(L, -1);
+        lua_pop(L, 1);
         std::set<const void*> seen;
         lua_pushnil(L);
         while (lua_next(L, fresh) != 0) {
             // key at -2, value at -1
             const bool isFunction = lua_isfunction(L, -1);
-            if (isFunction && !lua_iscfunction(L, -1)) rebindModuleSelf(L, old, fresh, seen);
+            if (!scriptClass && isFunction && !lua_iscfunction(L, -1)) rebindModuleSelf(L, old, fresh, seen);
             lua_pushvalue(L, -2);
             lua_rawget(L, old);
             const bool existed = !lua_isnil(L, -1);
