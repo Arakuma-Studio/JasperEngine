@@ -66,7 +66,7 @@ namespace {
     TitleArtDoc fixedBy(const TitleArtDoc& doc, const StyleLintFinding& f) {
         registerTitle3DEditor();
         EXPECT_TRUE(f.fix.is_object() && f.fix.contains("ops")) << f.rule << " has no fix";
-        if (!f.fix.is_object()) return doc;
+        if (!f.fix.is_object() || !f.fix.contains("ops")) return doc;
         const TitleOpsResult r = TitleArtOps::apply(doc, f.fix["ops"], TitleOpsOptions{7});
         EXPECT_TRUE(r.ok) << f.rule << ": " << r.error() << "\n" << f.fix.dump();
         return r.ok ? r.doc : doc;

@@ -432,7 +432,9 @@ TEST(CleanupLost, LeavesOutSkippedCellsAndColoursLostInTooFewCells) {
     const PixelArt art = lostSnap(samples, {lostWhite, lostBlack, lostBlue, lostSkin});
     std::vector<uint8_t> skip(36, 0);
     for (int i : {9, 10, 14}) skip[size_t(i)] = 1;
-    EXPECT_EQ(lostCounts(lostColors(samples, art, defaultLostThreshold, &skip)), (std::vector<size_t>{3}));
+    const auto kept = lostColors(samples, art, defaultLostThreshold, &skip);
+    ASSERT_EQ(kept.size(), 1u);
+    EXPECT_EQ(kept[0].cells, (std::vector<int>{21, 22, 28}));
     EXPECT_EQ(lostCounts(lostColors(samples, art, defaultLostThreshold, nullptr, 4)), (std::vector<size_t>{4}));
 }
 

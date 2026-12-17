@@ -11,11 +11,9 @@ the textures something uses (R2, R30, Deviations 30): an unused one keeps a meta
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import struct
-import time
 import zlib
 from pathlib import Path
 
@@ -52,15 +50,13 @@ def stored_settings(ed: Editor, rel: str) -> dict | None:
     return (data.get("import") or {}).get("textureImporter")
 
 
-async def wait_for(ed: Editor, what: str, predicate, timeout: float = 120.0):
-    deadline = time.monotonic() + timeout
-    while True:
+async def wait_for(ed: Editor, what: str, predicate):
+    for _ in range(600):
         value = await predicate()
         if value:
             return value
-        if time.monotonic() > deadline:
-            ed.fail(f"timed out waiting for {what}")
-        await asyncio.sleep(0.5)
+        await ed.call("wait", frames=5)
+    ed.fail(f"never saw {what}")
 
 
 async def test_tools_hidden_until_enabled(ed: Editor):
@@ -104,7 +100,12 @@ async def test_inference_on_first_open(ed: Editor):
 
 async def test_set_and_undo(ed: Editor):
     ed.require_tools(*TOOLS)
-    before = await ed.call("get_texture_import_settings", path=PHOTO, platform="mobile")
+    # Rock.material's colour inference can commit between the first read and the edit.
+    async def inferred_photo():
+        info = await ed.call("get_texture_import_settings", path=PHOTO, platform="mobile")
+        return info if info["stored"] is not None else None
+
+    before = await wait_for(ed, "the initial import of photo.png", inferred_photo)
     result = await ed.call("set_texture_import_settings", paths=[PHOTO], settings={"max_size": 128, "quality": "high"})
     ed.check_eq(result["updated"], [PHOTO])
     after = await ed.call("get_texture_import_settings", path=PHOTO, platform="mobile")
@@ -196,5 +197,5 @@ async def test_source_edit_recooks(ed: Editor):
         r = await ed.call("get_texture_cook_report", paths=[PHOTO])
         state = r["textures"][0]["platforms"]["desktop"]
         return state if state["status"] == "cooked" and state["width"] == 64 else None
-    state = await wait_for(ed, "the recook of the edited photo.png", recooked, 300)
+    state = await wait_for(ed, "the recook of the edited photo.png", recooked)
     ed.check(state["disk_bytes"] != before["disk_bytes"] or state["width"] != before["width"], f"{before} -> {state}")

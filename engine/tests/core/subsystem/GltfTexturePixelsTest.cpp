@@ -16,18 +16,29 @@
 #include "TempDir.h"
 #include "TestPack.h"
 #include "TestSystem.h"
+#include "support/JobsTestUtil.h"
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace GltfTexturePixelsTest_cpp {
 
 using namespace jasperengine;
+
+namespace {
+
+    TextureLoadResult loadUntilDone(Texture& texture){
+        testsupport::SingleBackgroundSlot background;
+        TextureLoadResult result = texture.load();
+        if (result.state != ResourceLoadState::Loading) return result;
+        background.drain(jobs::GateClass::Heavy);
+        return texture.load();
+    }
+
+}
 
 TEST(GltfTexturePixels, AnEmbeddedImageMakesItsPixelsAgainOnceReleased){
     Scene scene;
@@ -60,12 +71,7 @@ TEST(GltfTexturePixels, AnEmbeddedImageMakesItsPixelsAgainOnceReleased){
 
     // a Texture of the image making its own GPU texture now: its pixels again, from the model
     Texture later = texture;
-    TextureLoadResult result = later.load();
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-    while (result.state == ResourceLoadState::Loading && std::chrono::steady_clock::now() < until){
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        result = later.load();
-    }
+    TextureLoadResult result = loadUntilDone(later);
     ASSERT_EQ(result.state, ResourceLoadState::Finished) << "state " << (int)result.state << ": no pixels to make a GPU texture of";
     ASSERT_TRUE(later.hasData());
     EXPECT_NE(later.getData().getData(), nullptr);
@@ -92,16 +98,6 @@ namespace {
             }
         }
         return nullptr;
-    }
-
-    TextureLoadResult loadUntilDone(Texture& texture){
-        TextureLoadResult result = texture.load();
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-        while (result.state == ResourceLoadState::Loading && std::chrono::steady_clock::now() < until){
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            result = texture.load();
-        }
-        return result;
     }
 
     // a thumbnail's preview of the model, as ProjectWindow makes it: loaded at 256 px; `upload`

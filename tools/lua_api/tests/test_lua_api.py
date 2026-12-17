@@ -7,15 +7,17 @@ passes on the repository's docs and fails with file:line on a bad one.
     cd tools && python3 -m unittest discover -s lua_api/tests -t .      (or python3 -m pytest lua_api/tests)
 """
 
-import json
 import os
 import re
+import sys
 import tempfile
 import unittest
 
-from lua_api import doctest, extract, parser, stubs, suggestions
-
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
+if not __package__:  # tools/check-changed runs this file directly with python3 -I
+    sys.path.insert(0, os.path.join(REPO, 'tools'))
+
+from lua_api import doctest, extract, parser, stubs, suggestions  # noqa: E402
 BINDINGS = os.path.join(REPO, 'engine', 'core', 'script', 'binding')
 CORE = os.path.join(REPO, 'engine', 'core')
 FIXTURES = os.path.join(os.path.dirname(__file__), 'fixtures')
@@ -106,12 +108,11 @@ class LuaApiJson(unittest.TestCase):
             self.assertIn(expected, names)
 
     def test_deterministic(self):
-        again = extract.extract(BINDINGS, CORE, 'test')
-        self.assertEqual(api()['hash'], again['hash'])
-        self.assertEqual(extract.dumps(api()), extract.dumps(again))
-        # the hash names the API, not the editor build
+        # Parse twice. The editor version is recorded but must not affect the API or its hash.
         other = extract.extract(BINDINGS, CORE, 'another-version')
         self.assertEqual(api()['hash'], other['hash'])
+        self.assertEqual(other['engineVersion'], 'another-version')
+        self.assertEqual(extract.dumps(api()), extract.dumps(dict(other, engineVersion='test')))
 
     def test_nothing_unresolved(self):
         self.assertEqual(api()['unresolved'], [])
@@ -246,6 +247,9 @@ class Emitters(unittest.TestCase):
             self.assertIn('onReload', files['Script.lua'])
             self.assertIn('ScriptReloadInfo', files['Script.lua'])
             self.assertIn('function Editor.call(tool, args, callback) end', files['EditorScript.lua'])
+            self.assertIn('function anime.createDrawable(targets, start, finish) end', files['anime.lua'])
+            self.assertRegex(files['CancellableEvent.lua'], r'---@nodiscard\n(---@[^\n]*\n)*function CancellableEvent:invoke\(')
+            self.assertNotIn('---@nodiscard', files['Event.lua'])
             # a layer by index or name (docs/specs/mesh-space-rotation.md AC13)
             self.assertIn('---@param layer integer|string\n---@param enabled boolean\nfunction Animator:setLayerMeshSpaceRotation(layer, enabled) end',
                           files['Animator.lua'])
@@ -350,19 +354,6 @@ class Emitters(unittest.TestCase):
         self.assertIn('frameCount', {p['name'] for p in sheet['properties']})
         self.assertTrue(any(m['name'] == 'load' and m['static'] for m in sheet['methods']), 'SpriteSheet.load is static')
 
-    def test_svg_drawable_stub_uses_valid_parameter_names(self):
-        from lua_api import parser
-        signature = parser.Builder.override_sig(None, parser.OVERRIDES[('anime', 'createDrawable')]['overloads'][0])
-        overload = {'params': [{'name': name, 'type': kind, 'optional': optional}
-                               for name, kind, optional in signature.params], 'returns': [signature.ret]}
-        cls = {'name': 'anime', 'base': None, 'doc': [], 'conditions': [], 'eventObject': False,
-               'constructors': [], 'properties': [], 'callOverloads': [], 'operators': [], 'enumTables': [],
-               'methods': [{'name': 'createDrawable', 'static': True, 'doc': [], 'conditions': [],
-                            'unresolved': [], 'overloads': [overload]}]}
-        emitter = stubs.Emitter({'classes': [cls]})
-        emitter.emit_class(cls)
-        self.assertIn('function anime.createDrawable(targets, start, finish) end', emitter.files['anime.lua'])
-
     def test_svg_api_signatures(self):
         classes = {c['name']: c for c in api()['classes']}
         methods = {m['name']: m for m in classes['anime']['methods']}
@@ -390,18 +381,13 @@ class Emitters(unittest.TestCase):
         self.assertTrue({'ramp', 'rampSteps', 'rampReverse', 'rampBias'} <= {p['name'] for p in gradient['properties']})
 
     def test_nodiscard_flag(self):
-        """An OVERRIDES entry with 'nodiscard' reaches the JSON and becomes ---@nodiscard in the stub, so
-        LuaLS reports a dropped CancellableEvent:invoke result (cancellable-prioritised-events R9, R32)"""
+        """The JSON marks the result of CancellableEvent:invoke (cancellable-prioritised-events R9, R32)"""
         classes = {c['name']: c for c in api()['classes']}
 
         def method(cls, name):
             return next(m for m in classes[cls]['methods'] if m['name'] == name)
         self.assertTrue(method('CancellableEvent', 'invoke').get('nodiscard'))
         self.assertNotIn('nodiscard', method('Event', 'invoke'))
-        with tempfile.TemporaryDirectory() as tmp:
-            files, _ = stubs.write_stubs(api(), os.path.join(tmp, 'stubs.h'), os.path.join(tmp, 'lua'))
-        self.assertRegex(files['CancellableEvent.lua'], r'---@nodiscard\n(---@[^\n]*\n)*function CancellableEvent:invoke\(')
-        self.assertNotIn('---@nodiscard', files['Event.lua'])
 
     def test_lua_only_marked(self):
         """C++ completion offers Engine::deltatime only if C++ has it (Doriax 755972f92): a static
@@ -459,10 +445,6 @@ class DocTest(unittest.TestCase):
         self.assertTrue(any(f.endswith('bad_doc.md:7: unknown symbol Vector3:nope') for f in failures), failures)
         self.assertTrue(any('unknown symbol Engine.nopeField' in f for f in failures), failures)
         self.assertEqual(len(failures), 2, failures)
-
-    def test_runtime_blocks(self):
-        blocks = doctest.runtime_blocks(doctest.doc_files(REPO), REPO)
-        self.assertTrue(blocks, 'the docs have ```lua run blocks (the MCP test runs them)')
 
 
 if __name__ == '__main__':

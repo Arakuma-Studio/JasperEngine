@@ -11,6 +11,7 @@ meter and oracle read the same float32 WAV.
 from __future__ import annotations
 
 import array
+import atexit
 import asyncio
 import json
 import math
@@ -21,12 +22,12 @@ import struct
 import subprocess
 import sys
 import tempfile
+from functools import cache
 from pathlib import Path
 
 from harness import TestFailure, skip
 
 CI = True
-TIMEOUT = 600
 
 REPO = Path(__file__).resolve().parents[3]
 AUDIO = REPO / "engine/core/audio"
@@ -95,11 +96,15 @@ def clicks(times: list, seconds: float, rate: int) -> list:
     return samples
 
 
-def build_probe(work: Path) -> Path:
+@cache
+def build_probe() -> Path:
     compiler = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
     if not compiler:
         skip("no C++ compiler to build the meter's probe")
-    probe = work / "audio-meter-probe"
+    # Share only the read-only executable. Each comparison owns its WAV directory.
+    work = tempfile.TemporaryDirectory()
+    atexit.register(work.cleanup)
+    probe = Path(work.name) / "audio-meter-probe"
     subprocess.run([compiler, "-std=c++20", "-O2", "-I", str(REPO / "engine/core"),
                     str(REPO / "engine/tests/core/audio/AudioMeterProbe.cpp"), str(AUDIO / "AudioMeter.cpp"), str(AUDIO / "TruePeak.cpp"),
                     "-o", str(probe)], check=True, capture_output=True, text=True, timeout=300)
@@ -154,7 +159,7 @@ def compare(paths: list, probe: Path) -> None:
 async def test_fixture_files_agree_with_pyloudnorm():
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        probe = await asyncio.to_thread(build_probe, work)
+        probe = await asyncio.to_thread(build_probe)
         paths = [await asyncio.to_thread(decode, source, work / f"{source.name}.wav") for source in FIXTURES]
         await asyncio.to_thread(compare, paths, probe)
 
@@ -181,6 +186,6 @@ async def test_signals_agree_with_pyloudnorm():
 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        probe = await asyncio.to_thread(build_probe, work)
+        probe = await asyncio.to_thread(build_probe)
         paths = [write_float_wav(work / name, channels, r) for name, (channels, r) in signals.items()]
         await asyncio.to_thread(compare, paths, probe)

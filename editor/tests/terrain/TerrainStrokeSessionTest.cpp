@@ -124,6 +124,8 @@ TEST(TerrainStrokeSession, AMouseRampDependsOnlyOnItsEnds) {
             raised[i + 1] = 0xC0;
         }
         store->writeBytes(HEIGHT_MAP, terraincore::TexelRect{50, 30, 4, 4}, raised);
+        // The detour must draw a slope of its own for the next move to rewind.
+        store->writeBytes(HEIGHT_MAP, terraincore::TexelRect{30, 45, 4, 4}, raised);
         TerrainStrokeBrush brush = raiseBrush(5.0f, 0.6f);
         brush.mode = TerrainBrushMode::Ramp;
         brush.accumulateRamp = accumulate;
@@ -132,6 +134,9 @@ TEST(TerrainStrokeSession, AMouseRampDependsOnlyOnItsEnds) {
         for (const Vector2& point : path) {
             session.moveTo(point.x, point.y, 0.05f);
             session.flush();
+        }
+        if (!accumulate) {
+            EXPECT_GT(heightAt(*store, N, N / 2, N / 2), 20000u);
         }
         return std::vector<uint8_t>(store->mapBytes(HEIGHT_MAP), store->mapBytes(HEIGHT_MAP) + store->mapByteCount(HEIGHT_MAP));
     };

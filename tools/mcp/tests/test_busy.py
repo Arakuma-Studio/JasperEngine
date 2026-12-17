@@ -7,35 +7,24 @@ exclusively refuse the calls that would race them, with the job id and how to wa
   edits are not
 """
 
-import asyncio
 import os
 import shutil
 import subprocess
-import time
 
 from harness import Editor, build_jobs, skip
+from job_result import wait_job
 import ui_input
 
 # the harness owns the Xvfb so xdotool can press keys in the editor window
 CI = True
-EDITOR = {"create": True, "name": "Busy Test", "xvfb": "harness"}
+HOLD = "busy-export.hold"
+EDITOR = {"create": True, "name": "Busy Test", "xvfb": "harness", "env": {"JASPER_TEST_EXPORT_HOLD": HOLD}}
 TIMEOUT = 1800
 # the container's CPU allowance (harness.build_jobs: JOBS, else docker's --cpus quota): Docker's
 # cap is what shares the host, so the compile needs no cap of its own
 JOBS = build_jobs()
 
 _PREPARED = None
-
-
-async def wait_job(ed: Editor, job_id: str, timeout: float) -> dict:
-    deadline = time.monotonic() + timeout
-    while True:
-        job = await ed.call("get_job", job_id=job_id, log_lines=5)
-        if job["status"] != "running":
-            return job
-        if time.monotonic() > deadline:
-            ed.fail(f"job {job_id} still running after {timeout}s")
-        await asyncio.sleep(1.0)
 
 
 async def refused(ed: Editor, tool: str, job_id: str, **args) -> None:
@@ -98,11 +87,14 @@ async def test_export_job_refusals(ed: Editor):
     if not info["desktop"]["available"]:
         skip(f"no desktop build tools: {info['desktop'].get('missing_tools')}")
     out = ed.scratch.root / "busy-export"
-    # a compile: it runs long enough for the refusals below (a prebuilt build ends in seconds)
-    r = await ed.call("build_project", mode="desktop", output_dir=str(out), wait=False, build_jobs=JOBS, method="compile")
-    job_id = r["job_id"]
-    ed.check_eq(r.get("holds"), "export", f"the job says what it holds: {r!r}")
+    # The editor runs in the scratch root. Hold the export before it reads the scenes through the last refusal.
+    hold = ed.scratch.root / HOLD
+    hold.touch()
+    job_id = None
     try:
+        r = await ed.call("build_project", mode="desktop", output_dir=str(out), wait=False, build_jobs=JOBS, method="compile")
+        job_id = r["job_id"]
+        ed.check_eq(r.get("holds"), "export", f"the job says what it holds: {r!r}")
         # reads and controls work
         await ed.call("editor_status")
         await ed.call("find_entities", limit=5)
@@ -125,8 +117,10 @@ async def test_export_job_refusals(ed: Editor):
         ed.check(job_id in b["results"][1]["text"], f"nested refusal names the job: {b['results'][1]}")
         await human_play_attempt(ed, job_id)
     finally:
-        await ed.call("cancel_job", job_id=job_id)
-        job = await wait_job(ed, job_id, 300)
+        hold.unlink(missing_ok=True)
+        if job_id:
+            await ed.call("cancel_job", job_id=job_id)
+            job = await wait_job(ed, r)
     ed.check_in(job["status"], ("cancelled", "failed", "succeeded"))
     # free again
     made = await ed.call("create_entity", name="AfterBuild", type="empty")
@@ -155,6 +149,6 @@ async def test_script_compile_job_refusals(ed: Editor):
         ed.check_eq(again.get("job_id"), job_id, "second compile_scripts joins the running job")
     finally:
         await ed.call("cancel_job", job_id=job_id)
-        await wait_job(ed, job_id, 600)
+        await wait_job(ed, r)
     st = await ed.call("editor_status")
     ed.check_eq(st["jobs"], [], "no running job left")

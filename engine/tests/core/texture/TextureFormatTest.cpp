@@ -44,18 +44,20 @@ TEST(TextureFormat, NamesRoundTrip){
 }
 
 TEST(TextureFormat, VkFormatsRoundTrip){
+    using F = GpuTextureFormat;
     for (size_t f = 0; f < kGpuTextureFormatCount; f++){
         const GpuTextureFormat format = (GpuTextureFormat)f;
+        // These formats have no sRGB VkFormat. KTX2 carries the transfer function separately.
+        const bool linearOnly = format == F::R16 || format == F::RGB565 || format == F::RGBA4 || format == F::RGB9E5 ||
+                                format == F::RGBA16F || format == F::BC4 || format == F::BC5 || format == F::BC6H ||
+                                format == F::EAC_R11 || format == F::EAC_RG11;
         for (bool srgb : {false, true}){
             const uint32_t vk = gpuFormatToVkFormat(format, srgb);
             GpuTextureFormat back;
             bool backSrgb = false;
             ASSERT_TRUE(gpuFormatFromVkFormat(vk, back, backSrgb)) << gpuFormatName(format);
             EXPECT_EQ(back, format);
-            // formats with an sRGB variant say so; linear ones never do
-            if (backSrgb){
-                EXPECT_TRUE(srgb);
-            }
+            EXPECT_EQ(backSrgb, srgb && !linearOnly) << gpuFormatName(format);
         }
     }
     EXPECT_EQ(gpuFormatToVkFormat(GpuTextureFormat::BC7, true), 146u);

@@ -20,18 +20,18 @@
 #include "titleart/render/TitleArtRenderer.h"
 #include "titleart/render/TitleContent.h"
 #include "titleart/render/TitleGpu.h"
+#include "titleart/runtime/TitleArtLive.h"
+#include "titleart/runtime/TitleArtScheduler.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <map>
 #include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace jasperengine::titleart::test {
@@ -350,29 +350,58 @@ namespace jasperengine::titleart::test {
 
     // ---- running a job ----
 
-    // frames until the job is done (its programs compile on the way, a cold shader cache takes
-    // a while on a software device); false on failure or after three minutes, ten times that
-    // under a sanitizer (testsupport::timeScale): a render without float targets builds its
-    // 1024 environment on the CPU twin, in the one Background slot of a 4-core runner's three
-    // workers, which took 340 s under ASan (a job slow, not hung). The frames are not
-    // limited unless a test asks: on a fast GPU a million frames that wait for the shader worker
-    // took 1.5 s, less than a cold process's first compiles
+    // A cold GPU can pump many empty frames while the shader worker compiles a program.
+    // Only tests observing a particular frame supply a limit.
     inline ::testing::AssertionResult runJob(TitleRenderJob& job, const StepBudget& budget = {},
                                              int maxFrames = std::numeric_limits<int>::max()) {
-        const auto start = std::chrono::steady_clock::now();
-        const auto limit = std::chrono::duration<double>(180.0 * testsupport::timeScale());
-        for (int i = 0; i < maxFrames && std::chrono::steady_clock::now() - start < limit; i++) {
+        for (int i = 0; i < maxFrames; i++) {
             SystemRender::updateGpuCreation();
             RuntimeShaderCompiler::beginFrame();
             const bool done = job.step(budget);
             SystemRender::commit();
             if (done) return ::testing::AssertionSuccess();
             if (job.failed()) return ::testing::AssertionFailure() << "the job failed: " << job.error();
-            // a step waiting on a program a GPU driver compiles on its worker (S32): the clock bounds the wait,
-            // not the frame count (a hardware GPU spins through a million empty frames in a second)
-            if (job.waiting()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            // A 3D environment can occupy the only Background slot. Leave wider gates open
+            // so the CPU renderer can use its parallelFor helpers.
+            if (job.waiting() && !job.meshReports().empty() && jobs::system().getGate().maxBackground() == 1) {
+                testsupport::SingleBackgroundSlot{}.drain();
+            }
         }
         return ::testing::AssertionFailure() << "the job did not finish (" << job.passesDone() << " of " << job.passesTotal() << " passes)";
+    }
+
+    inline bool runJob(TitleRenderJob& job, std::string& error) {
+        const ::testing::AssertionResult ran = runJob(job);
+        if (!ran) error = ran.message();
+        return ran;
+    }
+
+    inline constexpr uint32_t TITLE_UNLIMITED_BUDGET_US = 1000000000u;
+
+    // Run the same frame sequence as a visible live title. Some callers inspect a partial frame
+    // or give a job a smaller budget to exercise the scheduler's slicing.
+    inline int runLiveFrames(TitleArtLive& live, const TitleJobFactory& factory, uint32_t budgetUs = TITLE_UNLIMITED_BUDGET_US,
+                             int maxFrames = std::numeric_limits<int>::max()) {
+        TitleLiveLimits limits;
+        TitleScheduleContext context;
+        context.factory = factory;
+        context.budgetUs = budgetUs;
+        double clock = 0.0;
+        int frames = 0;
+        while (live.hasWork() && frames < maxFrames) {
+            SystemRender::updateGpuCreation();
+            RuntimeShaderCompiler::beginFrame();
+            const TitleFrameReport report = TitleArtScheduler::schedule({&live}, context);
+            SystemRender::commit();
+            size_t cache = 0;
+            clock += 1.0 / 60.0;
+            live.endFrame(clock, 1.0 / 60.0, limits, cache);
+            frames++;
+            if (live.has3D() && report.steps == 0 && live.hasWork() && jobs::system().getGate().maxBackground() == 1) {
+                testsupport::SingleBackgroundSlot{}.drain();
+            }
+        }
+        return frames;
     }
 
     struct Pixels {

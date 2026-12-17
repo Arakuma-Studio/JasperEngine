@@ -262,16 +262,16 @@ TEST_F(Follow, MissingTargetHoldsAndSnapPlacesRigidly){
     CameraFollowComponent& f = follow(cam, target);
     f.lookAt = false;
     step();
-    const Vector3 placed = position(cam);
     position(target) = Vector3(100, 0, 0);
     CameraFollow(&scene, cam).snap();
     step();
-    EXPECT_EQ(position(cam), Vector3(100, 0, 0) + scene.getComponent<CameraFollowComponent>(cam).offset);
+    const Vector3 snapped = position(cam);
+    EXPECT_EQ(snapped, Vector3(100, 0, 0) + scene.getComponent<CameraFollowComponent>(cam).offset);
     scene.destroyEntity(target);
     cameratest::takeWarnings();
     step(CAMERA_FOLLOW_DT, 3);
     EXPECT_EQ(cameratest::takeWarnings().size(), 1u);
-    EXPECT_NE(position(cam), placed);
+    EXPECT_EQ(position(cam), snapped);
 }
 
 // ---- a target in the persistent (DontDestroyOnLoad) scene (lead decision with persistence)

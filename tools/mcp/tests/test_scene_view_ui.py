@@ -11,107 +11,24 @@ layout change fails with the screenshots ($JE_EVIDENCE_DIR, else the scratch dir
 
 from __future__ import annotations
 
-import asyncio
 import json
 import math
 import os
-import shutil
-import subprocess
 from pathlib import Path
 
-from harness import Editor, skip
+from harness import Editor
 import ui_input
 
-# background mesh BVH builds stay pending 90 s (only meshes of 256+ triangles have one): what a
-# click and a drop do meanwhile is seen (R16, R33), also on a loaded host drawing a few frames a second.
+# Block BVH builds until a read-only ray releases them after the pending UI checks (R16, R33).
 # Three job workers, as on CI's 4 CPUs, whatever this machine has: the Background gate then has one
 # slot, which a held build must leave to the shaders and loads the view's screenshot waits for
 EDITOR = {"xvfb": "harness", "create": True, "name": "Scene View UI",
-          "env": {"JASPER_PICK_BUILD_DELAY_MS": "90000", "JE_JOB_WORKERS": "3"}}
+          "env": {"JASPER_PICK_BUILD_DELAY_MS": "until-wait",
+                  "JE_JOB_WORKERS": "3"}}
 CI = True
 TIMEOUT = 1200
 
 S: dict = {}
-
-
-class Ui:
-    """xdotool input, each action followed by editor frames (the editor reads X events at a frame's
-    start, so a check after settle() sees the input applied)."""
-
-    def __init__(self, ed: Editor):
-        self.ed = ed
-        self.env = dict(os.environ, DISPLAY=ed._xvfb.display)
-        windows = self.xdo("search", "--name", "JasperEngine").split() or self.xdo("search", "--name", ".").split()
-        if not windows:
-            skip("no editor window found")
-        self.window = windows[-1]
-        geometry = self.xdo("getwindowgeometry", self.window)
-        x, y = 0, 0
-        for line in geometry.splitlines():
-            if "Position:" in line:
-                x, y = (int(v) for v in line.split("Position:")[1].split("(")[0].strip().split(","))
-        self.origin = (x, y)
-
-    def xdo(self, *args: str) -> str:
-        return subprocess.run(["xdotool", *args], env=self.env, capture_output=True, text=True, timeout=20).stdout
-
-    def focus(self):
-        self.xdo("windowactivate", "--sync", self.window)
-        self.xdo("windowfocus", "--sync", self.window)
-
-    def at(self, rect: dict, offset: tuple[float, float]) -> tuple[int, int]:
-        return (int(self.origin[0] + rect["x"] + offset[0]), int(self.origin[1] + rect["y"] + offset[1]))
-
-    async def settle(self, seconds: float):
-        await asyncio.sleep(seconds)
-        await self.ed.call("wait", frames=2)
-
-    async def move(self, point: tuple[int, int]):
-        self.xdo("mousemove", str(point[0]), str(point[1]))
-        await self.settle(0.25)
-
-    async def click(self, point: tuple[int, int], button: str = "1"):
-        await self.move(point)
-        self.xdo("mousedown", button)
-        await self.settle(0.1)
-        self.xdo("mouseup", button)
-        await self.settle(0.4)
-
-    async def wheel(self, point: tuple[int, int], down: bool, modifier: str | None = None):
-        await self.move(point)
-        if modifier:
-            self.xdo("keydown", modifier)
-            await self.settle(0.1)
-        self.xdo("click", "5" if down else "4")
-        await self.settle(0.2)
-        if modifier:
-            self.xdo("keyup", modifier)
-            await self.settle(0.2)
-
-    async def drag(self, start: tuple[int, int], end: tuple[int, int], steps: int = 16):
-        await self.move(start)
-        self.xdo("mousedown", "1")
-        await self.settle(0.2)
-        for k in range(1, steps + 1):
-            self.xdo("mousemove", str(int(start[0] + (end[0] - start[0]) * k / steps)), str(int(start[1] + (end[1] - start[1]) * k / steps)))
-            await asyncio.sleep(0.06)
-        await self.settle(0.4)
-        self.xdo("mouseup", "1")
-        await self.settle(0.6)
-
-    async def key(self, *keys: str):
-        for key in keys:
-            *mods, main = key.split("+")
-            for mod in mods:
-                self.xdo("keydown", mod)
-            if mods:
-                await self.settle(0.1)
-            self.xdo("key", main)
-            if mods:
-                await self.settle(0.1)
-            for mod in reversed(mods):
-                self.xdo("keyup", mod)
-            await self.settle(0.3)
 
 
 def evidence(ed: Editor) -> Path:
@@ -122,16 +39,11 @@ def evidence(ed: Editor) -> Path:
 
 async def setup(ed: Editor) -> dict:
     if S.get("ed") is ed:
-        S["ui"].xdo("mouseup", "1")
-        S["ui"].xdo("keyup", "ctrl")
-        S["ui"].xdo("keyup", "shift")
-        S["ui"].xdo("keyup", "alt")
+        await S["ui"].release_all()
         return S
-    if not shutil.which("xdotool") or not ed._xvfb or not ed._xvfb.display:
-        skip("needs xdotool and the harness's Xvfb")
     S.clear()
     S["ed"] = ed
-    S["ui"] = Ui(ed)
+    S["ui"] = ui_input.for_editor(ed)
     S["out"] = evidence(ed)
     return S
 
@@ -152,13 +64,13 @@ async def cube(ed: Editor, sid: int, name: str, position, scale=(1, 1, 1), paren
 
 async def view(ed: Editor, sid: int) -> tuple[dict, dict]:
     """(view_rect_in_window, the screenshot's info) of the scene's (active pane) view, once its loads
-    are done (a model of 300 x 300 quads loads in more than the default 30 s on a 4-CPU software renderer)"""
+    are done (a model can take more than the default 30 s on a 4-CPU software renderer)"""
     shot = await ed.call_raw("screenshot", {"view": "scene", "scene": sid, "max_width": 0, "timeout_seconds": 300}, timeout=360)
     ed.check(not shot.is_error and shot.structured, f"the Scene view is shot: {shot.text[:600]}")
     return shot.structured["view_rect_in_window"], shot.structured
 
 
-def uv(ui: Ui, rect: dict, u: float, v: float) -> tuple[int, int]:
+def uv(ui: ui_input.Ui, rect: dict, u: float, v: float) -> tuple[int, int]:
     return ui.at(rect, (rect["width"] * u, rect["height"] * v))
 
 
@@ -180,15 +92,15 @@ def rotate(q, v):
     return [ix * w + iw * -x + iy * -z - iz * -y, iy * w + iw * -y + iz * -x - ix * -z, iz * w + iw * -z + ix * -y - iy * -x]
 
 
-def lattice_obj(path: Path, n: int, solid: bool):
+def lattice_obj(path: Path, n: int):
+    # Distinct geometry hashes and more than 65,536 triangles keep both builds on the Heavy gate.
     c = n * 0.05
     lines = [f"v {i * 0.1 - c:.3f} {j * 0.1 - c:.3f} 0" for i in range(n + 1) for j in range(n + 1)]
     for i in range(n):
         for j in range(n):
-            if solid or i % 4 == 0 or j % 4 == 0:
-                a = i * (n + 1) + j + 1
-                lines.append(f"f {a} {a + n + 1} {a + 1}")
-                lines.append(f"f {a + 1} {a + n + 1} {a + n + 2}")
+            a = i * (n + 1) + j + 1
+            lines.append(f"f {a} {a + n + 1} {a + 1}")
+            lines.append(f"f {a + 1} {a + n + 1} {a + n + 2}")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n")
 
@@ -221,13 +133,13 @@ async def test_ctrl_wheel_cycle(ed: Editor):
     ui.focus()
     seen = []
     for _ in range(3):
-        await ui.wheel(centre, down=True, modifier="ctrl")
+        await ui.wheel(centre, 1, modifier="ctrl")
         seen.append((await selected(ed, sid) or [None])[0])
     await ed.screenshot("editor", path=str(s["out"] / "s26-ctrl-wheel-pill.png"))
     ed.check_eq(seen, [r["robot"], r["arm"], r["wall"]], "Ctrl+wheel down walks root, child, the wall behind")
     cam_before = await camera(ed, sid)
     ed.check(abs(cam_before["distance"] - 5) < 1e-3, f"Ctrl+wheel does not zoom: {cam_before}")
-    await ui.wheel(centre, down=False, modifier="ctrl")
+    await ui.wheel(centre, -1, modifier="ctrl")
     ed.check_eq(await selected(ed, sid), [r["arm"]], "Ctrl+wheel up goes back")
     # the next plain click at that spot confirms it
     await ui.click(centre)
@@ -270,7 +182,7 @@ async def test_hide_lock_shortcuts(ed: Editor):
     await ed.call("select_entities", scene=sid, entities=[box])
     rect, _ = await view(ed, sid)
     await ui.move(uv(ui, rect, 0.2, 0.2))
-    await ui_input.for_editor(ed).focus_window("scene", scene=sid)
+    await ui.focus_window("scene", scene=sid)
     await ui.key("h")
     state = await ed.call("set_scene_view_filter", scene=sid)
     ed.check_eq([e["id"] for e in state["hidden"]], [box], "H hides the selection")
@@ -297,7 +209,7 @@ async def test_frame_keys(ed: Editor):
     await ed.call("select_entities", scene=sid, entities=[box])
     rect, _ = await view(ed, sid)
     await ui.move(uv(ui, rect, 0.3, 0.3))
-    await ui_input.for_editor(ed).focus_window("scene", scene=sid)
+    await ui.focus_window("scene", scene=sid)
     await ui.key("f")
     cam = await camera(ed, sid)
     ed.check(all(abs(a - b) < 1e-2 for a, b in zip(cam["target"], [40, 5, -30])), f"with easing off, F frames at once: {cam}")
@@ -327,7 +239,6 @@ async def test_gizmo_cube_toggles_projection(ed: Editor):
     iso = await camera(ed, sid)
     # the cube, not an arrow: the same free view, orthographic (an arrow gives an axis view)
     ed.check_eq((iso["projection"], iso["view"]), ("orthographic", "free"), f"the cube toggles to Iso ({where}): {before} -> {iso}")
-    await ui.settle(1.0)    # two clicks, not a double click
     await ui.click(centre)
     await ed.screenshot("editor", path=str(s["out"] / "s26-gizmo-persp.png"))
     back = await camera(ed, sid)
@@ -341,7 +252,7 @@ async def project_window(ed: Editor) -> dict:
     return (await ed.call("editor_status"))["ui"]["project_window"]
 
 
-async def project_item(ed: Editor, ui: Ui, name: str) -> dict:
+async def project_item(ed: Editor, ui: ui_input.Ui, name: str) -> dict:
     """The Project window entry `name` of prefabs/ (editor_status's clickable rects): the folder
     opened from the tree first"""
     await ed.call("focus_window", window="project")
@@ -357,7 +268,7 @@ async def project_item(ed: Editor, ui: Ui, name: str) -> dict:
                 x, y, w, h = node["rect"]
                 await ui.click(ui.at({"x": x, "y": y}, (w / 2, h / 2)))
                 break
-        await asyncio.sleep(0.25)
+        await ui.frames()
     ed.fail(f"prefabs/{name} is not shown in the Project window: {state}")
 
 
@@ -366,14 +277,14 @@ async def scene_view_state(ed: Editor, sid: int) -> dict:
     return json.loads(result.contents[0].text)
 
 
-async def status_message(ed: Editor, text: str, seconds: float = 6.0) -> str:
+async def status_message(ed: Editor, text: str) -> str:
     """The status bar's message once it says `text` (it is set a frame or two after the cause)"""
     message = ""
-    for _ in range(int(seconds / 0.1)):
+    for _ in range(60):
         message = (await ed.call("editor_status")).get("status_message", "")
         if text in message:
             break
-        await asyncio.sleep(0.1)
+        await ui_input.frames(ed)
     return message
 
 
@@ -397,11 +308,7 @@ async def test_drop_on_surface(ed: Editor):
         rect, _ = await view(ed, sid)
         item = await project_item(ed, ui, "Crate.prefab")
         start = ui.at(item, (item["width"] / 2, item["height"] / 2))
-        if align:
-            ui.xdo("keydown", "alt")
-        await ui.drag(start, uv(ui, rect, 0.5, 0.5))
-        if align:
-            ui.xdo("keyup", "alt")
+        await ui.drag(start, uv(ui, rect, 0.5, 0.5), steps=16, modifier="alt" if align else None)
         await ed.screenshot("editor", path=str(s["out"] / f"s26-drop-{settings_align}.png"))
         found = await ed.call("find_entities", scene=sid, name="Crate")
         crates = [e for e in found["entities"] if e["id"] != crate]
@@ -431,7 +338,7 @@ async def test_drop_refused_while_pending(ed: Editor):
     s = await setup(ed)
     ui = s["ui"]
     sid = await new_scene(ed, "DropPending")
-    lattice_obj(ed.project / "assets" / "models" / "slab.obj", 300, True)
+    lattice_obj(ed.project / "assets" / "models" / "slab.obj", 184)
     if not (ed.project / "prefabs" / "Crate.prefab").exists():
         crate = await cube(ed, sid, "Crate", (50, 0, 0))
         await ed.call("create_prefab", scene=sid, entity=crate, path="prefabs/Crate.prefab")
@@ -445,13 +352,14 @@ async def test_drop_refused_while_pending(ed: Editor):
     rect, _ = await view(ed, sid)      # loaded and drawn; its BVH is held pending
     state = await scene_view_state(ed, sid)
     ed.check(state["bvh_cache"]["pending"] >= 1, f"the slab's tree is still building: {state['bvh_cache']}")
-    await ui.drag(ui.at(item, (item["width"] / 2, item["height"] / 2)), uv(ui, rect, 0.5, 0.5))
+    await ui.drag(ui.at(item, (item["width"] / 2, item["height"] / 2)), uv(ui, rect, 0.5, 0.5), steps=16)
     message = await status_message(ed, "Preparing surface")
     await ed.screenshot("editor", path=str(s["out"] / "s26-drop-refused.png"))
     found = await ed.call("find_entities", scene=sid, name="Crate")
     after = (await scene_view_state(ed, sid))["bvh_cache"]
     ed.check(not found["entities"], f"no drop onto a surface whose BVH builds: {found}; the cache before {state['bvh_cache']}, after {after}")
     ed.check("Preparing surface" in message, f"the status bar says so: {message!r}")
+    await ed.call("raycast_meshes", scene=sid, origin=[0, 0, 6], direction=[0, 0, -1])
 
 
 # ---------------------------------------------------------------------------- R33
@@ -461,7 +369,7 @@ async def test_click_waits_for_bvh(ed: Editor):
     s = await setup(ed)
     ui = s["ui"]
     sid = await new_scene(ed, "Waiting")
-    lattice_obj(ed.project / "assets" / "models" / "grid.obj", 320, True)
+    lattice_obj(ed.project / "assets" / "models" / "grid.obj", 192)
     await ed.call("sync_files")
     await ed.call("set_scene_camera", scene=sid, position=[0, 0, 6], target=[0, 0, 0])
     made = await ed.call("create_entity", scene=sid, type="model", name="Grid", model="assets/models/grid.obj", select=False)
@@ -476,19 +384,20 @@ async def test_click_waits_for_bvh(ed: Editor):
         waiting = (await scene_view_state(ed, sid)).get("pending_click")
         if waiting:
             break
-        await asyncio.sleep(0.1)
+        await ui_input.frames(ed)
     message = await status_message(ed, "Preparing picking for Grid")
     await ed.screenshot("editor", path=str(s["out"] / "s26-click-waiting.png"))
     ed.check(waiting is not None and "Grid" in waiting, f"the click waits for the grid's tree: {waiting!r}, selected {await selected(ed, sid)}")
     ed.check("Preparing picking for Grid" in message, f"the status bar after 100 ms: {message!r}")
     ed.check_eq(await selected(ed, sid), [], "nothing selected through the mesh's bounds meanwhile")
-    picked = []
-    for _ in range(480):
-        await asyncio.sleep(0.25)
-        picked = await selected(ed, sid)
-        if picked:
+    # A second pick would replace the pending click. This ray only waits for its mesh.
+    await ed.call("raycast_meshes", scene=sid, origin=[0, 0, 6], direction=[0, 0, -1])
+    for _ in range(2):
+        await ed.call("wait", frames=1)
+        selection = await selected(ed, sid)
+        if selection:
             break
-    ed.check_eq(picked, [grid], "the click selects once the tree is built")
+    ed.check_eq(selection, [grid], "the click selects once the tree is built")
 
 
 # ---------------------------------------------------------------------------- AC12, R20
@@ -502,14 +411,17 @@ async def test_bookmark_shortcuts(ed: Editor):
     await ed.call("set_scene_camera", scene=sid, position=[2, 3, 9], target=[0, 0, 0])
     rect, _ = await view(ed, sid)
     await ui.move(uv(ui, rect, 0.3, 0.3))
-    await ui_input.for_editor(ed).focus_window("scene", scene=sid)
+    await ui.focus_window("scene", scene=sid)
     await ui.key("ctrl+shift+2")
     listed = await ed.call("edit_scene_view_bookmarks", scene=sid)
     ed.check([b for b in listed["bookmarks"] if b["slot"] == 2][0]["defined"], "Ctrl+Shift+2 stores slot 2")
     await ed.call("set_scene_camera", scene=sid, position=[-8, 1, -3], target=[1, 1, 1])
     await ui.key("shift+2")
-    await asyncio.sleep(0.5)    # Camera Easing: 0.25 s
-    cam = await camera(ed, sid)
+    for _ in range(120):
+        cam = await camera(ed, sid)
+        if math.dist(cam["position"], [2, 3, 9]) < 1e-3:
+            break
+        await ui.frames()
     ed.check(all(abs(a - b) < 1e-3 for a, b in zip(cam["position"], [2, 3, 9])), f"Shift+2 recalls it: {cam}")
 
 

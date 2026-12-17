@@ -7,7 +7,6 @@ preference turns the markers off. A local temp git repository, no remote.
 
 from __future__ import annotations
 
-import asyncio
 import os
 import subprocess
 
@@ -67,16 +66,13 @@ def buffer(status: dict, path: str) -> dict | None:
     return None
 
 
-async def buffer_when(ed: Editor, path: str, done, what: str, timeout: float = 30.0) -> dict:
+async def buffer_when(ed: Editor, path: str, done, what: str) -> dict:
     """code_editor status until the buffer satisfies done (the baseline is read off the main thread)."""
-    loop = asyncio.get_running_loop()
-    end = loop.time() + timeout
-    last = None
-    while loop.time() < end:
+    for _ in range(150):
         last = buffer(await ed.call("code_editor", action="status"), path)
         if last is not None and done(last):
             return last
-        await asyncio.sleep(0.2)
+        await ed.call("wait", frames=2)
     ed.fail(f"{what}: {last}")
     return {}
 

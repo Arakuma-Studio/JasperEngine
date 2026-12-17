@@ -12,7 +12,6 @@ does not. test_sites_table_is_complete reads the sources, so a new modal must be
 
 from __future__ import annotations
 
-import asyncio
 import functools
 import json
 import re
@@ -129,20 +128,25 @@ SITES = {
     ("window/TestRunnerWindow.cpp", "Create Test Script##TestRunner"): "not driven: the Test Runner window's Create menu opens it; an agent writes Tests/<name>.test.lua as a file",
     ("lighting/LightingWindow.cpp", "Clear Baked Data?##lighting"): "not driven: the Lighting window's Bake menu opens it when the scene has baked data; bake_lighting mode clear does the same for agents",
 }
-# InspectorWindow's error boxes share one shape: they open when a file picker's answer is refused
-INSPECTOR_BOXES = 11
+# The Inspector's error boxes open when a file picker's answer is refused.
+INSPECTOR_BOXES = {
+    "window/InspectorWindow.cpp": 5,
+    "window/InspectorWindowPropertyRow.cpp": 3,
+    "window/InspectorWindowComponents.cpp": 2,
+    "window/InspectorWindowRenderers.cpp": 1,
+}
 
 
 async def dialog(ed: Editor):
     return (await ed.call("editor_status")).get("dialog")
 
 
-async def wait_dialog(ed: Editor, title: str | None = None, seconds: float = 20.0):
-    for _ in range(int(seconds / 0.25)):
+async def wait_dialog(ed: Editor, title: str | None = None):
+    for _ in range(80):
         d = await dialog(ed)
         if d and (title is None or d.get("title") == title):
             return d
-        await asyncio.sleep(0.25)
+        await ui_input.frames(ed, 2)
     return None
 
 
@@ -207,7 +211,7 @@ async def test_sites_table_is_complete(ed: Editor):
     listed: dict[str, int] = {}
     for (rel, _title) in SITES:
         listed[rel] = listed.get(rel, 0) + 1
-    listed["window/InspectorWindow.cpp"] = INSPECTOR_BOXES
+    listed.update(INSPECTOR_BOXES)
     ed.check_eq(dict(sorted(found.items())), dict(sorted(listed.items())), "every modal site is in the table, with its count")
     # the spec's 71 sites, S36's Placeholder Sound and the Model Import prompt (73); the project
     # window's folder prompt and its three nested boxes became one name dialog (errors inline), and
@@ -488,7 +492,7 @@ async def test_export_completes(ed: Editor):
         message = (d or {}).get("message", "")
         if d and ("done" in message or "failed" in message):
             break
-        await asyncio.sleep(0.5)
+        await ui_input.frames(ed, 4)
     ed.check("done" in message, f"the export finished: {d}")
     await ed.call("respond_dialog", choice="ok")
     ed.check_eq(await dialog(ed), None, "Close closed it")
@@ -703,7 +707,6 @@ async def test_file_picker_from_a_click(ed: Editor):
         d = (r.structured or {}).get("dialog")
         if d and d["kind"] == "file_picker":
             break
-        await asyncio.sleep(0.25)
     ed.check(d and d["kind"] == "file_picker", f"the picker: {d}")
     ed.check_eq(d["title"], "Choose Folder", "a folder")
     folder = ed.scratch.root / "picked"
@@ -905,13 +908,14 @@ async def test_alert_keeps_its_kind(ed: Editor):
 async def test_headless_modal_is_answerable_after_idling(ed: Editor):
     """R7: an editor with its own Xvfb, idle for a while: a modal is drawn, reported and answered without
     any input to wake it"""
-    async with Editor(create=True, name="ModalsHeadless") as other:
-        await asyncio.sleep(3.0)
+    async with Editor(create=True, name="ModalsHeadless", env={"JASPER_TEST_REPORT_IDLE": "1"}, stderr_events=True) as other:
+        await ui_input.wait_for_idle(other)
+        before_open = len(other.stderr_text())
         await other.call("focus_window", window="preferences")
         status = await other.call("editor_status")
         ed.check(status.get("dialog"), f"reported right after it opened: {status.get('dialog')}")
         ed.check_eq(status["dialog"]["title"], "Preferences", "the modal")
-        await asyncio.sleep(3.0)
+        await ui_input.wait_for_idle(other, after=before_open)
         r = await other.call("respond_dialog", choice="cancel")
         ed.check("dialog" not in r, f"answered after idling: {r}")
         ed.check((await other.call("editor_status")).get("dialog") is None, "closed")
@@ -927,7 +931,7 @@ async def imported_aseprite(ed: Editor, name: str) -> None:
         state = info.get("aseprite", info).get("import_state")
         if state in ("imported", "failed"):
             break
-        await ed.call("wait", seconds=0.1)
+        await ui_input.frames(ed)
     ed.check_eq(state, "imported", f"{name} imports")
 
 
@@ -985,7 +989,7 @@ async def test_aseprite_extract_clips(ed: Editor):
     for _ in range(40):
         if all(c.exists() for c in clips):
             break
-        await ed.call("wait", seconds=0.1)
+        await ui_input.frames(ed)
     ed.check(all(c.exists() for c in clips), f"ok writes the tag clips: {root_entries(ed)}")
 
 

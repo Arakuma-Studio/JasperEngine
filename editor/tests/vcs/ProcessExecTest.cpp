@@ -7,23 +7,14 @@
 // written just before exit, environment overrides, the inherited environment.
 
 #include "VcsTestSupport.h"
+#include "ProcessTestSupport.h"
 
-#include "jobs/JobSystem.h"
+#include "jobs/Primitives.h"
 
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
-#include <csignal>
-#include <cerrno>
-#include <sys/stat.h>
-#endif
 
 namespace ProcessExecTest_cpp {
 
@@ -31,10 +22,6 @@ using namespace jasperengine;
 using namespace jasperengine::editor::test;
 
 namespace {
-
-    fs::path processExecHelper() {
-        return fs::path(JASPER_TEST_VCS_PROCESS_HELPER);
-    }
 
     std::vector<std::string> nulFields(const std::string& out) {
         std::vector<std::string> fields;
@@ -48,35 +35,29 @@ namespace {
         return fields;
     }
 
-    ProcessSpec helperSpec(std::vector<std::string> args) {
-        ProcessSpec spec;
-        spec.exe = processExecHelper();
-        spec.args = std::move(args);
-        spec.timeoutMs = 20000;
-        return spec;
-    }
-
-    bool processGone(long long pid) {
 #ifdef _WIN32
-        HANDLE process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
-        if (!process) return true;
-        const bool exited = WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
+    bool processGone(long long pid, ProcessClock::time_point deadline) {
+        HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
+        if (!process) return GetLastError() == ERROR_INVALID_PARAMETER;
+        const bool exited = WaitForSingleObject(process, static_cast<DWORD>(remainingMs(deadline))) == WAIT_OBJECT_0;
         CloseHandle(process);
         return exited;
-#else
-        if (kill(static_cast<pid_t>(pid), 0) != 0) return errno == ESRCH;
-#if defined(__linux__)
-        // killed, but not reaped yet by whoever adopted it (a container's init): a zombie runs nothing
-        std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
-        std::string line;
-        if (!std::getline(stat, line)) return true;
-        const size_t close = line.rfind(')');
-        return close != std::string::npos && close + 2 < line.size() && line[close + 2] == 'Z';
-#else
-        return false;
-#endif
-#endif
     }
+#else
+    bool writersGone(int reader, ProcessClock::time_point deadline) {
+        // macOS can miss POLLHUP when both writers exited before poll started.
+        // A nonblocking read distinguishes EOF from a live, idle writer.
+        char byte;
+        while (ProcessClock::now() < deadline) {
+            const auto count = ::read(reader, &byte, 1);
+            if (count >= 0) return count == 0;
+            if (errno == EINTR) continue;
+            if (errno != EAGAIN && errno != EWOULDBLOCK) return false;
+            if (!waitForPipe(reader, POLLIN | POLLHUP, deadline)) return false;
+        }
+        return false;
+    }
+#endif
 
     // CommandLineToArgvW's rules (and the C runtime's): what a Windows child reads back
     std::vector<std::string> parseWindowsCommandLine(const std::string& line) {
@@ -191,10 +172,17 @@ TEST(ProcessExec, TimeoutKillsTree) {
     jasperengine::test::TempDir dir;
     const fs::path pidFile = dir.path() / "pids.txt";
     ProcessSpec spec = helperSpec({"tree", pidFile.string()});
+#ifdef _WIN32
+    spec.args.push_back(std::to_string(GetCurrentProcessId()));
+#else
+    const auto lifetime = pidFile.string() + ".alive";
+    ASSERT_EQ(::mkfifo(lifetime.c_str(), 0600), 0);
+    const int reader = ::open(lifetime.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    ASSERT_GE(reader, 0);
+#endif
     spec.timeoutMs = 500;
-    const auto start = std::chrono::steady_clock::now();
+    const auto start = ProcessClock::now();
     const ProcessResult result = runOffMain(spec);
-    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     EXPECT_TRUE(result.timedOut);
     EXPECT_FALSE(result.ok());
     long long child = -1, grandchild = -1;
@@ -202,31 +190,47 @@ TEST(ProcessExec, TimeoutKillsTree) {
         std::ifstream in(pidFile);
         in >> child >> grandchild;
     }
+    // Both must finish within R2's bound, including the 2 s SIGTERM grace.
+    const auto deadline = start + std::chrono::milliseconds(kStopBudgetMs);
+#ifdef _WIN32
     ASSERT_GT(child, 0);
     ASSERT_GT(grandchild, 0);
-    // both are gone within 3 s of the start (R2: SIGTERM to the group, SIGKILL after 2 s)
-    const auto deadline = start + std::chrono::seconds(3);
-    while ((!processGone(child) || !processGone(grandchild)) && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    }
-    EXPECT_TRUE(processGone(child)) << "child " << child;
-    EXPECT_TRUE(processGone(grandchild)) << "grandchild " << grandchild;
-    EXPECT_LT(seconds, 3.0);
+    EXPECT_TRUE(processGone(child, deadline)) << "child " << child;
+    EXPECT_TRUE(processGone(grandchild, deadline)) << "grandchild " << grandchild;
+#else
+    // Both helpers inherit the writer and keep it until exit, even if init leaves zombies.
+    const bool exited = child > 0 && grandchild > 0 && writersGone(reader, deadline);
+    ::close(reader);
+    ASSERT_GT(child, 0);
+    ASSERT_GT(grandchild, 0);
+    EXPECT_TRUE(exited) << "child " << child << " or grandchild " << grandchild << " survived";
+#endif
+    reportProcessTime("timeout", start);
 }
 
 TEST(ProcessExec, CancelStopsTheChild) {
     jobs::CancelToken cancel;
-    ProcessSpec spec = helperSpec({"sleep", "20000"});
+    // Cancel only once the helper has actually started. Completion also releases
+    // the wait, so a failed spawn reports its result.
+    ProcessSpec spec;
+    ProcessHold hold;
+    ASSERT_TRUE(hold.prepare(spec));
     spec.cancel = &cancel;
-    std::thread canceller([&cancel]() {
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        cancel.cancel();
+    spec.timeoutMs = kStopBudgetMs;
+    const auto start = ProcessClock::now();
+    const auto deadline = start + std::chrono::milliseconds(spec.timeoutMs);
+    ProcessResult result;
+    std::thread runner([&] {
+        result = runProcess(spec);
+        hold.finished();
     });
-    const auto start = std::chrono::steady_clock::now();
-    const ProcessResult result = runOffMain(spec);
-    canceller.join();
-    EXPECT_TRUE(result.cancelled);
-    EXPECT_LT(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), 3.0);
+    const bool signalled = hold.waitForReady(deadline);
+    cancel.cancel();
+    runner.join();
+    reportProcessTime("cancel", start);
+    EXPECT_TRUE(signalled) << result.message();
+    EXPECT_TRUE(result.cancelled) << result.message();
+    EXPECT_FALSE(result.timedOut);
 }
 
 TEST(ProcessExec, StdinIsNull) {
@@ -236,7 +240,7 @@ TEST(ProcessExec, StdinIsNull) {
     const ProcessResult result = runOffMain(spec);
     ASSERT_TRUE(result.ok()) << result.message();
     EXPECT_EQ(result.out, "0");
-    EXPECT_LT(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), 2.0);
+    reportProcessTime("stdin EOF", start, 2000);
 }
 
 TEST(ProcessExec, StdinDataReachesTheChild) {

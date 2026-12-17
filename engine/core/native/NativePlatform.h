@@ -74,9 +74,6 @@ namespace jasperengine {
         // (Native.callAsync with arguments JSON cannot hold)
         JASPERENGINE_API NativeCall failedCall(const std::string& plugin, const std::string& method, NativeBridge::Completion done,
                                                AsyncOwner owner, const NativeError& error);
-        // tests: a platform layer instead of createNativePlatform()'s (null: none); the old one
-        // is not deleted
-        JASPERENGINE_API void setPlatformForTests(NativePlatform* platform);
     }
 
 }

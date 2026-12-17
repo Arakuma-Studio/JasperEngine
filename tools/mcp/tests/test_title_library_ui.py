@@ -23,7 +23,12 @@ PATH = "assets/ui.titleart"
 async def open_designer(ed: Editor, helper: ui_input.Ui, tab: str, query: str) -> None:
     await ed.call("focus_window", window="title_designer", title_designer={"path": PATH, "select": "Title", "panel": "library",
                                                                            "library": {"tab": tab, "query": query}})
-    await helper.frames(40)     # the search and the tiles answer over frames
+    # Wait for the search results and their tile previews.
+    for _ in range(8):
+        await helper.frames(2)
+        state = (await ed.call("focus_window", window="title_designer"))["state"]
+        if not state["busy"]:
+            break
 
 
 async def step_name(ed: Editor) -> str:
@@ -59,11 +64,9 @@ async def layer_menu(ed: Editor, helper: ui_input.Ui, item: str) -> None:
     got = await ed.call("get_title", path=PATH)
     layer = next(l for l in got["layers"] if l.get("name") == "Title")
     await helper.focus_window("title_designer", title_designer={"path": PATH, "select": "Title", "panel": "layers"})
-    await helper.frames(20)
     row = await helper.find("##row" + layer["id"])
     ed.check(row, "the Layers panel shows the layer's row")
     await helper.click(helper.centre(row["rect"]), button="3")
-    await helper.frames(10)
     await helper.click_item(item)
     await helper.frames(10)
 

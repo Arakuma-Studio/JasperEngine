@@ -57,7 +57,8 @@ TEST(LuaCamera, UpdateModeFieldsRoundTrip){
         "cam.updateInterval = -3\n"
         "assert(cam.updateInterval > 0 and cam.updateInterval < 0.01)\n"
         "cam.updateMode = CameraUpdateMode.VIA_SCRIPTING\n"
-        "assert(cam.updateMode == CameraUpdateMode.VIA_SCRIPTING)\n"),
+        "assert(cam.updateMode == CameraUpdateMode.VIA_SCRIPTING)\n"
+        "cam:render()\ncam:render()\n"),
         "");
 
     const CameraComponent& component = scene.getComponent<CameraComponent>(monitorCamera.getEntity());
@@ -65,19 +66,6 @@ TEST(LuaCamera, UpdateModeFieldsRoundTrip){
     EXPECT_FALSE(component.renderShadows);
     EXPECT_GT(component.updateInterval, 0.0f);
 
-    lua_pushnil(L);
-    lua_setglobal(L, "cam");
-}
-
-TEST(LuaCamera, RenderIsCallable){
-    lua_State* L = LuaBinding::getLuaState();
-    ASSERT_NE(L, nullptr);
-    Scene scene;
-    Camera monitorCamera(&scene);
-    monitorCamera.setRenderToTexture(true);
-    luabridge::setGlobal(L, &monitorCamera, "cam");
-    // (what a request renders is RenderTextureCameraGpu.ViaScriptingRendersOnlyAfterRender's)
-    EXPECT_EQ(runCameraLua(L, "cam.updateMode = CameraUpdateMode.VIA_SCRIPTING\ncam:render()\ncam:render()\n"), "");
     lua_pushnil(L);
     lua_setglobal(L, "cam");
 }

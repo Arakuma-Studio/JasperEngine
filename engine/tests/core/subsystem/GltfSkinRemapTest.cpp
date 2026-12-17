@@ -322,9 +322,9 @@ TEST(GltfRemovedParts, PathsNamesAndSubtreesNameTheNodes){
         << "a path, a name the file has once, a duplicate by its #index; Wing goes with Spoiler";
     EXPECT_EQ(parts.matched, (std::vector<int>{2, 3, 6, -1, -1}));
     EXPECT_EQ(parts.unmatched, (std::vector<std::string>{"Bolt", "Car/Nope"})) << "a name twice in the file, and no node";
-    // collapsed, Car is the model: the paths start below it, and a name still finds its node
-    const MeshSystem::RemovedParts collapsed = MeshSystem::resolveRemovedParts(carNames(), carChildren(), 0, {"Spoiler", "Car/Wheel"});
-    EXPECT_EQ(collapsed.nodes, (std::vector<bool>{false, false, true, true, true, false, false}));
+    // Only the indexed Bolt needs the exact path below the collapsed root. Unique names also match by leaf.
+    const MeshSystem::RemovedParts collapsed = MeshSystem::resolveRemovedParts(carNames(), carChildren(), 0, {"Spoiler", "Car/Wheel", "Bolt#1"});
+    EXPECT_EQ(collapsed.nodes, (std::vector<bool>{false, false, true, true, true, false, true}));
     EXPECT_TRUE(collapsed.unmatched.empty());
 }
 

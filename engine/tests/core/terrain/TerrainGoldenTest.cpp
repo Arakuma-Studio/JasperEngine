@@ -72,14 +72,18 @@ namespace {
 
 }
 
-TEST(TerrainGolden, ThereAreFortySequences) {
-    EXPECT_EQ(sequences().size(), 40u);
-}
-
 TEST(TerrainGolden, Hashes) {
     const std::vector<Sequence> list = sequences();
     const std::vector<uint64_t> hashes = runAll();
+    ASSERT_EQ(list.size(), 40u);
     ASSERT_EQ(list.size(), hashes.size());
+    RawMapStore start(TERRAIN_SIZE, MAX_HEIGHT);
+    makeStore(start);
+    fillSeedMaps(start);
+    const uint64_t seed = stateHash(start);
+    for (size_t i = 0; i < list.size(); i++) {
+        EXPECT_NE(hashes[i], seed) << list[i].name;
+    }
 
     if (updating()) {
         std::filesystem::create_directories(hashesPath().parent_path());
@@ -108,18 +112,6 @@ TEST(TerrainGolden, Hashes) {
 
     // What the wasm gate compares is this same list's digest
     EXPECT_NE(terrainGoldenReadText(gatePath()).find("[gate] terrain-edit " + hexOf(digestOf(hashes))), std::string::npos) << gatePath();
-}
-
-TEST(TerrainGolden, EverySequenceDoesSomething) {
-    RawMapStore start(TERRAIN_SIZE, MAX_HEIGHT);
-    makeStore(start);
-    fillSeedMaps(start);
-    const uint64_t seed = stateHash(start);
-    const std::vector<Sequence> list = sequences();
-    const std::vector<uint64_t> hashes = runAll();
-    for (size_t i = 0; i < list.size(); i++) {
-        EXPECT_NE(hashes[i], seed) << list[i].name;
-    }
 }
 
 TEST(TerrainGolden, ThreadCountDoesNotMatter) {

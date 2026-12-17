@@ -13,7 +13,6 @@ say things are drawn now):
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import random
@@ -155,22 +154,19 @@ async def close_window(ed: Editor, ui: ui_input.Ui) -> None:
     ed.fail(f"no close button on the window's tab above {rect}")
 
 
-async def test_badge_reads_fixable(ed: Editor):
-    (ed.project / ART).mkdir(parents=True, exist_ok=True)
-    (ed.project / HERO).write_bytes(upscale(sprite()))
-    await ed.call("tool_groups", enable=["pixel_art", "editor_ux"])
-    await ed.call("sync_files", paths=[HERO], full=False)
-    item = await open_on(ed, HERO, "Fixable")
-    ed.check(badge(item).startswith("Fixable"), f"badge: {item['label']}")
-    await shot(ed, "1-opened")
-
-
 async def source_view(ed: Editor) -> None:
     await ui_of(ed).click_revealed("Source", WINDOW)
     await until_state(ed, lambda s: s["view"] == "source", "the Source view is shown")
 
 
 async def test_drag_grid_line_moves_it(ed: Editor):
+    (ed.project / ART).mkdir(parents=True, exist_ok=True)
+    (ed.project / HERO).write_bytes(upscale(sprite()))
+    await ed.call("tool_groups", enable=["pixel_art", "editor_ux"])
+    await ed.call("sync_files", paths=[HERO], full=False)
+    await open_on(ed, HERO, "Fixable")
+    await shot(ed, "1-opened")
+
     ui = ui_of(ed)
     await source_view(ed)
     await ui.click_revealed("Lines", WINDOW)
@@ -347,16 +343,10 @@ async def test_project_window_entries(ed: Editor):
     state = await until_project(ed, lambda s: s["context_menu"], "the output's menu opens")
     rerun = menu(state, "Re-run Pixel Art Cleanup")
     ed.check(rerun is not None, f"an output offers Re-run: {[i['label'] for i in state['context_menu']]}")
-    await ed.console_since("last")
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
     await ui.click(ui.centre(rerun))
-    await asyncio.sleep(0)
-    for _ in range(400):
-        lines = await ed.console_since("last")
-        if any("re-ran" in str(line) for line in lines):
-            break
-        await ui_input.frames(ed, 2)
-    else:
-        ed.fail("Re-run Pixel Art Cleanup reported on the Console")
+    event = await ed.call("wait_for_log", since=cursor, contains="re-ran", timeout_ms=30000)
+    ed.check(any("re-ran" in e["message"] for e in event.get("entries", [])), "Re-run Pixel Art Cleanup reported on the Console")
 
     # an .aseprite output carries its recipe in its .meta: the same badge
     written = await ed.call_raw("fix_pixel_art", {"source": HERO, "format": "aseprite", "output": True})
@@ -367,18 +357,8 @@ async def test_project_window_entries(ed: Editor):
     # the source changes: the outputs' badges go stale
     (ed.project / HERO).write_bytes(upscale(sprite(), seed=99))
     await ed.call("sync_files", paths=[HERO], full=False)
-    for _ in range(200):
-        if await ed.ui_rect("project.generatedStale.hero_clean.png", timeout=0.5):
-            break
-        await ui_input.frames(ed, 2)
-    else:
-        ed.fail("the output's Source changed badge shows")
-    for _ in range(200):
-        if await ed.ui_rect("project.generatedStale.hero_clean.aseprite", timeout=0.5):
-            break
-        await ui_input.frames(ed, 2)
-    else:
-        ed.fail("the .aseprite output's Source changed badge shows")
+    for name in ("hero_clean.png", "hero_clean.aseprite"):
+        await ui.wait_probe("project.generatedStale." + name, frames=ui_input.LOADING_FRAMES)
     await shot(ed, "6-source-changed-badge")
 
 

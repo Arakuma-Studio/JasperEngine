@@ -9,7 +9,6 @@ The window is the harness's Xvfb's (no window manager): xdotool unmaps it, xprop
 mutter would. A probe script counts its onUpdate and onDraw events.
 """
 
-import asyncio
 import os
 import shutil
 import subprocess
@@ -84,33 +83,17 @@ async def probe(ed: Editor) -> dict:
     return {"updates": values[0], "draws": values[1], "visibility": values[2] or []}
 
 
-async def counts_over(ed: Editor, seconds: float) -> tuple[int, int]:
+async def counts_over(ed: Editor, **advance) -> tuple[int, int]:
     before = await probe(ed)
-    await asyncio.sleep(seconds)
+    await ed.call("wait", **advance)
     after = await probe(ed)
     return after["updates"] - before["updates"], after["draws"] - before["draws"]
 
 
-async def updates_until(ed: Editor, updates: int, timeout: float = 60.0) -> tuple[int, int]:
-    """(updates, draws) from now until the game has updated `updates` times: the state, not a rate
-    (the editor's own frames pace them while it stays visible, slow under a software renderer)"""
-    before = await probe(ed)
-    after = before
-    deadline = asyncio.get_running_loop().time() + timeout
-    while after["updates"] - before["updates"] < updates and asyncio.get_running_loop().time() < deadline:
-        await asyncio.sleep(0.1)
-        after = await probe(ed)
-    return after["updates"] - before["updates"], after["draws"] - before["draws"]
-
-
 async def wait_visible(ed: Editor, visible: bool) -> dict:
-    state = {}
-    for _ in range(50):
-        state = (await ed.call("get_play_state"))["platform"]
-        if state["visible"] == visible:
-            return state
-        await asyncio.sleep(0.1)
-    ed.fail(f"platform.visible never became {visible}: {state}")
+    await ed.call("wait", until=f"Engine.isVisible == {str(visible).lower()}", frames=50)
+    state = (await ed.call("get_play_state"))["platform"]
+    ed.check_eq(state["visible"], visible, f"platform visibility: {state}")
     return state
 
 
@@ -118,17 +101,17 @@ async def check_hidden_then_shown(ed: Editor, hide, show) -> None:
     s = await setup(ed)
     await ed.call("play", action="start", scene=s["scene"], auto_pause=False)
     try:
-        updates, draws = await counts_over(ed, 0.5)
+        updates, draws = await counts_over(ed, frames=2)
         ed.check(updates > 0 and draws > 0, f"visible: the game updates and draws ({updates}, {draws})")
 
         hide()
         state = await wait_visible(ed, False)
         ed.check_eq(state["hidden_update_fps"], 60, "the hidden rate of a game without a frame rate of its own")
         ed.check_eq((await ed.call("editor_status"))["window"]["visible"], False, "editor_status says the window is hidden")
-        # settle the last drawn frame, then measure
-        await asyncio.sleep(0.2)
-        updates, draws = await counts_over(ed, 1.0)
-        ed.check(updates >= 30, f"hidden: the game keeps updating ({updates} updates in a second)")
+        # The visibility event and its frame precede the measurement.
+        await ed.call("wait", frames=1)
+        updates, draws = await counts_over(ed, game_seconds=1.0)
+        ed.check(updates >= 30, f"hidden: the game keeps updating ({updates} updates in a game second)")
         ed.check_eq(draws, 0, "hidden: nothing is drawn")
 
         shot = await ed.call_raw("screenshot", {"view": "game"}, timeout=10)
@@ -136,8 +119,7 @@ async def check_hidden_then_shown(ed: Editor, hide, show) -> None:
 
         show()
         await wait_visible(ed, True)
-        await asyncio.sleep(0.2)
-        updates, draws = await counts_over(ed, 0.5)
+        updates, draws = await counts_over(ed, frames=2)
         ed.check(updates > 0 and draws > 0, f"shown: the game draws again ({updates}, {draws})")
         ed.check_eq((await probe(ed))["visibility"], [False, True], "onVisibilityChanged false, then true")
         ed.check_eq((await ed.call("editor_status"))["window"]["visible"], True)
@@ -163,8 +145,8 @@ async def test_send_input_hide_show(ed: Editor):
         await ed.call("send_input", events=[{"type": "app", "action": "hide"}])
         state = await wait_visible(ed, False)
         ed.check(state["hidden_update_fps"] > 0, f"{state}")
-        await asyncio.sleep(0.2)
-        updates, draws = await updates_until(ed, 30)
+        await ed.call("wait", frames=1)
+        updates, draws = await counts_over(ed, frames=30)
         ed.check(updates >= 30, f"hidden by send_input: the game keeps updating ({updates})")
         ed.check_eq(draws, 0, "hidden by send_input: nothing is drawn")
         ed.check_eq((await ed.call("editor_status"))["window"]["visible"], True, "the editor window itself stays visible")
@@ -174,8 +156,7 @@ async def test_send_input_hide_show(ed: Editor):
 
         await ed.call("send_input", events=[{"type": "app", "action": "show"}])
         await wait_visible(ed, True)
-        await asyncio.sleep(0.2)
-        updates, draws = await counts_over(ed, 0.5)
+        updates, draws = await counts_over(ed, frames=2)
         ed.check(draws > 0, f"shown: the game draws again ({updates}, {draws})")
         ed.check_eq((await probe(ed))["visibility"], [False, True])
         ed.check_eq((await ed.call("eval_lua", code="return Engine.isVisible"))["values"], [True])

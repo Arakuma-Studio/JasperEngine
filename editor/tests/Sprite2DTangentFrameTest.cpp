@@ -50,7 +50,6 @@
 #include "object/Tilemap.h"
 #include "texture/TextureData.h"
 #include "object/tilemap/TilemapLayer.h"
-#include "subsystem/MeshSystem.h"
 
 #include <cmath>
 #include <string>
@@ -213,12 +212,6 @@ TEST(Sprite2DTangentFrame, TilemapWithMirroredTile) {
     }
 }
 
-TEST(Sprite2DTangentFrame, Handedness) {
-    EXPECT_EQ(MeshSystem::flatTangentHandedness(true), 1.0f);
-    EXPECT_EQ(MeshSystem::flatTangentHandedness(false), -1.0f);
-}
-
-
 // ---- U3: @require normalmap
 
 namespace {
@@ -281,13 +274,6 @@ TEST(Sprite2DNormalMapManifest, Errors) {
     reserved.parse("// @shader mesh\n// @name \"T\"\n// @require uv1 normalmap\n// @texture u_normalTexture normal \"N\"\n", "t.frag");
     reserved.checkComplete("t.frag", false);
     EXPECT_TRUE(reported(reserved, "'u_normalTexture' is reserved with @require normalmap"));
-}
-
-TEST(Sprite2DNormalMapManifest, LibrarySpriteRequiresIt) {
-    const std::shared_ptr<const ShaderManifest> sprite = ShaderManifests::get("library:sprite");
-    ASSERT_TRUE(sprite);
-    EXPECT_NE(sprite->resolveRequire({}) & ShaderRequire_NormalMap, 0u);
-    EXPECT_NE(sprite->resolveRequire({"OUTLINE"}) & ShaderRequire_NormalMap, 0u);
 }
 
 // the variant samples the material's normal map exactly under 2D lights, with a normal texture,

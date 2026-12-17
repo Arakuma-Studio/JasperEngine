@@ -23,11 +23,14 @@ import shutil
 import stat
 import struct
 import subprocess
+from functools import cache
 from pathlib import Path
 
 import harness
 import pngdiff
+import ui_input
 from harness import Editor
+from job_result import wait_job
 
 CI = True
 TIMEOUT = 1800
@@ -44,6 +47,7 @@ REFERENCE_AUDIO_SHA256 = "821d2802ac2d201da702683b85b37d080a8460d0139e16e0261a96
 REFERENCE_AUDIO_BYTES = 576000
 
 
+@cache
 def has_h264() -> bool:
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg or not shutil.which("ffprobe"):
@@ -272,7 +276,8 @@ async def test_output_appears_only_when_complete():
             state = await ed.call("get_job", job_id=job)
             if state.get("status") not in ("running", "pending"):
                 break
-            await ed.call("wait", frames=5, timeout_seconds=60)
+            # The recorder owns Play and can stop it while the job closes the movie.
+            await ui_input.frames(ed, 4)
         ed.check_eq(state.get("status"), "cancelled", f"{state}")
         ed.check(movie.is_file(), f"stopped: the movie is complete under its name: {sorted(p.name for p in out.iterdir())}")
         ed.check(decoded_frames(movie) > 0, "and it decodes")
@@ -398,12 +403,8 @@ async def test_stalled_recording_fails():
         started = await ed.call("record_game", frames=100000, fps=30, format="png", width=64, height=64, output=str(out), exit_play=False,
                                 wait=False)
         await ed.call("send_input", events=[{"type": "app", "action": "pause"}], frames_after=0)
-        state = started
-        for _ in range(600):
-            state = await ed.call("get_job", job_id=started["job_id"])
-            if state["status"] not in ("running", "pending"):
-                break
-            await asyncio.sleep(0.05)
+        # No game frames run while paused. Editor frames still advance the Recorder job.
+        state = await wait_job(ed, started)
         ed.check_eq(state["status"], "failed", f"{json.dumps(state)[:600]}")
         ed.check("no game frame ran for 1.5 s" in state["message"] and "the app is paused" in state["message"], f"it says why: {state['message']}")
         ed.check_eq(state["result"].get("failed_step"), "stalled", f"{state['result']}")
@@ -611,10 +612,10 @@ async def test_thumbnails_wait_during_a_take():
         ed.check_eq(await given_up(), [], "no thumbnail render ran during the take (it gives up after 600 frames of tries)")
         await asked
         # after the take the thumbnail work goes on: the held one gives up as before
-        for _ in range(240):
+        for _ in range(24):
             if await given_up():
                 break
-            await asyncio.sleep(0.5)
+            await ed.call("wait", frames=60)
         ed.check(await given_up(), "the thumbnail work resumes after the take")
 
 

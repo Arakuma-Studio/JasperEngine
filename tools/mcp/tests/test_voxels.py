@@ -9,7 +9,6 @@ Runs in one new project; tests run in order and share the editor.
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import re
@@ -17,7 +16,8 @@ import sys
 import time
 from pathlib import Path
 
-from harness import Editor, find_key, tool_meta
+from harness import Editor, find_key, over_budget, tool_meta
+from job_result import job_reply
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -71,17 +71,11 @@ async def refused(ed: Editor, tool: str, code: str, **args) -> dict:
     return result.value
 
 
-async def finished(ed: Editor, started: dict, timeout: float = 900.0) -> dict:
+async def finished(ed: Editor, started: dict) -> dict:
     """A job's result, or the reply itself when the call did not need one."""
     if "job_id" not in started:
         return started
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        job = await ed.call("get_job", job_id=started["job_id"])
-        if job["status"] != "running":
-            return job
-        await asyncio.sleep(0.2)
-    ed.fail(f"job {started['job_id']} still running after {timeout} s")
+    return (await job_reply(ed, started["job_id"])).structured
 
 
 async def volume(ed: Editor, name: str, size=(64, 64, 64), height=32.0, **create) -> int:
@@ -235,17 +229,25 @@ async def test_edit(ed: Editor):
     # R68: over a second is a job, and R66: a job on the volume refuses edits
     big = await volume(ed, "Big", size=(512, 64, 512))
     heavy = [{"op": "smooth", "amount": 1, "iterations": 8, "shape": {"type": "box", "center": [256, 32, 256], "half_extents": [250, 20, 250]}}]
-    started = await ed.call("edit_voxels", entity=big, ops=heavy)
-    ed.check("job_id" in started and started["status"] == "running", f"a job: {started}")
+    # The worker can only commit on the next editor turn. Check the conflicting
+    # edit in this one, even if the worker has already finished smoothing.
+    small = [{"op": "dig", "shape": {"type": "sphere", "center": [32, 32, 32], "radius": 3}}]
+    first, conflict = (await ed.batch([
+        ("edit_voxels", {"entity": big, "ops": heavy}),
+        ("edit_voxels", {"entity": big, "ops": small}),
+    ]))["results"]
+    started = first["structured"]
+    ed.check(first["ok"] and "job_id" in started and started["status"] == "running", f"a job: {first}")
     ed.check("get_job" in started["next"], f"next says get_job: {started}")
-    busy = await refused(ed, "edit_voxels", "volume_busy", entity=big, ops=[{"op": "dig", "shape": {"type": "sphere", "center": [32, 32, 32], "radius": 3}}])
+    busy = conflict["structured"]
+    ed.check(not conflict["ok"] and busy.get("error") == "volume_busy", f"{conflict}")
     ed.check("get_job" in busy["next"] and busy["job_id"] == started["job_id"], f"{busy}")
     done = await finished(ed, started)
     ed.check_eq(done["status"], "succeeded", f"{done}")
     ed.check("voxels_changed" in done["result"], f"{done}")
     await ed.call("undo", scope="scene", scene=scene)
     await ed.call("redo", scope="scene", scene=scene)
-    again = await ed.call("edit_voxels", entity=big, ops=[{"op": "dig", "shape": {"type": "sphere", "center": [32, 32, 32], "radius": 3}}])
+    again = await ed.call("edit_voxels", entity=big, ops=small)
     ed.check("job_id" not in again, "free again, and a small edit is not a job")
 
 
@@ -274,8 +276,6 @@ async def test_sample(ed: Editor):
     ed.check_eq(stats["slots"], [0], f"{stats}")
     grid = await ed.call("sample_voxels", entity=entity, mode="box", min=[0, 0, 0], max=[32, 40, 32], stride=8)
     ed.check_eq(len(grid["values"]), grid["counts"][0] * grid["counts"][1] * grid["counts"][2], f"{grid['counts']}")
-    too_many = await ed.call_raw("sample_voxels", {"entity": entity, "mode": "box", "min": [0, 0, 0], "max": [63, 63, 63], "stride": 1})
-    ed.check(not too_many.is_error or "stride" in too_many.text, too_many.text[:200])
     await refused(ed, "sample_voxels", "out_of_bounds", entity=entity, mode="box", min=[900, 0, 0], max=[901, 1, 1])
 
     bounds = await ed.call("sample_voxels", entity=entity, mode="bounds")
@@ -315,6 +315,8 @@ async def test_sample(ed: Editor):
 
     # R69: a large hash is a job and gives the same answer however it runs
     large = await volume(ed, "LargeRead", size=(512, 128, 512))
+    # R69 includes both ends. The 64-cube above stops exactly at the limit.
+    await ed.check_error("sample_voxels", entity=large, mode="box", min=[0, 0, 0], max=[64, 63, 63], stride=1, contains="stride")
     started = await ed.call("sample_voxels", entity=large, mode="hash")
     ed.check("job_id" in started, f"unresolved blocks make it a job: {started}")
     one = await finished(ed, started)
@@ -584,13 +586,10 @@ async def test_navigation_dirty_after_edit(ed: Editor):
     clean = (await ed.call("get_navigation_info", scene=scene))["surfaces"][0]
     ed.check_eq(clean["dirty_tiles"], 0, f"{clean}")
     await ed.call("edit_voxels", entity=entity, ops=[{"op": "dig", "shape": {"type": "sphere", "center": [32, 16, 32], "radius": 6}}])
-    # the editor counts dirty tiles at most once a second
-    deadline = time.monotonic() + 30
-    while True:
-        dirty = (await ed.call("get_navigation_info", scene=scene))["surfaces"][0]
-        if dirty["dirty_tiles"] > 0 or time.monotonic() > deadline:
-            break
-        await asyncio.sleep(0.25)
+    # The slope overlay requests geometry the clean count did not retain.
+    # Capture its draw so the next count reflects the dig.
+    await ed.call("visualize_navigation", scene=scene, show={"slope": True}, screenshot=True, max_width=64)
+    dirty = (await ed.call("get_navigation_info", scene=scene))["surfaces"][0]
     ed.check(dirty["dirty_tiles"] > 0, f"the dig dirties tiles: {dirty}")
     await ed.call("select_scene", scene=s["scene"])
 
@@ -621,6 +620,7 @@ async def test_budgets_cave_world(ed: Editor):
     await ed.call("set_properties", entity=entity, values={"voxelvolume": {"focus": camera}})
     print(f"     [bench] voxels setup: {time.monotonic() - began:.1f} s")
     cameras = [[0, 60, 0], [-120, 60, -120], [120, 30, 0]]
+    settle_times = {}
     # Each camera reads every tier, the tiers in alternate order so a camera starts at the tier the last
     # one ended on: a move and a change of levels (High 4, Medium and Low 3) each build a new set, while
     # Medium <-> Low at one camera keeps the same blocks (same levels and radius), so 6 sets, not 9
@@ -632,17 +632,19 @@ async def test_budgets_cave_world(ed: Editor):
             max_chunks, max_triangles = GPU_BUDGETS[tier]
             started = time.monotonic()
             await ed.call("set_properties", entity=entity, values={"voxelvolume": {"quality": tier.lower()}})
-            deadline = started + 300
-            # (a change reaches the volume in the scene's next frame)
-            while True:
-                await ed.call("wait", frames=5)
+            # Let the focus and quality reach the scene. When a tier reuses the
+            # active set, the first reading can already be the settled one.
+            for update in range(3600):
+                await ed.call("wait", frames=2 if update == 0 else 5)
                 stats = await ed.call("sample_voxels", entity=entity, mode="stats")
-                if (stats["settled"] and stats["jobs_pending"] == 0) or time.monotonic() > deadline:
+                if stats["settled"] and stats["jobs_pending"] == 0:
                     break
+            elapsed = time.monotonic() - started
+            settle_times[f"{tier} {position}"] = elapsed
             print(f"     [bench] voxels {tier} camera {position}: {stats['chunks']} chunks, {stats['triangles']} triangles, "
                   f"levels {stats['levels']}, cpu {stats['memory']['total']} B, mesh {stats['memory']['mesh']} B, "
-                  f"settled {stats['settled']}, jobs {stats['jobs_pending']}, {time.monotonic() - started:.1f} s")
-            ed.check(stats["settled"] and stats["jobs_pending"] == 0, f"{tier} {position}: the set settles within 300 s: {stats}")
+                  f"settled {stats['settled']}, jobs {stats['jobs_pending']}, {elapsed:.1f} s")
+            ed.check(stats["settled"] and stats["jobs_pending"] == 0, f"{tier} {position}: the set settles with no jobs pending: {stats}")
             ed.check(stats["chunks"] > 0 and stats["triangles"] > 0, f"{tier} {position}: the world is on screen: {stats}")
             ed.check(stats["chunks"] <= max_chunks, f"{tier} {position}: {stats['chunks']} chunks over {max_chunks}")
             ed.check(stats["triangles"] <= max_triangles, f"{tier} {position}: {stats['triangles']} triangles over {max_triangles}")
@@ -650,4 +652,6 @@ async def test_budgets_cave_world(ed: Editor):
             readings[tier].add((stats["chunks"], stats["triangles"]))
     for tier in tiers:
         ed.check(len(readings[tier]) > 1, f"{tier}: the three cameras see different parts of the world: {readings[tier]}")
+    over = over_budget("voxels settling per view", settle_times, 300)
+    ed.check(not over, f"over budget: {over}")
     print(f"     [bench] voxels budgets: {time.monotonic() - began:.1f} s")

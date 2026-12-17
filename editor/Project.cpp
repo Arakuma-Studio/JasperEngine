@@ -43,6 +43,7 @@
 #include "subsystem/AudioSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "component/ButtonComponent.h"
+#include "component/RectTransformComponent.h"
 #include "component/TextComponent.h"
 #include "pixelart/BitmapFont.h"
 #include "component/MeshPolygonComponent.h"
@@ -1490,7 +1491,8 @@ bool editor::Project::convertFbxModel(const fs::path& fbxPath, bool force) {
     return current;
 }
 
-editor::Project::ModelImport editor::Project::requestModelImport(const fs::path& fbxPath, bool force) {
+editor::Project::ModelImport editor::Project::requestModelImport(const fs::path& fbxPath, ModelImportRequest request) {
+    const bool force = request == ModelImportRequest::Reimport;
     // The import mirrors the assets directory
     if (!isInsideAssetsPath(fbxPath)) {
         Out::error("Cannot import %s: it is outside the project assets", FileUtils::pathToUtf8(fbxPath.filename()).c_str());
@@ -1506,7 +1508,10 @@ editor::Project::ModelImport editor::Project::requestModelImport(const fs::path&
         return ModelImport::Failed;
     }
     if (force || !fbxImports->isPending(fbxPath)) {
-        fbxImports->request(fbxPath, force);
+        // A thumbnail can draw the existing import immediately. Its freshness check
+        // must not turn a loaded scene model back into a pending one.
+        const bool check = imported && request == ModelImportRequest::Preview;
+        fbxImports->request(fbxPath, force, check ? FbxImportQueue::Cause::Check : FbxImportQueue::Cause::Request);
     }
     return imported && !force ? ModelImport::Ready : ModelImport::Pending;
 }
@@ -1530,7 +1535,7 @@ bool editor::Project::isModelReloadPending(const std::string& filename) {
 bool editor::Project::importFbxModel(const fs::path& fbxPath, bool force) {
     // REQ-32: the main thread never converts a model (nor waits for one)
     if (getEditorHost().isMainThread()) {
-        return requestModelImport(fbxPath, force) != ModelImport::Failed;
+        return requestModelImport(fbxPath, force ? ModelImportRequest::Reimport : ModelImportRequest::Load) != ModelImport::Failed;
     }
     if (!isInsideAssetsPath(fbxPath)) {
         Out::error("Cannot import %s: it is outside the project assets", FileUtils::pathToUtf8(fbxPath.filename()).c_str());
@@ -1923,7 +1928,9 @@ void editor::Project::refreshFbxImports() {
     // The scenes' FBX files that changed (hashing them is the queue's job); a failed one is tried
     // again once it changes
     for (const auto& entry : collectSceneModelFiles()) {
-        fbxImports->request(entry.first);
+        // only checked: no import is pending while the check finds the file current (#1138's follow-up:
+        // get_model_info.loading said true for a frame every second)
+        fbxImports->request(entry.first, false, FbxImportQueue::Cause::Check);
     }
 }
 
@@ -8142,6 +8149,12 @@ bool editor::Project::restorePlaySnapshot(SceneProject* sceneProject) {
         // A script can destroy entities while playing and the decode recreates them, but
         // only the tracked list makes them visible to the editor again
         for (Entity entity : restored) {
+            // Decoding a changed size or position marks it as a manual edit. The snapshot already
+            // holds the offsets. Recomputing them from its project-sized rect in the Game view
+            // would bake the difference between the two canvases into the next save.
+            if (auto* layout = sceneProject->scene->findComponent<RectTransformComponent>(entity)) {
+                layout->needUpdateAnchorOffsets = false;
+            }
             auto it = std::find(sceneProject->entities.begin(), sceneProject->entities.end(), entity);
             if (it != sceneProject->entities.end()) {
                 insertAt = std::distance(sceneProject->entities.begin(), it) + 1;
@@ -9962,8 +9975,14 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
         // the MCP tests of calls that arrive during a save (a large scene's) hold the save open
         static const int testDelayMs = []() {
             const char* value = std::getenv("JASPER_TEST_SCENE_SAVE_DELAY_MS");
+            if (value && std::strcmp(value, "until-unlock") == 0) return -1;
             return value ? std::max(0, std::atoi(value)) : 0;
         }();
+        if (testDelayMs < 0 && !jobs::isMainThread()) {
+            // The test owns this lock in the editor's scratch working directory until
+            // the edit has queued behind the save. Process exit releases it too.
+            io::ScopedFileLock held("scene-save.lock");
+        }
         if (testDelayMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(testDelayMs));
         bool success = false;
         try {

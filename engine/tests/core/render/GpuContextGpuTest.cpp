@@ -12,6 +12,7 @@
 #include "Scene.h"
 #include "component/MeshComponent.h"
 #include "component/PointsComponent.h"
+#include "jobs/Primitives.h"
 #include "manager/SceneManager.h"
 #include "object/Camera.h"
 #include "object/Points.h"
@@ -45,10 +46,8 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <atomic>
 #include <chrono>
 #include <cstdio>
-#include <ctime>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
@@ -135,7 +134,7 @@ namespace {
         GpuEnvironment::drawFrames(2);
         Framebuffer& target = GpuEnvironment::target();
         std::vector<uint8_t> rgba;
-        readTexture(target.getRender().getColorTexture(), (int)target.getWidth(), (int)target.getHeight(), rgba);
+        EXPECT_TRUE(readTexture(target.getRender().getColorTexture(), (int)target.getWidth(), (int)target.getHeight(), rgba));
         return rgba;
     }
 
@@ -374,12 +373,16 @@ TEST(GpuContextGpu, AfterAViewLossNoLiveSceneHoldsTheLostContextsObjects){
     Engine::setScene(&shown->scene);
     ASSERT_TRUE(shown->settle());
     const std::vector<uint8_t> shownFrame = drawnFrame();
+    EXPECT_GT(differingPixels(keptFrame, shownFrame), 0u);
 
     Engine::systemViewDestroyed();
     expectNothingOfALostContext(kept->scene, "a scene off the engine, as the view goes");
     Engine::systemViewLoaded();
     Engine::systemViewChanged();
     expectNothingOfALostContext(kept->scene, "a scene off the engine, as the view comes back");
+    // Cached vertices can still draw after the point data has been lost.
+    EXPECT_EQ(shown->points.getNumPoints(), 1u);
+    EXPECT_EQ(kept->points.getNumPoints(), 1u);
 
     ASSERT_TRUE(shown->settle()) << log.describeErrors();
     EXPECT_EQ(differingPixels(shownFrame, drawnFrame()), 0u) << "the scene on the engine after the view loss";
@@ -479,26 +482,23 @@ TEST(GpuContextGpu, ASceneBuiltOnALoadingThreadAcrossAViewLossDrawsAsOneBuiltAft
     }
 
     std::unique_ptr<ColouredScene> built;
-    std::atomic<int> stage{0};
+    jobs::Event started, resume, finished;
     std::thread loading([&](){
-        Engine::AsyncThreadScope scope;
-        built = std::make_unique<ColouredScene>(0.8f, 0.8f, 0.8f);
-        stage.store(1);
-        // the view goes now, half way through the build
-        while (stage.load() != 2)
-            std::this_thread::yield();
-        build(*built);
-        stage.store(3);
+        {
+            Engine::AsyncThreadScope scope;
+            built = std::make_unique<ColouredScene>(0.8f, 0.8f, 0.8f);
+            started.set();
+            resume.wait();
+            build(*built);
+        }
+        finished.set();
     });
-    while (stage.load() != 1)
-        std::this_thread::yield();
+    started.wait();
     loseTheView();
-    stage.store(2);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
-    while (stage.load() != 3 && std::chrono::steady_clock::now() < deadline)
-        GpuEnvironment::drawFrames(1);
+    resume.set();
+    const bool ready = GpuEnvironment::runFrames([&finished](){ return finished.isSet(); });
     loading.join();
-    ASSERT_EQ(stage.load(), 3);
+    ASSERT_TRUE(ready);
 
     Engine::setScene(&built->scene);
     ASSERT_TRUE(built->settle()) << log.describeErrors();
@@ -792,56 +792,6 @@ TEST(GpuContextGpu, AWarmUpEntryThatFailsIsReportedAndNotCountedDone){
     EXPECT_TRUE(log.contains("[gpu] warm-up done 1/2, 1 failed: " + name)) << log.describeErrors();
     ShaderWarmup::end();
     ShaderWarmup::clear();
-}
-
-// What a handle fetch costs (opt-in: --gtest_also_run_disabled_tests): the handles a draw's
-// bindings take (SokolObject), fetched 20 million times, and the frames of 1,500 boxes drawn one
-// draw each (GPU Instancing off)
-TEST(GpuContextGpu, DISABLED_BenchHandleFetch){
-    JASPER_REQUIRE_GPU();
-    BufferRender buffer;
-    ASSERT_TRUE(makeBuffer(buffer));
-    TextureRender texture;
-    ASSERT_TRUE(makeTexture(texture));
-    uint64_t sum = 0;
-    const auto start = std::chrono::steady_clock::now();
-    for (int i = 0; i < 10000000; i++){
-        sum += buffer.backend.get().id;
-        sum += texture.backend.getView().id;
-    }
-    const double fetchNs = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - start).count() / 20000000.0;
-
-    Engine::setGpuInstancingEnabled(false);
-    Scene scene;
-    Camera camera(&scene);
-    camera.setType(CameraType::CAMERA_PERSPECTIVE);
-    camera.setPosition(0.0f, 0.0f, 40.0f);
-    camera.setTarget(0.0f, 0.0f, 0.0f);
-    camera.activate();
-    std::vector<std::unique_ptr<Primitive>> boxes;
-    for (int i = 0; i < 1500; i++){
-        boxes.push_back(std::make_unique<Primitive>(&scene));
-        boxes.back()->createBox(0.3f, 0.3f, 0.3f);
-        boxes.back()->setReceiveLights(false);
-        boxes.back()->setPosition(-15.0f + 0.6f * (float)(i % 50), -9.0f + 0.6f * (float)(i / 50), 0.0f);
-    }
-    Engine::setScene(&scene);
-    Scene* current = &scene;
-    ASSERT_TRUE(GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }, 600));
-    GpuEnvironment::drawFrames(10);
-    // wall time and this process's CPU time (less of the other work on a shared machine)
-    const auto frames = std::chrono::steady_clock::now();
-    const std::clock_t cpu = std::clock();
-    GpuEnvironment::drawFrames(600);
-    const double frameMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frames).count() / 600.0;
-    const double frameCpuMs = 1000.0 * (double)(std::clock() - cpu) / (double)CLOCKS_PER_SEC / 600.0;
-    std::printf("[bench] handle fetch %.2f ns, frame of 1500 draws %.3f ms, cpu %.3f ms (checksum %llu)\n", fetchNs, frameMs, frameCpuMs,
-                (unsigned long long)(sum & 1));
-    Engine::removeScene(&scene);
-    boxes.clear();
-    Engine::setGpuInstancingEnabled(true);
-    buffer.destroyBuffer();
-    texture.destroyTexture();
 }
 
 // A process that exits through exit() while its frames are still on the GPU, without the engine's

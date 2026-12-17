@@ -193,6 +193,12 @@ TitleGlyphAtlas::~TitleGlyphAtlas(){
     pages.clear();
 }
 
+void TitleGlyphAtlas::joinBudget(const std::shared_ptr<TitleGpuBudget>& budget){
+    if (joinedBudget == budget) return;
+    targetPool.joinBudget(budget.get());
+    joinedBudget = budget;
+}
+
 void TitleGlyphAtlas::setLimits(int pageSize, int maxPages){
     const int side = pageSize == 512 || pageSize == 2048 ? pageSize : 1024;
     const int limit = std::max(1, std::min(8, maxPages));

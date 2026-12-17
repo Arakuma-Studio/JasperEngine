@@ -8,13 +8,17 @@
 #include <gtest/gtest.h>
 
 #include "Out.h"
+#include "jobs/Primitives.h"
+#include "log/Logger.h"
+#include "log/LogSinks.h"
 #include "mcp/McpCall.h"
 #include "mcp/McpCallLog.h"
 
 #include <chrono>
 #include <filesystem>
+#include <memory>
 #include <string>
-#include <thread>
+#include <string_view>
 
 namespace McpCallLogTest_cpp {
 
@@ -74,13 +78,18 @@ TEST(McpCallLog, FailedWriteTurnsItOffWithOneWarning) {
     if (!Out::memorySinkId()) Out::startLogging();
     const std::filesystem::path dir = callLogScratch("fail");
     const uint64_t cursor = Out::lastLogId();
+    // fail() records its state before logging the warning on the writer thread.
+    jobs::Event warning;
     McpCallLog log;
+    const auto sink = Logger::addSink(std::make_unique<CallbackSink>("call-log-failure", [&](const LogRecord& record) {
+        if (std::string_view(record.text).find("MCP call log") != std::string_view::npos) warning.set();
+    }, LogSink::Delivery::Inline));
+    ASSERT_NE(sink, 0u);
     // a directory where the file should be: it cannot be opened for appending
     log.open(dir);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (log.failure().empty() && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    const bool reported = warning.waitFor(30000.0);
+    Logger::removeSink(sink);
+    ASSERT_TRUE(reported) << "the writer did not report its failure";
     ASSERT_FALSE(log.failure().empty()) << "the writer reports the failure";
     EXPECT_FALSE(log.isOpen());
     McpCallRecord record;

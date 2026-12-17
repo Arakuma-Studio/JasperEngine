@@ -7,6 +7,7 @@
 #include "titleart/TitleArtHash.h"
 
 #include <cmath>
+#include <limits>
 
 using namespace jasperengine;
 using namespace jasperengine::titleart;
@@ -41,6 +42,7 @@ std::shared_ptr<TitleCacheEntry> TitleRenderCache::find(uint64_t key) {
         return nullptr;
     }
     order.splice(order.begin(), order, it->second);
+    entry->lastUse = nextUse();
     hits++;
     return entry;
 }
@@ -49,32 +51,39 @@ void TitleRenderCache::insert(const std::shared_ptr<TitleCacheEntry>& entry) {
     auto it = entries.find(entry->key);
     if (it != entries.end()) {
         total -= (*it->second)->bytes;
+        if ((*it->second)->upload) uploads -= (*it->second)->bytes;
         order.erase(it->second);
         entries.erase(it);
     }
     entry->bytes = entry->measure();
+    entry->lastUse = nextUse();
+    // an upload is a texture of its own: room for it beside what the budget's other holders keep
+    if (entry->upload && budget) budget->makeRoom(entry->bytes);
     order.push_front(entry);
     entries[entry->key] = order.begin();
     total += entry->bytes;
+    if (entry->upload) uploads += entry->bytes;
     evict();
 }
 
 void TitleRenderCache::evict() {
     // the newest entry stays even when it alone passes the limit (its render needs it)
-    while (total > limit && order.size() > 1) {
-        std::shared_ptr<TitleCacheEntry> last = order.back();
-        total -= last->bytes;
-        entries.erase(last->key);
-        order.pop_back();
-    }
+    while (total > limit && order.size() > 1) dropLast();
+}
+
+void TitleRenderCache::dropLast() {
+    std::shared_ptr<TitleCacheEntry> last = order.back();
+    total -= last->bytes;
+    if (last->upload) uploads -= last->bytes;
+    entries.erase(last->key);
+    order.pop_back();
+    // a target no job holds goes back to the pool with its age, so the budget frees it in turn
+    if (last.use_count() == 1 && last->target) last->target.resetAt(last->lastUse);
 }
 
 bool TitleRenderCache::evictOldest() {
     if (order.empty()) return false;
-    std::shared_ptr<TitleCacheEntry> last = order.back();
-    total -= last->bytes;
-    entries.erase(last->key);
-    order.pop_back();
+    dropLast();
     return true;
 }
 
@@ -82,13 +91,33 @@ void TitleRenderCache::clear() {
     order.clear();
     entries.clear();
     total = 0;
+    uploads = 0;
+}
+
+void TitleRenderCache::joinBudget(TitleGpuBudget* newBudget) {
+    if (budget) budget->remove(budgetId);
+    budget = newBudget;
+    budgetId = 0;
+    if (!budget) return;
+    TitleGpuBudget::Holder holder;
+    holder.bytes = [this]() { return uploads; };
+    holder.oldest = [this]() { return order.empty() ? std::numeric_limits<uint64_t>::max() : order.back()->lastUse; };
+    holder.freeOldest = [this]() { return evictOldest(); };
+    budgetId = budget->add(std::move(holder));
+}
+
+TitleRenderCache::~TitleRenderCache() {
+    joinBudget(nullptr);
 }
 
 // ---- services ----
 
 TitleRenderServices::TitleRenderServices(const RendererLimits& rendererLimits)
-    : pool(allocator, rendererLimits.poolBytes), cache(rendererLimits.nodeCacheBytes), limits(rendererLimits) {
+    : budget(std::make_shared<TitleGpuBudget>(rendererLimits.poolBytes)), pool(allocator, rendererLimits.poolBytes),
+      cache(rendererLimits.nodeCacheBytes), limits(rendererLimits) {
     content = makeDefaultTitleContentProvider();
+    pool.joinBudget(budget.get());
+    cache.joinBudget(budget.get());
     // the results the node cache keeps across renders give way to a render's targets
     pool.setReclaim([this]() { return cache.evictOldest(); });
 }
@@ -97,6 +126,7 @@ TitleRenderServices::~TitleRenderServices() {
     cache.clear();
     pool.clear();
     gpu.release();
+    title3D.reset();
 }
 
 TargetKey TitleRenderServices::keyFor(TitleBuffer buffer, int width, int height) const {

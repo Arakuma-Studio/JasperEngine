@@ -7,7 +7,7 @@
 
 #include "../terrain/TerrainProjectFixture.h"
 
-#include "EditorHost.h"
+#include "support/QueuedEditorHost.h"
 #include "component/TerrainWorldComponent.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "subsystem/TerrainWorldSystem.h"
@@ -16,12 +16,9 @@
 #include "terrainworld/TerrainWorldImport.h"
 #include "util/FileUtils.h"
 
-#include <chrono>
 #include <fstream>
 #include <map>
-#include <mutex>
 #include <sstream>
-#include <thread>
 
 namespace TerrainWorldImportJobTest_cpp {
 
@@ -29,25 +26,6 @@ using namespace terrainprojecttest;
 using namespace jasperengine::terraincore;
 
 namespace {
-
-    // The App's side of enqueueMainThreadTask: tasks wait for the next editor frame
-    struct ImportLoopHost : EditorHost {
-        std::mutex mutex;
-        std::vector<std::function<void()>> tasks;
-
-        void enqueueMainThreadTask(std::function<void()> task) override {
-            std::lock_guard<std::mutex> lock(mutex);
-            tasks.push_back(std::move(task));
-        }
-        void processMainThreadTasks() override {
-            std::vector<std::function<void()>> now;
-            {
-                std::lock_guard<std::mutex> lock(mutex);
-                now.swap(tasks);
-            }
-            for (std::function<void()>& task : now) task();
-        }
-    };
 
     std::map<std::string, std::string> importFolderFiles(const fs::path& folder) {
         std::map<std::string, std::string> out;
@@ -64,7 +42,7 @@ namespace {
 
     class TerrainWorldImportJobTest : public TerrainProjectFixture {
     protected:
-        ImportLoopHost host;
+        jasperengine::editor::test::QueuedEditorHost host;
         Entity world = NULL_ENTITY;
         fs::path folder;
 
@@ -113,16 +91,6 @@ namespace {
             return out;
         }
 
-        // editor frames until the import says it is done
-        bool runUntil(const bool& called) {
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-            while (!called && std::chrono::steady_clock::now() < deadline) {
-                host.processMainThreadTasks();
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
-            }
-            return called;
-        }
-
         fs::path stashRoot() const { return project->getProjectInternalPath() / "trash" / "terrain-world-import"; }
     };
 
@@ -144,7 +112,7 @@ TEST_F(TerrainWorldImportJobTest, UndoRedoByteIdentical) {
         result = r;
         called = true;
     });
-    ASSERT_TRUE(runUntil(called));
+    ASSERT_TRUE(host.runUntil(called));
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_TRUE(task->finished());
     EXPECT_EQ(history()->position(), steps + 1) << "one undo step";
@@ -177,7 +145,7 @@ TEST_F(TerrainWorldImportJobTest, CancelLeavesFolderUntouched) {
     });
     // before the swap runs on the main thread, wherever the job has got to
     task->cancel();
-    ASSERT_TRUE(runUntil(called));
+    ASSERT_TRUE(host.runUntil(called));
     EXPECT_FALSE(result.ok);
     EXPECT_TRUE(result.cancelled);
     EXPECT_EQ(history()->position(), steps) << "no undo step";
@@ -203,7 +171,7 @@ TEST_F(TerrainWorldImportJobTest, EditDuringTheJobRefusesTheSwap) {
     ASSERT_TRUE(live->store().write(MapId{MapKind::Height, 0}, TexelRect{m + 10, m + 10, 2, 2}, values).ok);
     ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
     const auto edited = importFolderFiles(folder);
-    ASSERT_TRUE(runUntil(called));
+    ASSERT_TRUE(host.runUntil(called));
     EXPECT_FALSE(result.ok);
     EXPECT_NE(result.error.find("changed while"), std::string::npos) << result.error;
     EXPECT_EQ(history()->position(), steps);

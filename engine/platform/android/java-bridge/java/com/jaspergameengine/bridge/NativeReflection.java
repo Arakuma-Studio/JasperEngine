@@ -10,7 +10,6 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.math.BigInteger;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.Iterator;
@@ -552,17 +551,5 @@ public final class NativeReflection {
             }
         }
         out.append('"');
-    }
-
-    // ---------------------------------------------------------------- for tests
-
-    static void clearCache() {
-        candidates.clear();
-    }
-
-    static List<String> describeCandidates(Class<?> cls, String name, int n, boolean async) {
-        List<String> out = new ArrayList<>();
-        for (Method m : findCandidates(cls, name, n, async)) out.add(Arrays.toString(m.getParameterTypes()));
-        return out;
     }
 }

@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("check_gate", HERE / "check_gate.py")
@@ -63,6 +64,9 @@ class GateTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="check-gate-test-")
         self.dir = Path(self.tmp.name)
+        summary = patch.dict(check_gate.os.environ, GITHUB_STEP_SUMMARY=str(self.dir / "summary"))
+        summary.start()
+        self.addCleanup(summary.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -107,8 +111,7 @@ class GateTest(unittest.TestCase):
         self.assertRegex(out, r"(?m)^linux\s+skipped\s+FAIL: skipped, but the plan needed it$")
 
     def test_skip_without_a_plan_fails(self):
-        p = plan(off=("htmlui",))
-        status, out = self.gate(needs_for(p), None, reports_for(p))
+        status, out = self.gate({"htmlui": {"result": "skipped"}}, None, [])
         self.assertEqual(status, 1, out)
         self.assertIn("no usable lanes.json", out)
         self.assertRegex(out, r"(?m)^htmlui\s+skipped\s+FAIL")
@@ -537,7 +540,8 @@ class GateTest(unittest.TestCase):
         self.assertEqual(rc, 1, text)
 
     def test_cli_exit_codes(self):
-        p = plan()
+        # Only the failed build should turn this invocation red. No test reports are expected.
+        p = plan(off=LANES[3:])
         (self.dir / "needs.json").write_text(json.dumps(needs_for(p, linux="failure")))
         (self.dir / "lanes.json").write_text(json.dumps(p))
         cmd = [sys.executable, str(HERE / "check_gate.py"), "--needs", str(self.dir / "needs.json"),

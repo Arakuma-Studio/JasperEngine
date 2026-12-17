@@ -5,6 +5,7 @@
 // under JASPER_TEST_PERF_SLACK (docs/testing.md).
 
 #include "jobs/JobSystem.h"
+#include "save/SaveFormat.h"
 #include "save/SaveGameStore.h"
 #include "save/SaveValue.h"
 #include "script/LuaBinding.h"
@@ -19,6 +20,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -127,15 +129,20 @@ TEST(SaveGameBench, List50Slots){
     ASSERT_TRUE(savegame::fromJson(nlohmann::json::parse(R"({"level":"forest"})"), payload, error));
     std::string blob;
     ASSERT_TRUE(savegame::fromJson(nlohmann::json(std::string(64 * 1024, 'b')), blob, error));
-    savegame::WriteOptions options;
-    options.hasMeta = true;
-    ASSERT_TRUE(savegame::fromJson(nlohmann::json::parse(R"({"title":"Slot"})"), options.meta, error));
+    // A cold list reads the same headers regardless of how long the writer takes to flush.
+    savegame::SaveMetadata metadata;
+    ASSERT_TRUE(savegame::fromJson(nlohmann::json::parse(R"({"title":"Slot"})"), metadata.meta, error));
+    savegame::appendString(metadata.engine, "bench");
+    savegame::appendString(metadata.platform, "linux");
+    savegame::SaveFile file;
+    file.generation = 1;
+    file.metadata = savegame::buildMetadata(metadata);
+    file.sections.push_back({"main", std::make_shared<const std::string>(payload)});
+    file.sections.push_back({"world", std::make_shared<const std::string>(blob)});
+    const std::string bytes = savegame::buildSaveFile(file);
     for (int i = 0; i < 50; i++){
-        ASSERT_TRUE(store.write("slot" + std::to_string(i), "main", payload, options, nullptr).ok());
-        ASSERT_TRUE(store.write("slot" + std::to_string(i), "world", blob, savegame::WriteOptions(), nullptr).ok());
+        TestTempDir::write(store.folder() / savegame::slotFileName("slot" + std::to_string(i), file.generation), bytes);
     }
-    ASSERT_TRUE(store.flush().ok());
-    jobs::drainMainQueue();
     size_t count = 0;
     const double ms = saveBenchMedianMs(11, [&](int){
         store.unload();

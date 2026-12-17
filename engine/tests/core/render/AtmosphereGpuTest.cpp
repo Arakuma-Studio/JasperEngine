@@ -35,7 +35,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -661,18 +660,19 @@ TEST_F(AtmosphereGpu, LitVolumeNotDoubleTinted){
 
 namespace {
 
-    // frames until the noise is baked and the clouds faded in and converged
-    bool settleClouds(Scene& scene){
+    bool waitForNoise(Scene& scene){
         RenderSystem* system = scene.getSystem<RenderSystem>().get();
-        if (!GpuEnvironment::runFrames([system](){ return system->isAllLoaded() && system->getAtmosphereInfo(0).noiseReady; }, 3000))
+        return GpuEnvironment::runFrames([system](){ return system->isAllLoaded() && system->getAtmosphereInfo(0).noiseReady; }, 3000);
+    }
+
+    bool settleClouds(Scene& scene){
+        if (!waitForNoise(scene))
             return false;
-        const auto start = std::chrono::steady_clock::now();
-        // the fade-in (0.5 s) and a whole Sky Map refresh with its crossfade
-        int frames = 0;
-        while (std::chrono::steady_clock::now() - start < std::chrono::milliseconds(800) || frames < 20){
-            GpuEnvironment::drawFrames(1);
-            frames++;
-        }
+        // A second of game time covers the half-second fade and a Sky Map refresh with its crossfade.
+        const double previous = Engine::getFixedDeltatime();
+        Engine::setFixedDeltatime(1.0 / 20.0);
+        GpuEnvironment::drawFrames(20);
+        Engine::setFixedDeltatime(previous);
         return true;
     }
 
@@ -730,7 +730,7 @@ TEST_F(AtmosphereGpu, TheCloudNoiseGoesWithTheLastSceneUsingIt){
         cloudyCamera.activate();
         VolumetricClouds clouds(&cloudy);
         Engine::setScene(&cloudy);
-        ASSERT_TRUE(settleClouds(cloudy));
+        ASSERT_TRUE(waitForNoise(cloudy));
         EXPECT_GT(cloudy.getSystem<RenderSystem>()->getAtmosphereInfo(0).vramBytes, 0u);
         Engine::removeScene(&cloudy);
     }

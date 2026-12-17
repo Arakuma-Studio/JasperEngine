@@ -26,13 +26,6 @@ using GraphProcMatJson = jasperengine::editor::procmat::Json;
 
 namespace {
 
-    std::shared_ptr<const NodeLibrary> graphProcMatRepositoryLibrary() {
-        std::string error;
-        auto library = NodeLibrary::fromDirectory(std::filesystem::path(JASPER_TEST_REPO_DIR) / "editor/procmat/nodes", error);
-        EXPECT_TRUE(library) << error;
-        return library;
-    }
-
     const char* SAMPLE = R"({
   "formatVersion": 1,
   "kind": "procedural_material",
@@ -92,7 +85,7 @@ namespace {
     class GraphProcMatTest : public ::testing::Test {
     protected:
         void SetUp() override {
-            library = graphProcMatRepositoryLibrary();
+            library = NodeLibrary::shipped();
             ASSERT_TRUE(library);
             graph::GraphRegistry::get().registerKind(makeProceduralMaterialKind(library));
         }
@@ -206,7 +199,8 @@ TEST_F(GraphProcMatTest, AGenericNodesPortsFollowItsSize) {
         }
         return ids;
     };
-    EXPECT_NE(std::find(inputs(2).begin(), inputs(2).end(), "l2"), inputs(2).end());
+    const auto two = inputs(2);
+    EXPECT_NE(std::find(two.begin(), two.end(), "l2"), two.end());
     const std::vector<std::string> one = inputs(1);
     EXPECT_EQ(std::find(one.begin(), one.end(), "l2"), one.end());
 }

@@ -15,10 +15,10 @@ tools/mcp/build_cache.py).
 import asyncio
 import os
 import subprocess
-import time
 
 import build_cache
 from harness import REPO, Editor, skip
+from job_result import wait_job
 
 EDITOR = {"create": True, "name": "Console Commands"}
 CI = True
@@ -180,11 +180,8 @@ async def build_and_run(runtime_flavour: str, development: bool, runs: list[list
         await ed.call("edit_build_scenes", action="set_start", scene=saved["scenes_in_build"][0]["id"])
         await ed.call("set_project_settings", values={"player.development_build": development})
         build_dir = ed.scratch.root / f"export-{runtime_flavour}"
-        job = await ed.call("build_project", mode="desktop", output_dir=str(build_dir), method="prebuilt", timeout_seconds=600)
-        deadline = time.monotonic() + TIMEOUT
-        while job.get("status") == "running" and time.monotonic() < deadline:
-            await asyncio.sleep(3)
-            job = await ed.call("get_job", job_id=job["job_id"], log_lines=10)
+        job = await ed.call("build_project", mode="desktop", output_dir=str(build_dir), method="prebuilt")
+        job = await wait_job(ed, job)
         ed.check_eq(job["status"], "succeeded", f"{job}")
         ed.check_eq((job["result"]["method_used"], job["result"]["player_id"]), ("prebuilt", runtime.name), f"{job}")
         for args in runs:
@@ -254,11 +251,8 @@ async def run_on_host(development: bool) -> tuple[dict, list]:
         saved = await ed.call("save_project", untitled_scene_dir="scenes")
         await ed.call("edit_build_scenes", action="set_start", scene=saved["scenes_in_build"][0]["id"])
         await ed.call("set_project_settings", values={"player.development_build": development})
-        job = await ed.call("build_project", mode="desktop", output_dir=str(ed.scratch.root / "export"), method="prebuilt", timeout_seconds=600)
-        deadline = time.monotonic() + TIMEOUT
-        while job.get("status") == "running" and time.monotonic() < deadline:
-            await asyncio.sleep(3)
-            job = await ed.call("get_job", job_id=job["job_id"], log_lines=10)
+        job = await ed.call("build_project", mode="desktop", output_dir=str(ed.scratch.root / "export"), method="prebuilt")
+        job = await wait_job(ed, job)
         ed.check_eq(job["status"], "succeeded", f"{job}")
         run = await ed.call("run_build", device="host", keep_running=True, seconds=3, screenshot=False, args=["--headless"])
         results = []

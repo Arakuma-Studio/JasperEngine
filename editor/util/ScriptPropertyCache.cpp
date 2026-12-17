@@ -2,20 +2,17 @@
 // SPDX-License-Identifier: MIT
 
 #include "ScriptPropertyCache.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../tests/support/ScriptPropertyRuns.h"
+#endif
 
 #include "Out.h"
 #include "util/ProjectChecks.h"
 #include "util/ProjectUtils.h"
 #include "util/ScriptParser.h"
 
-#include <atomic>
-
 using namespace jasperengine;
 using namespace jasperengine::editor;
-
-namespace {
-    std::atomic<int> luaRuns{0};
-}
 
 void ScriptPropertyCache::loadLua(ScriptEntry& entry, const std::filesystem::path& luaFile) {
     const std::filesystem::path key = luaFile.lexically_normal();
@@ -27,7 +24,9 @@ void ScriptPropertyCache::loadLua(ScriptEntry& entry, const std::filesystem::pat
             Out::error("Failed to load Lua script \"%s\": cannot open it", key.string().c_str());
         } else {
             ScriptEntry probe;
-            luaRuns++;
+#ifdef JASPERENGINE_TEST_RECEIPTS
+            ++jasperengine::editor::test::cachedLuaRuns;
+#endif
             const ProjectUtils::LuaPropertiesResult result = ProjectUtils::readLuaScriptProperties(probe, code, key.string());
             if (result.status == ProjectUtils::LuaPropertiesResult::LoadError || result.status == ProjectUtils::LuaPropertiesResult::RunError) {
                 Out::error("Failed to load Lua script \"%s\": %s", key.string().c_str(), result.message.c_str());
@@ -89,8 +88,4 @@ void ScriptPropertyCache::logFollowedDefaults(const std::vector<FollowedDefault>
                   item.owner.c_str(), item.property.c_str(), item.script.c_str(), item.from.c_str(), item.to.c_str(), item.count,
                   item.count == 1 ? "" : "s", item.count == 1 ? "s" : "", item.from.c_str());
     }
-}
-
-int ScriptPropertyCache::runsForTest() {
-    return luaRuns.load();
 }

@@ -8,7 +8,7 @@
 #if JASPERENGINE_TERRAIN_WORLD
 
 #include "Scene.h"
-#include "jobs/JobSystem.h"
+#include "support/JobsTestUtil.h"
 #include "component/TerrainWorldComponent.h"
 #include "object/Terrain.h"
 #include "script/LuaBinding.h"
@@ -22,10 +22,8 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <memory>
 #include <string>
-#include <thread>
 
 namespace TerrainWorldLuaTest_cpp {
 
@@ -65,6 +63,7 @@ namespace {
     // A scene with a Terrain GameObject, a Terrain World on it unless asked not to, and the Lua
     // globals testScene, testEntity and testTerrain
     struct LuaWorld {
+        testsupport::SingleBackgroundSlot background;
         std::unique_ptr<Scene> scene;
         std::unique_ptr<Terrain> terrain;
         Entity entity = NULL_ENTITY;
@@ -101,25 +100,10 @@ namespace {
             terrain.reset();
             scene.reset();
             TerrainWorldSystem::setHost(TerrainWorldSystem::Host());
-            // the world's overview job (no overview file here: it assembles one from the tiles, whose
-            // file is missing too) is cancelled with the world, and its read of the missing tile stops
-            // retrying then: a bound, so the test ends with its work, not the next ones
-            EXPECT_TRUE(jobsIdle(std::chrono::seconds(5))) << "the world's jobs did not end after it went";
-        }
-
-        // the job system with nothing queued or running, within `limit`
-        static bool jobsIdle(std::chrono::milliseconds limit) {
-            const auto deadline = std::chrono::steady_clock::now() + limit;
-            for (;;) {
-                if (!jobs::hasSystem()) return true;
-                const jobs::Stats stats = jobs::stats();
-                uint32_t left = 0;
-                for (const jobs::LaneStats& lane : stats.lanes) left += lane.queued + lane.running;
-                for (const jobs::ChannelStats& channel : stats.channels) left += channel.queued + channel.running;
-                if (left == 0) return true;
-                if (std::chrono::steady_clock::now() > deadline) return false;
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
+            // The one-tile world's overview assembles on a Background asset job. Wait
+            // for its cancelled read to return before another test can use the service.
+            background.drain();
+            EXPECT_EQ(jobs::system().getAssetJobCount(), 0u);
         }
 
         std::string run(const std::string& code) {

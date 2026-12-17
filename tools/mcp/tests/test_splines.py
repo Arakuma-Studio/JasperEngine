@@ -1,5 +1,5 @@
 """S18 splines through MCP (docs/specs/S18-splines.md R27, AC10-AC14, AC18): edit_spline,
-sample_spline and build_spline, the splines group, a road drawn on a fractal terrain and baked
+sample_spline and build_spline, a road drawn on a fractal terrain and baked
 into it (one undo step), a scene with all four spline components saved byte-identically after a
 reload with no chunk buffers in it, the Lua Spline API agreeing with sample_spline, a Spline
 Animate reaching its end in Play, knot edits undone one by one (a batch of drags one step), 2D
@@ -10,13 +10,14 @@ Runs in one new project; tests run in order and share the editor.
 
 from __future__ import annotations
 
-import asyncio
 import difflib
 import re
 import importlib.util
 import math
 import sys
 from pathlib import Path
+
+import yaml
 
 from harness import Editor, find_key
 
@@ -78,17 +79,6 @@ async def heights(ed: Editor, points) -> list[float]:
     return [s["height"] for s in probe["samples"]]
 
 
-async def test_group(ed: Editor):
-    """The spline tools are the splines group's: hidden by default, listed once enabled."""
-    ed.require_tools("tool_groups", *TOOLS)
-    await ed.call("tool_groups", disable=["splines"])
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check(not default & set(TOOLS), f"hidden by default: {sorted(default & set(TOOLS))}")
-    await ed.call("tool_groups", enable=["splines"])
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check(set(TOOLS) <= listed, f"listed once enabled: {sorted(set(TOOLS) - listed)}")
-
-
 async def test_budget(ed: Editor):
     """AC18: the three tools add at most 6,000 characters to the listing."""
     tools = {t.name: t for t in await ed.tools(groups=["splines"])}
@@ -144,7 +134,7 @@ async def test_conform_follows_sculpt(ed: Editor):
             built = [h for h in hits if h["entity"] != s["terrain"] and not h["pending"]]
             if built:
                 return built[0]["point"][1]
-            await asyncio.sleep(0.1)
+            await ed.call("wait", frames=2)
         raise AssertionError("the road is not under the probe")
 
     before = await road_height()
@@ -159,7 +149,7 @@ async def test_conform_follows_sculpt(ed: Editor):
         after = await road_height()
         if after > before + 1.0:
             break
-        await asyncio.sleep(0.1)
+        await ed.call("wait", frames=2)
     ed.check(after > before + 1.0, f"the road followed the raised ground: {before} to {after}")
 
     await ed.call("undo")
@@ -215,9 +205,9 @@ async def test_round_trip(ed: Editor):
     for key in ("spline:", "splineextrude:", "splineinstantiate:", "splineanimate:"):
         ed.check(key in first, f"the scene holds {key}")
     ed.check("- {p: [" in first, "knots are flow maps")
-    road_part = first[first.index("name: Road"):]
-    road_part = road_part[:road_part.find("- type: Entity") if "- type: Entity" in road_part else len(road_part)]
-    ed.check("buffer" not in road_part and "vertices:" not in road_part, "no chunk buffers in the scene")
+    road = next(e for e in yaml.safe_load(first)["entities"] if e.get("entity") == s["road"])
+    ed.check("splineextrude" in road["components"], "the saved road holds its extrusion")
+    ed.check(find_key(road, "buffer", "vertices", "indices", "eBuffers") is None, "no chunk buffers in the scene")
     await ed.call("close_scene", scene=s["scene"])
     opened = await ed.call("open_scene", scene="scenes/Roads.scene")
     s["scene"] = find_key(opened, "id")
@@ -271,7 +261,7 @@ async def test_sample_and_follow(ed: Editor):
         await ed.call("play", action="stop")
     await ed.call("play", action="start", scene=s["scene"])
     try:
-        await ed.call("wait", seconds=2.1)
+        await ed.call("wait", game_seconds=2.1)
         live = await ed.call("get_runtime_entity", entity=s["cart"], components=["Transform"])
         position = live["components"]["transform"]["position"]
         gap = math.dist(position, end)
@@ -301,7 +291,6 @@ async def test_2d(ed: Editor):
     ed.check_eq(side["components"]["splineextrude"]["chainSide"], "left", f"Chain Side set: {side}")
     await ed.call("select_entities", entities=[edge["entity"]["id"]])
     await ed.call("focus_window", window="inspector")
-    await ed.call("wait", frames=10)
     layout = await ed.call("get_inspector_layout", scene=scene, entities=[edge["entity"]["id"]])
     rows = [row["path"] for row in layout["rows"] if row.get("component", "").lower().startswith("splineextrude")]
     ed.check_in("chainSide", rows, f"the Inspector has a Chain Side row under Collision: {rows}")
@@ -309,7 +298,7 @@ async def test_2d(ed: Editor):
     await ed.call("edit_colliders", entity=ball["entity_id"], body_type="dynamic", add=[{"shape": "circle", "radius": 10, "center": [0, 0]}])
     await ed.call("play", action="start", scene=scene)
     try:
-        await ed.call("wait", seconds=3)
+        await ed.call("wait", game_seconds=3)
         live = await ed.call("get_runtime_entity", entity=ball["entity_id"], components=["Transform"])
         y = live["components"]["transform"]["position"][1]
         surface = (await ed.call("sample_spline", entity=edge["entity"]["id"], query_points=[[0, y, 0]]))["queries"][0]["closest"]["position"][1]

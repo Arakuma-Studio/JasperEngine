@@ -201,7 +201,6 @@ async def test_set_hit_stop_and_errors(ed: Editor):
                              (f"PixelFX.play({go('Hero')}, 'flash', 1, {{embers = 'ember'}})", "dissolve"),
                              (f"PixelFX.set({go('Hero')}, 'melt', 1)", "channel")):
             r = await ed.call_raw("eval_lua", {"code": code})
-            ed.check(r.is_error or needle in r.text, f"{code}: an error naming {needle!r}: {r.text}")
-            ed.check_in(needle, r.text)
+            ed.check(r.is_error and needle in r.text, f"{code}: an error naming {needle!r}: {r.text}")
     finally:
         await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)

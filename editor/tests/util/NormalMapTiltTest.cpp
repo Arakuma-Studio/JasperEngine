@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include "support/JobsTestUtil.h"
 #include "util/NormalMapTilt.h"
 
 #include "stb_image_write.h"
@@ -15,12 +16,10 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <random>
 #include <string>
 #include <thread>
@@ -36,32 +35,19 @@ namespace fs = std::filesystem;
 
 namespace {
 
-    using Clock = std::chrono::steady_clock;
-
-    // A lookup that must return promptly: run on its own thread, so a lookup that blocks
-    // fails the test (after unblocking it with release) instead of hanging it
+    // Keep the lookup and any background receipt inside the same guard. If
+    // the new decode waits on the old one, open the gate before joining.
     template <typename Function>
-    bool returnsWithin(std::chrono::milliseconds limit, Function lookup, const std::function<void()>& release) {
-        std::mutex mutex;
-        std::condition_variable cv;
-        bool done = false;
+    bool returnsWhileHeld(Function lookup, const std::function<void()>& release) {
+        jobs::Event done;
         std::thread worker([&]() {
             lookup();
-            {
-                std::lock_guard<std::mutex> lock(mutex);
-                done = true;
-            }
-            cv.notify_all();
+            done.set();
         });
-        bool prompt;
-        {
-            std::unique_lock<std::mutex> lock(mutex);
-            prompt = cv.wait_for(lock, limit, [&]() { return done; });
-        }
-        if (!prompt)
-            release();
+        const bool returned = done.waitFor(2000.0);
+        if (!returned) release();
         worker.join();
-        return prompt;
+        return returned;
     }
 
     // A measure function for the cache tests: the file holds "<degrees>" or "slow <degrees>";
@@ -77,10 +63,8 @@ namespace {
 
         ~SlowMeasure() {
             finish();
-            // the measures this test started finish before the next test
-            std::unique_lock<std::mutex> lock(state->mutex);
-            state->cv.wait_for(lock, std::chrono::seconds(10), [this]() { return state->running == 0; });
-            lock.unlock();
+            // On an early assertion failure the UI can still have a decode queued.
+            testsupport::SingleBackgroundSlot{}.drain();
             NormalMapTilt::setMeasureFunction(nullptr);
             NormalMapTilt::clearCache();
         }
@@ -96,64 +80,35 @@ namespace {
             workers.clear();
         }
 
-        void open() {
-            {
-                std::lock_guard<std::mutex> lock(state->mutex);
-                state->gateOpen = true;
-            }
-            state->cv.notify_all();
-        }
+        void open() { state->released.set(); }
 
-        // until a slow measure is waiting at the gate
-        bool waitForSlow(std::chrono::milliseconds limit) {
-            std::unique_lock<std::mutex> lock(state->mutex);
-            return state->cv.wait_for(lock, limit, [this]() { return state->waiting > 0; });
-        }
+        bool waitForSlow() { return state->held.waitFor(5000.0); }
 
-        int calls() {
-            std::lock_guard<std::mutex> lock(state->mutex);
-            return state->started;
-        }
+        int calls() { return state->started.load(); }
 
     private:
         struct State {
-            std::mutex mutex;
-            std::condition_variable cv;
-            bool gateOpen = false;
-            int waiting = 0;
-            int running = 0;
-            int started = 0;
+            jobs::Event held, released;
+            std::atomic<int> started{0};
 
             bool run(const fs::path& file, float& degrees) {
                 std::ifstream in(file);
                 std::string word;
                 in >> word;
                 const bool slow = word == "slow";
-                if (slow)
-                    in >> word;
-                {
-                    std::unique_lock<std::mutex> lock(mutex);
-                    started++;
-                    running++;
-                    if (slow) {
-                        waiting++;
-                        cv.notify_all();
-                        cv.wait(lock, [this]() { return gateOpen; });
-                        waiting--;
-                    }
+                if (slow) in >> word;
+                in.close();
+                started++;
+                if (slow) {
+                    held.set();
+                    released.wait();
                 }
-                bool ok = true;
                 try {
                     degrees = std::stof(word);
+                    return true;
                 } catch (...) {
-                    ok = false;
+                    return false;
                 }
-                {
-                    std::lock_guard<std::mutex> lock(mutex);
-                    running--;
-                }
-                cv.notify_all();
-                return ok;
             }
         };
         std::shared_ptr<State> state;
@@ -185,15 +140,13 @@ namespace {
         }
     }
 
-    // polls request() as the Inspector does, frame by frame
-    NormalMapTiltResult requestUntilReady(const fs::path& file, std::chrono::milliseconds limit = std::chrono::seconds(10)) {
-        const auto end = Clock::now() + limit;
-        NormalMapTiltResult result = NormalMapTilt::request(file);
-        while (!result.ready && Clock::now() < end) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            result = NormalMapTilt::request(file);
-        }
-        return result;
+    // measure() waits for the job request() started. Read the result through
+    // request() again, as the Inspector does on its next frame.
+    NormalMapTiltResult requestUntilReady(const fs::path& file) {
+        const NormalMapTiltResult result = NormalMapTilt::request(file);
+        if (result.ready) return result;
+        NormalMapTilt::measure(file);
+        return NormalMapTilt::request(file);
     }
 
     // a normal map whose every texel is the normal (x, y, z) (unit length), as 8-bit rgb
@@ -297,24 +250,23 @@ TEST(NormalMapTiltCache, ChangedFileDoesNotWaitForTheOldMeasure) {
     // Background lane it could hold the lane's only slot (a machine of few cores), and the new
     // version's measure would wait for it
     slow.start([file]() { NormalMapTilt::measure(file); });
-    ASSERT_TRUE(slow.waitForSlow(std::chrono::seconds(5)));
-    EXPECT_FALSE(NormalMapTilt::request(file).ready);
+    ASSERT_TRUE(slow.waitForSlow());
+    ASSERT_TRUE(returnsWhileHeld([&]() { EXPECT_FALSE(NormalMapTilt::request(file).ready); }, [&]() { slow.open(); }));
 
     // the file changes: the next lookups return at once, and measure the new version
     writeFile(file, "4.25", 2);
-    NormalMapTiltResult first;
-    const auto start = Clock::now();
-    EXPECT_TRUE(returnsWithin(std::chrono::milliseconds(2000), [&]() { first = NormalMapTilt::request(file); }, [&]() { slow.open(); }))
-        << "request() of a changed file waited for the measure of its old version";
-    EXPECT_LT(Clock::now() - start, std::chrono::milliseconds(2000));
-
-    const NormalMapTiltResult result = requestUntilReady(file);
+    testsupport::SingleBackgroundSlot background;
+    NormalMapTiltResult result;
+    ASSERT_TRUE(returnsWhileHeld([&]() {
+        NormalMapTilt::request(file);
+        background.drain();
+        result = NormalMapTilt::request(file);
+    }, [&]() { slow.open(); })) << "the changed file waited for its old version";
     ASSERT_TRUE(result.ready && result.valid);
     EXPECT_NEAR(result.degrees, 4.25f, 1e-4f);
 
     // the old measure finishing later does not overwrite it
-    slow.open();
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    slow.finish();
     EXPECT_NEAR(NormalMapTilt::request(file).degrees, 4.25f, 1e-4f);
     EXPECT_NEAR(NormalMapTilt::measure(file).degrees, 4.25f, 1e-4f);
 }
@@ -330,14 +282,17 @@ TEST(NormalMapTiltCache, MeasureDoesNotHoldTheCacheWhileItDecodes) {
 
     // check's measure() decoding one file on its own thread...
     slow.start([&]() { measured = NormalMapTilt::measure(big); });
-    ASSERT_TRUE(slow.waitForSlow(std::chrono::seconds(5)));
+    ASSERT_TRUE(slow.waitForSlow());
 
     // ...while the UI asks for others, and for the same one
-    EXPECT_TRUE(returnsWithin(std::chrono::milliseconds(2000), [&]() {
+    testsupport::SingleBackgroundSlot background;
+    NormalMapTiltResult result;
+    ASSERT_TRUE(returnsWhileHeld([&]() {
         NormalMapTilt::request(other);
         EXPECT_FALSE(NormalMapTilt::request(big).ready);
-    }, [&]() { slow.open(); })) << "request() waited for measure() of another file";
-    const NormalMapTiltResult result = requestUntilReady(other);
+        background.drain();
+        result = NormalMapTilt::request(other);
+    }, [&]() { slow.open(); })) << "the other file waited for the ongoing decode";
     EXPECT_TRUE(result.ready && result.valid);
     EXPECT_NEAR(result.degrees, 5.0f, 1e-4f);
 

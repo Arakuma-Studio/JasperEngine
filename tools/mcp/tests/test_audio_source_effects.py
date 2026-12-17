@@ -5,13 +5,14 @@ refuses an effect type or parameter a source has not with the valid ones in the 
 the Lua AudioSourceEffect sets and moves a parameter the component then holds.
 """
 
+import re
+
 from audio_refs import write_tone
 import harness
 from harness import Editor
 
-EDITOR = {"create": True, "name": "Audio Source Effects"}
+EDITOR = {"create": True, "name": "Audio Source Effects", "env": {"JASPERENGINE_AUDIO_BACKEND": "deterministic"}}
 CI = True
-TIMEOUT = 600
 
 
 def audio_of(entity: dict) -> dict | None:
@@ -55,7 +56,7 @@ async def test_set_properties_refuses_what_a_source_cannot_hold(ed: Editor):
     # S97 REQ-49: a source can hold a Pitch Shifter (the voice repeater's case)
     error = await ed.call("set_properties", entity="Radio", expect_error=True,
                           values={"audiosource": {"effects": [{"type": "pitchshift", "params": {"semitones": -5}}]}})
-    ed.check("pitch" in error, f"the valid parameters: {error}")
+    ed.check(re.search(r"\bpitch\b", error), f"the valid parameters: {error}")
     await ed.call("set_properties", entity="Radio",
                   values={"audiosource": {"effects": [{"type": "pitchshift", "params": {"pitch": 1.85}}]}})
     audio = audio_of(await ed.call("get_entity", entity="Radio"))
@@ -73,9 +74,9 @@ async def test_lua_moves_a_parameter_in_play(ed: Editor):
     await ed.call("sync_files")
     await ed.call("set_properties", entity="Radio",
                   values={"audiosource": {"filename": "sounds/tone.wav", "looping": True, "state": "playing"}})
-    await ed.call("play", action="start", auto_pause=False)
+    await ed.call("play", action="start", fixed_fps=20, auto_pause=True)
     try:
-        await ed.call("wait", seconds=0.2)
+        await ed.call("wait", frames=4)
         got = (await ed.call("eval_lua", code="""
             local src = object('Radio', 'AudioSource')
             local lp = src:getEffect('lowpass')
@@ -83,7 +84,7 @@ async def test_lua_moves_a_parameter_in_play(ed: Editor):
             return {lp.type, lp.index, src:getEffectCount(), lp:hasParameter('resonance'), lp:hasParameter('decay'), moved}""")
         )["values"][0]
         ed.check_eq(got, ["lowpass", 1, 1, True, False, True], "AudioSourceEffect")
-        await ed.call("wait", seconds=0.6)
+        await ed.call("wait", frames=12)
         got = (await ed.call("eval_lua", code="""
             return object('Radio', 'AudioSource'):getEffect(1):getParameter('cutoff')"""))["values"][0]
         ed.check(abs(got - 2000) < 1, f"the timed change ended at 2000 Hz: {got}")
@@ -115,9 +116,9 @@ async def test_listener_reverb_zone_and_occlusion(ed: Editor):
     radio = audio_of(await ed.call("get_entity", entity="Radio"))
     ed.check_eq((radio["occlusion"], radio["occlusionVolume"]), (True, 0.3), f"{radio}")
 
-    await ed.call("play", action="start", auto_pause=False)
+    await ed.call("play", action="start", fixed_fps=20, auto_pause=True)
     try:
-        await ed.call("wait", seconds=0.3)
+        await ed.call("wait", frames=6)
         audio = (await ed.call("get_play_state"))["audio"]
         ed.check_eq(audio["listener"]["by"], "audio_listener", f"{audio.get('listener')}")
         ed.check(audio["listener"]["entity"]["path"].endswith("Player"), f"{audio['listener']}")
@@ -130,8 +131,37 @@ async def test_listener_reverb_zone_and_occlusion(ed: Editor):
             return {zone.wet, zone.outputGroup, object('Radio', 'AudioSource'):getAudioSourceComponent().occlusion}""")
         )["values"][0]
         ed.check(abs(got[0] - 0.4) < 1e-6 and got[1:] == ["SFX", True], f"the Lua fields: {got}")
-        await ed.call("wait", seconds=0.2)
+        await ed.call("wait", frames=4)
         audio = (await ed.call("get_play_state"))["audio"]
         ed.check(audio.get("listener", {}).get("by") != "audio_listener", f"a disabled listener: the camera hears: {audio.get('listener')}")
+    finally:
+        await ed.call("play", action="stop")
+
+
+async def test_audio_chorus_filter_alias(ed: Editor):
+    scene = (await ed.call("create_scene", name="Chorus", type="3d"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, name="Doubled", type="empty")
+    added = await ed.call("add_component", scene=scene, entity="Doubled", component="Audio Chorus Filter")
+    ed.check_eq([a.get("effect") for a in added["added"]], ["chorus"], "the filter adds a Chorus")
+    await ed.call("undo", scene=scene)
+    ed.check(audio_of(await ed.call("get_entity", scene=scene, entity="Doubled")) is None, "one undo removes the source and filter")
+    await ed.call("redo", scene=scene)
+    await ed.call("set_properties", scene=scene, entity="Doubled", values={"audiosource": {"effects": [
+        {"type": "chorus", "params": {"delayMs": 54.2, "wet2": 0.708, "feedback": -0.5}}]}})
+    await ed.call("save_scene", scene=scene, path="scenes/Chorus.scene")
+    await ed.call("close_scene", scene=scene, unsaved="discard")
+    scene = (await ed.call("open_scene", scene="scenes/Chorus.scene"))["scene"]["id"]
+    audio = audio_of(await ed.call("get_entity", scene=scene, entity="Doubled"))
+    fx = audio["effects"][0]
+    ed.check_eq(fx["type"], "chorus", "source effect type")
+    ed.check_eq(fx["params"]["feedback"], -0.5, "signed feedback")
+    ed.check(abs(fx["params"]["delayMs"] - 54.2) < 1e-5, f"milliseconds {fx}")
+    await ed.call("play", action="start", scene=scene, auto_pause=False)
+    try:
+        values = (await ed.call("eval_lua", code="""
+            local fx = object('Doubled', 'AudioSource'):getEffect('chorus')
+            assert(fx:setParameter('depth', 0.39))
+            return fx:getParameter('wet2'), fx:getParameter('depth')"""))["values"]
+        ed.check(abs(values[0] - 0.708) < 1e-5 and abs(values[1] - 0.39) < 1e-5, f"source controls {values}")
     finally:
         await ed.call("play", action="stop")

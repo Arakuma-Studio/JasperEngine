@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "HotReloadService.h"
+#ifdef JASPERENGINE_TEST_CLOCKS
+    #include "../../engine/tests/core/support/ManualClock.h"
+#endif
 #include "profiler/LoadTiming.h"
 #include "sprite/SpriteAtlasBuilder.h"
 #include "sprite/SpriteSheetBuilder.h"
@@ -33,7 +36,11 @@ namespace fs = std::filesystem;
 
 namespace {
 
+#ifdef JASPERENGINE_TEST_CLOCKS
+    using Clock = jasperengine::test::ManualClock;
+#else
     using Clock = std::chrono::steady_clock;
+#endif
 
     // R22: adoption per frame, and the texels uploaded per frame
     constexpr double RELOAD_ADOPT_BUDGET_MS = 2.0;
@@ -64,7 +71,7 @@ namespace {
         return hash;
     }
 
-    double reloadMsSince(Clock::time_point start) {
+    double reloadMsSince(std::chrono::steady_clock::time_point start) {
         return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     }
 

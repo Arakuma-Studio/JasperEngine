@@ -16,10 +16,8 @@ Screenshots go to $JE_EVIDENCE_DIR (else the scratch directory).
 
 from __future__ import annotations
 
-import asyncio
 import os
 import shutil
-import subprocess
 from pathlib import Path
 
 from harness import Editor, skip
@@ -215,7 +213,7 @@ async def test_esc_cancels_a_terrain_stroke(ed: Editor):
         info = (await ed.call("sample_terrain", scene=sid, entity=terrain, grid=2))["info"]
         if info.get("height_map_loaded"):
             break
-        await asyncio.sleep(0.2)
+        await ui.frames(2)
     ed.check(info.get("height_map_loaded"), f"the height map loaded: {info}")
     await ui.focus_window("terrain")
     await ui.click_revealed(TERRAIN_RAISE_BRUSH, "Terrain")
@@ -236,9 +234,7 @@ async def test_esc_cancels_a_terrain_stroke(ed: Editor):
     for k in range(20):
         if during != before:
             break
-        ui.xdo("mousemove", str(start[0] + 120 - (k % 2) * 6), str(start[1] + 30))
-        await asyncio.sleep(0.25)
-        await frames(ed, 2)
+        await ui.move((start[0] + 120 - (k % 2) * 6, start[1] + 30), frames=2)
         during = await heights(ed, sid, terrain)
     await ed.screenshot("editor", path=str(s["out"] / "ac5-5-terrain-stroke.png"))
     ed.check(during != before, "the stroke raised the terrain: the brush or the press missed")
@@ -355,7 +351,7 @@ async def play_and_drag(ed: Editor, ui: Ui, sid: int, cube: int, fields: list[st
         for _ in range(20):
             if (await ed.call("get_play_state"))["state"] == "stopped":
                 break
-            await asyncio.sleep(0.5)
+            await ui.frames(2)
         if (await ed.call("get_play_state"))["state"] == "stopped":
             break
     ed.check_eq((await ed.call("get_play_state"))["state"], "stopped", "the editor stopped play")

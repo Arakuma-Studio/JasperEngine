@@ -10,11 +10,10 @@
 
 #pragma once
 
+#include "../render/TitleRenderTestSupport.h"
 #include "TitleStandardTitle.h"
 
-#include "render/SystemRender.h"
 #include "render/TextureRender.h"
-#include "shader/RuntimeShaderCompiler.h"
 #include "titleart/TitleArtIO.h"
 #include "titleart/TitleEffectRegistry.h"
 #include "titleart/render/TitleArtRenderer.h"
@@ -24,7 +23,6 @@
 #include "TestPaths.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -87,24 +85,6 @@ namespace jasperengine::titleart::test {
         return standardDocument({title, layer});
     }
 
-    // a job run to the end frame by frame (its programs compile on the way)
-    inline bool runGenJob(TitleRenderJob& job, std::string& error) {
-        const auto start = std::chrono::steady_clock::now();
-        while (std::chrono::steady_clock::now() - start < std::chrono::minutes(3)) {
-            SystemRender::updateGpuCreation();
-            RuntimeShaderCompiler::beginFrame();
-            const bool done = job.step(StepBudget{});
-            SystemRender::commit();
-            if (done) return true;
-            if (job.failed()) {
-                error = "the render failed: " + job.error();
-                return false;
-            }
-        }
-        error = "the render did not finish";
-        return false;
-    }
-
     // the whole document at `scale` as straight sRGB bytes, through the renderer, its generators
     // drawing for `tier` (S83 D12)
     inline bool renderGenDocument(const TitleArtDoc& doc, float scale, GenImage& out, std::string& error, uint32_t testFlags = 0,
@@ -119,7 +99,7 @@ namespace jasperengine::titleart::test {
         request.testFlags = testFlags;
         request.fxTier = tier;
         std::unique_ptr<TitleRenderJob> job = renderer.begin(request);
-        if (!job || !runGenJob(*job, error)) return false;
+        if (!job || !runJob(*job, error)) return false;
         if (problems) *problems = job->problems();
         const TitleImage& image = job->image();
         TextureRender* texture = image.target.get() ? image.target.get()->colorTexture() : nullptr;

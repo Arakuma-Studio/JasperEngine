@@ -255,6 +255,7 @@ namespace jasperengine {
 		static std::mutex m_cleanups_mutex;
 
 		static Semaphore m_update_semaphore;
+		friend struct FrameQueueTestAccess;
 		static Semaphore m_render_semaphore;
 		static std::atomic<bool> m_flushing;
 		static std::atomic<bool> m_commited;

@@ -43,7 +43,9 @@ def drawn(rgb, box_rgb, box=(20, 40, 60, 80)) -> tuple:
 
 class ScreenCheck(unittest.TestCase):
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
 
     def write(self, name: str, img) -> Path:
         path = self.dir / name

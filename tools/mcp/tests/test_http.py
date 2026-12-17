@@ -12,7 +12,6 @@ import asyncio
 import json
 import struct
 import threading
-import time
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -21,7 +20,6 @@ from htmlui_pixels import decode_png
 
 EDITOR = {"create": True, "name": "Http Test"}
 CI = True
-TIMEOUT = 600
 
 
 def solid_png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
@@ -57,11 +55,14 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/blob.bin":
             self.send(200, BLOB, "application/octet-stream")
         elif self.path.startswith("/slow"):
-            time.sleep(4)
+            self.server.loop.call_soon_threadsafe(self.server.slow_started.set)
+            self.server.release.wait()
             try:
                 self.send(200, b"late")
             except OSError:
-                pass
+                pass  # Stop closed the socket
+            finally:
+                self.server.loop.call_soon_threadsafe(self.server.slow_done.set)
         else:
             self.send(404, b"no " + self.path.encode())
 
@@ -75,6 +76,10 @@ class Handler(BaseHTTPRequestHandler):
 def start_server() -> tuple[ThreadingHTTPServer, str]:
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
+    server.loop = asyncio.get_running_loop()
+    server.slow_started = asyncio.Event()
+    server.release = threading.Event()
+    server.slow_done = asyncio.Event()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}"
 
@@ -205,11 +210,12 @@ async def test_play_requests_offline_and_stop(ed: Editor):
 
             # a slow request when Play stops: its callback never runs
             await lua(ed, f"Http.get('{base}/slow', function(r) error('late http callback after stop') end)")
-            await ed.call("wait", frames=3)
+            await server.slow_started.wait()
             ed.check_eq((await ed.call("get_play_state"))["http"]["active"], 1)
         finally:
             await ed.call("play", action="stop")
-        await asyncio.sleep(5)
+        server.release.set()
+        await server.slow_done.wait()
         errors = (await ed.call("read_console", since=cursor, types=["error"]))["entries"]
         ed.check(not errors, f"no error, no late callback: {errors}")
 
@@ -224,6 +230,7 @@ async def test_play_requests_offline_and_stop(ed: Editor):
         errors = (await ed.call("read_console", since=cursor, types=["error"]))["entries"]
         ed.check(not errors, f"unexpected errors: {errors}")
     finally:
+        server.release.set()
         server.shutdown()
         server.server_close()
 

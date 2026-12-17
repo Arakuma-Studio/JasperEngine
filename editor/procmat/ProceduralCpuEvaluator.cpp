@@ -28,9 +28,6 @@ namespace {
         return (uint8_t)std::floor(clamped * 255.0f + 0.5f);
     }
 
-    std::atomic<int> runningSteps{0};
-    std::atomic<uint64_t> shadedRows{0};
-
     std::string nodesOf(const PlannedPass& pass) {
         if (pass.nodes.empty()) return pass.label;
         if (pass.nodes.size() == 1) return "node " + pass.nodes.front();
@@ -53,6 +50,10 @@ namespace {
     }
 
 }
+
+#ifdef JASPERENGINE_TEST_RECEIPTS
+thread_local ProceduralCpuEvaluator::Activity* ProceduralCpuEvaluator::activity = nullptr;
+#endif
 
 // One step in flight. The job holds it too, so a step a new plan dropped finishes on its own data.
 struct ProceduralCpuEvaluator::Step {
@@ -228,11 +229,11 @@ bool ProceduralCpuEvaluator::startStep(size_t index, EvaluationResult& result) {
     }
 
     jobs::JobSystem* const pool = jobSystem;
-    const auto body = [step, program, block = std::move(block), textures = std::move(textures), size, mips, pool]() {
-        runningSteps.fetch_add(1);
-        struct Counted {
-            ~Counted() { runningSteps.fetch_sub(1); }
-        } counted;
+    const auto body = [
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        shaded = activity && !pool->isSingleThreaded() ? activity->shadedRow : std::function<void()>(),
+#endif
+        step, program, block = std::move(block), textures = std::move(textures), size, mips, pool]() {
         std::vector<float> rgba((size_t)size * size * 4, 0.0f);
         if (program) {
             std::mutex failureLock;
@@ -259,7 +260,9 @@ bool ProceduralCpuEvaluator::startStep(size_t index, EvaluationResult& result) {
                     }
                 }
                 step->rowsDone.fetch_add(1, std::memory_order_relaxed);
-                shadedRows.fetch_add(1, std::memory_order_relaxed);
+#ifdef JASPERENGINE_TEST_RECEIPTS
+                if (shaded) shaded();
+#endif
                 return true;
             }, options);
         }
@@ -271,12 +274,11 @@ bool ProceduralCpuEvaluator::startStep(size_t index, EvaluationResult& result) {
     submit.gate = jobs::GateClass::Heavy;
     submit.name = "procmat-cpu-step";
     step->task = jobSystem->submit(body, submit);
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    if (activity && !jobSystem->isSingleThreaded()) *activity->task = step->task;
+#endif
     running = std::move(step);
     return true;
-}
-
-ProceduralCpuEvaluator::Activity ProceduralCpuEvaluator::activity() {
-    return {runningSteps.load(), shadedRows.load()};
 }
 
 bool ProceduralCpuEvaluator::startQuantize(EvaluationResult& result) {
@@ -315,6 +317,9 @@ bool ProceduralCpuEvaluator::startQuantize(EvaluationResult& result) {
     submit.lane = jobs::Lane::Background;
     submit.name = "procmat-cpu-quantize";
     step->task = jobSystem->submit(body, submit);
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    if (activity && !jobSystem->isSingleThreaded()) *activity->task = step->task;
+#endif
     running = std::move(step);
     return true;
 }

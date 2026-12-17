@@ -7,11 +7,13 @@ the build (nightly 46187736762, job 141111432170: exit 137 at [1241/2310]).
 
 from __future__ import annotations
 
+import io
 import os
-import subprocess
 import sys
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -37,16 +39,13 @@ class Rule(unittest.TestCase):
         self.assertEqual(bj.build_jobs(1, 64), 1)
 
     def test_the_command_reads_unity_and_sanitize(self):
-        def run(**env):
-            out = subprocess.run([sys.executable, "-I", str(HERE / "build_jobs.py")], capture_output=True, text=True,
-                                 env={**{k: v for k, v in os.environ.items() if k not in ("UNITY", "SANITIZE")}, **env},
-                                 check=True, timeout=60).stdout
-            return int(out)
-        cores, gb = os.cpu_count() or 1, bj.memory_gb()
-        self.assertEqual(run(), bj.build_jobs(cores, gb))
-        self.assertEqual(run(UNITY="1"), bj.build_jobs(cores, gb, unity=True))
-        self.assertEqual(run(SANITIZE="address,undefined"), bj.build_jobs(cores, gb, sanitize=True))
-        self.assertEqual(run(UNITY="0", SANITIZE=""), bj.build_jobs(cores, gb))
+        # Ignoring either flag would let six compiles run instead of four on this 8-core, 16 GB runner.
+        with patch.object(bj.os, "cpu_count", return_value=8), patch.object(bj, "memory_gb", return_value=16):
+            for env, want in (({}, 6), ({"UNITY": "1"}, 4), ({"SANITIZE": "address,undefined"}, 4),
+                              ({"UNITY": "0", "SANITIZE": ""}, 6)):
+                with self.subTest(env=env), patch.dict(os.environ, env, clear=True), redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(bj.main(), 0)
+                    self.assertEqual(out.getvalue(), f"{want}\n")
 
 
 if __name__ == "__main__":

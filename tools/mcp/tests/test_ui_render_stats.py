@@ -16,8 +16,6 @@ scaled label in a UI scene:
 Runs on a scratch copy of the fixture project (canvas 1280 x 720).
 """
 
-import time
-
 from harness import Editor
 
 CI = True
@@ -85,16 +83,16 @@ async def stats(ed: Editor) -> dict:
     return result["render_stats"]
 
 
-async def drawn_stats(ed: Editor, timeout: float = 30.0) -> dict:
+async def drawn_stats(ed: Editor) -> dict:
     # A frame that records what the last one drew is kept (S92 R1: 0 passes, 0 draws). The pulse
     # changes nearly every frame, but not near the turns of its eased alternation, where a frame's
     # step rounds to the same alpha byte: read the counts of a frame that was drawn
-    deadline = time.monotonic() + timeout
-    got = await stats(ed)
-    while got["framesKept"] and time.monotonic() < deadline:
+    for _ in range(120):
         got = await stats(ed)
-    ed.check(got["framesKept"] == 0, f"a drawn frame within {timeout} s: {got}")
-    return got
+        if got["framesKept"] == 0:
+            return got
+        await ed.call("wait", frames=2)
+    ed.fail(f"the pulse never drew: {got}")
 
 
 async def detail(ed: Editor, selector: str) -> dict:
@@ -204,11 +202,11 @@ async def test_kept_frame_says_so(ed: Editor):
                                                     "background-color: #283048;'>still</div></body></html>")
     await ed.call("set_properties", scene=S["scene"], entity=S["entity"], values={"uidocument": {"filename": still}})
     await render(ed, "still")
-    deadline = time.monotonic() + 30.0
-    while True:
+    for _ in range(120):
         result = await ed.call("inspect_ui", scene=S["scene"], entity=S["entity"], depth=0, render_stats=True)
-        if result["render_stats"]["framesKept"] or time.monotonic() > deadline:
+        if result["render_stats"]["framesKept"]:
             break
+        await ed.call("wait", frames=2)
     ed.check(result["render_stats"]["framesKept"] == 1 and result["render_stats"]["drawCalls"] == 0, f"a kept frame: {result['render_stats']}")
     ed.check("framesKept 1" in result.get("next", ""), f"next says the frame was kept: {result.get('next')}")
 

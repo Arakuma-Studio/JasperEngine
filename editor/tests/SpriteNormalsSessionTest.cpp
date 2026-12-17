@@ -23,10 +23,11 @@
 #include "component/MeshComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/Transform.h"
+#include "jobs/Primitives.h"
 #include "mcp/McpServer.h"
 #include "mcp/tools/SpriteNormalsSheetWrite.h"
 #include "spritenormals/SpriteNormalsSession.h"
-#include "spritenormals/SpriteNormalsWatcher.h"
+#include "SpriteNormalsWatcherTestAccess.h"
 #include "texsynth/SynthesisRecipe.h"
 #include "texsynth/SynthesisSession.h"
 #include "texture/TextureImportSettings.h"
@@ -40,12 +41,12 @@
 #ifndef _WIN32
 #include <sys/resource.h>
 #endif
+#include "SpriteNormalsRunTestAccess.h"
 #include "support/PosixCompat.h"
 
 #include <csignal>
 
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -384,31 +385,39 @@ TEST(SpriteNormalsSession, CheckSpecKinds) {
 TEST(SpriteNormalsSession, TrustedRootsAreAPublishedSnapshot) {
     namespace sw = jasperengine::editor::safewrite;
     std::error_code ec;
-    fs::create_directories(spriteNormalsSessionProject()->getProjectPath() / "assets", ec);
-    const fs::path projectReal = sw::resolvedPath(spriteNormalsSessionProject()->getProjectPath());
-    const fs::path assetsReal = sw::resolvedPath(spriteNormalsSessionProject()->getProjectPath() / "assets");
+    Project* project = spriteNormalsSessionProject();
+    fs::create_directories(project->getProjectPath() / "assets", ec);
+    const fs::path projectReal = sw::resolvedPath(project->getProjectPath());
+    const fs::path assetsReal = sw::resolvedPath(project->getProjectPath() / "assets");
+    // Each reader must observe both roots before the writer starts switching.
+    project->setAssetsDir("assets");
+    jobs::Semaphore ready;
     std::atomic<bool> stop{false};
     std::atomic<int> bad{0};
     std::vector<std::thread> readers;
     for (int i = 0; i < 4; i++) {
         readers.emplace_back([&]() {
-            while (!stop.load()) {
-                const std::vector<fs::path> roots = spriteNormalsSessionProject()->getTrustedRoots();
+            bool first = true;
+            do {
+                const std::vector<fs::path> roots = project->getTrustedRoots();
                 // either configuration, whole: the project first, then (with "assets") the assets folder
                 const bool whole = (roots.size() == 1 && roots[0] == projectReal) ||
                                    (roots.size() == 2 && roots[0] == projectReal && roots[1] == assetsReal);
-                if (!whole) bad++;
-            }
+                if (!whole || (first && roots.size() != 2)) bad++;
+                if (first) ready.release();
+                first = false;
+            } while (!stop.load());
         });
     }
+    for (size_t i = 0; i < readers.size(); i++) ready.acquire();
     for (int i = 0; i < 200; i++) {
-        spriteNormalsSessionProject()->setAssetsDir(i % 2 ? "." : "assets");
+        project->setAssetsDir(i % 2 ? "." : "assets");
     }
     stop = true;
     for (std::thread& t : readers) t.join();
-    spriteNormalsSessionProject()->setAssetsDir(".");
+    project->setAssetsDir(".");
     EXPECT_EQ(bad.load(), 0) << "a reader saw a partial list";
-    EXPECT_EQ(spriteNormalsSessionProject()->getTrustedRoots(), std::vector<fs::path>{projectReal});
+    EXPECT_EQ(project->getTrustedRoots(), std::vector<fs::path>{projectReal});
 }
 
 TEST(SpriteNormalsSession, OutputsMustBeInsideTheAssetsDirectory) {
@@ -999,16 +1008,6 @@ namespace {
 
 namespace {
 
-    // the App's watcher, ticked until its walk ends dormant (no generated map) or not; false on time out
-    bool settleWatcher(SpriteNormalsWatcher& watcher, bool dormant) {
-        for (int i = 0; i < 2000; i++) {
-            watcher.tick();
-            if (watcher.dormant() == dormant && i > 2) return true;
-            usleep(5000);
-        }
-        return false;
-    }
-
     // In a child process (the App with its watcher, no MCP server): the undoable write, its undo
     // and its redo each wake the watcher (writeOutputsUndoable, and the write command's refresh:
     // ProjectFileWrites::refresh)
@@ -1029,7 +1028,7 @@ namespace {
             ts::encodePng(spriteNormalsSessionBalls(32, 32, 32, 12), png);
             return png;
         }());
-        if (!settleWatcher(*watcher, true)) std::exit(4);
+        if (!SpriteNormalsWatcherTestAccess::scan(*watcher) || !watcher->dormant()) std::exit(4);
         sn::Prepared prepared;
         std::vector<sn::Problem> problems;
         if (!sn::prepare(dir, stillSpec("assets/wake/hero.png"), nullptr, prepared, problems)) std::exit(5);
@@ -1041,30 +1040,19 @@ namespace {
         if (!sn::writeOutputsUndoable(p, files, error)) std::exit(7);
         if (watcher->dormant()) std::exit(8);
         // its walk indexes the map (not dormant)
-        std::string indexedSource, indexedRole;
-        bool first = false;
-        for (int i = 0; i < 2000 && !first; i++) {
-            watcher->tick();
-            first = watcher->generatedInfo(files[0].absolute, indexedSource, indexedRole);
-            if (!first) usleep(5000);
-        }
-        if (!first || watcher->dormant()) std::exit(9);
+        std::string source, role;
+        if (!SpriteNormalsWatcherTestAccess::scan(*watcher, 0.5) || watcher->dormant() ||
+            !watcher->generatedInfo(files[0].absolute, source, role)) std::exit(9);
         // undone: the map is gone, the next walk ends dormant
         CommandHistory* history = p->getProjectCommandHistory();
         if (!history->undo()) std::exit(10);
-        if (!settleWatcher(*watcher, true)) std::exit(11);
+        if (!SpriteNormalsWatcherTestAccess::scan(*watcher, 0.5) || !watcher->dormant()) std::exit(11);
         // redone: the write command's refresh wakes it at once
         if (!history->redo()) std::exit(12);
         if (watcher->dormant()) std::exit(13);
         // and its next walk indexes the map again
-        std::string source, role;
-        bool indexed = false;
-        for (int i = 0; i < 2000 && !indexed; i++) {
-            watcher->tick();
-            indexed = watcher->generatedInfo(files[0].absolute, source, role);
-            if (!indexed) usleep(5000);
-        }
-        if (!indexed || watcher->dormant()) std::exit(15);
+        if (!SpriteNormalsWatcherTestAccess::scan(*watcher, 0.5) || watcher->dormant() ||
+            !watcher->generatedInfo(files[0].absolute, source, role)) std::exit(15);
         std::fflush(stdout);
         // the forked editor ends without its static destructors: its jobs (thumbnails, imports)
         // may still read the App while it would be destroyed
@@ -1253,8 +1241,10 @@ namespace {
     void spriteNormalsSessionShutdownWhileRunning() {
         std::atomic<int> called{0};
         std::vector<std::shared_ptr<sn::SpriteNormalsRun>> runs;
-        for (int i = 0; i < 3; i++) runs.push_back(sn::SpriteNormalsRun::start(heavy(), 1, [&called](sn::SpriteNormalsRun&) { called++; }));
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        std::vector<sn::Prepared> inputs(3, heavy());
+        for (auto& input : inputs) {
+            runs.push_back(sn::SpriteNormalsRun::start(std::move(input), 1, [&called](sn::SpriteNormalsRun&) { called++; }));
+        }
         const bool stopped = sn::SpriteNormalsRun::cancelAll(10.0);
         bool cancelled = true;
         for (const auto& run : runs) cancelled = cancelled && run->finished() && run->result().status == sn::Status::Cancelled;
@@ -1275,7 +1265,7 @@ TEST(SpriteNormalsRun, FinishesCallsBackAndCancels) {
         calls++;
     });
     EXPECT_EQ(run->generation(), ts::projectGeneration());
-    for (int i = 0; i < 500 && calls == 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    sn::SpriteNormalsRunTestAccess::drain();
     EXPECT_EQ(calls, 1);
     EXPECT_TRUE(run->finished());
     EXPECT_EQ(run->result().status, sn::Status::Ok);
@@ -1286,15 +1276,14 @@ TEST(SpriteNormalsRun, FinishesCallsBackAndCancels) {
     // cancel: the run ends cancelled, still calling back
     std::shared_ptr<sn::SpriteNormalsRun> big = sn::SpriteNormalsRun::start(heavy(), 1, [&calls](sn::SpriteNormalsRun&) { calls++; });
     big->cancel();
-    for (int i = 0; i < 500 && !big->finished(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    sn::SpriteNormalsRunTestAccess::drain();
     EXPECT_TRUE(big->finished());
     EXPECT_EQ(big->result().status, sn::Status::Cancelled);
-    for (int i = 0; i < 100 && calls < 2; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     EXPECT_EQ(calls, 2);
     // cancelRunning (a project switch) reaches every run
     std::shared_ptr<sn::SpriteNormalsRun> other = sn::SpriteNormalsRun::start(heavy(), 1);
     sn::SpriteNormalsRun::cancelRunning();
-    for (int i = 0; i < 500 && !other->finished(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    sn::SpriteNormalsRunTestAccess::drain();
     EXPECT_EQ(other->result().status, sn::Status::Cancelled);
 }
 
@@ -1305,7 +1294,7 @@ TEST(SpriteNormalsRun, AProjectSwitchMakesItsResultStale) {
     std::vector<sn::Problem> problems;
     ASSERT_TRUE(sn::prepare(spriteNormalsSessionRoot(), stillSpec(dir + "/hero.png"), nullptr, prepared, problems));
     std::shared_ptr<sn::SpriteNormalsRun> run = sn::SpriteNormalsRun::start(prepared);
-    for (int i = 0; i < 500 && !run->finished(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    sn::SpriteNormalsRunTestAccess::drain();
     ASSERT_TRUE(run->finished());
     EXPECT_EQ(run->generation(), ts::projectGeneration()) << "the writer may write it";
     ts::projectSwitching();

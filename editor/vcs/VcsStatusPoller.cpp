@@ -5,6 +5,10 @@
 // and contributors; NOTICE.md).
 
 #include "vcs/VcsStatusPoller.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../tests/vcs/VcsActivity.h"
+    #include "../../engine/tests/core/support/ManualClock.h"
+#endif
 
 #include "Out.h"
 #include "thread/ThreadUtil.h"
@@ -54,11 +58,6 @@ void VcsStatusPoller::wake() {
 
 void VcsStatusPoller::setIntervalSeconds(int seconds) {
     intervalSeconds = seconds > 0 ? seconds : kDefaultIntervalSeconds;
-    intervalMilliseconds = 0;
-}
-
-void VcsStatusPoller::setIntervalMilliseconds(int milliseconds) {
-    intervalMilliseconds = milliseconds > 0 ? milliseconds : 0;
 }
 
 void VcsStatusPoller::run() {
@@ -82,11 +81,27 @@ void VcsStatusPoller::pollOnce() {
     }
 }
 
+template<class Duration, class Ready>
+static void waitForVcsPoll(std::condition_variable& cv, std::unique_lock<std::mutex>& lock, Duration duration, Ready ready) {
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    if (test::vcsTick) {
+        const auto until = jasperengine::test::ManualClock::now() + duration;
+        while (!ready() && jasperengine::test::ManualClock::now() < until) {
+            lock.unlock();  // wake() takes this lock, just as when the condition variable waits
+            const bool more = test::vcsTick();
+            lock.lock();
+            if (!more) return cv.wait(lock, ready);
+        }
+        return;
+    }
+#endif
+    cv.wait_for(lock, duration, ready);
+}
+
 bool VcsStatusPoller::waitForNextPoll() {
     std::unique_lock<std::mutex> lock(mutex);
-    const int ms = intervalMilliseconds.load();
-    const std::chrono::milliseconds interval = ms > 0 ? std::chrono::milliseconds(ms) : std::chrono::seconds(intervalSeconds.load());
-    wakeCondition.wait_for(lock, interval, [this] { return stopping.load() || wakeRequested; });
+    const auto interval = std::chrono::seconds(intervalSeconds.load());
+    waitForVcsPoll(wakeCondition, lock, interval, [this] { return stopping.load() || wakeRequested; });
     const bool woken = wakeRequested;
     wakeRequested = false;
     return woken;
@@ -96,7 +111,7 @@ void VcsStatusPoller::waitForCooldown() {
     // leaves wakeRequested alone: a wake during the cooldown makes the next waitForNextPoll
     // return at once
     std::unique_lock<std::mutex> lock(mutex);
-    wakeCondition.wait_for(lock, kWakeCooldown, [this] { return stopping.load(); });
+    waitForVcsPoll(wakeCondition, lock, kWakeCooldown, [this] { return stopping.load(); });
 }
 
 }

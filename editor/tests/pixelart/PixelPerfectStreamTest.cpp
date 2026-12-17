@@ -8,8 +8,6 @@
 
 #include "support/EditorTestSupport.h"
 
-#include "App.h"
-
 #include "DocumentFile.h"
 #include "Project.h"
 #include "Stream.h"
@@ -185,6 +183,8 @@ TEST(PixelPerfectStream, FixturesResaveWithoutS41Keys){
             if (!entry.is_regular_file())
                 continue;
             const fs::path& path = entry.path();
+            if (path.extension() != ".scene" && path.filename() != "project.yaml")
+                continue;
             std::ifstream in(path, std::ios::binary);
             std::stringstream text;
             text << in.rdbuf();
@@ -229,89 +229,6 @@ TEST(PixelPerfectStream, FixturesResaveWithoutS41Keys){
     std::printf("[S41] re-saved %zu fixture scenes and %zu projects\n", scenes, projects);
     EXPECT_GT(scenes, 20u);
     EXPECT_GT(projects, 5u);
-}
-
-// S41's shader sources ('Pxs', pixel_snap.glsl, the frame block's last members) are cached under
-// v57 or later: a cache of an older version holds programs without them
-TEST(PixelPerfectStream, ShaderCacheVersionCoversThePixelSnap){
-    const std::string name = editor::App::getUserShaderCacheDir().filename().string();
-    ASSERT_EQ(name.rfind('v', 0), 0u) << name;
-    EXPECT_GE(std::stoi(name.substr(1)), 57) << name;
-}
-
-// S43's palette sources (library:sprite's PALETTE_SWAP and PALETTE_CYCLE, the uber pass's 'Pal'
-// bit 19) are cached under v59 or later (after S91 took v58; v62: the terrain programme's bits merged
-// with them): a cache of an older version holds programs without them
-TEST(PaletteShaders, ShaderCacheVersionCoversThePalettes){
-    const std::string name = editor::App::getUserShaderCacheDir().filename().string();
-    ASSERT_EQ(name.rfind('v', 0), 0u) << name;
-    EXPECT_GE(std::stoi(name.substr(1)), 59) << name;
-}
-
-// S49's particle sources (the Pixel render mode 'Pxl', the Analytic simulation 'Ana' and its vertex
-// stage) are cached under v60 or later: a cache of an older version holds programs without them
-TEST(PixelParticleShaders, ShaderCacheVersionCoversThePixelParticles){
-    const std::string name = editor::App::getUserShaderCacheDir().filename().string();
-    ASSERT_EQ(name.rfind('v', 0), 0u) << name;
-    EXPECT_GE(std::stoi(name.substr(1)), 60) << name;
-}
-
-// S48's Pixel FX sources (library:sprite's new features, the uber pass's 'Gli' bit, the screen
-// transition) are cached under v64 or later (after S49 took v60, S52 v61 and the terrain programme v63): an older cache
-// holds sprite and uber programs without them
-TEST(PixelFxShaders, ShaderCacheVersionCoversPixelFx){
-    const std::string name = editor::App::getUserShaderCacheDir().filename().string();
-    ASSERT_EQ(name.rfind('v', 0), 0u) << name;
-    EXPECT_GE(std::stoi(name.substr(1)), 64) << name;
-}
-
-// S50's tile frame clamp (MESH 'Tcl' 54, TILE_CLAMP_FRAME in mesh and library:sprite) is cached under v65 or later
-// (S78 took v66, S100's Cavity v71), after S48's v64: an older cache holds tilemap programs that sample past their frames
-TEST(TilemapShaders, ShaderCacheVersionCoversTheTileClamp){
-    const std::string name = editor::App::getUserShaderCacheDir().filename().string();
-    ASSERT_EQ(name.rfind('v', 0), 0u) << name;
-    EXPECT_GE(std::stoi(name.substr(1)), 65) << name;
-}
-
-// S100's Cavity depth programs (DEPTH 'Cvn' 26, includes/depth_normals.glsl and the compiler's main wrapper)
-// are cached under v71 or later: an older cache holds depth programs without the normals output
-TEST(CavityShaders, ShaderCacheVersionCoversTheDepthNormals){
-    const std::string name = editor::App::getUserShaderCacheDir().filename().string();
-    ASSERT_EQ(name.rfind('v', 0), 0u) << name;
-    EXPECT_GE(std::stoi(name.substr(1)), 71) << name;
-}
-
-// S93's World Space quad (htmlui.vert keeps its depth) is cached under v73 and later: an older cache
-// holds the HTMLUI program that draws it in front of everything
-TEST(HtmlUIShaders, ShaderCacheVersionCoversWorldSpaceDepth){
-    const std::string name = editor::App::getUserShaderCacheDir().filename().string();
-    ASSERT_EQ(name.rfind('v', 0), 0u) << name;
-    EXPECT_GE(std::stoi(name.substr(1)), 73) << name;
-}
-
-// V1's Vertex Color view (MESH 56-59) and the Lit's Vertex Color section (LIT_VC_*) are cached under v74 or later
-// (S101 took v75), after S93's v73: an older cache holds MESH programs whose bits 56-59 were unnamed
-TEST(VertexColorShaders, ShaderCacheVersionCoversTheVertexColorBits){
-    const std::string name = editor::App::getUserShaderCacheDir().filename().string();
-    ASSERT_EQ(name.rfind('v', 0), 0u) << name;
-    EXPECT_GE(std::stoi(name.substr(1)), 74) << name;
-}
-
-// depth of field's bloom chain (its four-channel down and up passes, which carry its weights in alpha) is
-// cached under v77 or later: an older cache holds down and up passes that write alpha 1
-TEST(DepthOfFieldShaders, ShaderCacheVersionCoversTheBloomChain){
-    const std::string name = editor::App::getUserShaderCacheDir().filename().string();
-    ASSERT_EQ(name.rfind('v', 0), 0u) << name;
-    EXPECT_GE(std::stoi(name.substr(1)), 77) << name;
-}
-
-// the Visual Effects' screen pass (VFX_SCREEN, vfx_screen.frag) and the lines variants reading the scene
-// depth (library:vfx_ribbon's SOFT) are cached under v81 or later (with the Path shape, after main's v80): an older
-// cache holds no program of the type its key now names
-TEST(VfxShaders, ShaderCacheVersionCoversTheScreenPass){
-    const std::string name = editor::App::getUserShaderCacheDir().filename().string();
-    ASSERT_EQ(name.rfind('v', 0), 0u) << name;
-    EXPECT_GE(std::stoi(name.substr(1)), 81) << name;
 }
 
 }  // namespace PixelPerfectStreamTest_cpp

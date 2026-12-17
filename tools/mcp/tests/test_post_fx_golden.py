@@ -38,7 +38,6 @@ from __future__ import annotations
 
 import os
 import re
-import time
 
 import harness
 import pngdiff
@@ -80,26 +79,21 @@ def check(ed: Editor, cond, message: str):
     ed.check(cond, message)
 
 
-def log_length(ed: Editor) -> int:
-    log = ed.scratch.root / "editor.log"
-    return len(log.read_text(errors="replace").splitlines()) if log.exists() else 0
-
-
-def pass_lists(ed: Editor, start: int) -> list[list[str]]:
-    """The pass names of each frame line since `start` (the frame's own view)."""
-    log = ed.scratch.root / "editor.log"
-    lines = log.read_text(errors="replace").splitlines()[start:] if log.exists() else []
+async def pass_lists(ed: Editor) -> list[list[str]]:
+    """Read the frames returned by wait, independent of when the file sink flushes."""
+    result = await ed.call("wait", frames=4)
     out = []
-    for line in lines:
-        m = LINE.search(line)
+    for entry in result["console"]:
+        m = LINE.search(entry["message"])
         if m:
             # "name WxH ..." entries separated by commas
             out.append([re.sub(r" \d+x\d+.*$", "", item.strip()) for item in m.group(1).split(",") if item.strip()])
+    check(ed, len(out) >= 3, f"frame stats lines: {out}")
     return out
 
 
 async def capture(ed: Editor, label: str):
-    """The Game view's canvas, downscaled to the golden size."""
+    """The Game view waits for two draws after the textures and shaders have loaded."""
     shot = await ed.call_raw("screenshot", {"view": "game", "max_width": 0})
     check(ed, not shot.is_error and shot.images, f"{label}: no screenshot: {shot.text[:300]}")
     png = shot.images[0][0]
@@ -135,14 +129,16 @@ def compare_golden(ed: Editor, name: str, image, tolerance: int = CHANNEL_TOLERA
                   f"tolerance {tolerance}): {ed.scratch.root / (name + '.actual.png')}")
 
 
-async def start(ed: Editor) -> int:
+async def start(ed: Editor, *, count_passes: bool = False) -> int:
     ed.require_tools("play", "wait", "screenshot", "configure_game_view", "set_scene_settings")
-    await ed.call("configure_game_view", aspect="project", scale=1, maximize_on_play=True)
+    # Bloom uses a fixed number of levels. Only the pass-count case can use a smaller
+    # framebuffer. Setting the project aspect clears a previous fixed resolution.
+    view = {"resolution": "320x180"} if count_passes else {"aspect": "project"}
+    await ed.call("configure_game_view", scale=1, maximize_on_play=True, **view)
     played = await ed.call("play", action="start", fixed_fps=60)
     sid = played.get("scene", {}).get("id") if isinstance(played.get("scene"), dict) else None
     if sid is None:
         sid = (await ed.call("list_scenes"))["selected_scene_id"]
-    await ed.call("wait", frames=60)
     # (a pre-S13 editor, which made the defaults reference, has no debug pins: nothing animates there)
     if ed.has_tool("set_post_processing_debug"):
         await ed.call("set_post_processing_debug", scene=sid, time_seconds=TIME)
@@ -150,21 +146,21 @@ async def start(ed: Editor) -> int:
 
 
 async def show(ed: Editor, sid: int, settings: dict | None = None, preset: str | None = None) -> None:
-    await ed.call("set_scene_settings", scene=sid, settings={"post_processing": None})
+    # Reset and apply the overrides in one command, avoiding an intervening draw
+    # with all effects off and the bloom targets freed.
+    overrides = {f"post_processing.{key}": value for key, value in (settings or {}).items()}
+    await ed.call("set_scene_settings", scene=sid, settings={"post_processing": None, **overrides})
     if preset:
         await ed.call("apply_post_processing_preset", scene=sid, preset=preset)
-    if settings:
-        await ed.call("set_scene_settings", scene=sid, settings={"post_processing": settings})
-    # the variant builds, the chain settles
-    deadline = time.time() + 120
-    while True:
-        await ed.call("wait", frames=10)
-        if not (settings or preset) or not ed.has_tool("get_post_processing_status"):
-            break
+    if not (settings or preset) or not ed.has_tool("get_post_processing_status"):
+        return
+    for _ in range(120):
+        await ed.call("wait", frames=1)
         status = await ed.call("get_post_processing_status", scene=sid)
-        # (Cavity draws in the colour pass, not in the uber pass)
-        if status["uber"] or status["tail_color"] or status.get("cavity", {}).get("drawn") or time.time() > deadline:
-            break
+        # Cavity draws in the colour pass, not in the uber pass.
+        if status["uber"] or status["tail_color"] or status.get("cavity", {}).get("drawn"):
+            return
+    ed.fail(f"post-processing never became active for {settings or preset}: {status}")
 
 
 async def test_goldens(ed: Editor):
@@ -189,12 +185,9 @@ async def test_defaults_unchanged(ed: Editor):
     sid = await start(ed)
     try:
         await show(ed, sid)
-        mark = log_length(ed)
-        await ed.call("wait", frames=10)
         image = await capture(ed, "defaults")
         compare_golden(ed, "defaults", image, tolerance=0, max_fraction=0.0)
-        lists = pass_lists(ed, mark)
-        check(ed, lists, "frame stats lines")
+        lists = await pass_lists(ed)
         for passes in lists:
             check(ed, not any(p in ("uber", "halation prefilter", "halation down") for p in passes),
                   f"defaults: no uber pass, no S13 pass: {passes}")
@@ -203,20 +196,11 @@ async def test_defaults_unchanged(ed: Editor):
 
 
 async def test_pass_counts(ed: Editor):
-    sid = await start(ed)
+    sid = await start(ed, count_passes=True)
 
     async def passes(settings: dict) -> list[str]:
         await show(ed, sid, settings)
-        mark = log_length(ed)
-        await ed.call("wait", frames=10)
-        lists = []
-        deadline = time.time() + 30
-        while len(lists) < 3 and time.time() < deadline:
-            lists = pass_lists(ed, mark)
-            if len(lists) < 3:
-                await ed.call("wait", frames=5)
-        check(ed, lists, f"frame stats for {settings}")
-        return lists[-1]
+        return (await pass_lists(ed))[-1]
 
     try:
         uber_only = await passes({"fxaa_enabled": True})
@@ -246,27 +230,21 @@ async def test_glitch(ed: Editor):
     ed.require_tools("set_post_processing_debug", "get_post_processing_status")
     sid = await start(ed)
     try:
-        uber_only_mark = log_length(ed)
         await show(ed, sid, {"fxaa_enabled": True})
-        await ed.call("wait", frames=10)
-        uber_only = pass_lists(ed, uber_only_mark)
+        uber_only = await pass_lists(ed)
         await show(ed, sid, GLITCH)
         status = await ed.call("get_post_processing_status", scene=sid)
         check(ed, "Glitch" in status["uber_features"], f"the uber variant has Glitch: {status['uber_features']}")
         images = {}
         for t in GLITCH_TIMES:
             await ed.call("set_post_processing_debug", scene=sid, time_seconds=t)
-            await ed.call("wait", frames=4)
             images[t] = await capture(ed, f"glitch_{t}")
             compare_golden(ed, f"glitch_{t}", images[t], tolerance=0, max_fraction=0.0)
         await ed.call("set_post_processing_debug", scene=sid, time_seconds=GLITCH_TIMES[0])
-        await ed.call("wait", frames=4)
         again = await capture(ed, "glitch_again")
         check(ed, again[2] == images[GLITCH_TIMES[0]][2], "a pinned time gives one image")
         check(ed, images[GLITCH_TIMES[0]][2] != images[GLITCH_TIMES[1]][2], "another time, another corruption")
-        mark = log_length(ed)
-        await ed.call("wait", frames=10)
-        lists = pass_lists(ed, mark)
+        lists = await pass_lists(ed)
         check(ed, lists and uber_only and len(lists[-1]) == len(uber_only[-1]) and "uber" in lists[-1],
               f"Glitch adds no pass: {lists[-1] if lists else None} (uber alone: {uber_only[-1] if uber_only else None})")
     finally:
@@ -297,11 +275,10 @@ async def test_cavity(ed: Editor):
 
         # the device tier caps the World samples (Low: 4), never turns Cavity off
         await ed.call("set_device_simulation", tier="low")
-        deadline = time.time() + 30
-        while True:
-            await ed.call("wait", frames=5)
+        for _ in range(120):
+            await ed.call("wait", frames=1)
             cavity = (await ed.call("get_post_processing_status", scene=sid))["cavity"]
-            if cavity["world_samples"] == 4 or time.time() > deadline:
+            if cavity["drawn"] and cavity["world_samples"] == 4:
                 break
         check(ed, cavity["drawn"] and cavity["world_samples"] == 4, f"Low: 4 samples, still drawn: {cavity}")
     finally:

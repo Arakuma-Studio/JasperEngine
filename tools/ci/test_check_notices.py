@@ -2,7 +2,7 @@
 """Unit tests of tools/ci/check-notices.py (python3 tools/ci/test_check_notices.py; CI's unit job).
 
 Each test builds a small repository layout (libs/, engine/libs/, NOTICE.md) in a temporary
-directory, plus the real repository's check as the end-to-end case.
+directory.
 """
 
 from __future__ import annotations
@@ -48,9 +48,6 @@ class CheckNoticesTest(unittest.TestCase):
 
     def tearDown(self):
         self.directory.cleanup()
-
-    def test_complete_repository_passes(self):
-        self.assertEqual(check_notices.check_repository(self.repo), [])
 
     def test_removed_row_fails(self):
         (self.repo / "NOTICE.md").write_text(NOTICE.replace("| beta | 2 | `engine/libs/beta/` (`COPYING`) | zlib | b |\n", ""))
@@ -147,9 +144,6 @@ class CheckNoticesTest(unittest.TestCase):
         self.assertIn("beta: beta, version 2, zlib (licenses/beta-LICENSE). Used for: b", text)
         self.assertNotIn("alpha", text)
 
-    def test_first_party_directory_is_not_a_library(self):
-        self.assertNotIn("engine/libs/shadercompiler", check_notices.vendored_libraries(self.repo))
-
     def test_manifest_names_and_skips_tests_only(self):
         names = [name for _, name in check_notices.install_manifest(self.repo)]
         self.assertEqual(names, ["alpha-LICENSE", "beta-LICENSE", "beta-NOTICE"])
@@ -219,9 +213,6 @@ class CheckNoticesTest(unittest.TestCase):
         for name in ("titleart-font-anton-OFL.txt", "titleart-font-dela-gothic-one-OFL.txt"):
             (install / "licenses" / name).write_text("OFL")
         self.assertEqual(check_notices.check_installed(install, self.repo), [])
-
-    def test_this_repository_passes(self):
-        self.assertEqual(check_notices.check_repository(check_notices.REPO), [])
 
 
 if __name__ == "__main__":

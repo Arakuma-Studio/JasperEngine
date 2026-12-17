@@ -7,16 +7,15 @@ Runs on a scratch copy of the TappyPlane fixture, which has no cxxStandard in it
 C++17 project is that copy with `cxxStandard: 17` and one C++ script (valid C++17 and C++20) added.
 """
 
-import asyncio
 import json
 import re
 import shutil
-import time
 from pathlib import Path
 
 import yaml
 
 from harness import REPO, Editor, skip
+from job_result import wait_job
 
 TIMEOUT = 1800
 
@@ -85,17 +84,6 @@ async def compile_scripts(ed: Editor) -> dict:
         if not r.get("errors") and ("ABI" in log or "compatible" in log):
             skip("the C++ build can't run in this environment: " + log[-800:])
     return r
-
-
-async def wait_job(ed: Editor, job_id: str, timeout: float) -> dict:
-    deadline = time.monotonic() + timeout
-    while True:
-        job = await ed.call("get_job", job_id=job_id, log_lines=10)
-        if job["status"] != "running":
-            return job
-        if time.monotonic() > deadline:
-            ed.fail(f"job {job_id} still running after {timeout}s: {job}")
-        await asyncio.sleep(3)
 
 
 async def write_mover(ed: Editor, source: str) -> None:
@@ -195,7 +183,7 @@ async def test_xcode_export_standard(ed: Editor):
                                                       "overwrite": True, "timeout_seconds": 1500}, timeout=1600)
             r = raw.value
             if isinstance(r, dict) and r.get("status") == "running":
-                r = await wait_job(ed, r["job_id"], 1500)
+                r = await wait_job(ed, r)
             ed.check_eq(r.get("status"), "succeeded", raw.text[:2000])
             settings = re.findall(r"CLANG_CXX_LANGUAGE_STANDARD = ([^;]*);", pbxproj.read_text())
             ed.check(settings, "the exported Xcode project has CLANG_CXX_LANGUAGE_STANDARD settings")

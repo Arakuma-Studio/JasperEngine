@@ -4,6 +4,9 @@
 // Linux: one inotify watch per folder, renames paired by cookie (S05 R16).
 
 #include "Backends.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../../../tests/core/support/AsyncReceipts.h"
+#endif
 
 #if defined(__linux__) && !defined(__ANDROID__)
 
@@ -128,6 +131,9 @@ bool InotifyBackend::start(const fs::path& rootIn, WatchSink& sinkIn, std::strin
 void InotifyBackend::stop() {
     if (thread.joinable()) {
         running = false;
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        test::WatchFlush::onStop();
+#endif
         const uint64_t one = 1;
         if (write(wakeFd, &one, sizeof(one)) < 0) {
             // the loop also wakes on its next event; join below waits either way
@@ -335,6 +341,9 @@ bool InotifyBackend::flush(std::chrono::milliseconds timeout) {
     if (!lockWithin(readMutex, timeout)) return false;
     std::unique_lock<std::mutex> lock(readMutex, std::adopt_lock);
     if (fd < 0) return false;
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    test::WatchFlush::inFlight();
+#endif
     drainLocked();
     // every IN_MOVED_TO that belongs to a completed rename is read by now
     std::vector<RawEvent> events;

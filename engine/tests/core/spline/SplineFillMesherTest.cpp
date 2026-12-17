@@ -167,7 +167,7 @@ namespace{
             boundaryDegree[v]++;
         }
         for (const auto& [vertex, degree] : boundaryDegree){
-            EXPECT_EQ(degree % 2u, 0u) << "boundary vertex " << vertex << " leaves the shoreline open";
+            EXPECT_EQ(degree, 2u) << "boundary vertex " << vertex << " must join two shoreline edges";
         }
 
         for (size_t e = 0; e + 1u < boundary.size(); e += 2u){

@@ -445,14 +445,17 @@ async def test_a_bake_finishing_in_another_project_writes_nothing(ed: Editor):
     """I5: open another project while a bake runs: nothing lands in it (runs last, it switches the project)"""
     # (in the harness's scratch, which outlives the editor that will hold it open)
     other = ed.scratch.root / "other"
-    shutil.copytree(ed.project, other, ignore=shutil.ignore_patterns(".jasperengine"))
+    shutil.copytree(ed.project, other, ignore=shutil.ignore_patterns(".jasperengine", "*.je-tmp"))
     shutil.rmtree(other / FOLDER, ignore_errors=True)
-    started = await ed.call("bake_procedural_material", path=GRAPH_PATH, size=2048, wait=False)
-    await ed.call("open_project", path=str(other), unsaved="discard")
-    for _ in range(120):
-        job = await ed.call("get_job", job_id=started["job_id"])
-        if job["status"] != "running":
-            break
-        await ed.call("wait", frames=10)
+    # Queue the switch in the same frame as the bake, before the device can read back its output.
+    result = await ed.batch([
+        ("bake_procedural_material", {"path": GRAPH_PATH, "size": 64, "wait": False}),
+        ("open_project", {"path": str(other), "unsaved": "discard"}),
+    ])
+    ed.check_eq(result["failed"], 0, f"starting the bake and switching projects: {result}")
+    started, opened = (step["structured"] for step in result["results"])
+    ed.check_eq(started["status"], "running", "the bake outlives its call")
+    ed.check_eq(Path(opened["path"]).resolve(), other.resolve(), "the second project opened")
+    job = await ed.call("get_job", job_id=started["job_id"])
     ed.check(job["status"] in ("failed", "cancelled"), f"the bake did not finish into the other project: {job}")
     ed.check(not (other / FOLDER).exists(), f"nothing written into {other / FOLDER}")

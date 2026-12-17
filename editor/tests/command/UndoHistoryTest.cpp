@@ -41,6 +41,11 @@ namespace {
         UndoStatics statics;
         FakeState state;
 
+        void TearDown() override {
+            // A local history can queue its last command on destruction. UndoFake still needs state.
+            if (CommandHistory::deferReleases) CommandHistory::flushReleased();
+        }
+
         UndoFake* make(const std::string& name, int value, int mergeKey = 0) {
             auto* cmd = new UndoFake(state, name, value);
             cmd->mergeKey = mergeKey;

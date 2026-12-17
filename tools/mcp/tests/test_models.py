@@ -31,16 +31,15 @@ The models are variants of editor/tests/fixtures/rigged_cube.fbx written here.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import re
 import time
 
 import harness
 from harness import Editor, REPO
+from job_result import job_reply
 
 CI = True
-TIMEOUT = 600
 EDITOR = {"create": True, "name": "Model Import"}
 
 FIXTURE = REPO / "editor" / "tests" / "fixtures" / "rigged_cube.fbx"
@@ -86,15 +85,13 @@ ROOT_TAKE = (
 ROOT_TAKE_CONNECTIONS = '\tC: "OO",806,801\n\tC: "OP",806,400, "Lcl Translation"\n\tC: "OP",807,806, "d|Y"\n'
 
 
-async def wait_until(ed: Editor, what: str, probe, timeout: float = 60.0):
-    deadline = time.monotonic() + timeout
-    while True:
+async def wait_until(ed: Editor, what: str, probe):
+    for _ in range(600):
         value = await probe()
         if value:
             return value
-        if time.monotonic() > deadline:
-            ed.fail(f"timed out waiting for {what}")
-        await asyncio.sleep(0.5)
+        await ed.call("wait", frames=2)
+    ed.fail(f"the editor did not report {what}")
 
 
 async def model_info(ed: Editor, entity, **where) -> dict:
@@ -211,7 +208,7 @@ async def test_scale_factor_model_waits_for_its_cook(ed: Editor):
                 near(info["bounds"]["local"]["size"], [100, 100, 100], "the first size it reports")
                 break
             ed.check(time.monotonic() < deadline, "the model loads once its cook lands")
-            await asyncio.sleep(0.05)
+            await fresh.call("wait", frames=2)
         status = await fresh.call("editor_status")
         ed.check(fid not in status["unsaved"]["scene_ids"], f"opening the scene changes nothing: {status['unsaved']}")
         made = (await fresh.call("create_entity", scene=fid, type="empty", name="Scratch"))["entity_id"]
@@ -255,13 +252,19 @@ async def test_reimport_of_a_scale_factor_model_keeps_its_cooked_size(ed: Editor
     # the reimport ended and would reload the copies again)
     fbx.write_text(text + "\n; touched\n")
     await ed.call("sync_files", paths=[fbx.relative_to(ed.project).as_posix()])
-    await ed.call("reimport_models", paths=[fbx.relative_to(ed.project).as_posix()], wait=False)
+    started = await ed.call("reimport_models", paths=[fbx.relative_to(ed.project).as_posix()], wait=False)
+    ed.check(started.get("job_id") and started.get("status") == "running", f"wait false returns a running job: {started!r}")
     info = await ed.call("get_model_info", scene=sid, entity=model)
     if info.get("bounds"):
         near(info["bounds"]["local"]["size"], size, "the size right after the reimport")
     await ed.call("save_scene", scene=sid, allow_data_loss=True)
     ed.check_eq(sorted(bounds_lines(path.read_text(encoding="utf-8"))), sorted(before), "a save right after the reimport")
 
+    async def finished():
+        job = await ed.call("get_job", job_id=started["job_id"])
+        return job if job["status"] != "running" else None
+    job = await wait_until(ed, "the reimport job to finish", finished)
+    ed.check_eq(job["status"], "succeeded", f"the reimport job: {job!r}")
     near((await model_info(ed, model, scene=sid))["bounds"]["local"]["size"], size, "the size once the new cook landed")
     await ed.call("wait", frames=10)
     await ed.call("save_scene", scene=sid, allow_data_loss=True)
@@ -274,11 +277,17 @@ async def test_reimport_of_a_scale_factor_model_keeps_its_cooked_size(ed: Editor
     await ed.call("sync_files", paths=[fbx.relative_to(ed.project).as_posix()])
     await ed.call("reimport_models", paths=[fbx.relative_to(ed.project).as_posix()], wait=True, timeout=600)
     info = await ed.call("get_model_info", scene=sid, entity=model)
-    if info.get("bounds"):
-        near(info["bounds"]["local"]["size"], size, "the size when reimport_models(wait=true) returns")
-    near((await model_info(ed, model, scene=sid))["bounds"]["local"]["size"], size, "the size once it loaded")
+    ed.check(not info["loading"], f"reimport_models(wait=true) returns with the model loaded: {info!r}")
+    near(info["bounds"]["local"]["size"], size, "the size when reimport_models(wait=true) returns")
     await ed.call("save_scene", scene=sid, allow_data_loss=True)
     ed.check_eq(sorted(bounds_lines(path.read_text(encoding="utf-8"))), sorted(before), "a save right after reimport_models(wait=true)")
+
+    # a setting its cook reads, changed on the placed model: set_model_import_settings (wait=true by
+    # default) returns with the copy loaded from the new cook, at its size
+    await ed.call("set_model_import_settings", paths=["assets/models/scaled.fbx"], settings={"weld_vertices": False}, timeout=600)
+    info = await ed.call("get_model_info", scene=sid, entity=model)
+    ed.check(not info["loading"], f"set_model_import_settings returns with the model loaded: {info!r}")
+    near(info["bounds"]["local"]["size"], size, "the size when set_model_import_settings returns")
     await ed.call("close_scene", scene=sid, unsaved="discard")
 
 
@@ -548,18 +557,23 @@ async def test_reimport_keeps_a_placed_part(ed: Editor):
         return bool(next(s for s in scenes if s["name"] == "Arcade")["modified"])
 
     ed.check(not await modified(), "saved")
-    imported = [g for g in (ed.project / ".jasperengine" / "imported").rglob("arcade.fbx.glb")]
-    before = imported[0].stat().st_mtime_ns if imported else 0
+
+    # The cook can finish before the open scene gets its reload. It is the only
+    # edit after the save and has its own undo step, even when the scene stays saved.
+    async def last_step():
+        history = await ed.call("get_undo_history", scene=sid, scope="scene", limit=1, include_redo=False)
+        return history["entries"][0]["id"]
+
+    before = await last_step()
     (models / "arcade.fbx").write_text(arcade_fbx("second: the same nodes"))
-    await ed.call("reimport_models", paths=["assets/models/arcade.fbx"], platforms=["desktop", "mobile"], wait=True, timeout=600)
+    job = await ed.call("reimport_models", paths=["assets/models/arcade.fbx"], platforms=["desktop", "mobile"], wait=False)
+    cooked = await job_reply(ed, job["job_id"])
+    ed.check_eq(cooked.structured["status"], "succeeded", cooked.text)
 
     async def reimported():
-        glbs = [g for g in (ed.project / ".jasperengine" / "imported").rglob("arcade.fbx.glb")]
-        return glbs and glbs[0].stat().st_mtime_ns != before
+        return await last_step() != before
 
-    await wait_until(ed, "the new import", reimported)
-    await model_info(ed, model, scene=sid)
-    await ed.call("wait", frames=10)
+    await wait_until(ed, "the scene to reload ArcadeScene", reimported)
     await model_info(ed, model, scene=sid)
     position = await part_position()
     ed.check(abs(position[0] - 4.8) < 1e-3, f"the x the scene set stays after the reimport: {position!r}")

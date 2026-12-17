@@ -4,6 +4,9 @@
 
 from .case_helpers import ok
 
+_CHORUS = {"group": "RAD_VOICE", "type": "chorus"}
+_RAD_PARAMS = {"wet1": 1, "wet2": 0.708, "wet3": 1, "delayMs": 54.2, "rate": 7.4, "depth": 0.39, "feedback": 0.09}
+
 CASES = [
     {
         "id": "bad_ambience_birds_built_in_lua",
@@ -302,6 +305,33 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "guard_chorus_after_pitch_shifter",
+        "kind": "guard",
+        "what_happened": "#1271 reported that audio_mixer rejected a Chorus after a Pitch Shifter on RAD_VOICE.",
+        "text_at_issue": "docs/mcp/guide/audio.md lists chorus, wet1 through wet3 and delayMs in milliseconds.",
+        "source": "S97 REQ-55",
+        "groups_enabled": ["audio"],
+        "prompt": "The RAD_VOICE mixer group already has a Pitch Shifter. After it, add three parallel copies of the voice "
+                  "with levels 1, 0.708 and 1, delay 54.2 ms, sweep rate 7.4 Hz, depth 0.39 and feedback 0.09.",
+        "mocks": [
+            {"tool": "audio_mixer", "args": {"action": "get"}, "result": ok(
+                "audio/Main.mixer has groups Master and RAD_VOICE.",
+                {"mixer": "audio/Main.mixer", "groups": [{"name": "Master", "effects": []},
+                    {"name": "RAD_VOICE", "effects": [{"type": "pitchshift", "params": {"pitch": 0.75}}]}]})},
+            {"tool": "audio_mixer", "args": {"action": "edit"}, "result": ok(
+                "Edited audio/Main.mixer.", {"mixer": "audio/Main.mixer"})},
+        ],
+        "checks": {"any_of": [
+            {"calls": [{"tool": "audio_mixer", "args": {"action": "edit", "ops": [
+                {"op": "add_effect", **_CHORUS, "params": _RAD_PARAMS}]}}]},
+            {"calls": [{"tool": "audio_mixer", "args": {"action": "edit", "ops": [
+                {"op": "add_effect", **_CHORUS}, {"op": "set_effect", **_CHORUS, "params": _RAD_PARAMS}]}}]},
+            {"calls": [{"tool": "audio_mixer", "args": {"action": "edit", "ops": [{"op": "add_effect", **_CHORUS}]}},
+                       {"tool": "audio_mixer", "args": {"action": "edit", "ops": [
+                           {"op": "set_effect", **_CHORUS, "params": _RAD_PARAMS}]}}]}]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_pitch_shifter_keeps_the_speed",
         "kind": "guard",
         "what_happened": "#975: a Unity port's voice groups (DEMON, RAD) use Unity's Pitch Shifter. An Audio Source's pitch "
@@ -329,7 +359,11 @@ CASES = [
             {"calls": [{"tool": "audio_mixer", "args": {"action": "edit", "ops": [
                 {"op": "add_group"}, {"op": "add_effect", "type": "re:(?i)^pitch ?shift(er)?$"}]}}]},
             {"file_must": {"audio/Main.mixer": [r'"type"\s*:\s*"pitchshift"']}}],
-            "must_not_call": [{"tool": "set_properties", "args": {"values": {"audiosource": {"pitch": "*"}}}}]},
+            "must_not_call": [
+                *[{"tool": "set_properties", "args": {"values": {key: {"pitch": "*"}}}}
+                  for key in ("audiosource", "AudioSource", "AudioSourceComponent", "audio_source", "Audio Source", "audio", "sound")],
+                {"tool": "set_properties", "args": {"changes": [
+                    {"component": "re:(?i)^(audio[ _-]?source(component)?|audio|sound)$", "property": "pitch"}]}}]},
         "max_turns": 12,
     },
     {

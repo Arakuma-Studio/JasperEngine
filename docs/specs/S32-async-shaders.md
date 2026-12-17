@@ -764,9 +764,9 @@ public:
    bindings cannot be known ahead (a texture bound outside that binding), the first draw after the
    switch of a pipeline type the object drew asks for its warm draw and draws without waiting: one
    compile of the driver on the render thread, never an empty frame. R4's "not until warm" stays for
-   a first appearance, where nothing was on screen to lose. `ObjectRender::getWarmBackstopDrawCount`
-   counts those draws. Tests: the `VariantSwitchGpu` suite (`AsyncCreateTest.cpp`), with the warm draws
-   held and released by the test (`SokolAsyncCreate::setWarmDrawsHeld`, GL only: llvmpipe runs none).
+   a first appearance, where nothing was on screen to lose. The `VariantSwitchGpu` suite
+   (`AsyncCreateTest.cpp`) counts those first draws after a switch and controls when warm draws
+   complete, even on llvmpipe where none run.
 
 ## Progress (implementation notes, keep updated)
 

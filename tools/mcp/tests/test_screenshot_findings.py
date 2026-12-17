@@ -55,8 +55,7 @@ async def overlay_shot(ed: Editor, s: dict, name: str) -> None:
     workspace = (ed.project / ".jasperengine" / "user" / "workspace.yaml").read_text()
     ed.check("frameChecks: true" in workspace, "Frame Checks is saved with the user's workspace")
     await ed.call("focus_window", window="scene", scene=s["scene"])
-    # its list refreshes twice a second
-    await ed.call("wait", frames=90)
+    # A new scene's Frame Checks refresh on the first draw after enabling them.
     relative = f"screenshots/{name}.png"
     r = await ed.call_raw("screenshot", {"view": "editor", "max_width": 1600, "save_path": relative})
     ed.check(not r.is_error and r.images, f"editor screenshot {name}: {r.text[:300]}")
@@ -143,7 +142,6 @@ async def test_selected_object_off_screen(ed: Editor):
     ed.check(f"entity: {s['camera']}" in finding(ed, game, "subject_out_of_frame")["fix"], f"the Game view's fix moves its camera: {game}")
     await overlay_shot(ed, s, "frame-checks-off-screen")
     await ed.call("frame_entity", scene=s["scene"], entity=far)
-    await ed.call("wait", frames=30)
     r = await shoot(ed, s, "scene", "off-screen framed")
     ed.check("subject_out_of_frame" not in kinds(r), f"framed: {r['findings']}")
 

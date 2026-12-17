@@ -12,7 +12,6 @@ from sprite_draw_util import enable, ok
 
 CI = True
 EDITOR = {"create": True, "name": "SpriteBudget"}
-TIMEOUT = 600
 
 PALETTE_32 = ["#{:02x}{:02x}{:02x}".format(i * 8, 255 - i * 8, 64) for i in range(15)]
 PALETTE_128 = ["#{:02x}{:02x}{:02x}".format(i * 4 % 256, 255 - i * 4 % 256, 128) for i in range(31)]
@@ -38,7 +37,7 @@ async def paint(ed: Editor, path: str, w: int) -> None:
     await ok(ed, "edit_sprite", sprite=path, ops=ops, echo="none")
 
 
-async def test_setup(ed: Editor):
+async def test_get_sprite_stays_in_budget(ed: Editor):
     await enable(ed)
     await ok(ed, "create_sprite", path=SMALL, size=[32, 32], frames=4, palette=PALETTE_32)
     await ok(ed, "create_sprite", path=LARGE, size=[128, 128], frames=8, palette=PALETTE_128)
@@ -47,9 +46,6 @@ async def test_setup(ed: Editor):
     # the render rows carry no last_edit of an earlier call: a sprite no edit has touched
     await ok(ed, "create_sprite", path=RENDER_SMALL, size=[32, 32], frames=4, palette=PALETTE_32)
     await ok(ed, "create_sprite", path=RENDER_LARGE, size=[128, 128], frames=8, palette=PALETTE_128)
-
-
-async def test_get_sprite_stays_in_budget(ed: Editor):
     check(ed, "get_sprite 32", size(await ok(ed, "get_sprite", sprite=SMALL)), 600)
     check(ed, "get_sprite 128", size(await ok(ed, "get_sprite", sprite=LARGE)), 900)
 

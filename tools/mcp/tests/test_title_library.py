@@ -18,9 +18,10 @@ longer than any MCP shard should, and one test is a piece no shard plan splits."
 import asyncio
 import fnmatch
 import os
-import time
+from bisect import bisect_left
 
-from harness import Editor
+from harness import CallResult, Editor, TestFailure
+from job_result import job_reply
 
 CI = True
 EDITOR = {"create": True, "name": "Title Library Gate"}
@@ -80,7 +81,25 @@ def part_of(items: list, part: int, parts: int) -> list:
     only = [g for g in os.environ.get("JASPER_TITLE_LIBRARY_ONLY", "").split(",") if g]
     if only:
         items = [item for item in items if any(fnmatch.fnmatchcase(item[1], g) for g in only)]
-    return items[part * len(items) // parts:(part + 1) * len(items) // parts]
+    # Template samples cost about twice as much as the single-look samples.
+    # Adjacent parts share the same boundary, including across a template.
+    offsets = [0]
+    for kind, *_ in items:
+        offsets.append(offsets[-1] + (2 if kind == "templates" else 1))
+    start = bisect_left(offsets, part * offsets[-1] // parts)
+    end = bisect_left(offsets, (part + 1) * offsets[-1] // parts)
+    return items[start:end]
+
+
+async def title_job(ed: Editor, path: str, operation: str, job_id: str, timeout: float) -> CallResult:
+    # A stalled render can keep answering get_job while each editor frame takes seconds.
+    # Bound the whole wait, including the frame barrier, and keep the original job's images.
+    try:
+        return await asyncio.wait_for(job_reply(ed, job_id), timeout)
+    except asyncio.TimeoutError:
+        ed.fail(f"{path}: {operation} job {job_id} still running after {timeout:g}s")
+    except TestFailure as exc:
+        raise TestFailure(f"{path}: {operation}: {exc}") from exc
 
 
 async def checked(ed: Editor, path: str, **args) -> dict:
@@ -89,30 +108,20 @@ async def checked(ed: Editor, path: str, **args) -> dict:
     call's wait on a loaded host."""
     report = await ed.call("check_title", path=path, **args)
     if report.get("status") == "running":
-        deadline = time.monotonic() + 1800
-        while report.get("status") == "running" and time.monotonic() < deadline:
-            state = await ed.call("get_job", job_id=report["job_id"])
-            if state["status"] != "running":
-                ed.check_eq(state["status"], "succeeded", f"{path}: check_title: {state.get('message')}")
-                return state["result"]
-            await asyncio.sleep(0.5)
-        ed.fail(f"{path}: check_title still running")
+        report = (await title_job(ed, path, "check_title", report["job_id"], 1800)).structured
+        ed.check_eq(report["status"], "succeeded", f"{path}: check_title: {report.get('message')}")
+        return report["result"]
     return report
 
 
 async def render_once(ed: Editor, path: str) -> None:
-    args = {"path": path, "max_width": 480, "backgrounds": ["transparent"]}
+    args = {"path": path, "max_width": 480, "backgrounds": ["transparent"], "options": {"keep": False}}
     r = await ed.call_raw("render_title", args)
-    job = (r.structured or {}).get("job_id") if not r.is_error else None
-    if job:
-        deadline = time.monotonic() + 600
-        state = await ed.call("get_job", job_id=job)
-        while state.get("status") == "running" and time.monotonic() < deadline:
-            state = await ed.call("get_job", job_id=job)
-        r = await ed.call_raw("render_title", args)
+    if not r.is_error and (r.structured or {}).get("status") == "running":
+        r = await title_job(ed, path, "render_title", r.structured["job_id"], 600)
     ed.check(not r.is_error and r.images, f"{path}: renders: {r.text[:300]}")
-    metrics = (r.structured or {}).get("metrics") or (r.structured or {}).get("cells", [{}])[0].get("metrics") or {}
-    ed.check(not metrics.get("flat", False), f"{path}: the render is not flat")
+    metrics = r.structured.get("result", r.structured)
+    ed.check(metrics.get("flat") is False, f"{path}: the render is not flat")
 
 
 async def gate(ed: Editor, part: int, parts: int):
@@ -135,19 +144,27 @@ async def gate(ed: Editor, part: int, parts: int):
                 samples = [(None, "en"), (None, "ja")]
             for text, language in samples:
                 work.append((kind, r["id"], text, language))
+    items = part_of(work, part, parts)
+    # Fetch each item's metadata once, before the render jobs.
+    keys = list(dict.fromkeys((kind, ref) for kind, ref, _, _ in items))
+    details = {}
+    if keys:
+        batch = await ed.batch([("list_title_library", {"kind": kind, "id": ref}) for kind, ref in keys])
+        ed.check_eq(batch["failed"], 0, f"library details: {batch['results'][-1]['text']}")
+        details = {key: result["structured"] for key, result in zip(keys, batch["results"])}
     n = 0
-    for kind, ref, text, language in part_of(work, part, parts):
-        detail = await ed.call("list_title_library", kind=kind, id=ref)
+    for kind, ref, text, language in items:
+        detail = details[kind, ref]
         if text == "大当り" and kind == "looks" and not detail.get("font"):
             continue     # an effects-only look has no font of its own to judge kanji in
         n += 1
         path = f"assets/gate/{part}-{n}.titleart"
         create = {"template": ref, "language": language} if kind == "templates" else {"look": ref, "text": text}
         if kind == "color_schemes":
-            create = {"look": "casino/outline-gold", "text": text}
-        await ed.call("edit_title", path=path, create=create, bake="never")
-        if kind == "color_schemes":
-            await ed.call("edit_title", path=path, ops=[{"op": "apply_color_scheme", "color_scheme": ref}])
+            await ed.call("edit_title", path=path, create={"look": "casino/outline-gold", "text": text}, bake="never",
+                          ops=[{"op": "apply_color_scheme", "color_scheme": ref}])
+        else:
+            await ed.call("edit_title", path=path, create=create, bake="never")
         # the owner's rule: every item passes every check; no item carries an exception
         ed.check(not detail.get("check_allow") and not detail.get("lint_allow"), f"{ref}: no exception lists: {detail.get('check_allow')} {detail.get('lint_allow')}")
         # render first, then check: the checks' renders then meet the node cache the render filled

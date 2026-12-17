@@ -23,12 +23,10 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <functional>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace TerrainWorldPhysicsMaterialTest_cpp {
@@ -75,6 +73,7 @@ namespace {
         TerrainWorldRuntime* runtime = nullptr;
         std::string ice, rubber;
         float updateTime = 0.0f;
+        double now = 0.0;
 
         MaterialWorld() {
             updateTime = Engine::getUpdateTime();
@@ -123,8 +122,9 @@ namespace {
         void frame() {
             resolveTransforms();
             scene.fixedUpdate(kMaterialDt);
-            if (jasperengine::jobs::hasSystem() && jasperengine::jobs::system().isSingleThreaded()) jasperengine::jobs::system().pump(4.0);
-            scene.getSystem<TerrainWorldSystem>()->pump(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+            drainTerrainJobs();
+            now += kMaterialDt;
+            scene.getSystem<TerrainWorldSystem>()->pump(now);
             resolveTransforms();
         }
 
@@ -132,7 +132,6 @@ namespace {
             for (int i = 0; i < frames; i++) {
                 frame();
                 if (condition()) return true;
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
             return false;
         }

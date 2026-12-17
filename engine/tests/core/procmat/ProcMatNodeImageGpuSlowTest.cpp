@@ -20,10 +20,10 @@
 
 #include "GpuEnvironment.h"
 #include "HeadlessContext.h"
+#include "JobsTestUtil.h"
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -61,14 +61,17 @@ namespace {
         return nodes;
     }
 
-    bool evaluateOnDevice(ProceduralEvaluator& evaluator, const PassPlan& plan, EvaluationResult& result, std::string& error) {
+    bool evaluateImage(ProceduralEvaluator& evaluator, const PassPlan& plan, EvaluationResult& result, std::string& error) {
         if (!evaluator.prepare(plan, error)) return false;
-        const auto start = std::chrono::steady_clock::now();
         while (!evaluator.advance(100.0, result)) {
-            GpuEnvironment::drawFrames(1);
-            if (std::chrono::steady_clock::now() - start > std::chrono::minutes(5)) {
-                error = "the device took more than five minutes";
-                return false;
+            if (evaluator.tier() == EvaluatorTier::Cpu && jobs::system().getGate().maxBackground() == 1) {
+                // A step shades on Heavy and quantizes on Default. Leave wider gates open
+                // for the evaluator's parallelFor helpers.
+                testsupport::SingleBackgroundSlot background;
+                background.drain(jobs::GateClass::Heavy);
+                background.drain();
+            } else {
+                GpuEnvironment::drawFrames(1);
             }
         }
         if (!result.ok) error = result.error + "\n" + result.log;
@@ -77,7 +80,9 @@ namespace {
 
     std::vector<OutputRow> compareNode(const std::shared_ptr<const NodeLibrary>& library, const std::string& id, const Json& descriptor) {
         std::vector<OutputRow> rows;
+        // Each prepare resets the image and keeps programs shared by adjacent variants.
         ProceduralGpuEvaluator evaluator(EvaluatorTier::Software);
+        ProceduralCpuEvaluator interpreter;
         for (const NodeVariant& variant : variantsOf(descriptor)) {
             Expander expander(library);
             expander.maxBufferSize = BUFFER_CAP;
@@ -108,14 +113,14 @@ namespace {
                 continue;
             }
             EvaluationResult device;
-            if (!evaluateOnDevice(evaluator, plan, device, error)) {
+            if (!evaluateImage(evaluator, plan, device, error)) {
                 base.failure = "device: " + error;
                 rows.push_back(base);
                 continue;
             }
             EvaluationResult reference;
-            if (!evaluateOnCpu(plan, reference)) {
-                base.failure = "interpreter: " + reference.error;
+            if (!evaluateImage(interpreter, plan, reference, error)) {
+                base.failure = "interpreter: " + error;
                 rows.push_back(base);
                 continue;
             }

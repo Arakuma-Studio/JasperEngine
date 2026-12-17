@@ -18,7 +18,7 @@ d of quadrant q = (N / 4^q) % 4) as black, red, green or blue, the bottom-right 
                     filling the view: the video on its face on each of consecutive frames
   HTML <video>      <video src=clip.mp4 autoplay muted loop>: inspect_ui's media backend "ffmpeg",
                     playing, the frame of its currentTime on screen
-  URL               a local HTTP server trickling the clips: the fast-start MP4 is prepared before
+  URL               a local HTTP server holding back each clip's tail: the fast-start MP4 is prepared before
                     its download completes (progressive start), the moov-at-end one only after;
                     both in <userdata>/.cache/media/<sha256(url)>.mp4
   check --videos    the CLI's per-platform codec warnings, not-fast-start urls, missing clips
@@ -36,7 +36,6 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -355,12 +354,8 @@ async def test_html_video_mp4(ed: Editor):
     await ed.call("save_scene", scene=scene, path="scenes/VideoHtml")
     await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True)
     try:
-        deadline = time.monotonic() + 60
-        while True:
-            await ed.call("wait", frames=5)
-            m = (await ed.call("inspect_ui", scene=scene, entity=page, selector="#m", depth=0))["elements"][0]["media"]
-            if m.get("readyState", 0) >= 4 or m.get("error") or time.monotonic() > deadline:
-                break
+        await ed.call("wait", until="local m = UIDocument(scene, entity('Page')):getElementById('m'); return m.readyState >= 4 or m.error")
+        m = (await ed.call("inspect_ui", scene=scene, entity=page, selector="#m", depth=0))["elements"][0]["media"]
         ed.check(m.get("error") is None, f"no error: {m}")
         ed.check_eq((m.get("backend"), m["videoWidth"], m["videoHeight"], m["readyState"]), ("ffmpeg", 160, 90, 4), f"the media: {m}")
         ed.check(not m["paused"] and abs(m["duration"] - 2.0) < 0.05, f"playing, 2 s: {m}")
@@ -383,8 +378,8 @@ class ClipServer(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), ClipHandler)
         self.files = {FAST: (CLIPS / FAST).read_bytes(), MOOV_END: (CLIPS / MOOV_END).read_bytes()}
-        self.done: dict[str, float] = {}
-        self.chunk, self.delay = 1024, 0.3
+        self.more = threading.Event()
+        self.finish = {name: threading.Event() for name in self.files}
 
 
 class ClipHandler(BaseHTTPRequestHandler):
@@ -407,12 +402,16 @@ class ClipHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         try:
-            for i in range(0, len(data), server.chunk):
-                self.wfile.write(data[i:i + server.chunk])
-                self.wfile.flush()
-                if i + server.chunk < len(data):
-                    time.sleep(server.delay)
-            server.done[self.path] = time.monotonic()
+            # Force an incomplete first probe of the fast-start clip, then let its
+            # moov through. The other clip's moov stays in the withheld tail.
+            if name == FAST:
+                self.wfile.write(data[:1024])
+                server.more.wait()
+                self.wfile.write(data[1024:8192])
+            else:
+                self.wfile.write(data[:8192])
+            server.finish[name].wait()
+            self.wfile.write(data[8192:])
         except OSError:
             pass
 
@@ -426,7 +425,6 @@ async def test_url_progressive_start(ed: Editor):
     server = ClipServer()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
-    stamp = int(time.time() * 1000)
     try:
         made = await ed.call("create_scene", name="VideoUrl", type="2D", path="scenes/VideoUrl")
         scene = made["scene"]["id"]
@@ -437,38 +435,45 @@ async def test_url_progressive_start(ed: Editor):
         await ed.call("save_scene", scene=scene)
         await ed.call("play", action="start", scene=scene, fixed_fps=0, auto_pause=False)
         try:
-            # fast start: prepared while the server is still sending
-            fast = f"{base}/{FAST}?run={stamp}"
-            await lua(ed, f"videoEvents.prepared = 0; videoPlayer.url = '{fast}'; videoPlayer:prepare()")
-            waited = await ed.call("wait", **{"until": "videoEvents.prepared > 0 or #videoEvents.errors > 0", "timeout_seconds": 60})
-            prepared_at = time.monotonic()
-            ed.check_eq(await lua(ed, "return #videoEvents.errors"), [0], f"no error: {await lua(ed, 'return videoEvents.errors')}")
-            ed.check_eq(waited.get("reason"), "condition", f"prepared: {waited}")
-            sent = server.done.get(f"/{FAST}?run={stamp}")
-            ed.check(sent is None or sent > prepared_at, f"prepared before the download completed (progressive start; sent at {sent}, prepared at {prepared_at})")
+            async def preparing(url):
+                await lua(ed, f"videoEvents.prepared = 0; videoPlayer.url = '{url}'; videoPlayer:prepare()")
+                waited = await ed.call("wait", until="videoPlayer.prepareProgress > 0 or #videoEvents.errors > 0")
+                ed.check_eq(waited.get("reason"), "condition", f"the first bytes arrived: {waited}")
+                ed.check_eq(await lua(ed, "return videoEvents.prepared, #videoEvents.errors"), [0, 0],
+                            "an incomplete header cannot prepare the clip")
+
+            async def prepared():
+                waited = await ed.call("wait", until="videoEvents.prepared > 0 or #videoEvents.errors > 0")
+                ed.check_eq(await lua(ed, "return #videoEvents.errors"), [0], f"no error: {await lua(ed, 'return videoEvents.errors')}")
+                ed.check_eq(waited.get("reason"), "condition", f"prepared: {waited}")
+
+            fast = f"{base}/{FAST}"
+            await preparing(fast)
+            server.more.set()
+            await prepared()
             st = await status(ed, player)
             ed.check_eq((st["backend"], st["frameCount"]), ("ffmpeg", FRAMES), f"the URL's status: {st}")
             await lua(ed, "videoPlayer:play()")
-            waited = await ed.call("wait", **{"until": "videoEvents.started > 0", "timeout_seconds": 30})
+            waited = await ed.call("wait", until="videoEvents.started > 0")
             ed.check_eq(waited.get("reason"), "condition", f"started while downloading: {waited}")
-            deadline = time.monotonic() + 30
-            while f"/{FAST}?run={stamp}" not in server.done and time.monotonic() < deadline:
-                await ed.call("wait", seconds=0.5)
-            await ed.call("wait", seconds=1.0)
-            ed.check_eq(cache_file(ed, fast).read_bytes() if cache_file(ed, fast).exists() else None, server.files[FAST],
-                        "the media cache holds the whole file")
+            server.finish[FAST].set()
+            cached = cache_file(ed, fast)
+            for _ in range(120):
+                if cached.exists():
+                    break
+                await ed.call("wait", frames=1)
+            ed.check_eq(cached.read_bytes() if cached.exists() else None, server.files[FAST], "the media cache holds the whole file")
 
-            # moov at the end: nothing to play until the download completed
-            late = f"{base}/{MOOV_END}?run={stamp}"
-            await lua(ed, f"videoEvents.prepared = 0; videoPlayer.url = '{late}'; videoPlayer:prepare()")
-            waited = await ed.call("wait", **{"until": "videoEvents.prepared > 0 or #videoEvents.errors > 0", "timeout_seconds": 60})
-            prepared_at = time.monotonic()
-            ed.check_eq(await lua(ed, "return #videoEvents.errors"), [0], f"no error: {await lua(ed, 'return videoEvents.errors')}")
-            sent = server.done.get(f"/{MOOV_END}?run={stamp}")
-            ed.check(sent is not None and sent <= prepared_at, f"the moov-at-end MP4 prepared only after its download (sent at {sent}, prepared at {prepared_at})")
+            late = f"{base}/{MOOV_END}"
+            await preparing(late)
+            server.finish[MOOV_END].set()
+            await prepared()
             ed.check_eq((await status(ed, player))["frameCount"], FRAMES, "and it plays")
             ed.check(cache_file(ed, late).exists(), "cached too")
         finally:
+            server.more.set()
+            for event in server.finish.values():
+                event.set()
             await ed.call("play", action="stop")
     finally:
         server.shutdown()

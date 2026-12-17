@@ -54,8 +54,10 @@ class Chunks(Base):
         self.assertEqual(sorted(n for c in chunks for n in c.names()), sorted(TESTS))
 
     def test_small_independent_file_stays_whole(self):
-        chunks = [c for c in shard.make_chunks(TESTS, TIMES, 10000.0, self.tmp) if c.file == "test_free.py"]
-        self.assertEqual(len(chunks), 1)
+        chunks = shard.make_chunks(TESTS, TIMES, 10000.0, self.tmp)
+        for file in ("test_free.py", "test_some.py"):
+            self.assertEqual([c.tests for c in chunks if c.file == file],
+                             [[t.split("::")[1] for t in TESTS if t.startswith(file + "::")]])
 
     def test_a_test_with_no_time_counts_the_default(self):
         chunks = shard.make_chunks(["test_whole.py::test_new"], {}, 600.0, self.tmp)

@@ -32,10 +32,8 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <cmath>
 #include <random>
-#include <thread>
 #include <vector>
 
 #include <algorithm>
@@ -196,12 +194,11 @@ TEST(MeshRaycast, Kinds){
     points.addPoint(Vector3(1, 1, 0));
     points.setPosition(0, 0, 40);
 
+    // The tiles need their image dimensions to build the triangles the rays pick.
+    const bool asyncLoading = Engine::isAsyncLoading();
+    Engine::setAsyncLoading(false);
     settleScene(scene);
-    // the tilemap builds once its texture's size is known (an asynchronous load)
-    for (int frame = 0; frame < 500 && scene.getComponent<MeshComponent>(tilemap.getEntity()).buffer.getCount() == 0; frame++){
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        settleScene(scene);
-    }
+    Engine::setAsyncLoading(asyncLoading);
     {
         InstancedMeshComponent& instmesh = scene.getComponent<InstancedMeshComponent>(instanced.getEntity());
         for (int i = 0; i < 10; i++){

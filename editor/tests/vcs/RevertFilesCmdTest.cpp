@@ -134,11 +134,18 @@ TEST_F(RevertFilesTest, UndoRedo) {
     EXPECT_EQ(readFile(dir / "assets/hero.png.meta"), headMeta);
     EXPECT_EQ(readFile(dir / "Main Scene.scene"), headScene);
 
-    // the backups go with the project
+    // Check eviction before the project-wide cleanup can hide a leaked command backup.
+    project->getProjectCommandHistory()->clear();
+    CommandHistory::flushReleased();
+    EXPECT_FALSE(fs::exists(backup));
+
+    // Closing also removes backups left outside history by an interrupted revert.
+    const fs::path backupRoot = project->getVcsBackupDir();
+    ASSERT_TRUE(fs::create_directories(backup));
     for (SceneProject& open : project->getScenes()) CommandHandle::remove(open.id);
     project->releaseScenes();
     EXPECT_FALSE(fs::exists(backup));
-    EXPECT_FALSE(fs::exists(project->getVcsBackupDir()));
+    EXPECT_FALSE(fs::exists(backupRoot));
 }
 
 TEST_F(RevertFilesTest, NewFilesAndFailuresPushNothing) {

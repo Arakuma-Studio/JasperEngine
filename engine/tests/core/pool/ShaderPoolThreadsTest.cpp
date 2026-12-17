@@ -27,14 +27,14 @@
 
 #include "sokol_gfx.h"
 
+#include "jobs/Primitives.h"
+
 #include <gtest/gtest.h>
 
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <deque>
-#include <functional>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -85,7 +85,8 @@ TEST(ShaderPoolThreads, OneThreadAsksForVariantsWhileAnotherLetsThemGo){
 
     std::atomic<bool> done{false};
     std::atomic<int> nulls{0};
-    std::thread strand([&done, &nulls](){
+    jobs::Event heldFirst, inspected;
+    std::thread strand([&](){
         std::vector<std::shared_ptr<ShaderRender>> held;
         for (int round = 0; round < rounds; round++){
             for (int i = 0; i < variants; i++){
@@ -95,11 +96,19 @@ TEST(ShaderPoolThreads, OneThreadAsksForVariantsWhileAnotherLetsThemGo){
                 if (round % 8 == 0)
                     held.push_back(std::move(shader));
             }
+            if (round == 0){
+                heldFirst.set();
+                inspected.wait();
+            }
             if (round % 8 == 7)
                 held.clear();
         }
         done.store(true);
     });
+    heldFirst.wait();
+    ShaderPool::remove(ShaderType::BLIT, BF18_PROPERTIES);
+    EXPECT_EQ(ShaderPool::getShaderState(ShaderPool::getShaderKey(ShaderType::BLIT, BF18_PROPERTIES)), ResourceLoadState::Loading);
+    inspected.set();
     while (!done.load()){
         for (int i = 0; i < variants; i++){
             (void)ShaderPool::isShaderReady(ShaderType::BLIT, BF18_PROPERTIES + i);
@@ -131,79 +140,6 @@ TEST(ShaderPoolThreads, OneThreadAsksForVariantsWhileAnotherLetsThemGo){
     EXPECT_FALSE(ShaderPool::isShaderBuildFailed(ShaderType::BLIT, BF18_PROPERTIES + variants - 1));
     for (int i = 0; i < variants; i++)
         ShaderPool::remove(ShaderType::BLIT, BF18_PROPERTIES + i);
-}
-
-// What the pool's lock costs (a draw's path asks for a post-processing variant, a load for every
-// submesh's): nanoseconds per ShaderPool::get among 2000 variants, printed as [bench] lines: the
-// map lookup without a lock, the same with an uncontended lock, and the pool's own (a variant
-// still building, so its builder's call is in it). Run it on a quiet machine, in a RelWithDebInfo build: under a sanitizer or
-// next to a build the numbers say nothing.
-TEST(ShaderPoolBench, Get){
-    constexpr int variants = 2000;
-#if defined(JASPERENGINE_SANITIZE_ADDRESS) || defined(JASPERENGINE_SANITIZE_THREAD) || defined(JASPERENGINE_SANITIZE_UNDEFINED)
-    constexpr int lookups = 2000;
-#else
-    constexpr int lookups = 2000000;
-#endif
-    std::map<ShaderKey, std::shared_ptr<ShaderRender>> plain;
-    std::vector<uint64_t> properties;
-    for (int i = 0; i < variants; i++){
-        properties.push_back(BF18_PROPERTIES + i);
-        plain[ShaderPool::getShaderKey(ShaderType::BLIT, properties.back())] = std::make_shared<ShaderRender>();
-    }
-    BuilderScope builder(ShaderKey{});
-    const auto measure = [&](const char* what, const std::function<bool(uint64_t)>& lookup){
-        const auto start = std::chrono::steady_clock::now();
-        int found = 0;
-        for (int i = 0; i < lookups; i++)
-            found += lookup(properties[(size_t)(i * 7) % properties.size()]) ? 1 : 0;
-        const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - start).count() / lookups;
-        printf("[bench] %s: %.1f ns per lookup (%d found)\n", what, ns, found);
-    };
-    std::mutex mutex;
-    for (int run = 0; run < 3; run++){
-        measure("map, no lock", [&](uint64_t value){
-            auto it = plain.find(ShaderPool::getShaderKey(ShaderType::BLIT, value));
-            std::shared_ptr<ShaderRender> copy = it != plain.end() ? it->second : nullptr;
-            return copy != nullptr;
-        });
-        measure("map, uncontended lock", [&](uint64_t value){
-            std::lock_guard<std::mutex> lock(mutex);
-            auto it = plain.find(ShaderPool::getShaderKey(ShaderType::BLIT, value));
-            std::shared_ptr<ShaderRender> copy = it != plain.end() ? it->second : nullptr;
-            return copy != nullptr;
-        });
-        measure("ShaderPool::get", [](uint64_t value){ return ShaderPool::get(ShaderType::BLIT, value) != nullptr; });
-    }
-    for (uint64_t value : properties)
-        ShaderPool::remove(ShaderType::BLIT, value);
-    EXPECT_NO_ENGINE_ERRORS();
-}
-
-// What the pool's lock costs on the path a draw takes: a variant that is made, asked for again.
-// Printed as a [bench] line next to the one above; a build before the lock prints what it was.
-TEST(ShaderPoolBenchGpu, GetOfAMadeVariant){
-    JASPER_REQUIRE_GPU();
-#if defined(JASPERENGINE_SANITIZE_ADDRESS) || defined(JASPERENGINE_SANITIZE_THREAD) || defined(JASPERENGINE_SANITIZE_UNDEFINED)
-    constexpr int lookups = 2000;
-#else
-    constexpr int lookups = 2000000;
-#endif
-    // (asked for again until it is made: a variant compiled at runtime is created by the get()
-    // after its compile ended)
-    std::shared_ptr<ShaderRender> held = ShaderPool::get(ShaderType::BLIT, 0);
-    ASSERT_TRUE(held);
-    ASSERT_TRUE(GpuEnvironment::runFrames([]{ return ShaderPool::get(ShaderType::BLIT, 0)->isCreated(); }, 600));
-    for (int run = 0; run < 3; run++){
-        const auto start = std::chrono::steady_clock::now();
-        int found = 0;
-        for (int i = 0; i < lookups; i++)
-            found += ShaderPool::get(ShaderType::BLIT, 0) == held ? 1 : 0;
-        const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - start).count() / lookups;
-        printf("[bench] ShaderPool::get of a made variant: %.1f ns per lookup (%d found)\n", ns, found);
-    }
-    held.reset();
-    ShaderPool::remove(ShaderType::BLIT, 0);
 }
 
 // What the lock on sokol's free lists costs (taken once for a GPU object made, once for one
@@ -268,9 +204,8 @@ TEST(ShaderPoolThreadsGpu, APreviewLoadsWhileTheMainThreadFreesGpuObjectsOutside
     std::mutex finishedMutex;
     std::deque<Preview*> finished;
     std::atomic<bool> strandDone{false};
-    std::atomic<bool> stop{false};
     std::thread strand([&](){
-        for (int i = 0; i < previews && !stop; i++){
+        for (int i = 0; i < previews; i++){
             Preview* preview = nullptr;
             {
                 Engine::AsyncThreadScope loadScope;
@@ -309,12 +244,7 @@ TEST(ShaderPoolThreadsGpu, APreviewLoadsWhileTheMainThreadFreesGpuObjectsOutside
         }
     };
 
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10);
     while (!strandDone.load()){
-        if (std::chrono::steady_clock::now() > deadline){
-            ADD_FAILURE() << "the strand's previews never finished";
-            stop.store(true);
-        }
         GpuEnvironment::drawFrames(1);
 
         // outside a frame from here on
@@ -437,6 +367,7 @@ TEST(ShaderPoolThreadsGpu, AThreadLooksAtAVariantTheMainThreadDestroys){
     std::shared_ptr<ShaderRender> shader = ShaderPool::get(ShaderType::BLIT, 0);
     ASSERT_TRUE(shader);
     ASSERT_TRUE(GpuEnvironment::runFrames([]{ return ShaderPool::get(ShaderType::BLIT, 0)->isCreated(); }, 600));
+    EXPECT_EQ(ShaderPool::get(ShaderType::BLIT, 0), shader);
 
     constexpr int rounds = 20;
     std::atomic<int> looking{0};
@@ -488,26 +419,24 @@ TEST(ShaderPoolThreadsGpu, AVariantLetGoBeforeTheQueueThatMakesItRuns){
     for (const bool mainThreadLetsGo : {false, true}){
         ShaderPool::remove(ShaderType::BLIT, 0);
         ASSERT_EQ(ShaderPool::getShaderState(ShaderPool::getShaderKey(ShaderType::BLIT, 0)), ResourceLoadState::NotStarted);
-        std::atomic<bool> queued{false};
-        std::atomic<bool> letGo{false};
+        jobs::Event queued, letGo;
         std::atomic<bool> done{false};
         std::thread strand([&](){
             {
                 Engine::AsyncThreadScope scope;
                 // (compiled at runtime on some backends: a later get() queues it)
-                const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+                const auto key = ShaderPool::getShaderKey(ShaderType::BLIT, 0);
                 {
                     std::shared_ptr<ShaderRender> shader = ShaderPool::get(ShaderType::BLIT, 0);
-                    while (!shader->loading.load() && std::chrono::steady_clock::now() < deadline){
+                    while (!shader->loading.load() && ShaderPool::getShaderState(key) == ResourceLoadState::Loading){
                         std::this_thread::yield();
                         shader = ShaderPool::get(ShaderType::BLIT, 0);
                     }
                     EXPECT_TRUE(shader->loading.load());
                 }
                 if (mainThreadLetsGo){
-                    queued.store(true);
-                    while (!letGo.load())
-                        std::this_thread::yield();
+                    queued.set();
+                    letGo.wait();
                 }else{
                     ShaderPool::remove(ShaderType::BLIT, 0);
                 }
@@ -515,10 +444,9 @@ TEST(ShaderPoolThreadsGpu, AVariantLetGoBeforeTheQueueThatMakesItRuns){
             done.store(true);
         });
         if (mainThreadLetsGo){
-            while (!queued.load())
-                std::this_thread::yield();
+            queued.wait();
             ShaderPool::remove(ShaderType::BLIT, 0);
-            letGo.store(true);
+            letGo.set();
         }
         // the batch runs here
         while (!done.load())

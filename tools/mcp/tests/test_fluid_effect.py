@@ -15,12 +15,10 @@ and the agents' determinism tools for stateful UI effects, through MCP.
 Runs in a new empty project (EDITOR create).
 """
 
-import asyncio
 import math
 import shutil
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
 import harness
@@ -32,6 +30,8 @@ CI = True
 TIMEOUT = 900
 
 S: dict = {}
+# 15 simulation steps cover the complete drag and the nine distinct splat steps.
+PIN = 0.25
 
 HTML = """<html>
 <head>
@@ -49,7 +49,7 @@ HTML = """<html>
 CSS = """body { margin: 0; width: 1280px; height: 720px; background-color: #000000; }
 .burst, .canvas { position: absolute; top: 60px; width: 520px; height: 360px; background-color: #000000; }
 .burst { left: 40px; background-image: effect(fluid); }
-.canvas { left: 680px; background-image: effect(fluid, splats-on-start off, bloom off); }
+.canvas { left: 680px; background-image: effect(fluid, splats-on-start off, bloom off, pressure-iterations 8); }
 .plain { position: absolute; left: 40px; top: 500px; width: 200px; height: 100px; background-image: effect(stripes); }
 """
 
@@ -105,7 +105,7 @@ def same(a: Shot, b: Shot, rect) -> bool:
     return list(a.region(*rect)) == list(b.region(*rect))
 
 
-def drag(y: float, x0: float = 60.0, x1: float = 460.0, t0: float = 0.2, t1: float = 0.6, n: int = 24) -> list:
+def drag(y: float, x0: float = 60.0, x1: float = 460.0, t0: float = 0.02, t1: float = 0.18, n: int = 24) -> list:
     """A drag across the canvas (element px), from t0 to t1 s."""
     return [[x0 + (x1 - x0) * k / n, y + 40.0 * math.sin(k * 0.5), t0 + (t1 - t0) * k / n] for k in range(n + 1)]
 
@@ -122,21 +122,20 @@ async def test_pinned_burst(ed: Editor):
     write(ed, "assets/ui/fluid.css", CSS)
     made = await ed.call("create_scene", name="FluidEffect", type="UI")
     S["scene"] = made["scene"]["id"]
+    # Pin before the document can start both simulations on the live clock.
+    r = await ed.call("set_ui_effect_time", time=PIN)
+    ed.check_eq(r["time"], PIN, f"pinned: {r}")
     r = await ed.call("create_ui_document", scene=S["scene"], html="assets/ui/fluid.html", name="Fluid")
     S["entity"] = r["entity"]["id"]
     ed.check_eq(r["diagnostics"], [], "the document loads clean")
     await ed.call("save_scene", scene=S["scene"], path="scenes/FluidEffect")
 
-    r = await ed.call("set_ui_effect_time", time=1.0)
-    ed.check_eq(r["time"], 1.0, f"pinned: {r}")
     # the variants compile on first use (async in the editor): wait for the burst
-    deadline = time.monotonic() + 120
-    while True:
+    for _ in range(40):
         first = await shot(ed, "burst")
         mean, sd, peak = stats(first, REGIONS["burst"])
-        if sd >= 8 or time.monotonic() > deadline:
+        if sd >= 8:
             break
-        await asyncio.sleep(1.0)
     ed.check(sd >= 8 and peak >= 150, f"the start burst draws (mean {mean:.1f}, sd {sd:.1f}, peak {peak})")
     _, _, canvas_peak = stats(first, REGIONS["canvas"])
     ed.check(canvas_peak <= 4, f"the canvas is empty before the test paints it (peak {canvas_peak})")
@@ -148,30 +147,30 @@ async def test_pinned_burst(ed: Editor):
 
 async def test_pointer_path(ed: Editor):
     path = drag(180.0)
-    r = await ed.call("set_ui_effect_time", time=1.0, entity=S["entity"], selector=".canvas", pointer_path=path)
+    r = await ed.call("set_ui_effect_time", time=PIN, entity=S["entity"], selector=".canvas", pointer_path=path)
     ed.check_eq((r["path"], r["simulations"]), (len(path), 1), f"the path was taken: {r}")
     painted = await shot(ed, "path")
     mean, sd, peak = stats(painted, REGIONS["canvas"])
     ed.check(peak >= 40 and sd >= 3, f"the drag painted the canvas (mean {mean:.1f}, sd {sd:.1f}, peak {peak})")
     ed.check(same(painted, S["empty"], REGIONS["burst"]), "the burst's element is untouched by the canvas's path")
     # the same path again: the same bytes
-    await ed.call("set_ui_effect_time", time=1.0, entity=S["entity"], selector=".canvas", pointer_path=path)
+    await ed.call("set_ui_effect_time", time=PIN, entity=S["entity"], selector=".canvas", pointer_path=path)
     again = await shot(ed, "path-again")
     ed.check(same(painted, again, REGIONS["canvas"]), "the same pointer path gives another image")
     # the same path, then another pinned time and back: the same bytes again (replayed, not accumulated)
-    await ed.call("set_ui_effect_time", time=2.0)
+    await ed.call("set_ui_effect_time", time=PIN + 3 / 60)
     await shot(ed, "path-later")
-    await ed.call("set_ui_effect_time", time=1.0)
+    await ed.call("set_ui_effect_time", time=PIN)
     back = await shot(ed, "path-back")
-    ed.check(same(painted, back, REGIONS["canvas"]), "the path replays the same at 1 s after 2 s")
+    ed.check(same(painted, back, REGIONS["canvas"]), "the same pinned time replays the original path")
     # another path: another image
-    await ed.call("set_ui_effect_time", time=1.0, entity=S["entity"], selector=".canvas", pointer_path=drag(80.0))
+    await ed.call("set_ui_effect_time", time=PIN, entity=S["entity"], selector=".canvas", pointer_path=drag(80.0))
     other = await shot(ed, "path-other")
     ed.check(not same(painted, other, REGIONS["canvas"]), "a different pointer path gives the same image")
     state = await canvas_state(ed)
     ed.check(state["path"] == 25 and state["images"] == 16 and state["replays"] >= 1 and not state["replaying"], f"inspect_ui: {state}")
     # [] clears it
-    await ed.call("set_ui_effect_time", time=1.0, entity=S["entity"], selector=".canvas", pointer_path=[])
+    await ed.call("set_ui_effect_time", time=PIN, entity=S["entity"], selector=".canvas", pointer_path=[])
     cleared = await shot(ed, "path-cleared")
     _, _, peak = stats(cleared, REGIONS["canvas"])
     ed.check(peak <= 4, f"the cleared path leaves the canvas empty (peak {peak})")
@@ -179,8 +178,8 @@ async def test_pointer_path(ed: Editor):
 
 async def test_splats(ed: Editor):
     splats = [{"x": 260, "y": 180, "dx": 600, "dy": 0, "radius": 40, "color": "#ff4020", "strength": 1.5},
-              {"x": 120, "y": 90, "radius": 30, "color": "#20a0ff", "strength": 1.5, "t": 0.5}]
-    r = await ed.call("set_ui_effect_time", time=1.0, entity=S["entity"], selector=".canvas", splats=splats)
+              {"x": 120, "y": 90, "radius": 30, "color": "#20a0ff", "strength": 1.5, "t": 0.125}]
+    r = await ed.call("set_ui_effect_time", time=PIN, entity=S["entity"], selector=".canvas", splats=splats)
     ed.check_eq((r["splats"], r["simulations"]), (2, 1), f"the splats were taken: {r}")
     first = await shot(ed, "splats")
     mean, sd, peak = stats(first, REGIONS["canvas"])
@@ -188,15 +187,15 @@ async def test_splats(ed: Editor):
     state = await canvas_state(ed)
     ed.check_eq(state["splats"], 2, f"inspect_ui counts the logged splats: {state}")
     # the same splats again replace the earlier ones: the same image
-    await ed.call("set_ui_effect_time", time=1.0, entity=S["entity"], selector=".canvas", splats=splats)
+    await ed.call("set_ui_effect_time", time=PIN, entity=S["entity"], selector=".canvas", splats=splats)
     again = await shot(ed, "splats-again")
     ed.check(same(first, again, REGIONS["canvas"]), "the same splats again give another image")
     ed.check_eq((await canvas_state(ed))["splats"], 2, "replaced, not added")
     # one splat fewer: another image; none: empty again
-    await ed.call("set_ui_effect_time", time=1.0, entity=S["entity"], selector=".canvas", splats=splats[:1])
+    await ed.call("set_ui_effect_time", time=PIN, entity=S["entity"], selector=".canvas", splats=splats[:1])
     fewer = await shot(ed, "splats-fewer")
     ed.check(not same(first, fewer, REGIONS["canvas"]), "a different set of splats gives the same image")
-    await ed.call("set_ui_effect_time", time=1.0, entity=S["entity"], selector=".canvas", splats=[])
+    await ed.call("set_ui_effect_time", time=PIN, entity=S["entity"], selector=".canvas", splats=[])
     _, _, peak = stats(await shot(ed, "splats-none"), REGIONS["canvas"])
     ed.check(peak <= 4, f"no splats: the canvas is empty (peak {peak})")
 
@@ -204,7 +203,7 @@ async def test_splats(ed: Editor):
 async def test_refused_calls_change_nothing(ed: Editor):
     """A refused call leaves the clock where it was; more than 8 splats in one step are refused, not
     dropped; a splat after the pinned time is reported as future input."""
-    await ed.call("set_ui_effect_time", time=1.0)
+    await ed.call("set_ui_effect_time", time=PIN)
     await shot(ed, "refused-before")
     nine = [{"x": 20 + 40 * k, "y": 100, "radius": 20, "strength": 1.5} for k in range(9)]
     r = await ed.call_raw("set_ui_effect_time", {"time": 2.5, "entity": S["entity"], "selector": ".canvas", "splats": nine})
@@ -212,15 +211,15 @@ async def test_refused_calls_change_nothing(ed: Editor):
     r = await ed.call_raw("set_ui_effect_time", {"time": 2.5, "entity": S["entity"], "selector": ".plain", "splats": nine[:1]})
     ed.check(r.is_error and "no stateful effect" in r.text, f"an element without a simulation: {r.text}")
     state = await canvas_state(ed)
-    ed.check(abs(state["time"] - 1.0) < 1e-6, f"refused calls left the clock pinned at 1 s: {state}")
+    ed.check(abs(state["time"] - PIN) < 1e-6, f"refused calls left the clock pinned at {PIN} s: {state}")
     # spread over steps (t 1/60 s apart) they are taken; one later than the pinned time is future input
-    spread = [dict(item, t=0.5 + k / 60.0) for k, item in enumerate(nine)] + [{"x": 100, "y": 100, "t": 1.5}]
-    r = await ed.call("set_ui_effect_time", time=1.0, entity=S["entity"], selector=".canvas", splats=spread)
+    spread = [dict(item, t=(2 + k) / 60.0) for k, item in enumerate(nine)] + [{"x": 100, "y": 100, "t": 1.5}]
+    r = await ed.call("set_ui_effect_time", time=PIN, entity=S["entity"], selector=".canvas", splats=spread)
     ed.check_eq((r["splats"], r["splats_applied"], r["splats_future"]), (10, 9, 1), f"the splats' account: {r}")
     first = await shot(ed, "spread")
     _, _, peak = stats(first, REGIONS["canvas"])
     ed.check(peak >= 150, f"nine spread splats painted (peak {peak})")
-    await ed.call("set_ui_effect_time", time=1.0, entity=S["entity"], selector=".canvas", splats=[])
+    await ed.call("set_ui_effect_time", time=PIN, entity=S["entity"], selector=".canvas", splats=[])
 
 
 async def test_mistakes(ed: Editor):
@@ -232,8 +231,6 @@ async def test_mistakes(ed: Editor):
     ed.check(r.is_error and "[x, y, t]" in r.text, f"a bad point: {r.text}")
     r = await ed.call_raw("set_ui_effect_time", {"time": 1.0, "selector": ".canvas", "splats": [{"y": 3}]})
     ed.check(r.is_error and "x and y" in r.text, f"a splat without x: {r.text}")
-    r = await ed.call_raw("set_ui_effect_time", {"time": 1.0, "entity": S["entity"], "selector": ".plain", "splats": [{"x": 1, "y": 2}]})
-    ed.check(r.is_error and "no stateful effect" in r.text, f"an element without a simulation: {r.text}")
     r = await ed.call_raw("set_ui_effect_time", {"time": 1.0, "entity": S["entity"], "selector": ".nothing", "splats": []})
     ed.check(r.is_error and "no visible element" in r.text and ".nothing" in r.text,
              f"a selector matching nothing: {r.text}")

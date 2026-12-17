@@ -16,9 +16,6 @@
 #include "titleart/runtime/TitleGlyphAtlas.h"
 #include "titleart/runtime/TitleGlyphAtlasPlan.h"
 
-#include <limits>
-#include <chrono>
-
 namespace TitleRealtimeLanguageTest_cpp {
 
 using namespace jasperengine;
@@ -27,7 +24,6 @@ using namespace jasperengine::titleart::test;
 
 namespace {
 
-    constexpr uint32_t LANGUAGE_UNLIMITED = 1000000000u;
     constexpr double LANGUAGE_TOLERANCE_MEAN = 1.0;
     constexpr double LANGUAGE_TOLERANCE_OVER = 0.01;
     constexpr double TITLE_REALTIME_LANGUAGE_SIZE = 96.0;
@@ -64,24 +60,6 @@ namespace {
         }
         readTargetPixels(target->texture(), out);
         return out;
-    }
-
-    int languageRunFrames(TitleArtLive& live, const TitleJobFactory& factory, uint32_t budgetUs = LANGUAGE_UNLIMITED, int maxFrames = std::numeric_limits<int>::max()) {
-        TitleLiveLimits limits;
-        double clock = 0.0;
-        const auto start = std::chrono::steady_clock::now();
-        int frames = 0;
-        while (live.hasWork() && frames < maxFrames && std::chrono::steady_clock::now() - start < std::chrono::minutes(3)) {
-            SystemRender::updateGpuCreation();
-            RuntimeShaderCompiler::beginFrame();
-            TitleArtScheduler::schedule({&live}, factory, budgetUs, 1.0);
-            SystemRender::commit();
-            size_t cache = 0;
-            clock += 1.0 / 60.0;
-            live.endFrame(clock, 1.0 / 60.0, limits, cache);
-            frames++;
-        }
-        return frames;
     }
 
     TitleArtLiveState languageState() {
@@ -130,7 +108,7 @@ TEST_F(TitleRealtimeLanguageGpu, RealtimeShowsEachLanguage) {
     auto doc = titleRealtimeLanguageMultilingual();
     TitleArtLive live("assets/language.titleart", TitleArtRenderMode::REALTIME, doc, 1);
     live.setState(languageState(), titleRealtimeLanguageHashOf(""), {});
-    languageRunFrames(live, factory());
+    runLiveFrames(live, factory());
     ASSERT_TRUE(live.front().valid()) << live.status().error;
     const Pixels english = languageFrontPixels(live);
     expectWithin(english, oneShot(doc, ""), "Realtime en");
@@ -139,11 +117,11 @@ TEST_F(TitleRealtimeLanguageGpu, RealtimeShowsEachLanguage) {
         ASSERT_TRUE(live.setLanguage(code));
         live.setState(languageState(), titleRealtimeLanguageHashOf(code), {});
         // the render is sliced: while it runs, the last language stays (R17)
-        languageRunFrames(live, factory(), 200, 1);
+        runLiveFrames(live, factory(), 200, 1);
         if (live.hasWork()) {
             EXPECT_TRUE(identical(languageFrontPixels(live), previous)) << code << ": the previous language shows until the new image is complete";
         }
-        languageRunFrames(live, factory());
+        runLiveFrames(live, factory());
         ASSERT_TRUE(live.front().valid()) << live.status().error;
         const Pixels shown = languageFrontPixels(live);
         expectWithin(shown, oneShot(doc, code), std::string("Realtime ") + code);
@@ -157,7 +135,7 @@ TEST_F(TitleRealtimeLanguageGpu, GlyphAtlasShowsEachLanguage) {
     TitleArtLive live("assets/language.titleart", TitleArtRenderMode::GLYPH_ATLAS, doc, 1);
     live.setGlyphPlan(planTitleGlyphAtlas(*doc));
     live.setState(languageState(), titleRealtimeLanguageHashOf(""), {});
-    languageRunFrames(live, factory());
+    runLiveFrames(live, factory());
     ASSERT_TRUE(live.front().valid()) << live.status().error;
     ASSERT_TRUE(live.glyphAtlas()) << "rendered per glyph: " << live.glyphAtlasPlan().fallback;
     Pixels previous = languageFrontPixels(live);
@@ -169,7 +147,7 @@ TEST_F(TitleRealtimeLanguageGpu, GlyphAtlasShowsEachLanguage) {
         ASSERT_TRUE(live.setLanguage(language.code));
         ASSERT_TRUE(live.glyphAtlasPlan().fallback.empty()) << live.glyphAtlasPlan().fallback;
         live.setState(languageState(), titleRealtimeLanguageHashOf(language.code), {});
-        languageRunFrames(live, factory());
+        runLiveFrames(live, factory());
         ASSERT_TRUE(live.front().valid()) << live.status().error;
         ASSERT_TRUE(live.glyphAtlas());
         const double snapX = live.glyphAtlas()->stats().snapX, snapY = live.glyphAtlas()->stats().snapY;

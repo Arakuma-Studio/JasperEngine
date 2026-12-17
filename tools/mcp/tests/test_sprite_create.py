@@ -10,7 +10,6 @@ from sprite_draw_util import enable, err, expand_frames, ok
 
 CI = True
 EDITOR = {"create": True, "name": "SpriteCreate"}
-TIMEOUT = 600
 PATH = "assets/sprites/made.aseprite"
 
 

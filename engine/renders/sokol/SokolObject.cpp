@@ -3,6 +3,9 @@
 
 #include "render/RenderBackendTime.h"
 #include "SokolObject.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/core/support/AsyncReceipts.h"
+#endif
 #include "math/Vector3.h"
 #include "math/Vector4.h"
 #include "math/Matrix4.h"
@@ -100,8 +103,10 @@ namespace {
     // result is kept (a cached shadow slot, a probe capture) draws again when it grew meanwhile
     uint32_t waitingDraws = 0;
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
     // first draws after a variant switch that drew without their warm draw (spec S32 deviation 9)
     uint32_t warmBackstopDraws = 0;
+#endif
 
     // a capture frame's draws left out because the object was made for the window only: it has its
     // swapchain pipeline and none for the offscreen target (SokolObject::watchWindowOnlyDraws)
@@ -179,8 +184,10 @@ bool SokolObject::isWarm(sg_pipeline pipeline, int index, WarmShader shaderTable
         return false;
     if (!SokolAsyncCreate::beginFirstDraw(warmShader))
         return false;
+#ifdef JASPERENGINE_TEST_RECEIPTS
     if (!SokolAsyncCreate::isWarm(key))
         warmBackstopDraws++;
+#endif
     if (shaderTable == WarmShader::BASE)
         switchTypes &= ~typeBit;
     warmed = pipeline.id;
@@ -961,9 +968,11 @@ uint32_t SokolObject::getWaitingDrawCount(){
     return waitingDraws;
 }
 
-uint32_t SokolObject::getWarmBackstopDrawCount(){
+#ifdef JASPERENGINE_TEST_RECEIPTS
+uint32_t jasperengine::test::getWarmBackstopDrawCount(){
     return warmBackstopDraws;
 }
+#endif
 
 void SokolObject::tagSubmission(){
     submissionTagged = true;

@@ -108,6 +108,9 @@ TEST(WorldLattice, CoordinatesExactAtTheLimit) {
             EXPECT_EQ(lattice.heightLatticeSide(), 512 * n + 1);
         }
     }
+    const WorldLattice boundary = smallLattice(128, 1.0f);
+    EXPECT_TRUE(tileWithinLimit(boundary, TileCoord(127, 0)));
+    EXPECT_FALSE(tileWithinLimit(boundary, TileCoord(128, 0)));
     std::string why;
     EXPECT_FALSE(validateLattice(smallLattice(32, 1.0f), &why));
     EXPECT_FALSE(validateLattice(smallLattice(2048, 1.0f), &why));

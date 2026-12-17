@@ -27,7 +27,9 @@ FIXTURE = harness.REPO / "tools" / "test-projects" / "upgrade-from-main"
 
 async def test_fixture_upgrades():
     out = Path(harness.tempfile.mkdtemp(prefix="jasper-upgrade-"))
-    report = await check.run(Path(harness.editor_command()[0]), FIXTURE, out, modes=("autopilot",), cpp=False)
+    # Render the whole replay at the size used to compare its screenshots.
+    report = await check.run(Path(harness.editor_command()[0]), FIXTURE, out, modes=("autopilot",), cpp=False,
+                             play_size=check.SHOT_SIZE)
     if report.failures:
         raise AssertionError(f"{len(report.failures)} upgrade check(s) failed (kept in {out}):\n"
                              + "\n".join(report.failures[:20]))

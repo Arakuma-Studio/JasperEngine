@@ -31,7 +31,6 @@ the 2-frame APNG, the upstream golden ball):
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import math
@@ -45,8 +44,10 @@ from pathlib import Path
 
 from harness import REPO, Editor, TestFailure, skip, symlinks_permitted
 from htmlui_pixels import decode_png
+from job_result import job_reply
 
-EDITOR = {"create": True, "name": "SpriteNormals"}
+HOLD = ".job-hold"
+EDITOR = {"create": True, "name": "SpriteNormals", "env": {"JASPER_TEST_JOB_HOLD": HOLD}}
 CI_EXCLUDED = ("long-running (about 8 minutes on a loaded server: 23 tests generating normal maps); "
                "in the full suite (MCP_SUITE=all) on the build servers")
 TIMEOUT = 900
@@ -269,16 +270,6 @@ async def gen_error(ed: Editor, **args) -> dict:
     errors = (r.structured or {}).get("errors") or []
     check(errors and all({"kind", "message", "fix"} <= set(e) for e in errors), f"{args}: errors [{{kind, message, fix}}]: {r.structured}")
     return {"kinds": [e["kind"] for e in errors], "text": r.text, "data": r.structured}
-
-
-async def poll(ed: Editor, job: str, seconds: float = 300.0) -> dict:
-    state = {}
-    for _ in range(int(seconds / 0.2)):
-        state = await ed.call("get_job", job_id=job)
-        if state["status"] != "running":
-            return state
-        await asyncio.sleep(0.2)
-    return state
 
 
 # ---------------------------------------------------------------------------- 10.1.1 arguments
@@ -628,13 +619,19 @@ async def test_job_and_cancel(ed: Editor):
     v = r.structured
     job = v.get("job_id") or v.get("id")
     check(job and v.get("status") in ("running", "succeeded"), f"a job id, running or done: {v}")
-    state = await poll(ed, job)
+    state = (await job_reply(ed, job)).structured
     check(state["status"] == "succeeded" and "metrics" in state["result"] and state["result"]["source"]["path"] == BIG, f"get_job: {state}")
     out = f"{SPR}/cancelled_normal.png"
-    r = await ed.call_raw("generate_sprite_normals", {"source": BIG, "preset": "detailed", "output": out, "wait": False})
-    job = r.structured.get("job_id") or r.structured.get("id")
-    await ed.call("cancel_job", job_id=job)
-    state = await poll(ed, job)
+    hold = ed.project / HOLD
+    hold.touch()
+    try:
+        started = await ed.call("generate_sprite_normals", source=BIG, preset="detailed", output=out, wait=False)
+        job = started.get("job_id") or started.get("id")
+        requested = await ed.call("cancel_job", job_id=job)
+        check(requested.get("cancel_requested"), f"cancel requested: {requested}")
+        state = (await job_reply(ed, job)).structured
+    finally:
+        hold.unlink(missing_ok=True)
     check(state["status"] == "cancelled", f"cancelled: {state['status']} {state.get('message')}")
     check(not (ed.project / out).exists(), "a cancelled job writes nothing")
 
@@ -881,19 +878,17 @@ async def test_description_and_guide(ed: Editor):
 async def test_project_switch_during_a_run(ed: Editor):
     original = ed.project.resolve()
     out = f"{SPR}/switch_normal.png"
-    # the job has to outlast create_project, and how long each takes depends on the machine: a job
-    # that finished first tested nothing, so again, heavier and with the new project's shaders warm
-    for attempt, smoothing in enumerate((8, 16, 32)):
-        other = ed.scratch.root / "switched" / f"Other{attempt}"
-        r = await ed.call_raw("generate_sprite_normals", {"source": BIG, "preset": "detailed", "params": {"smoothing": smoothing}, "output": out, "wait": False})
-        check(not r.is_error, r.text)
-        job = r.structured.get("job_id") or r.structured.get("id")
-        await ed.call("create_project", path=str(other), name="Other", unsaved="discard")
-        state = await poll(ed, job)
-        if state["status"] != "succeeded":
-            break
-        (original / out).unlink(missing_ok=True)
-        await ed.call("open_project", path=str(original), unsaved="discard")
+    # Queue the switch in the same batch. The next frame opens the project
+    # before the normal-map job can publish its result, even for a small sprite.
+    other = ed.scratch.root / "switched" / "Other"
+    switched = await ed.batch([
+        ("generate_sprite_normals", {"source": BALL, "preset": "detailed", "output": out, "wait": False}),
+        ("create_project", {"path": str(other), "name": "Other", "unsaved": "discard"}),
+    ])
+    check(not switched["failed"], f"start generation and switch projects: {switched}")
+    started = switched["results"][0]["structured"]
+    job = started.get("job_id") or started.get("id")
+    state = (await job_reply(ed, job)).structured
     check(state["status"] == "failed" and "project_changed" in json.dumps(state), f"the job says why: {state}")
     check(not (original / out).exists() and not (other / out).exists(), "nothing written in either project")
     await ed.call("open_project", path=str(original), unsaved="discard")

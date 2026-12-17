@@ -17,7 +17,6 @@ from htmlui_pixels import image_difference  # noqa: E402
 
 CI = True
 EDITOR = {"create": True, "name": "Device Tiers"}
-TIMEOUT = 600
 
 TIERS = ["low", "medium", "high", "ultra"]
 
@@ -156,7 +155,8 @@ async def test_device_simulation_in_play(ed: Editor):
     await ed.call("play", action="start", scene=sid)
     await ed.call("focus_window", window="game")
     try:
-        await ed.call("wait", frames=30)
+        status = await scale_becomes(ed, sid, 0.5)
+        ed.check_eq(status["render_scale_applied"], 0.5, "the renderer draws at Low's scale")
         info = await ed.call("get_device_info")
         ed.check_eq(info["tier_applied"], True, f"applied in Play: {info}")
         ed.check_eq(info["tier"], "low")
@@ -166,8 +166,6 @@ async def test_device_simulation_in_play(ed: Editor):
         ed.check(applied.get("render_scale", {}).get("value") == 0.5, f"Low's render scale: {applied}")
         ed.check(applied.get("ssao", {}).get("value") is False, f"Low's SSAO: {applied}")
         ed.check_eq(applied["ssao_quality"]["value"], 0)
-        status = await scale_becomes(ed, sid, 0.5)
-        ed.check_eq(status["render_scale_applied"], 0.5, "the renderer draws at Low's scale")
         ao = (await ed.call("get_render_stats", view="game"))["ssao"]
         ed.check(ao["valid"] and ao["enabled"] and not ao["active"], f"Low suppresses enabled SSAO: {ao}")
         ed.check_eq(ao["requested"], "cortao")
@@ -205,7 +203,6 @@ async def test_device_simulation_in_play(ed: Editor):
     finally:
         await ed.call("play", action="stop")
 
-    await ed.call("wait", frames=10)
     info = await ed.call("get_device_info")
     ed.check_eq(info["tier_applied"], False, "Play's end ends the simulation")
     ed.check_eq(info["thermal_state"], "nominal")

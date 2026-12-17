@@ -22,7 +22,7 @@ async def cubes(ed: Editor) -> tuple[int, int, int]:
     second = await ed.call("create_entity", scene=scene, type="box", name="Cost B", position=[1.5, 0.5, 0], select=False)
     await ed.call("set_scene_camera", scene=scene, position=[0, 3, 8], target=[0, 0.5, 0])
     await ed.call("open_scene", scene=scene)
-    await ed.call("wait", frames=10)
+    await ed.screenshot("scene", max_width=64)
     return scene, first["entity_id"], second["entity_id"]
 
 

@@ -3,9 +3,13 @@
 
 #include "native/NativeBridge.h"
 #include "native/NativePlatform.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/core/support/AsyncReceipts.h"
+#endif
 
 #include "Engine.h"
 #include "Log.h"
+#include "jobs/Primitives.h"
 #include "thread/MainThreadQueue.h"
 #ifndef NO_THREAD_SUPPORT
     #include "jobs/JobSystem.h"
@@ -64,6 +68,12 @@ namespace jasperengine {
         std::mutex inFlightMutex;
         std::condition_variable inFlightDone;
         int inFlight = 0;
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        jobs::Event* pluginWait = nullptr;  // setPlatformForTests
+        NativeBridgeInternal::DeadlineClock deadlineNow = &std::chrono::steady_clock::now;
+#else
+        static constexpr auto deadlineNow = &std::chrono::steady_clock::now;
+#endif
 
         // ---- calls
         std::mutex callMutex;
@@ -667,7 +677,12 @@ void NativeBridge::clearCppPlugins(){
     {
         // background calls run plugin code: the library must outlive them
         std::unique_lock<std::mutex> lock(core.inFlightMutex);
-        if (!core.inFlightDone.wait_for(lock, std::chrono::seconds(10), [&core]() { return core.inFlight == 0; })){
+        if (!core.inFlightDone.wait_for(lock, std::chrono::seconds(10), [&core]() {
+#ifdef JASPERENGINE_TEST_RECEIPTS
+            if (core.inFlight && core.pluginWait) core.pluginWait->set();
+#endif
+            return core.inFlight == 0;
+        })){
             Log::warn("Native: %d background C++ plugin calls still run after 10 s", core.inFlight);
         }
     }
@@ -731,7 +746,7 @@ NativeCall NativeBridge::callAsync(const std::string& plugin, const std::string&
         // a year at most: longer is "none" in practice, and the conversion cannot overflow
         timeout = std::min(timeout, 365.0 * 24.0 * 3600.0);
         state->hasDeadline = true;
-        state->deadline = std::chrono::steady_clock::now() +
+        state->deadline = core.deadlineNow() +
             std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(timeout));
     }
     NativeCall call(state);
@@ -920,7 +935,7 @@ void NativeBridge::update(){
     {
         std::lock_guard<std::mutex> lock(core.callMutex);
         if (core.pending.empty()) return;
-        const auto now = std::chrono::steady_clock::now();
+        const auto now = core.deadlineNow();
         for (const auto& [id, state] : core.pending){
             if (state->hasDeadline && !state->timedOut && now >= state->deadline) expired.push_back(state);
         }
@@ -1021,9 +1036,14 @@ NativeCall NativeBridgeInternal::failedCall(const std::string& plugin, const std
     return call;
 }
 
-void NativeBridgeInternal::setPlatformForTests(NativePlatform* platform){
+#ifdef JASPERENGINE_TEST_RECEIPTS
+void NativeBridgeInternal::setPlatformForTests(NativePlatform* platform, jobs::Event* pluginWait, DeadlineClock deadlineClock){
     NativeBridgeCore& core = NativeBridgeCore::instance();
     core.platform = platform;
     core.platformOverridden = platform != nullptr;
     core.platformMade = platform != nullptr;
+    core.deadlineNow = deadlineClock ? deadlineClock : &std::chrono::steady_clock::now;
+    std::lock_guard<std::mutex> lock(core.inFlightMutex);
+    core.pluginWait = pluginWait;
 }
+#endif

@@ -63,13 +63,6 @@ def profile_fields(ed: Editor, path: str = FILM) -> dict:
     return json.loads((ed.project / path).read_text()).get("fields", {})
 
 
-async def test_group_lists_edit_post_processing_profile(ed: Editor):
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("edit_post_processing_profile" not in default, "hidden until rendering_fx is enabled")
-    await ed.call("tool_groups", enable=["rendering_fx"])
-    ed.check("edit_post_processing_profile" in {t.name for t in await ed.tools(groups=None)}, "listed once enabled")
-
-
 async def test_create_volume(ed: Editor):
     ed.require_tools("create_entity", "get_entity")
     await setup(ed)

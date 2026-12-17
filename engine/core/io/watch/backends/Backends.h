@@ -10,7 +10,6 @@
 #include "ProjectFileIndex.h"
 
 #include <chrono>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -45,15 +44,10 @@ namespace jasperengine::watch {
 #endif
 #if defined(JASPERENGINE_WATCH_FSEVENTS)
     std::unique_ptr<FileWatcher> createFsEventsBackend();
-    // Tests: the next `count` streams report nothing, as one fseventsd does not serve
-    JASPERENGINE_API void setFsEventsDeadStreamsForTesting(int count);
+
 #endif
     // `baseline` (FileWatcher::createPolling): the first look at the tree, else start() walks it
     std::unique_ptr<FileWatcher> createPollingBackend(std::chrono::milliseconds interval, std::optional<ProjectFileIndex> baseline = std::nullopt);
-    // Tests: runs before a polling backend's baseline (in start(), on the caller's thread) and on its
-    // thread before each timed pass (null: none); blocking in it delays that look at the tree, as a
-    // slow scan or a preempted poll thread does
-    JASPERENGINE_API void setPollingScanHookForTesting(std::function<void()> hook);
     std::unique_ptr<FileWatcher> createNullBackend();
 
 }

@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include "support/EditorTestSupport.h"
+#include "support/JobsTestUtil.h"
 #include "support/TestTempDir.h"
 
 #include "model/ModelUsage.h"
@@ -16,8 +17,6 @@
 #include <algorithm>
 #include <fstream>
 #include <memory>
-#include <thread>
-#include <chrono>
 
 namespace ModelUsageTest_cpp {
 
@@ -104,13 +103,12 @@ TEST(ModelUsage, AReadOnAWorkerGivesTheSameIndex){
     ASSERT_TRUE(project->loadProject(dir.path(), false));
 
     ModelUsageIndex background;
-    EXPECT_FALSE(background.refreshInBackground(*project)) << "the first read runs on a worker";
-    bool current = false;
-    for (int i = 0; i < 1000 && !current; i++){
-        current = background.refreshInBackground(*project);
-        if (!current) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    {
+        testsupport::SingleBackgroundSlot reader;
+        EXPECT_FALSE(background.refreshInBackground(*project)) << "the first read runs on a worker";
+        reader.drain();
     }
-    ASSERT_TRUE(current);
+    ASSERT_TRUE(background.refreshInBackground(*project));
     EXPECT_TRUE(background.refreshInBackground(*project)) << "nothing changed: current at once";
 
     ModelUsageIndex onTheMainThread;

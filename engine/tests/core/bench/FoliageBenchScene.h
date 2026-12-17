@@ -8,10 +8,13 @@
 // FoliageBudget's counts come from the same one. The meshes are a crossed quad written to a
 // temporary file: what is measured is placement, culling and the store, not the meshes.
 
+#include "TestTempDir.h"
+
 #include "Scene.h"
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/Transform.h"
+#include "jobs/JobSystem.h"
 #include "object/Camera.h"
 #include "object/Terrain.h"
 #include "math/Plane.h"
@@ -23,16 +26,13 @@
 #include "texture/Texture.h"
 #include "texture/TextureData.h"
 
-#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <functional>
 #include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace foliagebench {
@@ -93,11 +93,16 @@ namespace foliagebench {
 
     // two crossed quads standing on the origin
     inline std::string crossMesh() {
-        const std::filesystem::path path = std::filesystem::temp_directory_path() / "je-foliage-bench-cross.obj";
-        std::ofstream out(path);
-        out << "v -1 0 0\nv 1 0 0\nv 1 4 0\nv -1 4 0\nv 0 0 -1\nv 0 0 1\nv 0 4 1\nv 0 4 -1\nvn 0 0 1\nvn 1 0 0\n"
-               "f 1//1 2//1 3//1\nf 1//1 3//1 4//1\nf 5//2 6//2 7//2\nf 5//2 7//2 8//2\n";
-        return path.string();
+        // Concurrent shards must never truncate the OBJ another scene is still loading.
+        static const jasperengine::test::TestTempDir files("foliage-bench");
+        static const std::string path = [] {
+            const auto file = files / "cross.obj";
+            jasperengine::test::TestTempDir::write(file,
+                "v -1 0 0\nv 1 0 0\nv 1 4 0\nv -1 4 0\nv 0 0 -1\nv 0 0 1\nv 0 4 1\nv 0 4 -1\nvn 0 0 1\nvn 1 0 0\n"
+                "f 1//1 2//1 3//1\nf 1//1 3//1 4//1\nf 5//2 6//2 7//2\nf 5//2 7//2 8//2\n");
+            return file.generic_string();
+        }();
+        return path;
     }
 
     struct Scene1 {
@@ -182,13 +187,25 @@ namespace foliagebench {
             foliage->treesChanged(entity, delta);
         }
 
-        void settle() {
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(300);
-            do {
+        // A frame applies the previous jobs within the engine's per-frame budget.
+        // Bound setup in scene frames, as in FoliageTestSupport.
+        [[nodiscard]] bool settle() {
+            constexpr int SETTLE_FRAMES = static_cast<int>(300.0 / FRAME_SECONDS);
+            for (int i = 0; i < SETTLE_FRAMES; i++) {
                 frame(FRAME_SECONDS);
                 foliage->waitForJobs();
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            } while (foliage->hasPendingUpdates() && std::chrono::steady_clock::now() < deadline);
+                if (!foliage->hasPendingUpdates()) {
+                    const FoliageStats& stats = foliage->getStats(entity);
+                    if (stats.pendingCells == 0 && stats.detailResident && stats.treesResident) return true;
+                    break;
+                }
+                jobs::pump(FRAME_SECONDS * 1000.0); // mesh reads on a zero-worker scheduler
+            }
+            const FoliageStats& stats = foliage->getStats(entity);
+            std::fprintf(stderr, "foliage benchmark scene did not settle (%u pending cells, %llu details, %llu trees)\n",
+                         static_cast<unsigned>(stats.pendingCells), static_cast<unsigned long long>(stats.detailResident),
+                         static_cast<unsigned long long>(stats.treesResident));
+            return false;
         }
 
         // A column on every view of an atlas, as a bake would leave

@@ -121,11 +121,10 @@ async def test_gamepad_input_routing(ed: Editor):
         await ed.call("set_properties", scene=scene, entity=ent["entity_id"], values={"uidocument": {"filename": DOC}})
         await ed.call("create_script", kind="lua", name="PadProbe", content=PROBE, scene=scene, entity=ent["entity_id"])
         await ed.call("save_scene", scene=scene, path="scenes/HtmlUiGamepad")
-        await ed.call("wait", frames=10)
 
         started = await ed.call("play", action="start", scene=scene, fixed_fps=60)
         ed.check(started, "play started")
-        await ed.call("wait", frames=10)
+        await ed.call("wait", until="local f = object('Pad', 'UIDocument'):querySelector(':focus'); return f and f.id == 'b1'", frames=10)
         ed.check_eq(await focused(ed), "b1", "the script focused the first button")
 
         downs = await probe(ed, "gameDowns")
@@ -204,9 +203,8 @@ async def test_gamepad_cursor_and_back_route(ed: Editor):
         entity = ent["entity_id"]
         await ed.call("set_properties", scene=scene, entity=entity, values={"uidocument": {"filename": MENU}})
         await ed.call("save_scene", scene=scene, path="scenes/HtmlUiCursor")
-        await ed.call("wait", frames=10)
         ed.check(await ed.call("play", action="start", scene=scene, fixed_fps=60), "play started")
-        await ed.call("wait", frames=10)
+        await ed.call("wait", until="object('Menu', 'UIDocument'):getElementById('start') ~= nil", frames=10)
         await lua(ed, """_G.starts = 0
             object('Menu', 'UIDocument'):getElementById('start'):addEventListener('click', function()
                 _G.starts = _G.starts + 1

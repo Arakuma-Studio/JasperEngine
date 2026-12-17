@@ -33,22 +33,6 @@ namespace {
 
 }
 
-TEST(PopupPlacement, ARightTooltipAtTheWindowsRightEdgeFlipsLeft){
-    const PlaceResult result = placePopup(request(kCornerSource, {40.0f, 20.0f}, PopupSide::Right));
-    EXPECT_EQ(result.side, PopupSide::Left);
-    EXPECT_TRUE(result.flipped);
-    expectInside(result, kWindow, 4.0f);
-    EXPECT_LE(result.rect.right(), kCornerSource.x) << "the bubble sits left of its source";
-}
-
-TEST(PopupPlacement, ABelowTooltipAtTheWindowsBottomEdgeFlipsAbove){
-    const PlaceResult result = placePopup(request(kCornerSource, {40.0f, 20.0f}, PopupSide::Bottom));
-    EXPECT_EQ(result.side, PopupSide::Top);
-    EXPECT_TRUE(result.flipped);
-    expectInside(result, kWindow, 4.0f);
-    EXPECT_LE(result.rect.bottom(), kCornerSource.y) << "the bubble sits above its source";
-}
-
 TEST(PopupPlacement, ARightTooltipThatFitsOnNeitherSideStaysInsideTheWindow){
     const PlaceResult result = placePopup(request(kCornerSource, {380.0f, 20.0f}, PopupSide::Right));
     EXPECT_TRUE(result.clamped);
@@ -74,15 +58,19 @@ TEST(PopupPlacement, EverySideFlipsAtItsEdge){
     const PlaceResult top = placePopup(request({180.0f, 5.0f, 40.0f, 20.0f}, size, PopupSide::Top));
     EXPECT_EQ(top.side, PopupSide::Bottom);
     EXPECT_GE(top.rect.y, 25.0f);
-    const PlaceResult bottom = placePopup(request({180.0f, 275.0f, 40.0f, 20.0f}, size, PopupSide::Bottom));
+    const PlaceResult bottom = placePopup(request(kCornerSource, {40.0f, 20.0f}, PopupSide::Bottom));
     EXPECT_EQ(bottom.side, PopupSide::Top);
-    EXPECT_LE(bottom.rect.bottom(), 275.0f);
+    EXPECT_TRUE(bottom.flipped);
+    expectInside(bottom, kWindow, 4.0f);
+    EXPECT_LE(bottom.rect.bottom(), kCornerSource.y);
     const PlaceResult left = placePopup(request({5.0f, 140.0f, 40.0f, 20.0f}, size, PopupSide::Left));
     EXPECT_EQ(left.side, PopupSide::Right);
     EXPECT_GE(left.rect.x, 45.0f);
-    const PlaceResult right = placePopup(request({355.0f, 140.0f, 40.0f, 20.0f}, size, PopupSide::Right));
+    const PlaceResult right = placePopup(request(kCornerSource, {40.0f, 20.0f}, PopupSide::Right));
     EXPECT_EQ(right.side, PopupSide::Left);
-    EXPECT_LE(right.rect.right(), 355.0f);
+    EXPECT_TRUE(right.flipped);
+    expectInside(right, kWindow, 4.0f);
+    EXPECT_LE(right.rect.right(), kCornerSource.x);
 }
 
 // no flip when the other side has even less room: the popup is clamped instead

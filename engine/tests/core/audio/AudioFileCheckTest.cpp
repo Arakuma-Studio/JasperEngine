@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include "TempDir.h"
 #include "audio/AudioFileCheck.h"
 #include "pool/SoundPool.h"
 
@@ -105,10 +106,8 @@ namespace {
     }
 
     fs::path writeTemp(const std::string& name, const std::vector<unsigned char>& bytes) {
-        const fs::path path = fs::temp_directory_path() / ("jasper-audiocheck-test-" + name);
-        std::ofstream out(path, std::ios::binary);
-        out.write(reinterpret_cast<const char*>(bytes.data()), (std::streamsize)bytes.size());
-        return path;
+        static const jasperengine::test::TempDir files;
+        return files.write(name, std::string(bytes.begin(), bytes.end()));
     }
 
     // a death test's child: an address space of what it uses plus 1 GiB (the allocations of a
@@ -165,7 +164,6 @@ TEST(AudioFileLoads, AWavOfMoreThanEightChannelsIsRefused) {
         const std::string id = path.string() + "#" + type;
         EXPECT_EXIT(std::exit(loadInChild(id, path.string(), true)), ::testing::ExitedWithCode(0), "");
     }
-    fs::remove(path);
 }
 
 // ---- a WAV written to a pipe: its sizes say 0xFFFFFFFF -------------------------------------------
@@ -193,7 +191,6 @@ TEST(AudioFileLoads, APipeWrittenWavLoadsAtTheFramesItHolds) {
             }
         }, ::testing::ExitedWithCode(0), "");
     }
-    fs::remove(path);
 }
 
 // ---- an Ogg comment header that asks for gigabytes ------------------------------------------------
@@ -208,7 +205,6 @@ TEST(AudioFileLoads, AnOggCommentHeaderBeyondItsPacketIsRefused) {
         const std::string id = path.string() + "#" + type;
         EXPECT_EXIT(std::exit(loadInChild(id, path.string(), false)), ::testing::ExitedWithCode(0), "");
     }
-    fs::remove(path);
 }
 
 // ---- AudioFileCheck itself -------------------------------------------------------------------------

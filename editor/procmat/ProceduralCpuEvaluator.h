@@ -34,6 +34,7 @@
 
 namespace jasperengine::jobs {
     class JobSystem;
+    class TaskRef;
 }
 
 namespace jasperengine::editor::procmat {
@@ -61,15 +62,15 @@ namespace jasperengine::editor::procmat {
         // The share of the evaluation done, 0 to 1, for a progress bar
         float progress() const;
 
-        // What the CPU tier's step jobs are doing in this process, whatever evaluator started them: a stopped
-        // step still runs until its current rows end, which a host shutting down, and the tests, wait for
-        struct Activity {
-            int runningSteps = 0;
-            uint64_t shadedRows = 0;
-        };
-        static Activity activity();
-
     private:
+        friend struct ProceduralCpuTestAccess;
+        // Observe just this caller's asynchronous submissions, including a blocking bake.
+        struct Activity {
+            jobs::TaskRef* task;
+            std::function<void()> shadedRow;
+        };
+        static thread_local Activity* activity;
+
         struct Step;
         enum class Phase { Idle, Compile, Draw, Quantize };
 

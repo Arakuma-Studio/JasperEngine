@@ -17,7 +17,6 @@
 #include <filesystem>
 #include <fstream>
 #include <random>
-#include <thread>
 
 namespace BvhDiskCacheTest_cpp {
 
@@ -188,11 +187,12 @@ TEST(PickCache, DiskCacheEvictsLeastRecentlyUsed){
     // room for two files
     BvhDiskCache disk(dir.path, fileSize * 2 + fileSize / 2);
     disk.store(2, bvh);
-    // 1 is used (a load touches it), so 2 is the least recently used one
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const auto now = fs::file_time_type::clock::now();
+    fs::last_write_time(disk.pathFor(1), now - std::chrono::hours(2));
+    fs::last_write_time(disk.pathFor(2), now - std::chrono::hours(1));
+    // A load touches 1, so 2 becomes the least recently used.
     MeshBvh loaded;
     ASSERT_TRUE(disk.load(1, geometry, loaded));
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
     disk.store(3, bvh);
     EXPECT_TRUE(fs::exists(disk.pathFor(1)));
     EXPECT_FALSE(fs::exists(disk.pathFor(2)));

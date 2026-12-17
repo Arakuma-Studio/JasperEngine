@@ -14,7 +14,6 @@ from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Audio Clip Memory"}
-TIMEOUT = 600
 RATE = 44100
 
 

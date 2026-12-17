@@ -55,7 +55,6 @@
 #include "support/PosixCompat.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -78,6 +77,7 @@ namespace jasperengine::editor {
     // the window's internals the tests read and drive
     struct VatBakerWindowTestAccess {
         static vat::VatBakeSession* run(VertexAnimationBakerWindow& w) { return w.run.get(); }
+        static auto importJob(VertexAnimationBakerWindow& w) { return w.importJob; }
         static VatPreviewView* sourceView(VertexAnimationBakerWindow& w) { return w.sourceView.get(); }
         static VatPreviewView* vatView(VertexAnimationBakerWindow& w) { return w.vatView.get(); }
         static const std::string& previewNote(VertexAnimationBakerWindow& w) { return w.previewNote; }
@@ -251,19 +251,9 @@ namespace {
         return names;
     }
 
-    // the window's per-frame tick until the bake or import ends (time-sliced: several slices)
-    // (the encoding runs on a worker: the ticks wait for it, as the editor's frames do)
-    int vatBakerWindowRunToEnd(VertexAnimationBakerWindow& window, double budgetMs = 2.0) {
-        int slices = 0;
-        const auto start = std::chrono::steady_clock::now();
-        while (window.isRunning() && std::chrono::steady_clock::now() - start < std::chrono::seconds(300)) {
-            window.tick(budgetMs);
-            slices++;
-            if (BakerWindowAccess::run(window) && BakerWindowAccess::run(window)->state() == VatBakeState::Encoding) usleep(500);
-        }
-        window.tick(budgetMs);
+    void vatBakerWindowRunToEnd(VertexAnimationBakerWindow& window) {
+        window.tick(0.0);   // zero joins the encoding or import worker and consumes its result
         EXPECT_FALSE(window.isRunning()) << "the bake ended";
-        return slices;
     }
 
     class VatBakerWindow_ : public ::testing::Test {
@@ -477,8 +467,15 @@ TEST_F(VatBakerWindow_, BakeRunsTimeSlicedAndWritesOneUndoStep) {
     ASSERT_TRUE(window->bake(true, error)) << error;
     EXPECT_TRUE(window->isRunning());
     EXPECT_NE(window->stageLine().find("Stage 1 of 2: Posing clip 1 of 2"), std::string::npos) << window->stageLine();
-    const int slices = vatBakerWindowRunToEnd(*window, 0.01);
-    EXPECT_GT(slices, 2) << "the bake ran over several frames";
+    for (int slice = 0; slice < 2; ++slice) {
+        ASSERT_TRUE(window->lastRun());
+        const float before = window->lastRun()->progress().fraction;
+        window->tick(0.001);
+        ASSERT_TRUE(window->isRunning()) << "the bake ran over several frames";
+        ASSERT_TRUE(window->lastRun());
+        EXPECT_GT(window->lastRun()->progress().fraction, before);
+    }
+    vatBakerWindowRunToEnd(*window);
     ASSERT_FALSE(window->statusIsError()) << window->getStatus();
     const VatWriteResult& written = window->lastWrite();
     ASSERT_FALSE(written.vat.empty()) << window->getStatus();
@@ -1147,12 +1144,13 @@ TEST_F(VatBakerWindow_, ImportsAHoudiniExport) {
 
     // a cancelled import writes nothing
     ASSERT_TRUE(window->bake(true, error)) << error;
+    const auto importJob = BakerWindowAccess::importJob(*window);
+    ASSERT_TRUE(importJob);
     window->cancel();
     EXPECT_FALSE(window->isRunning());
-    for (int i = 0; i < 200; i++) {
-        window->tick(1.0);
-        usleep(5000);
-    }
+    // Cancellation abandons the result. Consume the completed worker on the next tick.
+    if (importJob->thread.joinable()) importJob->thread.join();
+    window->tick(0.0);
     EXPECT_FALSE(fs::exists(vatBakerWindowRoot() / written.vat));
     EXPECT_EQ(window->getStatus(), "Import cancelled: nothing was written.");
 }
@@ -1181,13 +1179,17 @@ TEST_F(VatBakerWindow_, EverySectionDrawsInAFrame) {
     ASSERT_TRUE(window->setSourcePath("assets/models/rigid_arm.gltf", error)) << error;
     frame();
     ASSERT_TRUE(window->bake(false, error)) << error;
-    // frames until the bake ends, not a count of them: the encoding runs on a worker, which a
-    // loaded machine's frames can outrun (frames wait for it as runToEnd's do)
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(300);
-    while (window->isRunning() && std::chrono::steady_clock::now() < deadline) {
+    // Each UI frame advances posing. Join the worker so the next frame can show the result.
+    ASSERT_TRUE(window->lastRun());
+    while (window->lastRun()->state() == VatBakeState::Posing) {
+        const float before = window->lastRun()->progress().fraction;
         frame();
-        if (BakerWindowAccess::run(*window) && BakerWindowAccess::run(*window)->state() == VatBakeState::Encoding) usleep(500);
+        ASSERT_TRUE(window->lastRun());
+        ASSERT_GT(window->lastRun()->progress().fraction, before);
     }
+    ASSERT_EQ(window->lastRun()->state(), VatBakeState::Encoding);
+    ASSERT_TRUE(BakerWindowAccess::run(*window)->advance(0.0));
+    frame();
     EXPECT_FALSE(window->isRunning()) << "the window's frames advance the bake";
     frame();
     frame();

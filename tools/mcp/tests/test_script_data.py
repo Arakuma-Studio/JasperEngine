@@ -5,16 +5,14 @@ and Json error texts through eval_lua."""
 
 from __future__ import annotations
 
-import asyncio
 import json
-import time
 from pathlib import Path
 
+import ui_input
 from harness import Editor
 
 EDITOR = {"create": True, "name": "Script Data"}
 CI = True
-TIMEOUT = 600
 
 RUNDATA = ".jasperengine/user/rundata"
 
@@ -42,18 +40,14 @@ def settings_file(ed: Editor) -> Path:
     return ed.project / RUNDATA / "UserSettings.xml"
 
 
-async def file_contains(ed: Editor, path: Path, needles: list[str], timeout: float = 15.0) -> str:
-    """The text of `path` once it has every needle (play stop finishes on a later frame)."""
-    deadline = time.monotonic() + timeout
-    text = ""
-    while time.monotonic() < deadline:
+async def file_contains(ed: Editor, path: Path, needles: list[str]) -> None:
+    """Play stops on a later frame. Wait for the settings file to show the completed save."""
+    for _ in range(120):
         text = path.read_text(encoding="utf-8") if path.exists() else ""
         if all(n in text for n in needles):
-            return text
-        await ed.call("editor_status")
-        await asyncio.sleep(0.2)
-    ed.fail(f"{path} does not contain {needles} after {timeout:.0f}s:\n{text}")
-    return text
+            return
+        await ui_input.frames(ed)
+    ed.fail(f"{path} does not contain {needles}:\n{text}")
 
 
 async def test_user_settings_tool(ed: Editor):
@@ -152,9 +146,9 @@ async def test_played_script_saves_and_play_stop_flushes(ed: Editor):
     finally:
         await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
 
-    xml = await file_contains(ed, settings_file(ed), ["<Runs>1</Runs>", "<Hello>changed</Hello>",
-                                                      "<StopFlush>0.25</StopFlush>", "<Quote>a &lt;b&gt; &amp; c</Quote>"])
-    ed.check(not [p.name for p in settings_file(ed).parent.iterdir() if p.name.endswith(".tmp")], "no temporary file left")
+    await file_contains(ed, settings_file(ed), ["<Runs>1</Runs>", "<Hello>changed</Hello>",
+                                                "<StopFlush>0.25</StopFlush>", "<Quote>a &lt;b&gt; &amp; c</Quote>"])
+    ed.check(not [p.name for p in settings_file(ed).parent.iterdir() if p.name.endswith((".je-tmp", ".tmp"))], "no temporary file left")
 
     # the next Play reads what the last one saved
     await ed.call("play", action="start", scene=scene, auto_pause=True, fixed_fps=60)

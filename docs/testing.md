@@ -79,8 +79,9 @@ The binaries also register with CTest (`ctest --preset linux-ci` in an IDE build
 Picking (S26): `JASPER_PICK_SIMD=scalar|avx2|neon` forces the mesh BVH's slab test path; `MeshPose.MatchesGpuSkinning` is a GPU suite (the
 CPU pose against the skinned shaders, glcore and Vulkan). `JASPER_PICK_BUILD_DELAY_MS=<ms>` holds
 every background mesh BVH build pending that long (the wait runs on a blocking thread, so it holds no
-Background gate slot other loads queue for): the MCP tests use it to see the Scene view's
-waiting click and refused drop (`tools/mcp/tests/test_scene_view*.py`).
+Background gate slot other loads queue for). With `JASPER_PICK_BUILD_DELAY_MS=until-wait`, only
+a blocking ray can claim the queued build. The MCP tests use this for the Scene view's waiting
+click and refused drop (`tools/mcp/tests/test_scene_view*.py`).
 `JASPER_TEXTURE_LOAD_DELAY_MS=<ms>` holds every async texture decode that long: a screenshot must
 then wait for the texture, never show its stand-in (`tools/mcp/tests/test_screenshot_waits.py`).
 `JASPER_TEST_CAPTURE_LOAD_LIMIT_MS=<ms>` replaces the 30 s a contact sheet capture waits for its target's
@@ -317,7 +318,7 @@ The cache cannot hide a bug:
   link without LTO (`JASPERENGINE_RELEASE_LTO=OFF` in the editor's environment, which an exported
   game's first configure takes as the option's default) except `test_build.py`'s (`lto=True`).
 - **The engine library** (S102 AC8): the files that check the compile path itself (`test_build.py`,
-  `test_compile_without_modules.py`, `test_build_parity.py`, `test_audio_module_compile.py`:
+  `test_compile_without_modules.py`, `test_build_parity.py`:
   `compile_env(..., local=True)`) always compile the
   engine (`JASPER_ENGINE_LIBRARY=local`). The other compile tests link the run's engine library archives when it
   names them in `JASPER_ENGINE_LIBS_DIR`, strictly (`prebuilt`: a fallback fails the build with its reasons), or
@@ -398,6 +399,10 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   start's first scene, and its audio not paused by the old run's pause: the last `[android] lifecycle`
   line); the nightly's
   Android emulator check (tools/ci/enginelib_link.py) runs all three.
+- `--rotation-check` on `tools/fixtures/cpp-cube` turns the emulator to 90°, 270° and back to 0°.
+  After each turn it waits for Android (`dumpsys window displays`), the engine and the game's
+  `Screen.orientation` and view dimensions to agree. `rotation-check.txt` records each reading.
+  The nightly runs this on the prebuilt APK after the task relaunches.
 - `--quit-relaunch new-process|same-process` presses Back once the game is ready (the
   `tools/test-projects/app-quit` fixture quits on it: `Engine.quit`), waits for its engine run to end,
   then starts it from the launcher. new-process (Player > Android > End Process On Quit, the
@@ -859,8 +864,9 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
 - `TestSystem::get()`: the engine's `System` for tests; every log line is recorded.
 - `LogCapture` and `EXPECT_NO_ENGINE_ERRORS()`: assert on what the engine logged since the test
   (or the capture) started: `LogCapture log; ...; EXPECT_EQ(log.count(D_LOG_WARN, "missing"), 1u);`.
-- `TempDir`: a fresh directory per test (`<build>/test-tmp/<Suite>.<Test>-...`), removed at the
-  end of its scope; `JASPER_TEST_KEEP_TEMP=1` keeps them.
+- `TempDir`: a fresh directory under `<build>/test-tmp` for each test. The name ends in
+  `<pid>-<n>` and includes `<Suite>.<Test>-` outside Windows. Set `JASPER_TEST_KEEP_TEMP=1` to
+  keep the directory after it goes out of scope.
 - `GpuEnvironment::ensure()` / `JASPER_REQUIRE_GPU()`: the headless device (Xvfb with GLX, or
   lavapipe for Vulkan), frames rendered into `GpuEnvironment::target()`.
 - `ImageCompare`: `EXPECT_GOLDEN("name")` compares the target with `golden/name.png`; on a

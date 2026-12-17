@@ -165,10 +165,6 @@ Framebuffer* TitleCanvasView::framebuffer() {
     return &target;
 }
 
-void TitleCanvasView::invalidateForTesting() {
-    forceInvalid = true;
-}
-
 void TitleCanvasView::startJob(const CanvasRenderRequest& request) {
     ta::RenderRequest render;
     render.doc = request.doc;
@@ -243,8 +239,7 @@ void TitleCanvasView::presentFinished() {
 
 void TitleCanvasView::step() {
     const uint64_t context = SystemRender::getContextId();
-    if (forceInvalid || (contextId != 0 && context != contextId)) {
-        forceInvalid = false;
+    if (contextId != 0 && context != contextId) {
         contextId = context;
         rebuildResources();
     }

@@ -64,14 +64,16 @@ async def wait_frame(ed, scene: str, frame: int, timeout: float = 600) -> None:
         raise RuntimeError(f"waiting for {scene} frame {frame}: {json.dumps(r)[:800]}")
 
 
-async def play(ed, out_dir: Path, mode: str, start_scene: str) -> dict:
+async def play(ed, out_dir: Path, mode: str, start_scene: str, *, size: tuple[int, int] | None = None) -> dict:
     """One run from the start scene to the end of the last scene. Writes
     <out_dir>/<mode>.txt (the transcript), <mode>-console.json (problems) and screenshots
     <mode>-<scene>-<frame>.png. Returns {lines, problems, shots}."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    # the Game view at the project's aspect (the canvas, 16:9): its size follows the editor's
-    # layout, which differs between versions; screenshots are compared scaled to one size
-    await ed.call("configure_game_view", aspect="project")
+    # Keep the old editor's layout when recording the reference.
+    if size is None:
+        await ed.call("configure_game_view", aspect="project")
+    else:
+        await ed.call("configure_game_view", resolution=f"{size[0]}x{size[1]}")
     await ed.call("open_scene", scene=start_scene)
     before = await ed.call("read_console", limit=1)
     cursor = before.get("next_cursor")

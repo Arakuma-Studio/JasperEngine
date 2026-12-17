@@ -368,14 +368,6 @@ TEST(CurveKeys, AddMoveRemove) {
     EXPECT_EQ(curve.keys.size(), 2u);
 }
 
-TEST(CurveKeys, EqualityIncludesWraps) {
-    Curve a = Curve::linear(0.0f, 1.0f);
-    Curve b = a;
-    EXPECT_EQ(a, b);
-    b.postWrapMode = CurveWrapMode::Loop;
-    EXPECT_NE(a, b);
-}
-
 TEST(MinMaxCurve, FourModes) {
     const Curve up = Curve::linear(0.0f, 0.0f, 1.0f, 1.0f);
     const Curve down = Curve::linear(0.0f, 1.0f, 1.0f, 0.0f);

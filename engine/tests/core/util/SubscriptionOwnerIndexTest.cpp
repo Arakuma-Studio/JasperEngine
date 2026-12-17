@@ -47,7 +47,10 @@ TEST(OwnerIndexTest, EventGoneFirst) {
     {
         auto event = std::make_unique<FunctionSubscribe<void()>>();
         event->add("t", []() {}, owner);
+        EXPECT_EQ(SubscriptionOwnerIndex::entryCount(owner), 1u);
     }
+    // releaseOwner counts live slots and would miss a stale entry for the expired event.
+    EXPECT_EQ(SubscriptionOwnerIndex::entryCount(owner), 0u);
     EXPECT_EQ(SubscriptionOwnerIndex::releaseOwner(owner), 0u);
 }
 

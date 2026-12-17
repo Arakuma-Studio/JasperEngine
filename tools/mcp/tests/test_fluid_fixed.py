@@ -16,7 +16,6 @@ Runs in a new empty project (EDITOR create).
 
 from __future__ import annotations
 
-import asyncio
 
 from harness import Editor
 
@@ -81,7 +80,6 @@ async def drawn_stats(ed: Editor, entity, until, what: str, tries: int = 40) -> 
         st = await stats(ed, entity)
         if until(st):
             return st
-        await asyncio.sleep(0.25)
     ed.fail(f"{what}: {st}")
 
 

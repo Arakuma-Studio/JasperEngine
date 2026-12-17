@@ -39,27 +39,27 @@ def debug_flags(command: str) -> list[str]:
 
 
 class ModuleTest(unittest.TestCase):
-    def setUp(self):
-        self.dir = Path(tempfile.mkdtemp(prefix="debuginfo-"))
-        self.addCleanup(shutil.rmtree, self.dir, True)
-        src = self.dir / "src"
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = Path(tempfile.mkdtemp(prefix="debuginfo-"))
+        cls.addClassCleanup(shutil.rmtree, cls.dir, True)
+        src = cls.dir / "src"
         src.mkdir()
         (src / "CMakeLists.txt").write_text(PROJECT.format(module=MODULE.as_posix()))
         (src / "plain.cpp").write_text("int plain() { return 1; }\n")
         (src / "split.c").write_text("int split(void) { return 2; }\n")
-        self.runs = 0
 
     def configure(self, cxx: str, build_type: str, *defines: str, env_value: str | None = None):
         """(returncode, output, {source name: its -g flags in order})"""
-        self.runs += 1
-        tree = self.dir / f"b{self.runs}"
+        # Share CMake's compiler probes only. Unset the module's cache entry before applying this case's flags.
+        tree = self.dir / cxx
         env = {k: v for k, v in os.environ.items() if k != "JASPERENGINE_DEBUG_INFO"}
         if env_value is not None:
             env["JASPERENGINE_DEBUG_INFO"] = env_value
         cc = {"g++": "gcc", "clang++": "clang"}[cxx]
         r = subprocess.run(["cmake", "-S", str(self.dir / "src"), "-B", str(tree), f"-DCMAKE_BUILD_TYPE={build_type}",
-                            f"-DCMAKE_C_COMPILER={cc}", f"-DCMAKE_CXX_COMPILER={cxx}",
-                            "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", *defines],
+                            f"-DCMAKE_C_COMPILER={shutil.which(cc)}", f"-DCMAKE_CXX_COMPILER={shutil.which(cxx)}",
+                            "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-UJASPERENGINE_DEBUG_INFO", *defines],
                            capture_output=True, text=True, env=env)
         flags = {}
         commands = tree / "compile_commands.json"

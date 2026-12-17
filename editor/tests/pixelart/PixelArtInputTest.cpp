@@ -277,6 +277,7 @@ TEST(PixelArtInput, ProjectScopeReadsUnlistedSceneFiles) {
         named.scenes = {ref};
         const px::PixelArtCheckInput one = px::inputFromProject(*pixelArtInputProject(), named, errors);
         EXPECT_TRUE(errors.empty()) << ref << ": " << (errors.empty() ? std::string() : errors.front().message);
+        ASSERT_EQ(one.scenes.size(), 1u) << ref;
         const px::PixelArtScene* read = sceneNamed(one, "scenes/Unlisted.scene");
         ASSERT_TRUE(read) << ref;
         ASSERT_FALSE(read->drawables.empty());

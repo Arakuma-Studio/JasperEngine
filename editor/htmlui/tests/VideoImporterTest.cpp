@@ -245,14 +245,16 @@ TEST_F(VideoImporterTest, WithoutFfmpegTheOriginalIsCopiedAndDiagnosed){
 }
 
 TEST_F(VideoImporterTest, HdrInputIsToneMapped){
-    // an ffprobe next to the ffmpeg says the input is PQ
     const fs::path ffprobe = root / "ffprobe";
-    {
-        std::ofstream out(ffprobe);
-        out << "#!/bin/sh\necho smpte2084\n";
-    }
+    std::ofstream{ffprobe} << "#!/bin/sh\necho bt709\n";
     fs::permissions(ffprobe, fs::perms::owner_all);
     setenv("JASPER_FFMPEG", fakeFfmpeg("libsvtav1", false, " ... zscale            V->V       Apply resizing\\n ... tonemap           V->V       Conversion\\n").c_str(), 1);
+    // SDR stays untouched even when the converter supports tone mapping.
+    const VideoImportResult sdr = VideoImporter::importFile(input(), root / "out", true);
+    EXPECT_TRUE(sdr.ok && sdr.converted && !sdr.hdr && !sdr.toneMapped) << sdr.message;
+    EXPECT_EQ(sdr.command.find("zscale"), std::string::npos);
+
+    std::ofstream{ffprobe} << "#!/bin/sh\necho smpte2084\n";
     EXPECT_TRUE(VideoImporter::isHdrInput(VideoImporter::findFfmpeg(), input()));
     EXPECT_TRUE(VideoImporter::hasToneMapping(VideoImporter::findFfmpeg()));
     const VideoImportResult result = VideoImporter::importFile(input(), root / "out", true);
@@ -265,11 +267,12 @@ TEST_F(VideoImporterTest, HdrInputIsToneMapped){
     EXPECT_TRUE(plain.ok && plain.hdr && !plain.toneMapped) << plain.message;
     EXPECT_EQ(plain.command.find("tonemap"), std::string::npos) << plain.command;
     EXPECT_NE(plain.message.find("washed out"), std::string::npos) << plain.message;
-    // SDR input (no ffprobe answer): no tone mapping
+
+    // Losing the probe must not reuse the previous HDR result for this file.
     fs::remove(ffprobe);
-    const VideoImportResult sdr = VideoImporter::importFile(input(), root / "out", true);
-    EXPECT_FALSE(sdr.hdr);
-    EXPECT_EQ(sdr.command.find("zscale"), std::string::npos);
+    const auto unprobed = VideoImporter::importFile(input(), root / "out", true);
+    EXPECT_TRUE(unprobed.ok && !unprobed.hdr && !unprobed.toneMapped) << unprobed.message;
+    EXPECT_EQ(unprobed.command.find("zscale"), std::string::npos);
 }
 
 TEST_F(VideoImporterTest, AFailingConversion){

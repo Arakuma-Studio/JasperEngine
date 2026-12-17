@@ -121,9 +121,10 @@ async def test_cpp_reload_keeps_state(ed: Editor):
     await ed.console_since(None, limit=1)
     r = await play(ed, s["scene"])
     ed.check(not r.is_error, f"play starts: {r.text[:800]}")
+    # Keep Mover updating during each rebuild, without drawing a game frame.
+    await ed.call("play", action="set", render=False)
     await ed.call("wait", frames=40)
     ed.check(await logged(ed, "Mover constructed version=1 reloading=0"), "the first library runs")
-    await ed.call("wait", frames=40)
     live = await ed.call("get_runtime_entity", entity="Mover")
     ed.check_eq(live["scripts"][0]["state"]["speed"], 2.5, "the script set its Speed at runtime")
 
@@ -155,7 +156,9 @@ async def test_cpp_reload_keeps_state(ed: Editor):
              f"errors carry file and line: {status['cpp']['findings']}")
     await ed.console_since(None, limit=1)
     await ed.call("wait", frames=40)
-    ed.check(await logged(ed, "Mover tick version=2"), "the old behaviour continues")
+    # Only a tick after the failed reload proves that the old library is still running.
+    ed.check(any("Mover tick version=2" in e["message"] for e in await ed.console_since(limit=2000)),
+             "the old behaviour continues")
 
     # three more reloads, then Stop: every generation unloads
     for version in (4, 5, 6):
@@ -163,7 +166,7 @@ async def test_cpp_reload_keeps_state(ed: Editor):
         r = await ed.call("reload_scripts", language="cpp", timeout_seconds=1200, timeout=1300)
         ed.check([x for x in r["reloaded"] if x["language"] == "cpp"], f"reload {version}: {r}")
     await ed.call("wait", frames=10)
-    stopped = await ed.call("play", action="stop")
+    stopped = await ed.call("play", action="stop", render=True)
     ed.check_eq(stopped["state"], "stopped", "Stop")
     await ed.check_alive()
     await ed.call("set_script_settings", reload_cpp_during_play=False)
@@ -195,7 +198,6 @@ async def test_fingerprint_soft_difference_plays(ed: Editor):
         await ed2.console_since(None, limit=1)
         r = await play(ed2, s["scene"])
         ed2.check(not r.is_error, f"play starts: {r.text[:500]}")
-        await ed2.call("wait", frames=10)
         messages = [e["message"] for e in await ed2.console_since(None, limit=2000)]
         ed2.check(any("compilerMinor" in m and "another toolchain version" in m for m in messages), "a warning names compilerMinor")
         ed2.check(any("Mover constructed" in m for m in messages), "the library runs")

@@ -252,7 +252,7 @@ namespace {
 
     const char* const OPTION_NAMES =
         "headers, query, body, json, form, timeout, connectTimeout, redirects, verifyTls, responseType, maxBodySize, "
-        "onProgress, owner, file, resume, keepPartial (and url, method, onComplete for Http.request)";
+        "onProgress, owner, file, resume, keepPartial, expectedSha256 (and url, method, onComplete for Http.request)";
 
     // the Lua side of one request: its callbacks and its Lua object
     struct CallContext {
@@ -415,6 +415,9 @@ namespace {
                 if (key == "verifyTls") desc.verifyTls = on;
                 else if (key == "resume") desc.resume = on;
                 else desc.keepPartial = on;
+            } else if (key == "expectedSha256"){
+                if (type != LUA_TSTRING) return fail("must be a string of 64 hexadecimal digits");
+                desc.expectedSha256 = luaString(L, value);
             } else if (key == "responseType"){
                 if (call == Call::Download || call == Call::Texture) return fail("does not apply to " + fn);
                 sawResponseType = true;

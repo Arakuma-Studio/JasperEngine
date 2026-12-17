@@ -34,6 +34,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1094,7 +1095,10 @@ TEST_F(UIDocumentTest, WorldAnchorStateCost){
         updateDocuments(scene);
     };
     anchorAll(Way::Legacy);
-    const double legacyMs = compat::gatedCpuMs(step, 10, 0.0);
+    // The reference takes all 15 medians. A zero target would also charge every retry delay.
+    double legacyMs = compat::medianCpuMs(step, 10);
+    for (int sample = 1; sample < 15; sample++)
+        legacyMs = std::min(legacyMs, compat::medianCpuMs(step, 10));
     EXPECT_EQ(UIElementAccess::get(markers[0])->GetLocalProperty("--anchor-distance"), nullptr) << "#258's anchors write no state";
     anchorAll(Way::State);
     const double stateMs = compat::gatedCpuMs(step, 10, 2.0 * legacyMs);

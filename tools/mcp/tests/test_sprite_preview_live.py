@@ -6,10 +6,8 @@ shows its notice."""
 
 from __future__ import annotations
 
-import asyncio
 import os
 import shutil
-import subprocess
 from pathlib import Path
 
 import pngdiff
@@ -33,21 +31,13 @@ def center(rect):
 class Ui:
     def __init__(self, ed: Editor):
         self.ed = ed
-        self.env = dict(os.environ, DISPLAY=ed._xvfb.display)
+        self.input = ui_input.for_editor(ed)
 
     async def frames(self, n: int = 3):
         await self.ed.call("wait", frames=n)
 
-    def xdo(self, *args: str) -> None:
-        subprocess.run(["xdotool", *args], env=self.env, timeout=20)
-
     async def click(self, rect):
-        x, y = center(rect)
-        self.xdo("mousemove", str(int(x)), str(int(y)))
-        await asyncio.sleep(0.3)
-        self.xdo("click", "1")
-        await asyncio.sleep(0.4)
-        await self.frames(4)
+        await self.input.click(center(rect))
 
     async def project_file(self, name: str, folders=("assets", "sprites")):
         await self.ed.call("focus_window", window="project")
@@ -58,21 +48,20 @@ class Ui:
                 return items["project.file." + name]
             for folder in reversed(folders):
                 if "project.file." + folder in items:
-                    await ui_input.for_editor(self.ed).double_click(center(items["project.file." + folder]),
-                                                                     until=ui_input.project_folder_open(self.ed, folder))
+                    await self.input.double_click(center(items["project.file." + folder]),
+                                                  until=ui_input.project_folder_open(self.ed, folder))
                     break
         self.ed.fail(f"the Project window never lists {name}")
 
-    async def item(self, name: str, seconds: float = 30.0):
-        deadline = asyncio.get_event_loop().time() + seconds
-        while asyncio.get_event_loop().time() < deadline:
+    async def item(self, name: str):
+        for _ in range(120):
             await self.frames(2)
             rect = self.ed.ui_items().get(name)
             if rect:
                 return rect
         self.ed.fail(f"{name} never appeared; items: {sorted(k for k in self.ed.ui_items() if 'spritePreview' in k)}")
 
-    async def absent(self, name: str, seconds: float = 5.0):
+    async def absent(self, name: str):
         await self.frames(3)
         self.ed.check(name not in self.ed.ui_items(), f"{name} should not be drawn: {sorted(k for k in self.ed.ui_items() if 'agentEdit' in k)}")
 
@@ -112,14 +101,15 @@ async def test_edit_shows_on_the_panel_within_two_frames(ed: Editor):
     await ui.item("spritePreview.agentEdit.line")
     # the pixels really drawn: red inside the frame image, where the rect is
     frame = await ui.item("spritePreview.frameImage")
-    w, h, px = pngdiff.decode(await ed.screenshot("editor", max_width=0))
+    screenshot = await ed.screenshot("editor", max_width=0)
+    w, h, px = pngdiff.decode(screenshot)
     x = int(frame[0] + 4.5 / 32 * (frame[2] - frame[0]))
     y = int(frame[1] + 4.5 / 32 * (frame[3] - frame[1]))
     i = (y * w + x) * 4
     ed.check((px[i], px[i + 1], px[i + 2]) == (255, 0, 0), f"the edited pixels show red at ({x}, {y}): {(px[i], px[i + 1], px[i + 2])}")
     shots = Path(os.environ["JASPER_SHOTS_DIR"]) if os.environ.get("JASPER_SHOTS_DIR") else ed.scratch.root / "shots"
     shots.mkdir(parents=True, exist_ok=True)
-    (shots / "preview-agent-edit.png").write_bytes(await ed.screenshot("editor", max_width=0))
+    (shots / "preview-agent-edit.png").write_bytes(screenshot)
 
 
 async def test_undo_works_while_the_step_is_on_top(ed: Editor):

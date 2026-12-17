@@ -37,13 +37,13 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
 import build_cache
 import harness
 from harness import Editor, HttpSession, free_port, wait_for_port
+from job_result import job_reply
 
 FIXTURE = harness.REPO / "tools" / "fixtures" / "scene-inputs"
 TEXTURE = "assets/textures/checker.png"
@@ -67,8 +67,9 @@ ATTACH = ["--port", str(PORT), "--token", TOKEN]
 class Cli:
     """The editor binary as the CLI, in an empty working directory with a HOME of its own."""
 
-    def __init__(self):
-        self.root = Path(tempfile.mkdtemp(prefix="jasper-call-cli-"))
+    def __init__(self, root: Path):
+        self.root = root
+        self.root.mkdir()
         self.cwd = self.root / "cwd"
         self.home = self.root / "home"
         self.cwd.mkdir()
@@ -98,9 +99,6 @@ class Cli:
             best = min(best, time.monotonic() - t0)
         return best
 
-    def remove(self) -> None:
-        shutil.rmtree(self.root, ignore_errors=True)
-
 
 def envelopes(proc: subprocess.CompletedProcess) -> list[dict]:
     return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
@@ -110,16 +108,19 @@ def flag(key: str) -> str:
     return "--" + key.replace("_", "-")
 
 
-S: dict = {}
+CLIENTS: dict[Path, Cli] = {}
 
 
-async def test_setup(ed: Editor):
-    await wait_for_port(PORT)
-    S["cli"] = Cli()
+async def cli_for(ed: Editor) -> Cli:
+    root = ed.scratch.root / "call-cli"
+    if root not in CLIENTS:
+        await ed.call("editor_status")  # Main-thread replies follow HTTP startup.
+        CLIENTS[root] = Cli(root)
+    return CLIENTS[root]
 
 
 async def test_help_offline(ed: Editor):
-    cli: Cli = S["cli"]
+    cli = await cli_for(ed)
     p = await cli.arun("call", "create_entity", "--help")
     ed.check(p.returncode == 0, f"call create_entity --help exits 0: {p.returncode} {p.stderr[-500:]}")
     props = ed.tool("create_entity").input_schema["properties"]
@@ -142,7 +143,7 @@ async def test_help_offline(ed: Editor):
 
 
 async def test_offline_registry_matches_live(ed: Editor):
-    cli: Cli = S["cli"]
+    cli = await cli_for(ed)
     p = await cli.arun("list-tools", "--json")
     ed.check(p.returncode == 0, f"list-tools --json: {p.stderr[-400:]}")
     offline = {t["name"]: t for t in json.loads(p.stdout)}
@@ -163,7 +164,7 @@ async def test_offline_registry_matches_live(ed: Editor):
 
 
 async def test_dry_run(ed: Editor):
-    cli: Cli = S["cli"]
+    cli = await cli_for(ed)
     before = await ed.call("editor_status")
     p = await cli.arun("call", "--dry-run", "create_entity", "--name", "DryBox", "--type", "cube", "--position", "1,2,3",
                        "--no-select")
@@ -188,7 +189,7 @@ async def test_dry_run(ed: Editor):
 
 
 async def test_exit_codes(ed: Editor):
-    cli: Cli = S["cli"]
+    cli = await cli_for(ed)
     p = await cli.arun("call", *ATTACH, "create_entity", "--name", "CliBox", "--type", "cube")
     ed.check(p.returncode == 0 and "CliBox" in p.stdout, f"create_entity: {p.returncode} {p.stdout} {p.stderr}")
     ed.check(harness.find_entities(await ed.call("find_entities", name="CliBox")), "the GameObject exists")
@@ -231,7 +232,7 @@ async def test_exit_codes(ed: Editor):
 
 
 async def test_screenshot_image_file(ed: Editor):
-    cli: Cli = S["cli"]
+    cli = await cli_for(ed)
     shots = cli.root / "shots"
     p = await cli.arun("call", *ATTACH, "--json", "--image-dir", str(shots), "screenshot", "--view", "scene")
     env = envelopes(p)
@@ -248,7 +249,7 @@ async def test_screenshot_image_file(ed: Editor):
 
 async def test_preview_font_image_file(ed: Editor):
     """S51 AC16 (R26): preview_font with text writes the PNG through the CLI's image rule"""
-    cli: Cli = S["cli"]
+    cli = await cli_for(ed)
     shots = cli.root / "fonts"
     p = await cli.arun("call", *ATTACH, "--json", "--image-dir", str(shots), "preview_font", "--path", "builtin:pixel", "--text", "HP 99")
     env = envelopes(p)
@@ -258,7 +259,7 @@ async def test_preview_font_image_file(ed: Editor):
 
 
 async def test_broken_server(ed: Editor):
-    cli: Cli = S["cli"]
+    cli = await cli_for(ed)
     port = free_port()
     fake = subprocess.Popen([sys.executable, str(harness.HERE / "fake_server.py"), "mcp", "--http-port", str(port), "--broken"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -272,21 +273,21 @@ async def test_broken_server(ed: Editor):
 
 
 async def test_timeout_cancels(ed: Editor):
-    cli: Cli = S["cli"]
-    t0 = time.monotonic()
+    cli = await cli_for(ed)
+    start = len(ed.stderr_text())
     p = await cli.arun("call", *ATTACH, "--timeout", "1", "wait", "--seconds", "5")
     ed.check(p.returncode == 3 and "timed out" in p.stderr, f"--timeout 1: {p.returncode} {p.stderr}")
-    ed.check(time.monotonic() - t0 < 4.5, "it did not wait for the tool")
-    deadline = time.monotonic() + 10
-    lines: list[str] = []
-    while time.monotonic() < deadline and not lines:
-        lines = [l for l in ed.stderr_text().splitlines() if "mcp-trace" in l and "done wait" in l]
-        await asyncio.sleep(0.2)
+    # The editor only traces a cancellation while that call is still in flight.
+    for _ in range(60):
+        await ed.call("editor_status")
+        lines = [line for line in ed.stderr_text()[start:].splitlines() if "mcp-trace" in line and "done wait" in line]
+        if lines:
+            break
     ed.check(lines and lines[-1].endswith(" cancelled"), f"the editor logs the call cancelled: {lines[-3:]}")
 
 
 async def test_wait_job(ed: Editor):
-    cli: Cli = S["cli"]
+    cli = await cli_for(ed)
     # generate_shaders writes only to the export folder, the default export location or a folder of the
     # project (upstream's output_dir rule): a project folder
     out = ed.project / "call-cli-shaders"
@@ -295,47 +296,42 @@ async def test_wait_job(ed: Editor):
     env = envelopes(p)
     ed.check(p.returncode == 0 and env and env[-1]["structured"]["status"] == "succeeded",
              f"--wait-job: {p.returncode} {p.stdout[-500:]} {p.stderr[-500:]}")
-    ed.check("waiting for job" in p.stderr, "it waited for the job")
     # waiting is the default
     p = await cli.arun("call", *ATTACH, "--json", "generate_shaders", "--output-dir", str(ed.project / "call-cli-shaders3"),
                        "--wait=false", timeout=900)
     env = envelopes(p)
     ed.check(p.returncode == 0 and env and env[-1]["structured"]["status"] == "succeeded" and env[-1]["job"]["status"] == "succeeded",
              f"without --wait-job: {p.returncode} {p.stdout[-500:]} {p.stderr[-500:]}")
-    # Ctrl-C while waiting on an attached editor: stop waiting, exit 3, the job left to whoever polls it
-    proc = await asyncio.create_subprocess_exec(
-        *harness.editor_command(), "call", *ATTACH, "generate_shaders", "--output-dir", str(ed.project / "call-cli-shaders2"),
-        "--wait=false", "--backends", "all", cwd=str(cli.cwd), env=cli.env(),
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-    seen = ""
-    while "waiting for job" not in seen:
-        line = await asyncio.wait_for(proc.stderr.readline(), 120)
-        if not line:
-            break
-        seen += line.decode()
-    ed.check("waiting for job" in seen, f"the CLI waits for the job: {seen}")
-    job = seen.split("waiting for job", 1)[1].split()[0]
-    ed.check("Ctrl-C stops waiting; the job keeps running" in seen, f"it says Ctrl-C leaves the job: {seen}")
-    proc.send_signal(signal.SIGINT)
-    rest = await asyncio.wait_for(proc.communicate(), 120)
-    ed.check(proc.returncode == 3 and "is still running in the editor" in rest[1].decode() and "cancel_job" in rest[1].decode(),
-             f"SIGINT: {proc.returncode} {rest[1].decode()[-400:]}")
-    ed.check(await ed.call("get_job", job_id=job) is not None, "the job is known")
-    await ed.call("cancel_job", job_id=job)
-    deadline = time.monotonic() + 120
-    status = None
-    while time.monotonic() < deadline:
-        status = (await ed.call("get_job", job_id=job))["status"]
-        if status != "running":
-            break
-        await asyncio.sleep(0.5)
-    ed.check(status in ("cancelled", "succeeded"), f"the job ended after cancel_job: {status}")
+
+    # Hold the job until Ctrl-C arrives. A shader job could finish before the CLI saw SIGINT.
+    (ed.project / TEXTURE).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(FIXTURE / TEXTURE, ed.project / TEXTURE)
+    hold = ed.project / HOLD
+    hold.write_text("")
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *harness.editor_command(), "call", *ATTACH, "--wait-job", "synthesize_texture", SYNTH,
+            cwd=str(cli.cwd), env=cli.env(), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        seen = await started_waiting(proc, timeout=120)
+        ed.check("waiting for job" in seen, f"the CLI waits for the job: {seen}")
+        job = seen.split("waiting for job", 1)[1].split()[0]
+        ed.check("Ctrl-C stops waiting; the job keeps running" in seen, f"it says Ctrl-C leaves the job: {seen}")
+        proc.send_signal(signal.SIGINT)
+        rest = await asyncio.wait_for(proc.communicate(), 120)
+        ed.check(proc.returncode == 3 and "is still running in the editor" in rest[1].decode() and "cancel_job" in rest[1].decode(),
+                 f"SIGINT: {proc.returncode} {rest[1].decode()[-400:]}")
+        ed.check_eq((await ed.call("get_job", job_id=job))["status"], "running", "Ctrl-C left the job running")
+        await ed.call("cancel_job", job_id=job)
+        ended = await job_reply(ed, job)
+        ed.check_eq(ended.structured["status"], "cancelled", "cancel_job stopped it")
+    finally:
+        hold.unlink(missing_ok=True)
 
 
 async def test_wait_job_build(ed: Editor):
     if os.environ.get("JASPER_SLOW_BUILD") != "1":
         harness.skip("JASPER_SLOW_BUILD=1 builds a real game (the run builds its prebuilt player runtime once)")
-    cli: Cli = S["cli"]
+    cli = await cli_for(ed)
     await ed.call("save_scene", path="scenes/CallCli")
     # the game is built with the prebuilt player (what --wait-job waits for is the build job; the
     # compile path is test_build.py's)
@@ -352,29 +348,21 @@ async def test_wait_job_build(ed: Editor):
     ed.check_eq((result.get("method_used"), result.get("player_id")), ("prebuilt", runtime.name), f"build: {p.stdout[-800:]}")
 
 
-async def wait_job_end(ed: Editor, job: str) -> dict:
-    state: dict = {}
-    for _ in range(600):
-        state = await ed.call("get_job", job_id=job)
-        if state["status"] != "running":
-            break
-        await asyncio.sleep(0.2)
-    return state
-
-
-async def started_waiting(proc: asyncio.subprocess.Process) -> str:
+async def started_waiting(proc: asyncio.subprocess.Process, timeout: int = 300) -> str:
     """The CLI's stderr up to its "waiting for job" line."""
-    seen = ""
-    while "waiting for job" not in seen:
-        line = await asyncio.wait_for(proc.stderr.readline(), 300)
-        if not line:
-            break
-        seen += line.decode()
-    return seen
+    async def announcement():
+        seen = bytearray()
+        async for line in proc.stderr:
+            seen.extend(line)
+            if b"waiting for job" in line:
+                break
+        return seen.decode()
+
+    return await asyncio.wait_for(announcement(), timeout)
 
 
 async def test_held_job_attached(ed: Editor):
-    cli: Cli = S["cli"]
+    cli = await cli_for(ed)
     (ed.project / TEXTURE).parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(FIXTURE / TEXTURE, ed.project / TEXTURE)
     hold = ed.project / HOLD
@@ -410,11 +398,11 @@ async def test_held_job_attached(ed: Editor):
     finally:
         hold.unlink(missing_ok=True)
         for job in jobs:
-            await wait_job_end(ed, job)
+            await job_reply(ed, job)
 
 
 async def test_held_job_one_shot(ed: Editor):
-    cli: Cli = S["cli"]
+    cli = await cli_for(ed)
     project = cli.root / "one shot"
     shutil.copytree(FIXTURE, project, ignore=shutil.ignore_patterns(".jasperengine"))
     hold = project / HOLD
@@ -452,7 +440,7 @@ def batch_lines(*calls: tuple[str, dict]) -> str:
 
 
 async def test_batch(ed: Editor):
-    cli: Cli = S["cli"]
+    cli = await cli_for(ed)
     lines = batch_lines(("create_entity", {"name": "B1"}), ("delete_entities", {"entities": ["NoSuchB"]}),
                         ("create_entity", {"name": "B3"}))
     p = await cli.arun("batch", *ATTACH, stdin="# a comment\n\n" + lines)
@@ -505,7 +493,7 @@ async def test_batch(ed: Editor):
 async def test_export_platform_android(ed: Editor):
     """`export --platform android` compiles the GLES3 shaders alone, as the Build Settings preset
     does (S98 REQ-18, AC16); an unknown platform exits 2 and lists the names."""
-    cli: Cli = S["cli"]
+    cli = await cli_for(ed)
     await ed.call("save_project", untitled_scene_dir="scenes")
     out = cli.root / "export-android"
     p = await cli.arun("export", "--project", str(ed.project), "--out", str(out), "--platform", "android", timeout=900)
@@ -547,12 +535,8 @@ async def test_check_shader_failure_is_error(ed: Editor):
     ed.check("findings" in data, "and the findings")
     ed.check("failed to compile" in bad.text and "FAILED" in bad.text, f"the same text: {bad.text[:800]}")
 
-    cli: Cli = S["cli"]
+    cli = await cli_for(ed)
     p = await cli.arun("call", *ATTACH, "check_shader", "--shader", "shaders/Bad", "--shader-type", "mesh")
     ed.check_eq(p.returncode, 1, f"the CLI exits 1 on a failed check: {p.stdout[-800:]} {p.stderr[-800:]}")
     p = await cli.arun("call", *ATTACH, "check_shader", "--shader", "shaders/Good", "--shader-type", "mesh")
     ed.check_eq(p.returncode, 0, f"and 0 on a passing one: {p.stdout[-800:]} {p.stderr[-800:]}")
-
-
-async def test_teardown(ed: Editor):
-    S["cli"].remove()

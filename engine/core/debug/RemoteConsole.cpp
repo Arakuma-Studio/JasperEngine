@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "RemoteConsole.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/core/support/AsyncReceipts.h"
+#endif
 
 // (the whole file: a build without JASPERENGINE_REMOTE_CONSOLE, as the Xcode workspace, compiles nothing)
 #if JASPERENGINE_REMOTE_CONSOLE
@@ -92,12 +95,13 @@ bool takeTokenFile(const std::string&, std::string&, std::string& problem){
     problem.clear();
     return false;
 }
-void setQueueWaitForTests(int){}
 int port(){ return 0; }
 bool pending(){ return false; }
 void serviceRequests(){}
+#ifdef JASPERENGINE_TEST_RECEIPTS
+void setQueueWaitForTests(int, const RequestQueued*){}
 int goneClientLinesForTests(){ return 0; }
-void setQueuedHookForTests(void (*)(uintptr_t)){}
+#endif
 
 }
 
@@ -138,7 +142,13 @@ namespace {
     // app in the background); past it the request is dropped and the answer says it did not run.
     // Shorter than the editor's wait (DeviceRuns::CONSOLE_TIMEOUT_MS), so that answer reaches it:
     // the answer is authoritative, a line reported as not run never runs later
-    int remoteQueueWaitMs = 5000;
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    std::atomic<int> remoteQueueWaitMs{5000};
+    std::atomic<const RequestQueued*> remoteQueued{nullptr};
+    std::atomic<int> remoteGoneClientLines{0};
+#else
+    constexpr int remoteQueueWaitMs = 5000;
+#endif
 
     struct RemoteWaiting {
         uint64_t serial = 0;
@@ -161,12 +171,13 @@ namespace {
         // dropped when they come
         std::set<uint64_t> abandoned;
         uint64_t nextSerial = 1;
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        std::shared_ptr<std::atomic<int>> stalledHandshakeMs = std::move(nextStalledHandshakeMs);
+#endif
     };
 
     RemoteServer* remoteServer = nullptr;
     std::atomic<bool> remoteRequestsWaiting{false};
-    std::atomic<int> remoteGoneClientLines{0};
-    std::atomic<void (*)(uintptr_t)> remoteQueuedHook{nullptr};
 
     // -1 error, 0 timeout, 1 readable
     int remoteWaitReadable(RemoteSocket s, int timeoutMs){
@@ -200,9 +211,26 @@ namespace {
     bool remoteReadLine(RemoteServer& server, RemoteSocket client, std::string& buffer, std::string& line, bool& tooLong, int deadlineMs = 0){
         tooLong = false;
         int idle = 0;
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(deadlineMs);
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        auto elapsedMs = std::move(server.stalledHandshakeMs);
+        const auto now = [&](){
+            using Clock = std::chrono::steady_clock;
+            return elapsedMs ? Clock::time_point{} + std::chrono::milliseconds(elapsedMs->load()) : Clock::now();
+        };
+        const auto waitReadable = [&](RemoteSocket socket, int ms){
+            // Receive the partial token over TCP. Only advance a wait that would block after it.
+            if (!elapsedMs || buffer.empty()) return remoteWaitReadable(socket, ms);
+            const int ready = remoteWaitReadable(socket, 0);
+            if (ready == 0) *elapsedMs += ms;
+            return ready;
+        };
+#else
+        const auto now = [](){ return std::chrono::steady_clock::now(); };
+        const auto waitReadable = remoteWaitReadable;
+#endif
+        const auto deadline = now() + std::chrono::milliseconds(deadlineMs);
         while (true){
-            if (deadlineMs > 0 && std::chrono::steady_clock::now() >= deadline)
+            if (deadlineMs > 0 && now() >= deadline)
                 return false;
             const size_t newline = buffer.find('\n');
             if (newline != std::string::npos){
@@ -218,7 +246,7 @@ namespace {
             }
             if (!server.running.load())
                 return false;
-            const int ready = remoteWaitReadable(client, REMOTE_ACCEPT_WAIT_MS);
+            const int ready = waitReadable(client, REMOTE_ACCEPT_WAIT_MS);
             if (ready < 0)
                 return false;
             if (ready == 0){
@@ -276,9 +304,11 @@ namespace {
         const uint64_t serial = server.nextSerial++;
         server.waiting.push_back({serial, std::move(request), client});
         remoteRequestsWaiting.store(true);
-        if (auto* hook = remoteQueuedHook.load())
-            hook(static_cast<uintptr_t>(client));
-        const auto queuedUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(remoteQueueWaitMs);
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        if (const auto* queued = remoteQueued.load()) (*queued)(static_cast<uintptr_t>(client));
+#endif
+        const int waitMs = remoteQueueWaitMs;
+        const auto queuedUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(waitMs);
         while (true){
             server.answered.wait_for(lock, std::chrono::milliseconds(REMOTE_ACCEPT_WAIT_MS), [&server, serial](){
                 return server.answers.count(serial) > 0 || !server.running.load();
@@ -294,10 +324,12 @@ namespace {
             if (stopping || gone || late){
                 if (remoteWithdraw(server, serial)){
                     if (gone){
+#ifdef JASPERENGINE_TEST_RECEIPTS
                         remoteGoneClientLines++;
+#endif
                         return nlohmann::json();
                     }
-                    return {{"id", id}, {"error", std::string("the game did not take the line in ") + std::to_string(remoteQueueWaitMs / 1000) +
+                    return {{"id", id}, {"error", std::string("the game did not take the line in ") + std::to_string(waitMs / 1000) +
                                                   " s (its main thread is held: a breakpoint, a load, the app in the background, or the game is "
                                                   "quitting); it did not run"}};
                 }
@@ -503,10 +535,6 @@ bool takeTokenFile(const std::string& path, std::string& token, std::string& pro
 #endif
 }
 
-void setQueueWaitForTests(int ms){
-    remoteQueueWaitMs = ms > 0 ? ms : 5000;
-}
-
 int port(){
     return remoteServer ? remoteServer->port.load() : 0;
 }
@@ -515,13 +543,16 @@ bool pending(){
     return remoteRequestsWaiting.load(std::memory_order_relaxed);
 }
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
+void setQueueWaitForTests(int ms, const RequestQueued* queued){
+    remoteQueueWaitMs = ms > 0 ? ms : 5000;
+    remoteQueued = queued;
+}
+
 int goneClientLinesForTests(){
     return remoteGoneClientLines.load();
 }
-
-void setQueuedHookForTests(void (*hook)(uintptr_t client)){
-    remoteQueuedHook.store(hook);
-}
+#endif
 
 void serviceRequests(){
     RemoteServer* server = remoteServer;
@@ -542,7 +573,9 @@ void serviceRequests(){
             // REMOTE_ACCEPT_WAIT_MS, and a frame comes sooner; a null answer ends that client
             if (remoteClientGone(next.client)){
                 server->answers[next.serial] = nlohmann::json();
+#ifdef JASPERENGINE_TEST_RECEIPTS
                 remoteGoneClientLines++;
+#endif
                 server->answered.notify_all();
                 continue;
             }

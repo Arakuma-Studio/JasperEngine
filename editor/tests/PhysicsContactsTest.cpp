@@ -795,7 +795,7 @@ TEST_F(PhysicsContactsTest, CallbackOrderIsDeterministic) {
         logs[run_] = log();
     }
     EXPECT_FALSE(logs[0].empty());
-    EXPECT_NE(logs[0].find("ACT:"), std::string::npos) << "activations were delivered";
+    EXPECT_NE((" " + logs[0]).find(" ACT:"), std::string::npos) << "activations were delivered";
     EXPECT_EQ(logs[0], logs[1]);
 }
 
@@ -1034,7 +1034,7 @@ TEST_F(PhysicsContactsTest, CallbacksFollowTheFixedSteps) {
 // review 1: Physics2D.ignoreCollision ends a touching pair (Exit, the body falls through),
 // un-ignoring re-pairs overlapping resting bodies, and no joint ties the bodies' islands
 TEST_F(PhysicsContactsTest, Ignore2DSeparatesTouchingAndRepairs) {
-    const Entity ground = body2D("Floor", Vector3(0, 0, 0), BodyType::STATIC);
+    const Entity ground = body2D("Floor", Vector3(0, 0, 0), BodyType::STATIC, "Contacts");
     box2D(ground, 1000, 64);
     const Entity crate = body2D("Box", Vector3(0, 70, 0), BodyType::DYNAMIC, "Contacts");
     box2D(crate, 64, 64);
@@ -1052,7 +1052,10 @@ TEST_F(PhysicsContactsTest, Ignore2DSeparatesTouchingAndRepairs) {
     run(60);
     EXPECT_EQ(sequence("Box"), "CE2 CX2") << "the resting pair ends";
     EXPECT_LT(scene->getComponent<Transform>(crate).worldPosition.y, -50.0f) << "it fell through the floor";
-    EXPECT_EQ(sequence("Floor"), "");
+    EXPECT_EQ(sequence("Floor"), "CE2 CX2");
+    for (const Event& event : of("Floor")) {
+        EXPECT_EQ(event.other, "Box") << "Rest stays ignored on both sides";
+    }
     EXPECT_EQ(b2Body_GetJointCount(scene->getComponent<Rigidbody2DComponent>(crate).body), 0) << "a filter, not a joint";
 
     // the resting overlapping body touches again when un-ignored, asleep or not
@@ -1176,7 +1179,8 @@ TEST_F(PhysicsContactsTest, ContactProcessingCostIsSmall) {
             return listeners ? (minPerCallback < perCallbackBudget && minContacts < minStep * ratioBudget)
                              : minContacts < minStep * quietBudget;
         };
-        for (int round = 0; round < 5 && (runs == 0 || !withinBudgets()); round++) {
+        // A diagnostic run always measures 300 frames. Only the benchmark checks the timing budgets.
+        for (int round = 0; round < 5 && (runs == 0 || (enforce && !withinBudgets())); round++) {
             for (int trial = 0; trial < 5; trial++, runs++) {
                 const double callbacksBefore = number("stays");
                 physics()->resetTimings3D();

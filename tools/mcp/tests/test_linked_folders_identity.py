@@ -18,7 +18,6 @@ get_prefab_info, get_entity, list_missing_assets. Runs in a copy of tools/fixtur
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import os
@@ -27,9 +26,11 @@ import tempfile
 from pathlib import Path
 
 import pngdiff
+import ui_input
 import yaml
 
 from harness import REPO, Editor, skip, symlinks_permitted
+from job_result import job_reply, wait_job
 
 EDITOR = {"project": REPO / "tools" / "fixtures" / "legacy_paths_project"}
 TIMEOUT = 1200
@@ -350,25 +351,28 @@ async def test_an_export_stops_when_a_root_is_swapped_during_it(ed: Editor):
                                   allow_missing_assets=True, overwrite=True, timeout_seconds=900, wait=False)
             job_id = job.get("job_id") or job.get("id")
             swap.check(job_id, f"build_project with wait false gives a job: {job}")
-            for _ in range(6000):
-                if held.exists():
-                    break
-                await asyncio.sleep(0.05)
-            swap.check(held.exists(), "the export reached the hold")
-            os.rename(root, aside)
-            os.symlink(outside, root)
-            hold.unlink()
-            done = {}
-            for _ in range(1800):
-                done = await swap.call("get_job", job_id=job_id)
-                if done.get("status") not in ("running", "queued", "pending"):
-                    break
-                await asyncio.sleep(0.25)
-            root.unlink()
-            os.rename(aside, root)
+            try:
+                for _ in range(6000):
+                    if held.exists():
+                        break
+                    await ui_input.frames(swap)
+                swap.check(held.exists(), "the export reached the hold")
+                os.rename(root, aside)
+                os.symlink(outside, root)
+                hold.unlink()
+                done = (await job_reply(swap, job_id)).structured
+            finally:
+                hold.unlink(missing_ok=True)
+                if root.is_symlink():
+                    root.unlink()
+                if aside.exists():
+                    os.rename(aside, root)
             swap.check(not (out / "project" / "assets" / "keep.txt").exists(), f"nothing of what the root leads to now ships: {str(done)[:400]}")
             swap.check_eq(done.get("status"), "failed", f"the export fails: {str(done)[:400]}")
-            swap.check_in("no longer leads where it did", json.dumps(done), "and says why")
+            # A separate AssetDatabase warning can also appear in the job's log tail.
+            message = done["message"]
+            swap.check(root.name in message and "no longer leads where it did" in message,
+                       f"the export identifies the swapped root: {message}")
     finally:
         shutil.rmtree(base, ignore_errors=True)
 
@@ -386,15 +390,22 @@ async def test_a_root_that_was_a_link_when_the_project_opened_is_a_root(ed: Edit
         (outside / "tile.png").write_bytes(png_bytes())
         source = base / "project"
         shutil.copytree(EDITOR["project"], source)
+        # Keep the referenced scenes' models, textures and HUD in the linked root.
+        shutil.copytree(source / "assets", outside, dirs_exist_ok=True)
         shutil.rmtree(source / "assets")
         os.symlink(outside, source / "assets")
         async with Editor(project=source) as linked:
             await pickup(linked)
-            ed.check_eq(sorted(os.listdir(outside)), ["keep.txt", "keep.txt.meta", "tile.png", "tile.png.meta"], "both are assets of the root")
+            ed.check_eq(sorted(p.name for p in outside.iterdir() if p.is_file()),
+                        ["keep.txt", "keep.txt.meta", "tile.png", "tile.png.meta"], "both are assets of the root")
             ed.check((await asset(linked, "assets/keep.txt"))[0], "the data file has its GUID")
-            r = await linked.call_raw("build_project", {"mode": "source", "output_dir": str(linked.scratch.root / "export-linked-root"), "platform": "linux",
-                                                        "backends": ["opengl"], "overwrite": True, "timeout_seconds": 300})
-            ed.check("no longer leads where it did" not in r.text, f"a root linked at the load is not a swapped one: {r.text[:400]}")
+            out = linked.scratch.root / "export-linked-root"
+            result = await linked.call("build_project", mode="source", output_dir=str(out), platform="linux",
+                                       backends=["opengl"], overwrite=True, timeout_seconds=30)
+            result = await wait_job(linked, result)
+            ed.check_eq(result["status"], "succeeded", "export through the root pinned when the project opened")
+            shipped = out / "project" / "assets" / "keep.txt"
+            ed.check(shipped.is_file() and shipped.read_text() == "x", "the linked data file ships")
     finally:
         shutil.rmtree(base, ignore_errors=True)
         shutil.rmtree(outside, ignore_errors=True)

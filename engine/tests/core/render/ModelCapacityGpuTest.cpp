@@ -13,6 +13,7 @@
 #include "component/CameraComponent.h"
 #include "component/MeshComponent.h"
 #include "component/Transform.h"
+#include "jobs/Primitives.h"
 #include "object/Camera.h"
 #include "object/Light.h"
 #include "object/Model.h"
@@ -31,8 +32,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
-#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <string>
@@ -121,7 +120,7 @@ namespace {
         Engine::setScene(&frames);
 
         Preview* preview = nullptr;
-        std::atomic<bool> finished{false};
+        jobs::Event finished;
         bool loaded = false;
         std::thread strand([&](){
             {
@@ -148,17 +147,15 @@ namespace {
                     Engine::executeSceneOnce(&preview->scene);
                 }
             }
-            finished.store(true);
+            finished.set();
         });
 
         // (a commit of the strand's queue waits for a frame, and a preview is drawn in one)
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10);
-        while (!finished.load() && std::chrono::steady_clock::now() < deadline)
-            GpuEnvironment::drawFrames(1);
-        ASSERT_TRUE(finished.load()) << file << ": the strand never finished";
+        const bool ready = GpuEnvironment::runFrames([&](){
+            return finished.isSet() && (!preview || !Engine::isSceneRunning(&preview->scene));
+        });
         strand.join();
-        while (preview && Engine::isSceneRunning(&preview->scene))
-            GpuEnvironment::drawFrames(1);
+        ASSERT_TRUE(ready) << file << ": the preview never finished";
         ASSERT_TRUE(loaded) << file;
         look(*preview);
         Engine::removeScene(&preview->scene);

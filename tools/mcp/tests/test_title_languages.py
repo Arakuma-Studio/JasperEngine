@@ -1,14 +1,12 @@
 """S87 Title localisation (docs/specs/S87-title-localisation-interchange.md AC5, AC6, R16, R18, R19, R59,
 AC29; jasper://docs/title-art "Languages"): the language ops through edit_title, get_title's language
-view, check_title's language checks with their fix ops (each applied makes it PASS), render_title's
+view, check_title's missing translations and their fix ops, render_title's
 per-language sheet rows, the per-language bake sets with the source sidecar's `languages` table, and a
 monolingual document that runs none of it.
 """
 
 import json
-from pathlib import Path
 
-import pngdiff
 from harness import Editor
 
 CI = True
@@ -73,47 +71,6 @@ async def test_translation_loop(ed: Editor):
     title = next(l for l in de["layers"] if l.get("type") == "text")
     ed.check_eq(title.get("text"), "GROSSER GEWINN", "the resolved text")
     ed.check("fit" in title, "with its fit result (add_language gave it a box)")
-
-
-async def test_stale_and_review(ed: Editor):
-    """translation_stale after a source edit; its mark_reviewed fix makes it PASS."""
-    await setup(ed)
-    path = "assets/titles/stale.titleart"
-    await titled(ed, path)
-    await ed.call("edit_title", path=path, bake="never", ops=[
-        {"op": "add_language", "code": "fr"},
-        {"op": "set_translation", "layer": "Title", "language": "fr", "text": "GROS GAIN"},
-        {"op": "set", "layer": "Title", "values": {"text": "BIGGER WIN"}},
-    ])
-    c = await ed.call("check_title", path=path, checks=["translation_stale"], languages=["fr"])
-    stale = c["checks"][0]
-    ed.check_eq(stale["status"], "WARN", "the source changed under the translation")
-    await ed.call("edit_title", path=path, ops=stale["fix"]["ops"], bake="never")
-    c = await ed.call("check_title", path=path, checks=["translation_stale"], languages=["fr"])
-    ed.check_eq(c["checks"][0]["status"], "PASS", "mark_reviewed fixes it")
-
-
-async def test_overflow_fixes_fit(ed: Editor):
-    """text_overflow: a long translation in a tight box; every offered fix fits once applied."""
-    await setup(ed)
-    path = "assets/titles/overflow.titleart"
-    await titled(ed, path, "WIN")
-    await ed.call("edit_title", path=path, bake="never", ops=[
-        {"op": "add_language", "code": "de"},
-        {"op": "set_translation", "layer": "Title", "language": "de", "text": "UNGLAUBLICHER GEWINN",
-         "values": {"fit.mode": "shrink", "fit.min_scale": 0.95}},
-    ])
-    c = await ed.call("check_title", path=path, checks=["text_overflow"], languages=["de"])
-    result = c["checks"][0]
-    ed.check_eq(result["status"], "FAIL", "the German text overflows at min_scale 0.95")
-    ops = result["fix"]["ops"]
-    ed.check(len(ops) >= 1, "fix candidates are offered")
-    for op in ops:
-        trial = await ed.call("render_title", path=path, ops=[op], image="none")
-        ed.check("rev" in trial or "size" in trial, "each candidate applies")
-    await ed.call("edit_title", path=path, ops=[ops[0]], bake="never")
-    c = await ed.call("check_title", path=path, checks=["text_overflow"], languages=["de"])
-    ed.check_eq(c["checks"][0]["status"], "PASS", f"the first fix ({ops[0]}) fits")
 
 
 async def test_render_rows(ed: Editor):

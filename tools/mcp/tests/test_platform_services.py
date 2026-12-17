@@ -7,7 +7,7 @@ Player settings round trip, their rename hints and what Play start applies from 
 simulated accelerometer (send_input accelerometer, Input.acceleration and compensateSensors).
 """
 
-from harness import Editor
+from harness import Editor, over_budget
 from htmlui_pixels import decode_png
 
 EDITOR = {"create": True, "name": "Platform Services"}
@@ -149,32 +149,45 @@ async def test_open_url_is_recorded_not_launched(ed: Editor):
 
 async def test_target_frame_rate_paces_play(ed: Editor):
     s = await setup(ed)
+    # Hidden updates have a second rate cap that could mask a broken Play limiter.
+    view = await ed.call("configure_game_view")
+    await ed.call("configure_game_view", resolution="160x90", maximize_on_play=True)
     await ed.call("play", action="start", scene=s["scene"])
     try:
-        async def measure(target: int) -> float:
+        async def measure(target: int, frames: int) -> float:
             values = await lua(ed, f"Engine.vSyncCount = 0; Engine.targetFrameRate = {target}; "
                                    "return Engine.targetFrameRate, Engine.vSyncCount")
             ed.check_eq(values, [target, 0])
-            await ed.call("wait", seconds=0.5)
-            before = await lua(ed, "return Engine.frameCount, Engine.systemTime")
-            await ed.call("wait", seconds=2)
-            after = await lua(ed, "return Engine.frameCount, Engine.systemTime")
-            return (after[0] - before[0]) / (after[1] - before[1])
+            # The first frame can still be paced by the previous target.
+            await ed.call("wait", frames=2)
+            first, start = await lua(ed, "return Engine.frameCount, Engine.systemTime")
+            for step in range(0, frames, 5):
+                done = await ed.call("wait", frames=min(5, frames - step))
+                ed.check_eq(done["reason"], "frames")
+            last, end = await lua(ed, "return Engine.frameCount, Engine.systemTime")
+            ed.check(last - first >= frames, f"{target} fps target: game frames {first} to {last}")
+            return (last - first) / (end - start)
 
-        # capped: never faster than the target. A shared, saturated test box was measured running
-        # the 15 fps target at 9.6-12.9 (alone it passes 13..17), so the lower bound only checks that
-        # frames keep coming; the limiter's timing is unit-tested (FrameLimiter)
-        fps = await measure(15)
-        ed.check(5 <= fps <= 17, f"15 fps target, measured {fps:.1f}")
-        fps = await measure(30)
+        # The cap is functional. Sample enough frames to include a late frame and its catch-up.
+        # Sustaining 5 fps on a busy renderer is a throughput budget.
+        fps = await measure(15, 20)
+        ed.check(fps <= 17, f"15 fps target, measured {fps:.1f}")
+        slow = over_budget("Play at 15 fps", {"mean": 1 / fps}, 1 / 5, "s/frame")
+        ed.check(not slow, f"15 fps target, measured {fps:.1f} (5 fps minimum)")
+        fps = await measure(30, 20)
         ed.check(fps <= 35, f"30 fps target, measured {fps:.1f}")
         state = (await ed.call("get_play_state"))["platform"]
         ed.check_eq((state["target_frame_rate"], state["vsync_count"]), (30, 0))
+        # A software renderer can stay below both caps unaided. A lower cap still needs the limiter.
+        if fps <= 17:
+            fps = await measure(2, 4)
+            ed.check(fps <= 5, f"2 fps target, measured {fps:.1f}")
         # Unity's rules: 0 is the platform default, past 1000 is 1000
         ed.check_eq(await lua(ed, "Engine.targetFrameRate = 0; local a = Engine.targetFrameRate; "
                                   "Engine.targetFrameRate = 5000; return a, Engine.targetFrameRate"), [-1, 1000])
     finally:
         await ed.call("play", action="stop")
+        await ed.call("configure_game_view", resolution=view["resolution"], maximize_on_play=view["maximize_on_play"])
     # the next Play starts from the project's values again
     await ed.call("play", action="start", scene=s["scene"])
     try:
@@ -261,8 +274,14 @@ async def test_simulated_accelerometer(ed: Editor):
     s = await setup(ed)
     await ed.call("play", action="start", scene=s["scene"])
     try:
-        ed.check_eq(await lua(ed, "local a = Input.acceleration; return Input.hasAccelerometer, a.x, a.y, a.z"), [False, 0, 0, 0])
-        ed.check((await ed.call("get_play_state"))["platform"]["acceleration"]["active"], "the read started the sensor")
+        # Sample both sides of the first read in one frame, before the idle cutoff can expire.
+        code = "local a = Input.acceleration; return Input.hasAccelerometer, a.x, a.y, a.z"
+        read = await ed.batch([("get_play_state", {}), ("eval_lua", {"code": code}), ("get_play_state", {})])
+        ed.check_eq(read["failed"], 0, f"sensor read: {read}")
+        before, sample, after = (item["structured"] for item in read["results"])
+        ed.check_eq(before["platform"]["acceleration"]["active"], False, "inspecting Play does not start the sensor")
+        ed.check_eq(sample["values"], [False, 0, 0, 0])
+        ed.check(after["platform"]["acceleration"]["active"], "the read started the sensor")
         await ed.call("send_input", events=[{"type": "accelerometer", "x": 0.5, "y": 0, "z": -0.866}, {"type": "wait", "frames": 2}])
         values = await lua(ed, "local a = Input.acceleration; return Input.hasAccelerometer, a.x, a.y, a.z, Input.compensateSensors")
         ed.check_eq(values[:3] + values[4:], [True, 0.5, 0, True])
@@ -281,9 +300,12 @@ async def test_simulated_accelerometer(ed: Editor):
         await ed.call("wait", frames=2)
         ed.check_eq(await lua(ed, "local a = Input.acceleration; return a.x, a.y, a.z"), [0, 0, -1])
         # turned to LandscapeLeft: the screen's x is the device's y (compensateSensors), or the device's own frame
-        await ed.call("send_input", events=[{"type": "accelerometer", "x": 0.5, "y": 0, "z": -0.866},
-                                            {"type": "app", "action": "orientation", "orientation": "landscape_left"},
-                                            {"type": "wait", "frames": 5}])
+        turned = await ed.call("send_input", events=[
+            {"type": "accelerometer", "x": 0.5, "y": 0, "z": -0.866},
+            {"type": "app", "action": "orientation", "orientation": "landscape_left"},
+            {"type": "wait", "frames": 5}])
+        axes = turned["platform"]["acceleration"]
+        ed.check_eq((axes["value"], axes["device"]), ([0, 0.5, -0.866], [0.5, 0, -0.866]))
         ed.check_eq(await lua(ed, "local a = Input.acceleration; return Screen.orientation, a.x, a.y"), [3, 0, 0.5])
         ed.check_eq(await lua(ed, "Input.compensateSensors = false; local a = Input.acceleration; return a.x, a.y"), [0.5, 0])
     finally:

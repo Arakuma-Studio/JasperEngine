@@ -777,9 +777,10 @@ unsigned int Mesh::getNumSubmeshes() const{
 }
 
 bool Mesh::setGeometry(const std::vector<Vector3>& positions, const std::vector<Vector3>& normals, const std::vector<Vector2>& uvs,
-                       const std::vector<Vector4>& colors, const std::vector<uint32_t>& indices, bool dynamic, std::string& error){
+                       const std::vector<Vector4>& colors, const std::vector<uint32_t>& indices, bool dynamic, std::string& error,
+                       unsigned int reserveVertices, unsigned int reserveIndices){
     MeshComponent& mesh = getComponent<MeshComponent>();
-    if (!scene->getSystem<MeshSystem>()->createMesh(mesh, positions, normals, uvs, colors, indices, dynamic, error))
+    if (!scene->getSystem<MeshSystem>()->createMesh(mesh, positions, normals, uvs, colors, indices, dynamic, error, reserveVertices, reserveIndices))
         return false;
     scene->markChanged<MeshComponent>(entity);
     return true;

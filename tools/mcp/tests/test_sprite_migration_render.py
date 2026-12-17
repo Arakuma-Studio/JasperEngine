@@ -53,7 +53,6 @@ async def test_v7_scene_renders_the_same_after_the_bump(ed: Editor):
     scene_file.write_text(FIXTURE.read_text())
     await ed.call("sync_files", paths=["assets/sprites/hero.png", "scenes/SpritesV7.scene"])
     await ed.call("open_scene", scene="scenes/SpritesV7.scene")
-    await ed.call("wait", frames=10)
     before = decode_png(await ed.screenshot("scene"))
     pixels = b"".join(before[3])
     check(len({pixels[i:i + 3] for i in range(0, len(pixels), 3 * 97)}) > 1, "the view shows something")
@@ -66,7 +65,6 @@ async def test_v7_scene_renders_the_same_after_the_bump(ed: Editor):
 
     await ed.call("close_scene", scene="scenes/SpritesV7.scene")
     await ed.call("open_scene", scene="scenes/SpritesV7.scene")
-    await ed.call("wait", frames=10)
     after = decode_png(await ed.screenshot("scene"))
     check(after[:3] == before[:3], f"same view size: {after[:3]} vs {before[:3]}")
     check(after[3] == before[3], "the migrated scene draws exactly what the v7 file drew")

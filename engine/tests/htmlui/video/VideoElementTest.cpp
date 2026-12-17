@@ -83,7 +83,6 @@ namespace {
 
         void TearDown() override{
             UIVideoElement::setAudioConsumerForTesting(false);
-            VideoStream::setDecodeDelayForTesting(0);
             runner.reset();
             VideoSourceFactory::setSourceOverrideForTesting(nullptr);
             HtmlUIClock::reset();

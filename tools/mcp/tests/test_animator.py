@@ -25,7 +25,7 @@ import tempfile
 from pathlib import Path
 
 import harness
-from harness import Editor, REPO, free_port, wait_for_port
+from harness import Editor, REPO, free_port
 
 CI = True
 TIMEOUT = 1500
@@ -343,7 +343,6 @@ async def test_from_player_and_cli(ed: Editor):
     ed.check_eq(out["controller"]["layers"][0]["state_machine"]["default_state"], "Walk", "the first clip without a default")
     # one call through the CLI (S31): get_animator on the controller, attached by port and token,
     # with a HOME of its own (no other editor's instance file answers) in an empty directory
-    await wait_for_port(PORT)
     root = Path(tempfile.mkdtemp(prefix="jasper-animator-cli-"))
     (root / "home").mkdir()
     (root / "cwd").mkdir()

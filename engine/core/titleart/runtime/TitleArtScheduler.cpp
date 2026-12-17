@@ -163,7 +163,11 @@ void TitleArtScheduler::add(TitleArtLive* live){
 }
 
 void TitleArtScheduler::remove(TitleArtLive* live){
-    lives.erase(std::remove(lives.begin(), lives.end(), live), lives.end());
+    const auto it = std::find(lives.begin(), lives.end(), live);
+    if (it == lives.end()) return;
+    lives.erase(it);
+    // The displayed image returns to the pool after this call, possibly after the last idle trim.
+    if (lives.empty() && idleSeconds < 0.0) idleSeconds = 0.0;
 }
 
 DevicePlatformGroup TitleArtScheduler::platformGroup() const{
@@ -233,11 +237,6 @@ const AssetResolver* TitleArtScheduler::assetResolver(){
 
 void TitleArtScheduler::setJobFactoryForTesting(TitleJobFactory factory){
     testFactory = std::move(factory);
-}
-
-void TitleArtScheduler::setClockForTesting(double seconds){
-    testClock = true;
-    clock = seconds;
 }
 
 size_t TitleArtScheduler::cacheBudgetBytes() const{
@@ -311,9 +310,7 @@ TitleFrameReport TitleArtScheduler::schedule(const std::vector<TitleArtLive*>& e
 }
 
 void TitleArtScheduler::runFrame(double dt, bool editorEditMode){
-    if (!testClock){
-        clock += std::isfinite(dt) && dt > 0.0 ? dt : 0.0;
-    }
+    clock += std::isfinite(dt) && dt > 0.0 ? dt : 0.0;
     // R22: a lost device took every target: the live titles render again from their documents
     const uint64_t context = SystemRender::getContextId();
     if (contextId != 0 && context != contextId){
@@ -321,7 +318,7 @@ void TitleArtScheduler::runFrame(double dt, bool editorEditMode){
         costs.reset();
     }
     contextId = context;
-    if (lives.empty()) return;
+    if (lives.empty() && (!rendererInstance || idleSeconds < 0.0)) return;
 
     const DevicePlatformGroup group = platformGroup();
     const double factor = titlePlatformFactor(group);
@@ -369,11 +366,11 @@ void TitleArtScheduler::runFrame(double dt, bool editorEditMode){
     // R20: the pool goes after the Release Delay without a render
     if (anyWork){
         idleSeconds = 0.0;
-    }else if (rendererInstance){
+    }else if (rendererInstance && idleSeconds >= 0.0){
         idleSeconds += std::isfinite(dt) ? std::max(0.0, dt) : 0.0;
         if (idleSeconds >= config.releaseDelaySeconds[(size_t)group]){
             rendererInstance->trim();
-            idleSeconds = -1e30;    // trimmed: nothing more until the next render
+            idleSeconds = -1.0;    // trimmed until another render or the last image returns
         }
     }
 }

@@ -1583,7 +1583,6 @@ void editor::Exporter::runExport() {
     if (!copyCustomShaderSources()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!writeCompiledContent()) return;
-    if (!embedded.empty() && !writeEmbeddedBundles(embedded, embeddedStamp)) return;
     measureBuildContent(getExportProjectRoot() / "content");
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!copyCppScripts()) return;
@@ -1604,6 +1603,8 @@ void editor::Exporter::runExport() {
     if (!copyEngine()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!buildAndSaveShaders()) return;
+    // The embedded manifests hash the shipped files, including Android's compiled shaders.
+    if (!embedded.empty() && !writeEmbeddedBundles(embedded, embeddedStamp)) return;
     if (!writeEffectLicense()) return;
     if (config.mode == ExportMode::SourceCode) {
         if (isCancelled()) { setError("Build cancelled"); return; }
@@ -5515,9 +5516,10 @@ bool editor::Exporter::planAssetStripping() {
     auto plannedFuture = planned.get_future();
     editor::getEditorHost().enqueueMainThreadTask([this, &planned]() {
         try {
-            strippingPlan = AssetStrippingPlan::make(*project);
-            // content-bundles R8, R11: a cook of bundles ships their files only, at every stage
-            if (bundleCook) strippingPlan.restrictTo(bundleCook->label(), bundleCook->files);
+            // BundleClosure already applied stripping and followed Lua patterns and Extra Paths.
+            // A second, project-wide walk per cook can discard files only the bundle reaches.
+            strippingPlan = bundleCook ? AssetStrippingPlan::forBundles(project->getAssetStripping(), bundleCook->label(), bundleCook->files)
+                                       : AssetStrippingPlan::make(*project);
             planned.set_value();
         } catch (...) {
             planned.set_exception(std::current_exception());
@@ -8886,7 +8888,9 @@ bool editor::Exporter::buildAndSaveShaders() {
     // a compiled game's tree (its ShaderPool includes <lang>.h) holds one export's shaders: an
     // earlier export's files go, here and in the assets the content was copied into (the game reads
     // an embedded shader before a shader:// file, and ships what its assets hold)
-    const bool compiledTree = project && !bundleCook && (androidCompile || config.mode != ExportMode::Player);
+    // The final build cooks the union of its embedded bundles. Only the individual
+    // bundle cooks must leave the compiled game's tree alone.
+    const bool compiledTree = project && (!bundleCook || !bundleCook->bundleOnly) && (androidCompile || config.mode != ExportMode::Player);
     // an Android Compile build ships its shaders as files, as the prebuilt player does: a library's
     // read-only data is stored uncompressed in the package, once per ABI
     if (androidCompile && compiledTree) config.shaderOutputFormat = ShaderOutputFormat::Binary;

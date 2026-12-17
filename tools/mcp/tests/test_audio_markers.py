@@ -35,13 +35,13 @@ return Spawner
 
 async def capture_of(ed: Editor, scene, frames: int, fps: int = 60, during=None) -> list[dict]:
     before = capture_sessions(ed.project)
-    await ed.call("play", action="start", scene=scene, fixed_fps=fps, auto_pause=True)
+    await ed.call("play", action="start", scene=scene, fixed_fps=fps, auto_pause=True, render=during is not None)
     try:
         if during:
             await during()
         await ed.call("wait", frames=frames)
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", render=True)
     made = [p for p in capture_sessions(ed.project) if p not in before]
     ed.check_eq(len(made), 1, "one session")
     return read_jsonl(made[0] / "events.jsonl")[1:]

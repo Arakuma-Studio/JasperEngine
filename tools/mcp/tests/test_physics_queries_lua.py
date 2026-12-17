@@ -8,7 +8,6 @@ from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Physics Queries Lua"}
-TIMEOUT = 600
 
 
 async def lua(ed: Editor, code: str):

@@ -24,7 +24,7 @@ async def alive(ed: Editor, sid: int) -> dict:
     ed.check(not shot.get("assets_loading"), f"the Scene view drew the whole state: {shot}")
     last = None
     for _ in range(30):
-        await ed.call("wait", frames=5, timeout_seconds=300)
+        await ed.call("wait", frames=5)
         stats = await ed.call("get_render_stats")
         creation = stats["shader_creation"]
         now = {kind: stats["alive"][kind] for kind in KINDS}
@@ -34,7 +34,7 @@ async def alive(ed: Editor, sid: int) -> dict:
         if now == last:
             return now
         last = now
-    return last
+    ed.fail(f"the renderer never produced two equal idle reads: {last}, pending: {creation}")
 
 
 def one_mesh_gltf(path, vertices: int) -> None:

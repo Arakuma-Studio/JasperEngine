@@ -22,7 +22,6 @@ def image_difference(a: bytes, b: bytes) -> float:
 CI = True
 EDITOR = {"create": True, "name": "Engine Fixes P2 CI"}
 
-TIMEOUT = 600
 
 SCENE = "scenes/SkyOrder.scene"
 

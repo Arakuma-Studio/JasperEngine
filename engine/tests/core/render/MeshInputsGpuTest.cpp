@@ -370,18 +370,26 @@ TEST(MeshInputsGpuSingle, RequiredInputsTheMeshLacksAreFed){
 // the variant, the GameObject and the load path.
 TEST(MeshInputsGpuSingle, AnUnfedInputIsNamedWithItsShaderObjectAndLoad){
     JASPER_REQUIRE_GPU();
+    InputsQuadScene s;
+    auto makeInstanced = [&s](Mesh& quad){
+        fillInputsQuad(s.scene, quad.getEntity(), {true, false, true, false, true});
+        quad.addInstance(Vector3(0.0f, 0.0f, 0.0f));
+    };
+    // Ready the shader on a valid mesh. The broken load warns before it makes any pipelines,
+    // so request none and never submit an invalid layout to the driver.
+    makeInstanced(s.quad);
+    ASSERT_TRUE(s.settle());
     const LogCapture log;
     const int unfed = ObjectRender::getUnfedVertexInputLoads();
-    {
-        InputsQuadScene s;
-        fillInputsQuad(s.scene, s.quad.getEntity(), {true, false, true, false, true});
-        s.scene.setEntityName(s.quad.getEntity(), "Unfed Box");
-        s.quad.addInstance(Vector3(0.0f, 0.0f, 0.0f));
-        InstancedMeshComponent& instmesh = s.scene.getComponent<InstancedMeshComponent>(s.quad.getEntity());
-        instmesh.buffer.clearAll();
-        instmesh.buffer.setStride(24 * sizeof(float));
-        s.settle();
-    }
+    Mesh broken(&s.scene);
+    makeInstanced(broken);
+    const Entity entity = broken.getEntity();
+    s.scene.setEntityName(entity, "Unfed Box");
+    MeshComponent& mesh = s.scene.getComponent<MeshComponent>(entity);
+    InstancedMeshComponent& instmesh = s.scene.getComponent<InstancedMeshComponent>(entity);
+    instmesh.buffer.clearAll();
+    instmesh.buffer.setStride(24 * sizeof(float));
+    ASSERT_TRUE(s.scene.getSystem<RenderSystem>()->loadMesh(entity, mesh, 0, &instmesh, nullptr));
     ASSERT_GT(ObjectRender::getUnfedVertexInputLoads(), unfed) << "the load leaves the instance inputs unfed";
     // the colour load's (a depth pipeline, when made, warns for its own inputs)
     std::string found;

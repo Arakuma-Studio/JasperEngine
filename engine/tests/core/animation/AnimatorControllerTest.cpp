@@ -649,7 +649,9 @@ TEST(ControllerIO, ValidationDoesNotRepeatWarnings){
       "layers": [{"name": "Base Layer", "states": [{"name": "M", "blend_tree": {"parameter": "S", "children": [{"clip": "a.anim", "threshold": 1}, {"clip": "b.anim", "threshold": 1}]}}]}]})");
     ASSERT_TRUE(parsed.ok);
     EXPECT_GE(parsed.warnings.size(), 1u) << "the duplicate threshold (upstream's reader)";
-    const std::vector<ClipWarning> warnings = anim::validateController(parsed.data, nullptr);
+    // The threshold warning belongs to the reader. Give validation two missing clips to report.
+    const std::vector<ClipWarning> warnings = anim::validateController(parsed.data, [](const std::string&){ return anim::ControllerClipInfo{}; });
+    ASSERT_GE(warnings.size(), 2u);
     for (size_t i = 0; i < warnings.size(); i++){
         for (size_t j = i + 1; j < warnings.size(); j++){
             EXPECT_FALSE(warnings[i].path == warnings[j].path && warnings[i].message == warnings[j].message) << warnings[i].message;

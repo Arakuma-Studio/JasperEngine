@@ -9,14 +9,16 @@ API error. And the wiring of nightly.yml, mcp-timings-refit.yml and images.yml: 
 from __future__ import annotations
 
 import datetime as dt
+import io
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -42,10 +44,11 @@ else:
 """
 
 SELF = 900
+NOW = dt.datetime(2025, 6, 2, 15, 30, tzinfo=dt.timezone.utc)
 
 
 def ago(hours: float) -> str:
-    return (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (NOW - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def run(run_id: int, event: str, hours_ago: float = 1) -> dict:
@@ -76,16 +79,17 @@ class GuardTest(unittest.TestCase):
         import shutil
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def guard(self, runs: list[dict], event: str = "schedule", hours: int = 20) -> subprocess.CompletedProcess:
+    def guard(self, runs: list[dict], event: str = "schedule", hours: int = 20) -> str:
         (self.state / "runs.json").write_text(json.dumps({"total_count": len(runs), "workflow_runs": runs}))
         environ = dict(os.environ, PATH=f"{self.tmp / 'bin'}:{os.environ['PATH']}", FAKE_STATE=str(self.state),
                        GITHUB_EVENT_NAME=event, GITHUB_REPOSITORY="o/r", GITHUB_RUN_ID=str(SELF),
                        GITHUB_WORKFLOW_REF="o/r/.github/workflows/nightly.yml@refs/heads/main",
                        GITHUB_OUTPUT=str(self.output), GITHUB_STEP_SUMMARY=str(self.summary))
-        p = subprocess.run([sys.executable, "-I", str(HERE / "scheduled_guard.py"), "--window-hours", str(hours)],
-                           capture_output=True, text=True, env=environ, timeout=60)
-        self.assertEqual(p.returncode, 0, p.stderr)
-        return p
+        with patch.dict(os.environ, environ), patch.object(sg.dt, "datetime", wraps=dt.datetime) as clock:
+            clock.now.return_value = NOW
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(sg.main(["--window-hours", str(hours)]), 0, errors.getvalue())
+        return errors.getvalue()
 
     def skip(self) -> str:
         return self.output.read_text()
@@ -104,10 +108,7 @@ class GuardTest(unittest.TestCase):
         (call,) = self.calls()
         self.assertEqual(call[:4], ["api", "-X", "GET", "repos/o/r/actions/workflows/nightly.yml/runs"])
         self.assertIn("branch=main", call)
-        since = next(a for a in call if a.startswith("created=>="))[len("created=>="):]
-        window = dt.datetime.now(dt.timezone.utc) - dt.datetime.strptime(since, "%Y-%m-%dT%H:%M:%SZ").replace(
-            tzinfo=dt.timezone.utc)
-        self.assertAlmostEqual(window.total_seconds(), 20 * 3600, delta=120)
+        self.assertIn("created=>=2025-06-01T19:30:00Z", call)
 
     def test_alone_in_the_window_it_goes_ahead(self):
         self.guard([run(SELF, "schedule", 0)])
@@ -126,6 +127,9 @@ class GuardTest(unittest.TestCase):
         self.assertIn(["api", "repos/o/r/actions/runs/42/jobs?filter=latest&per_page=100"], self.calls())
 
     def test_other_events_do_not_count(self):
+        # A mistaken job lookup must succeed. An API error would also make the scheduled run go ahead.
+        for run_id in (43, 44):
+            (self.state / "jobs" / f"{run_id}.json").write_text(json.dumps(jobs("skipped")))
         self.guard([run(SELF, "schedule", 0), run(43, "push", 2), run(44, "pull_request", 3)])
         self.assertEqual(self.skip(), "skip=false\n")
 
@@ -138,10 +142,10 @@ class GuardTest(unittest.TestCase):
 
     def test_an_api_error_runs_the_workflow(self):
         (self.state / "fail").write_text("")
-        p = self.guard([run(41, "workflow_dispatch", 1)])
+        errors = self.guard([run(41, "workflow_dispatch", 1)])
         self.assertEqual(self.skip(), "skip=false\n")
-        self.assertIn("::warning::scheduled_guard: could not list nightly.yml's runs", p.stderr)
-        self.assertIn("HTTP 502", p.stderr)
+        self.assertIn("::warning::scheduled_guard: could not list nightly.yml's runs", errors)
+        self.assertIn("HTTP 502", errors)
 
 
 # --------------------------------------------------------------------------------------- the wiring ---

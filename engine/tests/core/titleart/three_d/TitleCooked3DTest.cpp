@@ -10,6 +10,7 @@
 // mean (k and segments differ by tier); red controls: without the index the layer has no mesh and
 // says so, and without the cube the studio stands in.
 
+#include "support/TitleTestHooks.h"
 #include "titleart/render/TitleRenderTestSupport.h"
 #include "titleart/support/TitleTestAssets.h"
 

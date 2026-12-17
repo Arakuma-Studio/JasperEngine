@@ -6,8 +6,10 @@
 
 #include "FileWatchService.h"
 #include "WatchTestSupport.h"
+#include "support/AsyncReceipts.h"
 #include "AllocationCounter.h"
 #include "LinkedFolders.h"
+#include "jobs/Primitives.h"
 
 #include <algorithm>
 #include <atomic>
@@ -37,8 +39,10 @@ namespace {
             if (GetParam() == WatchBackendKind::Native && !FileWatcher::hasNative()) GTEST_SKIP() << "no native backend here";
         }
         void startWatching() {
+            const auto startup = watchHooks().next = std::make_shared<WatchReceipt>();
             ASSERT_TRUE(service.start(dir.path, GetParam(), fileWatchServiceMs(250)));
-            ASSERT_TRUE(waitFor([this]() { return service.stats().indexReady; }, timeLimit(fileWatchServiceMs(5000))));
+            ASSERT_TRUE(startup->indexed.waitFor(timeLimit(5000.0)));
+            ASSERT_TRUE(service.stats().indexReady);
         }
     };
 
@@ -71,10 +75,10 @@ TEST_P(FileWatchServiceTests, SeesChangesThroughLinkedFolders) {
         return std::any_of(got.begin(), got.end(), [&](const FileChange& c) { return c.path == path && c.kind == kind; });
     };
     auto settled = [&](const fs::path& path, FileChangeKind kind) {
-        return waitFor([&]() {
-            service.flush(timeLimit(fileWatchServiceMs(1000)));
-            return sawAt(path, kind);
-        }, timeLimit(fileWatchServiceMs(10000)));
+        // Removing the link can stop its backend during the barrier. Its events must
+        // still reach this subscriber, even when that backend's flush returns false.
+        service.flush(timeLimit(fileWatchServiceMs(1000)));
+        return sawAt(path, kind);
     };
 
     writeText(elsewhere.path / "lib" / "a.txt", "changed");
@@ -93,11 +97,8 @@ TEST_P(FileWatchServiceTests, SeesChangesThroughLinkedFolders) {
     ASSERT_FALSE(ec);
     EXPECT_TRUE(settled(dir.path / "later" / "b.txt", FileChangeKind::Added)) << pathsOf(got);
     got.clear();
-    EXPECT_TRUE(waitFor([&]() {
-        writeText(later.path / "b.txt", "changed " + std::to_string(got.size()));
-        service.flush(timeLimit(fileWatchServiceMs(1000)));
-        return sawAt(dir.path / "later" / "b.txt", FileChangeKind::Modified);
-    }, timeLimit(fileWatchServiceMs(10000)))) << pathsOf(got);
+    writeText(later.path / "b.txt", "changed");
+    EXPECT_TRUE(settled(dir.path / "later" / "b.txt", FileChangeKind::Modified)) << pathsOf(got);
 
     // the link removed: what it held is gone, the folder itself is not touched
     got.clear();
@@ -187,23 +188,31 @@ TEST_P(FileWatchServiceTests, FlushJournalLeavesDeliveryToThePump) {
 
 TEST_P(FileWatchServiceTests, UnsubscribeWaitsForInFlight) {
     startWatching();
-    std::atomic<bool> started{false}, finished{false};
-    FileWatchSubscription subscription = service.subscribe({}, [&](std::span<const FileChange>) {
-        started = true;
-        std::this_thread::sleep_for(fileWatchServiceMs(300));
-        finished = true;
+    auto started = std::make_shared<jobs::Event>();
+    auto finished = std::make_shared<jobs::Event>();
+    auto release = std::make_shared<jobs::Event>();
+    FileWatchSubscription subscription = service.subscribe({}, [started, finished, release](std::span<const FileChange>) {
+        started->set();
+        if (release->waitFor(timeLimit(3000.0))) finished->set();
     }, DeliverOn::Worker);
     writeText(dir.path / "slow.txt", "x");
-    ASSERT_TRUE(waitFor([&]() { return started.load(); }, timeLimit(fileWatchServiceMs(3000))));
+    const bool running = started->waitFor(timeLimit(3000.0));
+    if (!running) release->set();
+    ASSERT_TRUE(running);
+    watchHooks().unsubscribeWaiting = release.get();
     subscription.reset();
-    // returned only after the callback on the dispatcher thread ended
-    EXPECT_TRUE(finished);
+    watchHooks().unsubscribeWaiting = nullptr;
+    // A broken reset may return without ever waiting. Free the worker in that case too.
+    const bool finishedBeforeReturn = finished->isSet();
+    release->set();
+    EXPECT_TRUE(finishedBeforeReturn);
     // and it is never called again
-    started = false;
+    started->reset();
+    const auto cursor = service.journalHead();
     writeText(dir.path / "after.txt", "y");
-    service.flush(timeLimit(fileWatchServiceMs(500)));
-    std::this_thread::sleep_for(fileWatchServiceMs(300));
-    EXPECT_FALSE(started);
+    ASSERT_TRUE(service.flush(timeLimit(fileWatchServiceMs(500))));
+    EXPECT_GT(service.externalChangesSince(cursor), 0u);
+    EXPECT_FALSE(started->isSet());
 }
 
 TEST_P(FileWatchServiceTests, SelfUnsubscribe) {
@@ -216,16 +225,18 @@ TEST_P(FileWatchServiceTests, SelfUnsubscribe) {
     {
         std::lock_guard<std::mutex> assigning(*holderMutex);
         *holder = service.subscribe({}, [&, holder, holderMutex](std::span<const FileChange>) {
-            calls++;
             std::lock_guard<std::mutex> lock(*holderMutex);
             holder->reset();   // a callback may destroy its own subscription
+            calls++;
         }, DeliverOn::Worker);
     }
     writeText(dir.path / "one.txt", "1");
-    ASSERT_TRUE(waitFor([&]() { return calls.load() == 1; }, timeLimit(fileWatchServiceMs(3000))));
+    ASSERT_TRUE(service.flush(timeLimit(fileWatchServiceMs(3000))));
+    ASSERT_EQ(calls.load(), 1);
+    const auto cursor = service.journalHead();
     writeText(dir.path / "two.txt", "2");
-    service.flush(timeLimit(fileWatchServiceMs(500)));
-    std::this_thread::sleep_for(fileWatchServiceMs(300));
+    ASSERT_TRUE(service.flush(timeLimit(fileWatchServiceMs(500))));
+    EXPECT_GT(service.externalChangesSince(cursor), 0u);
     EXPECT_EQ(calls.load(), 1);
 }
 
@@ -256,12 +267,12 @@ TEST(FileWatchService, UnsubscribingDropsACallbackThatOwnsAnotherSubscription) {
     auto inner = std::make_shared<FileWatchSubscription>(owner->subscribe(filter, [innerCalls](std::span<const FileChange>) { (*innerCalls)++; }));
     auto outer = std::make_shared<FileWatchSubscription>(owner->subscribe(filter, [inner](std::span<const FileChange>) {}));
     inner.reset();
-    auto done = std::make_shared<std::atomic<bool>>(false);
+    auto done = std::make_shared<jobs::Event>();
     std::thread unsubscribing([outer, done]() {
         outer->reset();
-        done->store(true);
+        done->set();
     });
-    if (!waitFor([&]() { return done->load(); }, timeLimit(fileWatchServiceMs(5000)))) {
+    if (!done->waitFor(timeLimit(5000.0))) {
         unsubscribing.detach();
         FAIL() << "unsubscribe deadlocked dropping a callback that owns another subscription";
     }
@@ -275,8 +286,10 @@ TEST(FileWatchService, UnsubscribingDropsACallbackThatOwnsAnotherSubscription) {
 }
 
 TEST_P(FileWatchServiceTests, FilterExtensionsGlobs) {
+    fs::create_directories(dir.path / "lua" / "deep");
+    fs::create_directories(dir.path / "other");
     startWatching();
-    std::vector<FileChange> images, scripts, editorOnly;
+    std::vector<FileChange> images, scripts;
     WatchFilter imageFilter;
     imageFilter.extensions = {"png", ".SVG"};
     WatchFilter scriptFilter;
@@ -296,10 +309,7 @@ TEST_P(FileWatchServiceTests, FilterExtensionsGlobs) {
     writeText(dir.path / "lua" / "deep" / "x.lua", "return 2");
     writeText(dir.path / "other" / "y.lua", "return 3");
     ASSERT_TRUE(service.flush(timeLimit(fileWatchServiceMs(1000))));
-    // a folder created with files in it settles in a second pass
-    std::this_thread::sleep_for(fileWatchServiceMs(400));
-    service.flush(timeLimit(fileWatchServiceMs(1000)));
-
+    std::sort(images.begin(), images.end(), [](const FileChange& l, const FileChange& r) { return l.path < r.path; });
     EXPECT_EQ(pathsOf(images), "a.png b.svg ");
     std::sort(scripts.begin(), scripts.end(), [](const FileChange& l, const FileChange& r) { return l.path < r.path; });
     EXPECT_EQ(pathsOf(scripts), "x.lua top.lua ");
@@ -395,8 +405,10 @@ TEST_P(FileWatchServiceTests, AnUndeliveredEditIsNotLostToTheEditorsRewrite) {
     uint64_t cursor = service.journalHead();
     // another program's edit, which the editor rewrites (a GUID line) before the watcher
     // delivered it: the editor's bytes would make its events look like the echo of that write
-    std::this_thread::sleep_for(fileWatchServiceMs(20));
+    // The edit also changes size, even on a filesystem with a coarse timestamp.
     writeText(file, "second, from another program");
+    service.reportEditorReplacing(file);
+    // The edit is now in the journal, before the editor's own write can suppress an echo.
     service.reportEditorReplacing(file);
     writeText(file, "second, from another program, with the editor's line");
     service.reportEditorWrite(file, true);
@@ -451,18 +463,19 @@ TEST_P(FileWatchServiceTests, JournalAfterARestartReadsItsOwnChanges) {
 
 TEST_P(FileWatchServiceTests, IdleCostsNothing) {
     startWatching();
-    // let the self-test and the first pass finish
-    std::this_thread::sleep_for(fileWatchServiceMs(GetParam() == WatchBackendKind::Native ? 2500 : 600));
+    ASSERT_TRUE(service.flushJournal(timeLimit(fileWatchServiceMs(1000))));
     const FileWatchService::Stats before = service.stats();
-    std::this_thread::sleep_for(fileWatchServiceMs(1000));
+    ASSERT_TRUE(service.flushJournal(timeLimit(fileWatchServiceMs(1000))));
     const FileWatchService::Stats after = service.stats();
     EXPECT_EQ(after.events, before.events);
     EXPECT_EQ(after.delivered, before.delivered);
     EXPECT_EQ(after.pending, 0u);
     // the main thread's pump does nothing when nothing waits
     const auto start = std::chrono::steady_clock::now();
-    for (int i = 0; i < 1000; i++) service.pump(1.0);
+    bool delivered = false;
+    for (int i = 0; i < 1000; i++) delivered |= service.pump(1.0);
     const double spent = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    EXPECT_FALSE(delivered);
     EXPECT_LT(spent, timeLimit(5.0));
 }
 

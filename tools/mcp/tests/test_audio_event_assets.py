@@ -90,4 +90,6 @@ async def test_renaming_the_event_keeps_guid_and_scene_reference(ed: Editor):
     got = await ed.call("get_entity", scene=scene, entity="Steps", components=["audiosource"], properties=["event"])
     ed.check("events/walk.soundevent" in json.dumps(got), f"the open scene follows: {got}")
     await ed.call("undo", scope="project")
-    ed.check_eq(await guid_of(ed, EVENT), guid, "and back")
+    # The old path can still resolve the GUID while the file is at its new path.
+    restored = await ed.call("resolve_asset", asset=EVENT)
+    ed.check_eq((restored["guid"], restored["path"]), (guid, EVENT), "undo restored the event")

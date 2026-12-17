@@ -444,8 +444,8 @@ TEST(SoundEventLibraryRuntime, ReloadWithANewClipListResetsItsBag) {
     ASSERT_NE(asset, nullptr);
     EXPECT_EQ(SoundEventLibrary::pick(*asset, clock).clips[0], 2);
 
-    // another clip list starts it over
-    asset = SoundEventLibrary::load("a.soundevent", SoundEventIO::write(clips(3, SoundEventMode::Sequence)));
+    // Three plays on a two-clip replacement would pick clip 1 without a reset.
+    asset = SoundEventLibrary::load("a.soundevent", SoundEventIO::write(clips(2, SoundEventMode::Sequence)));
     ASSERT_NE(asset, nullptr);
     EXPECT_EQ(SoundEventLibrary::pick(*asset, clock).clips[0], 0);
     SoundEventLibrary::clear();

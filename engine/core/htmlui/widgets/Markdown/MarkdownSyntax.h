@@ -11,17 +11,29 @@
 #include "MarkdownDocument.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 
 namespace jasperengine::htmlui::markdown {
 
+// Count visits to scanned bytes and stack entries, including repeated searches. A thread's
+// own work is independent of allocator page faults and the speed of the runner.
+#ifdef JASPERENGINE_COUNT_MARKDOWN_WORK
+inline thread_local std::uint64_t markdownParserVisits = 0;
+#define JASPERENGINE_MARKDOWN_VISITS(n) (::jasperengine::htmlui::markdown::markdownParserVisits += (n))
+#else
+#define JASPERENGINE_MARKDOWN_VISITS(n) ((void)0)
+#endif
+
 inline bool IsSpaceOrTab(char c)
 {
+    JASPERENGINE_MARKDOWN_VISITS(1);
     return c == ' ' || c == '\t';
 }
 
 inline bool IsWhitespace(char c)
 {
+    JASPERENGINE_MARKDOWN_VISITS(1);
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
 }
 
@@ -47,6 +59,7 @@ inline size_t CountRun(std::string_view text, size_t at, char c)
     size_t end = at;
     while (end < text.size() && text[end] == c)
         ++end;
+    JASPERENGINE_MARKDOWN_VISITS(end - at);
     return end - at;
 }
 

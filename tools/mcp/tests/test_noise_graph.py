@@ -3,10 +3,10 @@
 import json
 
 from harness import Editor
+from job_result import wait_job
 
 CI = True
 EDITOR = {"create": True, "name": "Noise Graph Test"}
-TIMEOUT = 600
 
 KIND_CODES = {
     "no-output": {"nodes": [{"id": "n1", "type": "constant", "params": {}}]},
@@ -91,6 +91,9 @@ async def test_kind_with_existing_tools(ed: Editor):
 
 
 async def test_preview(ed: Editor):
+    # The first tool call waits for project creation before we write the graph files.
+    made = await ed.call("create_scene", name="Hash", type="3D", path="scenes/Hash")
+    sid = made["scene"] if "scene" in made else made["scene_id"]
     (ed.project / "graphs").mkdir(exist_ok=True)
     path = "graphs/Preview.noisegraph"
     (ed.project / path).write_text(graph_file({
@@ -125,8 +128,6 @@ async def test_preview(ed: Editor):
     ed.check(len(limited.images) <= 12, f"at most 12 images: {len(limited.images)}")
 
     # A preset's output hash is generate_terrain's at the same size and seed
-    made = await ed.call("create_scene", name="Hash", type="3D", path="scenes/Hash")
-    sid = made["scene"] if "scene" in made else made["scene_id"]
     terrain = (await ed.call("create_entity", scene=sid, name="Island", type="terrain",
                              values={"terrain": {"terrainSize": 2000, "maxHeight": 600}}))["entity_id"]
     await ed.call("tool_groups", enable=["terrain"])
@@ -134,17 +135,18 @@ async def test_preview(ed: Editor):
     preview = await ed.call("preview_noise_graph", preset="mountains", size=64, seed=7, images="none")
     ed.check_eq(preview["outputs"]["height"], dry["hash"]["height"], "the same bits through both tools")
 
-    # A newer preview of the same graph supersedes the older one still running: an erosion preset at 512 takes far
-    # longer than the next call needs to arrive, so the first is cancelled, and Normal holds no backlog (Deviations)
-    first = await ed.call("preview_noise_graph", preset="alpine", size=512, images="none", wait=False)
-    second = await ed.call("preview_noise_graph", preset="alpine", size=512, seed=2, images="none", wait=False)
-    states = {}
-    for _ in range(600):
-        states = {name: (await ed.call("get_job", job_id=job["job_id"]))["status"] for name, job in (("first", first), ("second", second))}
-        if all(state != "running" for state in states.values()):
-            break
-        await ed.call("wait", seconds=0.1)
-    ed.check_eq(states, {"first": "cancelled", "second": "succeeded"}, "the newer preview supersedes the older")
+    # With no worker, Normal jobs run on the next frame. The batch queues both
+    # previews before that frame, even when rendering delays the next MCP call.
+    async with Editor(create=True, name="Queued Previews", env={"JE_JOB_WORKERS": "0"}) as queued:
+        await queued.call("tool_groups", enable=["diagnostics", "terrain"])
+        stats = await queued.call("get_job_system_stats")
+        queued.check(stats["single_thread"], "the preview jobs must stay queued until the next frame")
+        previews = await queued.batch([("preview_noise_graph", {"preset": "alpine", "size": 512, "seed": seed,
+                                                                "images": "none", "wait": False}) for seed in (1, 2)])
+        queued.check_eq(previews["succeeded"], 2, f"both previews accepted: {previews}")
+        first, second = [await wait_job(queued, item["structured"]) for item in previews["results"]]
+        queued.check_eq((first["status"], second["status"]), ("cancelled", "succeeded"),
+                        "the newer preview supersedes the older")
 
     # Works in Play
     await ed.call("play", action="start", scene=sid)

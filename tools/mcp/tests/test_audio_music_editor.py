@@ -24,7 +24,6 @@ import audio_refs as ar  # noqa: E402
 
 CI = True
 EDITOR = {"xvfb": "harness", "create": True, "name": "Music Editor", "ui_probe": True}
-TIMEOUT = 600
 RATE = 48000
 # InspectorAudioClip.cpp's beat grid
 GRID_RGB = (70, 190, 255)

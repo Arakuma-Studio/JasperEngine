@@ -54,12 +54,11 @@ async def test_focused_ui_keeps_its_controls(ed: Editor):
     ent = await ed.call("create_entity", scene=scene, type="ui_document", name="Focus")
     await ed.call("set_properties", scene=scene, entity=ent["entity_id"], values={"uidocument": {"filename": DOC}})
     await ed.call("save_scene", scene=scene, path="scenes/InputFocus")
-    await ed.call("wait", frames=10)
 
     await ed.call("play", action="start", scene=scene, auto_pause=True, fixed_fps=60)
     try:
-        await ed.call("wait", frames=10)
         doc = "object('Focus', 'UIDocument')"
+        await ed.call("wait", until=f"{doc}:getElementById('name') ~= nil", frames=10)
 
         # a focused text field: typing d does not move Horizontal, the key itself is down
         await lua(ed, f"{doc}:getElementById('name'):focus()")

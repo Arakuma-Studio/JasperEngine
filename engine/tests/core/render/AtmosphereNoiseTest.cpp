@@ -19,7 +19,6 @@
 #include <cmath>
 #include <cstdio>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 namespace AtmosphereNoiseTest_cpp {
@@ -38,6 +37,7 @@ namespace {
     // What the test's thread (the main thread of the bake) does inside the job system while the
     // bake runs, counted by the jobs profiler hooks: a job it runs, or a wait it enters
     thread_local bool onBakeCaller = false;
+    jobs::Event workerIdle;
     std::atomic<int> callerJobs{0};
     std::atomic<int> callerWaits{0};
     void countCallerJob(const char*, jobs::Lane, int){ if (onBakeCaller) callerJobs++; }
@@ -151,6 +151,8 @@ TEST(AtmosphereNoise, BakesOnTheJobsWithoutBlockingTheMainThread){
     jobs::ProfilerHooks hooks;
     hooks.onJobBegin = &countCallerJob;
     hooks.onWaitBegin = &countCallerWait;
+    // A worker goes idle after publishing its task's result. The job-end hook runs too early.
+    hooks.onIdleBegin = [](){ workerIdle.set(); };
     callerJobs = 0;
     callerWaits = 0;
     onBakeCaller = true;
@@ -170,13 +172,14 @@ TEST(AtmosphereNoise, BakesOnTheJobsWithoutBlockingTheMainThread){
         longestCall = std::max(longestCall, nowMs() - callStart);
     }
     while (true){
+        // Reset before looking. If the last task just finished, advance observes it.
+        workerIdle.reset();
         const double callStart = nowMs();
         const bool ready = noise.advance(1.0);
         longestCall = std::max(longestCall, nowMs() - callStart);
         if (ready)
             break;
-        ASSERT_LT(nowMs() - start, 30000.0) << "the bake never finished";
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        workerIdle.wait();
     }
     const double wall = nowMs() - start;
     EXPECT_EQ(callerJobs.load(), 0) << "the main thread ran part of the bake";

@@ -2034,7 +2034,7 @@ TEST_F(VatBaker_, AClosedSceneOrDeletedSourceIsRefusedNotACrash) {
         ASSERT_EQ(session.state(), VatBakeState::Encoding);
         std::string error;
         ASSERT_TRUE(vatBakerProject()->closeSceneNow(sceneId, UnsavedChoice::Discard, &error)) << error;
-        while (!session.advance(1000.0)) {}
+        ASSERT_TRUE(session.advance(0.0));   // join the encoder after the scene has closed
         EXPECT_EQ(session.state(), VatBakeState::Failed);
         ASSERT_FALSE(session.failureIssues().empty());
         EXPECT_EQ(session.failureIssues().back().kind, "invalid_source");

@@ -353,7 +353,8 @@ async def test_model_reload_keeps_phase2_fields(ed: Editor):
 
         await ed.call("close_scene", scene=SCENE)
         await ed.call("open_scene", scene=SCENE)
-        await ed.call("wait", frames=10)
+        # Capture waits for the model's asynchronous load to finish.
+        await ed.screenshot("scene", scene=SCENE, max_width=128)
         got = await props(ed, mesh, "mesh", P + "shader", P + "shaderParams", P + "cullMode", M + "stencil.compare", M + "stencil.pass", M + "colorWrite")
         ed.check_eq(
             [got[k] for k in (P + "shader", P + "cullMode", M + "stencil.compare", M + "stencil.pass", M + "colorWrite")],

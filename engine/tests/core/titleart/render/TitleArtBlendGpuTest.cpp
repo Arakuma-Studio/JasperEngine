@@ -189,14 +189,16 @@ TEST(BlendModesGpu, LightAndMax) {
                 p.params.set(2, 0.5f, 0.5f, 0.0f, 0.0f);
                 p.params.set(3, 1.0f);
                 p.blend = step == 0 ? BlendMode::NONE : c.mode;
-                bool ran = false;
-                for (int frame = 0; frame < 2000 && !ran; frame++) {
+                bool ready, ran = false;
+                do {
                     SystemRender::updateGpuCreation();
                     RuntimeShaderCompiler::beginFrame();
-                    if (gpu.ensureProgram(TitleRenderProgram::Copy, &error)) ran = gpu.run(p, error);
+                    ready = gpu.ensureProgram(TitleRenderProgram::Copy, &error);
+                    if (ready) ran = gpu.run(p, error);
                     SystemRender::commit();
                     ASSERT_TRUE(error.empty()) << error;
-                }
+                    // A first draw can be accepted but deferred to the next frame.
+                } while (!ready || gpu.lastRunDeferred());
                 ASSERT_TRUE(ran);
             }
             TitleImage image;

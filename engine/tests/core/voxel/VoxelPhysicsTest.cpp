@@ -16,6 +16,7 @@
 #include "physics/JoltShapeBuilder.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/VoxelSystem.h"
+#include "support/JobsTestUtil.h"
 #include "../ecs/EcsTestUtil.h"
 
 #include "Jolt/Jolt.h"
@@ -144,15 +145,30 @@ TEST_F(VoxelPhysics, ColliderBeforeFirstStep) {
 }
 
 TEST_F(VoxelPhysics, ShapeBuiltOffMain) {
+    testsupport::SingleBackgroundSlot background;
     const Entity owner = ground("mem://off-main");
-    step(10);
-    system->finishPendingWork();
-    const VoxelStats stats = system->getStats(owner);
-    EXPECT_GT(stats.collisionBodies, 0);
-    // The queue's shapes run on the job system; blocking starts are R20's and do not count
-    if (jobs::system().getWorkerCount() > 0) {
-        EXPECT_EQ(stats.shapesBuiltOnMain, 0);
-    }
+    scene->getComponent<VoxelVolumeComponent>(owner).collisionRadius = 1;
+    step();
+    const auto groundAt = [&](float x) {
+        return castRay(Vector3(x, 40.0f, 65.5f), Vector3(x, 20.0f, 65.5f));
+    };
+    ASSERT_TRUE(groundAt(64.25f).hit);
+    // Move beyond the blocking start so the queue has to build fresh shapes.
+    constexpr float DESTINATION = 104.25f;
+    ASSERT_FALSE(groundAt(DESTINATION).hit);
+    setWorldPosition(focus, Vector3(DESTINATION, 34.0f, 65.5f));
+    do {
+        step();
+        background.drain();
+    } while (system->getStats(owner).jobsPending > 0);
+    // Prepare the last batch, then finalize it before asking Jolt for the ground.
+    step();
+    background.drain();
+    step();
+    const RayReturn result = groundAt(DESTINATION);
+    ASSERT_TRUE(result.hit);
+    EXPECT_EQ(system->getGeneratedOwner(result.body), owner);
+    EXPECT_EQ(system->getStats(owner).shapesBuiltOnMain > 0, jobs::system().isSingleThreaded());
 }
 
 TEST_F(VoxelPhysics, BatchAddMatchesSingleAdd) {

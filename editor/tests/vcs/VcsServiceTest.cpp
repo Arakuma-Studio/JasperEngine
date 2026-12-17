@@ -127,12 +127,12 @@ TEST(VcsService, WakesAfterOperationsAndRefreshes) {
     VcsService service;
     service.open(repo, repo / ".jasperengine", settings, false);
     ASSERT_TRUE(pumpUntil(service, [&]() { return service.snapshot() != nullptr; }));
-    const uint64_t polls = service.pollCount();
+    const uint64_t polls = VcsPollTestAccess::pollCount(service);
     writeFile(repo / "new.txt", "n\n");
     const SnapshotPtr snapshot = refreshed(service);
     ASSERT_TRUE(snapshot);
     EXPECT_NE(snapshot->find("new.txt"), nullptr);
-    EXPECT_GT(service.pollCount(), polls);
+    EXPECT_GT(VcsPollTestAccess::pollCount(service), polls);
     EXPECT_GT(service.snapshotVersion(), 0u);
 }
 

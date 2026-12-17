@@ -3,6 +3,9 @@
 
 #include "TestHttpServer.h"
 #include "io/File.h"
+#include "net/HttpBackend.h"
+#include "support/AsyncReceipts.h"
+#include "thread/MainThreadQueue.h"
 
 #include "json.hpp"
 #include "stb_image_write.h"
@@ -15,13 +18,24 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <sstream>
 
 namespace jaspertest {
+
+bool waitForHttp(const std::function<bool()>& done, int* frames){
+    using jasperengine::HttpTesting;
+    using jasperengine::MainThreadQueue;
+    do {
+        MainThreadQueue::drain();
+        if (frames) ++*frames;
+        if (done()) return true;
+        if (!MainThreadQueue::pending()) HttpTesting::runningTransfers(HttpTesting::Wait::Delivery);
+    } while (MainThreadQueue::pending());
+    return done();
+}
 
 namespace {
 
@@ -243,7 +257,10 @@ TestHttpServer::TestHttpServer(){
 }
 
 TestHttpServer::~TestHttpServer(){
-    stopping = true;
+    stopping.set();
+    releaseHeld();
+    releaseTail();
+    if (listenSocket >= 0) ::shutdown(listenSocket, SHUT_RDWR);   // wake the poll before joining
     if (acceptThread.joinable()) acceptThread.join();
     std::vector<std::thread> threads;
     {
@@ -306,9 +323,10 @@ std::string TestHttpServer::pattern(size_t n, size_t offset){
 }
 
 void TestHttpServer::acceptLoop(){
-    while (!stopping){
+    while (!stopping.isSet()){
         pollfd fd{listenSocket, POLLIN, 0};
         if (::poll(&fd, 1, 50) <= 0) continue;
+        if (stopping.isSet()) break;
         const int client = ::accept(listenSocket, nullptr, nullptr);
         if (client < 0) continue;
         int yes = 1;
@@ -329,11 +347,7 @@ void TestHttpServer::serve(int socket){
         counts[request.path]++;
         lastHeaders[request.path] = request.headers;
     }
-    // waits in small steps so the server can stop
-    auto wait = [this](int ms) {
-        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
-        while (!stopping && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    };
+    auto wait = [this](int ms) { stopping.waitFor(ms); };
     const std::string& path = request.path;
     if (path == "/text"){
         sendAll(socket, response(200, "hello http", "text/plain; charset=utf-8", {"X-Test: one", "X-Test: two"}));
@@ -354,7 +368,7 @@ void TestHttpServer::serve(int socket){
         sendAll(socket, response(code, "moving", "text/plain", {"Location: " + (to.empty() ? std::string("/echo") : to)}));
     } else if (startsWith(path, "/slow/")){
         wait(std::atoi(path.c_str() + 6));
-        if (!stopping) sendAll(socket, response(200, "slow"));
+        if (!stopping.isSet()) sendAll(socket, response(200, "slow"));
     } else if (startsWith(path, "/bytes/")){
         const size_t n = (size_t)std::strtoull(path.c_str() + 7, nullptr, 10);
         std::string etag = queryValue(request.query, "etag");
@@ -391,13 +405,16 @@ void TestHttpServer::serve(int socket){
         size_t n = 0;
         int ms = 0;
         std::sscanf(path.c_str() + 9, "%zu/%d", &n, &ms);
+        const int stages = std::atoi(queryValue(request.query, "stages").c_str());
         const std::string data = pattern(n);
         std::string head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " + std::to_string(n) +
                            "\r\nETag: \"t1\"\r\nConnection: close\r\n\r\n";
         bool ok = sendAll(socket, head);
-        for (size_t pos = 0; ok && pos < data.size() && !stopping; pos += 16384){
+        for (size_t pos = 0; ok && pos < data.size() && !stopping.isSet(); pos += 16384){
             ok = sendAll(socket, data.substr(pos, 16384));
-            wait(ms);
+            if (stages >= 1 && pos == 0) released.wait();
+            if (stages >= 2 && pos == 16384) tailReleased.wait();
+            if (ms > 0) wait(ms);
         }
     } else if (path == "/echo"){
         nlohmann::json headers = nlohmann::json::object();
@@ -418,13 +435,18 @@ void TestHttpServer::serve(int socket){
         sendAll(socket, response(200, pngBytes(), "image/png"));
     } else if (path == "/cookies"){
         sendAll(socket, response(200, "cookies", "text/plain", {"Set-Cookie: a=1; Path=/", "Set-Cookie: b=2, x; Path=/"}));
-    } else if (startsWith(path, "/count/")){
+    } else if (path == "/held" || startsWith(path, "/count/")){
         const int now = ++active;
         int seen = maxActive.load();
         while (now > seen && !maxActive.compare_exchange_weak(seen, now)){}
-        wait(std::atoi(path.c_str() + 7));
+        if (path == "/held"){
+            arrived.release();
+            released.wait();
+        } else {
+            wait(std::atoi(path.c_str() + 7));
+        }
         --active;
-        sendAll(socket, response(200, "counted"));
+        if (!stopping.isSet()) sendAll(socket, response(200, path == "/held" ? "slow" : "counted"));
     } else if (startsWith(path, "/file/")){
         File file;
         bool found = false;
@@ -466,7 +488,12 @@ void TestHttpServer::serve(int socket){
                 if (file.cutNext > 0)
                     cut = std::min(cut, file.cutNext);
                 bool ok = sendAll(socket, head);
-                for (size_t pos = 0; ok && pos < cut && !stopping; pos += 4096){
+                const size_t prefix = queryValue(request.query, "hold") == "1" ? cut - cut / 4 : 0;
+                if (ok && prefix > 0) {
+                    ok = sendAll(socket, body.substr(0, prefix));
+                    if (ok) released.wait();
+                }
+                for (size_t pos = prefix; ok && pos < cut && !stopping.isSet(); pos += 4096){
                     ok = sendAll(socket, body.substr(pos, std::min<size_t>(4096, cut - pos)));
                     if (trickle > 0)
                         wait(trickle);

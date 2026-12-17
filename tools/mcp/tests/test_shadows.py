@@ -83,8 +83,8 @@ async def debug_view(ed: Editor, scene: int, view: str):
     await ed.call("set_scene_settings", scene=scene, settings={"shadows_debug_view": view})
 
 
-async def shot(ed: Editor, scene: int, frames: int = 4) -> tuple:
-    await ed.call("wait", frames=frames)
+async def shot(ed: Editor, scene: int) -> tuple:
+    # Each Scene screenshot requests a fresh draw and waits for three ready frames.
     r = await ed.call_raw("screenshot", {"view": "scene", "scene": scene, "max_width": SHOT_WIDTH}, timeout=300)
     ed.check(not r.is_error and r.images, f"no scene screenshot: {r.text[:300]}")
     return pngdiff.decode(r.images[0][0])
@@ -117,6 +117,8 @@ def changed_fraction(a, b, threshold: int = 2, margin: float = 0.0) -> float:
     wa, ha, ra = a
     wb, hb, rb = b
     assert (wa, ha) == (wb, hb)
+    if ra == rb:
+        return 0.0
     x0 = int(wa * margin)
     x1 = wa - x0
     changed = 0
@@ -133,8 +135,13 @@ def slots_of(st: dict) -> list:
 
 
 async def settle(ed: Editor, scene: int, frames: int = 6) -> dict:
-    await ed.call("wait", frames=frames)
-    return await stats(ed, scene)
+    for left in range(frames, 0, -3):
+        await ed.call("wait", frames=min(3, left))
+        st = await stats(ed, scene)
+        slots = slots_of(st)
+        if slots and all(s["path"] == "skip" for s in slots):
+            break
+    return st
 
 
 def normalize(v):
@@ -290,10 +297,11 @@ async def test_shadow_cache(ed: Editor):
     await ed.call("set_shadow_debug", scene=scene, force_rerender=True)
     forced = await shot(ed, scene)
     await ed.call("set_shadow_debug", scene=scene, force_rerender=False)
-    if changed_fraction(cached, forced, 0) > 0.0:
+    difference = changed_fraction(cached, forced, 0)
+    if difference > 0.0:
         keep_shot("cache_cached", cached)
         keep_shot("cache_forced", forced)
-    ed.check_eq(changed_fraction(cached, forced, 0), 0.0, "cached and re-rendered shadows are identical")
+    ed.check_eq(difference, 0.0, "cached and re-rendered shadows are identical")
     await debug_view(ed, scene, "none")
 
 
@@ -308,14 +316,15 @@ async def test_shadow_invalidation(ed: Editor):
         ed.check(touched, f"{label}: something was redrawn")
         ed.check(all(s["last_render"]["dirty_cause"] in causes for s in touched),
                  f"{label}: causes {[s['last_render']['dirty_cause'] for s in touched]} in {causes}")
-        cached = await shot(ed, scene, frames=2)
+        cached = await shot(ed, scene)
         await ed.call("set_shadow_debug", scene=scene, force_rerender=True)
-        forced = await shot(ed, scene, frames=2)
+        forced = await shot(ed, scene)
         await ed.call("set_shadow_debug", scene=scene, force_rerender=False)
-        if changed_fraction(cached, forced, 0) > 0.0:
+        difference = changed_fraction(cached, forced, 0)
+        if difference > 0.0:
             keep_shot(f"invalidation_{label}_cached", cached)
             keep_shot(f"invalidation_{label}_forced", forced)
-        ed.check_eq(changed_fraction(cached, forced, 0), 0.0, f"{label}: the cached image is the re-rendered one")
+        ed.check_eq(difference, 0.0, f"{label}: the cached image is the re-rendered one")
 
     await expect(lambda: ed.call("set_transform", scene=scene, entity=dynamic_box, position=[2.5, 0.5, -0.5]), {"dynamic_caster"}, "transform")
     await expect(lambda: ed.call("set_transform", scene=scene, entity=dynamic_box, rotation={"euler": [0, 30, 0]}), {"dynamic_caster"}, "rotation")
@@ -346,17 +355,17 @@ async def test_on_demand(ed: Editor):
     await light_set(ed, scene, sun, shadowUpdateMode="on_demand")
     await light_set(ed, scene, spot, shadowUpdateMode="on_demand")
     await debug_view(ed, scene, "shadow_factor")
-    before = await shot(ed, scene, frames=8)
+    before = await shot(ed, scene)
     st, touched = await changed(ed, scene, lambda: ed.call("set_transform", scene=scene, entity=dynamic_box, position=[0, 0.5, 2]))
     ed.check(not touched, f"On Demand: a moving caster redraws nothing: {[s['last_render'] for s in touched]}")
-    held = await shot(ed, scene, frames=2)
+    held = await shot(ed, scene)
     ed.check(changed_fraction(before, held, 8) > 0.0005, "the cube itself moved")
     st, touched = await changed(ed, scene, lambda: ed.call(
         "eval_lua", scene=scene, allow_edit_mode=True,
         code=f"object({sun}, 'Light'):requestShadowUpdate(); object({spot}, 'Light'):requestShadowUpdate(); return true"))
     ed.check(touched and all(s["last_render"]["dirty_cause"] == "forced" for s in touched),
              f"requestShadowUpdate redraws: {[s['last_render'] for s in touched]}")
-    updated = await shot(ed, scene, frames=2)
+    updated = await shot(ed, scene)
     ed.check(changed_fraction(held, updated, 8) > 0.0005, "then the shadows follow")
     await debug_view(ed, scene, "none")
 
@@ -368,14 +377,16 @@ async def stability_scene(ed: Editor, name: str):
     sun = await sun_of(ed, scene)
     await light_set(ed, scene, sun, shadows=True, softShadows=True, direction=[-0.45, -0.8, -0.4])
     await entity(ed, scene, "plane", "Ground", [0, 0, 0], scale=[20, 1, 20])
-    for i in range(-3, 4):
-        for j in range(-2, 3):
-            await entity(ed, scene, "cylinder" if (i + j) % 2 else "cube", f"Caster{i}_{j}", [i * 3.0, 0.75, j * 3.0], scale=[0.6, 1.5, 0.6])
+    grid = await ed.batch([
+        ("create_entity", {"scene": scene, "type": "cylinder" if (i + j) % 2 else "cube", "name": f"Caster{i}_{j}",
+                           "position": [i * 3.0, 0.75, j * 3.0], "scale": [0.6, 1.5, 0.6], "select": False})
+        for i in range(-3, 4) for j in range(-2, 3)
+    ])
+    ed.check_eq(grid["succeeded"], 35, "every caster was created")
     await ed.call("set_scene_settings", scene=scene, settings={"shadows_quality": "high"})
     await aim(ed, scene, [0, 6, 16], [0, 0, 0])
     await debug_view(ed, scene, "shadow_factor")
-    await ed.call("wait", frames=10)
-    st = await stats(ed, scene)
+    st = await settle(ed, scene, frames=10)
     sun_stats = [light for light in st["lights"] if light["type"] == "directional"][0]
     return scene, sun, sun_stats
 
@@ -397,7 +408,7 @@ async def test_no_shimmer_translate(ed: Editor):
         base = [light_x[i] * step * 16 for i in range(3)] if k > 16 else [0.0, 0.0, 0.0]
         offset = [base[i] + axis[i] * step * n for i in range(3)]
         await ed.call("set_shadow_debug", scene=scene, fit_camera_offset=offset)
-        current = await shot(ed, scene, frames=2)
+        current = await shot(ed, scene)
         changed = changed_fraction(previous, current)
         if changed > worst:
             worst = changed
@@ -420,7 +431,7 @@ async def test_no_shimmer_rotate(ed: Editor):
     worst = 0.0
     for k in range(1, 33):
         await ed.call("set_shadow_debug", scene=scene, fit_camera_euler=[0.0, -4.0 + 0.25 * k, 0.0])
-        current = await shot(ed, scene, frames=2)
+        current = await shot(ed, scene)
         changed = changed_fraction(previous, current, margin=0.1)
         if changed > worst:
             worst = changed
@@ -470,7 +481,7 @@ async def test_cascade_blend_fade(ed: Editor):
     await aim(ed, scene, [0, 6.0, 8], [0, 0.0, -30])
 
     await debug_view(ed, scene, "cascades")
-    cascades = await shot(ed, scene, frames=10)
+    cascades = await shot(ed, scene)
     await debug_view(ed, scene, "shadow_factor")
     factor = await shot(ed, scene)
     await debug_view(ed, scene, "none")
@@ -534,7 +545,7 @@ async def test_bias(ed: Editor):
         await light_set(ed, scene, sun, direction=[math.sin(a), -math.cos(a), 0.0])
         # its shadow's edge on the ground at x = 0: the slab's right edge 8 m up the light
         await ed.call("set_transform", scene=scene, entity=slab, position=[-8.0 * math.tan(a) - 5.0, 8.0, 0.0])
-        img = await shot(ed, scene, frames=6)
+        img = await shot(ed, scene)
         keep_shot(f"bias_{tier}_{angle}", img)
         w, h, rgba = img
         lit = lit_full = 0
@@ -564,7 +575,7 @@ async def test_bias(ed: Editor):
     await ed.call("set_transform", scene=scene, entity=slab, position=[-13.0, 8.0, 0.0])
     await entity(ed, scene, "cube", "Contact", [2.5, 0.5, 0])
     await aim(ed, scene, [7.0, 2.5, 0.01], [3.0, 0.3, 0.0])
-    img = await shot(ed, scene, frames=6)
+    img = await shot(ed, scene)
     keep_shot("bias_contact", img)
     w, h, rgba = img
     cx = w // 2
@@ -595,7 +606,7 @@ async def test_point_shadows(ed: Editor):
     await ed.call("set_scene_settings", scene=scene, settings={"shadows_quality": "high"})
     await aim(ed, scene, [0, 16, 0.01], [0, 0, 0])
     await debug_view(ed, scene, "shadow_factor")
-    img = await shot(ed, scene, frames=10)
+    img = await shot(ed, scene)
     keep_shot("point_faces", img)
     w, h, rgba = img
     # along the face edges seen from above (the x = z diagonals): no step over 8 between neighbours
@@ -630,7 +641,7 @@ async def penumbra_of(ed: Editor, kind: str) -> tuple:
     await ed.call("set_scene_settings", scene=scene, settings={"shadows_quality": "high"})
     await aim(ed, scene, [2.2, 6.0, 0.01], [2.2, 0.0, 0.0])
     await debug_view(ed, scene, "shadow_factor")
-    img = await shot(ed, scene, frames=10)
+    img = await shot(ed, scene)
     keep_shot(f"penumbra_{kind}", img)
     w, h, rgba = img
     column = [grey(img, w // 2, y) for y in range(h)]
@@ -701,7 +712,7 @@ async def test_shadow_goldens(ed: Editor):
     await aim(ed, scene, [0, 9, 13], [0, 0, 0])
     for tier in ("low", "medium", "high", "ultra"):
         await ed.call("set_scene_settings", scene=scene, settings={"shadows_quality": tier})
-        img = await shot(ed, scene, frames=12)
+        img = await shot(ed, scene)
         await golden(ed, f"filter_{tier}", img)
         st = await stats(ed, scene)
         ed.check_eq(st["tier"], tier)
@@ -710,7 +721,7 @@ async def test_shadow_goldens(ed: Editor):
     # PCSS (Ultra): the pole's shadow is sharp at its base and wide at its top
     await ed.call("set_scene_settings", scene=scene, settings={"shadows_quality": "ultra"})
     await debug_view(ed, scene, "shadow_factor")
-    img = await shot(ed, scene, frames=8)
+    img = await shot(ed, scene)
     await debug_view(ed, scene, "none")
     await golden(ed, "pcss_factor", img)
 
@@ -735,7 +746,7 @@ async def test_pcss_contact_hardening(ed: Editor):
 
     async def across(x: float) -> float:
         await aim(ed, scene, [x, 0.8, 0.01], [x, 0.0, 0.0])
-        img = await shot(ed, scene, frames=8)
+        img = await shot(ed, scene)
         keep_shot(f"pcss_{x:.1f}", img)
         w, h, rgba = img
         column = [grey(img, w // 2, y) for y in range(h)]
@@ -780,7 +791,7 @@ async def test_shadow_migration(ed: Editor):
     await ed.call("create_entity", scene=scene, type="plane", name="Ground", scale=[2, 1, 2], select=False)
     await ed.call("create_entity", scene=scene, type="cube", name="Box", position=[0, 1, 0], select=False)
     await aim(ed, scene, [0, 6, 9], [0, 0, 0])
-    img = await shot(ed, scene, frames=8)
+    img = await shot(ed, scene)
     ed.check(not pngdiff.flat(img), "the migrated scene renders")
 
 
@@ -803,9 +814,9 @@ async def test_legacy_fork(ed: Editor):
     ed.check_eq(checked["failed"], 0, f"the legacy fork compiles: {checked}")
     ed.check("legacy shadow interface" in str(checked), f"check_shader names the legacy interface: {str(checked)[:600]}")
     await aim(ed, scene, [0, 9, 0.01], [0, 0, 0])
-    with_box = await shot(ed, scene, frames=10)
+    with_box = await shot(ed, scene)
     await ed.call("set_entity_state", scene=scene, entity=box, active=False)
-    without = await shot(ed, scene, frames=6)
+    without = await shot(ed, scene)
     keep_shot("legacy_with_box", with_box)
     keep_shot("legacy_without_box", without)
     # the ground beside the box (it hides the ground under itself, seen from above): darker

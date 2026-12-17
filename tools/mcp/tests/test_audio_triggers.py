@@ -79,7 +79,7 @@ async def test_bounce_2d_gain_grows_with_speed_and_a_gate(ed: Editor):
     # the balls land at different speeds (about 310, 610 and 1000 points a second at 64 points a
     # metre): the lowest is under the gate
     scene = await bounce_scene(ed, [100, 300, 800], 450.0, 100000.0)
-    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True)
+    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True, render=False)
     try:
         await ed.console_since(limit=500)
         await ed.call("wait", frames=180)
@@ -99,7 +99,7 @@ async def test_bounce_2d_gain_grows_with_speed_and_a_gate(ed: Editor):
             ed.check(abs(line["gain"] - min(1.0, line["impact_speed"] / 100000.0)) < 1e-3, f"gain = speed / full: {line}")
             ed.check(line["impact_speed"] >= 450, f"above the gate: {line}")
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", render=True)
 
 
 async def test_drop_3d_approach_speed_within_5_percent(ed: Editor):
@@ -115,7 +115,7 @@ async def test_drop_3d_approach_speed_within_5_percent(ed: Editor):
     await ed.call("create_script", kind="lua", name="ContactWatch", content=WATCH, entity="Watch", scene=scene)
     await ed.call("save_scene", scene=scene)
 
-    await ed.call("play", action="start", scene=scene, fixed_fps=120, auto_pause=True)
+    await ed.call("play", action="start", scene=scene, fixed_fps=120, auto_pause=True, render=False)
     try:
         await ed.console_since(limit=500)
         await ed.call("wait", frames=240)
@@ -130,4 +130,4 @@ async def test_drop_3d_approach_speed_within_5_percent(ed: Editor):
         first_sample = lines[0]["sample"]
         ed.check_eq(len([l for l in lines if l["sample"] == first_sample]), 1, f"one voice for the pair in its frame: {lines}")
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", render=True)

@@ -11,16 +11,15 @@ names, Robot: Blender names)."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import math
 import re
 import shutil
-import time
 
 import harness
 from harness import Editor, REPO
+from job_result import wait_job
 
 EDITOR = {"project": REPO / "tools" / "fixtures" / "pose-animation"}
 CI = True
@@ -95,17 +94,6 @@ async def make_cube(ed: Editor, name: str, position=(0, 0, 0)) -> int:
 async def local_position(ed: Editor, entity) -> list:
     got = await ed.call("get_entity", entity=entity, components=["transform"])
     return harness.find_key(got, "position")
-
-
-async def wait_job(ed: Editor, job_id: str, timeout: float, poll: float = 3.0) -> dict:
-    deadline = time.monotonic() + timeout
-    while True:
-        job = await ed.call("get_job", job_id=job_id, log_lines=10)
-        if job["status"] != "running":
-            return job
-        if time.monotonic() > deadline:
-            ed.fail(f"job {job_id} still running after {timeout}s: {job}")
-        await asyncio.sleep(poll)
 
 
 BOB_TRACKS = [
@@ -383,13 +371,21 @@ async def test_preview_player(ed: Editor):
     r = await ed.call_raw("preview_animation", {"animation": S["box_a"], "action": "play", "wait_ms": 300})
     ed.check(not r.is_error and r.structured["playing"], r.text)
     t = r.structured["time"]
-    ed.check(0.5 < t <= 0.5 + 0.3 + 0.6 or t < 0.6, f"playing advances the preview from 0.5 by about the wait (mod 1 s): {t}")
-    ed.check(not approx(await local_position(ed, S["box_a"]), pos, 1e-3), "the scene shows the playing preview")
-    # played without wait_ms it keeps advancing (the App drives the preview every frame)
-    await asyncio.sleep(0.6)
+    ed.check(0 <= t <= r.structured["length"], f"the preview loops within the clip: {t}")
+    # A loop can return to either sampled position by the next frame. Watch for the scene to
+    # move past both the seek and the play report, without a second play command.
+    playing = r.structured["bound"][0]["position"]
+    for _ in range(30):
+        current = await local_position(ed, S["box_a"])
+        if not approx(current, pos, 1e-3) and not approx(current, playing, 1e-3):
+            break
+        await ed.call("wait", frames=2)
+    else:
+        ed.fail(f"the scene stopped advancing after play: seek={pos}, play={playing}, scene={current}")
     r = await ed.call_raw("preview_animation", {"animation": S["box_a"], "action": "pause"})
-    ed.check(not r.is_error and not r.structured["playing"] and r.structured["time"] != t,
-             f"the preview advanced between calls: {t} -> {r.structured['time']}")
+    ed.check(not r.is_error and not r.structured["playing"], r.text)
+    ed.check(approx(await local_position(ed, S["box_a"]), r.structured["bound"][0]["position"], 1e-3),
+             "the scene holds the paused pose")
     ed.check_eq(r.structured["bound_total"], 1, "bound_total")
     r = await ed.call_raw("preview_animation", {"animation": S["box_a"], "action": "stop"})
     ed.check(not r.is_error and not r.structured["previewing"], r.text)
@@ -1185,11 +1181,10 @@ async def test_export_emits_the_component(ed: Editor):
              "saved asset-relative")
     out = ed.scratch.root / "export-clips"
     raw = await ed.call_raw("build_project", {"mode": "source", "output_dir": str(out), "platform": "linux",
-                                              "overwrite": True, "timeout_seconds": 900})
-    r = raw.value
-    if isinstance(r, dict) and r.get("status") == "running":
-        r = await wait_job(ed, r["job_id"], 900)
-    ed.check_eq(r["status"], "succeeded", raw.text[:2000])
+                                              "backends": ["opengl"], "overwrite": True})
+    ed.check(not raw.is_error, raw.text[:2000])
+    job = await wait_job(ed, raw.value)
+    ed.check_eq(job["status"], "succeeded", f"{job}")
     # the scenes ship cooked, as the prebuilt player reads them (S98 WP-1)
     cooked = b"".join(p.read_bytes() for p in (out / "project" / "content" / "scenes").glob("*.jscn"))
     ed.check(b"anim/bob.anim" in cooked and b"assets/anim/bob.anim" not in cooked, "the cooked scene names the clip asset-relative")

@@ -8,9 +8,7 @@ UI probe, editor/util/UIProbe.h), for the physics-2d review fixes in editor/wind
 
 from __future__ import annotations
 
-import asyncio
 import shutil
-import time
 
 from harness import Editor
 import ui_input
@@ -45,23 +43,6 @@ class Ui(FrameUi):
         await self.settled()
         return await self.wait_probe(name)
 
-    async def project_file(self, name: str, folders=("assets", "physics")):
-        await self.ed.call("focus_window", window="project")
-        # by the clock: frames can run far ahead of the window's first listing of its folder
-        deadline = time.monotonic() + 30.0
-        while time.monotonic() < deadline:
-            await self.frames(4)
-            await asyncio.sleep(0.1)
-            items = self.ed.ui_items()
-            rect = items.get("project.file." + name)
-            if rect:
-                return rect
-            for folder in reversed(folders):
-                if "project.file." + folder in items:
-                    await self.double_click(center(items["project.file." + folder]), until=ui_input.project_folder_open(self.ed, folder))
-                    break
-        self.ed.fail(f"the Project window never lists {name}: {sorted(self.ed.ui_items())}")
-
 
 def center(rect):
     return (rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0
@@ -74,7 +55,6 @@ async def test_add_point_acts_on_its_own_collider(ed: Editor):
     if not shutil.which("xdotool"):
         ed.fail("xdotool is needed for the real-input UI tests (apt install xdotool)")
     S["scene"] = (await ed.call("create_scene", name="Inspector2D", type="2D"))["scene"]["id"]
-    await ed.call("wait", frames=10)
 
     ui = Ui(ed)
     sid = S["scene"]
@@ -126,15 +106,17 @@ async def test_material_properties_are_separate_undo_steps(ed: Editor):
     ui = Ui(ed)
     await ed.call("edit_physics_material", path="assets/physics/Rubber.physicsmaterial", create="2d")
     await ed.call("sync_files")
-    rect = await ui.project_file("Rubber.physicsmaterial")
-    for _ in range(4):
-        await ui.click(*center(rect))
-        await ui.frames(5)
-        if "physics2d.material.friction" in ed.ui_items():
-            break
-        rect = await ui.project_file("Rubber.physicsmaterial")
-    items = ed.ui_items()
-    ed.check("physics2d.material.friction" in items, f"the material asset view: {sorted(items)}")
+    await ui.focus_window("project")
+    directory = (await ed.call("editor_status"))["ui"]["project_window"]["directory"].split("/")
+    for folder in ("assets", "physics"):
+        if folder in directory:
+            continue
+        rect = await ui.wait_probe("project.file." + folder, frames=ui_input.LOADING_FRAMES)
+        opened = await ui.double_click(center(rect), until=ui_input.project_folder_open(ed, folder))
+        ed.check(opened, f"the Project window opened {folder}")
+    rect = await ui.wait_probe("project.file.Rubber.physicsmaterial", frames=ui_input.LOADING_FRAMES)
+    await ui.click(*center(rect))
+    friction = center(await ui.reveal("physics2d.material.friction"))
 
     def values():
         text = (ed.project / "assets" / "physics" / "Rubber.physicsmaterial").read_text()
@@ -143,7 +125,6 @@ async def test_material_properties_are_separate_undo_steps(ed: Editor):
         return data["friction"], data["bounciness"]
 
     before = values()
-    friction = center(items["physics2d.material.friction"])
     await ui.drag(friction, (friction[0] + 80, friction[1]))
     items = ed.ui_items()
     bounce = items["physics2d.material.bounciness"]

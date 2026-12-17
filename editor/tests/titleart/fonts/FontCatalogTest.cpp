@@ -12,12 +12,10 @@
 #include "titleart/fonts/FontTestSupport.h"
 
 #include "titleart/fonts/FontCatalog.h"
+#include "jobs/JobSystem.h"
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
-#include <mutex>
-#include <thread>
 
 namespace FontCatalogTest_cpp {
 
@@ -42,9 +40,8 @@ namespace {
     struct FakeGoogle {
         std::atomic<bool> offline{false};
         std::atomic<int> metadataCalls{0};
-        std::atomic<int> fontCalls{0};
-        std::atomic<int> running{0};
-        std::atomic<int> maxRunning{0};
+        std::atomic<int> fontCalls{0}, running{0}, maxRunning{0};
+        jasperengine::jobs::Event* release = nullptr;
         std::string font;   // every family's Regular is Oswald here
 
         FontCatalog::HttpResult get(const std::string& url) {
@@ -73,13 +70,12 @@ namespace {
             if (url.find("fonts.gstatic.com/") != std::string::npos) {
                 fontCalls++;
                 const int now = ++running;
-                int seen = maxRunning.load();
-                while (now > seen && !maxRunning.compare_exchange_weak(seen, now)) {
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(40));
-                running--;
+                int peak = maxRunning.load();
+                while (now > peak && !maxRunning.compare_exchange_weak(peak, now)) {}
+                if (release) release->wait();
                 result.ok = true;
                 result.body = font;
+                --running;
                 return result;
             }
             result.error = "HTTP 404";
@@ -440,14 +436,20 @@ TEST_F(FontCatalogTest, MetadataIsCachedSevenDaysAndOncePerSession) {
     EXPECT_EQ(catalog.googleState(), FontCatalog::GoogleState::Ready);
 }
 
-// Red control: starting every queued download at once records 3 running together
+// Workers post results to the inbox. The queue only advances once waitIdle polls it.
 TEST_F(FontCatalogTest, GoogleDownloadsAtMostTwoAtOnce) {
+    jasperengine::jobs::Event release;
+    if (!jasperengine::jobs::system().isSingleThreaded()) google->release = &release;
     FontCatalog catalog(services());
     catalog.open();
     catalog.waitIdle();
     for (const char* key : {"google:Dela Gothic One", "google:Oswald", "google:Press Start 2P"}) catalog.requestGoogleDownload(key);
+    EXPECT_EQ(catalog.googleDownloadState("google:Dela Gothic One"), FontCatalog::DownloadState::Downloading);
+    EXPECT_EQ(catalog.googleDownloadState("google:Oswald"), FontCatalog::DownloadState::Downloading);
     EXPECT_EQ(catalog.googleDownloadState("google:Press Start 2P"), FontCatalog::DownloadState::Queued);
+    release.set();
     catalog.waitIdle();
+    google->release = nullptr;
     EXPECT_EQ(google->fontCalls.load(), 3);
     EXPECT_LE(google->maxRunning.load(), FontCatalog::MAX_GOOGLE_DOWNLOADS);
     for (const char* family : {"Dela Gothic One", "Oswald", "Press Start 2P"}) {

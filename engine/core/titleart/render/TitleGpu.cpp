@@ -6,6 +6,7 @@
 #include "diag/HangWatchdog.h"
 
 #include "pool/ShaderPool.h"
+#include "profiler/Profile.h"
 #include "render/PipelineState.h"
 #include "render/ShaderRender.h"
 #include "render/SystemRender.h"
@@ -89,6 +90,8 @@ bool SokolTitleTarget::create(std::string* error) {
     desc.minFilter = desc.magFilter = targetKey.filter;
     desc.wrapU = desc.wrapV = TextureWrap::CLAMP_TO_EDGE;
     desc.label = "title art";
+    // the VRAM tracker's owner: the title render pool's targets apart from the editor's own
+    JE_GPU_ALLOC_SCOPE(RenderTargets, "Title Art targets");
     if (!target.create(desc)) {
         if (error) {
             *error = "the title art target " + std::to_string(targetKey.width) + " x " + std::to_string(targetKey.height) +

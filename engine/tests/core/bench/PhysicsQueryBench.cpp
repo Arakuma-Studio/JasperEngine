@@ -110,7 +110,7 @@ int main(int argc, char** argv){
     {
         // 50,000 trees over 1 km, all resident: spheres at trees' middles, the default kinds
         foliagebench::Scene1 forest("physics-query-trees");
-        forest.settle();
+        if (!forest.settle()) return 1;
         const std::shared_ptr<terraincore::TreeStore> store = forest.foliage->getTreeStore(forest.entity);
         std::vector<Vector3> centers;
         for (int i = 0; i < SAMPLES * BATCH + BATCH; i++){

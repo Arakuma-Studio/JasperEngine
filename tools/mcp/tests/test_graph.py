@@ -6,17 +6,15 @@ reports a type-mismatch, dry_run writes nothing, a new error is refused unless a
 and keys the model does not know survive an MCP edit.
 """
 
-import asyncio
 import json
+import os
 import tempfile
-import time
 from pathlib import Path
 
 from harness import Editor
 
 CI = True
 
-TIMEOUT = 600
 
 GRAPH = {
     "formatVersion": 1,
@@ -39,11 +37,19 @@ GRAPH = {
 PATH = "graphs/Blend.testgraph"
 
 
+def external_write(path: Path, text: str) -> None:
+    # Force a different stamp even on a filesystem that rounds neighboring writes together.
+    previous = path.stat().st_mtime_ns if path.exists() else 0
+    path.write_text(text)
+    stamp = path.stat()
+    os.utime(path, ns=(stamp.st_atime_ns, max(previous, stamp.st_mtime_ns) + 2_000_000_000))
+
+
 async def write_graph(ed: Editor, graph=GRAPH):
     # (the file as another program leaves it)
     target = ed.project / PATH
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(graph, indent=2) + "\n")
+    external_write(target, json.dumps(graph, indent=2) + "\n")
 
 
 async def test_graph_tools():
@@ -248,15 +254,12 @@ async def test_graph_files_are_text_and_tracked():
         target = ed.project / PATH
         broken = json.loads(json.dumps(GRAPH))
         broken["edges"] = [{"id": "e9", "from": {"node": "n1", "port": "value"}, "to": {"node": "n404", "port": "a"}}]
-        time.sleep(0.05)
-        target.write_text(json.dumps(broken, indent=2) + "\n")
+        external_write(target, json.dumps(broken, indent=2) + "\n")
         found, ext = await problems()
         ed.check(found and "n404" in found[0]["message"], f"the dangling edge is reported: {ext}")
-        time.sleep(0.05)
-        target.write_text("{not json")
+        external_write(target, "{not json")
         found, ext = await problems()
         ed.check(found and "not valid JSON" in found[0]["message"], f"a file that is not a graph is reported: {ext}")
-        time.sleep(0.05)
         await write_graph(ed)
         await problems()
 
@@ -265,7 +268,6 @@ async def test_graph_files_are_text_and_tracked():
         for _ in range(3):
             found, ext = await problems()
             ed.check(PATH not in ext.get("changed", []), f"edit_graph's own write: {ext}")
-            await asyncio.sleep(0.25)
 
 
 async def test_an_existing_error_that_changes_is_not_new():
@@ -317,16 +319,14 @@ async def test_a_graph_file_is_of_its_kind():
 
         for content, fragment in ((json.dumps({**STRICT_GRAPH, "kind": "test"}), "'test_strict'"),
                                   (json.dumps({**STRICT_GRAPH, "kindVersion": 99}), "newer than this build")):
-            time.sleep(0.05)
-            target.write_text(content)
+            external_write(target, content)
             ext = await report()
             found = [p for p in ext.get("problems", []) if p.get("path") == path and fragment in p.get("message", "")]
             ed.check(found, f"{content[:60]}: {ext}")
 
         # edit_graph does not rewrite such a file either: the strict check would be skipped, a value lost
         for content in (json.dumps({**STRICT_GRAPH, "kind": "test"}), json.dumps({**STRICT_GRAPH, "groups": "oops"})):
-            time.sleep(0.05)
-            target.write_text(content)
+            external_write(target, content)
             refused = await ed.call_raw("edit_graph", {"path": path, "ops": [{"op": "moveNodes", "ids": ["n1"], "delta": [1, 1]}]})
             ed.check(refused.is_error, f"edit_graph on {content[:40]}: {refused.text[:300]}")
             ed.check_eq(target.read_text(), content, "nothing written")

@@ -4,19 +4,19 @@ events, the panel's CanvasGroup alpha and anchored position, a Text colour), bui
 build_project desktop and run with run_build; a probe script prints the values at fixed times
 and the event handlers log what they saw.
 
-The Desktop build compiles the engine from source (~20-60 min): set JASPER_SLOW_BUILD=1 to run it.
+Set JASPER_SLOW_BUILD=1 to build and run the compiled Desktop game.
 """
 
 from __future__ import annotations
 
-import asyncio
 import os
 import re
-import time
 
+import harness
 from harness import Editor, skip
+from job_result import wait_build
 
-EDITOR = {"create": True, "name": "Anim Properties Export"}
+EDITOR = {"create": True, "name": "Anim Properties Export", "env": harness.compile_env("test_animation_properties_export")}
 CI_EXCLUDED = ("long-running (about 35 minutes on a loaded server: its test builds and runs a real Desktop player); "
                "in the full suite (MCP_SUITE=all) on the build servers")
 TIMEOUT = int(os.environ.get("JASPER_BUILD_TIMEOUT", "7200"))
@@ -100,7 +100,7 @@ async def test_exported_player_plays_the_property_tracks(ed: Editor):
     await ed.call("save_scene", scene=sid, path="scenes/GameOver")
     await ed.call("save_project", untitled_scene_dir="scenes")
     await ed.call("edit_build_scenes", action="set_start", scene=sid)
-    jobs = int(os.environ.get("JASPER_BUILD_JOBS", "5"))
+    jobs = min(harness.build_jobs(), int(os.environ.get("JASPER_BUILD_JOBS", "5")))
     await ed.call("set_project_settings", values={
         "graphics.runtime_shaders": False,       # smaller, faster player build
         "preferences.build_jobs": jobs,
@@ -109,16 +109,12 @@ async def test_exported_player_plays_the_property_tracks(ed: Editor):
     })
 
     out = ed.scratch.root / "export-desktop"
-    t0 = time.monotonic()
-    r = await ed.call("build_project", mode="desktop", output_dir=str(out), build_jobs=jobs, timeout_seconds=30)
-    job = r
-    while job["status"] == "running":
-        await asyncio.sleep(15)
-        job = await ed.call("get_job", job_id=r["job_id"], log_lines=10)
-        if time.monotonic() - t0 > TIMEOUT:
-            ed.fail(f"build still running: {job}")
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), build_jobs=jobs, wait=False)
+    job = await wait_build(ed, job, cursor)
     ed.check_eq(job["status"], "succeeded", f"{job}"[:2000])
-    raw = await ed.call_raw("run_build", {"seconds": 6, "screenshot": False})
+    # Start onPostUpdate with the clip. after_ready would hold the probe while the clip advances.
+    raw = await ed.call_raw("run_build", {"headless": True, "fixed_fps": 60, "quit_after": 240, "seconds": 6, "screenshot": False})
     ed.check(not raw.is_error and not raw.value.get("crashed"), raw.text[:1500])
     log = raw.value["log"]
     lines = log if isinstance(log, list) else str(log).splitlines()

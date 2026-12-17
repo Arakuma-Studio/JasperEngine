@@ -41,14 +41,12 @@ namespace jasperengine::editor::vcs {
         int lockPollSeconds = 60;           // 0 off, 30-600
         int autoFetchMinutes = 0;           // 0 off
         std::string userName;               // svn lock comments
-        // tests: set for every child (HOME, the global git config), and sub-second cadences
+        // tests: set for every child (HOME, the global git config)
         std::vector<std::pair<std::string, std::string>> extraEnv;
         std::vector<std::string> svnGlobalArgs;
         // tests: PATH's value for finding the tools (a machine without git)
         bool usePathOverride = false;
         std::string pathOverride;
-        int pollMilliseconds = 0;
-        int lockPollMilliseconds = 0;
 
         static constexpr int kMinPollSeconds = 2, kMaxPollSeconds = 120;
         static constexpr int kMinLockPollSeconds = 30, kMaxLockPollSeconds = 600;
@@ -164,14 +162,11 @@ namespace jasperengine::editor::vcs {
         // Null while not active.
         std::shared_ptr<IVcsProvider> providerForReads() const;
 
-        // Test hooks: how many polls ran, and with locks
-        uint64_t pollCount() const { return polls.load(); }
-        uint64_t lockPollCount() const { return lockPolls.load(); }
-
     private:
         void startDetection();
         void installProvider(std::shared_ptr<IVcsProvider> provider, VcsCaps caps, fs::path repoRoot, std::string versionText);
-        void pollOnce();
+        friend struct VcsPollTestAccess;
+        void pollOnce(std::optional<std::chrono::steady_clock::time_point> pollTime = std::nullopt);
         void post(std::function<void()> fn);
         void onFileChanges(std::span<const FileChange> changes);
 
@@ -216,6 +211,7 @@ namespace jasperengine::editor::vcs {
         std::atomic<int> pendingOps{0};
         std::atomic<bool> lockRefreshRequested{false};
         std::atomic<bool> ignoredRefreshRequested{true};
+        // Counted only in test builds. Keep the same class layout for every translation unit.
         std::atomic<uint64_t> polls{0};
         std::atomic<uint64_t> lockPolls{0};
         std::atomic<uint64_t> pollsStarted{0};

@@ -50,15 +50,17 @@ namespace {
 
         void SetUp() override {
             editor::test::ensureEngine();
-            std::string error;
-            ASSERT_TRUE(project.createProjectAt(dir.path() / "Dialogues", "Dialogues", &error)) << error;
+            const fs::path root = dir.path() / "Dialogues";
+            fs::create_directories(root / "assets");
+            std::ofstream(root / "project.yaml") << "name: Dialogues\nassetsDir: assets\n";
+            ASSERT_TRUE(project.loadProject(root, false));
             Engine::setAsyncLoading(false);
             dialogues::install(&project);
         }
         void TearDown() override {
             GraphDocument::closeAll();
             dialogues::uninstall();
-            project.releaseScenes();
+            editor::test::closeProject(project);
         }
     };
 

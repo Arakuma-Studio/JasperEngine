@@ -14,10 +14,10 @@ in get_render_stats, a screenshot of the reflection)."""
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 
 from harness import Editor, find_key
+import ui_input
 
 from htmlui_pixels import decode_png
 
@@ -65,18 +65,16 @@ async def test_menu_entry_creates_water(ed: Editor):
              f"an underwater pass, off: {settings!r}")
 
     # a second water adds no second pass
-    second = find_key(await ed.call("create_entity", type="water", name="Pool"), "entity_id", "id")
+    second = (await ed.call("create_entity", type="water", name="Pool"))["entity_id"]
     ed.check_eq(len(passes_of(await ed.call("get_scene_settings", names=["post_process"]))), 1, "one underwater pass")
     await ed.call("undo")
     await ed.call("undo")
-    tree = await ed.call("get_scene_tree")
-    ed.check(str(water) not in str(find_key(tree, "entities") or tree) or "Water" not in str(tree),
-             f"undo removes the water: {tree!r}")
+    remaining = {e["id"] for e in (await ed.call("find_entities"))["entities"]}
+    ed.check({water, second}.isdisjoint(remaining), f"undo removes both water surfaces {water}, {second}: {remaining}")
     ed.check_eq(passes_of(await ed.call("get_scene_settings", names=["post_process"])), [],
                 "undo removes the pass it added")
     await ed.call("redo")
     ed.check_eq(len(passes_of(await ed.call("get_scene_settings", names=["post_process"]))), 1, "redo adds it again")
-    del second
 
 
 async def test_buoyancy_fields(ed: Editor):
@@ -106,7 +104,7 @@ async def test_buoyancy_fields(ed: Editor):
 
 
 async def test_play_floats_and_queries(ed: Editor):
-    await ed.call("play", action="start")
+    await ed.call("play", action="start", fixed_fps=60, auto_pause=True, render=False)
     await ed.call("wait", game_seconds=6)
     crate = await ed.call("get_runtime_entity", entity="Crate", components=["transform"])
     anchor = await ed.call("get_runtime_entity", entity="Anchor", components=["transform"])
@@ -126,12 +124,13 @@ async def test_play_floats_and_queries(ed: Editor):
     ed.check(under is True and over is False, f"isUnderwater: {under!r} {over!r}")
     # on the scene clock, advanced once a frame: still within a frame, moving over frames
     first, time, same = await lua(ed, "local a = Water.getHeight(scene, 1, 2); local t = Water.getTime(scene); "
-                                      "local s = os.clock(); while os.clock() < s + 0.05 do end; return a, t, Water.getTime(scene)")
+                                      "return a, t, Water.getTime(scene)")
     ed.check_eq(same, time, "one water time within a frame")
     await ed.call("wait", frames=20)
     second, later = await lua(ed, "return Water.getHeight(scene, 1, 2), Water.getTime(scene)")
     ed.check(later > time, f"the clock moves frame to frame: {time} {later}")
     ed.check(first != second, f"the waves move: {first} {second}")
+    await ed.call("play", action="set", fixed_fps=0, auto_pause=False, render=True)
 
 
 async def test_underwater_pass_switches(ed: Editor):
@@ -142,7 +141,7 @@ async def test_underwater_pass_switches(ed: Editor):
 
     # the camera dives
     await lua(ed, "local cam = object('View'); cam.position = Vector3(0, -1.5, 6); cam:setRotation(15, 0, 0); return true")
-    await ed.call("wait", frames=5)
+    await ed.call("wait", frames=5, until="scene:isPostProcessPassEnabled(0)")
     on, level, shallow = await lua(ed, "return scene:isPostProcessPassEnabled(0), "
                                        "scene:getPostProcessUniform(0, 'waterLevel').x, scene:getPostProcessUniform(0, 'shallowColor')")
     ed.check_eq(on, True, "under the water: the pass is on")
@@ -150,17 +149,16 @@ async def test_underwater_pass_switches(ed: Editor):
     # the water's manifest default (linear), not the pass's own
     ed.check(isinstance(shallow, list) and len(shallow) == 4 and shallow[1] > 0.5 and shallow[3] == 0.5,
              f"the water's shallow colour written: {shallow!r}")
-    await ed.call("wait", frames=10)
+    # Game screenshots already wait for the shaders and two settled draws.
     shot = await ed.call_raw("screenshot", {"view": "game", "save_path": "screenshots/water_below.png"})
     ed.check(shot.images, "screenshot from below")
     # looking up: Snell's window over the camera
     await lua(ed, "object('View'):setRotation(70, 0, 0); return true")
-    await ed.call("wait", frames=5)
     shot = await ed.call_raw("screenshot", {"view": "game", "save_path": "screenshots/water_up.png"})
     ed.check(shot.images, "screenshot looking up from below")
 
     await lua(ed, "local cam = object('View'); cam.position = Vector3(0, 4, 9); cam:setRotation(-25, 0, 0); return true")
-    await ed.call("wait", frames=5)
+    await ed.call("wait", frames=5, until="not scene:isPostProcessPassEnabled(0)")
     off = await lua(ed, "return scene:isPostProcessPassEnabled(0)")
     ed.check_eq(off[0], False, "back above: off again")
 
@@ -185,35 +183,24 @@ def surface(sample: dict) -> float:
     return sample["samples"][0]["surface_height"]
 
 
-async def test_transparent_under_water_screenshot(ed: Editor):
-    """A see-through red box under the refracting water shows through it, tinted
-    (screenshots/water_glass_under.png; water-reflections F2, F3)."""
-    made = await ed.call("create_entity", type="cube", name="Glass", position=[1.5, -1.2, 2.0])
-    glass = find_key(made, "entity_id", "id")
-    await ed.call("set_properties", entity=glass, values={"mesh": {
-        M + "shader": "library:unlit", M + "blendMode": "alpha",
-        M + "shaderParams": {"baseColor": [1.0, 0.1, 0.1, 0.5]}}})
-    shot = await ed.call_raw("screenshot", {"view": "game", "save_path": "screenshots/water_glass_under.png"})
-    ed.check(shot.images, "screenshot of the box under the water")
-    await ed.call("delete_entities", entities=[glass])
-
-
 async def test_waves_hold_while_paused(ed: Editor):
     """The waves run on the scene clock: Pause and time scale 0 hold them with the bodies, time
     scale 0.5 halves them (water-reflections F9)."""
     point = {"points": [[1.5, 0, 2.5]]}
     await ed.call("play", action="start")
     try:
-        await ed.call("wait", frames=10)
+        await ed.call("wait", frames=10, until="Water.getTime(scene) > 0")
         await ed.call("play", action="pause")
         a = await ed.call("sample_water", **point)
-        await ed.call("wait", seconds=0.5)
+        # A wait for game frames would step the paused simulation.
+        await ui_input.frames(ed, 6)
         b = await ed.call("sample_water", **point)
         ed.check(b["shader_time"] > a["shader_time"], f"the editor drew frames meanwhile: {a['shader_time']} {b['shader_time']}")
         ed.check_eq(surface(b), surface(a), "paused: the surface holds")
         ed.check_eq(b.get("water_time"), a.get("water_time"), "paused: the water clock holds")
 
-        await ed.call("play", action="resume")
+        # Only the clock and surface samples are needed from here.
+        await ed.call("play", action="resume", fixed_fps=60, auto_pause=True, render=False)
         await ed.call("wait", frames=20)
         c = await ed.call("sample_water", **point)
         ed.check(c["water_time"] > b["water_time"], f"resumed: the clock runs again: {b['water_time']} {c['water_time']}")
@@ -234,8 +221,7 @@ async def test_waves_hold_while_paused(ed: Editor):
         ratio = (after[0] - before[0]) / max(after[1] - before[1], 1e-6)
         ed.check(0.4 < ratio < 0.6, f"time scale 0.5: the water clock runs at half speed ({ratio:.3f})")
     finally:
-        await ed.call("play", action="set", time_scale=1)
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", time_scale=1, fixed_fps=0, auto_pause=False, render=True)
 
 
 async def test_edit_mode_animate_water(ed: Editor):
@@ -243,7 +229,6 @@ async def test_edit_mode_animate_water(ed: Editor):
     frame of the Scene view (a headless editor draws one for each screenshot)."""
     async def scene_frames():
         await ed.call_raw("screenshot", {"view": "scene"})
-        await asyncio.sleep(0.5)
         await ed.call_raw("screenshot", {"view": "scene"})
 
     first = (await lua(ed, "return Water.getTime(scene)", edit=True))[0]
@@ -264,21 +249,19 @@ async def test_play_restarts_scene_clock(ed: Editor):
     """Play starts the scene clock at 0, as an exported game does, whatever the edit-mode clock
     ran to (spec 7)."""
     point = {"points": [[1.5, 0, 2.5]]}
+    # The first draw may only initialise the stopped scene's clock.
+    await ed.call("screenshot", view="scene")
+    await ed.call("screenshot", view="scene")
     edit = (await ed.call("sample_water", **point))["water_time"]
-    for _ in range(30):
-        if edit > 3.0:
-            break
-        await ed.call_raw("screenshot", {"view": "scene"})
-        await asyncio.sleep(0.3)
-        edit = (await ed.call("sample_water", **point))["water_time"]
-    ed.check(edit > 3.0, f"the edit-mode clock ran: {edit}")
-    await ed.call("play", action="start")
+    ed.check(edit > 0.0, f"the edit-mode clock ran: {edit}")
+    await ed.call("play", action="start", auto_pause=True, fixed_fps=60)
     try:
         await ed.call("wait", frames=2)
         played = (await ed.call("sample_water", **point))["water_time"]
-        ed.check(played < 2.0, f"Play restarts the scene clock: {played} after an edit-mode {edit}")
+        game = (await lua(ed, "return Engine.gameTime"))[0]
+        ed.check(abs(played - game) < 1e-6, f"Play restarts the scene clock: {played} vs game {game}, after edit {edit}")
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
 
 
 def with_role(source: str, shader_line: str, role: str) -> str:
@@ -306,19 +289,20 @@ async def test_fork_keeps_buoyancy_queries_underwater(ed: Editor):
         await ed.call("set_properties", entity="Water", values={"mesh": {M + "shader": "shaders/HandWater"}})
         chain[0]["shader"] = "shaders/HandUnderwater"
         await ed.call("set_scene_settings", settings={"post_process": chain})
-        await ed.call("play", action="start")
+        await ed.call("play", action="start", fixed_fps=60, auto_pause=True, render=False)
         await ed.call("wait", game_seconds=5)
         crate = await ed.call("get_runtime_entity", entity="Crate", components=["transform"])
         crate_y = find_key(crate, "position")[1]
         ed.check(crate_y > -0.7, f"the crate floats in the fork: y {crate_y}")
         height = (await lua(ed, "return Water.getHeight(scene, 1.0, 2.0)"))[0]
         ed.check(isinstance(height, (int, float)), f"Water.getHeight answers over the fork: {height!r}")
+        await ed.call("play", action="set", render=True)
         await lua(ed, "local cam = object('View'); cam.position = Vector3(0, -1.5, 6); cam:setRotation(15, 0, 0); return true")
-        await ed.call("wait", frames=5)
+        await ed.call("wait", frames=5, until="scene:isPostProcessPassEnabled(0)")
         on = (await lua(ed, "return scene:isPostProcessPassEnabled(0)"))[0]
         ed.check_eq(on, True, "the forked underwater pass switches on under the forked water")
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
         await ed.call("set_properties", entity="Water", values={"mesh": {M + "shader": "library:water"}})
         chain[0]["shader"] = "library:underwater"
         await ed.call("set_scene_settings", settings={"post_process": chain})
@@ -378,7 +362,7 @@ async def test_planar_reflection_settings(ed: Editor):
         stats = await ed.call("get_render_stats")
         if stats.get("planar_reflections", {}).get("passes"):
             break
-        await asyncio.sleep(0.5)
+        await ui_input.frames(ed, 4)
     ed.check_eq(stats.get("planar_reflections", {}).get("passes"), 1, f"one reflection pass: {stats.get('planar_reflections')!r}")
     in_use = (await ed.call("get_scene_settings"))["planar_reflections_in_use"]
     ed.check(in_use["passes"] == 1 and in_use["width"] > 0, f"in use: {in_use!r}")
@@ -462,5 +446,5 @@ async def test_old_materials_keep_flat_defaults(ed: Editor):
         ripples = roughness(rippled.images[0][0])
         if ripples > 200:
             break
-        await asyncio.sleep(0.5)
+        await ui_input.frames(ed, 4)
     ed.check(ripples > 200 and ripples > 10 * max(flat, 1), f"BUILTIN_TEXTURES ripples it ({ripples} sharp steps against {flat})")

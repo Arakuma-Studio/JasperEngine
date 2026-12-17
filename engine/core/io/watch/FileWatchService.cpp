@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "FileWatchService.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../../tests/core/support/AsyncReceipts.h"
+#endif
 
 #include "AtomicFile.h"
 #include "FileChangeCoalescer.h"
@@ -52,6 +55,13 @@ namespace {
     }
 
 }
+
+#ifdef JASPERENGINE_TEST_RECEIPTS
+jasperengine::test::WatchHooks& jasperengine::test::watchHooks() {
+    static thread_local WatchHooks hooks;
+    return hooks;
+}
+#endif
 
 // ------------------------------------------------------------------ shared state
 
@@ -116,6 +126,9 @@ struct FileWatchService::Shared {
     // ---- state (stateMutex); lock order: stateMutex, then rawMutex, then subscribersMutex
     mutable std::mutex stateMutex;
     std::condition_variable stateCv;   // indexReady
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    std::shared_ptr<test::WatchReceipt> receipt;
+#endif
     bool attached = false;
     fs::path root;
     WatchBackendKind requested = WatchBackendKind::Off;
@@ -329,8 +342,14 @@ const char* FileWatchService::stateName(State state) {
 }
 
 bool FileWatchService::start(const fs::path& rootIn, WatchBackendKind kind, std::chrono::milliseconds pollInterval) {
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    auto receipt = std::move(test::watchHooks().next);
+#endif
     if (!shared) return false;
     stop();
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    shared->receipt = std::move(receipt);
+#endif
     const fs::path root = normalized(rootIn);
     watch::PathStat rootStat;
     if (root.empty() || !watch::statPath(root, rootStat, false) || !rootStat.directory) return false;
@@ -564,6 +583,9 @@ void FileWatchService::dispatcherLoop() {
         s.indexReady = true;
     }
     s.stateCv.notify_all();
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    if (s.receipt) s.receipt->indexed.set();
+#endif
     deliverWorkers();
     wakeMain();
 
@@ -581,11 +603,22 @@ void FileWatchService::dispatcherLoop() {
     }
 
     // 5. raw events in, settled changes out
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    bool delayedScan = false;
+#endif
     while (true) {
         Clock::time_point deadline;
         {
             std::lock_guard<std::mutex> lock(s.stateMutex);
             deadline = s.coalescer.nextDeadline();
+#ifdef JASPERENGINE_TEST_RECEIPTS
+            if (delayedScan) {
+                // Check the real deadline before simulating a wake while the
+                // next polling pass is still held outside its scan.
+                s.receipt->heldForScan = s.scanWanted && deadline == Clock::time_point::max();
+                deadline = Clock::now();
+            }
+#endif
         }
         if (probing) deadline = std::min(deadline, probeDeadline);
         {
@@ -621,6 +654,9 @@ void FileWatchService::dispatcherLoop() {
         }
         if (fallback) switchToPolling(reason);
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        bool removed = false;
+#endif
         {
             std::lock_guard<std::mutex> stateLock(s.stateMutex);
             std::vector<watch::RawEvent> batch;
@@ -630,12 +666,29 @@ void FileWatchService::dispatcherLoop() {
             }
             const auto now = Clock::now();
             for (const watch::RawEvent& event : batch) s.coalescer.add(event, now);
-            std::vector<FileChange> settled = s.coalescer.take(now);
+            auto settleAt = now;
+#ifdef JASPERENGINE_TEST_RECEIPTS
+            if (delayedScan) {
+                if (!batch.empty()) s.receipt->heldForScan = false;
+                settleAt += s.pollInterval * 3;
+            } else if (s.receipt && !s.receipt->lateRemoval.empty() && !batch.empty() &&
+                       batch.back().type == watch::RawEvent::Type::ScanDone && batch.back().source == 0) {
+                removed = std::any_of(batch.begin(), batch.end(), [&](const watch::RawEvent& event) {
+                    return event.source == 0 && event.type == watch::RawEvent::Type::Removed && event.path == s.receipt->lateRemoval;
+                });
+                if (removed) s.receipt->lateRemoval.clear();
+            }
+#endif
+            std::vector<FileChange> settled = s.coalescer.take(settleAt);
             s.scanWanted = s.coalescer.awaitingScan();
             processLocked(settled);
         }
         syncLinkedWatches();
         deliverWorkers();
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        if (delayedScan) s.receipt->aged.set();
+        delayedScan = removed;
+#endif
         wakeMain();
     }
 }
@@ -979,7 +1032,13 @@ void FileWatchService::unsubscribe(uint64_t id) {
     // a callback in flight on another thread finishes first (one on this thread is the
     // callback unsubscribing itself)
     const std::thread::id self = std::this_thread::get_id();
-    shared->subscribersCv.wait(lock, [&]() { return subscriber->inFlight == 0 || subscriber->callingThread == self; });
+    shared->subscribersCv.wait(lock, [&]() {
+        const bool ready = subscriber->inFlight == 0 || subscriber->callingThread == self;
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        if (auto* waiting = test::watchHooks().unsubscribeWaiting; !ready && waiting) waiting->set();
+#endif
+        return ready;
+    });
     // the subscriber's last reference may go with `subscriber`, and its callback with it: one owning
     // another subscription unsubscribes that one, which takes this lock
     lock.unlock();

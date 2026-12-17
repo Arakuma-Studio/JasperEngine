@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include "support/EditorTestSupport.h"
+#include "support/JobsTestUtil.h"
 
 #include "AppSettings.h"
 #include "Engine.h"
@@ -35,9 +36,6 @@
 #include "imgui.h"
 
 #include "support/PosixCompat.h"
-
-#include <chrono>
-#include <thread>
 
 #include <algorithm>
 #include <cmath>
@@ -556,6 +554,8 @@ TEST_F(ProceduralMaterialWindowTest, AVariationIsAdoptedOnlyOnceItsImageIsCurren
     settle(window, frames);
     ASSERT_TRUE(window.isVariationCurrent(2));
     ASSERT_TRUE(window.setSeed(77));
+    EXPECT_FALSE(window.isVariationCurrent(2)) << "no frame since the edit";
+    EXPECT_FALSE(window.adoptVariation(2));
     step(window, frames);
     EXPECT_FALSE(window.isVariationCurrent(2)) << "the cell pictures the previous seeds";
     EXPECT_FALSE(window.adoptVariation(2));
@@ -684,21 +684,6 @@ TEST_F(ProceduralMaterialWindowTest, ADeviceFailureTheCpuTierContinuedPastIsAPro
     EXPECT_TRUE(found);
 }
 
-// re-review N1: between an edit and the next frame, no Variations cell counts as current
-TEST_F(ProceduralMaterialWindowTest, AVariationCellIsNotCurrentRightAfterAnEdit) {
-    Fake fake;
-    ProceduralMaterialWindow window(proceduralMaterialWindowProject(), fake.services());
-    window.setOpen(true);
-    ASSERT_TRUE(window.openGraph(writeMaterial("cells_now")));
-    window.setVariationsOpen(true);
-    ProceduralMaterialWindowFrames frames;
-    settle(window, frames);
-    ASSERT_TRUE(window.isVariationCurrent(0));
-    ASSERT_TRUE(window.setSeed(5));
-    EXPECT_FALSE(window.isVariationCurrent(0)) << "no frame since the edit";
-    EXPECT_FALSE(window.adoptVariation(0));
-}
-
 // R27: a check with two fixes (two nodes named) is not a single edit: no Fix
 TEST(ProceduralMaterialWindowReport, TwoFixesOfOneCheckAreNoFix) {
     const nlohmann::json report = {{"checks", nlohmann::json::array({{{"id", "tileability"}, {"status", "FAIL"}}})},
@@ -726,9 +711,13 @@ namespace {
     // Bake, and the editor's frames until it ends; its outcome
     std::string bakeAndWait(ProceduralMaterialWindow& window) {
         if (!window.bake()) return "refused: " + window.getBakeError();
+        testsupport::SingleBackgroundSlot background;
         for (int i = 0; i < 6000 && window.bakeState().running; i++) {
             procmat::ProceduralRun::processFrame();
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            if (!window.bakeState().running) break;
+            // A CPU bake draws on Heavy and quantizes on Default.
+            background.drain(jobs::GateClass::Heavy);
+            background.drain();
         }
         return window.bakeState().message;
     }

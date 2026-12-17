@@ -202,6 +202,8 @@ namespace jasperengine::bundle {
         // the copy a script supplied by `bundle` gets when it requires `key`, or the copy its scene
         // instantiates as an attached script (R21)
         ServedFile resolveLua(int bundle, std::string_view key) const;
+        // A Lua copy is identified by its source (R21), or by its stored bytes on old exports.
+        std::string_view luaHash(std::string_view key, ServedFile copy) const;
         size_t servedCount() const { return served.size(); }
         // every served pack key, sorted
         std::vector<std::string_view> servedKeys() const;

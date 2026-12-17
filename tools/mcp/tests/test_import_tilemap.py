@@ -399,7 +399,7 @@ async def test_an_import_keeps_the_scenes_2d_world_settings(ed: Editor):
     for _ in range(300):
         if Path(str((await ed.call("editor_status")).get("project", {}).get("path", ""))).resolve() == old.resolve():
             break
-        await ed.call("wait", frames=10)
+        await ed.call("wait", frames=1)
     old_sid = await scene(ed, "Old Level")
     await ed.call("import_tilemap", file="assets/maps/level.tmj", scene=old_sid, output=True)
     ed.check_eq(await sweeps(ed, old_sid), [False, False], "an old project's scene, after the import")

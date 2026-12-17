@@ -9,11 +9,11 @@ renders twice first (identical bytes). JASPER_TITLE_UPDATE_GOLDEN=1 rewrites the
 a row in docs/titleart/goldens.md (tools/titleart/check_golden_ledger.py)."""
 
 import os
-import time
 from pathlib import Path
 
 import pngdiff
 from harness import Editor
+from job_result import job_reply
 
 CI = True
 EDITOR = {"create": True, "name": "Title Library Goldens"}
@@ -44,15 +44,10 @@ async def setup(ed: Editor) -> dict:
 
 
 async def render(ed: Editor, path: str, width: int) -> bytes:
-    args = {"path": path, "max_width": width, "backgrounds": ["transparent"]}
+    args = {"path": path, "max_width": width, "backgrounds": ["transparent"], "options": {"keep": False}}
     r = await ed.call_raw("render_title", args)
-    job = (r.structured or {}).get("job_id") if not r.is_error else None
-    if job:
-        deadline = time.monotonic() + 600
-        state = await ed.call("get_job", job_id=job)
-        while state.get("status") == "running" and time.monotonic() < deadline:
-            state = await ed.call("get_job", job_id=job)
-        r = await ed.call_raw("render_title", args)
+    if not r.is_error and (r.structured or {}).get("status") == "running":
+        r = await job_reply(ed, r.structured["job_id"])
     ed.check(not r.is_error and r.images, f"{path}: {r.text[:300]}")
     return r.images[0][0]
 

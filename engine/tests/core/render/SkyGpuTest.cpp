@@ -256,19 +256,21 @@ namespace {
         }
     };
 
-    // the faces read, then a fixed number of frames for the sky's environment updates (these
-    // block-only faces are not waited for through RenderSystem::isAllLoaded, which a frame budget
-    // would spend in full)
-    void settleFaces(){
-        GpuEnvironment::runFrames([](){ return TextureDataPool::getLoadingCount() == 0; });
-        GpuEnvironment::drawFrames(30);
+    // A block-only image can be ready on the GPU even though it cannot light the scene.
+    bool settleFaces(Skybox& sky){
+        return GpuEnvironment::runFrames([&sky](){
+            return TextureDataPool::getLoadingCount() == 0 && sky.getComponent<SkyboxComponent>().texture.isReady();
+        });
     }
 
-    // the sky's image has new pixels, as a cook swapped in gives it (TextureCookQueue::collectSwaps)
-    void replaceSkyImage(Skybox& sky){
+    // Rebinding the same image must neither ask for the copy again nor log twice. Only a
+    // cook swapped in by TextureCookQueue::collectSwaps advances the image generation.
+    bool rebindSkyImage(Skybox& sky, bool newPixels){
         const std::string id = sky.getComponent<SkyboxComponent>().texture.getId();
-        TextureDataPool::replace(id, TextureDataPool::get(id));
+        if (newPixels)
+            TextureDataPool::replace(id, TextureDataPool::get(id));
         TexturePool::invalidate(id);
+        return settleFaces(sky);
     }
 
 }
@@ -283,11 +285,13 @@ TEST_F(SkyGpu, AGameSkyOfGpuOnlyFacesSaysSoOnce){
     LogCapture log;
     Skybox sky(&scene);
     sky.setTextures(faces.paths[0], faces.paths[1], faces.paths[2], faces.paths[3], faces.paths[4], faces.paths[5]);
-    settleFaces();
+    ASSERT_TRUE(settleFaces(sky));
     EXPECT_EQ(log.count(D_LOG_ERROR, "Cannot generate IBL environment"), 1u) << log.describeErrors();
     EXPECT_EQ(log.count(D_LOG_ERROR, "+X (face 0)"), 1u) << "names the faces: " << log.describeErrors();
     EXPECT_EQ(log.count(D_LOG_ERROR, "Read/Write"), 1u) << "names the fix: " << log.describeErrors();
     EXPECT_FALSE(scene.getSystem<RenderSystem>()->getLightingStats().skyIbl);
+    ASSERT_TRUE(rebindSkyImage(sky, false));
+    EXPECT_EQ(log.count(D_LOG_ERROR, "Cannot generate IBL environment"), 1u) << "once for that image";
 }
 
 // #995 in the editor: the faces are asked for with their CPU copy once an image (every face, every
@@ -295,29 +299,31 @@ TEST_F(SkyGpu, AGameSkyOfGpuOnlyFacesSaysSoOnce){
 // requests a new image without the copy gets the one error
 TEST_F(SkyGpu, AnEditorSkyOfGpuOnlyFacesAsksForTheirCopyBoundedAndQuietly){
     JASPER_REQUIRE_GPU();
+    std::vector<std::string> asked;
     GpuOnlyFaces faces;
     ASSERT_TRUE(faces.make(dir)) << "the device takes neither BC1 nor ETC2";
-    std::vector<std::string> asked;
     CookedTextures::setCpuCopyHandler([&asked](const std::string& path){ asked.push_back(path); });
     LogCapture log;
     Skybox sky(&scene);
     sky.setTextures(faces.paths[0], faces.paths[1], faces.paths[2], faces.paths[3], faces.paths[4], faces.paths[5]);
-    settleFaces();
+    ASSERT_TRUE(settleFaces(sky));
     ASSERT_EQ(asked.size(), 6u) << "one request for the image, not one a frame";
     EXPECT_EQ(asked[0], faces.paths[0]);
+    EXPECT_TRUE(std::is_permutation(asked.begin(), asked.end(), faces.paths, faces.paths + 6));
+    ASSERT_TRUE(rebindSkyImage(sky, false));
+    EXPECT_EQ(asked.size(), 6u) << "the first cook is still in flight";
     EXPECT_EQ(log.count(D_LOG_ERROR), 0u) << "nothing while it waits: " << log.describeErrors();
     EXPECT_EQ(log.count(D_LOG_WARN, "IBL"), 0u) << log.describeErrors();
     for (size_t image = 2; image <= 3; image++){
-        replaceSkyImage(sky);
-        GpuEnvironment::drawFrames(30);
-        EXPECT_EQ(asked.size(), 6u * image) << "the same faces are asked for again for new pixels";
+        ASSERT_TRUE(rebindSkyImage(sky, true));
+        ASSERT_EQ(asked.size(), 6u * image) << "the same faces are asked for again for new pixels";
+        EXPECT_TRUE(std::is_permutation(asked.end() - 6, asked.end(), faces.paths, faces.paths + 6));
         EXPECT_EQ(log.count(D_LOG_ERROR), 0u) << log.describeErrors();
     }
-    replaceSkyImage(sky);
-    GpuEnvironment::drawFrames(30);
+    ASSERT_TRUE(rebindSkyImage(sky, true));
     EXPECT_EQ(asked.size(), 18u) << "at most three requests";
     EXPECT_EQ(log.count(D_LOG_ERROR, "Cannot generate IBL environment"), 1u) << log.describeErrors();
-    GpuEnvironment::drawFrames(30);
+    ASSERT_TRUE(rebindSkyImage(sky, false));
     EXPECT_EQ(log.count(D_LOG_ERROR, "Cannot generate IBL environment"), 1u) << "once for that image";
 }
 

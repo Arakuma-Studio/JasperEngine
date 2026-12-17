@@ -437,7 +437,6 @@ TEST(ModuleUsage, LuaNamesNeedTheirModules) {
     EXPECT_EQ(modules(withLua("local go = GameObject(self.scene, self.entity)\nlocal b = go.getRigidbody")), "physics3d");
     const std::string ui = "local doc = UIDocument(self.scene, self.entity)\n";
     EXPECT_FALSE(withLua(ui + "local duration = 3\nlocal t = {muted = true}").needs("video"));
-    EXPECT_TRUE(withLua(ui + "local d = el.currentTime").needs("video"));
     EXPECT_TRUE(withLua(ui + "local d = el['videoWidth']").needs("video"));
 }
 

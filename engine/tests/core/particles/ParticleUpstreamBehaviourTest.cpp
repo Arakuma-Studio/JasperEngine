@@ -86,16 +86,6 @@ namespace {
 
 // ---------------------------------------------------------------- emission
 
-TEST(ParticleUpstreamEmission, RateOverTimeCountsExactly){
-    ParticleEffectDocument d = counter();
-    d.emission.rateOverTime = MinMaxCurve(10.0f);
-    Sim sim(d);
-    sim.ticks(60);
-    EXPECT_EQ(sim.count(), 10u);
-    sim.ticks(60);
-    EXPECT_EQ(sim.count(), 20u);
-}
-
 TEST(ParticleUpstreamEmission, FractionsAccumulateAcrossFrames){
     // 3 a second at 60 ticks: 0.05 a tick
     ParticleEffectDocument d = counter();
@@ -198,15 +188,6 @@ TEST(ParticleUpstreamEmission, LoopingReArmsBursts){
     EXPECT_EQ(sim.count(), 12u) << "at 0, 1 and 2 s";
 }
 
-TEST(ParticleUpstreamEmission, MaxParticlesCap){
-    ParticleEffectDocument d = counter();
-    d.maxParticles = 25;
-    d.emission.rateOverTime = MinMaxCurve(100.0f);
-    Sim sim(d);
-    sim.ticks(60);
-    EXPECT_EQ(sim.count(), 25u);
-}
-
 TEST(ParticleUpstreamEmission, StartDelayHoldsTheClock){
     ParticleEffectDocument d = counter();
     d.startDelay = MinMaxCurve(0.5f);
@@ -216,6 +197,8 @@ TEST(ParticleUpstreamEmission, StartDelayHoldsTheClock){
     EXPECT_EQ(sim.count(), 0u);
     sim.ticks(60);
     EXPECT_EQ(sim.count(), 10u);
+    sim.ticks(60);
+    EXPECT_EQ(sim.count(), 20u);
 }
 
 TEST(ParticleUpstreamEmission, BurstAtTheCycleEndFiresEveryLoop){

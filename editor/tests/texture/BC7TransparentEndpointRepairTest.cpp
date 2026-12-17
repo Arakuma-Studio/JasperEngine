@@ -153,11 +153,13 @@ TEST(BC7TransparentEndpointRepair, EndpointWithNonZeroAlphaBitsIsUnchanged)
 TEST(BC7TransparentEndpointRepair, ModesWithoutAlphaPBitsAreUnchanged)
 {
     const std::vector<uint8_t> source = MakeSource(4, 4, 0, 0, 0);
-    // Mode 5 (separate alpha, no p-bits) and mode 1 (no alpha); every other bit is 0.
+    // Mode 5 (separate alpha) and mode 1 (no alpha) use these bits for other data.
     for (const uint8_t modeBits : {uint8_t{0x20}, uint8_t{0x02}})
     {
         Block encoded{};
         encoded[0] = modeBits;
+        SetBits(encoded, kMode6FirstPBit, 2, 0x3);
+        SetBits(encoded, kMode7FirstPBit, 4, 0xf);
         Block repaired = encoded;
         RepairBC7TransparentEndpoints(source.data(), 4, 4, repaired);
         EXPECT_EQ(repaired, encoded) << "mode bits 0x" << std::hex << static_cast<int>(modeBits);

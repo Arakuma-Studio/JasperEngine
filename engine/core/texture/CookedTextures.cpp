@@ -99,6 +99,14 @@ namespace {
     }
 #endif
 
+    std::string selectCookedFamily(){
+#if defined(__ANDROID__)
+        if (!SystemRender::isTextureFormatSupported(GpuTextureFormat::ASTC_4x4) && cookedIndexExists("android_etc2"))
+            return "android_etc2";
+#endif
+        return CookedTextures::defaultFamily();
+    }
+
     // first use, and the first after a mount: the build's family and its index (Android without
     // ASTC takes android_etc2 when the export shipped it)
     void ensureCookedIndex(CookedState& s){
@@ -107,12 +115,10 @@ namespace {
         s.loaded = true;
         s.generation = ContentFiles::generation();
         s.entries.clear();
-        s.family = CookedTextures::defaultFamily();
+        s.family = selectCookedFamily();
 #if defined(__ANDROID__)
-        if (!SystemRender::isTextureFormatSupported(GpuTextureFormat::ASTC_4x4) && cookedIndexExists("android_etc2")){
+        if (s.family == "android_etc2")
             Log::print("This GPU has no ASTC: loading the android_etc2 textures");
-            s.family = "android_etc2";
-        }
 #endif
         readCookedIndex(s.family, s.entries);
     }
@@ -135,8 +141,11 @@ std::string CookedTextures::activeFamily(){
     std::lock_guard<std::mutex> lock(s.mutex);
     if (s.provider)
         return s.providerFamily;
-    ensureCookedIndex(s);
-    return s.family;
+    // A compatibility check can precede graphics setup. Do not pin its answer as the
+    // texture index for the first draw, or parse a whole index just to compare a catalog.
+    if (s.loaded && s.generation == ContentFiles::generation())
+        return s.family;
+    return selectCookedFamily();
 }
 
 bool CookedTextures::find(const std::string& sourcePath, CookedTextureEntry& out){

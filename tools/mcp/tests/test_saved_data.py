@@ -11,7 +11,6 @@ from harness import Editor
 
 EDITOR = {"create": True, "name": "Saved Data"}
 CI = True
-TIMEOUT = 600
 
 SAVES = ".jasperengine/user/rundata/saves"
 

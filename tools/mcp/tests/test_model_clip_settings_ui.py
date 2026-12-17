@@ -68,12 +68,16 @@ def entry(state: dict, name: str) -> list | None:
     return next((item["rect"] for item in state["project_window"]["entries"] if item["name"] == name), None)
 
 
-async def item(ed: Editor, label: str) -> dict:
+async def item(ed: Editor, label: str, *, read_only: bool = False) -> dict:
     window(ed)
     ui = ui_input.for_editor(ed)
     # a row scrolled above the Inspector's top draws no cell, so it never reports: with the settings
     # below the table (S94's Root Transform rows) a click there can scroll it out; back to the top first
-    if await ui.find(label, "Inspector", frames=4) is None:
+    visible = await ui.find(label, "Inspector", frames=4)
+    if visible is not None and read_only:
+        # The probe already has the text. Only a click needs the whole rect revealed.
+        return visible
+    if visible is None:
         anchor = await ui.find("Apply##model_clip_settings", "Inspector", frames=4)
         if anchor is not None:
             await ui.wheel(ui.centre(anchor["window_rect"]), -40)
@@ -82,7 +86,7 @@ async def item(ed: Editor, label: str) -> dict:
 
 async def text_of(ed: Editor, label: str) -> str:
     """The text a cell draws (its label before the ## id)"""
-    return (await item(ed, label))["label"].split("##")[0]
+    return (await item(ed, label, read_only=True))["label"].split("##")[0]
 
 
 async def expect_text(ed: Editor, label: str, expected: str, what: str) -> None:

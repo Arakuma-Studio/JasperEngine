@@ -129,8 +129,10 @@ namespace {
         auto state = std::make_shared<ContentKeyVault::State>();
         state->context = context;
         state->contextBytes = vaultContextBytes(context);
-        state->certificate = certificate;
+        // A debug-signed APK has an installed certificate too. Only bound builds used
+        // it in the writer's mask. The compiled routine and the block each say which.
         if (compiled && compiled->routine) {
+            if (compiled->bound) state->certificate = certificate;
             state->compiled = *compiled;
             for (uint32_t i = 0; i < compiled->count; i++) {
                 ContentKeyVault::State::Entry entry;
@@ -152,6 +154,7 @@ namespace {
             error = "the content pack's key block is damaged";
             return nullptr;
         }
+        if ((block[5] & KeyBlockLayout::FLAG_BOUND) != 0) state->certificate = certificate;
         for (size_t i = 0; i < count; i++) {
             const uint8_t* at = block.data() + KeyBlockLayout::HEADER_BYTES + i * KeyBlockLayout::ENTRY_BYTES;
             ContentKeyVault::State::Entry entry;

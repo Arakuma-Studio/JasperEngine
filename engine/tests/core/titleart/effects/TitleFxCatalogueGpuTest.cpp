@@ -24,6 +24,7 @@
 
 #include "../support/TitleFxRig.h"
 
+#include "support/TitleTestHooks.h"
 #include "titleart/effects/LightEffects.h"
 
 #include <set>

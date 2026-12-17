@@ -23,8 +23,6 @@
 
 #include "ImageCompare.h"
 
-#include <chrono>
-
 namespace TitleAnimComposeGpuTest_cpp {
 
 using namespace jasperengine;
@@ -33,7 +31,6 @@ using namespace jasperengine::titleart::test;
 
 namespace {
 
-    constexpr uint32_t COMPOSE_UNLIMITED = 1000000000u;
     constexpr double COMPOSE_TOLERANCE_MEAN = 1.5;
     constexpr double COMPOSE_TOLERANCE_OVER = 0.03;
     constexpr const char* MOVING = "00000002";
@@ -87,24 +84,6 @@ namespace {
         return out;
     }
 
-    int composeRunFrames(TitleArtLive& live, const TitleJobFactory& factory) {
-        TitleLiveLimits limits;
-        double clock = 0.0;
-        int frames = 0;
-        const auto start = std::chrono::steady_clock::now();
-        while (live.hasWork() && std::chrono::steady_clock::now() - start < std::chrono::minutes(3)) {
-            SystemRender::updateGpuCreation();
-            RuntimeShaderCompiler::beginFrame();
-            TitleArtScheduler::schedule({&live}, factory, COMPOSE_UNLIMITED, 1.0);
-            SystemRender::commit();
-            size_t cache = 0;
-            clock += 1.0 / 60.0;
-            live.endFrame(clock, 1.0 / 60.0, limits, cache);
-            frames++;
-        }
-        return frames;
-    }
-
     class TitleAnimComposeGpu : public ::testing::Test {
     protected:
         void SetUp() override { JASPER_REQUIRE_GPU(); }
@@ -119,7 +98,7 @@ namespace {
             s.atlasPageSize = 1024;
             s.atlasMaxPages = 4;
             live->setState(s, hash, {});
-            composeRunFrames(*live, factory());
+            runLiveFrames(*live, factory());
             EXPECT_TRUE(live->front().valid()) << live->status().error;
             return composeFrontPixels(*live);
         }
@@ -220,7 +199,7 @@ TEST_F(TitleAnimComposeGpu, PrerenderFillsTheCacheAndPlaysWithoutRendering) {
     auto frame = [&](){
         TitleArtRuntime::setAnimation(live, player, 1);
         TitleArtRuntime::setState(live, state);
-        composeRunFrames(live, factory());
+        runLiveFrames(live, factory());
     };
     frame();
     ASSERT_TRUE(TitleArtRuntime::prepareAnimation(live, player, "P"));
@@ -236,7 +215,7 @@ TEST_F(TitleAnimComposeGpu, PrerenderFillsTheCacheAndPlaysWithoutRendering) {
         player.seek(k / 10.0);
         TitleArtRuntime::setAnimation(live, player, 1);
         TitleArtRuntime::setState(live, state);
-        composeRunFrames(live, factory());
+        runLiveFrames(live, factory());
     }
     EXPECT_EQ(live.status().steps, before) << "the frames came from the cache";
 

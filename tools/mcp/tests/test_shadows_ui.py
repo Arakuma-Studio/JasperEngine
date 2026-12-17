@@ -392,11 +392,6 @@ async def test_screen_ao_inspector_compare_and_inspect(ed: Editor):
     """Screen AO stays editable with lights off. Comparing and inspecting change only the preview."""
     sid = (await ed.call("create_scene", name="ScreenAO", type="3D", path="scenes/ScreenAO"))["scene"]["id"]
     await ed.call("select_scene", scene=sid)
-    await ed.call("create_entity", scene=sid, type="plane", name="Floor", scale=[8, 1, 8], select=False)
-    await ed.call("create_entity", scene=sid, type="cube", name="Contact", position=[0, 0.5, 0], select=False)
-    await ed.call("create_entity", scene=sid, type="camera", name="Eye", position=[-2, 1.4, 3], select=False,
-                  values={"camera": {"target": [0, 0.4, 0]}})
-    await ed.call("set_main_camera", scene=sid, entity="Eye")
     await ed.call("set_scene_camera", scene=sid, position=[2, 1.8, 3], target=[0, 0.4, 0], display={"show_grid_3d": False})
     await ed.call("select_entities", scene=sid, entities=[])
     # Only the relative sizes of the raw and resolved passes matter here.
@@ -416,8 +411,8 @@ async def test_screen_ao_inspector_compare_and_inspect(ed: Editor):
     await ui.click_revealed("##ssao_enabled", "Inspector")
     ed.check(await setting("ssao_enabled"), "SSAO is accessible with Lights Off")
     await choose("method", "CORTAO")
-    ed.check_eq(await setting("ssao_method"), "cortao")
-    ed.check_eq(await setting("light_state"), "off")
+    values = (await ed.call("get_scene_settings", scene=sid, names=["ssao_method", "light_state"]))["settings"]
+    ed.check_eq(values, {"ssao_method": "cortao", "light_state": "off"})
     ed.check(not (await ed.call("find_ui_item", label="##ssao_bias", window="Inspector"))["items"], "Classic-only Bias")
     await choose("quality", "Low")
     await choose("quality", "High")
@@ -449,14 +444,15 @@ async def test_screen_ao_inspector_compare_and_inspect(ed: Editor):
     for key in flags:
         await ui.click_revealed("##" + key, "Inspector")
     await choose("method", "Classic")
-    ed.check_eq(await setting("ssao_method"), "classic")
-    ed.check(abs(await setting("ssao_bias") - 0.063) < 1e-5, "switching back restores Bias")
+    values = (await ed.call("get_scene_settings", scene=sid, names=["ssao_method", "ssao_bias"]))["settings"]
+    ed.check_eq(values["ssao_method"], "classic")
+    ed.check(abs(values["ssao_bias"] - 0.063) < 1e-5, "switching back restores Bias")
     ed.check(not (await ed.call("find_ui_item", label="##ssao_quality", window="Inspector"))["items"], "CORTAO-only Quality")
     await ed.call("undo", scene=sid)
-    ed.check_eq(await setting("ssao_method"), "cortao")
-    ed.check_eq(await setting("ssao_combine"), "minimum")
-    values = (await ed.call("get_scene_settings", scene=sid, names=flags))["settings"]
-    ed.check_eq(values, dict.fromkeys(flags, True), "switching methods preserves the advanced choices")
+    names = ["ssao_method", "ssao_combine", *flags]
+    values = (await ed.call("get_scene_settings", scene=sid, names=names))["settings"]
+    ed.check_eq(values, {"ssao_method": "cortao", "ssao_combine": "minimum", **dict.fromkeys(flags, True)},
+                "switching methods preserves the advanced choices")
 
     async def frame(bypassed=False, view="scene"):
         for _ in range(120):
@@ -466,7 +462,16 @@ async def test_screen_ao_inspector_compare_and_inspect(ed: Editor):
             await ui.frames(2)
         ed.fail(f"{view} AO did not reach bypassed={bypassed}: {stats}")
 
-    await ed.call("set_scene_settings", scene=sid, settings={"light_state": "on"})
+    # Only the previews need geometry. Keep it out of the frames spent editing and undoing.
+    preview = await ed.batch([
+        ("create_entity", {"scene": sid, "type": "plane", "name": "Floor", "scale": [8, 1, 8], "select": False}),
+        ("create_entity", {"scene": sid, "type": "cube", "name": "Contact", "position": [0, 0.5, 0], "select": False}),
+        ("create_entity", {"scene": sid, "type": "camera", "name": "Eye", "position": [-2, 1.4, 3], "select": False,
+                           "values": {"camera": {"target": [0, 0.4, 0]}}}),
+        ("set_main_camera", {"scene": sid, "entity": "Eye"}),
+        ("set_scene_settings", {"scene": sid, "settings": {"light_state": "on"}}),
+    ])
+    ed.check_eq(preview["succeeded"], 5, "the preview scene is ready")
     await frame()
     await ed.call("save_scene", scene=sid)
     settings = await ed.call("get_scene_settings", scene=sid)

@@ -3,6 +3,9 @@
 
 #include "localization/StringTableDocument.h"
 #include "AssetDatabase.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../tests/asset/LinkedEntryLimit.h"
+#endif
 #include "io/AtomicFile.h"
 
 #include "Out.h"
@@ -31,6 +34,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <fstream>
 #include <random>
 #include <set>
@@ -198,12 +202,21 @@ namespace {
         return line + "]";
     }
 
+#ifdef _MSC_VER
+    // MSVC counts 100 ns ticks since 1601. Current dates fit in unsigned nanoseconds only.
+    // Keep the cache's signed 64-bit representation, but recover the high bit before dividing.
+    using AssetCacheNanoseconds = std::chrono::duration<uint64_t, std::nano>;
+#else
+    using AssetCacheNanoseconds = std::chrono::nanoseconds;
+#endif
+
     int64_t timeValue(const fs::file_time_type& time) {
-        return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count());
+        return static_cast<int64_t>(std::chrono::duration_cast<AssetCacheNanoseconds>(time.time_since_epoch()).count());
     }
 
     fs::file_time_type timeFrom(int64_t value) {
-        return fs::file_time_type(std::chrono::duration_cast<fs::file_time_type::duration>(std::chrono::nanoseconds(value)));
+        const AssetCacheNanoseconds ns(static_cast<AssetCacheNanoseconds::rep>(value));
+        return fs::file_time_type(std::chrono::duration_cast<fs::file_time_type::duration>(ns));
     }
 
     std::string swapCase(const std::string& text) {
@@ -616,8 +629,12 @@ struct editor::AssetDatabase::LinkTable {
 };
 
 namespace {
-    constexpr size_t DEFAULT_LINKED_ENTRY_LIMIT = 500000;
-    std::atomic<size_t> linkedEntryLimit{DEFAULT_LINKED_ENTRY_LIMIT};
+    size_t linkedEntryLimit() {
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        if (editor::test::LinkedEntryLimit::active) return editor::test::LinkedEntryLimit::active;
+#endif
+        return 500000; // S68 R7
+    }
 
     bool inSkippedDirectory(const fs::path& relative) {
         for (const fs::path& part : relative) {
@@ -636,10 +653,6 @@ namespace {
         }
         return false;
     }
-}
-
-void editor::AssetDatabase::setLinkedEntryLimitForTesting(size_t limit) {
-    linkedEntryLimit = limit ? limit : DEFAULT_LINKED_ENTRY_LIMIT;
 }
 
 size_t editor::AssetDatabase::writeMissingMetas() {
@@ -703,7 +716,7 @@ void editor::AssetDatabase::installLinks(std::shared_ptr<const LinkTable> table)
             }
         }
         if (table->truncated && warnedLinks.insert(std::string()).second) {
-            Out::warning("The folders linked into the project hold more than %zu entries: the asset database stops there", linkedEntryLimit.load());
+            Out::warning("The folders linked into the project hold more than %zu entries: the asset database stops there", linkedEntryLimit());
         }
     }
     if (same) return;
@@ -1845,7 +1858,7 @@ void editor::AssetDatabase::collectLinks(std::set<std::string>& pending, std::ve
     const fs::path realProject = safewrite::resolvedPath(projectPath);
     if (realProject.empty()) return;
     const WalkPaths walkPaths(projectPath);
-    size_t budget = linkedEntryLimit.load();
+    size_t budget = linkedEntryLimit();
     bool stopped = false;
     auto typeOfPath = [&](const std::string& relative) {
         const AssetTypeInfo* info = AssetTypes::find(relative, assetsDir);
@@ -3272,6 +3285,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::importAssets(c
         return changes;
     }
     bool dirty = false;
+    bool rebuildRedirects = true;
     forgetWritableFolders();
     std::vector<std::string> assets, metas;
     // what this walk meets joins what the last scan knows; the next scan has the whole picture
@@ -3285,7 +3299,8 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::importAssets(c
         const bool identified = readIdentity(relative, type, entry, nullptr);
 
         auto existing = byPath.find(relativeKeyOf(relative));
-        if (existing != byPath.end()) {
+        const bool newPath = existing == byPath.end();
+        if (!newPath) {
             if (identified && existing->second.guid == entry.guid && !(copy && copyGuids && copyGuids->count(relative))) {
                 entry.hasContentHash = false;
                 if (refreshSubAssets(entry, &existing->second)) writeIdentity(entry);
@@ -3372,12 +3387,17 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::importAssets(c
         if (copy && copyGuids) {
             (*copyGuids)[relative] = guid;
         }
+        // The editor registers its own new files one at a time. A single addition with a free
+        // GUID and no redirects changes neither redirect map. Scanning every asset on every
+        // such write would make a batch quadratic.
+        rebuildRedirects = !newPath || copy || assets.size() != 1 || !entry.formerGuids.empty() ||
+                           !entry.subAssets.empty() || guidInUse(entry.guid);
         insert(std::move(entry));
-        reindexRedirects();
+        if (rebuildRedirects) reindexRedirects();
         queueHash(relative);
     }
     if (dirty) {
-        reindexRedirects();
+        if (rebuildRedirects) reindexRedirects();
         requestCacheSave();
     }
     return changes;

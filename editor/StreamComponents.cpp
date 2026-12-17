@@ -1978,16 +1978,6 @@ RigidbodyComponent editor::Stream::decodeRigidbodyComponent(const YAML::Node& no
 // Joint3DComponent encode/decode
 // ==============================
 
-// ── ActionComponent ──
-
-std::string editor::Stream::actionStateToString(ActionState state) {
-    return StreamSchema::actionState().toString(state);
-}
-
-ActionState editor::Stream::stringToActionState(const std::string& str) {
-    return StreamSchema::actionState().fromString(str);
-}
-
 // ── TweenComponent ──
 
 // ── PositionTweenComponent ──

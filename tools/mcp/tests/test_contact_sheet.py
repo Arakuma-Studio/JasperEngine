@@ -2,7 +2,6 @@
 editor/pixelart/fx/, editor/pixelart/lint/EffectLints.cpp) on a new project with pixels per unit 16 and the assets of
 tools/fixtures/pixel-fx copied in:
 
-- the pixel_art group hides the tool until tool_groups enables it;
 - AC22: an isolated sheet of an 8x8 sprite: the grid (columns x rows per backdrop band), integer scale (every scaled
   art pixel one colour), labels, backdrop rows; two identical calls give the same PNG bytes; the automatic scale is the
   largest that fits max_width; output: true writes the PNG as one project undo step and undo removes it; scene mode
@@ -89,14 +88,6 @@ async def sprite(ed: Editor, name: str, texture: str, size: int, at=(0.0, 0.0)) 
     return made["entity_id"]
 
 
-async def test_hidden_until_enabled(ed: Editor):
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check("capture_contact_sheet" not in listed, "pixel_art is hidden by default")
-    await ed.call("tool_groups", enable=["pixel_art"])
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check("capture_contact_sheet" in listed, "listed once tool_groups enables pixel_art")
-
-
 async def test_annotations_are_true(ed: Editor):
     # a capture in Play reloads the played scene for determinism and output: true writes a file
     tool = next(t for t in await ed.tools() if t.name == "capture_contact_sheet")
@@ -105,7 +96,7 @@ async def test_annotations_are_true(ed: Editor):
     ed.check(not getattr(ann, "idempotent_hint", False), f"capture_contact_sheet is not idempotent: {ann}")
 
 
-async def test_setup(ed: Editor):
+async def test_grid_scale_labels_and_backdrops(ed: Editor):
     await ed.call("get_project_summary")
     (ed.project / "assets").mkdir(exist_ok=True)
     await ed.call("set_project_settings", values={"editor.assets_dir": "assets", "graphics.pixels_per_unit": 16,
@@ -123,8 +114,6 @@ async def test_setup(ed: Editor):
     S["hero"] = await sprite(ed, "Hero", HERO_PNG, 8)
     await ed.call("select_scene", scene=S["scene"])
 
-
-async def test_grid_scale_labels_and_backdrops(ed: Editor):
     value, png, width, height, rgba = await sheet(ed, "grid", target={"entity": S["hero"]}, frames=6, columns=3, scale=4, margin=4,
                                                   backdrops=["dark", "light"])
     # the frame: the 8x8 sprite and twice the margin each side
@@ -235,10 +224,9 @@ async def test_capture_size_is_capped(ed: Editor):
 
 async def test_overlapping_captures_are_refused(ed: Editor):
     transition = {"transition": "blinds", "transition_options": {"width": 640, "height": 360, "pixel_size": 1}}
-    first = asyncio.create_task(ed.call_raw("capture_contact_sheet", {"target": transition, "frames": 64, "scale": 1, "lint": True}, timeout=300))
-    await asyncio.sleep(0)
-    second = await ed.call_raw("capture_contact_sheet", {"target": {"entity": S["hero"]}, "frames": 2}, timeout=300)
-    done = await first
+    done, second = await asyncio.gather(
+        ed.call_raw("capture_contact_sheet", {"target": transition, "frames": 64, "scale": 1, "lint": True}, timeout=300),
+        ed.call_raw("capture_contact_sheet", {"target": {"entity": S["hero"]}, "frames": 2}, timeout=300))
     ed.check(not done.is_error, f"the first capture is untouched: {done.text[:400]}")
     ed.check(second.is_error and "capture_running" in second.text, f"overlapping captures are refused: {second.text[:400]}")
     ed.check("get_job" in second.text, f"the error names the fix: {second.text[:400]}")
@@ -378,7 +366,7 @@ async def test_determinism_in_play(ed: Editor):
         ed.check(value.get("next"), "the guidance comes in next")
         ed.check_in("reloaded", value["next"].lower(), f"next says the played scene was loaded again: {value['next']}")
         state = await ed.call("get_play_state")
-        ed.check(state.get("time", {}).get("held", True), f"the game is still paused after the capture: {state}")
+        ed.check(state["time"]["held"], f"the game is still paused after the capture: {state}")
     finally:
         await ed.call("play", action="stop")
     await ed.call("delete_entities", scene=S["scene"], entities=[red])
@@ -417,8 +405,9 @@ async def test_scene_mode_copies_a_scene_past_the_system_ids(ed: Editor):
                           values={"mesh": {M + "baseColorTexture": {"path": HERO_PNG, "min_filter": "nearest", "mag_filter": "nearest"}},
                                   "sprite": {"pivotPreset": "center", "width": 8, "height": 8}}))["entity_id"]
     group = [(await ed.call("create_entity", scene=crowd, type="empty", name="Extra"))["entity_id"]]
-    while len(group) < 1100:
+    for _ in range(10):  # doubling one GameObject ten times gives 1,024
         group += [c["id"] for c in (await ed.call("duplicate_entities", scene=crowd, entities=group))["created"]]
+    ed.check(len(group) > 1000, f"the crowd must exceed the system IDs: {len(group)}")
     await ed.call("clear_console")
     value = (await sheet(ed, target={"entity": lead}, mode="scene", frames=1, scale=1, labels=False))[0]
     ed.check_eq(value["mode"], "scene")

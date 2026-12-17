@@ -4,6 +4,7 @@
 // T6 R15 (AC13): the queue's order, its cap with workers and its per-frame slice with none
 
 #include "support/AllocationCounter.h"
+#include "jobs/Primitives.h"
 #include "voxel/VoxelWorkQueue.h"
 
 #include <gtest/gtest.h>
@@ -12,7 +13,6 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
-#include <thread>
 #include <vector>
 
 namespace VoxelWorkQueueTest_cpp {
@@ -105,18 +105,13 @@ TEST(VoxelWorkQueue, InFlightCap) {
             int seen = peak.load();
             while (now > seen && !peak.compare_exchange_weak(seen, now)) {
             }
-            busyMs(1.0);
             running.fetch_sub(1);
         });
     }
     std::vector<uint64_t> finished, dropped;
-    size_t done = 0;
-    while (done < 40) {
-        queue.pump();
-        queue.takeFinished(finished, dropped);
-        done += finished.size();
-        std::this_thread::yield();
-    }
+    queue.finishAll();
+    queue.takeFinished(finished, dropped);
+    EXPECT_EQ(finished.size(), 40u);
     EXPECT_LE(queue.peakInFlight(), 3u);   // max(1, workers - 1)
     EXPECT_LE(peak.load(), 3);
 }
@@ -147,20 +142,17 @@ TEST(VoxelWorkQueue, FinishedJobNotifiesBeforeThePump) {
     WorkQueue queue(&system);
     std::atomic<int> notified{0};
     WorkQueue::setFinishedNotifier([&notified]() { notified++; });
-    std::atomic<bool> ran{false};
-    queue.push(1, WorkPriority::Near, 0.0, [&ran] { ran = true; });
+    jobs::Event started;
+    queue.push(1, WorkPriority::Near, 0.0, [&started] { started.set(); });
     queue.pump();
-    // nothing pumps again: the notice comes from the worker
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (notified.load() == 0 && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+    // A started job cannot be cancelled. Join it without pumping or relying on the notice.
+    started.wait();
+    queue.cancelAndWait(1);
     WorkQueue::setFinishedNotifier(nullptr);
-    EXPECT_TRUE(ran.load());
     EXPECT_EQ(notified.load(), 1);
     std::vector<uint64_t> finished, dropped;
-    while (finished.empty() && std::chrono::steady_clock::now() < deadline) {
-        queue.pump();
-        queue.takeFinished(finished, dropped);
-    }
+    queue.pump();
+    queue.takeFinished(finished, dropped);
     EXPECT_EQ(finished, std::vector<uint64_t>{1});
 }
 

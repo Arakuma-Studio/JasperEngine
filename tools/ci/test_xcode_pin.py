@@ -86,11 +86,9 @@ class Workflows(unittest.TestCase):
                              set(seen))
 
     def test_the_newer_xcode_job_does_not_pin(self):
-        for workflow in ("nightly.yml",):
-            found = jobs((ROOT / ".github/workflows" / workflow).read_text())
-            for name in NEWER_XCODE_JOBS:
-                if name in found:
-                    self.assertNotIn(PIN, found[name], name)
+        found = jobs((ROOT / ".github/workflows/nightly.yml").read_text())
+        for name in NEWER_XCODE_JOBS:
+            self.assertNotIn(PIN, found[name], name)
 
 
 if __name__ == "__main__":

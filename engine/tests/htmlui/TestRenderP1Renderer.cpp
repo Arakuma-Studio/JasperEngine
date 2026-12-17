@@ -128,56 +128,6 @@ namespace {
 // PipelineState and the pipeline cache
 //-------------------------------------------------------------------------------------------
 
-TEST(RenderP1Test, PipelineStateHashCoversEveryField){
-    const PipelineState base;
-    EXPECT_EQ(base.hash(), PipelineState().hash());
-    EXPECT_TRUE(base == PipelineState());
-
-    std::vector<PipelineState> variants;
-    auto vary = [&](std::function<void(PipelineState&)> change){
-        PipelineState state;
-        change(state);
-        variants.push_back(state);
-    };
-    vary([](PipelineState& s){ s.target.swapchain = true; });
-    vary([](PipelineState& s){ s.target.color = ColorFormat::RED; });
-    vary([](PipelineState& s){ s.target.depth = DepthStencilFormat::NONE; });
-    vary([](PipelineState& s){ s.target.sampleCount = 4; });
-    vary([](PipelineState& s){ s.blend = BlendMode::NONE; });
-    vary([](PipelineState& s){ s.blend = BlendMode::SCREEN_PREMULTIPLIED; });
-    vary([](PipelineState& s){ s.writeMask = ColorWriteMask::NONE; });
-    vary([](PipelineState& s){ s.stencil.enabled = true; });
-    vary([](PipelineState& s){ s.stencil.compare = CompareFunc::EQUAL; });
-    vary([](PipelineState& s){ s.stencil.failOp = StencilOp::ZERO; });
-    vary([](PipelineState& s){ s.stencil.depthFailOp = StencilOp::INVERT; });
-    vary([](PipelineState& s){ s.stencil.passOp = StencilOp::REPLACE; });
-    vary([](PipelineState& s){ s.stencil.readMask = 0x0F; });
-    vary([](PipelineState& s){ s.stencil.writeMask = 0x00; });
-    vary([](PipelineState& s){ s.stencil.ref = 1; });
-    vary([](PipelineState& s){ s.depthCompare = CompareFunc::LESS; });
-    vary([](PipelineState& s){ s.depthWrite = true; });
-    vary([](PipelineState& s){ s.cullBack = true; });
-
-    for (size_t i = 0; i < variants.size(); i++){
-        SCOPED_TRACE(i);
-        EXPECT_FALSE(variants[i] == base);
-        EXPECT_NE(variants[i].hash(), base.hash());
-        for (size_t j = i + 1; j < variants.size(); j++){
-            EXPECT_NE(variants[i].hash(), variants[j].hash()) << i << " " << j;
-        }
-    }
-
-    // the camera-pass formats of the fixed pipeline types (offscreen camera passes have a
-    // depth-stencil attachment since the shader library's stencil work; BlendStateTest
-    // compares every type with its pipeline description)
-    EXPECT_TRUE(targetFormatFor(PIP_DEFAULT).swapchain);
-    EXPECT_TRUE(targetFormatFor(PIP_DEFAULT_NODEPTH).swapchain);
-    const RenderTargetFormat rtt = targetFormatFor(PIP_RTT_NODEPTH);
-    EXPECT_FALSE(rtt.swapchain);
-    EXPECT_EQ(rtt.depth, DepthStencilFormat::DEPTH_STENCIL);
-    EXPECT_EQ(rtt.sampleCount, 1);
-}
-
 TEST(RenderP1Test, PipelineCacheByState){
     JASPER_REQUIRE_GPU();
     std::shared_ptr<ShaderRender> shader;

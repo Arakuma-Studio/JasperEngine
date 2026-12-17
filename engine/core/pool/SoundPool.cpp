@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "SoundPool.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/core/support/SoundPoolTestAccess.h"
+#endif
 #include "io/StrippedAssets.h"
 
 #include "Engine.h"
@@ -41,10 +44,15 @@ std::atomic<size_t> SoundPool::pendingCount{0};
 
 namespace {
 
-    // every sample made from a file (load jobs count too)
+#ifdef JASPERENGINE_TEST_RECEIPTS
     std::atomic<uint64_t> decodeCounter{0};
     std::atomic<bool> loadsHeld{false};
     std::atomic<uint64_t> collectPasses{0};
+    bool soundLoadsHeld() { return loadsHeld.load(); }
+#else
+    constexpr bool soundLoadsHeld() { return false; }
+#endif
+
     // main thread, as the rest of the bookkeeping
     uint64_t unusedBudgetBytes = SoundPool::defaultUnusedBudget;
     uint64_t stampCounter = 0;
@@ -176,10 +184,6 @@ void SoundPool::release(const std::string& id){
     trimUnused();
 }
 
-uint64_t SoundPool::getDecodeCount(){
-    return decodeCounter.load();
-}
-
 size_t SoundPool::getUnusedBytes(){
     size_t total = 0;
     for (const auto& [id, sample] : getMap()) {
@@ -195,20 +199,26 @@ size_t SoundPool::getLoadingCount(){
     return pendingBuilds.size();
 }
 
-uint64_t SoundPool::getCollectPasses(){
+#ifdef JASPERENGINE_TEST_RECEIPTS
+uint64_t SoundPoolTestAccess::getDecodeCount(){
+    return decodeCounter.load();
+}
+
+uint64_t SoundPoolTestAccess::getCollectPasses(){
     return collectPasses.load();
 }
 
-void SoundPool::holdLoads(bool hold){
+void SoundPoolTestAccess::holdLoads(bool hold){
     loadsHeld = hold;
 }
 
-jobs::TaskRef SoundPool::pendingLoadHandle(const std::string& filename, AudioLoadType requested){
-    const std::string id = key(filename, resolveLoadType(filename, requested));
-    std::lock_guard<std::mutex> lock(cacheMutex);
-    auto it = pendingBuilds.find(id);
-    return it == pendingBuilds.end() ? jobs::TaskRef() : jobs::TaskRef(it->second);
+jobs::TaskRef SoundPoolTestAccess::pendingLoadHandle(const std::string& filename, AudioLoadType requested){
+    const std::string id = SoundPool::key(filename, SoundPool::resolveLoadType(filename, requested));
+    std::lock_guard<std::mutex> lock(SoundPool::cacheMutex);
+    auto it = SoundPool::pendingBuilds.find(id);
+    return it == SoundPool::pendingBuilds.end() ? jobs::TaskRef() : jobs::TaskRef(it->second);
 }
+#endif
 
 AudioLoadState SoundPool::getLoadState(const std::string& filename, AudioLoadType requested){
     const std::string id = key(filename, resolveLoadType(filename, requested));
@@ -428,7 +438,7 @@ SoundLoadResult SoundPool::loadClip(const std::string& filename, AudioLoadType r
 
         auto it = pendingBuilds.find(id);
         if (it != pendingBuilds.end()) {
-            if (!it->second.isReady() || loadsHeld.load()) {
+            if (!it->second.isReady() || soundLoadsHeld()) {
                 result.state = ResourceLoadState::Loading;
                 return result;
             }
@@ -536,9 +546,11 @@ void SoundPool::collectFinished(){
         trimUnused();
     }
     // an idle frame reads this counter and nothing else
-    if (pendingCount.load(std::memory_order_relaxed) == 0 || loadsHeld.load()) return;
+    if (pendingCount.load(std::memory_order_relaxed) == 0 || soundLoadsHeld()) return;
     std::lock_guard<std::mutex> lock(cacheMutex);
+#ifdef JASPERENGINE_TEST_RECEIPTS
     collectPasses++;
+#endif
     for (auto it = pendingBuilds.begin(); it != pendingBuilds.end();) {
         if (!it->second.isReady()) {
             ++it;
@@ -638,7 +650,9 @@ std::shared_ptr<SoLoud::AudioSource> SoundPool::loadSoundInternal(const std::str
     // shared by every source playing the file: voices of one sample overlap (spec A9)
     sound->setSingleInstance(false);
     sound->setVolume(1.0);
+#ifdef JASPERENGINE_TEST_RECEIPTS
     decodeCounter++;
+#endif
 
     if (trackProgress) {
         checkShutdown();
@@ -706,7 +720,9 @@ std::shared_ptr<SoLoud::AudioSource> SoundPool::decodeSound(const std::string& i
     // shared by every source playing the file: voices of one sample overlap (spec A9)
     sound->setSingleInstance(false);
     sound->setVolume(1.0);
+#ifdef JASPERENGINE_TEST_RECEIPTS
     decodeCounter++;
+#endif
 
     if (trackProgress) {
         checkShutdown();

@@ -2000,6 +2000,10 @@ namespace jasperengine{
 		// the update a content-shared immutable buffer of the entity's mesh last took new bytes in
 		// (refreshImmutableBuffer); a second change within the window goes private
 		std::unordered_map<Entity, uint32_t> immutableChanges;
+		// a mesh whose last upload of a DYNAMIC buffer sent only the bytes its draws read
+		// (updateMeshBuffers): resident vertex bytes and the index prefix they cover. The rest
+		// of the GPU buffer holds older bytes, so a draw reaching past them uploads again first
+		std::unordered_map<Entity, std::pair<size_t, size_t>> partialUploads;
 		static constexpr uint32_t IMMUTABLE_CHANGE_WINDOW = 30;
 		// the update a dynamic shadow caster was last seen in (static layers are kept a while after)
 		uint64_t shadowDynamicSeen = 0;
@@ -2939,6 +2943,10 @@ namespace jasperengine{
 		// (true without a bake's probe list)
 		bool bakedProbeHasCapture(Entity probe) const;
 		static bool drawsBakedIndirect(const MeshComponent& mesh, uint64_t properties, unsigned int submesh);
+		// what a DYNAMIC mesh's upload sends (updateMeshBuffers): the bytes of mesh.buffer and
+		// mesh.indices its draws read, from the start; false outside the rule (the whole buffers).
+		// Without `scan` the vertex bytes leave out what indexed submeshes reach (a lower bound)
+		static bool dynamicUploadBytes(const MeshComponent& mesh, bool scan, size_t& vertexBytes, size_t& indexBytes);
 		// What a draw's lights block holds of the object's ambient (R8, R20): its SH (the picked SH, less
 		// the scene ambient where the draw adds the indirect light), counts.z (1: the SH is its whole
 		// environment) and counts.w (the share of the SH that is the lights folded over the cap)

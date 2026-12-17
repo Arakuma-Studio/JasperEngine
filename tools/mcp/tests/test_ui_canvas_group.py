@@ -7,14 +7,14 @@ A UI scene over black (canvas 1280 x 720) on an owned empty project. Pixel value
 as the Game view stores them: white at alpha 0.5 over black reads ~128.
 """
 
-import asyncio
 import os
-import time
 
+import harness
 from harness import Editor, skip
 from htmlui_pixels import Shot
+from job_result import wait_build
 
-EDITOR = {"create": True, "name": "Canvas Group"}
+EDITOR = {"create": True, "name": "Canvas Group", "env": harness.compile_env("test_ui_canvas_group")}
 CI_EXCLUDED = ("long-running (about 40 minutes on a loaded server: a test builds and runs a real Desktop player); "
                "in the full suite (MCP_SUITE=all) on the build servers")
 
@@ -279,13 +279,9 @@ async def test_export_script_added_flatten_group(ed: Editor):
     # FLATTEN composite is left to the build's required keys, which is what this test checks
     await ed.call("edit_build_shaders", add=["ui:Vc4"])
     out = ed.scratch.root / "export-flatten"
-    t0 = time.monotonic()
-    r = await ed.call("build_project", mode="desktop", output_dir=str(out), build_jobs=5, timeout_seconds=30)
-    job = r
-    while job["status"] == "running":
-        await asyncio.sleep(15)
-        job = await ed.call("get_job", job_id=r["job_id"], log_lines=10)
-        ed.check(time.monotonic() - t0 < 7200, f"build still running: {job}")
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), build_jobs=min(5, harness.build_jobs()), wait=False)
+    job = await wait_build(ed, job, cursor)
     ed.check(job["status"] == "succeeded", f"{job}"[:2000])
     raw = await ed.call_raw("run_build", {"seconds": 6, "screenshot_after_seconds": 4, "max_width": 1280})
     ed.check(not raw.is_error and not raw.value["crashed"], raw.text[:1500])

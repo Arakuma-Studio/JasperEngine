@@ -610,7 +610,7 @@ TEST_F(Properties, MissingComponentsBindWhenAdded){
     for (const std::string& warning : warnings) reported = reported || warning.find("no 'canvasgroup' component") != std::string::npos;
     EXPECT_TRUE(reported) << "the binding says why, once";
     EXPECT_EQ(object.getStateInfo("fade").boundTracks, 0u);
-    step(0.1);
+    step(0.3); // past the first retry with the component still missing
     EXPECT_TRUE(animtest::takeWarnings().empty()) << "not again while unchanged";
     scene.addComponent<CanvasGroupComponent>(panel, CanvasGroupComponent());
     step(0.1);

@@ -538,6 +538,33 @@ return S
     EXPECT_EQ(number("reloadLog.ticks"), 1);
 }
 
+TEST_F(LuaReloadTest, ReloadedMethodsAndLocalHelpersUseTheTableTheirCallersHold) {
+    for (bool bytecode : {false, true}) {
+        ASSERT_EQ(lua("package.loaded['popup'] = { ui = 123 }; reloadHolder = require('popup')"), "");
+        const std::string source = R"(
+local M = {ui = 0}
+local other = {ui = 456}
+local function read(n)
+    if n > 0 then return read(n-1) end
+    return M.ui, other.ui
+end
+local held = M
+local function clear() held.ui = nil end
+function M.read() return read(1) end
+function M.clear() clear() end
+function M.self() return M end
+return M
+)";
+        const auto report = lua_reload::reloadModule(L, "popup", "popup.lua", bytecode ? reloadBytecode(source, "popup.lua", true) : source);
+        ASSERT_FALSE(report.keptOld) << report.error;
+        EXPECT_TRUE(truth("reloadHolder.self() == reloadHolder"));
+        EXPECT_TRUE(truth("reloadHolder.read() == 123 and select(2, reloadHolder.read()) == 456"));
+        ASSERT_EQ(lua("reloadHolder.clear()"), "");
+        EXPECT_TRUE(truth("reloadHolder.ui == nil and require('popup').ui == nil"));
+        ASSERT_EQ(lua("package.loaded['popup'] = nil"), "");
+    }
+}
+
 TEST_F(LuaReloadTest, BytecodeModulePatchedInPlace) {
     ASSERT_EQ(lua("package.loaded['reloadbytes'] = { counter = 9, greet = function() return 'old' end }; "
                   "reloadHolder = package.loaded['reloadbytes']"), "");
