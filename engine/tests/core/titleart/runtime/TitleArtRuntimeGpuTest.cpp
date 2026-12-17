@@ -82,6 +82,29 @@ TEST_F(TitleArtRuntimeGpu, RealtimeMatchesBake) {
     EXPECT_EQ(live.status().pixelPath, std::string(SystemRender::getFeatures().renderRGBA16F && SystemRender::getFeatures().filterRGBA16F ? "float" : "rgba8"));
 }
 
+TEST_F(TitleArtRuntimeGpu, ReleaseDelayAppliesAfterTheLastTitleGoes) {
+    TitleArtScheduler& scheduler = TitleArtScheduler::get();
+    ASSERT_TRUE(scheduler.entries().empty());
+    const double delay = scheduler.settings().releaseDelaySeconds[(size_t)scheduler.platformGroup()];
+    ASSERT_GT(delay, 0.0);
+    TestAssets assets;
+    {
+        TitleArtLive live("assets/test.titleart", TitleArtRenderMode::REALTIME, twoShapes("#2040ff"), 1);
+        scheduler.add(&live);
+        live.setState(runtimeState(), 1, {});
+        runtimeRunFrames(live, makeRendererJobFactory(scheduler.renderer(), &assets), RUNTIME_UNLIMITED);
+        ASSERT_TRUE(live.front().valid()) << live.status().error;
+        // The idle trim cannot free the displayed image while the title still holds it.
+        scheduler.runFrame(delay, false);
+        ASSERT_GT(scheduler.poolBytes(), 0u);
+    }
+    ASSERT_TRUE(scheduler.entries().empty());
+    scheduler.runFrame(delay / 2, false);
+    EXPECT_GT(scheduler.poolBytes(), 0u);
+    scheduler.runFrame(delay / 2, false);
+    EXPECT_EQ(scheduler.poolBytes(), 0u);
+}
+
 TEST_F(TitleArtRuntimeGpu, DoubleBuffer) {
     auto renderer = makeRenderer();
     TestAssets assets;

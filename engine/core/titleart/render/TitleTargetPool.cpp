@@ -75,9 +75,49 @@ TitleTarget* TargetRef::get() const {
     return pool ? pool->targetOf(slot, generation) : nullptr;
 }
 
+void TargetRef::resetAt(uint64_t useOrder) {
+    if (pool) pool->giveBack(slot, generation, useOrder);
+    pool = nullptr;
+}
+
 void TargetRef::reset() {
     if (pool) pool->giveBack(slot, generation);
     pool = nullptr;
+}
+
+// ---- TitleGpuBudget ----
+
+int TitleGpuBudget::add(Holder holder) {
+    const int id = nextId++;
+    holders[id] = std::move(holder);
+    return id;
+}
+
+void TitleGpuBudget::remove(int id) {
+    holders.erase(id);
+}
+
+size_t TitleGpuBudget::used() const {
+    size_t total = 0;
+    for (const auto& entry : holders) total += entry.second.bytes();
+    return total;
+}
+
+bool TitleGpuBudget::makeRoom(size_t bytes) {
+    while (bytes > maxBytes || used() > maxBytes - bytes) {
+        Holder* best = nullptr;
+        uint64_t bestUse = std::numeric_limits<uint64_t>::max();
+        for (auto& entry : holders) {
+            const uint64_t use = entry.second.oldest();
+            if (use < bestUse) {
+                bestUse = use;
+                best = &entry.second;
+            }
+        }
+        if (!best || !best->freeOldest()) return false;
+        evicted++;
+    }
+    return true;
 }
 
 // ---- TitleTargetPool ----
@@ -87,7 +127,44 @@ TitleTargetPool::TitleTargetPool(TitleTargetAllocator& allocator, size_t maxByte
 }
 
 TitleTargetPool::~TitleTargetPool() {
+    joinBudget(nullptr);
     clear();
+}
+
+void TitleTargetPool::joinBudget(TitleGpuBudget* newBudget) {
+    if (budget) budget->remove(budgetId);
+    budget = newBudget;
+    budgetId = 0;
+    if (!budget) return;
+    TitleGpuBudget::Holder holder;
+    holder.bytes = [this]() { return counters.bytesLive + counters.bytesIdle; };
+    holder.oldest = [this]() {
+        const size_t slot = oldestIdle();
+        return slot == std::numeric_limits<size_t>::max() ? std::numeric_limits<uint64_t>::max() : slots[slot].useOrder;
+    };
+    holder.freeOldest = [this]() {
+        const size_t slot = oldestIdle();
+        if (slot == std::numeric_limits<size_t>::max()) return false;
+        freeSlot(slot);
+        return true;
+    };
+    budgetId = budget->add(std::move(holder));
+}
+
+uint64_t TitleTargetPool::nextUse() {
+    return budget ? budget->tick() : ++useClock;
+}
+
+size_t TitleTargetPool::oldestIdle() const {
+    size_t oldest = std::numeric_limits<size_t>::max();
+    uint64_t oldestOrder = std::numeric_limits<uint64_t>::max();
+    for (size_t i = 0; i < slots.size(); i++) {
+        if (slots[i].target && !slots[i].lent && slots[i].useOrder < oldestOrder) {
+            oldest = i;
+            oldestOrder = slots[i].useOrder;
+        }
+    }
+    return oldest;
 }
 
 TitleTarget* TitleTargetPool::targetOf(size_t slot, uint64_t refGeneration) const {
@@ -95,12 +172,12 @@ TitleTarget* TitleTargetPool::targetOf(size_t slot, uint64_t refGeneration) cons
     return slots[slot].target.get();
 }
 
-void TitleTargetPool::giveBack(size_t slot, uint64_t refGeneration) {
+void TitleTargetPool::giveBack(size_t slot, uint64_t refGeneration, uint64_t useOrder) {
     if (refGeneration != generation || slot >= slots.size() || !slots[slot].lent) return;
     Slot& s = slots[slot];
     s.lent = false;
     s.lastUse = renders;
-    s.useOrder = ++useClock;
+    s.useOrder = useOrder ? useOrder : nextUse();
     counters.bytesLive -= s.bytes;
     counters.bytesIdle += s.bytes;
 }
@@ -119,14 +196,7 @@ void TitleTargetPool::freeSlot(size_t slot) {
 
 bool TitleTargetPool::evictIdleFor(size_t bytes) {
     while (counters.bytesLive + counters.bytesIdle + bytes > limit) {
-        size_t oldest = std::numeric_limits<size_t>::max();
-        uint64_t oldestOrder = std::numeric_limits<uint64_t>::max();
-        for (size_t i = 0; i < slots.size(); i++) {
-            if (slots[i].target && !slots[i].lent && slots[i].useOrder < oldestOrder) {
-                oldest = i;
-                oldestOrder = slots[i].useOrder;
-            }
-        }
+        const size_t oldest = oldestIdle();
         if (oldest == std::numeric_limits<size_t>::max()) return false;
         freeSlot(oldest);
     }
@@ -157,6 +227,8 @@ TargetRef TitleTargetPool::acquire(const TargetKey& key, std::string* error) {
         counters.reuses++;
     } else {
         const size_t bytes = allocator.bytes(key);
+        // the other holders' oldest items first; the pool's own limit stays the hard one
+        if (budget) budget->makeRoom(bytes);
         bool fits = bytes <= limit && evictIdleFor(bytes);
         // what the holders can give back (results cached across renders) becomes idle, then goes
         while (!fits && bytes <= limit && reclaim && reclaim()) fits = evictIdleFor(bytes);
@@ -208,6 +280,8 @@ void TitleTargetPool::endRender() {
         const Slot& s = slots[i];
         if (s.target && !s.lent && renders - s.lastUse >= (uint64_t)TITLE_TARGET_IDLE_RENDERS) freeSlot(i);
     }
+    // between renders what is kept fits the budget (what a live job uses stays)
+    if (budget) budget->makeRoom(0);
 }
 
 void TitleTargetPool::trim() {

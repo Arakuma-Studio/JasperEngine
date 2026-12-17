@@ -22,6 +22,7 @@
 #include "texsynth/SynthImage.h"
 #include "titleart/TitleArtAssets.h"
 #include "titleart/render/TitleArtRenderer.h"
+#include "util/Scheduler.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -118,6 +119,9 @@ namespace jasperengine::editor {
         // the renderer's counters (null before the first render)
         const titleart::RendererStats* stats() const;
         void trim();
+        // R49: seconds of the editor's Real clock without a render begun after which the renderer
+        // frees what it keeps (a timer: an idle editor draws no frames but runs its timers)
+        static constexpr double IDLE_TRIM_SECONDS = 2.0;
         // the project closed: drop the resolver and the renderer's caches, and every preview job of
         // the editor's TitlePreviewQueue first (a begun one reads the resolver)
         void reset();
@@ -137,6 +141,10 @@ namespace jasperengine::editor {
         Project* resolverProject = nullptr;
         std::filesystem::path resolverPath;
         uint64_t notReadyRenders = 0;
+        // the one pending idle-trim timer (none after a trim, nor after reset() or destruction)
+        TimerHandle idleTrimTimer;
+        uint64_t idleTrimRenders = 0;
+        void armIdleTrim();
 
         titleart::TitleArtRenderer& rendererInstance();
     };

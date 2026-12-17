@@ -22,6 +22,7 @@
 #include <chrono>
 #include <functional>
 #include <limits>
+#include <unordered_map>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -150,6 +151,7 @@ struct editor::AssetStrippingPlan::Builder::State {
     AssetStrippingPlan plan;
     AssetIndex::Roots roots;
     AssetIndex* index = nullptr;
+    std::unordered_map<Guid, std::vector<DepEdge>> overlay;
     const AssetDatabase* database = nullptr;
     fs::path projectPath;
     std::vector<std::string> queue;
@@ -194,6 +196,15 @@ struct editor::AssetStrippingPlan::Builder::State {
             }
         }
         if (!edge.targetPath.empty() && exists(edge.targetPath)) add(edge.targetPath);
+    }
+
+    void followDependencies(const Guid& guid) {
+        const auto loaded = overlay.find(guid);
+        if (loaded != overlay.end()) {
+            for (const DepEdge& edge : loaded->second) follow(edge);
+        } else {
+            for (const DepEdge& edge : index->fileEdgesOf(guid)) follow(edge);
+        }
     }
 
     // a path a shipped script builds at runtime ("/ui/icons/" .. name .. ".png") names no asset the
@@ -244,7 +255,7 @@ struct editor::AssetStrippingPlan::Builder::State {
         // is no root of a build (scene-check-presets-build-content R33)
         if (known && info.type == AssetType::Preset) return;
         if (known && AssetIndex::isReferrerType(info.type, path)) {
-            for (const DepEdge& edge : index->dependenciesOf(info.guid, 1)) follow(edge);
+            followDependencies(info.guid);
         }
         std::string extension = FileUtils::pathToUtf8(FileUtils::pathFromUtf8(path).extension());
         std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -269,6 +280,9 @@ editor::AssetStrippingPlan::Builder::Builder(Project& project) : state(std::make
     }
     s.index = &project.getAssetIndex();
     s.index->waitUntilReady();
+    // Collecting the overlay walks every loaded scene and prefab. Do it once for this
+    // plan, including when Play spreads its visits across several frames.
+    s.overlay = s.index->overlayEdges();
     s.database = &project.getAssetDatabase();
     s.projectPath = project.getProjectPath();
 
@@ -289,7 +303,7 @@ editor::AssetStrippingPlan::Builder::Builder(Project& project) : state(std::make
             s.follow(edge);
         });
     }
-    for (const DepEdge& edge : s.index->dependenciesOf(AssetIndex::projectReferrer(), 1)) s.follow(edge);
+    s.followDependencies(AssetIndex::projectReferrer());
     try {
         std::function<void(const YAML::Node&)> walk = [&](const YAML::Node& node) {
             if (node.IsScalar()) s.addLiteral(node.Scalar());

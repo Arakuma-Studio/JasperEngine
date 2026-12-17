@@ -12,13 +12,23 @@
 #include "Engine.h"
 #include "Input.h"
 #include "Log.h"
+#include "Scene.h"
+#include "audio/AudioMixer.h"
+#include "component/ScriptComponent.h"
+#include "component/Transform.h"
+#include "diag/UserReport.h"
 #include "input/InputRecorder.h"
 #include "input/InputReplay.h"
 #include "input/InputScriptRunner.h"
 #include "io/UserDataOverride.h"
+#include "manager/SceneManager.h"
+#include "native/NativeBridge.h"
 #include "player/PlayerTests.h"
 #include "script/LuaBinding.h"
+#include "script/ScriptRuntime.h"
+#include "subsystem/AudioSystem.h"
 #include "support/AllocationCounter.h"
+#include "util/Scheduler.h"
 
 #include "lua.hpp"
 
@@ -834,6 +844,74 @@ TEST(TestRunnerCore, CancelDuringARestart) {
     EXPECT_TRUE(runner.result().cases.empty()) << "a cancelled case is not reported";
 }
 
+// The launch scene already made a persistent layer before the first case asked for a fresh VM.
+TEST(TestRunnerCore, ANewPersistentSingletonGetsItsFirstUpdateAfterPlayerReset) {
+    Scene scene;
+    struct Cleanup {
+        Scene* scene;
+        std::string folder;
+        double fixed = Engine::getFixedDeltatime();
+        ~Cleanup() {
+            LuaBinding::cleanupLuaScripts(scene);
+            SceneManager::destroyPersistentScene();
+            if (!folder.empty()) player::PlayerSession::end(folder, false);
+            Engine::setFixedDeltatime(fixed);
+        }
+    } cleanup{&scene, {}};
+    ASSERT_NE(SceneManager::ensurePersistentScene(), nullptr);
+    std::string error;
+    ASSERT_TRUE(player::PlayerSession::begin(CaseSpec(), "run-persistent", 1, cleanup.folder, error)) << error;
+
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    const char code[] = R"(
+local Keeper = {}
+function Keeper:init()
+    if GameObject.persistSingleton(self) ~= self then return end
+    Native.setMock("KeeperTeardown", { token = function() return "done" end })
+    RegisterEngineEvent(self, "onUpdate")
+end
+function Keeper:onUpdate() keeperUpdates = (keeperUpdates or 0) + 1 end
+function Keeper:onDestroy()
+    local token = Native.call("KeeperTeardown", "token")
+    if token == "done" then assert(File.appendText("data://destroy.txt", token)) end
+    Timer.after(0, function() error("timer from onDestroy") end)
+end
+return Keeper
+)";
+    ASSERT_EQ(luaL_loadbuffer(L, code, sizeof(code) - 1, "@Keeper.lua"), LUA_OK) << lua_tostring(L, -1);
+    LuaBinding::setScriptChunk(L, "Keeper.lua", -1);
+    lua_pop(L, 1);
+    ScriptRuntime::awakeScene(&scene);
+    const Entity keeper = scene.createUserEntity();
+    scene.addComponent<Transform>(keeper, {});
+    ScriptEntry entry;
+    entry.type = ScriptType::LUA;
+    entry.path = "Keeper.lua";
+    entry.className = "Keeper";
+    entry.enabled = true;
+    ScriptComponent scripts;
+    scripts.scripts.push_back(entry);
+    scene.addComponent<ScriptComponent>(keeper, scripts);
+    LuaBinding::initializeLuaScripts(&scene, {keeper});
+    SceneManager::flushPersistentMoves();
+    ASSERT_FALSE(scene.isEntityCreated(keeper));
+    ASSERT_NE(SceneManager::getPersistentScene(), nullptr);
+    ScriptRuntime::flushStarts();
+    Engine::onUpdate.call();
+    lua_getglobal(L, "keeperUpdates");
+    EXPECT_EQ(lua_tointeger(L, -1), 1);
+    lua_pop(L, 1);
+
+    // Its mock and its sandbox must last through onDestroy, but timers created there must not.
+    player::PlayerSession::end(cleanup.folder, true);
+    EXPECT_EQ(SceneManager::getPersistentScene(), nullptr);
+    EXPECT_TRUE(Scheduler::game().pending().empty());
+    const auto marker = std::filesystem::path(cleanup.folder) / "destroy.txt";
+    ASSERT_TRUE(std::filesystem::exists(marker));
+    EXPECT_EQ(std::filesystem::file_size(marker), 4u) << "onDestroy should run once";
+}
+
 // R24, R25: a player's case starts from a new Lua state in a data:// sandbox of its own; nothing the
 // earlier case left in Lua reaches it, and the sandbox goes with the case
 TEST(TestRunnerCore, PlayerSessionsStartFromAFreshLuaStateInASandbox) {
@@ -885,6 +963,69 @@ end)
     EXPECT_NE(std::filesystem::path(host.folders[1]).generic_string().find(".jasper-test-runs/run-test/2"), std::string::npos) << host.folders[1];
     EXPECT_FALSE(std::filesystem::exists(host.folders[0])) << "the sandbox goes with its case";
     EXPECT_TRUE(getUserDataOverride().empty()) << "data:// is the game's again after the run";
+}
+
+TEST(TestRunnerCore, PlayerCasesReleasePendingCallbacksAndRestartTheMixer) {
+    struct Restore {
+        double fixed = Engine::getFixedDeltatime();
+        std::string folder;
+        ~Restore() {
+            if (!folder.empty()) player::PlayerSession::end(folder, false);
+            Engine::setFixedDeltatime(fixed);
+            AudioMixer::unload();
+        }
+    } restore;
+    std::string error;
+    const char* mixer = R"({
+        "format": "jasperengine.mixer",
+        "groups": [{"id":"00000001", "name":"Master"}, {"id":"00000002", "name":"SFX", "parent":"00000001"}],
+        "snapshots": [{"name":"Normal", "values":{"00000002/volume":-3}},
+                      {"name":"GameEffects", "values":{"00000002/volume":-12}}],
+        "startSnapshot": "Normal"
+    })";
+    ASSERT_TRUE(AudioMixer::loadFromText(mixer, "test.mixer", &error)) << error;
+    // The start scene also runs before the first case, without a preceding end().
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    ASSERT_EQ(luaL_dostring(L, "Timer.after(1, function() error('launch') end)"), LUA_OK) << lua_tostring(L, -1);
+    Scheduler& scheduler = Scheduler::game();
+    ASSERT_TRUE(player::PlayerSession::begin(CaseSpec(), "run-audio", 1, restore.folder, error)) << error;
+    EXPECT_TRUE(scheduler.pending().empty());
+    L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    const char* setup = R"(
+        Timer.after(0.35, function() error("old timer") end)
+        Timer.run(function() Timer.waitFrames(10) end)
+        Native.on("Example", "ready", function() end)
+        Crash.beginReport(function() end)
+        assert(AudioMixer.transitionTo("GameEffects", 0))
+        AudioMixer.getGroup("SFX").mute = true
+        AudioListener.volume = 0.25
+        AudioListener.pause = true
+        AudioSystem.pauseAll()
+    )";
+    ASSERT_EQ(luaL_dostring(L, setup), LUA_OK) << lua_tostring(L, -1);
+    EXPECT_EQ(scheduler.pending().size(), 2u);
+    EXPECT_EQ(NativeBridge::getStats().handlers, 1u);
+    EXPECT_TRUE(diag::userreport::wantsCapture());
+    EXPECT_TRUE(AudioMixer::getGroupMute("SFX"));
+    EXPECT_EQ(AudioMixer::getCurrentSnapshot(), "GameEffects");
+    player::PlayerSession::end(restore.folder, false);
+    EXPECT_TRUE(scheduler.pending().empty());
+    EXPECT_EQ(NativeBridge::getStats().handlers, 0u);
+    EXPECT_FALSE(diag::userreport::wantsCapture());
+
+    ASSERT_TRUE(player::PlayerSession::begin(CaseSpec(), "run-audio", 2, restore.folder, error)) << error;
+    EXPECT_EQ(AudioMixer::getCurrentSnapshot(), "Normal");
+    EXPECT_FALSE(AudioMixer::getGroupMute("SFX"));
+    EXPECT_FALSE(AudioMixer::isMasterPaused());
+    EXPECT_FALSE(AudioSystem::isListenerPaused());
+    EXPECT_FLOAT_EQ(AudioSystem::getGlobalVolume(), 1.0f);
+    L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    ASSERT_EQ(luaL_dostring(L, "Timer.after(0, function() fired = true end)"), LUA_OK) << lua_tostring(L, -1);
+    EXPECT_EQ(scheduler.process(TimeDomain::Game), 1u);
+    ASSERT_EQ(luaL_dostring(L, "assert(fired)"), LUA_OK) << lua_tostring(L, -1);
 }
 
 TEST(TestRunnerBench, FrameOverhead) {

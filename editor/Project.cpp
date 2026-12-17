@@ -43,6 +43,7 @@
 #include "subsystem/AudioSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "component/ButtonComponent.h"
+#include "component/RectTransformComponent.h"
 #include "component/TextComponent.h"
 #include "pixelart/BitmapFont.h"
 #include "component/MeshPolygonComponent.h"
@@ -8141,6 +8142,12 @@ bool editor::Project::restorePlaySnapshot(SceneProject* sceneProject) {
         // A script can destroy entities while playing and the decode recreates them, but
         // only the tracked list makes them visible to the editor again
         for (Entity entity : restored) {
+            // Decoding a changed size or position marks it as a manual edit. The snapshot already
+            // holds the offsets. Recomputing them from its project-sized rect in the Game view
+            // would bake the difference between the two canvases into the next save.
+            if (auto* layout = sceneProject->scene->findComponent<RectTransformComponent>(entity)) {
+                layout->needUpdateAnchorOffsets = false;
+            }
             auto it = std::find(sceneProject->entities.begin(), sceneProject->entities.end(), entity);
             if (it != sceneProject->entities.end()) {
                 insertAt = std::distance(sceneProject->entities.begin(), it) + 1;

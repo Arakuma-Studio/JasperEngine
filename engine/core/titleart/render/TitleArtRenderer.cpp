@@ -454,6 +454,7 @@ std::unique_ptr<TitleRenderJob> TitleArtRenderer::begin(const RenderRequest& req
 #endif
     planner.state()->job = job.get();
     job->keepAlive(planner.state());
+    job->keepAlive(svc.jobsAlive);
     job->resultSplits().liveInputsUsed = planner.liveInputsUsed;
     // a request that draws nothing (an empty region) still reports what planning found
     if (job->passesTotal() == 0 && job->done()) {
@@ -476,8 +477,29 @@ const RendererStats& TitleArtRenderer::stats() const {
 }
 
 void TitleArtRenderer::trim() {
-    impl->services.cache.clear();
-    impl->services.pool.trim();
+    TitleRenderServices& svc = impl->services;
+    svc.cache.clear();
+    svc.pool.trim();
+    // a job's 3D steps read the 3D renderer's cubes and meshes between frames
+    if (!svc.anyJobAlive() && svc.trim3D) svc.trim3D();
+}
+
+bool TitleArtRenderer::trimIfIdle() {
+    if (impl->services.anyJobAlive()) return false;
+    trim();
+    return true;
+}
+
+uint64_t TitleArtRenderer::rendersBegun() const {
+    return impl->counters.renders;
+}
+
+size_t TitleArtRenderer::keptGpuBytes() const {
+    return impl->services.budget->used();
+}
+
+const std::shared_ptr<TitleGpuBudget>& TitleArtRenderer::gpuBudget() const {
+    return impl->services.budget;
 }
 
 void TitleArtRenderer::setContentProvider(std::shared_ptr<TitleContentProvider> provider) {

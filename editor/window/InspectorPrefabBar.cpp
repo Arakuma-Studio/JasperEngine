@@ -10,6 +10,7 @@
 #include "InspectorWindow.h"
 #include "util/TextFit.h"
 #include "component/PrefabComponent.h"
+#include "math/Curve.h"
 #include "pose/PoseEditSession.h"
 
 #include "external/IconsFontAwesome6.h"

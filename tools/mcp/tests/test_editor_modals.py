@@ -128,8 +128,13 @@ SITES = {
     ("window/TestRunnerWindow.cpp", "Create Test Script##TestRunner"): "not driven: the Test Runner window's Create menu opens it; an agent writes Tests/<name>.test.lua as a file",
     ("lighting/LightingWindow.cpp", "Clear Baked Data?##lighting"): "not driven: the Lighting window's Bake menu opens it when the scene has baked data; bake_lighting mode clear does the same for agents",
 }
-# InspectorWindow's error boxes share one shape: they open when a file picker's answer is refused
-INSPECTOR_BOXES = 11
+# The Inspector's error boxes open when a file picker's answer is refused.
+INSPECTOR_BOXES = {
+    "window/InspectorWindow.cpp": 5,
+    "window/InspectorWindowPropertyRow.cpp": 3,
+    "window/InspectorWindowComponents.cpp": 2,
+    "window/InspectorWindowRenderers.cpp": 1,
+}
 
 
 async def dialog(ed: Editor):
@@ -206,7 +211,7 @@ async def test_sites_table_is_complete(ed: Editor):
     listed: dict[str, int] = {}
     for (rel, _title) in SITES:
         listed[rel] = listed.get(rel, 0) + 1
-    listed["window/InspectorWindow.cpp"] = INSPECTOR_BOXES
+    listed.update(INSPECTOR_BOXES)
     ed.check_eq(dict(sorted(found.items())), dict(sorted(listed.items())), "every modal site is in the table, with its count")
     # the spec's 71 sites, S36's Placeholder Sound and the Model Import prompt (73); the project
     # window's folder prompt and its three nested boxes became one name dialog (errors inline), and
