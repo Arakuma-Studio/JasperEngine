@@ -691,6 +691,7 @@ bool editor::Exporter::runPrebuilt() {
     target.executable = fs::relative(getResult().executable, stagingDir, ec).generic_string();
     target.flavour = config.developmentBuild || config.buildType == "Debug" ? "development" : "release";
     std::vector<std::string> findings;
+    target.protection = protection.get();
     publish::validatePayload(stagingDir, target, findings);
     for (const std::string& finding : findings) {
         // an unsigned macOS build is the W-MAC-UNSIGNED warning here; publish refuses it

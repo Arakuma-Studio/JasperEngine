@@ -16,6 +16,7 @@
 #include "bundle/BundlePack.h"
 #include "bundle/BundlePackWriter.h"
 #include "bundle/BundleSigning.h"
+#include "bundle/ContentKeyRoutine.h"
 #include "bundle/ContentKeyVault.h"
 #include "bundle/ContentKeyVaultWriter.h"
 #include "bundle/ContentProtection.h"
@@ -371,6 +372,51 @@ TEST(ContentKeyVault, CertificateBindingOpensOnlyWithAnAllowedCertificate) {
     EXPECT_FALSE(holds(block, upload.data(), 32));
     for (uint32_t e = 0; e < 2; e++)
         for (const jb::CipherKey& share : blockShares(context, keys[0], e, e == 0 ? upload : play)) EXPECT_FALSE(holds(block, share.data(), 32));
+}
+
+TEST(ContentKeyVault, AndroidUsesTheInstalledCertificateOnlyWhenTheBuildIsBound) {
+    const BundleContentKey key = makeKey(5);
+    jb::CertificateDigest installed{}, other{};
+    installed.fill(0x49);
+    other.fill(0x52);
+    std::string error;
+    const auto player = makeContext(42, key, "android-x64-gles3-release");
+    const auto block = vaultwriter::encodeKeyBlock(player, {key}, {});
+    jb::ContentKeyVault prebuilt;
+    ASSERT_TRUE(prebuilt.loadBlock(player, block, installed, error)) << error;
+    EXPECT_TRUE(cipherIsKey(prebuilt.projectCipher(player.packKeyId), key.key));
+
+    // Register the writer's operations just as a Compile game's content_keys.cpp does.
+    const auto context = makeContext(42, key, "");
+    for (bool bound : {false, true}) {
+        std::vector<jb::CertificateDigest> allowed;
+        if (bound) allowed.push_back(installed);
+        const auto routine = vaultwriter::generateKeyRoutine(context, {key}, allowed);
+        ASSERT_EQ(routine.entries.size(), 1u);
+        ASSERT_EQ(routine.bound, bound);
+        static const vaultwriter::RoutineEntry* entry = nullptr;
+        entry = &routine.entries.front();
+        struct ResetRoutine {
+            ~ResetRoutine() {
+                jb::setCompiledKeyRoutine(nullptr, nullptr, 0, false);
+                entry = nullptr;
+            }
+        } reset;
+        jb::setCompiledKeyRoutine([](uint32_t, uint8_t* out) {
+            const auto bytes = vaultwriter::runEntry(*entry);
+            std::copy(bytes.begin(), bytes.end(), out);
+        }, &entry->keyId, 1, routine.bound);
+        for (const auto& certificate : {installed, other, jb::CertificateDigest{}}) {
+            jb::ContentKeyVault compiled;
+            ASSERT_TRUE(compiled.load(context, {}, certificate, error)) << error;
+            const auto cipher = compiled.projectCipher(context.packKeyId);
+            if (bound && certificate != installed) {
+                EXPECT_EQ(cipher, nullptr);
+            } else {
+                EXPECT_TRUE(cipherIsKey(cipher, key.key));
+            }
+        }
+    }
 }
 
 TEST(ContentKeyVault, SealedKeysOpenAfterARotation) {

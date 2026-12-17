@@ -643,7 +643,6 @@ bool editor::Exporter::prepareProtection(BuildMethod method) {
         package.keystoreAlias = android.keystoreAlias;
         package.keystorePassword = config.keystorePassword;
         package.keyPassword = config.keyPassword;
-        package.workDir = config.targetDir / "android-signing";
         std::vector<BuildWarning> warnings;
         jasperengine::bundle::CertificateDigest own{};
         bool bound = false;
