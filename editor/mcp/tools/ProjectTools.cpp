@@ -624,8 +624,9 @@ void switchProjectTool(const CallPtr& call, bool create) {
     App* appPtr = &app;
     call->waitUntil([switchState, appPtr]() {
         if (switchState->ran) return !appPtr->isProjectLoading();
-        // The App drops a request made while another one is pending
-        return !appPtr->isProjectLoading() &&
+        // The switch runs before the next frame. A slow draw can outlast the
+        // grace period for a dropped request while this one is still queued.
+        return !appPtr->isProjectLoading() && !appPtr->hasPendingProjectChange() &&
                std::chrono::steady_clock::now() - switchState->requested > std::chrono::seconds(10);
     }, static_cast<int>(timeoutSeconds * 1000.0), [call, switchState, create, path, saved](bool timedOut) {
         McpContext& ctx = call->ctx();
