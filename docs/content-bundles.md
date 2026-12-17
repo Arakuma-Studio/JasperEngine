@@ -624,6 +624,14 @@ overrides it for one call):
 
 ## Compatibility between bundles
 
+On Android, export the player and its downloads with the same **Android ETC2 Fallback** setting.
+When the player uses the `android_etc2` texture index, a bundle with only `mobile` textures
+gets `wrong_platform`. At startup the fallback index can be selected before the graphics
+driver reports ASTC support. Bundles without cooked textures work with either index.
+New catalogs list the texture families so `Bundles.compare` can report a mismatch before
+download. With an older catalog, check `Bundles.info(path).compatible` after downloading.
+Both mount modes check the file itself.
+
 Files need no rule: a bundle always holds its own copy of every file it uses, so nothing it needs
 goes missing, and the newest copy is the one read. Lua modules shared between bundles need one:
 a menu exported in June may have changed a module that a minigame exported in March still calls.

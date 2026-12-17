@@ -733,6 +733,54 @@ TEST_F(BundleRuntimeTest, StartupProtectionDisablesABundleThatFailsTwoStarts) {
     EXPECT_TRUE(std::filesystem::exists(folder() / "base-fixed.jbundle"));
 }
 
+// R25: only the Android index the player reads can supply a downloaded texture.
+TEST_F(BundleRuntimeTest, AndroidChecksTheTextureFamilyInUseBeforeMounting) {
+    struct ResetProvider {
+        ~ResetProvider() { CookedTextures::setProvider(nullptr, ""); }
+    } reset;
+    auto provider = [](const std::string&, CookedTextureEntry&) { return false; };
+    CookedTextures::setProvider(provider, "android_etc2");
+    BundleManifest base = baseManifest();
+    base.platform = "android";
+    base.textureFamilies = {"mobile", "android_etc2"};
+    makeBuild({{"assets/menu.txt", "embedded"}}, base);
+    BundleStartOptions options;
+    options.folder = folder();
+    options.engineHooks = false;
+    options.capabilities = capabilities();
+    options.capabilities->platform = "android";
+    options.capabilities->textureFamilies = base.textureFamilies;
+    ASSERT_TRUE(BundleRuntime::start(options).active);
+
+    TestBundleSpec game = spec("game", 200, {{"assets/game.txt", "game"}});
+    game.manifest.platform = "android";
+    game.manifest.textureFamilies = {"mobile"};
+    writeBundle("game.jbundle", game);
+    const std::string path = "data://bundles/game.jbundle";
+    BundleFileInfo info;
+    ASSERT_FALSE(Bundles::info(path, info));
+    EXPECT_FALSE(info.compatible);
+    EXPECT_NE(info.reason.find("android_etc2"), std::string::npos);
+    EXPECT_EQ(Bundles::mountNow(path, {}).error.code, "wrong_platform");
+    EXPECT_EQ(Bundles::mountNow(path, whenMountedOption()).error.code, "wrong_platform");
+    EXPECT_EQ(content("asset://game.txt"), "<unreadable>");
+
+    BundleRuntime::end();
+    ASSERT_TRUE(BundleRuntime::start(options).active);
+    EXPECT_EQ(statusOf("game"), "wrong_platform");
+    EXPECT_EQ(statusOf("base"), "active");
+    EXPECT_EQ(content("asset://game.txt"), "<unreadable>");
+    CookedTextures::setProvider(provider, "mobile");
+    ASSERT_FALSE(Bundles::info(path, info));
+    EXPECT_TRUE(info.compatible);
+    CookedTextures::setProvider(provider, "android_etc2");
+    game.manifest.textureFamilies.push_back("android_etc2");
+    game.manifest.buildStamp++;
+    writeBundle("both.jbundle", game);
+    ASSERT_FALSE(Bundles::mountNow("data://bundles/both.jbundle", whenMountedOption()).error);
+    EXPECT_EQ(content("asset://game.txt"), "game");
+}
+
 // R66: a signed catalog compared with what is installed; an unsigned one is refused
 TEST_F(BundleRuntimeTest, CompareReadsASignedCatalogAgainstWhatIsInstalled) {
     makeBuild({{"assets/menu.txt", "embedded"}});
@@ -755,7 +803,8 @@ TEST_F(BundleRuntimeTest, CompareReadsASignedCatalogAgainstWhatIsInstalled) {
         return out;
     };
     catalog.entries = {entry("base", 500, "1.15"), entry("mini", 300, "1.15"), entry("next", 900, "2.0"), entry("other", 100, "1.15"),
-                       entry("gamma", 400, "1.15")};
+                       entry("gamma", 400, "1.15"), entry("phone", 600, "1.15")};
+    catalog.entries.back().textureFamilies = {"mobile"};
     const std::string text = catalog.toJson();
     std::vector<uint8_t> file = encodeCatalogFile(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()), 0, CipherNonce{});
     const std::vector<uint8_t> unsignedFile = file;
@@ -771,6 +820,7 @@ TEST_F(BundleRuntimeTest, CompareReadsASignedCatalogAgainstWhatIsInstalled) {
                                                            {"mini", "up_to_date"},
                                                            {"next", "incompatible:needs_app_update"},
                                                            {"other", "not_installed"},
+                                                           {"phone", "incompatible:wrong_platform"},
                                                            {"gamma", "installed_unusable:wrong_platform"}}));
     for (const BundleCompareRow& row : rows) {
         // one download target per build, beside the file in use (R31)
@@ -789,7 +839,7 @@ TEST_F(BundleRuntimeTest, CompareReadsASignedCatalogAgainstWhatIsInstalled) {
     EXPECT_EQ(Bundles::compare(unsignedFile, rows).code, "bad_signature");
     ASSERT_TRUE(testsupport::writeTestFile(dir.path() / "catalog.jcatalog", file));
     EXPECT_FALSE(Bundles::compareFile("data://catalog.jcatalog", rows));
-    EXPECT_EQ(rows.size(), 5u);
+    EXPECT_EQ(rows.size(), 6u);
 }
 
 // R19 When Mounted: a newer base mounted while the game runs serves its copies at once (the
