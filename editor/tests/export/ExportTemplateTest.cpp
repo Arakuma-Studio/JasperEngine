@@ -8,7 +8,9 @@
 
 #include "Exporter.h"
 #include "Project.h"
+#include "bundle/BundleExport.h"
 #include "pool/ShaderPool.h"
+#include "util/Sha256.h"
 #include "util/ShaderHeaderBuilder.h"
 
 #include "support/ExporterTestAccess.h"
@@ -141,6 +143,48 @@ TEST(ExportTemplate, AndroidCompileShipsItsShadersAsFiles) {
     EXPECT_NE(TestTempDir::read(header), emptyHeader) << "a Header build after it embeds them again";
     EXPECT_TRUE(filesWith(tree / "shaders", ".sdat").empty());
     EXPECT_TRUE(filesWith(assets, ".sdat").empty()) << "and ships none of the Android build's files";
+}
+
+TEST(ExportTemplate, AndroidCompileIndexesTheShadersOfItsEmbeddedBundles) {
+    TestTempDir dir("embedded-shaders");
+    TestTempDir::write(dir / "game/project.yaml", "name: EmbeddedShaders\nassetsDir: assets\nluaDir: scripts\n");
+    TestTempDir::write(dir / "game/assets/readme.txt", "assets");
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir / "game", false));
+    const fs::path tree = dir / "tree";
+    const std::set<ShaderKey> keys = {ShaderPool::getShaderKey(ShaderType::MESH, 0)};
+    std::string error;
+    Exporter control;
+    ASSERT_TRUE(ExporterTestAccess::buildShaders(control, &project, dir / "plain", {ShaderBackend::GLES3}, keys, true, error)) << error;
+    const auto files = filesWith(dir / "plain/project/assets/shaders", ".sdat");
+    ASSERT_FALSE(files.empty());
+
+    // The individual cook supplies the names. The manifest must hash the final build's copy.
+    std::vector<CookedBundle> embedded(1);
+    embedded[0].manifest.name = "base";
+    embedded[0].manifest.base = true;
+    embedded[0].manifest.shaderLanguage = "glsl300es";
+    embedded[0].contentDir = dir / "individual";
+    for (const std::string& name : files)
+        TestTempDir::write(embedded[0].contentDir / "assets/shaders" / name, "individual cook");
+    auto combined = std::make_shared<BundleCook>();
+    combined->base = true;
+    combined->bundleOnly = false;
+    combined->names = {"base"};
+    Exporter exporter;
+    ASSERT_TRUE(ExporterTestAccess::buildShaders(exporter, &project, tree, {ShaderBackend::GLES3}, keys, true, error, combined, &embedded)) << error;
+    EXPECT_EQ(TestTempDir::read(tree / "shaders/glsl300es.h"), TestTempDir::read(dir / "plain/shaders/glsl300es.h"));
+    EXPECT_EQ(filesWith(tree / "project/assets/shaders", ".sdat"), files);
+    const auto manifest = nlohmann::json::parse(TestTempDir::read(tree / "project/content/bundles/base.json"));
+    EXPECT_EQ(manifest.at("shaderLanguage"), "glsl300es");
+    for (const std::string& name : files) {
+        const std::string path = "assets/shaders/" + name;
+        ASSERT_TRUE(manifest.at("files").contains(path)) << path;
+        std::string sha;
+        ASSERT_TRUE(sha256File(tree / "project" / path, sha));
+        EXPECT_EQ(manifest.at("files").at(path).at("sha256"), sha);
+    }
 }
 
 }  // namespace ExportTemplateTest_cpp
