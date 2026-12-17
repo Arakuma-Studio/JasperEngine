@@ -67,7 +67,7 @@ namespace {
     // `shaders`: where the content root holds the shaders (an Android Compile build's assets root is
     // its asset root: shaders/)
     void checkContent(const Content& content, const std::string& where, std::vector<std::string>& findings,
-                      const std::string& shaders = "assets/shaders/") {
+                      const std::string& shaders = "assets/shaders/", bool protectedAndroid = false) {
         std::string text;
         if (!content.read("content-manifest.json", text)) {
             findings.push_back("missing " + where + "content-manifest.json");
@@ -81,8 +81,9 @@ namespace {
         }
         if (manifest.allowPlayerMismatch)
             findings.push_back("built with --allow-player-mismatch (player " + manifest.playerId + " is of another engine version): build it again");
+        if ((manifest.method == "prebuilt" || protectedAndroid) && !content.exists("game.json"))
+            findings.push_back("missing " + where + "game.json");
         if (manifest.method == "prebuilt") {
-            if (!content.exists("game.json")) findings.push_back("missing " + where + "game.json");
             const std::string start = "scenes/" + std::to_string(manifest.startScene) + ".jscn";
             if (!content.exists(start)) findings.push_back("missing start scene " + where + start);
         }
@@ -232,7 +233,7 @@ namespace {
                 out.assign(bytes.begin(), bytes.end());
                 return true;
             }};
-        checkContent(content, where + "!", findings);
+        checkContent(content, where + "!", findings, "assets/shaders/", true);
     }
 
     void checkAndroid(const fs::path& apk, const std::string& relative, const ValidationTarget& target, std::vector<std::string>& findings) {
@@ -297,6 +298,7 @@ namespace {
             }};
         if (target.protection || (!content.exists("content-manifest.json") && content.exists("content.jpak"))) {
             if (content.exists("content-manifest.json")) findings.push_back(relative + "!" + assets + "content-manifest.json must be protected");
+            if (content.exists("game.json")) findings.push_back(relative + "!" + assets + "game.json must be protected");
             checkAndroidPack(zip, assets, relative, content, target.protection, findings);
         } else {
             checkContent(content, relative + "!" + assets, findings, assets == assetsRoot ? "shaders/" : "assets/shaders/");

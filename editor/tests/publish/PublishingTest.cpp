@@ -244,10 +244,6 @@ TEST(PayloadValidator, AndroidLibrariesAreStoredAnd16KAligned) {
     EXPECT_TRUE(hasFinding(findings, "1 native library is compressed and 1 stored")) << join(findings);
 }
 
-// S103 R6: an Android Compile build's library reads its content at the assets root, as a Gradle-built
-// game does; the check looks there (red before: "missing assets/game/content-manifest.json"). Its
-// shaders are files there too, in shaders/, where shader:// reads them (red before: the check looked
-// for assets/shaders/ below the assets root)
 TEST(PayloadValidator, AndroidChecksTheManifestInsideProtectedPlayerAndCompilePackages) {
     TestTempDir scratch("protected-payload");
     BuildProtection protection;
@@ -296,8 +292,8 @@ TEST(PayloadValidator, AndroidChecksTheManifestInsideProtectedPlayerAndCompilePa
             std::string error;
             std::vector<BundlePackInput> inputs;
             inputs.push_back({"content-manifest.json", {}, {text.begin(), text.end()}});
-            if (layout.prebuilt) inputs.push_back({"game.json", {}, {'{', '}'}});
             if (complete) {
+                inputs.push_back({"game.json", {}, {'{', '}'}});
                 inputs.push_back({"scenes/1.jscn", {}, {'s'}});
                 inputs.push_back({"assets/shaders/mesh_glsl300es.sdat", {}, {'s'}});
             }
@@ -334,6 +330,7 @@ TEST(PayloadValidator, AndroidChecksTheManifestInsideProtectedPlayerAndCompilePa
                 target.verifyApk = [](const fs::path&, std::string&) { return false; };
                 target.dumpBadging = [](const fs::path&, std::string& out) { out = "application-debuggable"; return true; };
                 EXPECT_FALSE(validatePayload(payload.path(), target, findings));
+                EXPECT_TRUE(hasFinding(findings, "game.json")) << join(findings);
                 EXPECT_TRUE(hasFinding(findings, "missing scene")) << join(findings);
                 EXPECT_TRUE(hasFinding(findings, "missing shader")) << join(findings);
                 EXPECT_TRUE(hasFinding(findings, "missing notice")) << join(findings);
@@ -361,6 +358,10 @@ TEST(PayloadValidator, AnUnreadableAndroidPackDoesNotStandInForAManifest) {
     EXPECT_TRUE(hasFinding(findings, "game.apk!assets/content.jpak:")) << join(findings);
 }
 
+// S103 R6: an Android Compile build's library reads its content at the assets root, as a Gradle-built
+// game does; the check looks there (red before: "missing assets/game/content-manifest.json"). Its
+// shaders are files there too, in shaders/, where shader:// reads them (red before: the check looked
+// for assets/shaders/ below the assets root)
 TEST(PayloadValidator, AndroidCompileBuildsHoldTheirContentAtTheAssetsRoot) {
     TestTempDir dir("payload");
     player::ContentManifest manifest;
