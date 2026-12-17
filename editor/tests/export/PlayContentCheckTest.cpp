@@ -37,6 +37,8 @@ namespace {
             dir.write("assets/textures/used_by_lua.png", "png");
             dir.write("assets/textures/computed_1.png", "png");
             dir.write("assets/dev/debug.png", "png");
+            dir.write("assets/Audio/Music/Menu/Main3.ogg", "music");
+            dir.write("scripts/Audio.lua", "local MUSIC = 'Audio/Music/'\nreturn { MUSIC .. 'Menu/Main3.ogg' }\n");
             dir.write("scripts/Loader.lua", "local t = Texture('textures/used_by_lua.png')\nlocal n = 'textures/computed_' .. 1\n");
         }
 
@@ -120,6 +122,7 @@ TEST_F(PlayContentCheckTest, WarningNamesReasonAndTraceback) {
     gameLoads("textures/computed_1.png");
     gameLoads("dev/debug.png");
     gameLoads("textures/used_by_lua.png");
+    gameLoads("Audio/Music/Menu/Main3.ogg");
     StrippedAssets::noteLoad("textures/computed_1.png");   // the editor's own read: not checked
     const std::vector<PlayContentLoad> loads = check.loads();
     ASSERT_EQ(loads.size(), 2u);

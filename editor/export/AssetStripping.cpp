@@ -9,6 +9,7 @@
 #include "asset/AssetRefSchema.h"
 #include "asset/AssetTypes.h"
 #include "asset/TextReferences.h"
+#include "bundle/BundleClosure.h"
 #include "cook/BuildReport.h"
 #include "media/VideoFormats.h"
 #include "pixelart/BitmapFont.h"
@@ -267,7 +268,12 @@ struct editor::AssetStrippingPlan::Builder::State {
         if ((known && info.type == AssetType::Script) || extension == ".json") {
             std::string text;
             if (assetio::readFile(projectPath / FileUtils::pathFromUtf8(path), text)) {
-                for (const std::string& literal : TextReferences::scanStringLiterals(text, extension == ".lua")) addLiteral(literal);
+                // Check Build Content in Play and a plain build must see the same fixed Lua
+                // paths as a bundle. The index handles paths with a runtime part separately.
+                const bool lua = extension == ".lua";
+                const auto literals = lua && text.find("..") != std::string::npos
+                    ? defaultLuaPaths(text).literals : TextReferences::scanStringLiterals(text, lua);
+                for (const std::string& literal : literals) addLiteral(literal);
             }
         }
         for (const std::string& file : bitmapFontFiles(path, roots.assetsDir)) add(file);
