@@ -793,6 +793,12 @@ public:
      read on the cache's IO thread and loaded when the program is published, inside the frame's
      publishing budget, which also holds a miss's `glGetProgramBinary`. A binary the driver refuses
      (link status false) is removed, the program compiled from source, and that is logged once.
+   - **Android emulator** (API 34 x86_64, SwiftShader on ANGLE 2.1.17841, 5fa2e61da947).
+     UnifiedLighting reached ready twice and both launches compiled all 53 programs. The GL
+     translator advertises format 0x93a6. In a separate diagnostic, reloading the first five
+     binaries in memory on the same context gave a false link status on both launches. The
+     `gl_no_program_binary` rule for that renderer and driver avoids the failed loads and writes.
+     Other driver versions and physical devices retain the normal capability check.
    - **Vulkan**: the pipeline cache S32 made follows the same setting (off: none
      made, no file), the same cap, and the removal of other devices' files.
    - **Storage** (`render/ShaderBinaryCache.h`): `<cache path>/shadercache/<backend>-<hash of the

@@ -131,6 +131,16 @@ TEST(GpuQuirks, SoftwareGlRuleMatchesExactlySokolsRenderers){
     EXPECT_EQ(activeOn("llvmpipe (LLVM 15.0.7, 256 bits)", "gles3").size(), 3u);
 }
 
+TEST(GpuQuirks, OnlyTheAffectedAndroidTranslatorSkipsProgramBinaries){
+    const char* renderer = "Android Emulator OpenGL ES Translator (ANGLE (Google, Vulkan 1.2.0 "
+                           "(SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver-5.0.0))";
+    const char* driver = "OpenGL ES 3.1 (OpenGL ES 3.1.0 (ANGLE 2.1.17841 git hash: 5fa2e61da947))";
+    EXPECT_EQ(activeOn(renderer, "gles3", driver).count("gl_no_program_binary"), 1u);
+    EXPECT_EQ(activeOn(renderer, "gles3", "ANGLE 2.1.17842 git hash: 5fa2e61da947").count("gl_no_program_binary"), 0u);
+    EXPECT_EQ(activeOn("Adreno (TM) 650", "gles3", driver).count("gl_no_program_binary"), 0u);
+    EXPECT_EQ(activeOn(renderer, "glcore", driver).count("gl_no_program_binary"), 0u);
+}
+
 // AC16: driver and OS ranges compare numbers, component-wise
 TEST(GpuQuirks, DriverAndOsRangesCompareNumbers){
     std::vector<GpuQuirks::Rule> rules;
@@ -168,7 +178,7 @@ TEST(GpuQuirks, EmbeddedTableIsValid){
     EXPECT_EQ(GpuQuirks::embeddedJson(), readRepoFile("engine/core/device/gpu_quirks.json"))
         << "run tools/device/convert_forge_gpu_data.py --embed";
     const std::vector<GpuQuirks::Rule>& rules = GpuQuirks::builtInRules();
-    ASSERT_EQ(rules.size(), 3u) << "the three S32 decisions (D8)";
+    ASSERT_EQ(rules.size(), 4u) << "the four S32 rules";
     const std::vector<std::string> problems = ruleProblems(rules);
     for (const std::string& problem : problems)
         ADD_FAILURE() << problem;
