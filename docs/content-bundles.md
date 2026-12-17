@@ -406,7 +406,7 @@ function BundleMenu:download(row, onMounted)
         owner = self,
         -- a request's default timeout (Http.timeout, 30 s) is for the whole download: a 40 MB
         -- minigame on a slow link needs longer. No limit, and a broken download resumes next time
-        timeout = 0, resume = true, keepPartial = true,
+        timeout = 0, resume = true, keepPartial = true, expectedSha256 = row.sha256,
         onProgress = function(req, received, total)
             if total > 0 then self.progress = received / total end
         end,
@@ -487,8 +487,10 @@ return BundleMenu
 ```
 
 `Bundles.mount` takes only files directly in `Bundles.directory` with the `.jbundle` extension
-(`not_in_bundle_directory` otherwise). `Http.download` writes `<path>.part` and renames it when the
-download is complete, so the game never sees half a bundle. Always download to the row's `path`
+(`not_in_bundle_directory` otherwise). Pass `expectedSha256 = row.sha256` to `Http.download`
+to check the entire `<path>.part` against the catalog before the rename. The engine reads the file
+in chunks, including any resumed bytes. On a mismatch, `res.errorCode` is `"checksum"` and the
+engine discards the partial file even with `keepPartial`. Always download to the row's `path`
 (`data://bundles/<name>-<stamp>.jbundle`, one file per build): it never overwrites the file in use,
 and the earlier file is what [startup protection](#startup-protection) falls back to. The key a
 server gives for `Bundles.unlock` is the 64 hex digits of the `.jbundle.key` file the export wrote
