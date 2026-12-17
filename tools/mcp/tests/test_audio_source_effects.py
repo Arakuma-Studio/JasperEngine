@@ -136,3 +136,32 @@ async def test_listener_reverb_zone_and_occlusion(ed: Editor):
         ed.check(audio.get("listener", {}).get("by") != "audio_listener", f"a disabled listener: the camera hears: {audio.get('listener')}")
     finally:
         await ed.call("play", action="stop")
+
+
+async def test_audio_chorus_filter_alias(ed: Editor):
+    scene = (await ed.call("create_scene", name="Chorus", type="3d"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, name="Doubled", type="empty")
+    added = await ed.call("add_component", scene=scene, entity="Doubled", component="Audio Chorus Filter")
+    ed.check_eq([a.get("effect") for a in added["added"]], ["chorus"], "the filter adds a Chorus")
+    await ed.call("undo", scene=scene)
+    ed.check(audio_of(await ed.call("get_entity", scene=scene, entity="Doubled")) is None, "one undo removes the source and filter")
+    await ed.call("redo", scene=scene)
+    await ed.call("set_properties", scene=scene, entity="Doubled", values={"audiosource": {"effects": [
+        {"type": "chorus", "params": {"delayMs": 54.2, "wet2": 0.708, "feedback": -0.5}}]}})
+    await ed.call("save_scene", scene=scene, path="scenes/Chorus.scene")
+    await ed.call("close_scene", scene=scene, unsaved="discard")
+    scene = (await ed.call("open_scene", scene="scenes/Chorus.scene"))["scene"]["id"]
+    audio = audio_of(await ed.call("get_entity", scene=scene, entity="Doubled"))
+    fx = audio["effects"][0]
+    ed.check_eq(fx["type"], "chorus", "source effect type")
+    ed.check_eq(fx["params"]["feedback"], -0.5, "signed feedback")
+    ed.check(abs(fx["params"]["delayMs"] - 54.2) < 1e-5, f"milliseconds {fx}")
+    await ed.call("play", action="start", scene=scene, auto_pause=False)
+    try:
+        values = (await ed.call("eval_lua", code="""
+            local fx = object('Doubled', 'AudioSource'):getEffect('chorus')
+            assert(fx:setParameter('depth', 0.39))
+            return fx:getParameter('wet2'), fx:getParameter('depth')"""))["values"]
+        ed.check(abs(values[0] - 0.708) < 1e-5 and abs(values[1] - 0.39) < 1e-5, f"source controls {values}")
+    finally:
+        await ed.call("play", action="stop")

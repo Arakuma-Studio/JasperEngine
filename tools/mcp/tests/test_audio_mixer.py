@@ -228,3 +228,30 @@ async def test_pitch_shifter_group(ed: Editor):
     await ed.call("undo", scope="project")
     await ed.call("undo", scope="project")
     ed.check_eq((ed.project / MIXER).read_text(), before, "two undos restore the file")
+
+
+async def test_chorus_after_pitch_shifter(ed: Editor):
+    before = (ed.project / MIXER).read_text()
+    group = "RAD_VOICE"
+    settings = {"wet1": 1, "wet2": 0.708, "wet3": 1, "delayMs": 54.2, "rate": 7.4, "depth": 0.39, "feedback": 0.09}
+    initial = await ed.call("audio_mixer", action="edit", ops=[
+        {"op": "add_group", "name": group},
+        {"op": "add_effect", "group": group, "type": "pitchshift", "params": {"pitch": 0.75}}])
+    latency = next(g["latency_ms"] for g in initial["groups"] if g["name"] == group)
+    await ed.call("audio_mixer", action="edit", ops=[{"op": "add_effect", "group": group, "type": "chorus"}])
+    await ed.check_error("audio_mixer", action="edit", contains="delayMs", ops=[
+        {"op": "set_effect", "group": group, "type": "chorus", "params": {"delay": 54.2}}])
+    await ed.call("audio_mixer", action="edit", ops=[
+        {"op": "set_effect", "group": group, "type": "chorus", "params": settings}])
+    await ed.call("undo", scope="project")
+    await ed.call("redo", scope="project")
+    saved = await ed.call("audio_mixer", action="get")
+    voice = next(g for g in saved["groups"] if g["name"] == group)
+    ed.check_eq([e["type"] for e in voice["effects"]], ["pitchshift", "chorus"], "shift then double")
+    ed.check_eq(voice["latency_ms"], latency, "the direct signal has no extra delay")
+    params = voice["effects"][1]["params"]
+    for key, value in settings.items():
+        ed.check(abs(params[key] - value) < 1e-5, f"{key} after redo {params}")
+    for _ in range(3):
+        await ed.call("undo", scope="project")
+    ed.check_eq((ed.project / MIXER).read_text(), before, "the original mixer is restored")

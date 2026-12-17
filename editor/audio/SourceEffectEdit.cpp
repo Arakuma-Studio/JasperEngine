@@ -81,6 +81,7 @@ const std::vector<SourceEffectEdit::FilterAlias>& SourceEffectEdit::filterAliase
     static const std::vector<FilterAlias> aliases = {
         {"Audio Low Pass Filter", "lowpass", "Adds a Low Pass to this GameObject's Audio Source: cuts the frequencies above the cutoff"},
         {"Audio High Pass Filter", "highpass", "Adds a High Pass to this GameObject's Audio Source: cuts the frequencies below the cutoff"},
+        {"Audio Chorus Filter", "chorus", "Adds three swept delay taps to this GameObject's Audio Source"},
         {"Audio Echo Filter", "echo", "Adds an Echo to this GameObject's Audio Source"},
         {"Audio Distortion Filter", "distortion", "Adds a Distortion to this GameObject's Audio Source"},
         {"Audio Reverb Filter", "reverb", "Adds a Reverb to this GameObject's Audio Source (cost: high; a mixer group shares one)"},

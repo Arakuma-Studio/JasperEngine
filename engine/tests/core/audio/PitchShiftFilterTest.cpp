@@ -295,4 +295,152 @@ TEST(PitchShiftFilter, LinedUpSplicesKeepAVoicesLevel) {
     }
 }
 
+// The same planar runner exercises the other modulated delay in the catalogue.
+class ChorusFilter : public testing::Test {
+protected:
+    const AudioEffectInfo* info = nullptr;
+    std::unique_ptr<SoLoud::Filter> filter;
+    std::unique_ptr<SoLoud::FilterInstance> instance;
+
+    void SetUp() override {
+        info = AudioEffects::findPerSource("chorus");
+        ASSERT_NE(info, nullptr);
+        filter = EffectFilters::make(info->type, [](const AudioEffectParamInfo& p) { return p.defaultValue; }, kShiftRate);
+        ASSERT_NE(filter, nullptr);
+        instance.reset(filter->createInstance());
+    }
+
+    void set(const char* name, float value) {
+        const auto* param = AudioEffects::findParam(info->type, name);
+        ASSERT_NE(param, nullptr) << name;
+        instance->setFilterParameter(param->attribute, value);
+    }
+
+    void voiceSettings() {
+        set("wet1", 1.0f);
+        set("wet2", 0.708f);
+        set("wet3", 1.0f);
+        set("delayMs", 54.2f);
+        set("rate", 7.4f);
+        set("depth", 0.39f);
+        set("feedback", 0.09f);
+    }
+};
+
+TEST_F(ChorusFilter, EachTapReadsItsOwnFractionalDelay) {
+    ASSERT_EQ(filter->getParamCount(), 9);
+    EXPECT_FLOAT_EQ(instance->getFilterParameter(1), 0.7f);
+    // Linear interpolation on a ramp gives its value at the exact fractional read position.
+    for (float rate : {22050.0f, 44100.0f, 48000.0f, 96000.0f}) {
+        for (int tap = 0; tap < 3; tap++) {
+            instance.reset(filter->createInstance());
+            voiceSettings();
+            set("dry", 0.0f);
+            set("feedback", 0.0f);
+            set("wet1", tap == 0 ? 1.0f : 0.0f);
+            set("wet2", tap == 1 ? 1.0f : 0.0f);
+            set("wet3", tap == 2 ? 1.0f : 0.0f);
+            std::vector<float> signal(16000);
+            for (size_t i = 0; i < signal.size(); i++) signal[i] = (float)(i + 1) / 16000.0f;
+            runShift(*instance, signal, 1, rate, 37);
+            for (size_t i = 5600; i < signal.size(); i += 97) {
+                const double phase = 2.0 * kShiftPi * (7.4 * (double)i / rate + tap / 3.0);
+                const double delay = rate * (0.0542 + 0.00195 * std::sin(phase));
+                ASSERT_NEAR(signal[i], ((double)i + 1.0 - delay) / 16000.0, 2e-6) << rate << " tap " << tap;
+            }
+        }
+    }
+}
+
+TEST_F(ChorusFilter, FeedbackUsesTheWeightedMeanAndWetIsTheOuterMix) {
+    voiceSettings();
+    set("delayMs", 1.0f);
+    set("depth", 0.0f);
+    set("feedback", -0.5f);
+    set("wet", 0.5f);
+    std::vector<float> signal(8192);
+    signal[0] = 1.0f;
+    runShift(*instance, signal, 1, kShiftRate);
+    EXPECT_FLOAT_EQ(signal[0], 0.85f);
+    EXPECT_NEAR(signal[48], 1.354f, 1e-6f);
+    EXPECT_NEAR(signal[96], -0.677f, 1e-6f);
+    EXPECT_NEAR(signal[144], 0.3385f, 1e-6f);
+    EXPECT_EQ(signal.back(), 0.0f);
+    set("wet", 1.0f);
+    set("dry", 1.0f);
+    set("wet2", 1.0f);
+    set("feedback", 100.0f);
+    signal.assign(32000, 1.0f);
+    runShift(*instance, signal, 1, kShiftRate);
+    EXPECT_NEAR(signal.back(), 61.0f, 0.001f) << "bounded even with all three taps at one";
+}
+
+TEST_F(ChorusFilter, OffIsExactAndDiscardsOldFeedback) {
+    voiceSettings();
+    std::vector<float> impulse(512);
+    impulse[0] = 1.0f;
+    runShift(*instance, impulse, 1, kShiftRate);
+    set("wet", 0.0f);
+    const auto voice = shiftVoice(170, 0.1);
+    auto data = voice;
+    runShift(*instance, data, 1, kShiftRate);
+    EXPECT_EQ(data, voice);
+    set("wet", 1.0f);
+    data.assign(8000, 0.0f);
+    runShift(*instance, data, 1, kShiftRate);
+    EXPECT_TRUE(std::all_of(data.begin(), data.end(), [](float x) { return x == 0.0f; }));
+    set("wet1", 0.0f);
+    set("wet2", 0.0f);
+    set("wet3", 0.0f);
+    set("dry", 1.0f);
+    data = voice;
+    runShift(*instance, data, 1, kShiftRate);
+    EXPECT_EQ(data, voice);
+    set("dry", 0.0f);
+    runShift(*instance, data, 1, kShiftRate);
+    EXPECT_TRUE(std::all_of(data.begin(), data.end(), [](float x) { return x == 0.0f; }));
+}
+
+TEST_F(ChorusFilter, ChannelHistoryIsIndependentOfBlockSizeAndStride) {
+    const auto mono = shiftVoice(117, 0.5);
+    std::vector<float> input(mono.size() * 2);
+    for (size_t i = 0; i < mono.size(); i++) input[i * 2] = mono[i];
+    auto expected = input;
+    voiceSettings();
+    runShift(*instance, expected, 2, kShiftRate, 512);
+    EXPECT_NE(expected, input);
+    for (size_t i = 0; i < mono.size(); i++) {
+        ASSERT_EQ(expected[i * 2 + 1], 0.0f);
+    }
+    for (unsigned int block : {1u, 37u, 4096u}) {
+        instance.reset(filter->createInstance());
+        voiceSettings();
+        auto signal = input;
+        runShift(*instance, signal, 2, kShiftRate, block);
+        EXPECT_EQ(signal, expected) << block;
+    }
+}
+
+TEST_F(ChorusFilter, RateAndDelayChangesNeverResizeOrPoisonTheLine) {
+    voiceSettings();
+    std::vector<float> planar(3 * 4096, 0.125f);
+    const float rates[] = {22050.0f, 44100.0f, 48000.0f, 96000.0f, 384000.0f};
+    const int delay = AudioEffects::findParam(info->type, "delayMs")->attribute;
+    const int feedback = AudioEffects::findParam(info->type, "feedback")->attribute;
+    planar[0] = std::numeric_limits<float>::infinity();
+    planar[4096] = std::numeric_limits<float>::quiet_NaN();
+    testsupport::ThreadAllocationCount count;
+    for (int n = 0; n < 20; n++) {
+        instance->setFilterParameter(delay, n % 2 ? 1.0f : 100.0f);
+        instance->setFilterParameter(feedback, n == 0 ? std::numeric_limits<float>::quiet_NaN() : 0.09f);
+        instance->filter(planar.data(), 3001, 4096, 3, rates[n % 5], 0.0);
+    }
+    if (testsupport::countsAllocations()) {
+        EXPECT_EQ(count.count(), 0u);
+    }
+    EXPECT_TRUE(std::all_of(planar.begin(), planar.end(), [](float x) { return std::isfinite(x); }));
+    EXPECT_TRUE(std::all_of(planar.begin() + 8192, planar.end(), [](float x) { return x == 0.125f; }));
+    EXPECT_FLOAT_EQ(planar[3001], 0.125f);
+}
+
 }  // namespace PitchShiftFilterTest_cpp

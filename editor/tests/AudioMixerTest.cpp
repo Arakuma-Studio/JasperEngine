@@ -2394,4 +2394,80 @@ TEST_F(AudioLuaTest, LuaMovesAPitchShiftersPitchOverTime) {
     EXPECT_NEAR(pitch, 1.0f, 1e-4f) << "linearly, as Unity moves it";
 }
 
+namespace {
+
+    const char* chorusMixer = R"({"format": "jasperengine.mixer", "groups": [
+        {"id": "00000001", "name": "Master"},
+        {"id": "00000002", "name": "RAD_VOICE", "parent": "00000001", "effects": [
+            {"id": "0000000e", "type": "pitchshift", "params": {"pitch": 0.5}},
+            {"id": "0000000f", "type": "chorus", "params": {"dry": 0, "wet1": 1, "wet2": 0.708, "wet3": 1,
+                "delayMs": 54.2, "rate": 7.4, "depth": 0.39, "feedback": 0.09}}]}],
+        "snapshots": [{"name": "Slower", "values": {"0000000f/rate": 1.85}}]})";
+
+}
+
+TEST(AudioMixerIOTest, ChorusRoundTripsAfterPitchShiftWithoutChangingMixerVersion) {
+    AudioMixerDef def;
+    std::string error;
+    std::vector<std::string> warnings;
+    ASSERT_TRUE(AudioMixerIO::parse(chorusMixer, def, &error, &warnings)) << error;
+    ASSERT_TRUE(warnings.empty()) << warnings.front();
+    const std::string written = AudioMixerIO::write(def);
+    EXPECT_NE(written.find("\"version\": 1"), std::string::npos);
+    AudioMixerDef loaded;
+    ASSERT_TRUE(AudioMixerIO::parse(written, loaded, &error)) << error;
+    ASSERT_EQ(loaded.groups[1].effects.size(), 2u);
+    const auto& chain = loaded.groups[1].effects;
+    EXPECT_EQ(AudioEffects::typeName(chain[0].type), "pitchshift");
+    EXPECT_EQ(AudioEffects::typeName(chain[1].type), "chorus");
+    EXPECT_FLOAT_EQ(chain[1].params.at("wet2"), 0.708f);
+    EXPECT_FLOAT_EQ(chain[1].params.at("delayMs"), 54.2f);
+    EXPECT_EQ(AudioMixerIO::write(loaded), written);
+}
+
+TEST_F(AudioMixerRuntimeTest, ChorusDelaysItsTapsButAddsNoGroupLatency) {
+    loadMixer(chorusMixer);
+    AudioMixerEffect chorus(AudioMixer::findEffectId("RAD_VOICE", "chorus"));
+    ASSERT_TRUE(chorus.isValid());
+    AudioSource voice = source("tone.wav", "RAD_VOICE");
+    voice.play();
+    scene->getSystem<AudioSystem>()->update(0.0);
+    const unsigned int delay = AudioMixer::getGroupLatencyFrames("RAD_VOICE");
+    ASSERT_GT(delay, 0u);
+    const unsigned int rate = soloud().getBackendSamplerate();
+    std::vector<float> block(512 * 2);
+    float latePeak = 0.0f;
+    for (unsigned int i = 0; i < rate / 4; i += 512) {
+        soloud().mix(block.data(), 512);
+        const float peak = *std::max_element(block.begin(), block.end());
+        if (i + 512 < rate / 20) {
+            EXPECT_EQ(peak, 0.0f) << "dry 0 and no tap before 52.25 ms";
+        }
+        if (i > rate / 8) latePeak = std::max(latePeak, peak);
+    }
+    EXPECT_GT(latePeak, 0.05f);
+    chorus.setBypass(true);
+    EXPECT_EQ(AudioMixer::getGroupLatencyFrames("RAD_VOICE"), delay);
+}
+
+TEST_F(AudioLuaTest, ChorusUsesTheMixerCurvesAndControls) {
+    loadMixer(chorusMixer);
+    ASSERT_EQ(luaL_dostring(L,
+        "local fx = AudioMixer.getGroup('RAD_VOICE'):getEffect('chorus')\n"
+        "assert(fx.type == 'chorus' and fx:hasParameter('wet3'))\n"
+        "assert(fx:setParameter('depth', 0.79, 1))\n"
+        "assert(fx:setParameter('feedback', -2))\n"), LUA_OK) << lua_tostring(L, -1);
+    AudioMixer::update(0.5, 0.5);
+    AudioMixerEffect chorus(AudioMixer::findEffectId("RAD_VOICE", "chorus"));
+    float value = 0.0f;
+    ASSERT_TRUE(chorus.getParameter("depth", value));
+    EXPECT_NEAR(value, 0.59f, 1e-4f);
+    ASSERT_TRUE(chorus.getParameter("feedback", value));
+    EXPECT_FLOAT_EQ(value, -0.95f);
+    ASSERT_TRUE(AudioMixer::transitionTo("Slower", 1.0f));
+    AudioMixer::update(0.5, 0.5);
+    ASSERT_TRUE(chorus.getParameter("rate", value));
+    EXPECT_NEAR(value, 3.7f, 1e-4f) << "frequency moves logarithmically";
+}
+
 }  // namespace AudioMixerTest_cpp
