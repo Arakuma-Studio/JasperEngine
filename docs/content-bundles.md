@@ -504,7 +504,7 @@ call returns:
 | Code | What it means | What the game does |
 |---|---|---|
 | `active` | In use: its scenes load and its files are read. | Nothing. |
-| `superseded` | Another build of its name is active: a newer one, or this file is older than what is in use. | Nothing; the file is deleted once a newer build has started well. |
+| `superseded` | Another build of its name is active: a newer one, or this file is older than what is in use. | A healthy start retires files replaced by a newer download or by an equal or newer built-in copy. |
 | `pending_restart` | Mounted while the game runs as a newer build of an active bundle: it takes part from the next start. | Tell the player the update applies at the next start, or carry on. |
 | `disabled` | Startup protection turned this build off after two failed starts; the build before it runs. | Download a newer build, or `Bundles.enable(name)` to retry it. `Bundles.compare` reports that build as `disabled`, so the game does not download it again. |
 | `locked` | Its key is its own and has not been given. | Get the key from your server, then `Bundles.unlock(name, key)`. |
@@ -733,6 +733,12 @@ the game knows it started well (the menu is up and responds), so a slow first sc
 the window open.
 
 ## Removing bundles
+
+After an app update, the same ten-second window or `Bundles.markHealthy()` releases verified
+downloads superseded by an active built-in copy of the same name and equal or higher stamp.
+A script error during the window leaves them in place. If no download was on probation,
+`markHealthy()` still returns false. Newer downloads and files needed as fallbacks for a
+download on probation stay on disk.
 
 `Bundles.remove(name)` deletes the files of that name that are in `Bundles.directory` when it is
 called. A mounted bundle stays in use until the game ends: its file is deleted at once (its reads

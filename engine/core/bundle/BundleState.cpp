@@ -209,7 +209,7 @@ StartCheck BundleState::checkStart(const std::vector<BundleStateFile>& files) {
     return check;
 }
 
-StartBegin BundleState::beginStart(const std::vector<BundleStateFile>& active) {
+StartBegin BundleState::beginStart(const std::vector<BundleStateFile>& active, bool waitForCleanup) {
     StartBegin begin;
     probation.clear();
     sceneLoadedAt.reset();
@@ -232,10 +232,8 @@ StartBegin BundleState::beginStart(const std::vector<BundleStateFile>& active) {
     if (!probation.empty()) {
         pendingStart = probation;
         dirty = true;
-        phase = Phase::Window;
-    } else {
-        phase = Phase::Idle;
     }
+    phase = !probation.empty() || waitForCleanup ? Phase::Window : Phase::Idle;
     begin.write = persist();
     return begin;
 }
@@ -246,6 +244,7 @@ void BundleState::onStartSceneLoaded(double now) {
 
 HealthReport BundleState::becomeHealthy() {
     HealthReport report;
+    report.completed = true;
     for (const BundleFileId& id : probation) {
         BundleRecord* record = findRecord(id);
         if (!record) continue;
@@ -262,7 +261,7 @@ HealthReport BundleState::becomeHealthy() {
         }
     }
     pendingStart.clear();
-    dirty = true;
+    if (!probation.empty()) dirty = true;
     phase = Phase::Healthy;
     report.write = persist();
     return report;
@@ -295,7 +294,7 @@ FailureReport BundleState::onScriptError(double now) {
     }
     // counted now: the start must not count again at the next start, however this session ends
     pendingStart.clear();
-    dirty = true;
+    if (!probation.empty()) dirty = true;
     phase = Phase::Failed;
     report.write = persist();
     return report;
@@ -305,7 +304,7 @@ StateChange BundleState::onCleanExit() {
     StateChange change;
     if (phase != Phase::Window && phase != Phase::Suspended) return change;
     pendingStart.clear();
-    dirty = true;
+    if (!probation.empty()) dirty = true;
     phase = Phase::Ended;
     change.changed = true;
     change.write = persist();
@@ -317,7 +316,7 @@ StateChange BundleState::onSuspend() {
     if (phase != Phase::Window) return change;
     // a suspended game may be killed by the platform without running again: not a failure
     pendingStart.clear();
-    dirty = true;
+    if (!probation.empty()) dirty = true;
     phase = Phase::Suspended;
     change.changed = true;
     change.write = persist();
@@ -328,7 +327,7 @@ StateChange BundleState::onResume() {
     StateChange change;
     if (phase != Phase::Suspended) return change;
     pendingStart = probation;
-    dirty = true;
+    if (!probation.empty()) dirty = true;
     phase = Phase::Window;
     change.changed = true;
     change.write = persist();

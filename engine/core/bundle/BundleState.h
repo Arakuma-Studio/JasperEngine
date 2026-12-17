@@ -92,7 +92,8 @@ namespace jasperengine::bundle {
     };
 
     struct HealthReport {
-        std::vector<BundleFileId> healthy;           // left probation now (empty: nothing happened)
+        bool completed = false;                    // also true when only an app update needed the window
+        std::vector<BundleFileId> healthy;           // downloaded builds that left probation now
         std::vector<std::string> deletableFiles;     // R31: older files of their names, for the caller to delete
         io::WriteResult write;
     };
@@ -137,7 +138,9 @@ namespace jasperengine::bundle {
         StartCheck checkStart(const std::vector<BundleStateFile>& present);
         // Before mounting: `active` are the usable files the player mounts now. Those not seen
         // healthy are on probation for this start, which is written down before it returns.
-        StartBegin beginStart(const std::vector<BundleStateFile>& active);
+        // An app update can also replace downloads. Wait for a good start before removing them
+        // without putting the embedded bundles on probation.
+        StartBegin beginStart(const std::vector<BundleStateFile>& active, bool waitForCleanup = false);
 
         // The start scene finished loading: the healthy window starts
         void onStartSceneLoaded(double now);
@@ -159,7 +162,7 @@ namespace jasperengine::bundle {
         Probation status(const BundleFileId& id) const;
         const BundleRecord* find(const BundleFileId& id) const;
         const std::vector<BundleRecord>& records() const { return bundles; }
-        // A start with bundles on probation is running and has not ended either way
+        // Waiting for a good start to clear probation or release superseded downloads
         bool inWindow() const { return phase == Phase::Window; }
 
         // R54. The key is sealed with `seal` before it is kept; false when sealing fails
@@ -172,7 +175,7 @@ namespace jasperengine::bundle {
 
     private:
         enum class Phase : uint8_t {
-            Idle,       // no start begun, or nothing on probation
+            Idle,       // no start begun, or nothing depends on its outcome
             Window,
             Suspended,
             Healthy,
