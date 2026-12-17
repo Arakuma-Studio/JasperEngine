@@ -508,14 +508,29 @@ NextStartMount BundleTable::mountAtNextStart(BundleCandidate candidate, const Pl
     return out;
 }
 
+std::string_view BundleTable::luaHash(std::string_view key, ServedFile copy) const {
+    if (!copy || !copy.file) return {};
+    const LuaFile* lua = tableLuaOf(manifest(copy.bundle), key);
+    if (lua && !lua->sha256.empty()) return lua->sha256;
+    return copy.file->sha256;
+}
+
 TableDiff BundleTable::diff(const BundleTable& before, const BundleTable& after) {
     TableDiff out;
+    auto sameLua = [&](std::string_view key, ServedFile was, ServedFile now) {
+        if (tableSameBytes(was.file, now.file)) return true;
+        const std::string_view hash = before.luaHash(key, was);
+        return !hash.empty() && hash == after.luaHash(key, now);
+    };
     for (const auto& [key, now] : after.served) {
         const auto it = before.served.find(key);
         if (it == before.served.end()) {
             out.addedPaths.emplace_back(key);
+        } else if (tableIsLua(key)) {
+            const Served& was = it->second;
+            if (!sameLua(key, {was.bundle, was.file}, {now.bundle, now.file})) out.changedLua.emplace_back(key);
         } else if (!tableSameBytes(it->second.file, now.file)) {
-            (tableIsLua(key) ? out.changedLua : out.changedFiles).emplace_back(key);
+            out.changedFiles.emplace_back(key);
         }
     }
     for (const auto& [key, was] : before.served)
@@ -536,7 +551,7 @@ TableDiff BundleTable::diff(const BundleTable& before, const BundleTable& after)
         std::sort(keys.begin(), keys.end());
         keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
         for (const std::string_view key : keys)
-            if (!tableSameBytes(before.resolveLua(int(i), key).file, after.resolveLua(int(i), key).file))
+            if (!sameLua(key, before.resolveLua(int(i), key), after.resolveLua(int(i), key)))
                 out.changedViews.push_back({int(i), std::string(key)});
     }
     for (size_t i = common; i < after.candidateList.size(); i++)
