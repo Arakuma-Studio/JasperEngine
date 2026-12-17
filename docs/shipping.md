@@ -298,9 +298,13 @@ missing), and so does the build before it ships.
 
 The Console, the CLI (`modules:`, `left_out:`, `module:` lines) and `build_project`
 (`modules`, `module_reasons`) say what was kept and why. A script that builds an engine name at
-runtime from pieces (`obj["get" .. "Rigidbody"]`) is the one use the build cannot see: turn
-**Project Settings > Player > Strip Engine Code** off for such a project (every module its
-settings allow ships).
+runtime from pieces (`obj["get" .. "Rigidbody"]`) is the one use the build cannot see: list the
+module it needs in **Project Settings > Player > Always Include Modules**
+(`player.always_include_modules`; the reason then reads "always included by the project's
+settings"), or turn **Strip Engine Code** off (every module its settings allow ships). A listed
+module that its own setting turns off (3D or 2D Physics, Runtime Shader Compilation, Navigation's
+Include in Builds) stays off, and the build warns `W-ALWAYS-INCLUDE-MODULE`, as it does for an id
+that names no module.
 
 ## The Build Report
 

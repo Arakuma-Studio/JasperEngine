@@ -9,6 +9,7 @@
 
 #include "preset/Preset.h"
 #include "SettingsRegistry.h"
+#include "player/PlayerModules.h"
 #include "recorder/RecordInput.h"
 
 #include "App.h"
@@ -1598,6 +1599,38 @@ std::vector<Setting> mcpSettingsTable() {
         add(boolSetting("player.strip_engine_code", "Builds leave out the engine modules nothing in the project reaches (HTML UI, video, the runtime "
                         "shader compiler, 3D or 2D physics): a smaller player that behaves the same. Off: every module the settings allow.",
                         [](Project& p) { return p.isStripEngineCode(); }, [](Project& p, bool v) { p.setStripEngineCode(v); }));
+        {
+            Setting s;
+            s.key = "player.always_include_modules";
+            s.type = "list";
+            s.description = "Engine modules every build keeps though nothing in the project reaches them (ids as build results' "
+                            "modules name them); a module its own setting turns off stays off.";
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->getAlwaysIncludeModules()); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                const std::vector<std::string>& known = player::allModules();
+                std::string names;
+                for (const std::string& name : known) names += (names.empty() ? "" : ", ") + name;
+                if (!value.is_array()) {
+                    error = "must be a list of engine module ids: " + names;
+                    return false;
+                }
+                // an unknown id the project already lists stays as written (Project Settings shows it unknown)
+                const std::vector<std::string>& current = ctx.project()->getAlwaysIncludeModules();
+                std::vector<std::string> modules;
+                for (const Json& item : value) {
+                    if (!item.is_string() || (std::find(known.begin(), known.end(), item.get<std::string>()) == known.end() &&
+                                              std::find(current.begin(), current.end(), item.get<std::string>()) == current.end())) {
+                        error = (item.is_string() ? "\"" + item.get<std::string>() + "\" is no engine module" : std::string("not a module id")) +
+                                "; the ids: " + names;
+                        return false;
+                    }
+                    if (std::find(modules.begin(), modules.end(), item.get<std::string>()) == modules.end()) modules.push_back(item.get<std::string>());
+                }
+                if (apply) ctx.project()->setAlwaysIncludeModules(modules);
+                return true;
+            };
+            add(s);
+        }
         // content-bundles R50, R55, R64: a Build Profile overrides them as it does any player.* key
         add(boolSetting("player.protect_content", "Protect Content: release builds and bundles ship their content encrypted, Lua as "
                         "bytecode. It makes taking the content need reverse engineering, not an unzip; it does not make it impossible. "
@@ -5314,6 +5347,7 @@ const Placement placements[] = {
     {"player.engine_library", "Player", "Publishing Settings", "Engine Library", "prebuilt engine library compile locally c++ scripts download"},
     {"player.pack_content", "Player", "Publishing Settings", "Content Pack", "jpak pack"},
     {"player.strip_engine_code", "Player", "Publishing Settings", "Strip Engine Code", "size modules variant smaller"},
+    {"player.always_include_modules", "Player", "Publishing Settings", "Always Include Modules", "modules keep force strip engine code video physics"},
     {"player.protect_content", "Player", "Build", "Protect Content", "protect encrypt encryption obfuscate bytecode key content bundles"},
     {"player.strip_lua_line_numbers", "Player", "Build", "Strip Lua Line Numbers", "lua bytecode line numbers protect content"},
     {"player.bundles.apply_updates", "Player", "Bundles", "Apply Updates", "bundles dlc mount update hot reload restart next start"},

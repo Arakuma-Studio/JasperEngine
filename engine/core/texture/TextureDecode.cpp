@@ -266,10 +266,6 @@ namespace {
 #endif
 
 #if defined(JASPERENGINE_ASTC_DECODER)
-    bool isAstcFormat(GpuTextureFormat format){
-        return format >= GpuTextureFormat::ASTC_4x4 && format <= GpuTextureFormat::ASTC_12x12;
-    }
-
     // ASTC LDR through astcenc (decompression only in a game): the engine samples it UNORM (S14 D7)
     bool decodeAstcLevel(GpuTextureFormat format, int width, int height, const uint8_t* data, size_t size, std::vector<uint8_t>& out){
         const GpuFormatInfo& info = gpuFormatInfo(format);
@@ -308,11 +304,18 @@ GpuTextureFormat TextureDecode::decodedFormat(GpuTextureFormat format){
     }
 }
 
-bool TextureDecode::canDecode(GpuTextureFormat format){
+bool TextureDecode::canDecodeAstc(GpuTextureFormat format){
 #if defined(JASPERENGINE_ASTC_DECODER)
-    if (isAstcFormat(format))
-        return true;
+    return format >= GpuTextureFormat::ASTC_4x4 && format <= GpuTextureFormat::ASTC_12x12;
+#else
+    (void)format;
+    return false;
 #endif
+}
+
+bool TextureDecode::canDecode(GpuTextureFormat format){
+    if (canDecodeAstc(format))
+        return true;
     return !gpuFormatInfo(format).compressed || isBcFormat(format) || isEtcFormat(format) || format == GpuTextureFormat::RGB9E5;
 }
 
@@ -351,7 +354,7 @@ bool TextureDecode::decode(GpuTextureFormat format, int width, int height, const
         return decodeEtcLevel(format, width, height, data, size, out);
 #endif
 #if defined(JASPERENGINE_ASTC_DECODER)
-    if (isAstcFormat(format))
+    if (canDecodeAstc(format))
         return decodeAstcLevel(format, width, height, data, size, out);
 #endif
     return false;

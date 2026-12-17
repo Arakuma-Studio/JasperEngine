@@ -25,6 +25,7 @@ namespace jasperengine {
         // RGBA16F (BC6H, RGB9E5); uncompressed formats are their own
         static GpuTextureFormat decodedFormat(GpuTextureFormat format);
         static bool canDecode(GpuTextureFormat format);
+        static bool canDecodeAstc(GpuTextureFormat format);
         // a level of one face: width x height texels of `format` (blocks rounded up) -> the
         // decoded format's texels, rows top first
         static bool decode(GpuTextureFormat format, int width, int height, const uint8_t* data, size_t size,

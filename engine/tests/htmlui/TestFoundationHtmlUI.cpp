@@ -98,6 +98,7 @@ TEST(HtmlUIVideoStubTest, LogsOncePerDocument){
     for (const std::string& warning : warnings) {
         EXPECT_NE(warning.find("JASPERENGINE_VIDEO"), std::string::npos) << warning;
         EXPECT_NE(warning.find("draws nothing"), std::string::npos) << warning;
+        EXPECT_NE(warning.find("Always Include Modules > Video"), std::string::npos) << warning;
         EXPECT_NE(warning.find("Strip Engine Code"), std::string::npos) << warning;
     }
 }
