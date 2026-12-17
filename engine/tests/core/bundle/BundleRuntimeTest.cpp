@@ -15,6 +15,7 @@
 #include "bundle/BundleCatalog.h"
 #include "bundle/BundleCatalogFile.h"
 #include "bundle/BundleRuntime.h"
+#include "bundle/BundleSigning.h"
 #include "bundle/BundleSources.h"
 #include "bundle/BundleState.h"
 #include "bundle/Bundles.h"
@@ -685,6 +686,22 @@ TEST_F(BundleRuntimeTest, MountingACompressedCopyKeepsTheSharedLuaModule) {
     EXPECT_NE(compressed.bundle, initial.bundle);
     EXPECT_EQ(compressed.identity, initial.identity);
     EXPECT_EQ(compressed.bytes, initial.bytes);
+
+    CipherKey key{};
+    ASSERT_TRUE(randomBytes(key));
+    game.ownKey = key;
+    game.manifest.buildStamp = 250;
+    writeBundle("encrypted.jbundle", game);
+    auto unlocked = whenMountedOption();
+    unlocked.key = ownKeyText(key);
+    const auto protectedCopy = Bundles::mountNow("data://bundles/encrypted.jbundle", unlocked);
+    ASSERT_FALSE(protectedCopy.error) << protectedCopy.error.message;
+    EXPECT_TRUE(protectedCopy.replaced.empty());
+    LuaChunkSource encrypted;
+    ASSERT_TRUE(luaContentViews()->readLua(-1, "shared/Popup.lua", encrypted));
+    EXPECT_NE(encrypted.bundle, compressed.bundle);
+    EXPECT_EQ(encrypted.identity, initial.identity);
+    EXPECT_EQ(encrypted.bytes, initial.bytes);
 
     const std::string revised = "return {version=2}";
     TestBundleSpec update = spec("game", 300, {{path, revised, true}});
