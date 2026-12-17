@@ -17223,6 +17223,13 @@ bool RenderSystem::loadRibbonRender(Entity entity, T& component, uint16_t pipeli
                            component.shaderGlobalBindings, component.globalsVersionSeen);
     component.needUpdateShaderUniforms = false;
 
+    // A ribbon can grow while a texture is pending. A retry must not reuse smaller
+    // buffers from the first attempt with the new capacities and index type.
+    const std::vector<std::string> features = ShaderReference::getEnabledFeatures(component.customShader, component.shaderFeatures);
+    if (!loadShaderLibraryBindings(component.libraryBindings, shaderData, render, component.shaderTextures, component.shaderManifest.get(), features)){
+        return false;
+    }
+
     // the buffers, sized to the data with room to grow (powers of two)
     LineRibbonData& ribbon = component.ribbon;
     ribbon.maxVertices = ribbonCapacity(ribbon.vertices.size(), RIBBON_MIN_VERTICES);
@@ -17257,11 +17264,6 @@ bool RenderSystem::loadRibbonRender(Entity entity, T& component, uint16_t pipeli
 
     component.needUpdateBuffer = true;
 
-    const std::vector<std::string> features = ShaderReference::getEnabledFeatures(component.customShader, component.shaderFeatures);
-    if (!loadShaderLibraryBindings(component.libraryBindings, shaderData, render, component.shaderTextures, component.shaderManifest.get(), features)){
-        return false;
-    }
-
     RenderState state = resolveComponentRenderState(component.blendMode, component.depthWrite, component.stencil, component.colorWrite,
                                                     component.shaderManifest.get(), component.shaderFeatures, false);
     // both faces: which one a camera sees depends on its side of the ribbon
@@ -17281,6 +17283,9 @@ bool RenderSystem::loadRibbonRender(Entity entity, T& component, uint16_t pipeli
         component.queuePriority = component.shaderManifest->resolveState(component.shaderManifest->resolveFeatures(component.shaderFeatures)).priority;
     component.libraryBindings.postColorBlend = postColorBlendOf(state, component.shaderManifest != nullptr);
     if (!render.endLoad(pipelines, state, msaaPipelineSamples)){
+        render.destroy();
+        component.buffer.getRender()->destroyBuffer();
+        ribbon.indexBuffer.getRender()->destroyBuffer();
         return false;
     }
     return true;

@@ -4,6 +4,7 @@
 #include "TitlePassKit.h"
 
 #include "pool/ShaderPool.h"
+#include "profiler/Profile.h"
 #include "render/CameraRender.h"
 #include "render/FramebufferRender.h"
 #include "render/ObjectRender.h"
@@ -136,6 +137,7 @@ std::unique_ptr<TitleTarget> TitleSokolTargetAllocator::create(const TargetKey& 
     desc.minFilter = desc.magFilter = key.filter;
     desc.wrapU = desc.wrapV = TextureWrap::CLAMP_TO_EDGE;
     desc.label = "titleart";
+    JE_GPU_ALLOC_SCOPE(RenderTargets, "Title Art targets");
     if (!target->framebuffer.createFramebuffer(desc)) {
         if (error) *error = "a " + std::to_string(key.width) + " x " + std::to_string(key.height) + " title target could not be made";
         return nullptr;

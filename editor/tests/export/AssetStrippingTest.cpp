@@ -10,6 +10,7 @@
 #include "Scene.h"
 #include "component/MeshComponent.h"
 #include "component/Transform.h"
+#include "asset/AssetIndex.h"
 #include "asset/TextReferences.h"
 #include "command/type/AssetStrippingSettingsCmd.h"
 #include "cook/BuildReport.h"
@@ -213,6 +214,35 @@ TEST_F(AssetStrippingProjectTest, ReferencedOnlyKeepsWhatTheBuildNames) {
     // Lua sources and data files always ship
     EXPECT_EQ(plan.leftOutReason("scripts/Loader.lua"), "");
     EXPECT_EQ(plan.leftOutReason("assets/data/levels.json"), "");
+}
+
+TEST_F(AssetStrippingProjectTest, ReadsLoadedDocumentsOncePerPlan) {
+    AssetIndex& index = project->getAssetIndex();
+    index.waitUntilReady();
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    settings.alwaysInclude = {"assets/ui/**"};
+    project->setAssetStripping(settings);
+
+    const Guid menu = project->getAssetDatabase().getAssetGuid("assets/ui/menu.html");
+    ASSERT_FALSE(menu.isNull());
+    int reads = 0;
+    bool removed = true;
+    index.setOverlayProvider([&](auto& memory) {
+        reads++;
+        if (removed) memory[menu] = {};  // the last image was removed without saving
+    });
+    AssetStrippingPlan::Builder builder(*project);
+    removed = false;  // the next plan will see the file again
+    while (!builder.step(0.0)) {}
+    const AssetStrippingPlan edited = builder.take();
+    EXPECT_EQ(reads, 1);
+    EXPECT_EQ(edited.leftOutReason("assets/textures/from_html.png"), "unreferenced");
+
+    const AssetStrippingPlan reverted = AssetStrippingPlan::make(*project);
+    index.setOverlayProvider({});
+    EXPECT_EQ(reads, 2);
+    EXPECT_EQ(reverted.leftOutReason("assets/textures/from_html.png"), "");
 }
 
 // A scene never saved ships as the editor holds it (S98 REQ-4) and has no file the index read:
