@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <cstring>
 #include <memory>
 #include <random>
 #include <utility>
@@ -181,6 +182,23 @@ int main(int argc, char** argv) {
     results.add("pitchshift_off_block_us", pitchShiftBlockMicroseconds(1.0f, voice), "us");
     const std::vector<float> silence(voice.size(), 0.0f);
     results.add("pitchshift_silence_block_us", pitchShiftBlockMicroseconds(0.75f, silence), "us");
+
+    auto chorus = [&](float feedback, bool off, const std::vector<float>& input) {
+        auto filter = EffectFilters::make(AudioEffectType::Chorus, [&](const AudioEffectParamInfo& p) {
+            if (std::strcmp(p.name, "delayMs") == 0) return 54.2f;
+            if (std::strcmp(p.name, "rate") == 0) return 7.4f;
+            if (std::strcmp(p.name, "depth") == 0) return 0.39f;
+            if (std::strcmp(p.name, "feedback") == 0) return feedback;
+            if (std::strcmp(p.name, "dry") == 0) return off ? 1.0f : 0.7f;
+            if (off) return 0.0f;
+            return std::strcmp(p.name, "wet2") == 0 ? 0.708f : 1.0f;
+        }, (float)kBenchRate);
+        return filterBlockMicroseconds(*filter, input);
+    };
+    results.add("chorus_voice_block_us", chorus(0.09f, false, voice), "us");
+    results.add("chorus_feedback_block_us", chorus(0.95f, false, voice), "us");
+    results.add("chorus_off_block_us", chorus(0.0f, true, voice), "us");
+    results.add("chorus_silence_block_us", chorus(0.09f, false, silence), "us");
 
     std::printf("(checksum %g)\n", sink);
     const char* path = bench::jsonPath(argc, argv, "je-bench-audio.json");
