@@ -230,8 +230,6 @@ namespace jasperengine::editor::vfxedit {
     std::string vfxDeniedTerm(std::string_view text);
     // the denied terms of an entry's names, tags and synonyms, as "<where>: <term>"
     std::vector<std::string> vfxEntryDeniedTerms(const VfxLibraryEntry& entry);
-    // tests: our list from this text instead of the embedded denied_terms.txt ("" restores it)
-    void setVfxDeniedTermsForTesting(const std::string& text);
 
     // The PNG bytes of a built-in image by its resource path ("vfx/patterns/clouds.png",
     // "vfx/sprites/star.png": vfx::builtinPatternPath, vfx::isBuiltinResourcePath); false when the

@@ -3,12 +3,14 @@
 `external_changes.problems` ({path, line, col?, severity?, message}), in edit mode and during Play
 (clip and pose animation documents reload at once, they are not deferred)."""
 
-import time
+import json
+import os
 from pathlib import Path
 
 from harness import Editor
 
-TIMEOUT = 600
+EDITOR = {"create": True, "name": "Animation Assets"}
+CI = True
 
 CLIP = """{
   "format": "jasperengine.anim",
@@ -36,9 +38,12 @@ def external(r) -> dict | None:
 
 def write(path: Path, text: str) -> None:
     """A write whose mtime surely differs from the previous one (coarse-mtime filesystems)."""
-    time.sleep(0.05)
+    previous = path.stat().st_mtime_ns if path.exists() else None
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
+    stamp = path.stat()
+    if stamp.st_mtime_ns == previous:
+        os.utime(path, ns=(stamp.st_atime_ns, previous + 2_000_000_000))
 
 
 def problems_of(ext: dict | None, rel: str) -> list:
@@ -92,11 +97,10 @@ async def test_autosync_reports_clip_problems(ed: Editor):
     ext = external(await status(ed))
     ed.check(not problems_of(ext, "clips/broken.anim"), f"clean clip: {ext}")
     await ed.call("sync_files", paths=["clips/broken.anim"])
-    # the asset database's refresh walks the disk as a Background job: its GUID line comes after
-    deadline = time.monotonic() + 15
-    while '"guid"' not in path.read_text() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    ed.check('"guid"' in path.read_text(), f"no GUID after the refresh: {path.read_text()[:200]}")
+    # find_references refreshes the database before answering, including the clip's GUID.
+    await ed.call("find_references", asset="clips/broken.anim")
+    guid = (await ed.call("resolve_asset", asset="clips/broken.anim"))["guid"]
+    ed.check(guid and json.loads(path.read_text()).get("guid") == guid, f"no matching GUID after refresh: {path.read_text()[:200]}")
 
 
 async def test_autosync_reports_pose_animation_problems(ed: Editor):
@@ -116,7 +120,7 @@ async def test_autosync_reports_pose_animation_problems(ed: Editor):
 async def test_play_reports_clip_and_pose_problems_at_once(ed: Editor):
     """During Play scripts and shaders are deferred; clips and pose animations reload now."""
     ed.require_tools("play", "save_scene")
-    await ed.call("save_scene")
+    await ed.call("save_scene", path="AnimationAssets.scene")
     clip = Path(ed.project) / "clips" / "play.anim"
     pose = Path(ed.project) / "clips" / "play.poseanim"
     write(clip, CLIP)
@@ -147,14 +151,13 @@ async def test_cli_check_changes_no_clip():
     import tempfile
 
     import harness
+    from project_fixture import write_project
 
     tmp = Path(tempfile.mkdtemp(prefix="jasper-anim-check-"))
     try:
-        project = tmp / "project"
-        shutil.copytree(harness.default_fixture(), project, symlinks=True,
-                        ignore=shutil.ignore_patterns(".git", "build"))
-        good = project / "clips" / "plain.anim"
-        broken = project / "clips" / "broken.anim"
+        project = write_project(tmp / "project")
+        good = project / "assets" / "clips" / "plain.anim"
+        broken = project / "assets" / "clips" / "broken.anim"
         good.parent.mkdir(parents=True, exist_ok=True)
         good.write_text(CLIP)
         broken.write_text(BROKEN_CLIP)

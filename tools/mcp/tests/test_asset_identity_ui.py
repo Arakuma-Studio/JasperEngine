@@ -13,7 +13,6 @@ Screenshots of each step go to build/test-results/asset-identity-ui/.
 
 from __future__ import annotations
 
-import asyncio
 import os
 import shutil
 import subprocess
@@ -26,7 +25,6 @@ import ui_input
 
 REPO = Path(__file__).resolve().parents[3]
 EDITOR = {"project": REPO / "tools" / "fixtures" / "legacy_paths_project", "xvfb": "harness"}
-TIMEOUT = 600
 CI = True
 
 STATE: dict = {}
@@ -74,9 +72,9 @@ async def ui(ed: Editor) -> dict:
     return (await ed.call("editor_status"))["ui"]
 
 
-async def wait_ui(ed: Editor, predicate, what: str, timeout: float = 15.0) -> dict:
+async def wait_ui(ed: Editor, predicate, what: str) -> dict:
     state = None
-    for _ in range(int(timeout / 0.25)):
+    for _ in range(60):
         state = await ui(ed)
         if predicate(state):
             return state
@@ -190,17 +188,18 @@ async def test_rename_from_the_menu(ed: Editor):
     brick = meta_guid(ed, "assets/textures/brick.png")
     thumbs = ed.project / ".jasperengine" / "thumbs"
 
-    def thumb_files() -> set[str]:
-        return {p.name for p in thumbs.glob("*")} if thumbs.exists() else set()
+    async def thumb_files() -> set[str]:
+        # Listing the textures queues their thumbnails on the Background lane. Drain it
+        # on both sides of the rename before comparing what it wrote.
+        for _ in range(600):
+            await frames(ed)
+            lane = (await ed.call("get_job_system_stats"))["lanes"]["Background"]
+            if not lane["queued"] and not lane["running"]:
+                return {p.name for p in thumbs.glob("*")}
+        ed.fail(f"thumbnail work never drained: {lane}")
 
-    # the listing's thumbnails generated first (they come one at a time)
-    before = thumb_files()
-    for _ in range(40):
-        await asyncio.sleep(0.25)
-        now = thumb_files()
-        if now == before and now:
-            break
-        before = now
+    before = await thumb_files()
+    ed.check(len([p for p in before if p.endswith(".thumb.png")]) >= 3, f"the listed textures got thumbnails: {before}")
     referrers = ["Main.scene", "Closed.scene", "prefabs/Lamp.prefab", "materials/Brick.material"]
     mtimes = {r: (ed.project / r).stat().st_mtime_ns for r in referrers}
 
@@ -215,8 +214,7 @@ async def test_rename_from_the_menu(ed: Editor):
     ed.check((ed.project / "assets/textures/h2.png.meta").exists(), "the meta went along")
     ed.check(not (ed.project / "assets/textures/brick.png.meta").exists(), "the old meta stayed")
     ed.check_eq(meta_guid(ed, "assets/textures/h2.png"), brick, "the GUID changed")
-    await asyncio.sleep(2.0)   # time for a regeneration, if one were asked
-    ed.check_eq(thumb_files(), before, "the rename made a thumbnail")
+    ed.check_eq(await thumb_files(), before, "the rename made a thumbnail")
     ed.check_eq({r: (ed.project / r).stat().st_mtime_ns for r in referrers}, mtimes, "a referrer was written")
     resolved = await ed.call("resolve_asset", asset=brick)
     ed.check_eq(resolved["path"], "assets/textures/h2.png")

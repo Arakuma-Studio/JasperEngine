@@ -108,10 +108,29 @@ namespace {
         // mode's last frame puts the casters back where the frame before had moved them from: the
         // shadow maps, cached while nothing moves, are drawn again in that frame
         void compareFastPath(const std::string& when, uint32_t minAppended, const std::function<void(bool)>& nudge = {}){
-            auto frames = [&]() -> bool{
-                if (!render())
+            RenderSystem::setInstanceFastPathEnabled(false);
+            // A mesh still waiting for its batch variant draws alone. Changing the fast path
+            // switches how the same programs draw, so settle them once for the three modes.
+            const auto settled = [this](){
+                if (!Engine::areScenesLoaded(false))
                     return false;
-                // (render() draws no frame once the scene is loaded)
+                if (scene.isSSAOEnabled()){
+                    const auto ao = scene.getSystem<RenderSystem>()->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME);
+                    if (!ao.active || !ao.receivers || std::strcmp(ao.effective, "cortao") != 0)
+                        return false;
+                }
+                auto meshes = scene.getComponentArray<MeshComponent>();
+                for (size_t i = 0; i < meshes->size(); i++){
+                    const MeshComponent& mesh = meshes->getComponentFromIndex(i);
+                    if (mesh.needReload || mesh.needVariantReload)
+                        return false;
+                }
+                return true;
+            };
+            ASSERT_TRUE(GpuEnvironment::runFrames(settled)) << when << ": the meshes never settled on their variants";
+            auto frames = [&](){
+                if (!settled() && !GpuEnvironment::runFrames(settled))
+                    return false;
                 if (nudge){
                     nudge(true);
                     GpuEnvironment::drawFrames(1);
@@ -120,22 +139,6 @@ namespace {
                 GpuEnvironment::drawFrames(1);
                 return true;
             };
-            RenderSystem::setInstanceFastPathEnabled(false);
-            ASSERT_TRUE(render()) << when << ": the scene never finished loading";
-            // and every mesh on its batch variants: one whose variant (a new light type's) is still
-            // building draws alone meanwhile, thousands of draws the frames compared would not share
-            Scene* current = &scene;
-            ASSERT_TRUE(GpuEnvironment::runFrames([current](){
-                if (!Engine::areScenesLoaded(false))
-                    return false;
-                auto meshes = current->getComponentArray<MeshComponent>();
-                for (size_t i = 0; i < meshes->size(); i++){
-                    const MeshComponent& mesh = meshes->getComponentFromIndex(i);
-                    if (mesh.needReload || mesh.needVariantReload)
-                        return false;
-                }
-                return true;
-            })) << when << ": the meshes never settled on their variants";
             ASSERT_TRUE(frames());
             const std::vector<uint8_t> full = readInstancingTarget();
             const DrawBatchStats fullStats = SystemRender::getDrawBatchStats();
@@ -563,6 +566,7 @@ TEST_F(InstancingGoldenGpu, CachedShadowsAreTheImageARedrawMakes){
     debug.forceRerender = true;
     system.setShadowDebug(debug);
     GpuEnvironment::drawFrames(2);
+    EXPECT_GT(system.getShadowStats().passes, 0u) << "the comparison needs a fresh shadow map";
     debug.forceRerender = false;
     system.setShadowDebug(debug);
     GpuEnvironment::drawFrames(2);

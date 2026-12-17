@@ -206,7 +206,8 @@ class Compare(unittest.TestCase):
         # (the run that found it: every section within 0.16 %, .relro_padding 3,488 against 2,992)
         a = {**self.base, "sections": {**self.base["sections"], ".relro_padding": 3488}}
         b = {**self.base, "sections": {**self.base["sections"], ".relro_padding": 2992}}
-        self.assertEqual(el.compare(a, b), [])
+        # A page of slack would hide this change even if the comparison counted padding.
+        self.assertEqual(el.compare(a, b, slack=0), [])
 
 
 class Units(unittest.TestCase):
@@ -338,10 +339,9 @@ class Routes(unittest.TestCase):
             self.assertTrue(seen["args"][0].endswith("tools/android-emulator-test.sh"))
             self.assertEqual(seen["args"].count("--rotation-check"), 1)
             self.assertIn("--shaders-shipped", seen["args"])
-            # a relaunch with CLEAR_TASK and a stacked instance: one engine run at a time
-            self.assertIn("clear-task", seen["args"])
-            self.assertIn("stack", seen["args"])
-            self.assertIn("launcher", seen["args"])
+            # Only a final clear-task compares the survivor's screen with the cold start.
+            modes = [mode for flag, mode in zip(seen["args"], seen["args"][1:]) if flag == "--task-relaunch"]
+            self.assertEqual(modes, ["launcher", "stack", "clear-task"])
             self.assertIn("--plain-start", seen["args"])
             self.assertIsNotNone(seen["env"])
             self.assertNotIn("JASPER_DOCKER_IMAGE", seen["env"])

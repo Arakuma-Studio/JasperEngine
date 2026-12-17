@@ -18,7 +18,6 @@ import pngdiff
 from harness import REPO, Editor
 
 CI = True
-TIMEOUT = 600
 EDITOR = {"create": True, "name": "PixelArtCli"}
 
 FIXTURES = REPO / "editor" / "tests" / "fixtures" / "pixelart"

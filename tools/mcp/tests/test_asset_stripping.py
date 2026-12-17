@@ -28,19 +28,19 @@ docs/testing.md); this one creates them as a user gets them.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import shutil
 import struct
 import tempfile
-import time
 import zlib
 from pathlib import Path
 
 import build_cache
 import harness
+import ui_input
 from harness import Editor, skip
+from job_result import wait_job
 
 CI = True
 SLOW_BUILD = os.environ.get("JASPER_SLOW_BUILD", "") not in ("", "0")
@@ -73,7 +73,8 @@ def png(seed: int) -> bytes:
 async def source_export(ed: Editor, name: str) -> dict:
     out = ed.scratch.root / name
     job = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", backends=["opengl"],
-                        overwrite=True, timeout_seconds=900)
+                        overwrite=True)
+    job = await wait_job(ed, job)
     ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
     job["out"] = out
     return job
@@ -101,7 +102,7 @@ async def test_new_project_strips(ed: Editor):
     ed.check("assetStripping: referencedOnly" in text, f"project.yaml says so:\n{text}")
 
 
-async def test_prepare(ed: Editor):
+async def prepare(ed: Editor) -> None:
     if (await ed.call("get_project_settings", keys=["editor.assets_dir"]))["settings"]["editor.assets_dir"] != "assets":
         await ed.call("set_project_settings", values={"editor.assets_dir": "assets"})
     assets = ed.project / "assets"
@@ -143,15 +144,18 @@ async def drop_editor_import(ed: Editor, glb: Path) -> None:
     import, then delete it, so what a later step imports is that step's"""
     for _ in range(200):
         if glb.is_file():
-            break
-        await ed.call("wait", frames=5)
-    await ed.call("wait", frames=10)
+            # get_asset_info only reads the FBX import, so the editor must have produced it.
+            info = await ed.call("get_asset_info", path="assets/models/unused.fbx")
+            if info["fbx_import"]["state"] == "current":
+                break
+        await ui_input.frames(ed)
     glb.unlink(missing_ok=True)
 
 
 async def test_play_imports_only_shipped_fbx(ed: Editor):
     """AC11: Referenced Only with an FBX nothing uses: Play start leaves it unimported; under Ship All
     Assets Play imports it, as before"""
+    await prepare(ed)
     glb = ed.project / ".jasperengine" / "imported" / "models" / "unused.fbx.glb"
     await drop_editor_import(ed, glb)
     await ed.call("play", action="start", scene=S["scene"], timeout_seconds=120)
@@ -280,7 +284,7 @@ async def test_play_warns_when_the_game_loads_a_stripped_file(ed: Editor):
             ids = [e["id"] for e in entries.get("entries", []) if "Check Build Content" in e.get("message", "")]
             if ids:
                 await ed.call("focus_window", window="console", console={"select": ids[0]})
-                await ed.call("wait", frames=6)
+                await ui_input.frames(ed)
                 await ed.screenshot("editor", out / "console-warning.png", focus=False, max_width=0)
 
         await ed.call("tool_groups", enable=["shipping"])
@@ -355,17 +359,6 @@ def hidden_png() -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"\x00\xff\x80\x00\xff")) + chunk(b"IEND", b"")
 
 
-async def wait_job(ed: Editor, job_id: str, timeout: float, poll: float = 5.0) -> dict:
-    deadline = time.monotonic() + timeout
-    while True:
-        job = await ed.call("get_job", job_id=job_id, log_lines=10)
-        if job["status"] != "running":
-            return job
-        if time.monotonic() > deadline:
-            ed.fail(f"job {job_id} still running after {timeout}s: {job}")
-        await asyncio.sleep(poll)
-
-
 async def test_development_build_names_a_stripped_asset():
     if not SLOW_BUILD:
         skip("set JASPER_SLOW_BUILD=1 to build and run a real Development Build player (the run builds its prebuilt runtime once)")
@@ -384,8 +377,8 @@ async def test_development_build_names_a_stripped_asset():
             "player.asset_stripping": "referenced_only",
         })
         out = ed.scratch.root / "export-stripped-dev"
-        r = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
-        job = r if r["status"] != "running" else await wait_job(ed, r["job_id"], TIMEOUT - 300)
+        job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt")
+        job = await wait_job(ed, job)
         ed.check_eq(job["status"], "succeeded", f"{job}")
         ed.check_eq((job["result"]["method_used"], job["result"]["player_id"]), ("prebuilt", runtime.name), f"{job}")
         ed.check(job["result"]["stripped_count"] >= 1, f"the texture was left out: {job['result']}")
@@ -485,6 +478,6 @@ async def test_excluded_folders(ed: Editor):
         entry = next((e for e in listed["entries"] if e["path"] == "docs/readme.png"), None)
         if entry and entry.get("guid"):
             break
-        await asyncio.sleep(0.2)
+        await ui_input.frames(ed)
     ed.check(entry is not None and entry.get("guid"), f"identity once no longer excluded: {listed['entries']}")
     ed.check((ed.project / "docs" / "readme.png.meta").exists(), "its .meta written now")

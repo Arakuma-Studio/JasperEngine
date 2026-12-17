@@ -116,12 +116,6 @@ namespace {
 
 }
 
-TEST(PachislopGeneratorMapTest, FixtureParses) {
-    ASSERT_TRUE(pachislopGeneratorMapFixture().is_object()) << "fixtures/pachislop-generator-presets.json does not parse";
-    ASSERT_TRUE(pachislopGeneratorMapFixture().contains("_param_keys"));
-    EXPECT_EQ(pachislopPresets().size(), 72u);
-}
-
 TEST(PachislopGeneratorMapTest, EveryGeneratorTypeHasARow) {
     const std::vector<TitlePachislopRow>& rows = titlePachislopGeneratorRows();
     ASSERT_EQ(rows.size(), PACHISLOP_GENERATORS.size());
@@ -163,6 +157,7 @@ TEST(PachislopGeneratorMapTest, EveryPresetIdMapsToOurs) {
         ASSERT_TRUE(preset) << source << " -> " << type << "/" << id << " is not in its preset file";
         EXPECT_EQ(presetSources(type)[id], source) << type << "/" << id;
     }
+    EXPECT_EQ(theirs.size(), 72u);
     // the map names no preset Pachislop lacks, and every ported preset of ours is in the map
     for (const TitlePachislopRow& row : titlePachislopGeneratorRows()) {
         for (const auto& [id, ourId] : row.presets) EXPECT_TRUE(theirs.count(row.pachislop + "/" + id)) << row.pachislop << "/" << id;

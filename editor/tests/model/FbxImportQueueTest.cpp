@@ -84,6 +84,63 @@ TEST(FbxImportQueue, AQueuedFileIsPendingUntilConverted) {
     EXPECT_EQ(importer.count(a), 1);
 }
 
+// #1138's follow-up: the open scenes' models are checked every second (Project::refreshFbxImports).
+// A check is no import: while it finds the file current it is not pending (get_model_info.loading
+// said true for a frame each second); once it finds a change it is, before the conversion starts;
+// a request is pending at once, also for a file a check holds.
+TEST(FbxImportQueue, ACheckIsPendingOnlyOnceItFindsAChange) {
+    jasperengine::test::TempDir dir;
+    const fs::path current = dir.write("current.fbx", "a");
+    const fs::path changed = dir.write("changed.fbx", "b");
+    const fs::path asked = dir.write("asked.fbx", "c");
+    const fs::path during = dir.write("during.fbx", "d");
+    FakeImporter importer;
+    importer.needs[current] = FbxImportQueue::Need::None;
+    importer.needs[changed] = FbxImportQueue::Need::Update;
+    importer.needs[asked] = FbxImportQueue::Need::None;
+    importer.needs[during] = FbxImportQueue::Need::None;
+    FbxImportQueue::Hooks hooks = importer.hooks();
+    FbxImportQueue* queuePtr = nullptr;
+    // Inject a request after the check leaves the queue, while the importer examines the file.
+    const auto need = hooks.need;
+    bool requestedWhileChecking = false;
+    hooks.need = [&](const fs::path& fbx) {
+        if (fbx == during) {
+            EXPECT_FALSE(queuePtr->isPending(fbx));
+            queuePtr->request(fbx);
+            EXPECT_TRUE(queuePtr->isPending(fbx));
+            requestedWhileChecking = true;
+        }
+        return need(fbx);
+    };
+    // what isPending says while the changed file converts (its need is decided by then)
+    std::atomic<int> pendingWhileConverting{-1};
+    const auto convert = hooks.convert;
+    hooks.convert = [&](const fs::path& fbx, bool force) {
+        if (fbx == changed) pendingWhileConverting = queuePtr->isPending(fbx) ? 1 : 0;
+        return convert(fbx, force);
+    };
+    FbxImportQueue queue(hooks);
+    queuePtr = &queue;
+
+    queue.request(current, false, FbxImportQueue::Cause::Check);
+    queue.request(changed, false, FbxImportQueue::Cause::Check);
+    EXPECT_FALSE(queue.isPending(current)) << "a check is no import";
+    EXPECT_FALSE(queue.isPending(changed)) << "nor before it found the change";
+    // a request for a file a check holds is pending at once
+    queue.request(asked, false, FbxImportQueue::Cause::Check);
+    queue.request(asked);
+    EXPECT_TRUE(queue.isPending(asked));
+    queue.request(during, false, FbxImportQueue::Cause::Check);
+    queue.drain();
+    EXPECT_TRUE(requestedWhileChecking);
+    EXPECT_EQ(pendingWhileConverting.load(), 1) << "a check that found a change is pending while it converts";
+    EXPECT_EQ(importer.count(current), 0);
+    EXPECT_EQ(importer.count(changed), 1);
+    EXPECT_EQ(importer.count(during), 0);
+    for (const fs::path& fbx : {current, changed, asked, during}) EXPECT_FALSE(queue.isPending(fbx)) << fbx;
+}
+
 TEST(FbxImportQueue, RepeatedRequestsConvertOnce) {
     jasperengine::test::TempDir dir;
     const fs::path a = dir.write("a.fbx", "a");

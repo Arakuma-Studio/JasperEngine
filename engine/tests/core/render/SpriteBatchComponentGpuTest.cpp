@@ -556,23 +556,29 @@ TEST_F(SpriteBatchComponentGpu, InstancedMeshRotatedInstancesSnapTheirPivot){
     PixelPerfectCamera ppc(&scene, camera.getEntity());
     ppc.setReferenceResolution(Vector2(128.0f, 128.0f));
     ppc.setRotationMode(PixelRotation::ON_GRID);
-    // the reference: the same quads as Sprites (drawn alone, mode by their own matrix)
+    // Keep all three within the 128-pixel view. At 90 degrees a fractional size makes
+    // snapping each corner draw a different width from snapping only the pivot.
+    const float x[3] = {24.25f, 64.25f, 104.25f};
+    const float scales[3] = {1.0f, 1.05f, 1.0f};
     const float angles[3] = {0.0f, 90.0f, 30.0f};
     for (int i = 0; i < 3; i++){
         Sprite& s = frameSprite(PivotPreset::CENTER);
-        s.setPosition(40.0f + (float)i * 60.0f + 0.25f, 100.25f, 0.0f);
+        s.setPosition(x[i], 100.25f, 0.0f);
         s.setRotation(0.0f, 0.0f, angles[i]);
+        s.setScale(scales[i]);
     }
     ASSERT_TRUE(settle());
     const std::vector<uint8_t> reference = image();
+    ASSERT_GT(lit(reference), 2u * 34u * 34u) << "more than two quads at 2x";
     sprites.clear();
     Sprite& base = frameSprite(PivotPreset::CENTER);
     scene.addComponent<InstancedMeshComponent>(base.getEntity(), {});
     InstancedMeshComponent& instances = scene.getComponent<InstancedMeshComponent>(base.getEntity());
     for (int i = 0; i < 3; i++){
         InstanceData instance;
-        instance.position = Vector3(40.0f + (float)i * 60.0f + 0.25f, 100.25f, 0.0f);
+        instance.position = Vector3(x[i], 100.25f, 0.0f);
         instance.rotation = Quaternion(angles[i], Vector3(0.0f, 0.0f, 1.0f));
+        instance.scale = Vector3(scales[i]);
         instances.instances.push_back(instance);
     }
     instances.needUpdateInstances = true;

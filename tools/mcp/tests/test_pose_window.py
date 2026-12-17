@@ -161,18 +161,18 @@ async def test_save_while_posing_writes_rest(ed: Editor):
     await ed.call("play", action="start")
     await ed.call("play", action="stop")
     ed.check_eq((await state(ed))["mode"], "idle", "idle after play mode")
-    await ed.call("wait", seconds=0.3)
+    await ed.call("wait", frames=2)
     await ed.call("save_scene", scene="Main Scene")
     S["unposed_scene"] = (ed.project / SCENE_FILE).read_text(encoding="utf-8")
     await focus(ed, index=0)
-    await ed.call("wait", seconds=0.3)
+    await ed.call("wait", frames=2)
     ed.check(not close(await bone_rotation(ed), S["rest"]), "posed before the save")
     await ed.call("save_scene", scene="Main Scene")
     text = (ed.project / SCENE_FILE).read_text(encoding="utf-8")
     saved = saved_rotation(text, THIGH)
     ed.check(close(saved, S["rest"]), f"the scene file has the rest rotation: {saved} vs {S['rest']}")
     same_as_unposed(ed, text, "saved while posing")
-    await ed.call("wait", seconds=0.3)
+    await ed.call("wait", frames=2)
     ed.check(not close(await bone_rotation(ed), S["rest"]), "posing resumes after the save")
     ed.check_eq((await state(ed))["mode"], "posing", "still posing")
 
@@ -182,7 +182,7 @@ async def test_preview_then_play_mode_restores(ed: Editor):
     ed.check_eq(st["mode"], "previewing", f"previewing: {st}")
     ed.check(st["playing"], "playing")
     ed.check(st["length"] > 0, "the preview has frames")
-    await ed.call("wait", seconds=0.4)
+    await ed.call("wait", frames=2)
     st = await state(ed)
     ed.check(st["time"] > 0, f"the playhead moves: {st}")
     ed.check(not close(await bone_rotation(ed), S["rest"]), "the preview shows the animation")
@@ -205,13 +205,13 @@ async def test_save_while_previewing_writes_rest(ed: Editor):
     """A save during a playing preview: the file gets the rest bones, the preview goes on."""
     st = (await focus(ed, play=True))["state"]
     ed.check_eq(st["mode"], "previewing", "previewing")
-    await ed.call("wait", seconds=0.2)
+    await ed.call("wait", frames=2)
     await ed.call("save_scene", scene="Main Scene")
     text = (ed.project / SCENE_FILE).read_text(encoding="utf-8")
     saved = saved_rotation(text, THIGH)
     ed.check(close(saved, S["rest"]), f"the scene file has the rest rotation: {saved} vs {S['rest']}")
     same_as_unposed(ed, text, "saved while previewing")
-    await ed.call("wait", seconds=0.3)
+    await ed.call("wait", frames=2)
     st = await state(ed)
     ed.check(st["mode"] == "previewing" and st["playing"] and st["editable"], f"the preview goes on after the save: {st}")
     await focus(ed, play=False)
@@ -220,16 +220,22 @@ async def test_save_while_previewing_writes_rest(ed: Editor):
 
 async def test_mapping_change_rebuilds_the_rig(ed: Editor):
     """Map Bones' undo/redo or MCP set_humanoid: the window's rig follows the sidecar."""
+    async def mapped(expected: str) -> dict:
+        # The window checks for a changed sidecar periodically.
+        for _ in range(120):
+            st = await state(ed)
+            if expected in st["rig"]:
+                return st
+            await ed.call("wait", frames=2)
+        ed.fail(f"expected {expected} mapped bones: {st}")
+
     st = (await focus(ed, index=0))["state"]
     ed.check_eq(st["mode"], "posing", "posing before the mapping changes")
     await ed.call("edit_pose_animation", path=WALK, ops=[{"op": "set_humanoid", "model": HERO, "bones": {"left_toes": ""}}])
-    await ed.call("wait", seconds=0.6)
-    st = await state(ed)
-    ed.check("21/22" in st["rig"], f"the rig follows the sidecar: {st}")
+    st = await mapped("21/22")
     ed.check_eq(st["mode"], "posing", "still posing")
     await ed.call("undo", scope="project")
-    await ed.call("wait", seconds=0.6)
-    ed.check("22/22" in (await state(ed))["rig"], "undo: the mapping is back")
+    await mapped("22/22")
 
 
 async def test_save_after_moving_the_posed_character(ed: Editor):
@@ -239,19 +245,20 @@ async def test_save_after_moving_the_posed_character(ed: Editor):
     ed.check_eq(st["mode"], "posing", f"posing: {st}")
     await ed.call("set_transform", entity="Hero", position=[0.45, 0.0, 0.3])
     try:
-        await ed.call("wait", seconds=0.3)
+        await ed.call("wait", frames=2)
         ed.check(not close(await bone_rotation(ed), S["rest"]), "still posed after the move")
         await ed.call("save_scene", scene="Main Scene")
         posed = (ed.project / SCENE_FILE).read_text(encoding="utf-8")
-        # the same scene saved unposed: play mode leaves the session idle, the bones at rest
+        # Play can snapshot the same leaked pose, so compare with the rest from before posing.
+        saved = saved_rotation(posed, THIGH)
+        ed.check(close(saved, S["rest"]), f"the moved hero's saved thigh: {saved} vs rest {S['rest']}")
         await ed.call("play", action="start")
         await ed.call("play", action="stop")
         ed.check_eq((await state(ed))["mode"], "idle", "idle after play mode")
-        await ed.call("wait", seconds=0.3)
+        await ed.call("wait", frames=2)
         await ed.call("save_scene", scene="Main Scene")
         idle = (ed.project / SCENE_FILE).read_text(encoding="utf-8")
-        # the same text, numbers within float rounding: the render system recomputes the bounds
-        # from skinning matrices that cancel the model's move up to the last bits
+        # The same scene saved unposed, allowing for float rounding.
         a, b = idle.splitlines(), posed.splitlines()
         ed.check_eq(len(a), len(b), "the same lines")
         bad = [(x, y) for x, y in zip(a, b) if not same_line(x, y)]
@@ -271,9 +278,9 @@ async def test_scene_undo_while_posed_is_not_reverted_by_the_restore(ed: Editor)
     ed.check(not close(edited, S["rest"]), f"the thigh turned: {edited}")
     st = (await focus(ed, index=0))["state"]
     ed.check_eq(st["mode"], "posing", f"posing: {st}")
-    await ed.call("wait", seconds=0.2)
+    await ed.call("wait", frames=2)
     await ed.call("undo", scene="Main Scene")
-    await ed.call("wait", seconds=0.2)
+    await ed.call("wait", frames=2)
     # a selection change off the character leaves posing
     await ed.call("select_entities", entities=["Hero"])
     await ed.call("select_entities", entities=["Ground"])
@@ -292,7 +299,6 @@ async def leave_posing(ed: Editor):
 async def pose_again(ed: Editor):
     st = (await focus(ed, index=0))["state"]
     ed.check_eq(st["mode"], "posing", f"posing: {st}")
-    await ed.call("wait", seconds=0.2)
 
 
 async def test_bone_edit_while_posed_is_recorded_on_the_rest(ed: Editor):
@@ -305,7 +311,7 @@ async def test_bone_edit_while_posed_is_recorded_on_the_rest(ed: Editor):
     posed = await bone_rotation(ed)
     ed.check(not close(posed, S["rest"]), f"posed: {posed}")
     await ed.call("set_transform", entity=THIGH, rotation={"euler": [10, 0, 0]})
-    await ed.call("wait", seconds=0.2)
+    await ed.call("wait", frames=2)
     ed.check(not close(await bone_rotation(ed), S["rest"]), "still posed after the edit")
     await leave_posing(ed)
     edited = await bone_rotation(ed)
@@ -313,7 +319,7 @@ async def test_bone_edit_while_posed_is_recorded_on_the_rest(ed: Editor):
     # undo while posed: the rest comes back, not the pose
     await pose_again(ed)
     await ed.call("undo", scene="Main Scene")
-    await ed.call("wait", seconds=0.2)
+    await ed.call("wait", frames=2)
     ed.check(not close(await bone_rotation(ed), S["rest"]), "posed again after the undo")
     await leave_posing(ed)
     back = await bone_rotation(ed)
@@ -321,7 +327,7 @@ async def test_bone_edit_while_posed_is_recorded_on_the_rest(ed: Editor):
     # redo while posed: the edit again, not the pose
     await pose_again(ed)
     await ed.call("redo", scene="Main Scene")
-    await ed.call("wait", seconds=0.2)
+    await ed.call("wait", frames=2)
     await leave_posing(ed)
     again = await bone_rotation(ed)
     ed.check(close(again, edited), f"redo while posed: the edit: {again} vs {edited} (posed {posed})")
@@ -344,7 +350,7 @@ async def test_undo_while_posed_of_an_edit_made_before_posing(ed: Editor):
         ed.check(not close(edited, rest), f"{bone}: edited {edited}")
         await pose_again(ed)
         await ed.call("undo", scene="Main Scene")
-        await ed.call("wait", seconds=0.2)
+        await ed.call("wait", frames=2)
         await leave_posing(ed)
         back = await bone_rotation(ed, bone)
         ed.check(close(back, rest), f"{bone}: the undo stays: {back} vs rest {rest} (edited {edited})")
@@ -356,20 +362,20 @@ async def test_undo_while_posed_of_an_edit_made_while_posed(ed: Editor):
         rest = await bone_rotation(ed, bone)
         await pose_again(ed)
         await ed.call("set_transform", entity=bone, rotation={"euler": [30, 0, 0]})
-        await ed.call("wait", seconds=0.2)
+        await ed.call("wait", frames=2)
         await leave_posing(ed)
         edited = await bone_rotation(ed, bone)
         ed.check(not close(edited, rest), f"{bone}: the edit applied to the rest: {edited}")
         await pose_again(ed)
         await ed.call("undo", scene="Main Scene")
-        await ed.call("wait", seconds=0.2)
+        await ed.call("wait", frames=2)
         await leave_posing(ed)
         back = await bone_rotation(ed, bone)
         ed.check(close(back, rest), f"{bone}: undo while posed gives the rest: {back} vs {rest} (edited {edited})")
         # and redo while posed: the edit again
         await pose_again(ed)
         await ed.call("redo", scene="Main Scene")
-        await ed.call("wait", seconds=0.2)
+        await ed.call("wait", frames=2)
         await leave_posing(ed)
         ed.check(close(await bone_rotation(ed, bone), edited), f"{bone}: redo while posed gives the edit")
         await ed.call("undo", scene="Main Scene")
@@ -398,7 +404,7 @@ async def test_copies_of_a_posed_character_get_its_rest_bones(ed: Editor):
     the rest bones (final review, /tmp/fw-review/probe2.py)."""
     st = (await focus(ed, index=0))["state"]
     ed.check_eq(st["mode"], "posing", f"posing: {st}")
-    await ed.call("wait", seconds=0.2)
+    await ed.call("wait", frames=2)
     ed.check(not close(await bone_rotation(ed), S["rest"]), "the Hero is posed")
     original = entity_ids(await ed.call("find_entities", name=THIGH))
     ed.check_eq(len(original), 1, f"one thigh: {original}")
@@ -426,7 +432,7 @@ def same_file(ed: Editor, a: str, b: str, what: str) -> None:
 
 
 async def save_text(ed: Editor) -> str:
-    await ed.call("wait", seconds=0.3)
+    await ed.call("wait", frames=2)
     await ed.call("save_scene", scene="Main Scene")
     return (ed.project / SCENE_FILE).read_text(encoding="utf-8")
 
@@ -467,7 +473,7 @@ async def press(ed: Editor, combo: str):
     run_x(ed, "xdotool", "keyup", last)
     for modifier in reversed(modifiers):
         run_x(ed, "xdotool", "keyup", modifier)
-    await ed.call("wait", frames=6)
+    await ui_input.frames(ed, 6)
 
 
 async def test_keyboard_undo_while_posed_saves_consistent_bones(ed: Editor):
@@ -480,11 +486,9 @@ async def test_keyboard_undo_while_posed_saves_consistent_bones(ed: Editor):
     before = await save_text(ed)
     await pose_again(ed)
     await ed.call("set_transform", entity=bone, rotation={"euler": [30, 0, 0]})
-    await ed.call("wait", seconds=0.3)
+    await ed.call("wait", frames=2)
     await ui_input.for_editor(ed).focus_window("hierarchy")
-    await ed.call("wait", seconds=0.3)
     await press(ed, "ctrl+z")
-    await ed.call("wait", seconds=0.5)
     ed.check_eq((await state(ed))["mode"], "posing", "still posing after the undo")
     posed = await save_text(ed)
     await leave_posing(ed)
@@ -504,9 +508,9 @@ async def test_prefab_revert_of_a_posed_bone(ed: Editor):
         base = await save_text(ed)
         await pose_again(ed)
         await ed.call("set_transform", entity=bone, rotation={"euler": [30, 0, 0]})
-        await ed.call("wait", seconds=0.3)
+        await ed.call("wait", frames=2)
         await ed.call("prefab_overrides", action="revert", entity=bone, component="transform")
-        await ed.call("wait", seconds=0.3)
+        await ed.call("wait", frames=2)
         ed.check_eq((await state(ed))["mode"], "posing", "still posing after the revert")
         await leave_posing(ed)
         back = await bone_local(ed, bone)
@@ -530,7 +534,7 @@ async def test_reparenting_a_posed_bone_keeps_its_rest_world(ed: Editor):
     await pose_again(ed)
     ed.check(not close((await bone_local(ed, bone))[0], idle[0]), "the thigh is posed")
     await ed.call("move_entity", entity=bone, before="mixamorig:LeftUpLeg")
-    await ed.call("wait", seconds=0.3)
+    await ed.call("wait", frames=2)
     try:
         await leave_posing(ed)
         moved = await bone_local(ed, bone)
@@ -555,7 +559,7 @@ async def test_moving_into_a_prop_held_by_a_posed_bone(ed: Editor):
         await ed.call("undo", scene="Main Scene")
         await pose_again(ed)
         await ed.call("move_entity", entity="Item", parent="Prop")
-        await ed.call("wait", seconds=0.3)
+        await ed.call("wait", frames=2)
         await leave_posing(ed)
         moved = await bone_local(ed, "Item")
         ed.check(close(moved[0], idle[0], 1e-4) and all(abs(a - b) <= 1e-4 for a, b in zip(moved[1], idle[1])),
@@ -579,9 +583,9 @@ async def test_undoing_a_move_into_a_prop_held_by_a_posed_bone(ed: Editor):
         before = await bone_local(ed, "Item")
         await pose_again(ed)
         await ed.call("move_entity", entity="Item", parent="Prop")
-        await ed.call("wait", seconds=0.3)
+        await ed.call("wait", frames=2)
         await ed.call("undo", scene="Main Scene")
-        await ed.call("wait", seconds=0.3)
+        await ed.call("wait", frames=2)
         ed.check_eq((await state(ed))["mode"], "posing", "still posing after the undo")
         await leave_posing(ed)
         after = await bone_local(ed, "Item")
@@ -604,7 +608,7 @@ async def test_moving_a_prop_off_a_posed_bone_keeps_its_rest_world(ed: Editor):
         await ed.call("undo", scene="Main Scene")
         await pose_again(ed)
         await ed.call("move_entity", entity="Prop", parent=None)
-        await ed.call("wait", seconds=0.3)
+        await ed.call("wait", frames=2)
         await leave_posing(ed)
         moved = await bone_local(ed, "Prop")
         ed.check(close(moved[0], idle[0], 1e-4) and all(abs(a - b) <= 1e-4 for a, b in zip(moved[1], idle[1])),

@@ -18,10 +18,10 @@
 
 #include "GpuEnvironment.h"
 #include "HeadlessContext.h"
+#include "JobsTestUtil.h"
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -80,13 +80,17 @@ namespace {
         return plan;
     }
 
-    bool runTiers(ProceduralEvaluator& evaluator, EvaluationResult& result) {
-        const auto start = std::chrono::steady_clock::now();
+    void runTiers(ProceduralEvaluator& evaluator, EvaluationResult& result) {
         while (!evaluator.advance(8.0, result)) {
-            GpuEnvironment::drawFrames(1);
-            if (std::chrono::steady_clock::now() - start > std::chrono::seconds(120)) return false;
+            if (evaluator.tier() == EvaluatorTier::Cpu && jobs::system().getGate().maxBackground() == 1) {
+                // A fallback draws on Heavy and quantizes on the ordinary Background queue.
+                testsupport::SingleBackgroundSlot background;
+                background.drain(jobs::GateClass::Heavy);
+                background.drain();
+            } else {
+                GpuEnvironment::drawFrames(1);
+            }
         }
-        return true;
     }
 
     // Two outputs of the same plan as small hand-made passes: one value per pass, so a stale image shows
@@ -139,7 +143,7 @@ TEST(ProceduralTiersGpu, AFailedCompileContinuesOnTheCpuWithAWarning) {
     std::string error;
     ASSERT_TRUE(evaluator->prepare(plan, error)) << error;
     EvaluationResult result;
-    ASSERT_TRUE(runTiers(*evaluator, result));
+    runTiers(*evaluator, result);
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_EQ(evaluator->tier(), EvaluatorTier::Cpu);
     ASSERT_EQ(result.warnings.size(), 1u);
@@ -160,7 +164,7 @@ TEST(ProceduralTiersGpu, AFailureNeverLeavesTheDevicesOlderImage) {
     std::string error;
     EvaluationResult result;
     ASSERT_TRUE(evaluator->prepare(constantPlan(0.25f), error)) << error;
-    ASSERT_TRUE(runTiers(*evaluator, result));
+    runTiers(*evaluator, result);
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_EQ(evaluator->tier(), editorDevice().tier) << "the device drew it";
     EXPECT_NE(evaluator->tier(), EvaluatorTier::Cpu);
@@ -169,7 +173,7 @@ TEST(ProceduralTiersGpu, AFailureNeverLeavesTheDevicesOlderImage) {
     // the next image fails to read back: what comes is the new plan's, from the CPU tier, never 0.25's
     DeviceFailure failure("readback");
     ASSERT_TRUE(evaluator->prepare(constantPlan(0.75f), error)) << error;
-    ASSERT_TRUE(runTiers(*evaluator, result));
+    runTiers(*evaluator, result);
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_EQ(evaluator->tier(), EvaluatorTier::Cpu);
     ASSERT_EQ(result.warnings.size(), 1u);
@@ -188,14 +192,14 @@ TEST(ProceduralTiersGpu, ALiveEditorStaysOnTheCpuAfterAFailure) {
     {
         DeviceFailure failure("compile:constant");
         ASSERT_TRUE(evaluator.prepare(constantPlan(0.5f), error)) << error;
-        ASSERT_TRUE(runTiers(evaluator, result));
+        runTiers(evaluator, result);
         ASSERT_TRUE(result.ok) << result.error;
     }
     EXPECT_EQ(evaluator.tier(), EvaluatorTier::Cpu);
     EXPECT_EQ(evaluator.deviceEvaluator(), nullptr);
     const uint64_t compiles = gpu->compileCount();
     ASSERT_TRUE(evaluator.prepare(constantPlan(0.1f), error)) << error;
-    ASSERT_TRUE(runTiers(evaluator, result));
+    runTiers(evaluator, result);
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_EQ(evaluator.tier(), EvaluatorTier::Cpu);
     EXPECT_EQ(gpu->compileCount(), compiles) << "the device is not tried again";
@@ -226,7 +230,7 @@ TEST(ProceduralTiersGpu, BuffersRoundToHalfOnBothTiers) {
     std::string error;
     ASSERT_TRUE(device.prepare(plan, error)) << error;
     EvaluationResult onDevice;
-    ASSERT_TRUE(runTiers(device, onDevice));
+    runTiers(device, onDevice);
     ASSERT_TRUE(onDevice.ok) << onDevice.error << "\n" << onDevice.log;
     EvaluationResult onCpu;
     ASSERT_TRUE(evaluateOnCpu(plan, onCpu)) << onCpu.error;

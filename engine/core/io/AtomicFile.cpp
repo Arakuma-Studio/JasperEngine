@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "AtomicFile.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/core/support/ManualClock.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -369,6 +372,11 @@ namespace {
 
     bool renameRetrying(const fs::path& from, const fs::path& to, const AtomicWriteOptions& options,
             bool publish, std::error_code& error, int& attempts, bool& cancelled){
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        const auto sleep_for = test::ManualClock::sleep_for;
+#else
+        using std::this_thread::sleep_for;
+#endif
         const int maxAttempts = std::max(1, options.attempts);
         attempts = 0;
         cancelled = false;
@@ -379,7 +387,7 @@ namespace {
                 return false;
             }
             if (attempt > 0 && options.retryDelay.count() > 0)
-                std::this_thread::sleep_for(options.retryDelay);
+                sleep_for(options.retryDelay);
             attempts++;
             error = injectedFault("rename", to);
             if (!error)

@@ -15,14 +15,11 @@ CI = True
 TIMEOUT = 1200
 
 
-async def item(ed: Editor, label: str, window: str | None = None) -> dict:
-    args = {"label": label}
-    if window:
-        args["window"] = window
-    items = (await ed.call("find_ui_item", **args)).get("items", [])
-    if not items:
-        raise TestFailure(f"find_ui_item: no visible {label!r}" + (f" in {window!r}" if window else ""))
-    return items[0]
+async def hierarchy_point(ui: Ui, label: str):
+    item = await ui.find(label, "Hierarchy")
+    if item is None:
+        raise TestFailure(f"no visible {label!r} in Hierarchy")
+    return ui.centre(item["rect"])
 
 
 async def test_child_scene_drag_is_reference_only(ed: Editor):
@@ -38,23 +35,22 @@ async def test_child_scene_drag_is_reference_only(ed: Editor):
     await ed.call("select_scene", scene=parent)
     await ed.call("set_child_scene", scene=parent, child=child, loaded_inline=True)
     await ed.call("save_scene", scene=parent)
-    await ed.call("focus_window", window="hierarchy")
+    await ui.focus_window("hierarchy")
     before = await ed.call("get_scene_tree", scene=parent)
 
     # onto the parent's Beta: Alpha (the same id) used to move under it
-    await ui.drag(ui.centre((await item(ed, "Gamma", "Hierarchy"))["rect"]), ui.centre((await item(ed, "Beta", "Hierarchy"))["rect"]))
+    await ui.drag(await hierarchy_point(ui, "Gamma"), await hierarchy_point(ui, "Beta"))
     await ui.frames(4)
     ed.check_eq(await ed.call("get_scene_tree", scene=parent), before, "the parent scene's hierarchy is unchanged")
 
     # onto the Project window: no prefab is made from a reference
-    project = (await ed.call("focus_window", window="project")).get("rect") or {}
-    if project:
-        target = ui.at(project, (project["width"] * 0.7, project["height"] * 0.7))
-        await ed.call("focus_window", window="hierarchy")
-        await ui.drag(ui.centre((await item(ed, "Gamma", "Hierarchy"))["rect"]), target)
-        await ui.frames(4)
-        prefabs = list(ed.project.rglob("*.prefab"))
-        ed.check_eq(prefabs, [], f"no prefab from a child scene's GameObject: {prefabs}")
+    project = (await ui.focus_window("project"))["rect"]
+    target = ui.at(project, (project["width"] * 0.7, project["height"] * 0.7))
+    await ui.focus_window("hierarchy")
+    await ui.drag(await hierarchy_point(ui, "Gamma"), target)
+    await ui.frames(4)
+    prefabs = list(ed.project.rglob("*.prefab"))
+    ed.check_eq(prefabs, [], f"no prefab from a child scene's GameObject: {prefabs}")
 
 
 CAPTURE = """local capture = {}

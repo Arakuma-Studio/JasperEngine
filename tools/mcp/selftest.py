@@ -12,11 +12,9 @@ dirty server, and that no Xvfb is left behind.
 import asyncio
 import json
 import os
-import socket
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -96,24 +94,14 @@ async def stdio_checks(project):
 
 
 async def http_checks():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    editor = Editor(url=f"http://127.0.0.1:{port}/mcp")
-    proc = subprocess.Popen(fake_editor_command() + ["mcp", "--http-port", str(port)],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen(fake_editor_command() + ["mcp", "--http-port", "0"], stdout=subprocess.PIPE, text=True)
     try:
-        deadline = time.monotonic() + editor.startup_timeout
-        while True:
-            if proc.poll() is not None:
-                raise RuntimeError(f"fake HTTP server exited with {proc.returncode} before listening")
-            try:
-                socket.create_connection(("127.0.0.1", port), 0.2).close()
-                break
-            except OSError as error:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError("fake HTTP server did not start listening") from error
-                await asyncio.sleep(0.1)
+        # The fake retains its OS-assigned port from listen() through the last client.
+        line = proc.stdout.readline()
+        if not line:
+            raise RuntimeError(f"fake HTTP server exited with {proc.wait()} before listening")
+        port = int(line)
+        editor = Editor(url=f"http://127.0.0.1:{port}/mcp")
         with tempfile.TemporaryDirectory(prefix="jasper-selftest-") as shots:
             async with editor as ed:
                 ok(ed.instructions, "HTTP: initialize instructions")
@@ -139,31 +127,15 @@ def runner_checks():
     run = runner + [str(HERE / "tests" / "test_protocol.py")]
     r = subprocess.run(run + ["-k", "test_protocol.py::test_initialize",
                               "-k", "test_protocol.py::test_batch"], capture_output=True, text=True)
-    ok(r.returncode == 0 and "0 failed" in r.stdout, "runner: selected tests pass on the fake")
-    for test in ("test_initialize", "test_batch"):
+    ok(r.returncode == 0 and "3 passed, 0 failed, 0 skipped" in r.stdout, "runner: -k selects both matches of test_batch and test_initialize")
+    for test in ("test_initialize", "test_batch", "test_batch_stop_on_error"):
         ok(f"PASS test_protocol.py::{test} (" in r.stdout, f"runner: {test} exercises the fake")
     with tempfile.TemporaryDirectory(prefix="jasper-runner-selftest-") as root:
-        files = [Path(root) / f"parallel_{name}.py" for name in ("a", "b")]
-        for path in files:
-            path.write_text("""import asyncio
-from pathlib import Path
-
-TIMEOUT = 30
-
-async def test_parallel():
-    marker = Path(__file__).with_suffix('.ready')
-    marker.touch()
-    while len(list(marker.parent.glob('*.ready'))) < 2:
-        await asyncio.sleep(0.01)
-""")
-        r = subprocess.run(runner + ["-j", "2", *map(str, files)], capture_output=True, text=True)
-        ok(r.returncode == 0 and "2 passed, 0 failed, 0 skipped" in r.stdout,
-           "runner: -j 2 runs two files concurrently")
-        # a file that declares a runtime starts once the run has it, even when it is all that is left: its
-        # tests' time and TIMEOUT do not hold the wait (here a release's runtime that comes after 2 s:
-        # tools/mcp/build_cache.py JASPER_MCP_RELEASE_PLAYERS, its installed copy made ahead)
+        # Two workers must rendezvous before the runtime is available. The file that needs
+        # it is ahead of the publisher, so a permissive scheduler fails before it can publish.
         waits = Path(root) / "waits"
         release = waits / "release"
+        channel = waits / "ready"
         rid = "linux-x64-glcore-release"
         (release / "installed" / rid / rid).mkdir(parents=True)
         (release / "installed" / rid / rid / "player-info.json").write_text('{"engineVersion": "selftest"}')
@@ -172,19 +144,26 @@ async def test_parallel():
         editor.write_text("#!/bin/sh\necho '{\"editor_version\": \"selftest\"}'\n")
         editor.chmod(0o755)
         status = {"version": "selftest", "from": "selftest", "archives": {rid: "archives/x.zip"}, "why": ""}
+        os.mkfifo(channel)
+        (waits / "test_peer.py").write_text(
+            'from pathlib import Path\n\nasync def test_parallel():\n'
+            f'    Path({str(channel)!r}).write_text("ready")\n')
+        runtime = waits / "cache" / rid / "players" / rid / "player-info.json"
         (waits / "test_needs_runtime.py").write_text(
-            f'from pathlib import Path\nPREBUILT_PLAYERS = ["glcore-release"]\nTIMEOUT = 30\n\nasync def test_started_with_it():\n'
-            f'    assert Path({str(release / "status.json")!r}).is_file(), "started before the runtime came"\n')
+            'from pathlib import Path\nPREBUILT_PLAYERS = ["glcore-release"]\n\nasync def test_started_with_it():\n'
+            f'    assert Path({str(runtime)!r}).is_file(), "started before the runtime came"\n')
         (waits / "test_brings_it.py").write_text(
-            f'import asyncio, json\nfrom pathlib import Path\n\nasync def test_release_comes():\n    await asyncio.sleep(2)\n'
+            'from pathlib import Path\n\nasync def test_release_comes():\n'
+            f'    assert Path({str(channel)!r}).read_text() == "ready"\n'
             f'    Path({str(release / "status.json")!r}).write_text({json.dumps(status)!r})\n')
         env = dict(os.environ, JASPER_SLOW_BUILD="1", JASPER_MCP_RELEASE_PLAYERS=str(release), JASPER_EDITOR=str(editor),
                    JASPER_MCP_BUILD_CACHE=str(waits / "cache"), JASPER_MCP_FILE_SECONDS=str(waits / "file-seconds.json"),
                    JASPER_MCP_TEST_SECONDS=str(waits / "test-seconds.json"))
-        r = subprocess.run([sys.executable, str(HERE / "run_tests.py"), "-j", "2", str(waits / "test_needs_runtime.py"),
-                            str(waits / "test_brings_it.py")], capture_output=True, text=True, env=env, timeout=120)
-        ok(r.returncode == 0 and "2 passed, 0 failed, 0 skipped" in r.stdout,
-           f"runner: -j 2 starts a file that needs a runtime once the run has it: {r.stdout[-600:]}{r.stderr[-300:]}")
+        r = subprocess.run([sys.executable, str(HERE / "run_tests.py"), "-j", "2", str(waits / "test_peer.py"),
+                            str(waits / "test_needs_runtime.py"), str(waits / "test_brings_it.py")],
+                           capture_output=True, text=True, env=env, timeout=120)
+        ok(r.returncode == 0 and "3 passed, 0 failed, 0 skipped" in r.stdout,
+           f"runner: -j 2 starts two files in parallel and the third only with its runtime: {r.stdout[-600:]}{r.stderr[-300:]}")
         # the CI suite: CI = True files only; one that needs the default fixture stops the run (exit 2)
         tests = Path(root) / "ci"
         tests.mkdir()
@@ -259,8 +238,6 @@ async def test_parallel():
            and all(e["start"] > 0 and e["close"] > 0 and e["first_tool"] == "editor_status" for e in editors)
            and setup["totals"]["outside_tests"] > 0,
            f"runner: reports each editor's start, first call and close: {r.stdout[-400:]}")
-    r = subprocess.run(run + ["-k", "test_protocol.py::test_initialize"], capture_output=True, text=True)
-    ok(r.returncode == 0 and "1 passed, 0 failed, 0 skipped" in r.stdout, "runner: -k filters")
     env = dict(os.environ, FAKE_DIRTY_STDOUT="1")
     r = subprocess.run(run + ["-k", "stdio_raw"], capture_output=True, text=True, env=env)
     ok(r.returncode == 1 and "non-JSON-RPC stdout" in r.stdout and "Loading project" in r.stdout,

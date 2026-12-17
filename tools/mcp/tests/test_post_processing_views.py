@@ -9,11 +9,10 @@ from htmlui_pixels import decode_png, image_difference
 
 CI = True
 EDITOR = {"create": True, "name": "Post Processing Views"}
-TIMEOUT = 600
 
 
 async def shot(ed: Editor, view: str) -> bytes:
-    await ed.call("wait", frames=20)
+    # The screenshot requests a redraw and waits for three ready frames.
     r = await ed.call_raw("screenshot", {"view": view}, timeout=300)
     ed.check(not r.is_error and r.images, f"no {view} screenshot: {r.text[:300]}")
     return r.images[0][0]
@@ -33,7 +32,7 @@ def saturation(png: bytes) -> float:
 
 
 async def test_post_processing_in_views(ed: Editor):
-    ed.require_tools("create_scene", "create_entity", "set_scene_settings", "screenshot", "wait")
+    ed.require_tools("create_scene", "create_entity", "set_scene_settings", "screenshot")
     await ed.call("create_scene", name="PostViews", type="3d")
     await ed.call("create_entity", name="Ball", type="sphere")
 

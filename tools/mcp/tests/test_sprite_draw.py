@@ -17,7 +17,6 @@ from sprite_draw_util import digest, enable, err, images, ok
 
 CI = True
 EDITOR = {"create": True, "name": "SpriteDraw"}
-TIMEOUT = 600
 HERO = "assets/sprites/hero.aseprite"
 TOOLS = {"create_sprite", "get_sprite", "read_sprite_pixels", "edit_sprite", "render_sprite", "diff_sprite"}
 
@@ -142,8 +141,17 @@ async def test_one_thousand_one_pixel_edits_stay_under_200_kb(ed: Editor):
     path = "assets/sprites/memory.aseprite"
     await ok(ed, "create_sprite", path=path, size=[128, 128], frames=8, palette=["#ff0000", "#00ff00"])
     before = (await ok(ed, "get_undo_history", scope="project", limit=1))["memory"]["used"]
-    for i in range(1000):
-        await ok(ed, "edit_sprite", sprite=path, echo="none", ops=[{"op": "pixel", "points": [[i % 128, (i // 128) % 128]], "color": 1 + i % 2}])
+    # Batch the transport only. Each change must still create its own undo step.
+    steps = set()
+    for start in range(0, 1000, 200):
+        batch = await ed.batch([
+            ("edit_sprite", {"sprite": path, "echo": "none", "ops": [
+                {"op": "pixel", "points": [[i % 128, i // 128]], "color": 1 + i % 2}]})
+            for i in range(start, start + 200)
+        ])
+        ed.check_eq(batch["succeeded"], 200, "every edit succeeded")
+        steps.update(row["structured"]["undo"]["id"] for row in batch["results"])
+    ed.check_eq(len(steps), 1000, "one undo step per edit")
     used = (await ok(ed, "get_undo_history", scope="project", limit=1))["memory"]["used"] - before
     print(f"     [memory] 1000 edits: {used} bytes")
     ed.check(used <= 200 * 1024, f"1,000 one-pixel edits cost {used} bytes")

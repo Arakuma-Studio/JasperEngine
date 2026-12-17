@@ -104,6 +104,7 @@ TEST(ClipBinding, ResolveWalksChildrenInOrder){
     EXPECT_EQ(anim::resolvePath(r, rig.root, "Arm//Hand", &info), NULL_ENTITY);
     EXPECT_EQ(info.lastMatched, rig.root);
     EXPECT_EQ(anim::resolvePath(r, NULL_ENTITY, "Arm"), NULL_ENTITY);
+    EXPECT_TRUE(anim::getChildren(r, NULL_ENTITY).empty());
 
     std::vector<Entity> children = anim::getChildren(r, rig.root);
     ASSERT_EQ(children.size(), 3u);
@@ -120,6 +121,7 @@ TEST(ClipBinding, RelativePathsAndDescendants){
     Rig rig;
     EntityRegistry* r = &rig.registry;
     std::string path;
+    EXPECT_FALSE(anim::relativePath(r, NULL_ENTITY, NULL_ENTITY, path));
     ASSERT_TRUE(anim::relativePath(r, rig.root, rig.root, path));
     EXPECT_EQ(path, "");
     ASSERT_TRUE(anim::relativePath(r, rig.root, rig.hand1, path));

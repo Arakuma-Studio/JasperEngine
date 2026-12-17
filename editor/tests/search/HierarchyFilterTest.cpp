@@ -4,6 +4,7 @@
 // The Hierarchy's and Add Component's searches (S25 R14, AC12)
 
 #include "search/HierarchyFilter.h"
+#include "support/EditorTestSupport.h"
 #include "util/EntityLabels.h"
 #include "graph/Graph.h"
 #include "window/dialog/ComponentAddDialog.h"
@@ -80,11 +81,6 @@ TEST(HierarchyFilter, TypeToken) {
 }
 
 TEST(HierarchyFilter, TenThousandUnder8ms) {
-#if defined(JASPERENGINE_SANITIZE_ADDRESS) || defined(JASPERENGINE_SANITIZE_THREAD) || defined(JASPERENGINE_SANITIZE_UNDEFINED)
-    constexpr bool checkBudgets = false;
-#else
-    constexpr bool checkBudgets = true;
-#endif
     Node root{"Root", {}, {}};
     for (int i = 0; i < 100; i++) {
         Node group{"Group " + std::to_string(i), {"Transform"}, {}};
@@ -98,8 +94,10 @@ TEST(HierarchyFilter, TenThousandUnder8ms) {
         best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
     }
     std::printf("[ bench ] Hierarchy filter over 10000 GameObjects: %.2f ms (budget 8)\n", best);
-    if (checkBudgets) {
-        EXPECT_LE(best, 16.0);
+    EXPECT_TRUE(root.hasMatchingDescendant);
+    EXPECT_TRUE(root.children[0].children[99].matchesSearch);
+    if (const double slack = editor::test::perfSlack(); slack > 0.0) {
+        EXPECT_LE(best, 16.0 * slack);
     }
 }
 

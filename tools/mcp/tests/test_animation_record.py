@@ -15,9 +15,7 @@ and a weight set to 0 on purpose staying 0 over a file default.
 from __future__ import annotations
 
 import json
-import os
 import shutil
-import subprocess
 
 import harness
 import ui_input
@@ -35,7 +33,9 @@ S: dict = {}
 
 # ---------------------------------------------------------------------------- helpers
 
-def xdo(ed: Editor, *args: str) -> str:
+async def focus_x(ed: Editor, window: str) -> None:
+    """`window` holding the keyboard (ui_input's Ui.focus_window: an asset or shader prepared in the
+    background, or any window or dialog, can hold the keys)"""
     if not getattr(ed, "_xvfb", None) or not ed._xvfb.display:
         harness.skip("needs the harness' Xvfb (xvfb='harness')")
     if not shutil.which("xdotool"):
@@ -43,26 +43,11 @@ def xdo(ed: Editor, *args: str) -> str:
         # with the harness' Xvfb, a host without xdotool fails them instead of skipping quietly
         raise harness.TestFailure("xdotool is not installed: the Animation window's real-input tests need it with the "
                                   "harness' Xvfb (install xdotool, e.g. apt install xdotool)")
-    env = dict(os.environ, DISPLAY=ed._xvfb.display)
-    return subprocess.run(["xdotool", *args], env=env, capture_output=True, text=True, timeout=20).stdout
-
-
-async def focus_x(ed: Editor, window: str) -> None:
-    """`window` holding the keyboard (ui_input's Ui.focus_window: an asset or shader prepared in the
-    background, or any window or dialog, can hold the keys)"""
-    xdo(ed, "version")   # (no xdotool fails here, not skips: M5)
     await ui_input.for_editor(ed).focus_window(window)
 
 
 async def key(ed: Editor, combo: str) -> None:
-    *modifiers, last = combo.split("+")
-    for modifier in modifiers:
-        xdo(ed, "keydown", "--clearmodifiers", modifier)
-    xdo(ed, "keydown", last)
-    xdo(ed, "keyup", last)
-    for modifier in reversed(modifiers):
-        xdo(ed, "keyup", modifier)
-    await ed.call("wait", frames=8)
+    await ui_input.for_editor(ed).key(combo)
 
 
 async def modified(ed: Editor) -> bool:
@@ -94,7 +79,7 @@ def clip_keys(ed: Editor) -> list:
 
 async def toggles(ed: Editor) -> tuple[bool, bool]:
     """(Record on, Preview on) as the window's toolbar shows them (its highlighted buttons)."""
-    await ed.call("wait", frames=4)
+    await ui_input.frames(ed)
     items = ed.ui_items()
     record = "clip.record.on" in items
     preview = "clip.preview.on" in items
@@ -130,7 +115,7 @@ async def test_setup_clip(ed: Editor):
     await ed.call("save_scene", scene="Main Scene")
     await ed.call("select_entities", entities=["Hero"])
     await focus_x(ed, "animation")
-    ed.check(await ed.ui_rect("clip.rowLabel.0"), f"Hero's clip shows: {sorted(ed.ui_items())}")
+    await ui_input.for_editor(ed).wait_probe("clip.rowLabel.0", notches=0)
     ed.check_eq(await toggles(ed), (False, False), "Record and Preview off")
 
 
@@ -158,19 +143,11 @@ async def test_real_gizmo_drag_records(ed: Editor):
     await ed.call("select_entities", entities=["Hero"])
     await ed.call("set_scene_camera", position=[position[0], position[1] + 1.5, position[2] + 5.0], target=position)
     await focus_x(ed, "scene")
-    view = await ed.ui_rect("scene.view")
-    ed.check(view, f"the Scene view is drawn: {sorted(ed.ui_items())}")
-    # the Move gizmo's centre sits on Hero, in the middle of the Scene view (the camera's target)
-    cx, cy = int((view[0] + view[2]) / 2), int((view[1] + view[3]) / 2)
-    xdo(ed, "mousemove", str(cx), str(cy))
-    await ed.call("wait", frames=6)
-    xdo(ed, "mousedown", "1")
-    await ed.call("wait", frames=3)
-    for step in range(1, 6):
-        xdo(ed, "mousemove", str(cx + 16 * step), str(cy))
-        await ed.call("wait", frames=3)
-    xdo(ed, "mouseup", "1")
-    await ed.call("wait", frames=8)
+    ui = ui_input.for_editor(ed)
+    view = await ui.wait_probe("scene.view", notches=0)
+    # The Move gizmo sits on Hero at the camera's target.
+    start = ui.at(((view[0] + view[2]) / 2, (view[1] + view[3]) / 2))
+    await ui.drag(start, (start[0] + 80, start[1]), steps=5)
     keys = clip_keys(ed)
     moved = await transform(ed, "Hero")
     ed.check(abs(moved[0] - position[0]) > 0.05, f"the drag moved Hero: {position} -> {moved}")
@@ -206,7 +183,6 @@ async def test_leaving_record_restores_the_scene(ed: Editor):
     ed.check_eq(await toggles(ed), (False, False), "the preview off")
     ed.check(close(await transform(ed, "Hero"), S["rest_hero"]), "Hero back to how it was")
     ed.check(not await modified(ed), "the scene as saved")
-    await ed.screenshot(view="editor", max_width=0)
 
 
 # ---------------------------------------------------------------------------- blend shape weights
@@ -217,8 +193,9 @@ async def test_blend_shape_weights_save_and_reload(ed: Editor):
     (ed.project / "assets/models").mkdir(parents=True, exist_ok=True)
     shutil.copy(MORPH_MODEL, ed.project / "assets/models/skinned_morph.gltf")
     await ed.call("sync_files")
+    # Scene capture waits for pending mesh loads, including after a prefab or scene opens.
     blob = (await ed.call("create_entity", type="model", name="Blob", model="assets/models/skinned_morph.gltf"))["entity_id"]
-    await ed.call("wait", frames=6)
+    await ed.screenshot("scene", scene="Main Scene", max_width=64)
     mesh_path = None
     for candidate in ("Blob", "Blob/Strip"):
         if await set_morph_weight(ed, candidate, 0.6):
@@ -229,7 +206,7 @@ async def test_blend_shape_weights_save_and_reload(ed: Editor):
     made = await ed.call("create_prefab", entity=blob, path="prefabs/Blob.prefab")
     ed.check(made["prefabs"], f"prefab made: {made}")
     await ed.call("instantiate_prefab", prefab="prefabs/Blob.prefab", position=[3, 0, 0], name="Blob B")
-    await ed.call("wait", frames=6)
+    await ed.screenshot("scene", scene="Main Scene", max_width=64)
     instance_mesh = mesh_path.replace("Blob", "Blob B", 1)
     ed.check(await set_morph_weight(ed, instance_mesh, 0.9), "the instance's mesh")
     ed.check(abs(await morph_weight(ed, instance_mesh) - 0.9) < 1e-4, "the instance edited")
@@ -237,7 +214,7 @@ async def test_blend_shape_weights_save_and_reload(ed: Editor):
     await ed.call("create_scene", name="Spare", type="3d")
     await ed.call("close_scene", scene="Main Scene")
     await ed.call("open_scene", scene="Main Scene.scene")
-    await ed.call("wait", frames=10)
+    await ed.screenshot("scene", scene="Main Scene", max_width=64)
     ed.check(abs(await morph_weight(ed, mesh_path) - 0.6) < 1e-4, f"the plain model's weight after reopening: {await morph_weight(ed, mesh_path)}")
     ed.check(abs(await morph_weight(ed, instance_mesh) - 0.9) < 1e-4, f"the instance's weight after reopening: {await morph_weight(ed, instance_mesh)}")
 
@@ -250,7 +227,7 @@ async def test_zero_blend_shape_weights_survive_a_reload(ed: Editor):
     (ed.project / "assets/models/morph_default.gltf").write_text(json.dumps(gltf))
     await ed.call("sync_files")
     await ed.call("create_entity", type="model", name="Dflt", model="assets/models/morph_default.gltf")
-    await ed.call("wait", frames=6)
+    await ed.screenshot("scene", scene="Main Scene", max_width=64)
     mesh_path = None
     for candidate in ("Dflt", "Dflt/Strip"):
         r = await ed.call_raw("get_entity", {"entity": candidate, "components": ["mesh"], "properties": ["morphWeights[0]"]})
@@ -264,7 +241,7 @@ async def test_zero_blend_shape_weights_survive_a_reload(ed: Editor):
     await ed.call("save_scene", scene="Main Scene")
     await ed.call("close_scene", scene="Main Scene")
     await ed.call("open_scene", scene="Main Scene.scene")
-    await ed.call("wait", frames=10)
+    await ed.screenshot("scene", scene="Main Scene", max_width=64)
     ed.check(abs(await morph_weight(ed, mesh_path)) < 1e-4, f"the saved 0 after reopening, not the file's 0.5: {await morph_weight(ed, mesh_path)}")
     await ed.call("delete_entities", entities=["Dflt"])
     await ed.call("save_scene", scene="Main Scene")

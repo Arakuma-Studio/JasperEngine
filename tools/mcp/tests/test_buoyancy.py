@@ -2,7 +2,7 @@
 A Water Volume on the GameObject menu's Water (a library:water grid with WAVES) and a crate with a
 Buoyancy at half the water's density. In Play, the crate floats about half under. At one frame,
 sample_water and Lua Water.sampleHeight give the same surface within 1e-5: both read the waves of
-the material on the frame's shader clock.
+the material on the scene clock.
 
 Scene Buoyancy (3D). Play runs with auto_pause, so both reads happen in the same frame.
 """
@@ -66,7 +66,7 @@ async def test_play_floats_and_samples_agree(ed: Editor):
     st = await ed.call("get_play_state")
     if st["state"] != "stopped":
         await ed.call("play", action="stop")
-    started = await ed.call("play", action="start", scene=s["scene"], auto_pause=True, fixed_fps=60)
+    started = await ed.call("play", action="start", scene=s["scene"], auto_pause=True, fixed_fps=60, render=False)
     ed.check_eq(started["state"], "playing", f"start: {started}")
     try:
         await ed.call("wait", frames=480)
@@ -91,4 +91,4 @@ async def test_play_floats_and_samples_agree(ed: Editor):
         ed.check_eq(sample[0], True, f"Water.sample in water: {sample}")
         ed.check(abs(sample[1] - tool) <= 1e-5, f"Water.sample's surface: {sample}")
     finally:
-        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0, render=True)

@@ -281,7 +281,9 @@ std::string StrictMetrics::text() const{
     return buffer;
 }
 
-StrictMetrics jasperengine::test::compat::compareStrict(const Image& actual, const Image& expected, const StrictGate& gate){
+StrictMetrics jasperengine::test::compat::compareStrict(const Image& actual, const Image& expected, const StrictGate& gate, Image* diff){
+    if (diff)
+        *diff = Image();
     StrictMetrics metrics;
     metrics.gate = gate;
     if (actual.empty() || expected.empty()){
@@ -299,15 +301,15 @@ StrictMetrics jasperengine::test::compat::compareStrict(const Image& actual, con
         metrics.badPixels += flag;
     metrics.badPercent = 100.0 * double(metrics.badPixels) / double(bad.size());
 
-    // 4-connected clusters (flood fill; a visited pixel is cleared)
+    // A visited pixel is marked 2 so the heat map can reuse the same mask.
     const int w = actual.width, h = actual.height;
     std::vector<size_t> stack;
     for (size_t start = 0; start < bad.size(); start++){
-        if (!bad[start])
+        if (bad[start] != 1)
             continue;
         size_t size = 0;
         int minX = w, minY = h, maxX = -1, maxY = -1;
-        bad[start] = 0;
+        bad[start] = 2;
         stack.push_back(start);
         while (!stack.empty()){
             const size_t index = stack.back();
@@ -323,8 +325,8 @@ StrictMetrics jasperengine::test::compat::compareStrict(const Image& actual, con
                 if (n[0] < 0 || n[1] < 0 || n[0] >= w || n[1] >= h)
                     continue;
                 const size_t next = size_t(n[1]) * w + n[0];
-                if (bad[next]){
-                    bad[next] = 0;
+                if (bad[next] == 1){
+                    bad[next] = 2;
                     stack.push_back(next);
                 }
             }
@@ -339,17 +341,13 @@ StrictMetrics jasperengine::test::compat::compareStrict(const Image& actual, con
             metrics.clusterMaxY = maxY;
         }
     }
-    return metrics;
-}
+    if (!diff)
+        return metrics;
 
-Image jasperengine::test::compat::strictHeatMap(const Image& actual, const Image& expected, const StrictGate& gate){
-    Image out;
-    if (actual.empty() || expected.empty() || actual.width != expected.width || actual.height != expected.height)
-        return out;
+    Image& out = *diff;
     out.width = actual.width;
     out.height = actual.height;
     out.rgba.assign(actual.rgba.size(), 255);
-    const std::vector<uint8_t> bad = strictBadPixels(actual, expected, gate.channelThreshold);
     for (size_t i = 0; i < bad.size(); i++){
         const uint8_t* e = &expected.rgba[i * 4];
         const uint8_t* a = &actual.rgba[i * 4];
@@ -366,7 +364,6 @@ Image jasperengine::test::compat::strictHeatMap(const Image& actual, const Image
             o[0] = o[1] = o[2] = uint8_t(gray);
         }
     }
-    const StrictMetrics metrics = compareStrict(actual, expected, gate);
     if (metrics.largestCluster > 0){
         auto mark = [&](int x, int y){
             if (x < 0 || y < 0 || x >= out.width || y >= out.height)
@@ -385,6 +382,12 @@ Image jasperengine::test::compat::strictHeatMap(const Image& actual, const Image
             mark(metrics.clusterMaxX + 1, y);
         }
     }
+    return metrics;
+}
+
+Image jasperengine::test::compat::strictHeatMap(const Image& actual, const Image& expected, const StrictGate& gate){
+    Image out;
+    compareStrict(actual, expected, gate, &out);
     return out;
 }
 

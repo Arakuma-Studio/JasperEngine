@@ -9,7 +9,7 @@
 #include "ScriptTestHarness.h"
 #include "support/EditorTestSupport.h"
 
-#include "script/LuaReload.h"
+#include "Log.h"
 #include "script/ScriptBase.h"
 #include "script/ScriptMessages.h"
 #include "component/CameraComponent.h"
@@ -1182,18 +1182,23 @@ TEST_F(ScriptLifecycleTest, AnEngineEventNeverRegisteredIsToldOncePerScriptClass
     addScript(scene, entity(scene, "D"), "InStart");
     addScript(scene, entity(scene, "E"), "AfterWait");
     addScript(scene, entity(scene, "F"), "Derived");
+    std::vector<LogEntry> lines;
+    struct Watch {
+        LogListenerId id;
+        ~Watch() { Log::removeListener(id); }
+    } watch{Log::addListener([&lines](const LogEntry& entry) { lines.push_back(entry); })};
     LuaBinding::initializeLuaScripts(scene);
-    auto count = [this](const std::string& part) {
-        ::jasperengine::Logger::flush();
-        return std::count_if(system.logLines.begin(), system.logLines.end(),
-                             [&](const std::string& line) { return line.find(part) != std::string::npos; });
+    auto count = [&lines](const std::string& part, uint32_t levels = LOG_LEVELS_ALL) {
+        return std::count_if(lines.begin(), lines.end(), [&](const LogEntry& entry) {
+            return (levels & logLevelBit(entry.level)) && entry.message.find(part) != std::string::npos;
+        });
     };
     frame();
     EXPECT_EQ(count("but never registers it"), 0) << "not in the frame its start ran: a registration may still come";
     for (int i = 0; i < 6; i++) frame();
     EXPECT_EQ(count("Script 'Forgot.lua' defines onUpdate, the name of the Engine event Engine.onUpdate, but never registers "
                     "it: the engine never calls it. Register it in init with RegisterEngineEvent(self, \"onUpdate\"), or "
-                    "rename it if it is a method of its own"), 1)
+                    "rename it if it is a method of its own", logLevelBit(LogLevel::Info)), 1)
         << "once for the class: not per instance, not per frame";
     EXPECT_EQ(count("defines onBack"), 0) << "onBack by hand, registered or on a module table: never told";
     EXPECT_EQ(count("but never registers it"), 1) << "onHit, onEnable and helper are no engine events; the others registered";
@@ -1311,10 +1316,12 @@ TEST_F(ScriptLifecycleTest, EventListenersDoNotKeepReleasedScriptsAlive) {
     addScript(scene, entity(scene, "X"), "V1");
     LuaBinding::initializeLuaScripts(scene);
     EXPECT_EQ(lua("return shared.listenerCount"), "2");
+    EXPECT_EQ(lua("return next(weakRefs) ~= nil"), "true");
     LuaBinding::cleanupLuaScripts(scene);
-    EXPECT_EQ(lua("return shared.listenerCount"), "0") << "dropped at release, not lazily";
+    // Reading listenerCount drops released owners itself. Check collection before that cleanup.
     EXPECT_EQ(lua("collectgarbage(); collectgarbage(); local n = 0; for _ in pairs(weakRefs) do n = n + 1 end; return n"), "0")
         << "the released instance was collected";
+    EXPECT_EQ(lua("return shared.listenerCount"), "0");
     lua("shared = nil; weakRefs = nil");
 }
 

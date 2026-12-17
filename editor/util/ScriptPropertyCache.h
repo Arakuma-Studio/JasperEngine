@@ -49,9 +49,6 @@ namespace jasperengine::editor {
         // one Console line per property and owner
         static void logFollowedDefaults(const std::vector<FollowedDefault>& followed);
 
-        // how many Lua chunks the caches of the process have run (tests)
-        static int runsForTest();
-
     private:
         struct LuaFile {
             bool ok = false;

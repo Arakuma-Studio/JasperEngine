@@ -8,6 +8,7 @@
 #include "ExpectedWriteLedger.h"
 #include "FileWatchService.h"
 #include "WatchTestSupport.h"
+#include "support/AsyncReceipts.h"
 
 #include <mutex>
 
@@ -65,10 +66,13 @@ TEST(ExpectedWriteLedgerTests, AnEditAfterTheReportIsNotAnEcho) {
     const fs::path file = f.dir.path / "edited.bin";
     const auto id = f.ledger.expect(file, false);
     writeText(file, "ours");
+    const auto original = fs::last_write_time(file);
     f.ledger.reported(file);
     f.ledger.retire(id);
     writeText(file, "somebody else's, and longer");
     EXPECT_FALSE(f.ledger.isEchoOfOurWrite(file));
+    writeText(file, "ours");
+    fs::last_write_time(file, original);
     EXPECT_FALSE(f.ledger.isEchoOfOurWrite(file)) << "the record the edit retired came back";
 }
 
@@ -92,13 +96,12 @@ TEST(ExpectedWriteLedgerTests, ASameSizeRewriteIsNotAnEcho) {
 
 TEST(ExpectedWriteLedgerTests, TheEchoWindowExpires) {
     LedgerFixture f;
-    ExpectedWriteLedger shortWindow{std::chrono::milliseconds(1)};
+    ExpectedWriteLedger shortWindow{std::chrono::milliseconds(-1)};
     const fs::path file = f.dir.path / "expiring.bin";
     const auto id = shortWindow.expect(file, false);
     writeText(file, "reported once");
     shortWindow.reported(file);
     shortWindow.retire(id);
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
     EXPECT_FALSE(shortWindow.isEchoOfOurWrite(file));
 }
 
@@ -140,7 +143,7 @@ TEST(ExpectedWriteLedgerTests, ASubtreeAnnouncementCoversTheFilesUnderIt) {
 TEST(ExpectedWriteLedgerTests, ASubtreeAnnouncementStopsAtItsOwnDirectory) {
     LedgerFixture f;
     const fs::path destination = f.dir.path / "Mats";
-    const fs::path sibling = f.dir.path / "Materials" / "unrelated.bin";
+    const fs::path sibling = f.dir.path / "MatsBackup" / "unrelated.bin";
     const auto id = f.ledger.expect(destination, true);
     writeText(sibling, "not part of the paste");
     EXPECT_FALSE(f.ledger.isEchoOfOurWrite(sibling));
@@ -219,8 +222,10 @@ namespace {
         void SetUp() override {
             if (!FileWatcher::hasNative()) GTEST_SKIP() << "no native backend here";
             service.setWarningHandler([](const std::string&) {});
+            const auto startup = watchHooks().next = std::make_shared<WatchReceipt>();
             ASSERT_TRUE(service.start(dir.path, WatchBackendKind::Native));
-            ASSERT_TRUE(waitFor([this]() { return service.stats().indexReady; }, std::chrono::milliseconds(5000)));
+            ASSERT_TRUE(startup->indexed.waitFor(5000.0));
+            ASSERT_TRUE(service.stats().indexReady);
             WatchFilter withEditor;
             withEditor.deliverEditorWrites = true;
             optIn = service.subscribe(withEditor, [this](std::span<const FileChange> batch) {
@@ -240,15 +245,6 @@ namespace {
             plain.reset();
             service.stop();
         }
-        // what comes in for `span`, pumping like the editor's frames
-        void settle(std::chrono::milliseconds span) {
-            const auto end = std::chrono::steady_clock::now() + span;
-            while (std::chrono::steady_clock::now() < end) {
-                service.pump(1.0);
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
-            service.flush(std::chrono::milliseconds(500));
-        }
     };
 
 }
@@ -261,7 +257,7 @@ TEST_F(ScopedExpectedWriteTests, EchoDroppedEditorEventDelivered) {
         writeText(file, "baseColor: red");
         write.reported();
     }
-    settle(std::chrono::milliseconds(800));
+    ASSERT_TRUE(service.flush(std::chrono::milliseconds(500)));
     std::lock_guard<std::mutex> lock(mutex);
     ASSERT_EQ(editor.size(), 1u);
     EXPECT_EQ(editor[0].kind, FileChangeKind::Added);
@@ -277,10 +273,10 @@ TEST_F(ScopedExpectedWriteTests, EditAfterReportIsDelivered) {
         writeText(file, "baseColor: red");
         write.reported();
     }
-    settle(std::chrono::milliseconds(400));
+    ASSERT_TRUE(service.flush(std::chrono::milliseconds(500)));
     // somebody else edits it inside the echo window: a change of its own
     writeText(file, "baseColor: green, and longer");
-    settle(std::chrono::milliseconds(800));
+    ASSERT_TRUE(service.flush(std::chrono::milliseconds(500)));
     std::lock_guard<std::mutex> lock(mutex);
     EXPECT_EQ(editor.size(), 1u);
     ASSERT_GE(external.size(), 2u);   // the opt-in subscriber and the plain one
@@ -290,7 +286,7 @@ TEST_F(ScopedExpectedWriteTests, EditAfterReportIsDelivered) {
 TEST_F(ScopedExpectedWriteTests, RenameAndDeleteAreTheEditors) {
     const fs::path from = dir.path / "a.prefab";
     writeText(from, "prefab");
-    settle(std::chrono::milliseconds(500));
+    ASSERT_TRUE(service.flush(std::chrono::milliseconds(500)));
     {
         std::lock_guard<std::mutex> lock(mutex);
         external.clear();
@@ -306,7 +302,7 @@ TEST_F(ScopedExpectedWriteTests, RenameAndDeleteAreTheEditors) {
         fs::remove(to);
         write.reportedRemoved(to);
     }
-    settle(std::chrono::milliseconds(800));
+    ASSERT_TRUE(service.flush(std::chrono::milliseconds(500)));
     std::lock_guard<std::mutex> lock(mutex);
     ASSERT_EQ(editor.size(), 2u);
     EXPECT_EQ(editor[0].kind, FileChangeKind::Moved);

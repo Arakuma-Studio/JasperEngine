@@ -467,14 +467,14 @@ TEST_F(NavCrowdTest, CrowdRebuiltOnNewMesh){
     plane(*scene, Vector3(40.0f, 0.0f, 0.0f), 30.0f, 30.0f);
     resolveTransforms(*scene);
     std::string error;
+    BakeSteps bakeSteps(nav);
     ASSERT_TRUE(nav->updateTiles(surface, AABB(Vector3(24.0f, -1.0f, -16.0f), Vector3(56.0f, 2.0f, 16.0f)), error)) << error;
     // where each agent stood on the last tick before the new mesh landed: the agents walk (and
     // avoid each other) for as many ticks as the bake takes, so their spawn points are no reference
     std::vector<Vector3> stood;
     for (Entity entity : agents)
         stood.push_back(position(entity));
-    const auto since = std::chrono::steady_clock::now();
-    while (bakeRunning(surface, since)) {
+    while (bakeSteps.running(surface)) {
         if (mesh->getGeneration() == generation) {
             for (size_t i = 0; i < agents.size(); i++)
                 stood[i] = position(agents[i]);
@@ -619,9 +619,9 @@ TEST_F(NavObstacleTest, CutsSurviveRebakeAndReload){
     ASSERT_NE(nav->calculatePath(from, to).status, nav::PathStatus::Complete);
 
     std::string error;
+    BakeSteps bakeSteps(nav);
     ASSERT_TRUE(nav->bake(surface, NavBakeMode::FULL, error)) << error;
-    const auto since = std::chrono::steady_clock::now();
-    for (int tick = 0; bakeRunning(surface, since); tick++) {
+    for (int tick = 0; bakeSteps.running(surface); tick++) {
         step();
         EXPECT_NE(nav->calculatePath(from, to).status, nav::PathStatus::Complete) << "tick " << tick;
     }
@@ -652,9 +652,9 @@ TEST_F(NavObstacleTest, CutsSurviveUpdateTiles){
     steps(3);
     ASSERT_NE(nav->calculatePath(from, to).status, nav::PathStatus::Complete);
     std::string error;
+    BakeSteps bakeSteps(nav);
     ASSERT_TRUE(nav->updateTiles(surface, AABB(Vector3(-2.0f, -1.0f, -2.0f), Vector3(2.0f, 3.0f, 2.0f)), error)) << error;
-    const auto since = std::chrono::steady_clock::now();
-    while (bakeRunning(surface, since))
+    while (bakeSteps.running(surface))
         step();
     ASSERT_FALSE(nav->isBaking(surface));
     ASSERT_TRUE(nav->getLastBakeResult(surface) && nav->getLastBakeResult(surface)->ok);

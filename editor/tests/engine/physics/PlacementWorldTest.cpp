@@ -13,22 +13,22 @@
 #include "component/ModelComponent.h"
 #include "component/TerrainComponent.h"
 #include "physics/ConvexDecomposition.h"
+#include "support/DecompositionReceipts.h"
 #include "physics/JoltShapeBuilder.h"
 #include "physics/PlacementWorld.h"
+#include "TextureLoadTestAccess.h"
 #include "subsystem/MeshSystem.h"
 #include "util/FileUtils.h"
+#include "util/MeshTriangles.h"
 
 #ifndef _WIN32
 #include <sys/wait.h>
 #endif
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace PlacementWorldTest_cpp {
@@ -824,21 +824,6 @@ TEST(PlacementWorldColliders, ChildMeshesMergeIntoOneScaledBody) {
     EXPECT_LT(angleBetween(state.pose.rotation, axisAngle(Vector3(0, 1, 0), 0.5f)), 0.5f * PLACEMENT_WORLD_DEG);
 }
 
-namespace {
-
-    // Waits for the world's decomposition requests: the cache's completionVersion moves as each
-    // finishes
-    bool waitForDecompositions(PlacementWorld& world, ConvexDecompositionCache& cache, uint64_t version) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(300);
-        while (std::chrono::steady_clock::now() < deadline) {
-            if (!world.hasPendingDecompositions() && cache.completionVersion() > version) return true;
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        }
-        return false;
-    }
-
-}
-
 TEST(PlacementWorldColliders, DecompositionWithTheCache) {
     if (!ConvexDecompositionCache::available()) GTEST_SKIP() << "no convex decomposition in this build";
     TestScene t;
@@ -846,7 +831,8 @@ TEST(PlacementWorldColliders, DecompositionWithTheCache) {
     const Entity cube = t.box(Vector3(1, 1, 1), Vector3(3, 0, 0));
     t.resolve();
 
-    ConvexDecompositionCache cache("");
+    DecompositionReceipts worker;
+    auto& cache = worker.cache;
     PlacementWorldSettings settings;
     settings.decompositionCache = &cache;
     settings.decompositionResolution = 20000;   // cache/shape transitions do not need production-quality voxels
@@ -858,11 +844,13 @@ TEST(PlacementWorldColliders, DecompositionWithTheCache) {
     PlacementBodyState state = world.getState(ring);
     EXPECT_EQ(state.shape, PlacementShapeKind::CONVEX_HULL);
     EXPECT_TRUE(state.decompositionPending);
-    EXPECT_TRUE(world.hasPendingDecompositions());
-    EXPECT_EQ(cache.pendingCount(), 1u);
+    ASSERT_TRUE(world.hasPendingDecompositions());
+    ASSERT_EQ(cache.pendingCount(), 1u);
     EXPECT_FALSE(world.getState(cube).decompositionPending);
 
-    ASSERT_TRUE(waitForDecompositions(world, cache, version));
+    worker.finishOne();
+    ASSERT_FALSE(world.hasPendingDecompositions());
+    ASSERT_GT(cache.completionVersion(), version);
     EXPECT_EQ(world.getState(ring).shape, PlacementShapeKind::CONVEX_HULL);   // until refreshed
     for (int i = 0; i < 10; i++) world.step();
     const PlacementBodyState before = world.getState(ring);
@@ -905,13 +893,24 @@ TEST(PlacementWorldColliders, RingOverPeg) {
         PlacementWorldSettings settings;
         settings.decompositionCache = &cache;
         settings.decomposition = decomposed ? PlacementDecomposition::ALWAYS : PlacementDecomposition::NEVER;
-        PlacementWorld world(&t.scene, settings);
-        const uint64_t version = cache.completionVersion();
-        ASSERT_TRUE(world.addMover(ring));
-        if (decomposed && world.hasPendingDecompositions()) {
-            ASSERT_TRUE(waitForDecompositions(world, cache, version));
-            world.refreshShapes();
+        if (decomposed) {
+            // Bake the real ring in triangle order. The placement here tests the hole and the peg.
+            std::vector<Vector3> vertices, triangles;
+            std::vector<uint32_t> indices;
+            MeshTriangles::appendMeshTriangles(t.scene.findComponent<MeshComponent>(ring), Matrix4(), vertices, indices);
+            for (uint32_t& index : indices) {
+                triangles.push_back(vertices.at(index));
+                index = static_cast<uint32_t>(triangles.size() - 1);
+            }
+            const DecompositionParams params{settings.decompositionMaxHulls, settings.decompositionResolution,
+                                             settings.decompositionMaxVerticesPerHull};
+            std::vector<ConvexHullPoints> hulls;
+            std::string error;
+            ASSERT_TRUE(ConvexDecompositionCache::decompose(triangles, indices, params, hulls, nullptr, &error)) << error;
+            cache.store(hashDecompositionInput(triangles, indices, params), hulls);
         }
+        PlacementWorld world(&t.scene, settings);
+        ASSERT_TRUE(world.addMover(ring));
         ASSERT_EQ(world.getState(ring).shape, decomposed ? PlacementShapeKind::DECOMPOSED : PlacementShapeKind::CONVEX_HULL);
         world.ensureContext(everywhere);
         ASSERT_GT(stepUntilAsleep(world, 1200), 0) << decomposed;
@@ -938,18 +937,16 @@ TEST(PlacementWorldColliders, BakeThenMoveIsDecomposedAtOnce) {
     t.box(Vector3(1, 1, 1), Vector3(3, 0, 0), group);
     t.resolve();
 
-    ConvexDecompositionCache cache("");
+    DecompositionReceipts worker;
+    auto& cache = worker.cache;
     PlacementWorldSettings settings;
     settings.decompositionCache = &cache;
     settings.decompositionResolution = 20000;   // cache/shape transitions do not need production-quality voxels
     EXPECT_EQ(PlacementWorld::requestDecompositions(&t.scene, group, settings), 1u);
-    EXPECT_EQ(cache.pendingCount(), 1u);
-    EXPECT_FALSE(PlacementWorld::decompositionReady(&t.scene, group, settings));
+    ASSERT_EQ(cache.pendingCount(), 1u);
+    ASSERT_FALSE(PlacementWorld::decompositionReady(&t.scene, group, settings));
 
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(300);
-    while (!PlacementWorld::decompositionReady(&t.scene, group, settings) && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    }
+    worker.finishOne();
     ASSERT_TRUE(PlacementWorld::decompositionReady(&t.scene, group, settings));
     EXPECT_TRUE(PlacementWorld::decompositionReady(&t.scene, ring, settings));
     // baking again finds it cached and queues nothing
@@ -968,22 +965,12 @@ TEST(PlacementWorldColliders, BakeThenMoveIsDecomposedAtOnce) {
 
 namespace {
 
-    // A coarse decomposition: the real queue ordering without high-fidelity hull work (what the
-    // ordering tests check does not depend on it). Under a sanitizer it still runs several times
-    // slower: a longer wait
-    constexpr int QUEUE_RACE_RESOLUTION = 20000;
-#if defined(JASPERENGINE_SANITIZE_ADDRESS) || defined(JASPERENGINE_SANITIZE_THREAD) || defined(JASPERENGINE_SANITIZE_UNDEFINED)
-    constexpr int QUEUE_RACE_SECONDS = 1200;
-#else
-    constexpr int QUEUE_RACE_SECONDS = 300;
-#endif
-
-    // The order a bake's roots and a mover finish their decompositions in, polled every 2 ms
+    // One permit per worker job so even two quick completions are observed in order.
     struct QueueRace {
         TestScene t;
         std::vector<Entity> baked;
         Entity mover = NULL_ENTITY;
-        ConvexDecompositionCache cache{""};
+        DecompositionReceipts worker;
         PlacementWorldSettings settings;
 
         QueueRace() {
@@ -991,24 +978,17 @@ namespace {
             for (int i = 0; i < 3; i++) baked.push_back(t.torus(0.4f + 0.05f * i, 0.12f, Vector3(3.0f * i, 0, 0)));
             mover = t.torus(0.75f, 0.12f, Vector3(-5, 0, 0));
             t.resolve();
-            settings.decompositionCache = &cache;
-            settings.decompositionResolution = QUEUE_RACE_RESOLUTION;
+            settings.decompositionCache = &worker.cache;
+            settings.decompositionResolution = 20000;
         }
 
-        // the moment (poll index) each root's parts were all cached
-        std::vector<int> finishOrder(const std::vector<Entity>& roots) {
-            std::vector<int> when(roots.size(), -1);
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(QUEUE_RACE_SECONDS);
-            for (int poll = 0; std::chrono::steady_clock::now() < deadline; poll++) {
-                bool all = true;
-                for (size_t i = 0; i < roots.size(); i++) {
-                    if (when[i] < 0 && PlacementWorld::decompositionReady(&t.scene, roots[i], settings)) when[i] = poll;
-                    all = all && when[i] >= 0;
-                }
-                if (all) break;
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        void expectOrder() {
+            ASSERT_EQ(worker.cache.pendingCount(), baked.size() + 1);
+            for (Entity root : {baked[0], mover, baked[1], baked[2]}) {
+                ASSERT_FALSE(PlacementWorld::decompositionReady(&t.scene, root, settings));
+                worker.finishOne();
+                ASSERT_TRUE(PlacementWorld::decompositionReady(&t.scene, root, settings)) << root;
             }
-            return when;
         }
     };
 
@@ -1023,6 +1003,8 @@ TEST(PlacementWorldColliders, MoversJumpTheBakeQueue) {
         SCOPED_TRACE(alreadyQueued ? "the mover's part queued by the bake" : "the mover's part new");
         QueueRace race;
         for (Entity e : race.baked) ASSERT_EQ(PlacementWorld::requestDecompositions(&race.t.scene, e, race.settings), 1u);
+        ASSERT_EQ(race.worker.cache.pendingCount(), race.baked.size());
+        race.worker.entered.acquire();
         if (alreadyQueued) {
             ASSERT_EQ(PlacementWorld::requestDecompositions(&race.t.scene, race.mover, race.settings), 1u);
         }
@@ -1030,18 +1012,7 @@ TEST(PlacementWorldColliders, MoversJumpTheBakeQueue) {
         ASSERT_TRUE(world.addMover(race.mover));
         ASSERT_TRUE(world.hasPendingDecompositions());
 
-        std::vector<Entity> roots = race.baked;
-        roots.push_back(race.mover);
-        const std::vector<int> when = race.finishOrder(roots);
-        const int moverDone = when.back();
-        ASSERT_GE(moverDone, 0);
-        int bakedBefore = 0;
-        for (size_t i = 0; i + 1 < when.size(); i++) {
-            ASSERT_GE(when[i], 0);
-            if (when[i] < moverDone) bakedBefore++;
-        }
-        EXPECT_LE(bakedBefore, 1);   // the one that was running
-        for (size_t i = 1; i + 1 < when.size(); i++) EXPECT_LE(when[i - 1], when[i]) << i;   // the bake in order
+        ASSERT_NO_FATAL_FAILURE(race.expectOrder());
         world.refreshShapes();
         EXPECT_EQ(world.getState(race.mover).shape, PlacementShapeKind::DECOMPOSED);
     }
@@ -1052,17 +1023,10 @@ TEST(PlacementWorldColliders, UrgentBakesJumpTheQueue) {
     if (!ConvexDecompositionCache::available()) GTEST_SKIP() << "no convex decomposition in this build";
     QueueRace race;
     for (Entity e : race.baked) ASSERT_EQ(PlacementWorld::requestDecompositions(&race.t.scene, e, race.settings), 1u);
+    ASSERT_EQ(race.worker.cache.pendingCount(), race.baked.size());
+    race.worker.entered.acquire();
     ASSERT_EQ(PlacementWorld::requestDecompositions(&race.t.scene, race.mover, race.settings, nullptr, true), 1u);
-    std::vector<Entity> roots = race.baked;
-    roots.push_back(race.mover);
-    const std::vector<int> when = race.finishOrder(roots);
-    ASSERT_GE(when.back(), 0) << "the urgent decomposition never completed";
-    int bakedBefore = 0;
-    for (size_t i = 0; i + 1 < when.size(); i++) {
-        ASSERT_GE(when[i], 0);
-        if (when[i] < when.back()) bakedBefore++;
-    }
-    EXPECT_LE(bakedBefore, 1);
+    race.expectOrder();
 }
 
 TEST(PlacementWorldColliders, BakeSkipsPrimitivesAndRefusals) {
@@ -1410,13 +1374,14 @@ TEST(PlacementWorldContext, TerrainsWithoutHeights) {
     t.resolve();
 
     PlacementWorld world(&t.scene, PlacementWorldSettings());
-    // the heightmap loads on a worker: the terrain joins the context once that has failed
+    // Wait for the worker. The second context pass still has to adopt the failed read.
+    const bool async = Engine::isAsyncLoading();
+    Engine::setAsyncLoading(true);
     world.ensureContext(everywhere);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (world.getContextBodyCount() < 2 && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        world.ensureContext(everywhere);
-    }
+    const auto task = TextureLoadTestAccess::pending(t.scene.getComponent<TerrainComponent>(missing).heightMap.getId());
+    task.wait();
+    world.ensureContext(everywhere);
+    Engine::setAsyncLoading(async);
     EXPECT_EQ(world.getContextBodyCount(), 2u);
     PlacementRayHit hit;
     ASSERT_TRUE(world.raycast(Ray(Vector3(3, 5, -4), Vector3(0, -10, 0)), hit));
@@ -1938,10 +1903,7 @@ TEST(PlacementWorldReview, LargeTerrainsAreResampled) {
     t.resolve();
 
     PlacementWorld world(&t.scene, PlacementWorldSettings());
-    const auto begin = std::chrono::steady_clock::now();
     world.ensureContext(everywhere);
-    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
-    std::printf("[placement] oversized terrain context in %.2f s\n", seconds);
     EXPECT_EQ(world.getContextBodyCount(), 1u);
     TerrainComponent& component = t.scene.getComponent<TerrainComponent>(terrain);
     // The first odd-sized map over the cap is enough to exercise resampling to 1025.

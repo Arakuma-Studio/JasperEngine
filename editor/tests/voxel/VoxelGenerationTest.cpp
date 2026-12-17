@@ -6,7 +6,7 @@
 
 #include "VoxelTestScene.h"
 
-#include "EditorHost.h"
+#include "support/QueuedEditorHost.h"
 #include "component/TerrainComponent.h"
 #include "pool/TextureDataPool.h"
 #include "voxel/VoxelGeneration.h"
@@ -133,9 +133,8 @@ TEST_F(VoxelGenerate, BaseNoDescriptionRebuildsIsStoredWhole) {
 TEST_F(VoxelGenerate, FinishedTaskWakesAnIdleEditor) {
     addVolume();
     system->finishPendingWork();
-    CountingHost host;
-    EditorHost& previous = getEditorHost();
-    setEditorHost(&host);
+    editor::test::QueuedEditorHost host;
+    editor::test::HostScope scope(host);
     VoxelGenerationTask task;
     VoxelGenerateRequest request;
     request.source = "preset";
@@ -143,13 +142,11 @@ TEST_F(VoxelGenerate, FinishedTaskWakesAnIdleEditor) {
     request.seed = 3;
     std::string error;
     ASSERT_TRUE(task.start(project.get(), sceneProject->id, owner, request, false, error)) << error;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    while (host.tasks.load() == 0 && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    EXPECT_GT(host.tasks.load(), 0);
+    ASSERT_TRUE(host.waitForTask());
+    host.processMainThreadTasks();
     VoxelGenerateResult result;
-    while (!task.poll(result) && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    ASSERT_TRUE(task.poll(result));
     EXPECT_TRUE(result.ok) << result.error;
-    setEditorHost(&previous);
 }
 
 // A Cancel after the worker ended but before the poll that finishes it wins: the volume, its version,

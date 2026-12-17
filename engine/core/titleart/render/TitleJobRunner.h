@@ -29,7 +29,7 @@ namespace jasperengine::titleart {
 
     class JASPERENGINE_API TitleJobRunner : public TitlePassRunner {
     public:
-        explicit TitleJobRunner(TitleRenderServices& services);
+        TitleJobRunner(TitleRenderServices& services, const TitleArtCaps& caps);
         ~TitleJobRunner() override;
         TitleJobRunner(const TitleJobRunner&) = delete;
         TitleJobRunner& operator=(const TitleJobRunner&) = delete;
@@ -56,6 +56,7 @@ namespace jasperengine::titleart {
     private:
         struct Lut;
         TitleRenderServices& services;
+        const TitleArtCaps& jobCaps;
         std::vector<std::unique_ptr<TargetRef>> lent;
         std::vector<std::unique_ptr<Lut>> luts;
         std::vector<std::shared_ptr<TitleCacheEntry>> recalled;     // alive while the step reads them

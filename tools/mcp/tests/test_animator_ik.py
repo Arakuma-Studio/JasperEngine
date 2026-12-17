@@ -17,7 +17,6 @@ import harness
 from harness import Editor, REPO
 
 CI = True
-TIMEOUT = 600
 EDITOR = {"project": REPO / "tools" / "fixtures" / "pose-animation"}
 
 CONTROLLER = "assets/anim/ik.controller"
@@ -99,7 +98,7 @@ async def test_runtime(ed: Editor):
     # edit mode: the stored fields are refused, with where to set them
     await ed.call("control_animator", entity="Hero", preview="start")
     r = await ed.call_raw("control_animator", {"entity": "Hero", "ik": {"Arm": {"soften": 0.1}}})
-    ed.check("set_properties" in r.text, f"edit mode points at set_properties: {r.text[:500]}")
+    ed.check(r.is_error and "set_properties" in r.text, f"edit mode points at set_properties: {r.text[:500]}")
     holds(ed, await fields(ed), 0, [0, 0, 0], 0, [0, 0, 0], "and changes nothing")
     await ed.call("control_animator", entity="Hero", preview="stop")
 

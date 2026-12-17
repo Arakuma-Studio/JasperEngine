@@ -260,6 +260,7 @@ TEST(TileRuleSolver, OutsideTheBoundsReadsByItsMode){
     };
     EXPECT_EQ(run(R"({"id": 1, "salt": 1, )" + eastSolid + "}", "extend"), (Lines{"0,0 30/0", "1,0 30/0", "2,0 30/0"}));
     EXPECT_EQ(run(R"({"id": 1, "salt": 1, )" + eastSolid + "}", "empty"), (Lines{"0,0 30/0", "1,0 30/0"}));
+    EXPECT_EQ(run(R"({"id": 1, "salt": 1, "pattern": [". . .", ". Solid _", ". . ."], "tiles": [30]})", "empty"), (Lines{"2,0 30/0"}));
     EXPECT_EQ(run(R"({"id": 1, "salt": 1, "pattern": [". . .", ". Solid Water", ". . ."], "tiles": [30]})", "Water"), (Lines{"2,0 30/0"}));
     EXPECT_EQ(run(R"({"id": 1, "salt": 1, "pattern": [". . .", ". Solid !Water", ". . ."], "tiles": [30]})", "fail"), (Lines{"0,0 30/0", "1,0 30/0"}));
     // a rule's own outside wins over its layer's

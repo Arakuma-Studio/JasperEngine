@@ -28,6 +28,7 @@ from pathlib import Path
 import pbxproj
 from audio_refs import write_tone
 from harness import Editor, editor_command, record_built_player
+from job_result import wait_job
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_windows_signing import EXE as WINDOWS_EXE, runtime_archive as windows_runtime_archive  # noqa: E402  (helpers only)
@@ -217,9 +218,13 @@ async def test_ios_simulator_parameter(ed: Editor):
     raw = await ed.call_raw("build_project", {"mode": "player", "platform": "ios", "ios_simulator": True, "method": "prebuilt",
                                               "output_dir": str(ed.scratch.root / "game-ios"), "timeout_seconds": 120}, timeout=180)
     r = raw.value
-    if isinstance(r, dict) and r.get("status") == "running":
-        r = await ed.call("get_job", job_id=r["job_id"], wait_seconds=120)
-    ed.check_in("ios-arm64-metal-release", json.dumps(r) if isinstance(r, dict) else raw.text)
+    if isinstance(r, dict) and r.get("status") in ("running", "pending"):
+        r = await wait_job(ed, r)
+    else:
+        ed.check(raw.is_error, f"missing simulator runtime: {raw.text}")
+    if isinstance(r, dict):
+        ed.check_eq(r.get("status"), "failed", f"{r}")
+    ed.check_in("ios-arm64-metal-release", r["message"] if isinstance(r, dict) else raw.text)
     # (runs after test_prebuilt_linux_build: a build needs a saved scene first)
 
 

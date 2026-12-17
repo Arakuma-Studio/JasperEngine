@@ -10,6 +10,7 @@
 #include "asset/FileOpsTestProject.h"
 #include "Out.h"
 #include "buildprofile/BuildProfile.h"
+#include "bundle/BundleDefinition.h"
 #include "export/PlayContentCheck.h"
 #include "io/StrippedAssets.h"
 
@@ -37,6 +38,9 @@ namespace {
             dir.write("assets/textures/used_by_lua.png", "png");
             dir.write("assets/textures/computed_1.png", "png");
             dir.write("assets/dev/debug.png", "png");
+            dir.write("assets/Audio/Music/Menu/Main3.ogg", "music");
+            dir.write("assets/Audio/Music/Extra.ogg", "extra");
+            dir.write("scripts/Audio.lua", "local MUSIC = 'Audio/Music/'\nreturn { MUSIC .. 'Menu/Main3.ogg' }\n");
             dir.write("scripts/Loader.lua", "local t = Texture('textures/used_by_lua.png')\nlocal n = 'textures/computed_' .. 1\n");
         }
 
@@ -109,6 +113,30 @@ TEST_F(PlayContentCheckTest, KeyChangesWithSettingsAndIndex) {
     EXPECT_EQ(check.plansMade(), first + 2);
 }
 
+TEST_F(PlayContentCheckTest, ABundleKeepsFixedLuaPathsAndExtraPathsInPlay) {
+    project->getAssetIndex().waitUntilReady();
+    stripping(AssetStrippingMode::ReferencedOnly);
+    PlayContentCheck& check = PlayContentCheck::get();
+    const char* file = "EditorSettings/Bundles/Bonus.bundle";
+    dir.write(file, "formatVersion: 1\nextraPaths: [assets/Audio/Music/Extra.ogg]\n");
+    bundles::touch();
+    ASSERT_TRUE(start(check));
+    gameLoads("Audio/Music/Menu/Main3.ogg");
+    gameLoads("Audio/Music/Extra.ogg");
+    EXPECT_TRUE(check.loads().empty());
+    check.end();
+
+    dir.write(file, "formatVersion: 1\n");
+    bundles::touch();
+    ASSERT_TRUE(start(check));
+    gameLoads("Audio/Music/Menu/Main3.ogg");
+    gameLoads("Audio/Music/Extra.ogg");
+    const auto loads = check.loads();
+    ASSERT_EQ(loads.size(), 1u);
+    EXPECT_EQ(loads.front().path, "assets/Audio/Music/Extra.ogg");
+    EXPECT_EQ(loads.front().reason, "unreferenced");
+}
+
 TEST_F(PlayContentCheckTest, WarningNamesReasonAndTraceback) {
     project->getAssetIndex().waitUntilReady();
     stripping(AssetStrippingMode::ReferencedOnly, {"assets/dev/**"});
@@ -164,6 +192,7 @@ TEST_F(PlayContentCheckTest, ProfileExclusionsAreChecked) {
     gameLoads("dev/debug.png");
     const std::vector<PlayContentLoad> loads = check.loads();
     ASSERT_EQ(loads.size(), 1u);
+    EXPECT_EQ(loads[0].path, "assets/textures/used_by_lua.png");
     EXPECT_EQ(loads[0].reason.rfind("profile: Lite (", 0), 0u) << loads[0].reason;
     ASSERT_TRUE(buildprofiles::setActiveName(project->getProjectPath(), "", error)) << error;
     buildprofiles::touch();

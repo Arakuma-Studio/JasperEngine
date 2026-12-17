@@ -80,6 +80,8 @@ async def test_text_overflow_every_fix(ed: Editor):
     offered = result["fix"]["ops"]
     ed.check(offered, "candidates are offered")
     for op in offered:
+        preview = await ed.call("render_title", path=path, ops=[op], image="none")
+        ed.check("rev" in preview or "size" in preview, "each candidate previews")
         trial = await fresh(ed, "WIN", OVERFLOW)
         await ed.call("edit_title", path=trial, bake="never", ops=[op])
         ed.check_eq((await one(ed, trial, "text_overflow", "de"))["status"], "PASS", f"fits once applied: {op}")

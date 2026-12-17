@@ -385,7 +385,9 @@ TEST_F(BundleStateTest, AHealthyFileReportsTheOlderFilesOfItsNameForDeletion) {
     const HealthReport report = state.tick(kHealthyWindowSeconds);
     ASSERT_EQ(report.healthy.size(), 1u);
     EXPECT_EQ(report.healthy[0], v2.id);
-    EXPECT_EQ(report.deletableFiles, std::vector<std::string>{v1.file});
+    ASSERT_EQ(report.deletableFiles.size(), 1u);
+    EXPECT_EQ(report.deletableFiles.front().file, v1.file);
+    EXPECT_EQ(report.deletableFiles.front().id, v1.id);
 }
 
 TEST_F(BundleStateTest, ACorruptStateIsAnEmptyStateAndIsReported) {

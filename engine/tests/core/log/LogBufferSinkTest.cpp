@@ -9,6 +9,7 @@
 // Run under ThreadSanitizer too (SANITIZE=thread tools/build.sh unit-tests).
 
 #include "log/LogTestSupport.h"
+#include "support/JobsTestUtil.h"
 
 #include "Log.h"
 
@@ -16,7 +17,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -160,18 +160,18 @@ TEST_F(LogBufferSinkTest, ManyThreadsDeliverEveryRecordOnce) {
     std::mutex idsMutex;
     std::map<std::thread::id, int> threadIndex;
     std::vector<std::thread> workers;
-    std::atomic<bool> go{false};
+    jobs::Event go;
     for (int t = 0; t < threads; t++) {
         workers.emplace_back([t, &go, &idsMutex, &threadIndex]() {
             {
                 std::lock_guard<std::mutex> lock(idsMutex);
                 threadIndex[std::this_thread::get_id()] = t;
             }
-            while (!go.load()) std::this_thread::yield();
+            go.wait();
             for (int i = 0; i < perThread; i++) logDistinct(i % 3 == 0 ? LogLevel::Warn : LogLevel::Info, "worker", t, i);
         });
     }
-    go = true;
+    go.set();
     for (std::thread& worker : workers) worker.join();
     Logger::removeSink(sink);
 
@@ -214,15 +214,9 @@ TEST_F(LogBufferSinkTest, ListenersRunOutsideTheLoggersLock) {
         std::thread([]() { JE_LOG_INFO(logCategoryBufferTest(), "from a thread the listener waits for"); }).join();
         nested++;
     }, LogDelivery::AnyThread);
-    std::atomic<bool> done{false};
-    std::thread logger([&done]() {
-        JE_LOG_INFO(logCategoryBufferTest(), "outer");
-        done = true;
+    testsupport::runWithWatchdog(10.0, "a listener was called under the Logger's lock", []{
+        std::thread([]{ JE_LOG_INFO(logCategoryBufferTest(), "outer"); }).join();
     });
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (!done.load() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    ASSERT_TRUE(done.load()) << "a listener was called under the Logger's lock";
-    logger.join();
     EXPECT_EQ(nested.load(), 1);
     Log::removeListener(id);
     Log::dispatchPending();
@@ -276,9 +270,7 @@ TEST_F(LogBufferSinkTest, BuffersBeforeInitAndAfterShutdown) {
 TEST_F(LogBufferSinkTest, RateLimitedFloodIsSummarisedInTheBuffer) {
     const uint64_t start = Log::getLastId();
     for (int i = 0; i < 1000; i++) JE_LOG_INFO(logCategoryBufferTest(), "one call site %d", i);
-    // the window ends: the summary comes at the next sweep
-    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
-    Logger::flush();
+    Logger::flushSummaries();
     const std::vector<LogEntry> entries = testEntries(start);
     size_t lines = 0;
     bool summary = false;

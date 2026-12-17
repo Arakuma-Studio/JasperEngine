@@ -318,7 +318,7 @@ public:
     jasperengine::Sprite* target = nullptr;
 
     StateProbe(jasperengine::Scene* scene, jasperengine::Entity entity);
-    void onUpdate();
+    void onUpdate() { count += 1; }
 };
 """
 
@@ -331,9 +331,6 @@ StateProbe::StateProbe(Scene* scene, Entity entity): ScriptBase(scene, entity) {
     REGISTER_ENGINE_EVENT(onUpdate);
 }
 
-void StateProbe::onUpdate() {
-    count += 1;
-}
 """
 
 
@@ -342,8 +339,8 @@ async def test_runtime_cpp_script_state(ed: Editor):
     ed.require_tools("create_script", "compile_scripts")
     made = await ed.call("create_entity", scene=scene, name="Probe", type="empty", select=False)
     eid = find_key(made, "entity_id")
-    await ed.call("create_script", kind="cpp_script", name="StateProbe", entity=eid, scene=scene,
-                  header_content=CPP_HEADER, source_content=CPP_SOURCE)
+    script = await ed.call("create_script", kind="cpp_script", name="StateProbe", entity=eid, scene=scene,
+                           header_content=CPP_HEADER, source_content=CPP_SOURCE)
     await ed.call("save_scene", scene=scene, path="CPPState.scene")
     started = await ed.call_raw("play", {"action": "start", "scene": scene, "timeout_seconds": 600})
     ed.check(not started.is_error, f"play with the C++ script: {started.text[:1500]}")
@@ -363,20 +360,24 @@ async def test_runtime_cpp_script_state(ed: Editor):
     finally:
         await ed.call("play", action="stop")
 
-
-
     # A moved project's stale CMake cache must not prevent compiling new source.
     cache = ed.project / ".jasperengine/build/CMakeCache.txt"
     ed.check(cache.is_file(), "the successful script build creates a CMake cache")
-    cache.write_text("\n".join("CMAKE_HOME_DIRECTORY:INTERNAL=/tmp/old-project-location"
-                               if line.startswith("CMAKE_HOME_DIRECTORY:INTERNAL=") else line
-                               for line in cache.read_text().splitlines()) + "\n")
-    header_path = ed.project / "scripts/StateProbe.h"
-    header_path.write_text(CPP_HEADER.replace("speed = 3.5f", "speed = 4.5f"))
+    text = cache.read_text()
+    home = next((line for line in text.splitlines() if line.startswith("CMAKE_HOME_DIRECTORY:INTERNAL=")), "")
+    ed.check(bool(home), "the cache records the project to relocate")
+    cache.write_text(text.replace(home, "CMAKE_HOME_DIRECTORY:INTERNAL=/tmp/old-project-location"))
+    # Keep this a header-only edit. New projects retain stored properties (#580), so the
+    # new module must also set the speed on update for the change to be observable.
+    changed = CPP_HEADER.replace("speed = 3.5f", "speed = 4.5f").replace("count += 1;", "count += 1; speed = 4.5f;")
+    touch_write(ed.project / script["header_path"], changed)
     rebuilt = await ed.call("compile_scripts", timeout_seconds=600, timeout=700)
-    ed.check(rebuilt["success"], f"script compilation recovers after the cache's project path changes: {rebuilt}")
+    # Play runs its own build, so check that compile_scripts already handled the move.
+    ed.check(rebuilt["success"] and home in cache.read_text().splitlines(),
+             f"script compilation recovers after the cache's project path changes: {rebuilt}")
     await ed.call("play", action="start", scene=scene)
     try:
+        await ed.call("wait", frames=1)
         current = await ed.call("get_runtime_entity", entity="Probe")
         check_eq(current["scripts"][0]["state"]["speed"], 4.5,
                  "Play loads the newly compiled module after relocating the CMake cache")
@@ -479,32 +480,31 @@ async def test_editor_files_stay_out_of_project_cwd():
                 proc.stdin.write((json.dumps(msg) + "\n").encode())
                 await proc.stdin.drain()
 
-            async def response(id_, timeout=180):
-                deadline = time.monotonic() + timeout
-                while time.monotonic() < deadline:
-                    line = await asyncio.wait_for(proc.stdout.readline(), timeout=deadline - time.monotonic())
-                    if not line:
-                        break
+            async def response(id_):
+                async for line in proc.stdout:
                     with contextlib.suppress(ValueError):
                         msg = json.loads(line)
                         if msg.get("id") == id_:
                             return msg
                 raise TestFailure("no response from the editor: " + scratch.stderr_log.read_text()[-2000:])
 
-            await send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-                "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}})
-            await response(1)
-            await send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-            await send({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                        "params": {"name": "editor_status", "arguments": {}}})
-            r = await response(2)
-            check("result" in r, f"editor_status: {r!r}")
-            proc.stdin.close()
             try:
-                await asyncio.wait_for(proc.wait(), 60)
-            except asyncio.TimeoutError:
-                proc.kill()
-                await proc.wait()
+                await send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                    "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}})
+                await asyncio.wait_for(response(1), 180)
+                await send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+                await send({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                            "params": {"name": "editor_status", "arguments": {}}})
+                r = await asyncio.wait_for(response(2), 180)
+                check("result" in r, f"editor_status: {r!r}")
+            finally:
+                proc.stdin.close()
+                try:
+                    await asyncio.wait_for(proc.wait(), 60)
+                except asyncio.TimeoutError:
+                    with contextlib.suppress(ProcessLookupError):
+                        proc.kill()
+                    await proc.wait()
         leaked = [n for n in ("settings.yaml", "editor_layout_v2.ini", "editor.log") if (scratch.project / n).exists()]
         check_eq(leaked, [], "editor working files written into the project folder")
         config = scratch.home / ".config"

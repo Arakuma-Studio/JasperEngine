@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "TitleCooked3D.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../../tests/core/support/TitleTestHooks.h"
+#endif
 
 #include "Log.h"
 #include "io/Data.h"
@@ -33,15 +36,19 @@ namespace {
         Json root;
     };
 
-    // where je-titleart/ is: the assets root (relative paths), a test's folder
+#ifdef JASPERENGINE_TEST_RECEIPTS
     std::string& cookedRoot() {
         static std::string root;
         return root;
     }
+#endif
 
     std::string cookedPath(const std::string& file) {
-        const std::string& root = cookedRoot();
-        return (root.empty() ? std::string() : root + "/") + TITLE_COOKED_DIR + "/" + file;
+        std::string path = std::string(TITLE_COOKED_DIR) + "/" + file;
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        if (!cookedRoot().empty()) return cookedRoot() + "/" + path;
+#endif
+        return path;
     }
 
     CookedIndex& cookedIndex() {
@@ -259,7 +266,9 @@ bool titleart::titleCookedProjectTier(int platform, TitleTier& out) {
     return true;
 }
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
 void titleart::resetTitleCookedIndexForTesting(const std::string& root) {
     cookedRoot() = root;
     cookedIndex() = CookedIndex();
 }
+#endif

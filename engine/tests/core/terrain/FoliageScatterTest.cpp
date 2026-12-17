@@ -333,24 +333,26 @@ TEST(FoliageScatter, RatiosReachTheInstance) {
 
 TEST(FoliageScatter, RegionOffsetIsTheCellSeed) {
     // T5 F2: two terrains side by side meet as one would have placed them. The offset moves only the hash.
-    FoliageLayerParams layer = fixtureLayer(0);
-    FoliageCellInput withOffset = fixture().input(layer, 1, 2);
-    withOffset.regionOffsetX = 3;
-    withOffset.regionOffsetZ = -1;
-    std::vector<FoliageInstance> moved;
-    scatterFoliageCell(withOffset, moved);
-
-    for (unsigned int i = 0; i < 16; i++) {
-        const unsigned int hashX = hashFoliage(layer.seed, 4u, 1u, i);
-        const float x = 8.0f + randomFoliage(hashX) * 8.0f;
-        bool found = false;
-        for (const FoliageInstance& instance : moved) found = found || instance.position[0] == x;
-        // an attempt the density let through is at this very x; others are rejected, never moved
-        if (found) SUCCEED();
+    std::vector<uint8_t> height(static_cast<size_t>(FIXTURE_MAP) * FIXTURE_MAP * 2, 0);
+    std::vector<uint8_t> density(static_cast<size_t>(FIXTURE_MAP) * FIXTURE_MAP, 255);
+    FoliageCellInput local = fixture().input(fixtureLayer(0), 1, 2);
+    local.heightMap.texels = height.data();
+    local.densityMap.texels = density.data();
+    FoliageCellInput world = local;
+    local.regionOffsetX = 3;
+    local.regionOffsetZ = -1;
+    world.cellX = 4;
+    world.cellZ = 1;
+    std::vector<FoliageInstance> placed, shifted;
+    scatterFoliageCell(local, placed);
+    scatterFoliageCell(world, shifted);
+    ASSERT_FALSE(placed.empty());
+    ASSERT_EQ(placed.size(), shifted.size());
+    for (size_t i = 0; i < placed.size(); i++) {
+        EXPECT_NEAR(placed[i].position[0] + 24.0f, shifted[i].position[0], 1e-5f);
+        EXPECT_NEAR(placed[i].position[2] - 8.0f, shifted[i].position[2], 1e-5f);
+        EXPECT_FLOAT_EQ(placed[i].scale, shifted[i].scale);
     }
-    std::vector<FoliageInstance> plain;
-    scatterFoliageCell(fixture().input(layer, 1, 2), plain);
-    EXPECT_NE(foliageHash(moved), foliageHash(plain));
 }
 
 TEST(FoliageScatter, VersionFieldIsWritten) {

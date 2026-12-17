@@ -22,6 +22,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -90,8 +91,12 @@ namespace jasperengine::editor {
         // S85: whether a project asset (assets-relative path, GUID) exists (marker sounds); null
         // without a project
         std::function<bool(const std::string& path, const std::string& guid)> assetExists;
-        // the pixel checks' renders of this context, shared by its checks (TitleArtBuiltinChecks)
+        // A later pass of this check reuses each finished image and can resume the one in progress.
         std::shared_ptr<void> renders;
+        std::shared_ptr<void> faceRenders;
+        std::map<std::string, TitleCheckImage> images;
+        std::string renderKey;
+        TitleCheckImage* renderOnce(const std::string& key, const titleart::RenderRequest& request, std::string& error);
     };
 
     struct TitleCheckResult {

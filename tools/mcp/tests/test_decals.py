@@ -12,7 +12,6 @@ from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Runtime Decals"}
-TIMEOUT = 600
 
 TEXTURE = "assets/textures/hole.png"
 S: dict = {}

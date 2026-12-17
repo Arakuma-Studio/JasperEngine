@@ -9,8 +9,6 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
-#include <thread>
 #include <gtest/gtest-spi.h>
 
 #include "App.h"
@@ -634,19 +632,17 @@ TEST(TitleDesignerWindowDeathTest, BusyUntilTheViewSettles) {
         const fs::path file = newTitle(w, "busysettle");
         std::string error;
         ASSERT_TRUE(window->open(file, &error)) << error;
-        for (int i = 0; i < 10; i++) DesignerAccess::drawFrame(*window);
+        window->setOpen(true);
+        // Keep thumbnail requests out of busy while checking the view's 150 ms settle.
+        double t = 100.0;
+        DesignerAccess::setClock(*window, [&t]() { return t; });
+        ASSERT_FALSE(window->state().value("busy", true));
         window->setZoom(0.5f);
-        EXPECT_TRUE(window->state().value("busy", false)) << "zoomed, the canvas renders again once the view settles";
-        bool settled = false;
-        for (int i = 0; i < 400 && !settled; i++) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            DesignerAccess::drawFrame(*window);
-            // the Layers thumbnails' renders run (and fail: no device here), or busy waits for them (#646)
-            TitlePreviewQueue::editor().runFrame();
-            DesignerAccess::tick(*window);
-            settled = !window->state().value("busy", true);
-        }
-        EXPECT_TRUE(settled) << "busy ends once the view settled and its render is done: " << window->state().dump();
+        EXPECT_TRUE(window->state().value("busy", false));
+        t += 0.1;
+        EXPECT_TRUE(window->state().value("busy", false));
+        t += 0.1;
+        EXPECT_FALSE(window->state().value("busy", true)) << window->state().dump();
     });
 }
 
@@ -755,26 +751,6 @@ TEST(TitleDesignerWindowDeathTest, BusyWhileTheLoadingModalCoversIt) {
     });
 }
 
-// #646: a Layers thumbnail (or a Library tile) whose layer changed is a picture still to come: it
-// settles, then renders through the preview queue (whose shader builds open the Loading modal), so
-// the state counts it in previews_pending and says busy (test_title_designer_window screenshotted
-// the window while the tiles re-rendered). The queue is not run here: the request stays pending.
-TEST(TitleDesignerWindowDeathTest, BusyWhileLayerThumbnailsRender) {
-    IN_EDITOR("thumbsbusy", {
-        TitleDesignerWindow* window = w.app->getTitleDesignerWindow();
-        const fs::path file = newTitle(w, "thumbsbusy");
-        std::string error;
-        ASSERT_TRUE(window->open(file, &error)) << error;
-        ASSERT_TRUE(window->setPanel("layers", &error)) << error;
-        ASSERT_TRUE(window->setPreviewAs("baked", &error)) << error;
-        DesignerAccess::canvas(*window)->clear();
-        for (int i = 0; i < 3; i++) DesignerAccess::drawFrame(*window);
-        const ta::Json state = window->state();
-        EXPECT_GT(state["previews"].value("pending", 0), 0) << "the Title layer's thumbnail is still to come";
-        EXPECT_TRUE(state.value("busy", false)) << "busy while it is";
-    });
-}
-
 // #646, what busy waits for in the Layers thumbnails must end: (1) a render that fails (here every
 // one: no device) leaves `pending` and is counted as failed; (2) a thumbnail the window cannot show
 // (the window not drawn, the editor minimised, the window closed with its requests queued) is
@@ -807,9 +783,12 @@ TEST(TitleDesignerWindowDeathTest, ThumbnailsThatCannotRenderDoNotKeepItBusy) {
         };
         auto previews = [&]() { return window->state()["previews"]; };
         openShown();
-        frame(true, false);
-        frame(true, false);
+        // Let the canvas settle without running the thumbnail queue. Only the pending
+        // thumbnail should keep the baked view busy.
+        for (int i = 0; i < titledesigner::TitleCanvasView::SETTLE_FRAMES + 4; i++) frame(true, false);
+        ASSERT_FALSE(DesignerAccess::canvas(*window)->info().settling);
         ASSERT_GT(previews().value("pending", 0), 0) << "the thumbnail's render is asked for: " << previews().dump();
+        EXPECT_TRUE(window->state().value("busy", false)) << "busy while the thumbnail is pending";
 
         // (2) the window not drawn: parked, busy does not wait for it
         frame(false, false);

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from contextlib import asynccontextmanager
 
 import yaml
 
@@ -25,14 +26,21 @@ from scene_history import (LOOSE, MODEL, MODEL_SOURCE, SCENE_INPUTS, History, co
 
 TIMEOUT = 1800
 CI = True
+EDITOR = {"project": str(SCENE_INPUTS)}
 
 
 class Order(History):
     """A scene saved and compared by bytes around one operation"""
 
     @classmethod
-    async def make(cls, ed: Editor, name: str) -> "Order":
-        return await cls.create(ed, name, name)
+    @asynccontextmanager
+    async def scene(cls, ed: Editor, name: str):
+        # Each operation gets a new scene, its own undo history and unique asset paths.
+        order = await cls.create(ed, name, name)
+        try:
+            yield order
+        finally:
+            await ed.call("close_scene", scene=order.sid, unsaved="discard")
 
     def loose(self, names: list, moved: tuple = ()) -> list:
         return [n for n in names if n in LOOSE and n not in moved]
@@ -47,14 +55,15 @@ class Order(History):
         await operation()
         after = await self.save()
         after_roots = await self.roots()
-        names_before = [n for n in top_level(start) if n not in moved]
-        names_after = [n for n in top_level(after) if n not in moved]
-        print(f"[{label}] before {top_level(start)}\n[{label}] after  {top_level(after)}")
+        before_order, after_order = top_level(start), top_level(after)
+        names_before = [n for n in before_order if n not in moved]
+        names_after = [n for n in after_order if n not in moved]
+        print(f"[{label}] before {before_order}\n[{label}] after  {after_order}")
         # the file first (the list's order), then the Hierarchy's view of it (get_scene_tree)
         kept_before, kept_after = common_order(names_before, names_after)
         ed.check_eq(kept_after, kept_before, f"{label}: the other GameObjects keep their order in the file")
         if expect_after is not None:
-            ed.check_eq(top_level(after), expect_after, f"{label}: the file's GameObjects")
+            ed.check_eq(after_order, expect_after, f"{label}: the file's GameObjects")
         for _ in range(undos):
             await ed.call("undo", scene=self.sid)
         undone = await self.save()
@@ -67,7 +76,7 @@ class Order(History):
             await ed.call("redo", scene=self.sid)
         # the order only: a redo may make an imported GameObject with another id
         redone = await self.save()
-        ed.check_eq(top_level(redone), top_level(after), f"{label}: redo gives back the operation's order")
+        ed.check_eq(top_level(redone), after_order, f"{label}: redo gives back the operation's order")
         ed.check_eq(await self.roots(), after_roots, f"{label}: redo gives back the Hierarchy's order")
         for _ in range(undos):
             await ed.call("undo", scene=self.sid)
@@ -77,7 +86,8 @@ class Order(History):
 async def model_with_held(order: Order) -> None:
     """Fig (a skinned column), a cube hung on its bone Root, the Skybox right after Fig, a cube and
     a Fog after it: the reload or clear of Fig parks the cube on Fig and sorts"""
-    shutil.copy(MODEL_SOURCE, order.ed.project / MODEL)
+    if not (order.ed.project / MODEL).exists():
+        shutil.copy(MODEL_SOURCE, order.ed.project / MODEL)
     await order.entity("model", "Fig", model=MODEL)
     await order.ed.call("wait", frames=3)
     bone = await order.below("Fig", "Root")
@@ -91,11 +101,10 @@ async def model_with_held(order: Order) -> None:
 # -- model load and clear -------------------------------------------------------------------------------
 
 
-async def test_model_reload_keeps_the_scene_order():
+async def test_model_reload_keeps_the_scene_order(ed: Editor):
     """set_model of Fig's own file (the cube on a node is parked on Fig, then put on the new node):
     the Skybox stays after Fig"""
-    async with Editor(project=str(SCENE_INPUTS), label="order-reload") as ed:
-        order = await Order.make(ed, "Order Reload")
+    async with Order.scene(ed, "Order Reload") as order:
         await model_with_held(order)
 
         async def reload():
@@ -104,11 +113,10 @@ async def test_model_reload_keeps_the_scene_order():
         await order.check("model reload", reload, expect_after=["Directional Light", "Fig", "Skybox", "Tail", "Fog"])
 
 
-async def test_model_clear_keeps_the_scene_order():
+async def test_model_clear_keeps_the_scene_order(ed: Editor):
     """set_model clear (the cube on a node stays, on Fig): the Skybox stays after Fig; the undo puts
     the cube back on its node"""
-    async with Editor(project=str(SCENE_INPUTS), label="order-clear") as ed:
-        order = await Order.make(ed, "Order Clear")
+    async with Order.scene(ed, "Order Clear") as order:
         await model_with_held(order)
 
         async def clear():
@@ -120,11 +128,10 @@ async def test_model_clear_keeps_the_scene_order():
 # -- prefab import, replace, relink and apply ---------------------------------------------------------------
 
 
-async def test_instantiate_keeps_the_scene_order():
+async def test_instantiate_keeps_the_scene_order(ed: Editor):
     """instantiate_prefab at the scene root and below a GameObject listed before the Skybox"""
-    async with Editor(project=str(SCENE_INPUTS), label="order-import") as ed:
-        order = await Order.make(ed, "Order Import")
-        prefab = await two_level_prefab(order, "Pa", "cube", "sphere")
+    async with Order.scene(ed, "Order Import") as order:
+        prefab = await two_level_prefab(order, "ImportPa", "cube", "sphere")
         await order.entity("cube", "Parent")
         # a sphere, as the prefab has: its instance then brings no shader variant the scene lacks (a
         # scene's shaderKeys keep what any save had, Project::collectSavedShaderKeys, so an undo
@@ -146,12 +153,11 @@ async def test_instantiate_keeps_the_scene_order():
                           expect_after=["Directional Light", "Parent", "Skybox", "Tail", "Fog"])
 
 
-async def test_replace_prefab_keeps_the_scene_order():
+async def test_replace_prefab_keeps_the_scene_order(ed: Editor):
     """replace_prefab (the instance's GameObjects made again from the other prefab) of an instance
     the Skybox follows"""
-    async with Editor(project=str(SCENE_INPUTS), label="order-replace") as ed:
-        order = await Order.make(ed, "Order Replace")
-        pa = await two_level_prefab(order, "Pa", "cube", "sphere")
+    async with Order.scene(ed, "Order Replace") as order:
+        pa = await two_level_prefab(order, "ReplacePa", "cube", "sphere")
         pb = await two_level_prefab(order, "Pb", "sphere", "cube")
         await ed.call("instantiate_prefab", scene=order.sid, prefab=pa, name="I1")
         await order.entity("cube", "Tail")
@@ -168,7 +174,7 @@ async def test_missing_prefab_found_again_keeps_the_scene_order():
     """An instance whose prefab is missing when its scene opens, then found again (the file comes
     back): the scene saves as before the prefab went"""
     async with Editor(project=str(SCENE_INPUTS), label="order-missing") as ed:
-        order = await Order.make(ed, "Order Missing")
+        order = await Order.create(ed, "Order Missing", "Order Missing")
         pa = await two_level_prefab(order, "Pa", "cube", "sphere")
         await ed.call("instantiate_prefab", scene=order.sid, prefab=pa, name="I1")
         await order.entity("cube", "Tail")
@@ -183,12 +189,16 @@ async def test_missing_prefab_found_again_keeps_the_scene_order():
         # the database sees the file gone before the scene opens
         await ed.call("sync_files")
         order.sid = (await ed.call("open_scene", scene=order.rel))["scene"]["id"]
+        missing = await ed.call("get_prefab_info", scene=order.sid, entity="I1", usage=False)
+        ed.check(missing.get("missing_prefab"), "I1 opened without its prefab source")
         prefab_file.write_bytes(kept)
         await ed.call("sync_files")
-        for _ in range(30):
+        for _ in range(0, 300, 2):
             if not (await ed.call("get_prefab_info", scene=order.sid, entity="I1", usage=False)).get("missing_prefab"):
                 break
-            await ed.call("wait", frames=10)
+            await ed.call("wait", frames=2)
+        else:
+            ed.fail("I1 did not relink to the restored prefab")
         found = await order.save()
         print(f"[order-missing] before {top_level(start)}\n[order-missing] found  {top_level(found)}")
         ed.check_eq(top_level(found), top_level(start), "found again: the file's order")
@@ -196,12 +206,11 @@ async def test_missing_prefab_found_again_keeps_the_scene_order():
         ed.check_eq(await order.roots(), hierarchy_roots(start), "found again: the Hierarchy's order")
 
 
-async def test_prefab_apply_and_undo_keep_the_scene_order():
+async def test_prefab_apply_and_undo_keep_the_scene_order(ed: Editor):
     """scene-inputs' figure model as a prefab with two instances, and the Skybox moved among them.
     An apply of an instance's castShadows to the prefab, then its undo: the scene saves the
     GameObjects in the same order each time, and after the undo byte for byte as before the apply"""
-    async with Editor(project=str(SCENE_INPUTS), label="order-apply") as ed:
-        order = await Order.make(ed, "Order Apply")
+    async with Order.scene(ed, "Order Apply") as order:
         sid = order.sid
         await order.entity("model", "Fig", model="assets/models/figure.gltf")
         await ed.call("create_prefab", scene=sid, entity="Fig", path="Figure.prefab")
@@ -228,12 +237,11 @@ async def test_prefab_apply_and_undo_keep_the_scene_order():
 # -- moves, paste, Transform ------------------------------------------------------------------------------
 
 
-async def test_moves_keep_the_scene_order():
+async def test_moves_keep_the_scene_order(ed: Editor):
     """move_entity of GameObjects with a Transform: a root moved before another, a child moved to
     another root; and a root the Skybox follows moved past a GameObject a Fog follows (both keep
     their order; the undo puts each back)"""
-    async with Editor(project=str(SCENE_INPUTS), label="order-move") as ed:
-        order = await Order.make(ed, "Order Move")
+    async with Order.scene(ed, "Order Move") as order:
         await order.entity("cube", "A")
         b = await order.entity("cube", "B")
         await order.entity("sphere", "B Child", parent=b)
@@ -262,10 +270,9 @@ async def test_moves_keep_the_scene_order():
         await order.check("a root the Skybox follows moved", past_another, moved=("B", "Skybox", "Fog"))
 
 
-async def test_paste_keeps_the_scene_order():
+async def test_paste_keeps_the_scene_order(ed: Editor):
     """paste_entities after a GameObject the Skybox follows, and into one"""
-    async with Editor(project=str(SCENE_INPUTS), label="order-paste") as ed:
-        order = await Order.make(ed, "Order Paste")
+    async with Order.scene(ed, "Order Paste") as order:
         await order.entity("cube", "A")
         await order.entity("cube", "B")
         await order.entity("fog", "Fog")
@@ -283,12 +290,11 @@ async def test_paste_keeps_the_scene_order():
         await order.check("paste into", into_a, expect_after=["Directional Light", "A", "Skybox", "B", "Fog"])
 
 
-async def test_transform_added_and_removed_keep_the_scene_order():
+async def test_transform_added_and_removed_keep_the_scene_order(ed: Editor):
     """add_component / remove_component Transform: a bare GameObject listed just before the Skybox
     gets one, a GameObject the Skybox follows loses its own (its undo puts the Transform back at its
     place in Transform order)"""
-    async with Editor(project=str(SCENE_INPUTS), label="order-transform") as ed:
-        order = await Order.make(ed, "Order Transform")
+    async with Order.scene(ed, "Order Transform") as order:
         await order.entity("cube", "A")
         await order.entity("bare", "Loose")
         await order.entity("cube", "B")
@@ -313,11 +319,10 @@ async def test_transform_added_and_removed_keep_the_scene_order():
 # -- prefab edits -----------------------------------------------------------------------------------------
 
 
-async def test_add_to_prefab_and_revert_keep_the_scene_order():
+async def test_add_to_prefab_and_revert_keep_the_scene_order(ed: Editor):
     """add_to_prefab (a root GameObject moved below an instance into its prefab) and the revert of a
     removed GameObject (deleted from an instance, then put back), with the Skybox after the instance"""
-    async with Editor(project=str(SCENE_INPUTS), label="order-prefab-edit") as ed:
-        order = await Order.make(ed, "Order Prefab Edit")
+    async with Order.scene(ed, "Order Prefab Edit") as order:
         pa = await two_level_prefab(order, "Pa", "cube", "sphere")
         await ed.call("instantiate_prefab", scene=order.sid, prefab=pa, name="I1")
         await order.entity("cube", "Extra")
@@ -347,7 +352,7 @@ async def test_cli_add_object_keeps_the_scene_order():
     """scene-dump --ops addObject (a plain child below a GameObject listed before the Skybox), then
     save: the Skybox stays where it was in the file"""
     async with Editor(project=str(SCENE_INPUTS), label="order-cli") as ed:
-        order = await Order.make(ed, "Order CLI")
+        order = await Order.create(ed, "Order CLI", "Order CLI")
         await order.entity("cube", "A")
         await order.entity("cube", "B")
         await order.entity("fog", "Fog")
@@ -375,12 +380,11 @@ async def test_cli_add_object_keeps_the_scene_order():
 # -- get_scene_tree's roots --------------------------------------------------------------------------------
 
 
-async def test_scene_tree_lists_the_roots_as_the_hierarchy_does():
+async def test_scene_tree_lists_the_roots_as_the_hierarchy_does(ed: Editor):
     """A scene listing a Directional Light, A, a Skybox after A, B, a bare Loose after B and a Fog:
     get_scene_tree (json and text) lists Skybox, Loose, Fog, then Directional Light, A, B, the
     Hierarchy window's order, before and after a move of B before A and after its undo"""
-    async with Editor(project=str(SCENE_INPUTS), label="order-tree") as ed:
-        order = await Order.make(ed, "Order Tree")
+    async with Order.scene(ed, "Order Tree") as order:
         sid = order.sid
         await order.entity("cube", "A")
         await order.entity("cube", "B")

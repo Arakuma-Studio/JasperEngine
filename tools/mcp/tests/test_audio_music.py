@@ -65,13 +65,13 @@ async def scene_with(ed: Editor, name: str, body: str) -> int:
 
 async def capture(ed: Editor, scene: int, frames: int, during=None):
     before = capture_sessions(ed.project)
-    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True)
+    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True, render=False)
     try:
         if during:
             await during()
         await ed.call("wait", frames=frames)
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", render=True)
     made = [p for p in capture_sessions(ed.project) if p not in before]
     ed.check_eq(len(made), 1, "one session")
     return made[0]
@@ -292,7 +292,7 @@ async def test_stinger(ed: Editor):
 # getMusicPosition agrees with the grid; get_play_state shows the music
 async def test_callbacks(ed: Editor):
     scene = await scene_with(ed, "Beats", """    if f == 1 then
-        Audio.playMusic("music/game.wav")
+        Audio.playMusic("music/game.wav", { group = "Master" })
         Audio.onMusicBeat:add("marks", function(bar, beat) Audio.mark("beat " .. bar .. " " .. beat) end)
         Audio.onMusicSection:add("marks", function(section, clip) Audio.mark("section " .. section .. " " .. clip) end)
     end
@@ -327,9 +327,11 @@ async def test_callbacks(ed: Editor):
 
 # AC6 (R15): the music lines are in the report; the silence check counts music voices
 async def test_report_and_silence(ed: Editor):
-    report = await ed.call("audio_session", action="report", image=False)
+    # The track plays through Master, so only its music owner identifies it to the silence check.
+    session = STATE["beats"].name
+    report = await ed.call("audio_session", action="report", session=session, image=False)
     actions = [l["action"] for l in report.get("music", [])]
     ed.check("play" in actions and "section" in actions, f"the report lists the music lines: {actions}")
-    result = await ed.call("audio_session", action="check", checks=["silence"])
+    result = await ed.call("audio_session", action="check", session=session, checks=["silence"])
     silence = next(c for c in result["checks"] if c["id"] == "silence")
-    ed.check(silence["status"] != "FAIL", f"music counts as sound: {silence}")
+    ed.check_eq(silence["status"], "PASS", f"music counts as sound: {silence}")

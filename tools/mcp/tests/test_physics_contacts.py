@@ -34,7 +34,7 @@ async def test_ball_on_floor_calls_on_collision_enter(ed: Editor):
     await ed.call("edit_colliders", scene=sid, entity=ball, body_type="dynamic", add=[{"shape": "sphere", "radius": 0.5, "fit": False}])
     await ed.call("create_script", kind="lua", name="Ball", content=BALL, entity=ball)
     await ed.console_since(None)
-    await ed.call("play", action="start", scene=sid, auto_pause=True, fixed_fps=60)
+    await ed.call("play", action="start", scene=sid, auto_pause=True, fixed_fps=60, render=False)
     try:
         await ed.call("wait", frames=120)
         entered = lines(await ed.console_since(), "contact ")
@@ -48,7 +48,7 @@ async def test_ball_on_floor_calls_on_collision_enter(ed: Editor):
         ed.check(any(c["other_path"].endswith("Ball") for c in floor_live.get("physics", {}).get("contacts", [])),
                  f"the floor sees the ball: {floor_live.get('physics')}")
     finally:
-        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0, render=True)
     ed.check_eq(lines(await ed.console_since(), "contact "), [], "Play stop sends no Exit")
     await ed.check_alive()
 
@@ -73,13 +73,13 @@ async def test_sensor_trigger_2d_and_receiver(ed: Editor):
     ed.check("receiver" in bad, f"an unknown receiver is an error naming the field: {bad}")
 
     await ed.console_since(None)
-    await ed.call("play", action="start", scene=sid, auto_pause=True, fixed_fps=60)
+    await ed.call("play", action="start", scene=sid, auto_pause=True, fixed_fps=60, render=False)
     try:
         await ed.call("wait", frames=90)
         ed.check_eq(sorted(lines(await ed.console_since(), "coin trigger")), ["coin trigger Car 0 false", "coin trigger Car 1 false"],
                     "the coin's onTriggerEnter2D once per car collider (one callback per collider pair)")
     finally:
-        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0, render=True)
     await ed.check_alive()
 
 

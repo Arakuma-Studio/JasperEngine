@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "SokolAsyncCreate.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/core/support/AsyncReceipts.h"
+#endif
 
 #include "device/GpuQuirks.h"
 
@@ -301,8 +304,6 @@ namespace {
         std::unordered_map<uint64_t, std::unique_ptr<WarmJob>> warmPending;
         std::unordered_set<uint64_t> warmDone;
         std::unordered_map<uint32_t, std::vector<uint64_t>> warmByProgram;
-        // tests: warm draws on and held pending (setWarmDrawsHeld)
-        bool warmHeld = false;
 
         uint64_t frame = 0;
         double frameMainMs = 0.0;
@@ -367,12 +368,19 @@ namespace {
         s.wake.notify_one();
     }
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    bool warmDrawsHeld = false;
+#endif
+
     // GL warm draws (spec S32 R4): asked for, in worker mode (which gl_no_worker_context keeps
     // off a software GL), unless gl_no_warm_draws holds them back (GLES until an Adreno/Mali run
     // verifies them: docs/device-tiers.md "GPU quirks")
     bool warmOn(const State& s){
-        // (tests: held, setWarmDrawsHeld)
-        return s.warmHeld || (s.mode == GpuCreationMode::GlWorker && s.settings.glWarmDraws && !GpuQuirks::active(GpuQuirk::GlNoWarmDraws));
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        if (warmDrawsHeld)
+            return true;
+#endif
+        return s.mode == GpuCreationMode::GlWorker && s.settings.glWarmDraws && !GpuQuirks::active(GpuQuirk::GlNoWarmDraws);
     }
 
     // ---------------------------------------------------------------- the worker thread
@@ -1384,30 +1392,42 @@ uint64_t SokolAsyncCreate::requestWarmDraw(sg_pipeline pipeline, const sg_bindin
     job->key = key;
     job->program = job->draw.program;
     s.warmByProgram[job->program].push_back(key);
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    if (warmDrawsHeld){
+        // A null entry has no worker task. Its key still counts as pending until release.
+        s.warmPending.try_emplace(key);
+        return key;
+    }
+#endif
     WarmJob* raw = job.get();
     s.warmPending[key] = std::move(job);
-    if (!s.warmHeld)
-        enqueue(s, Task{Task::Kind::Warm, 0, key, raw});
+    enqueue(s, Task{Task::Kind::Warm, 0, key, raw});
     return key;
 }
 
-void SokolAsyncCreate::setWarmDrawsHeld(bool held){
+#ifdef JASPERENGINE_TEST_RECEIPTS
+void jasperengine::test::setWarmDrawsHeld(bool held){
     if (!held)
         releaseWarmDraws();
-    state().warmHeld = held;
+    warmDrawsHeld = held;
 }
 
-void SokolAsyncCreate::releaseWarmDraws(){
-    State& s = state();
-    // (the worker's own warm draws are never marked done here)
-    if (!s.warmHeld)
+void jasperengine::test::releaseWarmDraws(){
+    if (!warmDrawsHeld)
         return;
-    for (const auto& entry : s.warmPending){
-        s.warmDone.insert(entry.first);
+    State& s = state();
+    for (auto it = s.warmPending.begin(); it != s.warmPending.end();){
+        // A worker task queued before the hold still owns a pointer to its job.
+        if (it->second){
+            ++it;
+            continue;
+        }
+        s.warmDone.insert(it->first);
         s.stats.warmDraws++;
+        it = s.warmPending.erase(it);
     }
-    s.warmPending.clear();
 }
+#endif
 
 bool SokolAsyncCreate::beginFirstDraw(sg_shader shader){
     State& s = state();

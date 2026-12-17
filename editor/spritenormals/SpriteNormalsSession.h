@@ -29,6 +29,7 @@
 #include "json.hpp"
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -316,6 +317,19 @@ namespace jasperengine::editor::spritenormals {
         const Result& result() const { return res; }
 
     private:
+        friend struct SpriteNormalsRunTestAccess;
+        // ---- running workers (SpriteNormalsRun::cancelAll): the texsynth SynthesisRun pattern,
+        // a registry every worker thread holds a copy of, so a thread outliving the editor's
+        // statics (exit) still locks and notifies a live object
+        struct RunRegistry {
+            std::mutex mutex;
+            std::condition_variable done;
+            std::vector<std::weak_ptr<SpriteNormalsRun>> runs;
+            int active = 0;
+            std::atomic<bool> shuttingDown{false};
+        };
+        static std::shared_ptr<RunRegistry> registry();
+
         SpriteNormalsRun() = default;
         Prepared prep;
         Result res;

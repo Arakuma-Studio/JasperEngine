@@ -161,6 +161,7 @@ namespace jasperengine {
         static bool available();
 
     private:
+        friend struct DecompositionReceipts;
         struct Impl;
         std::unique_ptr<Impl> impl;
     };

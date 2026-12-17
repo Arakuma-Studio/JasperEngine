@@ -66,17 +66,17 @@ async def new_session(ed: Editor, before: list) -> "object":
 
 async def play_jump(ed: Editor, frames_before_stop: int = 180) -> "object":
     before = capture_sessions(ed.project)
-    await ed.call("play", action="start", scene=STATE["jump"], fixed_fps=60, auto_pause=True)
+    await ed.call("play", action="start", scene=STATE["jump"], fixed_fps=60, auto_pause=True, render=False)
     try:
         await ed.call("wait", frames=29)
         await ed.call("send_input", events=[{"type": "key", "key": "space"}], frames_after=60)
         await ed.call("send_input", events=[{"type": "key", "key": "space"}], frames_after=frames_before_stop - 90)
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", render=True)
     return await new_session(ed, before)
 
 
-async def test_setup(ed: Editor):
+async def test_deterministic_twice(ed: Editor):
     write_tone(ed.project / "sounds/init.wav", seconds=0.2, frequency=440.0, rate=48000)
     write_tone(ed.project / "sounds/jump.wav", seconds=0.3, frequency=880.0)
     write_tone(ed.project / "sounds/long.wav", seconds=30.0, frequency=1000.0, amplitude=0.5, rate=48000)
@@ -86,8 +86,6 @@ async def test_setup(ed: Editor):
     await ed.call("create_script", kind="lua", name="Jump", content=JUMP, entity="Player", scene=STATE["jump"])
     await ed.call("save_scene", scene=STATE["jump"])
 
-
-async def test_deterministic_twice(ed: Editor):
     first = await play_jump(ed)
     second = await play_jump(ed)
     ed.check(first != second, "two sessions")
@@ -182,10 +180,12 @@ async def test_truncates_and_keeps_events(ed: Editor):
     await ed.call("set_project_settings", values={"audio.capture_max_seconds": 2})
     try:
         before = capture_sessions(ed.project)
-        await ed.call("play", action="start", scene=STATE["jump"], fixed_fps=60)
-        await ed.call("wait", frames=150)
-        await ed.call("send_input", events=[{"type": "key", "key": "space"}], frames_after=2)
-        await ed.call("play", action="stop")
+        await ed.call("play", action="start", scene=STATE["jump"], fixed_fps=60, render=False)
+        try:
+            await ed.call("wait", frames=150)
+            await ed.call("send_input", events=[{"type": "key", "key": "space"}], frames_after=2)
+        finally:
+            await ed.call("play", action="stop", render=True)
         directory = await new_session(ed, before)
     finally:
         await ed.call("set_project_settings", values={"audio.capture_max_seconds": 120})
@@ -254,7 +254,8 @@ async def test_crash_leaves_a_readable_session():
         await ed.call("create_entity", scene=scene, name="Source", type="audio_source")
         await ed.call("set_properties", scene=scene, entity="Source", values={"audiosource": {"filename": "sounds/long.wav", "state": "playing"}})
         await ed.call("save_scene", scene=scene)
-        await ed.call("play", action="start", scene=scene, fixed_fps=60)
+        # Auto-pause keeps the next audio update from racing the crash.
+        await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True, render=False)
         await ed.call("wait", frames=150)
         os.kill(editor_pid(ed.project), signal.SIGKILL)
         directory = capture_sessions(ed.project)[0]
@@ -283,11 +284,13 @@ async def test_levels_and_stems():
         async def capture(fader_db: float = 0.0, stems: bool = False):
             await ed.call("set_project_settings", values={"audio.capture_stems": stems})
             before = capture_sessions(ed.project)
-            await ed.call("play", action="start", scene=scene, fixed_fps=60)
-            if fader_db:
-                await ed.call("eval_lua", code=f'AudioMixer.getGroup("Music").volume = {fader_db}')
-            await ed.call("wait", frames=60)
-            await ed.call("play", action="stop")
+            await ed.call("play", action="start", scene=scene, fixed_fps=60, render=False)
+            try:
+                if fader_db:
+                    await ed.call("eval_lua", code=f'AudioMixer.getGroup("Music").volume = {fader_db}')
+                await ed.call("wait", frames=60)
+            finally:
+                await ed.call("play", action="stop", render=True)
             return await new_session(ed, before)
 
         def settled(directory):

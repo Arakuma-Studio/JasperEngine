@@ -14,6 +14,7 @@
 #include "component/MeshComponent.h"
 #include "component/ModelComponent.h"
 #include "component/Transform.h"
+#include "animation/AnimationEvent.h"
 #include "animation/ClipTypes.h"
 #include "component/AnimationPlayerComponent.h"
 
@@ -164,7 +165,9 @@ TEST(AnimationPlayerComponent, DecodingOverAPlayerKeepsItsRunAndClearsCallbacks)
     old.started = true;
     int calls = 0;
     old.onFinish.add("script", std::function<void(const std::string&)>([&calls](const std::string&) { calls++; }));
+    old.onEvent.add("script", std::function<void(const AnimationEvent&)>([&calls](const AnimationEvent&) { calls++; }));
     ASSERT_TRUE(old.onFinish.hasSubscribers());
+    ASSERT_TRUE(old.onEvent.hasSubscribers());
 
     // the same clips: what it plays stays (paste, play-stop restore), the callbacks go
     AnimationPlayerComponent same = Stream::decodeAnimationPlayerComponent(Stream::encodeAnimationPlayerComponent(old), &old);

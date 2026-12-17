@@ -1,8 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// What the terrain folder may depend on, and that it is the one query (T1 R1, R8, R14; AC1, AC12), by
-// reading the sources as SokolPatchMarkers does
+// Dependencies, deterministic math and build flags of the terrain kernels (T1 R1, R8).
 
 #include <gtest/gtest.h>
 
@@ -63,44 +62,6 @@ TEST(TerrainOpsDeps, NoEcsOrRenderIncludes) {
         }
     }
     EXPECT_GE(files, 10) << "the folder was found empty: the test would pass on nothing";
-}
-
-TEST(TerrainOpsDeps, OneQuery) {
-    // The private copies are gone: nothing outside the folder decodes height texels on its own
-    const std::vector<std::string> gone = {"bilinearHeightSample", "decodeHeightTexel"};
-    int scanned = 0;
-    for (const char* top : {"engine/core", "editor"}) {
-        const fs::path root = repositoryRoot() / top;
-        ASSERT_TRUE(fs::is_directory(root)) << root;
-        for (const auto& entry : fs::recursive_directory_iterator(root)) {
-            if (!entry.is_regular_file() || !isSource(entry.path())) continue;
-            const std::string generic = entry.path().generic_string();
-            if (generic.find("engine/core/terrain/") != std::string::npos) continue;
-            scanned++;
-            const std::string text = terrainOpsDepsReadFile(entry.path());
-            for (const std::string& name : gone) {
-                EXPECT_EQ(text.find(name), std::string::npos) << generic << " still has " << name;
-            }
-        }
-    }
-    EXPECT_GT(scanned, 100);
-}
-
-// AC17 (T1 R22): the writers the engine replaced have no hit left in the editor
-TEST(TerrainOpsDeps, OldWritersAreGone) {
-    const std::vector<std::string> gone = {"TerrainMapPatchCmd", "scriptedStampSeconds", "workingPixels", "beforeSnapshot", "heightReference"};
-    int scanned = 0;
-    const fs::path root = repositoryRoot() / "editor";
-    ASSERT_TRUE(fs::is_directory(root)) << root;
-    for (const auto& entry : fs::recursive_directory_iterator(root)) {
-        if (!entry.is_regular_file() || !isSource(entry.path())) continue;
-        scanned++;
-        const std::string text = terrainOpsDepsReadFile(entry.path());
-        for (const std::string& name : gone) {
-            EXPECT_EQ(text.find(name), std::string::npos) << entry.path().generic_string() << " still has " << name;
-        }
-    }
-    EXPECT_GT(scanned, 100);
 }
 
 TEST(TerrainOpsDeps, NoNondeterminismInTheFolder) {

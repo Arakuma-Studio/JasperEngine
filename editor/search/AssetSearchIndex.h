@@ -64,6 +64,7 @@ namespace jasperengine::editor {
         const AssetRecord* findByGuid(const std::string& guid) const;
 
     private:
+        friend struct AssetSearchIndexTestAccess;
         Project* project = nullptr;
         std::shared_ptr<const std::vector<AssetRecord>> records = std::make_shared<std::vector<AssetRecord>>();
         std::unordered_map<std::string, size_t> byPath;

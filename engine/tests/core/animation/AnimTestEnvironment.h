@@ -9,8 +9,14 @@
 #ifndef ANIM_TEST_ENVIRONMENT_H
 #define ANIM_TEST_ENVIRONMENT_H
 
+#include "support/JobsTestUtil.h"
+
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
+
+namespace jasperengine { class AnimationClip; }
 
 namespace animtest {
 
@@ -20,6 +26,27 @@ namespace animtest {
     std::string writeAsset(const std::string& relativePath, const std::string& text);
     // the warnings logged (Log::warn) since the test began or the last call, oldest first
     std::vector<std::string> takeWarnings();
+
+    // A clip load and the marker behind it share the one Background slot.
+    class AsyncClipLoads {
+    public:
+        AsyncClipLoads();
+        ~AsyncClipLoads();
+        testsupport::SingleBackgroundSlot background;
+        std::shared_ptr<const jasperengine::AnimationClip> load(const std::string& path, std::string* error = nullptr);
+    private:
+        bool wasAsync;
+    };
+
+    // Another model loading from a pooled glTF holds this lock throughout its build.
+    class PooledLockHolder {
+    public:
+        PooledLockHolder();
+        ~PooledLockHolder();
+    private:
+        jasperengine::jobs::Event locked, release;
+        std::thread loader;
+    };
 
 }
 

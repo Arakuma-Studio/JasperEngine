@@ -69,11 +69,6 @@ namespace jasperengine {
         static bool beginFirstDraw(sg_shader shader);
         // warm draws can be asked for (GL worker mode with them on): false costs a draw nothing
         static bool warmDrawsActive();
-        // tests (GL): warm draws asked for in any mode and on any device, kept pending and never
-        // drawn (no worker context: safe on a software GL) until releaseWarmDraws marks every
-        // pending one done, so a test sees deterministically what waits for a warm draw
-        static void setWarmDrawsHeld(bool held);
-        static void releaseWarmDraws();
 
         // once a frame, before the scenes draw: finishes and publishes within the budget
         static void update();

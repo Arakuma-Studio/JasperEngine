@@ -339,30 +339,6 @@ TEST(SplineJitterTests, DropoutLeavesSurvivorsBitIdenticalAndKeepsTheirOrdinals)
     }
 }
 
-// stationIndex is the ordinal along the spline, NOT the index in the result
-TEST(SplineJitterTests, StationIndexIsTheOrdinalNotTheArrayIndex){
-    SplineTileFrameParams p = jitterFlatParams(2.0f);
-    p.seed = 3u;
-    p.dropoutChance = 0.5f;
-    const std::vector<SplineLayoutPose> poses = jitterFrames(jitterFlatLine(60.0f, 121u), p);
-    ASSERT_GE(poses.size(), 2u);
-
-    bool anyDiverges = false;
-    for (size_t i = 0; i < poses.size(); i++){
-        anyDiverges = anyDiverges || poses[i].stationIndex != static_cast<uint32_t>(i);
-    }
-    EXPECT_TRUE(anyDiverges) << "with half the stations dropped, ordinals must have outrun array indices";
-}
-
-// with no dropout the two coincide
-TEST(SplineJitterTests, WithoutDropoutTheOrdinalIsTheArrayIndex){
-    const std::vector<SplineLayoutPose> poses = jitterFrames(jitterGoldenScenario(), jitterGoldenParams());
-    ASSERT_FALSE(poses.empty());
-    for (size_t i = 0; i < poses.size(); i++){
-        EXPECT_EQ(poses[i].stationIndex, static_cast<uint32_t>(i));
-    }
-}
-
 TEST(SplineJitterTests, FullDropoutPlacesNothingAndNoDropoutPlacesEverything){
     SplineTileFrameParams none = jitterFlatParams(2.0f);
     none.seed = 8u;

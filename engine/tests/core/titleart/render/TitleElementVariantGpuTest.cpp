@@ -48,19 +48,15 @@ namespace {
     constexpr double MAX_SHARE_OF_WHOLE = 0.4;
     constexpr double NO_STALL_MS = 1000.0;
 
-    // builds program `number` (frames pumped while the background compiler works); false with
-    // `error` when it cannot be built or takes over two minutes
+    // Each frame publishes finished GPU work and permits another deferred compile.
     bool build(TitleGpu& gpu, uint32_t number, std::string& error) {
-        const auto start = std::chrono::steady_clock::now();
-        while (std::chrono::steady_clock::now() - start < std::chrono::minutes(2)) {
+        for (;;) {
             if (gpu.ensureProgram(number, &error)) return true;
             if (!error.empty()) return false;
             SystemRender::updateGpuCreation();
             RuntimeShaderCompiler::beginFrame();
             SystemRender::commit();
         }
-        error = "not built within two minutes";
-        return false;
     }
 
     // What a program costs the render thread: its creation's share there (a GL driver parses,

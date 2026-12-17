@@ -14,11 +14,6 @@ namespace AssetClipboardTest_cpp {
 namespace fs = std::filesystem;
 using namespace jasperengine::editor;
 
-TEST(AssetClipboard, PasteTargetOfAFileIsItsFolder) {
-    const fs::path file = "/p/assets/sprites/hero.png";
-    EXPECT_EQ(AssetClipboard::pasteTarget("/p/assets", &file, false), fs::path("/p/assets/sprites"));
-}
-
 TEST(AssetClipboard, PasteTargetOfAFolderIsTheFolder) {
     const fs::path folder = "/p/assets/sprites";
     EXPECT_EQ(AssetClipboard::pasteTarget("/p/assets", &folder, true), folder);

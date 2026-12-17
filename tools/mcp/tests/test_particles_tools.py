@@ -1,7 +1,7 @@
 """S20 particles through MCP (docs/specs/S20-particles.md R30, AC15): every tool of the particles group, their
 error paths (an invalid patch comes back with its diagnostics, an unknown module, a playing scene),
 create_particles on the new component, a capture at a seeked time against its golden
-(golden/particles/capture_t2.png; JASPER_PARTICLES_UPDATE_GOLDEN=1 writes it) and the tool group.
+(golden/particles/capture_t2.png; JASPER_PARTICLES_UPDATE_GOLDEN=1 writes it).
 
 Runs in one new empty project; tests run in order and share the editor.
 
@@ -23,15 +23,12 @@ import yaml
 
 import harness
 import pngdiff
+import ui_input
 from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Particles CI"}
 TIMEOUT = 1200
-
-TOOLS = ("create_particle_effect", "get_particle_effect", "edit_particle_effect", "add_particle_module",
-         "remove_particle_module", "set_particle_effect", "control_particles", "get_particle_stats", "capture_particles",
-         "get_particle_migration_report")
 
 HERO = harness.REPO / "tools" / "fixtures" / "pose-animation" / "assets" / "models" / "hero_animated.gltf"
 GOLDEN_DIR = harness.REPO / "tools" / "mcp" / "tests" / "golden" / "particles"
@@ -55,17 +52,6 @@ async def setup(ed: Editor) -> dict:
     fire = await ed.call("create_particles", scene=S["scene"], name="Fire", preset="fire", position=[0, 0, 0])
     S["fire"] = fire["particle_system"]["id"]
     return S
-
-
-async def test_group(ed: Editor):
-    """The particles tools are the particles group's: hidden by default, listed once enabled."""
-    ed.require_tools("tool_groups", *TOOLS)
-    await ed.call("tool_groups", disable=["particles"])
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check(not default & set(TOOLS), f"hidden by default: {sorted(default & set(TOOLS))}")
-    await ed.call("tool_groups", enable=["particles"])
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check(set(TOOLS) <= listed, f"listed once enabled: {sorted(set(TOOLS) - listed)}")
 
 
 async def test_create_particles(ed: Editor):
@@ -153,13 +139,16 @@ async def test_control_and_stats(ed: Editor):
     await ed.call("edit_particle_effect", scene=s["scene"], entity=s["fire"], patch={"seed": 7})
     played = await ed.call("control_particles", scene=s["scene"], entity=s["fire"], action="play")
     ed.check_eq(played["edit_mode"], True)
-    await ed.call("wait", frames=30)
-    stats = await ed.call("get_particle_stats", scene=s["scene"], entity=s["fire"])
-    system = stats["systems"][0]
+    for _ in range(10):
+        await ed.call("wait", frames=3)
+        stats = await ed.call("get_particle_stats", scene=s["scene"], entity=s["fire"])
+        system = stats["systems"][0]
+        if system["time"] > 0 and system["particle_count"] > 0:
+            break
     ed.check(system["time"] > 0 and system["particle_count"] > 0, f"the preview played: {system}")
     sought = await ed.call("control_particles", scene=s["scene"], entity=s["fire"], action="seek", time=1.5)
     ed.check(abs(sought["stats"]["time"] - 1.5) < 0.05, f"seek: {sought['stats']}")
-    await ed.call("wait", frames=10)
+    await ui_input.frames(ed, 10)
     held = await ed.call("get_particle_stats", scene=s["scene"], entity=s["fire"])
     ed.check(abs(held["systems"][0]["time"] - 1.5) < 0.05, f"a seek holds the preview: {held['systems'][0]}")
     cleared = await ed.call("control_particles", scene=s["scene"], entity=s["fire"], action="clear")

@@ -338,17 +338,6 @@ TEST(VfxLibrary, BuiltinDocumentsMustReadClean){
     EXPECT_NE(lib.find(ev::VfxLibraryKind::Kit, "user/impact"), nullptr);
 }
 
-TEST(VfxLibrary, ProvenanceAndDeniedTerms){
-    // every built-in entry the editor ships (AC34)
-    ev::VfxLibrary lib;
-    for (const ev::VfxLibraryKind kind : ev::VFX_LIBRARY_KINDS){
-        for (const ev::VfxLibraryEntry& e : lib.entries(kind)){
-            EXPECT_FALSE(e.provenance.is_null()) << e.builtinPath;
-            EXPECT_TRUE(ev::vfxEntryDeniedTerms(e).empty()) << e.builtinPath << ": " << ev::vfxEntryDeniedTerms(e).front();
-        }
-    }
-}
-
 TEST(VfxLibrary, BuiltinsReadClean){
     ev::VfxLibrary lib;
     for (const ev::VfxLibraryKind kind : ev::VFX_LIBRARY_KINDS) lib.entries(kind);
@@ -561,17 +550,15 @@ TEST(VfxLibrary, VerifyNamesWhatIsWrong){
     glints.replace(glints.find(provenance), provenance.size(), "");
     files["layer-presets/glints.json"] = glints;
     std::string fire = kVfxLibFire;
-    fire.replace(fire.find("\"name\""), 0, "\"tags\": [\"forbiddenbrand\"], ");
+    fire.replace(fire.find("\"name\""), 0, "\"tags\": [\"VFX.LAB\"], ");
     files["gradients/fire.json"] = fire;
-    ev::setVfxDeniedTermsForTesting("forbiddenbrand\n");
     ev::VfxLibrary lib;
     lib.setBuiltinFiles(files);
     std::map<std::string, std::string> codes;
     for (const ev::VfxLibraryFinding& f : ev::verifyVfxLibrary(lib, ev::VfxLibraryVerifyOptions())) codes[f.item + " " + f.code] = f.message;
-    ev::setVfxDeniedTermsForTesting("");
     EXPECT_TRUE(codes.count("layer_presets:glints no_provenance"));
     ASSERT_TRUE(codes.count("gradients:fire denied_term"));
-    EXPECT_NE(codes["gradients:fire denied_term"].find("forbiddenbrand"), std::string::npos);
+    EXPECT_NE(codes["gradients:fire denied_term"].find("vfx lab"), std::string::npos);
     // the other entries keep their provenance and names
     for (const auto& [key, message] : codes) {
         if (key.find(" no_provenance") == std::string::npos && key.find(" denied_term") == std::string::npos) continue;

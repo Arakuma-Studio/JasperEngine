@@ -392,7 +392,11 @@ TEST_F(RmlFontEffectsTest, SyntheticBold){
     EXPECT_NEAR(b.vertex(0, 4, 0).position.x - r.vertex(0, 4, 0).position.x, 0.0f, 1.0f);
 
     // a weight of 600 on a 400 face: < 300 lighter, no synthesis
-    EXPECT_EQ(width(handle("Roboto", 48, Rml::Style::FontWeight(600)), "Hello"), width(regular, "Hello"));
+    const auto semibold = handle("Roboto", 48, Rml::Style::FontWeight(600));
+    EXPECT_EQ(width(semibold, "Hello"), width(regular, "Hello"));
+    const Generated semiboldGlyph = generate(semibold, 0, "H");
+    ASSERT_EQ(semiboldGlyph.quads(), 1u);
+    EXPECT_EQ(semiboldGlyph.size(0, 0), r.size(0, 0));
 
     // with the real bold face: no synthesis
     ASSERT_TRUE(engine.LoadFontFace("fonts/Roboto-Bold.ttf", 0, false, Rml::Style::FontWeight::Auto));
@@ -492,6 +496,10 @@ TEST_F(RmlFontEffectsTest, PerContextRasterScale){
     EXPECT_FLOAT_EQ(engine.getRasterScale(other), 1.0f);
     EXPECT_FLOAT_EQ(engine.getRasterScale(first), 2.0f);
     engine.setRasterScale(1.0f);
+
+    engine.setRasterScale(other, 1.5f);
+    EXPECT_FLOAT_EQ(engine.getRasterScale(first), 2.0f);
+    EXPECT_FLOAT_EQ(engine.getRasterScale(other), 1.5f);
 }
 
 TEST_F(RmlFontEffectsTest, DocumentWithEffectsRenders){
@@ -522,32 +530,6 @@ TEST_F(RmlFontEffectsTest, DocumentWithEffectsRenders){
 
     document->Close();
     context->Update();
-}
-
-// (upstream) per-context raster density, read by the production shape decorators too: independent
-// render managers keep their own scale
-TEST(RmlFontEffectsRasterScale, PerContextRasterScale){
-    ASSERT_FALSE(HtmlUI::isInitialized());
-    FontRegistry::clear();
-    RecordingRenderInterface firstRenderer, otherRenderer;
-    RmlFontEngine engine;
-    Rml::SetSystemInterface(&HtmlUI::getSystemInterface());
-    Rml::SetFileInterface(&HtmlUI::getFileInterface());
-    Rml::SetFontEngineInterface(&engine);
-    ASSERT_TRUE(Rml::Initialise());
-    Rml::Context* first = Rml::CreateContext("font-scale-first", Rml::Vector2i(640, 360), &firstRenderer);
-    Rml::Context* other = Rml::CreateContext("font-scale-other", Rml::Vector2i(320, 180), &otherRenderer);
-    ASSERT_TRUE(first && other);
-    engine.setRasterScale(first->GetRenderManager(), 2.0f);
-    EXPECT_FLOAT_EQ(engine.getRasterScale(first->GetRenderManager()), 2.0f);
-    EXPECT_FLOAT_EQ(engine.getRasterScale(other->GetRenderManager()), 1.0f);
-    engine.setRasterScale(other->GetRenderManager(), 1.5f);
-    EXPECT_FLOAT_EQ(engine.getRasterScale(first->GetRenderManager()), 2.0f);
-    EXPECT_FLOAT_EQ(engine.getRasterScale(other->GetRenderManager()), 1.5f);
-    Rml::RemoveContext("font-scale-first");
-    Rml::RemoveContext("font-scale-other");
-    Rml::Shutdown();
-    FontRegistry::clear();
 }
 
 // S93 (R11, AC15): outline is a distance-transform dilation (FontEffectOutline), compared here with the dense kernel RmlUi

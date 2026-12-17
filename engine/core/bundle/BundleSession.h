@@ -25,6 +25,7 @@ namespace jasperengine::bundle {
     struct SessionFile {
         BundleFileCheck check;
         int candidate = -1;                     // in the table, -1 none (not verified, locked)
+        bool replacedByApp = false;             // superseded by an embedded bundle at this start
         bool removed = false;                   // Bundles.remove deleted it (or will, at the end)
     };
 
@@ -61,6 +62,7 @@ namespace jasperengine::bundle {
     // null: the game has no bundles (R34)
     BundleSession* bundleSession();
 
+    const PlayerCapabilities& sessionCapabilities(BundleSession& session);
     BundleVerifyOptions sessionVerifyOptions(const BundleSession& session);
     // the data:// path of a file of the folder
     std::string sessionDataPath(const std::string& fileName);

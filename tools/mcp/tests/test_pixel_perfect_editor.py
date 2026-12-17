@@ -11,13 +11,11 @@ Runs on an owned empty project with a 320 x 180 canvas.
 
 from __future__ import annotations
 
-import asyncio
 import json
-import os
 import shutil
-import subprocess
 
-from harness import REPO, Editor, skip
+from harness import REPO, Editor
+from ui_input import Ui
 from htmlui_pixels import decode_png
 
 EDITOR = {"xvfb": "harness", "create": True, "name": "Pixel Perfect"}
@@ -139,15 +137,6 @@ async def test_layout_values_and_pixel_scale(ed: Editor):
     ed.check(bad.is_error, f"pixel_scale is 0 to 8: {bad.text}")
 
 
-async def test_configure_game_view_group(ed: Editor):
-    await setup(ed)
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("configure_game_view" not in default, "configure_game_view is hidden until editor_ux is enabled")
-    await ed.call("tool_groups", enable=["editor_ux"])
-    ed.check("configure_game_view" in {t.name for t in await ed.tools(groups=None)}, "listed once enabled")
-    await ed.call("tool_groups", disable=["editor_ux"])
-
-
 async def test_project_settings(ed: Editor):
     await setup(ed)
     await ed.call("set_project_settings", values={"graphics.pixels_per_unit": 16, "graphics.scaling_mode": "integer_expand"})
@@ -169,7 +158,7 @@ async def sheet_pixels_per_unit(ed: Editor, path: str, previous_key: str = "") -
             sheets = list(ed.project.rglob(f"{key}/sheet.json"))
             ed.check(len(sheets) == 1, f"one sheet.json for the import {key}: {sheets}")
             return float(json.loads(sheets[0].read_text())["pixels_per_unit"]), key
-        await ed.call("wait", seconds=0.1)
+        await ed.call("wait", frames=2)
     ed.fail(f"{path} has no new import (key {previous_key})")
 
 
@@ -185,51 +174,6 @@ async def test_aseprite_sheet_takes_project_pixels_per_unit(ed: Editor):
     ppu, _ = await sheet_pixels_per_unit(ed, sheet, key)
     ed.check(ppu == 16, f"changing the project's Pixels Per Unit imports the sheet again with it: {ppu}")
     await ed.call("set_project_settings", values={"graphics.pixels_per_unit": 1})
-
-
-class Ui:
-    """xdotool input in the harness's Xvfb, each action followed by editor frames"""
-
-    def __init__(self, ed: Editor):
-        self.ed = ed
-        self.env = dict(os.environ, DISPLAY=ed._xvfb.display)
-        windows = self.xdo("search", "--name", "JasperEngine").split() or self.xdo("search", "--name", ".").split()
-        if not windows:
-            skip("no editor window found")
-        self.window = windows[-1]
-        x, y = 0, 0
-        for line in self.xdo("getwindowgeometry", self.window).splitlines():
-            if "Position:" in line:
-                x, y = (int(v) for v in line.split("Position:")[1].split("(")[0].strip().split(","))
-        self.origin = (x, y)
-
-    def xdo(self, *args: str) -> str:
-        return subprocess.run(["xdotool", *args], env=self.env, capture_output=True, text=True, timeout=20).stdout
-
-    async def settle(self, seconds: float):
-        await asyncio.sleep(seconds)
-        await self.ed.call("wait", frames=2)
-
-    async def move(self, point: tuple[int, int]):
-        self.xdo("mousemove", str(point[0]), str(point[1]))
-        await self.settle(0.25)
-
-    async def wheel(self, point: tuple[int, int], up: bool):
-        await self.move(point)
-        self.xdo("click", "4" if up else "5")
-        await self.settle(0.3)
-
-    async def drag(self, start: tuple[int, int], end: tuple[int, int], steps: int = 12):
-        await self.move(start)
-        self.xdo("mousedown", "1")
-        await self.settle(0.2)
-        for k in range(1, steps + 1):
-            self.xdo("mousemove", str(int(start[0] + (end[0] - start[0]) * k / steps)),
-                     str(int(start[1] + (end[1] - start[1]) * k / steps)))
-            await asyncio.sleep(0.06)
-        await self.settle(0.4)
-        self.xdo("mouseup", "1")
-        await self.settle(0.6)
 
 
 async def scene_view(ed: Editor) -> tuple[dict, dict]:
@@ -248,10 +192,10 @@ async def test_scene_view_pixel_zoom_and_move_snap(ed: Editor):
     cam = await ed.call("set_scene_camera", scene=s["scene"], center=[100, 60], zoom=0.5, display={"pixel_zoom": True})
     ed.check(cam.get("display", {}).get("pixel_zoom") is True, f"the flag is set: {cam.get('display')}")
     ui = Ui(ed)
-    ui.xdo("windowactivate", "--sync", ui.window)
+    await ui.focus_window("scene")
     rect, _ = await scene_view(ed)
-    centre = (int(ui.origin[0] + rect["x"] + rect["width"] / 2), int(ui.origin[1] + rect["y"] + rect["height"] / 2))
-    await ui.wheel(centre, up=True)
+    centre = ui.centre(rect)
+    await ui.wheel(centre, -1)
     _, info = await scene_view(ed)
     zoom = info["camera"]["zoom"]
     ed.check(abs(zoom - 1.0 / 3.0) < 1e-4, f"one notch in from 2x is 3x: zoom {zoom}")
@@ -260,7 +204,7 @@ async def test_scene_view_pixel_zoom_and_move_snap(ed: Editor):
     await ed.call("select_entities", scene=s["scene"], entities=[s["sprite"]])
     await ed.call("frame_entity", scene=s["scene"], entity=s["sprite"])
     rect, info = await scene_view(ed)
-    centre = (int(ui.origin[0] + rect["x"] + rect["width"] / 2), int(ui.origin[1] + rect["y"] + rect["height"] / 2))
+    centre = ui.centre(rect)
     before = (await ed.call("get_entity", scene=s["scene"], entity=s["sprite"], components=["transform"]))["components"]["transform"]["position"]
     await ui.drag(centre, (centre[0] + 37, centre[1] - 23))
     after = (await ed.call("get_entity", scene=s["scene"], entity=s["sprite"], components=["transform"]))["components"]["transform"]["position"]

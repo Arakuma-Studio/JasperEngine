@@ -18,10 +18,7 @@
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
 
-#include <chrono>
 #include <cstdlib>
-#include <functional>
-#include <thread>
 
 namespace X11VisibilityTest_cpp {
 
@@ -49,7 +46,8 @@ namespace {
             netWmStateHidden = XInternAtom(display, "_NET_WM_STATE_HIDDEN", False);
             visibility.attach(display, window, false);
             XMapWindow(display, window);
-            ASSERT_TRUE(waitUntil([this]() { return !visibility.isHidden(); })) << "no MapNotify";
+            drainEvents();
+            ASSERT_FALSE(visibility.isHidden()) << "no MapNotify";
         }
 
         void TearDown() override {
@@ -59,20 +57,17 @@ namespace {
             }
         }
 
-        // feeds the window's events to visibility until done() or two seconds
-        bool waitUntil(const std::function<bool()>& done, int* changes = nullptr) {
-            XFlush(display);
-            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-            while (std::chrono::steady_clock::now() < end) {
-                while (XPending(display)) {
-                    XEvent event{};
-                    XNextEvent(display, &event);
-                    if (visibility.handleEvent(event) && changes) (*changes)++;
-                }
-                if (done()) return true;
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        // XSync queues every event from our requests on this connection before returning.
+        int drainEvents(int* changes = nullptr) {
+            XSync(display, False);
+            int properties = 0;
+            while (XPending(display)) {
+                XEvent event{};
+                XNextEvent(display, &event);
+                if (event.type == PropertyNotify) properties++;
+                if (visibility.handleEvent(event) && changes) (*changes)++;
             }
-            return done();
+            return properties;
         }
 
         void setStates(const Atom* states, int count) {
@@ -86,26 +81,32 @@ namespace {
 TEST_F(X11VisibilityTest, UnmapAndMapAreHiddenAndShown){
     int changes = 0;
     XUnmapWindow(display, window);
-    EXPECT_TRUE(waitUntil([this]() { return visibility.isHidden(); }, &changes));
+    drainEvents(&changes);
+    EXPECT_TRUE(visibility.isHidden());
     XMapWindow(display, window);
-    EXPECT_TRUE(waitUntil([this]() { return !visibility.isHidden(); }, &changes));
+    drainEvents(&changes);
+    EXPECT_FALSE(visibility.isHidden());
     EXPECT_EQ(changes, 2);
 }
 
 TEST_F(X11VisibilityTest, NetWmStateHiddenIsHidden){
     const Atom hidden[] = {netWmStateHidden};
     setStates(hidden, 1);
-    EXPECT_TRUE(waitUntil([this]() { return visibility.isHidden(); }));
+    drainEvents();
+    EXPECT_TRUE(visibility.isHidden());
     EXPECT_TRUE(visibility.isWmHidden());
     EXPECT_TRUE(X11Visibility::hasNetWmState(display, window, netWmStateHidden));
 
     setStates(nullptr, 0);
-    EXPECT_TRUE(waitUntil([this]() { return !visibility.isHidden(); }));
+    drainEvents();
+    EXPECT_FALSE(visibility.isHidden());
 
     setStates(hidden, 1);
-    EXPECT_TRUE(waitUntil([this]() { return visibility.isHidden(); }));
+    drainEvents();
+    EXPECT_TRUE(visibility.isHidden());
     XDeleteProperty(display, window, netWmState);
-    EXPECT_TRUE(waitUntil([this]() { return !visibility.isHidden(); }));
+    drainEvents();
+    EXPECT_FALSE(visibility.isHidden());
 }
 
 TEST_F(X11VisibilityTest, OtherPropertiesChangeNothing){
@@ -114,8 +115,7 @@ TEST_F(X11VisibilityTest, OtherPropertiesChangeNothing){
     const Atom maximized[] = {XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_VERT", False),
                               XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_HORZ", False)};
     setStates(maximized, 2);
-    XSync(display, False);
-    waitUntil([]() { return false; }, &changes);
+    EXPECT_GE(drainEvents(&changes), 2);
     EXPECT_EQ(changes, 0);
     EXPECT_FALSE(visibility.isHidden());
 }

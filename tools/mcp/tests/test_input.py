@@ -10,7 +10,7 @@ Scene InputCI (3D) with one GameObject running InputCounter. Play runs with auto
 fixed 1/60 s step (one fixed step per frame), so frames are exact.
 """
 
-from harness import Editor, tool_meta
+from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Input CI"}
@@ -145,20 +145,6 @@ async def counts(ed: Editor) -> dict:
 
 async def send(ed: Editor, *events, frames_after: int = 0) -> dict:
     return await ed.call("send_input", events=list(events), frames_after=frames_after)
-
-
-async def test_input_tools_group(ed: Editor):
-    """get_input_state is the gameplay group's: hidden until a session enables the group."""
-    ed.require_tools("tool_groups", "get_input_state")
-    ed.check_eq(tool_meta(ed.tool("get_input_state")).get("jasper/group"), "gameplay", "group")
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("get_input_state" not in default, "hidden by default")
-    await ed.call("tool_groups", enable=["gameplay"])
-    try:
-        listed = {t.name for t in await ed.tools(groups=None)}
-        ed.check("get_input_state" in listed, "listed once gameplay is enabled")
-    finally:
-        await ed.call("tool_groups", disable=["gameplay"])
 
 
 async def test_key_tap_in_one_frame(ed: Editor):

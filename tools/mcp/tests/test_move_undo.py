@@ -18,7 +18,8 @@ import re
 from harness import Editor, ToolError
 from scene_history import SCENE_INPUTS, History, make_prefab
 
-EDITOR = {"project": SCENE_INPUTS}
+# The hierarchy and file comparisons need no pixels. Keep the software-rendered view small.
+EDITOR = {"project": SCENE_INPUTS, "settings": {"window": {"width": 960, "height": 540, "maximized": False}}}
 CI = True
 TESTS_INDEPENDENT = "each case moves in a scene of its own, and makes the prefab it instantiates when the project has none"
 
@@ -28,7 +29,9 @@ class Moves(History):
 
     async def save(self) -> bytes:
         try:
-            data = await super().save()
+            # These cubes and spheres serialize their vertex counts from the buffers before the first draw.
+            await self.ed.call("save_scene", scene=self.sid)
+            data = (self.ed.project / self.rel).read_bytes()
         except ToolError as e:
             self.problem(f"the save was refused: {str(e)[:500]}")
             return ("# refused: " + str(e).replace("\n", " ")[:300] + "\n").encode()

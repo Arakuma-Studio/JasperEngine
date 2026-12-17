@@ -67,6 +67,7 @@ namespace {
 TEST(BundleCatalog, RoundTripsEveryField) {
     CatalogEntry own = catalogEntry("minigame-n", 1765000200);
     own.ownKey = true;
+    own.textureFamilies = {"desktop"};
     const BundleCatalog catalog = linuxCatalog({catalogEntry("aqua-motor", 1765000100), own});
     BundleCatalog back;
     std::string error;
@@ -87,6 +88,8 @@ TEST(BundleCatalog, RoundTripsEveryField) {
     EXPECT_EQ(n.contentFormat, cook::contentFormatVersion());
     EXPECT_EQ(n.modules, (std::vector<std::string>{"physics3d", "video"}));
     EXPECT_EQ(n.cppClasses, std::vector<std::string>{"HatSpinner"});
+    EXPECT_EQ(n.textureFamilies, own.textureFamilies);
+    EXPECT_TRUE(back.entries[0].textureFamilies.empty());
     EXPECT_TRUE(n.ownKey);
     EXPECT_FALSE(back.entries[0].ownKey);
     EXPECT_EQ(n.data.at("title"), "AQUA MOTOR");

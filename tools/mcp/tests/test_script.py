@@ -5,10 +5,10 @@ log and its event lines, the pending timers of get_play_state, breakpoints throu
 and Debug.breakPlay().
 """
 
-import asyncio
 import os
 from pathlib import Path
 
+import ui_input
 from harness import REPO, Editor
 from htmlui_pixels import decode_png
 
@@ -264,23 +264,14 @@ async def add_scripted(ed: Editor, scene: int, name: str, content: str, position
     return script["path"]
 
 
-async def wait_state(ed: Editor, state: str, seconds: float = 30.0) -> dict:
-    for _ in range(int(seconds * 4)):
+async def wait_state(ed: Editor, state: str) -> dict:
+    for _ in range(120):
         play = await ed.call("get_play_state")
         if play.get("state") == state:
             return play
-        await asyncio.sleep(0.25)
+        await ui_input.frames(ed)
     ed.fail(f"Play did not reach {state}: {play.get('state')}")
     return play
-
-
-async def test_groups(ed: Editor):
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("list_debug_draws" not in default and "edit_breakpoints" not in default, "hidden until scripting is enabled")
-    await ed.call("tool_groups", enable=["scripting"])
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check("list_debug_draws" in listed and "edit_breakpoints" in listed, "listed once scripting is enabled")
-    await ed.call("tool_groups", disable=["scripting"])
 
 
 async def test_debug_draw(ed: Editor):

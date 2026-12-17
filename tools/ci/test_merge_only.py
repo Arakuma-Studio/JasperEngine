@@ -213,11 +213,6 @@ class Detector(unittest.TestCase):
         self.assertFalse(got["light"])
         self.assertIn("passed Check in a pull_request run: the full plan", got["why"])
 
-    def test_an_api_failure_is_full(self):
-        self.pr_head()
-        self.repo.on_main(("engine/Bar.cpp", "bar\n"))
-        m = self.repo.merge_main()
-
         def fails(sha):
             raise RuntimeError("gh api repos/x/actions/runs: HTTP 502")
         got = self.detect(m, fails)
@@ -366,14 +361,6 @@ class Planner(unittest.TestCase):
         self.assertIn("unit_jobs=[]", gh.splitlines())
         self.assertIn(f"note: merge-only: {why}", out)
 
-    def test_the_variable_off_runs_the_full_plan(self):
-        doc, out, gh = self.plan("--merge-only", "off")
-        self.assertFalse(doc["merge_only"]["light"])
-        self.assertTrue(doc["lanes"]["linux"]["run"], doc["lanes"]["linux"])
-        self.assertIn("note: merge-only: PR_MERGE_ONLY is off: the full plan", out)
-
-    def test_check_passes_with_every_other_lane_skipped(self):
-        doc, out, gh = self.plan()
         # ci.yml's Check job needs, as the light run leaves them
         jobs = ("changes", "lint", "linux", "unit", "htmlui", "mcp", "web", "android", "windows", "windows-compile",
                 "macos", "ios", "linux-clang", "website")
@@ -386,12 +373,16 @@ class Planner(unittest.TestCase):
         self.assertEqual(code, 0, text.getvalue())
         self.assertIn("ok (not planned: merge-only update of", text.getvalue())
 
-    def test_the_report_says_so(self):
-        doc, out, gh = self.plan()
         lanes = pl.report.load_lanes(self.tmp / "out" / "lanes.json")
         text = pl.report.render({}, lanes, "", "a" * 40, [])
         self.assertIn("**Light run** (only `changes`, `lint` and `Check`): merge\\-only update of", text)
         self.assertIn("- linux: skipped (merge\\-only update of", text)
+
+    def test_the_variable_off_runs_the_full_plan(self):
+        doc, out, gh = self.plan("--merge-only", "off")
+        self.assertFalse(doc["merge_only"]["light"])
+        self.assertTrue(doc["lanes"]["linux"]["run"], doc["lanes"]["linux"])
+        self.assertIn("note: merge-only: PR_MERGE_ONLY is off: the full plan", out)
 
 
 if __name__ == "__main__":

@@ -140,9 +140,6 @@ namespace jasperengine::editor::titledesigner {
         // an outside change since the last call (R74)
         std::optional<ExternalChange> takeExternalChange();
 
-        // test hooks
-        void setCommitPerStageForTesting(bool on) { commitPerStage = on; }
-
     private:
         Project* owner = nullptr;
         std::shared_ptr<TitleArtDocument> doc;
@@ -160,7 +157,6 @@ namespace jasperengine::editor::titledesigner {
         std::string gestureMergeKey;
         Json staged = Json::array();
         bool committing = false;
-        bool commitPerStage = false;
         TitleOpsResult result;
         std::function<Json(const Json&)> editRouter;
         std::string routedStepName;

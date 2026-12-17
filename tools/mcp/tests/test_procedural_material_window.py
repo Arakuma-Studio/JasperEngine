@@ -17,14 +17,10 @@ Set JASPER_MCP_PROCMAT_SHOTS=<dir> to keep the editor screenshots.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
-import shutil
-import subprocess
 from pathlib import Path
 
-import harness
 import ui_input
 from harness import Editor
 
@@ -52,45 +48,23 @@ GRAPH = {
 }
 
 
-def xdo(ed: Editor, *args: str) -> str:
-    if not getattr(ed, "_xvfb", None) or not ed._xvfb.display:
-        harness.skip("needs the harness' Xvfb (xvfb='harness')")
-    if not shutil.which("xdotool"):
-        harness.skip("xdotool is not installed (apt install xdotool)")
-    env = dict(os.environ, DISPLAY=ed._xvfb.display)
-    return subprocess.run(["xdotool", *args], env=env, capture_output=True, text=True, timeout=20).stdout
-
-
 def center(rect):
     return (rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0
 
 
-async def frames(ed: Editor, n: int = 4):
-    await ed.call("wait", frames=n)
-
-
-async def move(ed: Editor, x: float, y: float):
-    xdo(ed, "mousemove", str(int(x)), str(int(y)))
-    await asyncio.sleep(0.15)
-    await frames(ed, 2)
-
-
-async def click(ed: Editor, at, button: str = "1"):
-    await move(ed, *at)
-    xdo(ed, "click", button)
-    await frames(ed, 6)
-
-
-async def rect_of(ed: Editor, name: str, what: str, seconds: float = 10.0):
-    rect = await ed.ui_rect(name, timeout=seconds)
-    if not rect:
-        ed.fail(f"{what} ({name}) is never drawn: {sorted(ed.ui_items())[:120]}")
-    return rect
+async def rect_of(ed: Editor, name: str, what: str):
+    for _ in range(ui_input.LOADING_FRAMES // 2):
+        rect = ed.ui_items().get(name)
+        if rect:
+            return rect
+        await ui_input.frames(ed, 2)
+    if name == "procmat.preview.current":
+        await shot(ed, "selected-failed")
+    ed.fail(f"{what} ({name}) is never drawn: {sorted(ed.ui_items())[:120]}")
 
 
 async def focus_x(ed: Editor):
     """the window on the graph (focus_window opens a .procmat in its kind's window) holding the keyboard"""
-    xdo(ed, "version")   # (the harness' Xvfb and xdotool, as every real input here)
     got = await ui_input.for_editor(ed).focus_window("graph_editor", path=PATH)
     ed.check_eq(got.get("graph"), PATH, f"the graph shown: {got}")
 
@@ -98,28 +72,6 @@ async def focus_x(ed: Editor):
 async def drawn(ed: Editor, name: str) -> bool:
     """the UIProbe item `name` drawn in the last frame (double_click's `until`)"""
     return name in ed.ui_items()
-
-
-async def drag_start(ed: Editor, at, to, steps: int = 8):
-    """the left button pressed at `at` and moved to `to`, still down"""
-    await move(ed, *at)
-    xdo(ed, "mousedown", "1")
-    await frames(ed, 2)
-    for i in range(1, steps + 1):
-        xdo(ed, "mousemove", str(int(at[0] + (to[0] - at[0]) * i / steps)), str(int(at[1] + (to[1] - at[1]) * i / steps)))
-        await asyncio.sleep(0.05)
-        await frames(ed, 1)
-    await frames(ed, 2)
-
-
-async def release(ed: Editor):
-    xdo(ed, "mouseup", "1")
-    await frames(ed, 6)
-
-
-async def key(ed: Editor, name: str):
-    xdo(ed, "key", name)
-    await frames(ed, 6)
 
 
 def graph_file(ed: Editor) -> dict:
@@ -134,42 +86,38 @@ async def undo_name(ed: Editor) -> str:
 async def shot(ed: Editor, name: str):
     if SHOTS:
         Path(SHOTS).mkdir(parents=True, exist_ok=True)
-    await frames(ed, 4)
-    await ed.screenshot("editor", path=(Path(SHOTS) / f"procmat-{name}.png") if SHOTS else None, max_width=1800)
+        await ed.screenshot("editor", path=Path(SHOTS) / f"procmat-{name}.png", max_width=1800)
 
 
-async def test_setup(ed: Editor):
+async def test_double_click_opens_the_material_with_its_images_and_device(ed: Editor):
     ed.require_tools("focus_window", "sync_files", "editor_status", "screenshot")
     (ed.project / PATH).parent.mkdir(parents=True, exist_ok=True)
     (ed.project / PATH).write_text(json.dumps(GRAPH, indent=2) + "\n")
     await ed.call("sync_files")
-
-
-async def test_double_click_opens_the_material_with_its_images_and_device(ed: Editor):
     got = await ed.call("focus_window", window="project")
     ed.check(got.get("shown"), f"the Project window: {got}")
-    ids = xdo(ed, "search", "--onlyvisible", "--name", "JasperEngine").split()
-    xdo(ed, "windowfocus", "--sync", ids[-1])
+    ui = ui_input.for_editor(ed)
+    ui.focus()
     entry = None
     for _ in range(12):
-        await frames(ed, 4)
+        await ui_input.frames(ed, 4)
         items = ed.ui_items()
         entry = items.get("project.file.Stone.procmat")
         if entry:
             break
         if "project.file.assets" in items:
-            await ui_input.for_editor(ed).double_click(center(items["project.file.assets"]), until=ui_input.project_folder_open(ed, "assets"))
+            await ui.double_click(center(items["project.file.assets"]), until=ui_input.project_folder_open(ed, "assets"))
     ed.check(entry, f"the Project window lists the material: {sorted(ed.ui_items())[:80]}")
-    await move(ed, *center(entry))
+    await ui.move(center(entry))
     # (sent again while the window stays shut: a loaded frame pair loses ImGui's double click)
-    await ui_input.for_editor(ed).double_click(until=lambda: drawn(ed, "graph.node.n1"))
+    await ui.double_click(until=lambda: drawn(ed, "graph.node.n1"))
     await rect_of(ed, "graph.node.n1", "Perlin on the canvas")
     await rect_of(ed, "procmat.preview.of.material", "the material in the preview")
     # drawn on the editor's own device: the node images and the material, up to date
-    await rect_of(ed, "procmat.thumb.n3", "the Material Output's image", 60)
-    await rect_of(ed, "procmat.preview.current", "the material's image", 60)
+    await rect_of(ed, "procmat.thumb.n3", "the Material Output's image")
+    await rect_of(ed, "procmat.preview.current", "the material's image")
     await rect_of(ed, "procmat.preview.output.base_color", "the Base Color image")
-    await rect_of(ed, "procmat.preview.ball.current", "the lit ball of the material, drawn", 60)
+    await rect_of(ed, "procmat.preview.ball.current", "the lit ball of the material, drawn")
     tiers = [name for name in ed.ui_items() if name.startswith("procmat.tier.") and name != "procmat.tier.reason"]
     # the harness' editor draws on llvmpipe: tier 2, said with why (S90 R8, R27), never "gpu"
     ed.check_eq(tiers, ["procmat.tier.software"], "the tier line on llvmpipe")
@@ -184,15 +132,14 @@ async def test_a_wire_dropped_on_the_canvas_adds_the_node_picked(ed: Editor):
     # empty canvas below the Blend
     drop = (port[0] - 40, min(port[1] + 260, canvas[3] - 40))
     before = await undo_name(ed)
-    await drag_start(ed, port, drop)
-    await release(ed)
+    ui = ui_input.for_editor(ed)
+    await ui.drag(port, drop, steps=8)
     await rect_of(ed, "graph.search.query", "the node search")
-    xdo(ed, "type", "--delay", "60", "invert")
-    await frames(ed, 6)
+    await ui.type("invert")
     await rect_of(ed, "graph.search.entry.0", "the search's first entry")
     await shot(ed, "search")
-    await key(ed, "Return")
-    await frames(ed, 4)
+    await ui.key("Return")
+    await ui_input.frames(ed, 4)
     ed.check(not ed.ui_items().get("graph.search.query"), "the search closed")
     got = graph_file(ed)
     added = [n for n in got["nodes"] if n["type"] == "invert"]
@@ -205,12 +152,10 @@ async def test_a_wire_dropped_on_the_canvas_adds_the_node_picked(ed: Editor):
 async def test_a_selected_node_shows_its_preview(ed: Editor):
     await focus_x(ed)
     node = await rect_of(ed, "graph.node.n1", "Perlin on the canvas")
-    await click(ed, (node[0] + 30, node[1] + 8))
+    await ui_input.for_editor(ed).click((node[0] + 30, node[1] + 8))
     await rect_of(ed, "procmat.preview.of.n1", "Perlin's output in the preview")
-    if not await ed.ui_rect("procmat.preview.current", timeout=60):
-        await shot(ed, "selected-failed")
-        ed.fail(f"Perlin's image is never drawn: {sorted(n for n in ed.ui_items() if n.startswith(('procmat.', 'graph.problem')))}")
-    await rect_of(ed, "procmat.thumb.n1", "Perlin's own image", 60)
+    await rect_of(ed, "procmat.preview.current", "Perlin's image")
+    await rect_of(ed, "procmat.thumb.n1", "Perlin's own image")
     await shot(ed, "selected")
 
 
@@ -220,20 +165,19 @@ async def test_esc_cancels_a_node_drag_and_closes_the_search(ed: Editor):
     before = await undo_name(ed)
     node = await rect_of(ed, "graph.node.n2", "Blend on the canvas")
     at = (node[0] + 30, node[1] + 8)
-    await drag_start(ed, at, (at[0] + 120, at[1] + 90))
-    await key(ed, "Escape")
+    ui = ui_input.for_editor(ed)
+    await ui.drag(at, (at[0] + 120, at[1] + 90), steps=8, release=False)
+    await ui.key("Escape")
     moved = await rect_of(ed, "graph.node.n2", "Blend on the canvas")
     ed.check(abs(moved[0] - node[0]) < 1 and abs(moved[1] - node[1]) < 1, f"Esc put the node back: {moved} vs {node}")
-    await release(ed)
+    await ui.release()
     ed.check_eq((ed.project / PATH).read_text(), text, "no write")
     ed.check_eq(await undo_name(ed), before, "no undo step")
 
     canvas = await rect_of(ed, "graph.canvas", "the canvas")
-    await move(ed, canvas[0] + 60, canvas[3] - 60)
-    xdo(ed, "click", "3")
-    await frames(ed, 6)
+    await ui.click((canvas[0] + 60, canvas[3] - 60), button="3")
     await rect_of(ed, "graph.search.query", "the node search")
-    await key(ed, "Escape")
+    await ui.key("Escape")
     ed.check(not ed.ui_items().get("graph.search.query"), "Esc closed the search")
     ed.check_eq((ed.project / PATH).read_text(), text, "nothing added")
 
@@ -241,11 +185,11 @@ async def test_esc_cancels_a_node_drag_and_closes_the_search(ed: Editor):
 async def test_a_variation_click_adopts_its_seed(ed: Editor):
     await focus_x(ed)
     before = graph_file(ed).get("metadata", {}).get("seed", 0)
-    await click(ed, center(await rect_of(ed, "procmat.variations", "the Variations button")))
+    await ui_input.for_editor(ed).click(center(await rect_of(ed, "procmat.variations", "the Variations button")))
     cell = await rect_of(ed, "procmat.variation.3", "the fourth variation")
-    await rect_of(ed, "procmat.variation.3.current", "the fourth variation's image, of its seed", 60)
+    await rect_of(ed, "procmat.variation.3.current", "the fourth variation's image, of its seed")
     await shot(ed, "variations")
-    await click(ed, center(cell))
+    await ui_input.for_editor(ed).click(center(cell))
     seed = graph_file(ed).get("metadata", {}).get("seed")
     ed.check(isinstance(seed, int) and seed != before, f"the cell's seed is the graph's: {seed} (was {before})")
     ed.check_eq(await undo_name(ed), "Use Variation Seed", "one undo step")
@@ -255,17 +199,16 @@ async def open_problems(ed: Editor):
     """the Problems strip's rows shown (its header toggles them)"""
     header = await rect_of(ed, "graph.problems", "the Problems strip")
     if not any(name.startswith("graph.problem.") for name in ed.ui_items()):
-        await click(ed, (header[0] + 40, center(header)[1]))
+        await ui_input.for_editor(ed).click((header[0] + 40, center(header)[1]))
 
 
-async def fix_rows(ed: Editor, seconds: float = 60.0):
+async def fix_rows(ed: Editor):
     """the Fix buttons of the strip's rows, waiting for one"""
-    for _ in range(int(seconds * 2)):
+    for _ in range(ui_input.LOADING_FRAMES // 2):
         fixes = [name for name in ed.ui_items() if name.startswith("graph.problem.") and name.endswith(".fix")]
         if fixes:
             return fixes
-        await asyncio.sleep(0.5)
-        await frames(ed, 2)
+        await ui_input.frames(ed, 2)
         await open_problems(ed)
     return []
 
@@ -283,7 +226,7 @@ async def test_a_check_rows_fix_makes_the_repeat_count_whole(ed: Editor):
     fixes = await fix_rows(ed)
     ed.check(fixes, f"a Fix on the tileability row: {sorted(n for n in ed.ui_items() if n.startswith('graph.problem'))}")
     await shot(ed, "check-fix")
-    await click(ed, center(ed.ui_items()[fixes[0]]))
+    await ui_input.for_editor(ed).click(center(ed.ui_items()[fixes[0]]))
     scale = next(n for n in graph_file(ed)["nodes"] if n["id"] == "n1")["params"]["scale_x"]
     ed.check(float(scale) == round(float(scale)) and float(scale) != 4.5, f"a whole number of repeats: {scale}")
     ed.check_eq(await undo_name(ed), "Fix tileability", "one undo step")
@@ -303,7 +246,7 @@ async def test_fix_removes_a_wire_to_a_node_that_is_gone(ed: Editor):
             break
     ed.check(fix, f"a Fix on the dangling wire's row: {sorted(n for n in ed.ui_items() if n.startswith('graph.problem'))}")
     await shot(ed, "problems")
-    await click(ed, center(fix))
+    await ui_input.for_editor(ed).click(center(fix))
     edges = [e["id"] for e in graph_file(ed)["edges"]]
     ed.check("e99" not in edges, f"Fix removed the wire: {edges}")
     ed.check_eq(await undo_name(ed), "Remove Dangling Wire", "one undo step")
@@ -312,16 +255,11 @@ async def test_fix_removes_a_wire_to_a_node_that_is_gone(ed: Editor):
 async def test_bake_writes_the_material_as_one_undo_step(ed: Editor):
     """Bake through bake_procedural_material's bake, with its estimate on tier 2"""
     await focus_x(ed)
-    await rect_of(ed, "procmat.bake.estimate", "the Bake button's estimated time on tier 2", 60)
-    await click(ed, center(await rect_of(ed, "procmat.bake", "the Bake button")))
+    await rect_of(ed, "procmat.bake.estimate", "the Bake button's estimated time on tier 2")
+    await ui_input.for_editor(ed).click(center(await rect_of(ed, "procmat.bake", "the Bake button")))
     material = ed.project / "assets" / "Stone" / "Stone.material"
-    for _ in range(360):
-        if material.exists():
-            break
-        await asyncio.sleep(0.5)
-        await frames(ed, 2)
+    await rect_of(ed, "procmat.bake.message", "the bake's outcome")
     ed.check(material.exists(), f"the .material is written: {sorted(str(p) for p in (ed.project / 'assets').rglob('*'))[:40]}")
     ed.check((ed.project / "assets" / "Stone" / "Stone_base_color.png").exists(), "and its Base Color PNG")
-    await rect_of(ed, "procmat.bake.message", "the bake's outcome", 30)
     ed.check((await undo_name(ed)).startswith("Bake Procedural Material"), "one undo step")
     await shot(ed, "baked")

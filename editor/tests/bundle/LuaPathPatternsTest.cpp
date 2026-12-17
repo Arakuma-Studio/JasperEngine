@@ -49,7 +49,7 @@ TEST(LuaPathPatterns, BuildsGlobsFromConcatenationsAndFormats) {
         "style(\"heart\", 'url(\"' .. UI .. (on and \"heart.png\" or \"heart_black.png\") .. '\")')\n"
         "style(\"track\", 'url(\"/ui/c/tracks/' .. id .. '.png\")')\n");
     ASSERT_TRUE(scan.parsed);
-    EXPECT_EQ(globs(scan.patterns), (Lined{{"Models/Hats/*.glb", 1},
+    ASSERT_EQ(globs(scan.patterns), (Lined{{"Models/Hats/*.glb", 1},
                                            {"Audio/Music/*.ogg", 2},
                                            {"Levels/*/map.json", 3},
                                            {"Sfx/*_%d.wav", 5},

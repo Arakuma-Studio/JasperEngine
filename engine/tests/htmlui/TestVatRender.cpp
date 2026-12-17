@@ -881,7 +881,7 @@ TEST_F(VatRenderTest, InstancesPlayTheirOwnStateAfterSorting){
     VatScene s;
     Model& plainModel = s.addModel(writeGltf(box, "instances_plain"));
     plainModel.createInstancedMesh();
-    plainModel.addInstance(-5.0f, -2.5f, 0.0f);
+    plainModel.addInstance(-4.0f, -2.5f, 0.0f);
     Model& model = s.addModel(writeGltf(box, "instances"));
     model.createInstancedMesh();
     const float xs[4] = {-4.5f, -1.5f, 1.5f, 4.5f};
@@ -895,6 +895,8 @@ TEST_F(VatRenderTest, InstancesPlayTheirOwnStateAfterSorting){
         // instance i at t = 0.5 + i (offsets 0.25, 0.75, 1.25, and Up)
         s.animateInstance(model.getEntity(), i, track(i < 3 ? 0 : 2, -float(i)), 0.5f);
     }
+    // The initial load clears the plain batch's animation data. Exercise its next update too.
+    plainModel.updateInstance(0, -5.0f, -2.5f, 0.0f);
     ASSERT_TRUE(s.settle());
 
     EXPECT_NE(model.getComponent<MeshComponent>().submeshes[0].shaderProperties & shaderPropertyBit(18), 0u) << "'Ist'";
@@ -908,6 +910,7 @@ TEST_F(VatRenderTest, InstancesPlayTheirOwnStateAfterSorting){
 
     Screen screen;
     ASSERT_TRUE(screen.read());
+    EXPECT_NEAR(rowInk(screen, -2.5f).x0, toScreenX(-5.4f), 1.5f) << "the plain instance moved";
     const float offsets[3] = {0.25f, 0.75f, 1.25f};
     for (int i = 0; i < 3; i++){
         const int x0 = int(toScreenX(xs[i] - 1.0f));

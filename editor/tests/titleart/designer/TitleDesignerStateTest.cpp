@@ -130,7 +130,6 @@ namespace {
 }
 
 // AC29 (R75, D3): a gesture stages every frame and commits once on release; Esc adds nothing.
-// Red control: setCommitPerStageForTesting (a commit per frame) gives N steps and fails.
 TEST_F(TitleDesignerStateTest, OneStepPerGestureAndEscRestores) {
     TitleDesignerState state(titleDesignerStateProject());
     ASSERT_TRUE(state.open(titleDesignerStateMakeDocument("gesture"), nullptr));

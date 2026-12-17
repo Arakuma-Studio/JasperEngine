@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "GrowingFileReader.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/core/support/AsyncReceipts.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -20,6 +23,13 @@
 #endif
 
 using namespace jasperengine;
+
+#ifdef JASPERENGINE_TEST_RECEIPTS
+jobs::Event*& jasperengine::test::growingFileWait(){
+    static thread_local jobs::Event* waiting = nullptr;
+    return waiting;
+}
+#endif
 
 namespace {
 
@@ -183,8 +193,13 @@ int64_t GrowingFileReader::readAt(int64_t offset, void* dst, size_t size){
         std::unique_lock<std::mutex> lock(state->mutex);
         // some of the bytes asked for (a short read, as from a socket), or the end of the file
         state->changed.wait(lock, [&]{
-            return aborted || state->failed || state->done || state->available > offset ||
-                   (state->total >= 0 && state->available >= state->total);
+            if (aborted || state->failed || state->done || state->available > offset ||
+                (state->total >= 0 && state->available >= state->total))
+                return true;
+#ifdef JASPERENGINE_TEST_RECEIPTS
+            if (auto* waiting = test::growingFileWait()) waiting->set();
+#endif
+            return false;
         });
         if (aborted || state->failed)
             return -1;

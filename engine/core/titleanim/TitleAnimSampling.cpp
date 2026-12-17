@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "TitleAnimSampling.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/core/support/TitleTestHooks.h"
+#endif
 
 #include "animation/AnimationClipIO.h"
 #include "animation/ClipTypes.h"
@@ -15,8 +18,6 @@ using namespace jasperengine;
 namespace jasperengine::titleanim {
 
 namespace {
-
-    bool passSplitDisabled = false;
 
     double clampTo(double v, double lo, double hi){
         return v < lo ? lo : (v > hi ? hi : v);
@@ -87,6 +88,9 @@ namespace {
         return true;
     }
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    bool passSplitDisabled = false;
+
     void collectNaive(const CompiledTitleAnimation& animation, AnimWrap wrap, double from, double to, bool includeStart,
                       std::vector<CrossedMarker>& out){
         // AC6's red control: the wrapped local times, both ends inclusive across the wrap (a
@@ -103,6 +107,7 @@ namespace {
             if (to > from && hit) out.push_back({i, to});
         }
     }
+#endif
 
 }
 
@@ -369,9 +374,11 @@ void sampleAnimation(const CompiledTitleAnimation& animation, double time, Title
 
 // ==================================================================== markers
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
 void setMarkerPassSplitDisabledForTesting(bool disabled){
     passSplitDisabled = disabled;
 }
+#endif
 
 void collectCrossedMarkers(const CompiledTitleAnimation& animation, double from, double to, bool includeStart,
                                       std::vector<CrossedMarker>& out){
@@ -382,10 +389,12 @@ void collectCrossedMarkers(const CompiledTitleAnimation& animation, AnimWrap wra
                                       std::vector<CrossedMarker>& out){
     if (animation.markers.empty() || !(animation.duration > 0.0) || std::isnan(from) || std::isnan(to)) return;
     if (from == to && !includeStart) return;
+#ifdef JASPERENGINE_TEST_RECEIPTS
     if (passSplitDisabled){
         collectNaive(animation, wrap, from, to, includeStart, out);
         return;
     }
+#endif
     const double d = animation.duration;
     const double l = wrap == AnimWrap::Once ? 0.0 : clampTo(animation.loopStart, 0.0, d);
     const bool forward = to >= from;

@@ -27,6 +27,7 @@
 #include "mcp/McpServer.h"
 #include "spritenormals/SpriteNormalsPaint.h"
 #include "spritenormals/SpriteNormalsRecipe.h"
+#include "SpriteNormalsRunTestAccess.h"
 #include "spritenormals/SpriteNormalsSession.h"
 #include "texsynth/SynthImage.h"
 #include "window/SpriteNormalsWindow.h"
@@ -70,7 +71,8 @@ namespace jasperengine::editor {
             w.tick();
         }
         static void tick(W& w) { w.tick(); }
-        static bool busy(W& w) { return w.isRunning() || w.changedAt >= 0.0 || w.saveAll.active || !w.quickJobs.empty(); }
+        static bool busy(W& w) { return w.run || w.changedAt >= 0.0 || w.saveAll.active || !w.quickJobs.empty(); }
+        static void waitWorkers(W& w) { w.waitJobWorkers(); }
         static void holdConfirms(W& w, bool hold) { w.holdConfirms = hold; }
         static std::function<void()> lastConfirm(W& w) { return w.lastConfirm; }
         static size_t undoSteps(W& w) { return w.paintUndo.size(); }
@@ -228,14 +230,14 @@ namespace {
         GTEST_FLAG_SET(death_test_style, "threadsafe"); EXPECT_EXIT(spriteNormalsPaintWindowRunInEditor(name, inEditor), ::testing::ExitedWithCode(0), ""); \
     } while (0)
 
-    bool spriteNormalsPaintWindowSettle(SpriteNormalsWindow& window, int maxMs = 20000) {
-        for (int i = 0; i < maxMs / 2; i++) {
+    bool spriteNormalsPaintWindowSettle(SpriteNormalsWindow& window) {
+        // Save All can launch one run per item, in addition to the live preview and quick jobs.
+        for (size_t passes = window.itemCount() + 2; passes > 0; --passes) {
             PaintWindowAccess::advance(window, 0.2);
-            if (!PaintWindowAccess::busy(window)) {
-                PaintWindowAccess::tick(window);
-                return true;
-            }
-            usleep(2000);
+            PaintWindowAccess::waitWorkers(window);
+            sn::SpriteNormalsRunTestAccess::drain();
+            PaintWindowAccess::tick(window);
+            if (!PaintWindowAccess::busy(window)) return true;
         }
         return false;
     }
@@ -657,8 +659,13 @@ TEST(SpriteNormalsPaintWindowDeathTest, StrokeSamplesOnALargeAtlas) {
         auto window = std::make_unique<SpriteNormalsWindow>(w.p);
         std::string error;
         ASSERT_TRUE(window->openSources({w.file("assets/big.png")}, error)) << error;
+        // Measure the strokes on the full atlas without a Poisson solve or blur in setup.
+        sn::Settings settings = window->getSettings();
+        settings.profile = sn::Profile::Dome;
+        settings.softness = settings.smoothing = 0.0f;
+        window->setSettings(settings);
         ASSERT_TRUE(window->regenerate(error)) << error;
-        ASSERT_TRUE(spriteNormalsPaintWindowSettle(*window, 120000));
+        ASSERT_TRUE(spriteNormalsPaintWindowSettle(*window));
         ASSERT_TRUE(window->hasResult());
         PaintWindowAccess::displayed(*window);
         for (sn::PaintTool tool : {sn::PaintTool::Flatten, sn::PaintTool::Smooth}) {

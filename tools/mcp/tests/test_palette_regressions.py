@@ -7,8 +7,8 @@ the line S92's scene 9 -> 10 migration adds."""
 
 from __future__ import annotations
 
-import asyncio
 import difflib
+import os
 import re
 import shutil
 
@@ -17,7 +17,6 @@ import stored_rotations
 from harness import REPO, Editor
 
 CI = True
-TIMEOUT = 600
 EDITOR = {"create": True, "name": "Palette Regressions"}
 
 FIXTURE = REPO / "tools" / "mcp" / "tests" / "fixtures" / "palette-regressions"
@@ -29,6 +28,9 @@ async def test_old_scenes_render_and_resave_unchanged(ed: Editor):
     shutil.copytree(FIXTURE / "assets", ed.project / "assets", dirs_exist_ok=True)
     await ed.call("set_project_settings", values={"editor.assets_dir": "assets", "graphics.canvas_width": 320,
                                                   "graphics.canvas_height": 180})
+    # Give the fixture an unambiguous original timestamp even on coarse filesystems.
+    for name in SCENES:
+        os.utime(ed.project / f"assets/scenes/{name}.scene", (946684800, 946684800))
     await ed.call("sync_files", full=True)
     await ed.call("configure_game_view", resolution="640x360")
     for name in SCENES:
@@ -36,7 +38,6 @@ async def test_old_scenes_render_and_resave_unchanged(ed: Editor):
         original = (ed.project / path).read_bytes()
         opened = await ed.call("open_scene", scene=path, close_previous=True, unsaved="discard")
         sid = opened["scene"]["id"]
-        await ed.call("wait", frames=30)
         shot = await ed.screenshot("game", ed.scratch.root / f"{name}.png", max_width=0)
         golden = (FIXTURE / "goldens" / f"{name}.png").read_bytes()
         ok, fraction, diff = pngdiff.compare(pngdiff.decode(shot), pngdiff.decode(golden), channel_tolerance=2, max_fraction=0.0)
@@ -45,7 +46,6 @@ async def test_old_scenes_render_and_resave_unchanged(ed: Editor):
         ed.check(ok, f"{name} draws as before S43 ({fraction:.4%} of the pixels differ)")
         # saved to its own path: written even with nothing changed (its time moves)
         before = (ed.project / path).stat().st_mtime_ns
-        await asyncio.sleep(0.05)
         await ed.call("save_scene", scene=sid, path=path)
         ed.check((ed.project / path).stat().st_mtime_ns != before, f"{name}.scene was written again")
         resaved = (ed.project / path).read_bytes()

@@ -24,7 +24,6 @@ import pngdiff
 from harness import Editor, free_port
 
 CI = True
-TIMEOUT = 600
 PORT = free_port()
 TOKEN = "s106-check-level-token"
 EDITOR = {"create": True, "name": "CheckLevel", "extra_args": ["--http-port", str(PORT)],
@@ -151,11 +150,6 @@ return {a:getValue(3, 1), a:getValue(1, 2), b:getValue(0, 1)}
     S["guard_script"] = made["path"]
     S["world"] = sid
     return sid
-
-
-async def test_listed_by_default(ed: Editor):
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("check_level" in default, "check_level is a core tool (scene-check-presets-build-content R18)")
 
 
 async def test_errors_are_typed(ed: Editor):

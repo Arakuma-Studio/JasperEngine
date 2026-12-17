@@ -37,6 +37,7 @@
 #include "mcp/McpServer.h"
 #include "mcp/tools/W4Shared.h"
 #include "spritenormals/SpriteNormalsRecipe.h"
+#include "SpriteNormalsRunTestAccess.h"
 #include "spritenormals/SpriteNormalsSession.h"
 #include "texsynth/SynthImage.h"
 #include "window/SpriteNormalsWindow.h"
@@ -86,7 +87,7 @@ namespace jasperengine::editor {
         static void tick(W& w) { w.tick(); }
         static std::shared_ptr<spritenormals::SpriteNormalsRun> worker(W& w) { return w.run; }
         static bool debouncePending(W& w) { return w.changedAt >= 0.0; }
-        static bool busy(W& w) { return w.isRunning() || w.changedAt >= 0.0 || w.saveAll.active || !w.quickJobs.empty(); }
+        static bool busy(W& w) { return w.run || w.changedAt >= 0.0 || w.saveAll.active || !w.quickJobs.empty(); }
         static const spritenormals::Image& lit(W& w) {
             w.renderLit();
             return w.litRgba;
@@ -370,14 +371,14 @@ namespace {
     } while (0)
 
     // the window's runs (and Save All, Shift-click jobs) to their end; the debounce clock moved past
-    bool spriteNormalsWindowSettle(SpriteNormalsWindow& window, int maxMs = 20000) {
-        for (int i = 0; i < maxMs / 2; i++) {
+    bool spriteNormalsWindowSettle(SpriteNormalsWindow& window) {
+        // Save All can launch one run per item, in addition to the live preview and quick jobs.
+        for (size_t passes = window.itemCount() + 2; passes > 0; --passes) {
             WindowAccess::advance(window, 0.2);
-            if (!WindowAccess::busy(window)) {
-                WindowAccess::tick(window);
-                return true;
-            }
-            usleep(2000);
+            WindowAccess::waitWorkers(window);
+            sn::SpriteNormalsRunTestAccess::drain();
+            WindowAccess::tick(window);
+            if (!WindowAccess::busy(window)) return true;
         }
         return false;
     }
@@ -692,7 +693,7 @@ TEST(SpriteNormalsWindowDeathTest, DebounceStartsOneRun) {
 
 TEST(SpriteNormalsWindowDeathTest, LargeSourceIsNotLive) {
     IN_EDITOR("large", {
-        spriteNormalsWindowWritePng(w.file("assets/big.png"), spriteNormalsWindowDisk(1100, 1000));
+        spriteNormalsWindowWritePng(w.file("assets/big.png"), spriteNormalsWindowDisk(1100, 1000, 11));
         SpriteNormalsWindow window(w.p);
         std::string error;
         ASSERT_TRUE(window.openSources({w.file("assets/big.png")}, error)) << error;
@@ -701,7 +702,7 @@ TEST(SpriteNormalsWindowDeathTest, LargeSourceIsNotLive) {
         EXPECT_FALSE(WindowAccess::debouncePending(window));
         ASSERT_TRUE(window.regenerate(error)) << error;
         EXPECT_NE(WindowAccess::worker(window), nullptr);
-        ASSERT_TRUE(spriteNormalsWindowSettle(window, 60000));
+        ASSERT_TRUE(spriteNormalsWindowSettle(window));
         EXPECT_TRUE(window.hasResult());
     });
 }
@@ -801,6 +802,10 @@ TEST(SpriteNormalsWindowDeathTest, UndoRouting) {
         // undone: the next undo is the project's (the write); redo comes back to the scene
         ASSERT_TRUE(w.scene()->undo());
         EXPECT_FALSE(window.undoGoesToScene(sceneId));
+        ASSERT_TRUE(window.redoGoesToScene(sceneId));
+        ASSERT_TRUE(w.projectHistory()->undo());
+        EXPECT_FALSE(window.redoGoesToScene(sceneId)) << "the map must be restored before it can be assigned";
+        ASSERT_TRUE(w.projectHistory()->redo());
         ASSERT_TRUE(window.redoGoesToScene(sceneId));
         ASSERT_TRUE(w.scene()->redo());
         EXPECT_TRUE(window.undoGoesToScene(sceneId));
@@ -1296,7 +1301,7 @@ TEST(SpriteNormalsWindowDeathTest, ProjectSwitchDuringARun) {
         const std::shared_ptr<sn::SpriteNormalsRun> run = WindowAccess::worker(window);
         ASSERT_NE(run, nullptr);
         window.resetForProjectSwitch();
-        for (int i = 0; i < 5000 && !run->finished(); i++) usleep(2000);
+        sn::SpriteNormalsRunTestAccess::drain();
         EXPECT_TRUE(run->finished());
         EXPECT_EQ(window.itemCount(), 0u);
         EXPECT_FALSE(window.hasResult());
@@ -1491,26 +1496,6 @@ TEST(SpriteNormalsWindowDeathTest, QuickJobChecksItsTargetAndIgnoresARepeat) {
     });
 }
 
-TEST(SpriteNormalsWindowDeathTest, UndoRoutingKnowsItsOwnStep) {
-    IN_EDITOR("undoidentity", {
-        SpriteNormalsWindow window(w.p);
-        std::string error;
-        std::vector<std::string> written;
-        uint32_t sceneId = 0;
-        ASSERT_TRUE(window.openForEntity(w.sceneId, w.hero, 0, false, error)) << error;
-        ASSERT_TRUE(spriteNormalsWindowSettle(window));
-        ASSERT_TRUE(window.save(false, written, error)) << error;
-        ASSERT_TRUE(window.undoGoesToScene(sceneId));
-        // undone, then another edit takes the same position: not the assign
-        ASSERT_TRUE(w.scene()->undo());
-        auto* move = new PropertyCmd<Vector3>(w.p, w.sceneId, w.walker, ComponentType::Transform, "position", Vector3(7, 7, 0));
-        move->setNoMerge();
-        w.scene()->addCommand(move);
-        EXPECT_FALSE(window.undoGoesToScene(sceneId)) << "the newest step is the move, at the assign's old position";
-        EXPECT_FALSE(window.redoGoesToScene(sceneId));
-    });
-}
-
 TEST(SpriteNormalsWindowDeathTest, ShiftClickUsesTheDefaultMapsRecipe) {
     IN_EDITOR("shiftrecipe", {
         std::string error;
@@ -1623,6 +1608,7 @@ TEST(SpriteNormalsWindowDeathTest, UndoRoutingSurvivesUndoEditCycles) {
             move->setNoMerge();
             w.scene()->addCommand(move);
             EXPECT_FALSE(window.undoGoesToScene(sceneId)) << i;
+            EXPECT_FALSE(window.redoGoesToScene(sceneId)) << i;
             ASSERT_TRUE(w.scene()->undo());
             EXPECT_FALSE(window.redoGoesToScene(sceneId)) << "the redoable step is the move, not the assign: " << i;
         }
@@ -1658,14 +1644,14 @@ TEST(SpriteNormalsWindowDeathTest, ProblemsFollowTheGameObject) {
 
 TEST(SpriteNormalsWindowDeathTest, ALargeItemsManualResultSurvivesARowSwitch) {
     IN_EDITOR("batchkeep", {
-        spriteNormalsWindowWritePng(w.file("assets/big.png"), spriteNormalsWindowDisk(1100, 1000));
+        spriteNormalsWindowWritePng(w.file("assets/big.png"), spriteNormalsWindowDisk(1100, 1000, 11));
         SpriteNormalsWindow window(w.p);
         std::string error;
         ASSERT_TRUE(window.openSources({w.file("assets/hero.png"), w.file("assets/big.png")}, error)) << error;
         ASSERT_TRUE(spriteNormalsWindowSettle(window));
         window.selectItem(1);
         ASSERT_TRUE(window.regenerate(error)) << error;
-        ASSERT_TRUE(spriteNormalsWindowSettle(window, 60000));
+        ASSERT_TRUE(spriteNormalsWindowSettle(window));
         ASSERT_TRUE(window.hasResult());
         window.selectItem(0);
         ASSERT_TRUE(spriteNormalsWindowSettle(window));
@@ -1809,13 +1795,17 @@ TEST(SpriteNormalsWindowDeathTest, SaveWithTheMcpServerIsNoExternalChange) {
         ASSERT_TRUE(window.openSources({w.file("assets/hero.png")}, error)) << error;
         ASSERT_TRUE(spriteNormalsWindowSettle(window));
         ASSERT_TRUE(window.save(false, written, error)) << error;
-        // the window's write went through the server's file sync: not a change made behind its back
+        // A full sync must ignore the editor's own writes, including undo and redo.
+        const auto map = w.file("assets/hero_normal.png");
+        ASSERT_TRUE(fs::is_regular_file(map));
         nlohmann::json sync = mcp::w4::syncFiles(ctx, {}, true);
         EXPECT_FALSE(listed(sync, "added", "assets/hero_normal.png")) << sync.dump();
         ASSERT_TRUE(w.projectHistory()->undo());
+        ASSERT_FALSE(fs::exists(map));
         sync = mcp::w4::syncFiles(ctx, {}, true);
         EXPECT_FALSE(listed(sync, "removed", "assets/hero_normal.png")) << sync.dump();
         ASSERT_TRUE(w.projectHistory()->redo());
+        ASSERT_TRUE(fs::is_regular_file(map));
         sync = mcp::w4::syncFiles(ctx, {}, true);
         EXPECT_FALSE(listed(sync, "added", "assets/hero_normal.png")) << sync.dump();
         // a file written behind the editor's back is listed (the full sync does see changes)

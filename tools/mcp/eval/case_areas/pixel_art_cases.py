@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Cases whose first required tool is in the `pixel_art` group."""
 
-from .case_helpers import GAME_FILES, err, ok
+from .case_helpers import GAME_FILES, REAL, err, ok
 
 CASES = [
     {
@@ -18,7 +18,7 @@ CASES = [
         "prompt": "I just cloned the game on a new machine. Confirm the pixel art is clean before I tag the release. "
                   "Don't fix anything.",
         "mocks": [
-            {"tool": "check_pixel_art", "args": {"scenes": ["re:Boss"]}, "result": ok(
+            {"tool": "check_pixel_art", "args": {"scenes": ["re:Boss"]}, "result": REAL | ok(
                 "Pixel art check: fixable, 1 FAIL, 0 WARN (14 rules). check_pixel_art {fix: [\"all\"]} previews 1 fix(es); "
                 "add output: true to apply.",
                 {"verdict": "fixable", "counts": {"fail": 1, "fixable": 1, "needs_person": 0, "warn": 0},
@@ -26,7 +26,7 @@ CASES = [
                                "target": {"kind": "reference", "scene": "scenes/Boss.scene", "entity": "/Boss",
                                           "path": "sprites/boss.png"},
                                "message": "The Boss sprite's texture is filtered linearly (bilinear blur)."}]})},
-            {"tool": "check_pixel_art", "result": ok(
+            {"tool": "check_pixel_art", "result": REAL | ok(
                 "Pixel art check: clean, 0 FAIL, 0 WARN (14 rules). 1 scene file(s) are not in the project's scene list or "
                 "open, so this check did not read them: pass their paths in scenes (unlisted_scenes).",
                 {"verdict": "clean", "counts": {"fail": 0, "fixable": 0, "needs_person": 0, "warn": 0}, "findings": [],

@@ -43,6 +43,7 @@
 #include "Catalog.h"
 #include "util/Base64.h"
 #include "util/FileUtils.h"
+#include "util/TestJobHold.h"
 
 #include "yaml-cpp/yaml.h"
 
@@ -51,12 +52,10 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <functional>
 #include <cmath>
 #include <memory>
 #include <optional>
-#include <thread>
 
 namespace jasperengine::editor::mcp {
 
@@ -627,26 +626,7 @@ void fixPixelArtTool(const CallPtr& call) {
     const std::optional<UndoOrigin> origin = call->attributed() ? std::optional<UndoOrigin>(call->getUndoOrigin()) : std::nullopt;
     // timeout_seconds: told to stop between steps once it passes (main thread, once a frame)
     const auto started = std::chrono::steady_clock::now();
-    auto watch = std::make_shared<std::function<void()>>();
-    *watch = [state, context, started, weak = std::weak_ptr<std::function<void()>>(watch)]() {
-        if (state->ran.load() || state->job->finished()) return;
-        if (std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() > state->timeoutSeconds) {
-            state->timedOut = true;
-            *state->cancel = true;
-            return;
-        }
-        context->app().requestRedraw();
-        if (auto next = weak.lock()) getEditorHost().enqueueMainThreadTask([next]() { (*next)(); });
-    };
-    state->watch = watch;
-    getEditorHost().enqueueMainThreadTask([watch]() { (*watch)(); });
-    jobs::submit([state, context, origin]() {
-        // Test hook: the run is held this long, so the reply outlasts the call's wait and the
-        // preview reaches the agent through get_job (test_fix_pixel_art.py), not left to a slow host
-        if (const char* delay = std::getenv("JASPER_TEST_FIX_PIXEL_ART_DELAY_MS")) {
-            const long ms = std::strtol(delay, nullptr, 10);
-            if (ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(std::min(ms, 60000L)));
-        }
+    const auto worker = [state, context, origin]() {
         bool ok = true;
         try {
             state->result = cleanup::run(state->prepared, nullptr, state->cancel.get());
@@ -666,7 +646,32 @@ void fixPixelArtTool(const CallPtr& call) {
                 }
             }
         });
-    }, {jobs::Lane::Background, jobs::GateClass::Default, "fix-pixel-art"});
+    };
+    const auto submit = [worker]() {
+        jobs::submit(worker, {jobs::Lane::Background, jobs::GateClass::Default, "fix-pixel-art"});
+    };
+    // JASPER_TEST_JOB_HOLD keeps the job queued through the running reply. The ordinary
+    // timeout watch stays live, without sleeping or tying up a worker.
+    std::function<void()> pending;
+    if (testJobHeld(state->root)) pending = submit;
+    auto watch = std::make_shared<std::function<void()>>();
+    *watch = [state, context, started, pending, weak = std::weak_ptr<std::function<void()>>(watch)]() mutable {
+        if (state->ran.load() || state->job->finished()) return;
+        if (std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() > state->timeoutSeconds) {
+            state->timedOut = true;
+            *state->cancel = true;
+            if (!pending) return;
+        }
+        if (pending && (state->job->cancelRequested() || !testJobHeld(state->root))) {
+            pending();
+            pending = {};
+        }
+        context->app().requestRedraw();
+        if (auto next = weak.lock()) getEditorHost().enqueueMainThreadTask([next]() { (*next)(); });
+    };
+    state->watch = watch;
+    getEditorHost().enqueueMainThreadTask([watch]() { (*watch)(); });
+    if (!pending) submit();
 
     call->detach();
     replyWhenJobDone(call, state->job, true, kJobWaitSeconds, [state](const McpJob& finished) {

@@ -670,6 +670,11 @@ TEST_F(VertexAnimatorSystemTest, CrossfadeTimelineAndCompletion) {
 }
 
 TEST_F(VertexAnimatorSystemTest, BlendHoldsAWeightWithPhaseSync) {
+    VatData data = heroData();
+    data.clips[RUN].fps = 16.0f;
+    data.clips[RUN].events[0].time = 0.25f;
+    data.layout.layoutHash = computeLayoutHash(data);
+    VertexAnimationPool::put(HERO, heroAssetOf(data));
     hero = makeHero();
     step(0.0);
     step(0.3);
@@ -692,11 +697,11 @@ TEST_F(VertexAnimatorSystemTest, BlendHoldsAWeightWithPhaseSync) {
     EXPECT_FLOAT_EQ(animator(hero).state.a.start, 0.0f) << "a new weight only";
     EXPECT_EQ(object.getCurrentClip(), "Walk");
 
-    // the dominant clip's events: B at A's phase (Run's 0.5 = Walk's 0.5 here)
+    // Run lasts half as long as Walk. The event is halfway through each shared cycle.
     listen(hero);
     step(0.4);      // Walk 0.5 -> 0.9
-    EXPECT_TRUE(fired.events.empty()) << "already past 0.5? " << fired.events.size();
-    step(0.7);      // Walk 0.9 -> 1.6: Run's 0.5 crossed at 1.5
+    EXPECT_TRUE(fired.events.empty()) << "the midpoint was already reached";
+    step(0.7);      // Walk 0.9 -> 1.6 crosses Run's next midpoint at 1.5
     EXPECT_EQ(fired.events, std::vector<std::string>{"onRun@-1"});
 }
 

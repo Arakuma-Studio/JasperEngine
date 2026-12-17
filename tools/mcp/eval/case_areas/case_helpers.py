@@ -412,3 +412,21 @@ POST_PROCESSING_FIELDS = (
 # play start's next when it left scenes unsaved (#598)
 NEXT_598 = ("Changed by another client or the editor's user (or by none known), so Play ran them from memory and did not save them: save_scene saves one if its changes are yours to keep. Unnamed `jasperengine-editor call`s are one client: two agents name themselves with call --client.")
 
+# A first screenshot can be what gave the hint. The next Game image can also come with the input or step.
+GAME_IMAGE = {"tool": "screenshot", "args": {"view": "game"}, "defaults": {"view": "game"}}
+IMAGE_AFTER_INPUT = [
+    {"sequence": ["send_input", GAME_IMAGE]},
+    *[{"sequence": [{"tool": "send_input", "args": {"screenshot": view}}]} for view in (True, "game")],
+    *[{"sequence": ["send_input", {"tool": "wait", "args": {"screenshot": view}}]} for view in (True, "game")],
+    *[{"sequence": ["send_input", {"tool": "play", "args": {"action": "step", "screenshot": view}}]}
+      for view in (True, "game")],
+]
+HELD_CLOCK = [
+    {"tool": "play", "args": {"action": "step"}, "result": ok("Stepped 6 frame(s).", {"state": "playing", "stepped_frames": 6})},
+    {"tool": "play", "args": {"auto_pause": True}, "result": ok(
+        "Clock: fixed 1/60 s per frame, auto_pause (the game only runs inside wait / send_input / step). Applied "
+        "to the running game.", {"state": "playing", "time": {"auto_pause": True, "fixed_fps": 60, "held": True}})},
+    {"tool": "wait", "result": ok("Ran 6 frame(s), game time +0.1 s. Held (auto_pause).",
+                                  {"state": "playing", "frames": 6})},
+]
+

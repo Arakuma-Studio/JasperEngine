@@ -7,10 +7,9 @@
 //   tangents and the step slack behave as clip tracks do), drives, reseeds, stagger orders and
 //   delays (R8), marker crossings on the unwrapped time line (D4), and the title's draw values
 //   (R13) with the companion's affine.
-// - Determinism (R31): no clock, no global state but the test flag; one animation, time and
-//   platform give bit-identical samples. sampleAnimation allocates nothing once the pose is
-//   sized (R35).
-// - Thread-safety: pure functions; the test flag is set before other threads sample.
+// - Determinism (R31): no clock or global state. One animation, time and platform give
+//   bit-identical samples. sampleAnimation allocates nothing once the pose is sized (R35).
+// - Thread-safety: pure functions.
 
 #ifndef TITLE_ANIM_SAMPLING_H
 #define TITLE_ANIM_SAMPLING_H
@@ -84,8 +83,6 @@ namespace jasperengine::titleanim{
     // the same under another wrap than the animation's (a play's loop override)
     JASPERENGINE_API void collectCrossedMarkers(const CompiledTitleAnimation& animation, AnimWrap wrap, double from, double to,
                                                 bool includeStart, std::vector<CrossedMarker>& out);
-    // tests (AC6's red control): crossings on the wrapped local times, without the pass split
-    JASPERENGINE_API void setMarkerPassSplitDisabledForTesting(bool disabled);
 
     // ---- the title's draw values (R5, R13) ----
 

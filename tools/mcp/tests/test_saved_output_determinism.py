@@ -30,7 +30,6 @@ TIMEOUT = 2400
 
 PARITY = FIXTURES / "reflection-parity"
 TEXTURE_DELAY_ENV = "JASPER_TEXTURE_LOAD_DELAY_MS"
-FRAMES_AFTER_DRAW = 10
 FRAME_TIMEOUT = 300
 SHOT_TIMEOUT = 300
 
@@ -96,7 +95,7 @@ async def draw_with_assets(ed: Editor, sid) -> None:
     for view in ("scene", "game"):
         shot = await ed.call_raw("screenshot", {"view": view, "scene": sid, "max_width": 320, "timeout_seconds": SHOT_TIMEOUT})
         ed.check(not shot.is_error, f"the {view} view draws: {shot.text[:300]}")
-    await ed.call("wait", frames=FRAMES_AFTER_DRAW, timeout_seconds=FRAME_TIMEOUT)
+    # Both captures have already redrawn the loaded scene. Only deferred GPU work can remain.
     await gpu_creation_idle(ed)
 
 
@@ -104,15 +103,27 @@ async def test_fixture_scenes_save_the_same_drawn_or_not():
     """R3. Every finding of every scene is reported at once, not only the first"""
     findings: list[str] = []
     compared = 0
-    for fixture in fixture_projects():
-        async with Editor(project=fixture, label=f"guard-{fixture.name}") as ed:
-            for rel in scenes_of(ed.project):
+    projects = fixture_projects()
+    assert projects, "no fixture projects found"
+    # Each project has a fresh copy. open_project waits for that project's load and drops
+    # the previous project's scenes and assets, so only the editor process is shared.
+    # Both views must really draw. Only saved bytes are compared here.
+    window = {"width": 960, "height": 540, "maximized": False}
+    async with Editor(project=projects[0], label="guard", settings={"window": window}) as ed:
+        for index, fixture in enumerate(projects):
+            if index:
+                project = shutil.copytree(fixture, ed.scratch.root / fixture.name / "project",
+                                          symlinks=True, ignore=shutil.ignore_patterns(".git"))
+                await ed.call("open_project", path=str(project), unsaved="discard")
+            else:
+                project = ed.project
+            for rel in scenes_of(project):
                 await open_and_save_undrawn(ed, rel)
-                path = ed.project / rel
-                undrawn, undrawn_sources = path.read_bytes(), generated_files(ed.project)
+                path = project / rel
+                undrawn, undrawn_sources = path.read_bytes(), generated_files(project)
                 await draw_with_assets(ed, rel)
                 await ed.call("save_scene", scene=rel, allow_data_loss=True)
-                found = differences({rel: undrawn}, {rel: path.read_bytes()}) + differences(undrawn_sources, generated_files(ed.project))
+                found = differences({rel: undrawn}, {rel: path.read_bytes()}) + differences(undrawn_sources, generated_files(project))
                 compared += 1
                 if found:
                     print(f"[guard] {fixture.name}/{rel}: DIFFERS\n" + "\n".join(found))

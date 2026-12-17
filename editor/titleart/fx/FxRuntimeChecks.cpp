@@ -351,14 +351,15 @@ namespace {
         request.assets = ctx.assets;
         request.content = titleart::OutputContent::Glow;
         request.lightScale = 0.25f;
-        TitleCheckImage image;
         std::string error;
-        if (!ctx.render(request, image, error)) {
+        const TitleCheckImage* glow = ctx.renderOnce("fx:glow", request, error);
+        if (!glow) {
             r.status = TitleCheckStatus::Skip;
             r.message = "the light did not render: " + error;
             out.push_back(std::move(r));
             return;
         }
+        const TitleCheckImage& image = *glow;
         size_t lit = 0, over = 0;
         for (size_t i = 0; i + 3 < image.rgba.size(); i += 4) {
             const uint8_t a = image.rgba[i + 3];

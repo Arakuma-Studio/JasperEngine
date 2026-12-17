@@ -8,6 +8,7 @@
 #include "Log.h"
 #include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
+#include "jobs/Primitives.h"
 #include "save/SaveGameStore.h"
 
 #include "LogCapture.h"
@@ -15,15 +16,17 @@
 
 #include <gtest/gtest.h>
 
-#include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <memory>
 #include <random>
 #include <string>
-#include <thread>
 
 #if !defined(_WIN32)
+#include <algorithm>
+#include <cerrno>
 #include <csignal>
+#include <vector>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -41,21 +44,23 @@ TEST(SaveGameStoreSlow, FlushPastTheLimitLogsAbandoned){
     TestTempDir dir("savegame-slow");
     savegame::SaveGameStore& store = savegame::SaveGameStore::instance();
     store.setFolder(dir.path() / "saves");
-    std::atomic<bool> entered{false};
-    std::atomic<bool> release{false};
-    // a failed assertion returns early: the injector (it refers to this frame) and the held write go
-    // with it, or the next flush of the process spins in it for ever (the next test hung so)
+    auto entered = std::make_shared<jobs::Event>();
+    auto release = std::make_shared<jobs::Event>();
+    // A fatal assertion must not leave the next test's flush waiting on this writer.
     struct Cleanup {
-        std::atomic<bool>& release;
+        savegame::SaveGameStore& store;
+        jobs::Event& release;
         ~Cleanup(){
-            release = true;
+            release.set();
             io::setAtomicFileFaultInjector(nullptr);
+            store.setFolder({});
+            jobs::drainMainQueue();
         }
-    } cleanup{release};
-    io::setAtomicFileFaultInjector([&](std::string_view step, const fs::path& path) -> std::error_code {
+    } cleanup{store, *release};
+    io::setAtomicFileFaultInjector([entered, release](std::string_view step, const fs::path& path) -> std::error_code {
         if (step == "write" && path.string().find(".jsave") != std::string::npos){
-            entered = true;
-            while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            entered->set();
+            release->wait();
         }
         return {};
     });
@@ -63,9 +68,7 @@ TEST(SaveGameStoreSlow, FlushPastTheLimitLogsAbandoned){
     savegame::SaveError error;
     ASSERT_TRUE(savegame::fromJson(nlohmann::json::parse(R"({"a":1})"), payload, error));
     ASSERT_TRUE(store.write("slot1", "main", payload, savegame::WriteOptions(), nullptr).ok());
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (!entered && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    ASSERT_TRUE(entered.load()) << "the worker started the write";
+    ASSERT_TRUE(entered->waitFor(10000.0)) << "the worker started the write";
 
     LogCapture log;
     const auto started = std::chrono::steady_clock::now();
@@ -78,41 +81,31 @@ TEST(SaveGameStoreSlow, FlushPastTheLimitLogsAbandoned){
     EXPECT_EQ(log.count(D_LOG_WARN, "SaveGame: \"slot1\" was not written before the app paused (2 s)"), 1u);
     EXPECT_GE(waited, 1.9);
 
-    release = true;
-    while (!fs::exists(dir.path() / "saves" / "slot1.g1.jsave") && std::chrono::steady_clock::now() < deadline + std::chrono::seconds(10)){
-        jobs::drainMainQueue();
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
+    release->set();
     EXPECT_TRUE(store.flush("slot1").ok());
-    io::setAtomicFileFaultInjector(nullptr);
-    jobs::drainMainQueue();
-    store.setFolder({});
+    EXPECT_TRUE(fs::exists(dir.path() / "saves" / "slot1.g1.jsave"));
 }
 
 #if !defined(_WIN32)
 namespace {
 
-    pid_t spawnSaveLoop(const fs::path& out){
+    pid_t spawnSaveLoop(const fs::path& out, const std::string& stopAt){
         const std::string binary = JASPER_TEST_CRASH_TEST_BINARY;
         const std::string outText = out.string();
         char* argv[] = {const_cast<char*>(binary.c_str()), const_cast<char*>("--mode"), const_cast<char*>("savegame_loop"),
-                        const_cast<char*>("--out"), const_cast<char*>(outText.c_str()), nullptr};
+                        const_cast<char*>("--out"), const_cast<char*>(outText.c_str()),
+                        const_cast<char*>("--stop-at"), const_cast<char*>(stopAt.c_str()), nullptr};
         pid_t pid = 0;
         if (posix_spawn(&pid, binary.c_str(), nullptr, nullptr, argv, environ) != 0) return 0;
         return pid;
     }
 
-    uint64_t newestSaveGeneration(const fs::path& saves){
-        uint64_t newest = 0;
-        std::error_code ec;
-        for (fs::directory_iterator it(saves, ec), end; !ec && it != end; it.increment(ec)){
-            std::string slot;
-            uint64_t generation = 0;
-            bool corrupt = false;
-            if (savegame::parseSlotFileName(it->path().filename().string(), slot, generation, corrupt) && !corrupt)
-                newest = std::max(newest, generation);
-        }
-        return newest;
+    pid_t waitForSaveLoop(pid_t child, int& status, int flags){
+        pid_t result;
+        do {
+            result = waitpid(child, &status, flags);
+        } while (result == -1 && errno == EINTR);
+        return result;
     }
 
 }
@@ -122,20 +115,20 @@ TEST(SaveGameKillSlow, KillDuringWritesLeavesAReadableSlot){
     const fs::path saves = dir.path() / "saves";
     savegame::SaveGameStore& store = savegame::SaveGameStore::instance();
     std::mt19937 random(12345);
-    std::uniform_int_distribution<int> delay(0, 120);
-    for (int round = 0; round < 20; round++){
-        SCOPED_TRACE("kill " + std::to_string(round + 1));
-        const uint64_t before = newestSaveGeneration(saves);
-        const pid_t pid = spawnSaveLoop(dir.path());
+    std::uniform_int_distribution<int> chunk(2, 4 * 1024 * 1024 / io::kWriteChunkSize);
+    std::vector<std::string> cuts{"open", "sync", "rename", "published"};
+    while (cuts.size() < 20) cuts.push_back(std::to_string(chunk(random)));
+    std::shuffle(cuts.begin(), cuts.end(), random);
+    for (const std::string& cut : cuts){
+        SCOPED_TRACE("kill before " + cut);
+        const pid_t pid = spawnSaveLoop(dir.path(), cut);
         ASSERT_GT(pid, 0);
-        // writing: a generation newer than the last round's
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-        while (newestSaveGeneration(saves) <= before && std::chrono::steady_clock::now() < deadline)
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        std::this_thread::sleep_for(std::chrono::milliseconds(delay(random)));
-        ::kill(pid, SIGKILL);
         int status = 0;
-        waitpid(pid, &status, 0);
+        ASSERT_EQ(waitForSaveLoop(pid, status, WUNTRACED), pid);
+        ASSERT_TRUE(WIFSTOPPED(status)) << "the writer exited before reaching " << cut;
+        EXPECT_EQ(WSTOPSIG(status), SIGSTOP);
+        ASSERT_EQ(::kill(pid, SIGKILL), 0);
+        ASSERT_EQ(waitForSaveLoop(pid, status, 0), pid);
         ASSERT_TRUE(WIFSIGNALED(status)) << "the loop ran until it was killed";
 
         store.setFolder(saves);

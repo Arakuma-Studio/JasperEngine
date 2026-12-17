@@ -13,7 +13,6 @@
 #ifdef JASPERENGINE_PHYSICS_3D
 #include "component/RigidbodyComponent.h"
 #endif
-#include "jobs/JobSystem.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "subsystem/TerrainWorldSystem.h"
 #include "terrain/FoliageScatter.h"
@@ -23,12 +22,10 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <map>
 #include <set>
-#include <thread>
 
 namespace TerrainWorldFoliageTest_cpp {
 
@@ -132,6 +129,7 @@ namespace {
         Entity entity = NULL_ENTITY;
         FoliageSystem* foliage = nullptr;
         TerrainWorldRuntime* runtime = nullptr;
+        double now = 0.0;
 
         GroveWorld(int low, int high, bool layer, bool density = true, const std::map<uint32_t, std::vector<std::pair<int, int>>>& trees = {}) {
             writeGroveWorld(files.path() / "Grove.terrainworld", low, high, density, trees);
@@ -185,20 +183,18 @@ namespace {
         }
 
         void frame() {
-            if (jasperengine::jobs::hasSystem() && jasperengine::jobs::system().isSingleThreaded()) jasperengine::jobs::system().pump(4.0);
-            scene->getSystem<TerrainWorldSystem>()->pump(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+            drainTerrainJobs();
+            now += 0.016;
+            scene->getSystem<TerrainWorldSystem>()->pump(now);
             foliage->update(0.016);
         }
 
-        // frames until the condition holds and foliage has nothing pending; false at the timeout
         template<typename F>
-        bool settle(F&& condition, double seconds = 60.0) {
-            const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
-            while (std::chrono::steady_clock::now() < until) {
+        bool settle(F&& condition) {
+            for (int i = 0; i < 60000 / 16; i++) {
                 frame();
                 if (condition() && !foliage->hasPendingUpdates()) return true;
                 foliage->waitForJobs();
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
             return false;
         }

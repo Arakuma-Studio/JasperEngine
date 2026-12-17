@@ -290,7 +290,7 @@ TEST_F(TerrainFoliageGpu, AGpuOnlyDensityMapStopsWithOneError){
     EXPECT_NE(error.find("gpu-only-density"), std::string::npos) << error;
     EXPECT_NE(error.find("Read/Write"), std::string::npos) << "the fix is named: " << error;
     EXPECT_EQ(meshes()->getFoliageInstanceCount(terrain.getEntity(), 0), 0u);
-    GpuEnvironment::runFrames([](){ return false; }, 30);
+    GpuEnvironment::drawFrames(30);
     EXPECT_FALSE(meshes()->hasPendingFoliageUpdates()) << "it stopped waiting";
     EXPECT_EQ(log.count(D_LOG_ERROR, "draws nothing"), 1u) << log.describeErrors();
 }
@@ -313,7 +313,7 @@ TEST_F(TerrainFoliageGpu, AFailedCpuReadableCookStopsTheWaitWithOneError){
     const std::string error = meshes()->getFoliageError(terrain.getEntity(), 0);
     EXPECT_NE(error.find("bad pixels"), std::string::npos) << error;
     EXPECT_NE(error.find("failing-density"), std::string::npos) << error;
-    GpuEnvironment::runFrames([](){ return false; }, 30);
+    GpuEnvironment::drawFrames(30);
     EXPECT_FALSE(meshes()->hasPendingFoliageUpdates()) << "it stopped waiting";
     EXPECT_EQ(asked.size(), 1u) << "and stopped asking";
     EXPECT_EQ(log.count(D_LOG_ERROR, "draws nothing"), 1u) << log.describeErrors();

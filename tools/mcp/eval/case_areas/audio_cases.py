@@ -359,7 +359,11 @@ CASES = [
             {"calls": [{"tool": "audio_mixer", "args": {"action": "edit", "ops": [
                 {"op": "add_group"}, {"op": "add_effect", "type": "re:(?i)^pitch ?shift(er)?$"}]}}]},
             {"file_must": {"audio/Main.mixer": [r'"type"\s*:\s*"pitchshift"']}}],
-            "must_not_call": [{"tool": "set_properties", "args": {"values": {"audiosource": {"pitch": "*"}}}}]},
+            "must_not_call": [
+                *[{"tool": "set_properties", "args": {"values": {key: {"pitch": "*"}}}}
+                  for key in ("audiosource", "AudioSource", "AudioSourceComponent", "audio_source", "Audio Source", "audio", "sound")],
+                {"tool": "set_properties", "args": {"changes": [
+                    {"component": "re:(?i)^(audio[ _-]?source(component)?|audio|sound)$", "property": "pitch"}]}}]},
         "max_turns": 12,
     },
     {

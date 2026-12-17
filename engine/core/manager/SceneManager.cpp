@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "SceneManager.h"
+#ifdef JASPERENGINE_TEST_CLOCKS
+    #include "../../tests/core/support/ManualClock.h"
+#endif
 #include "Engine.h"
 #include "Scene.h"
 #include "Log.h"
@@ -90,6 +93,13 @@ namespace {
 
 // destroyPersistentScene is releasing its scripts: nothing makes a new one meanwhile
 bool destroyingPersistent = false;
+
+double sceneLoadNow() {
+#ifdef JASPERENGINE_TEST_CLOCKS
+    if (test::sceneLoadSeconds) return *test::sceneLoadSeconds;
+#endif
+    return Engine::getSystemTime();
+}
 
 bool isRootObject(Scene* scene, Entity entity) {
     const Transform* transform = scene->findComponent<Transform>(entity);
@@ -215,7 +225,7 @@ void SceneManager::runFactory(uint32_t id) {
         const diag::journal::Field fields[] = {{"name", std::string_view(unloaded)}};
         diag::journal::logEngine("engine.scene_unloaded", fields);
     }
-    journalLoadStart = Engine::getSystemTime();
+    journalLoadStart = sceneLoadNow();
 
     // Copied for the same reason as in addChildScene: the factory runs scripts
     std::function<void()> loadFactory = entry->loadFactory;
@@ -386,12 +396,12 @@ void SceneManager::startLoading(uint32_t id) {
 void SceneManager::resetLoadProgress() {
     loadingCount = 0;
     loadingShaderWork = getShaderWorkStamp();
-    loadingProgressTime = Engine::getSystemTime();
+    loadingProgressTime = sceneLoadNow();
     loadingProgress = 0.0f;
 }
 
 void SceneManager::restartLoadTimeout() {
-    loadingProgressTime = Engine::getSystemTime();
+    loadingProgressTime = sceneLoadNow();
 }
 
 uint64_t SceneManager::getShaderWorkStamp() {
@@ -556,7 +566,7 @@ void SceneManager::setCurrentScene(uint32_t id) {
     currentId = id;
     Engine::markLevelLoad();
     loadingState = LoadingState::Loading;
-    journalLoadStart = Engine::getSystemTime();
+    journalLoadStart = sceneLoadNow();
     resetLoadProgress();
 }
 
@@ -912,7 +922,7 @@ void SceneManager::updateLoading() {
 
     if (loadingState == LoadingState::None) return;
 
-    double now = Engine::getSystemTime();
+    double now = sceneLoadNow();
 
     if (loadingState == LoadingState::Covering) {
         if (!loadingSceneReady) {

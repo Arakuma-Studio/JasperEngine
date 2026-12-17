@@ -17,6 +17,7 @@
 #include "component/UIDocumentComponent.h"
 #include "subsystem/UIDocumentSystem.h"
 
+#include "jobs/JobSystem.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderVariantCompiler.h"
 
@@ -26,8 +27,8 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
 #include <functional>
-#include <thread>
 #include <vector>
 
 #include "stb_image_write.h"
@@ -723,23 +724,22 @@ TEST_F(RenderRendererGpu, ImageDecodeIsAsync){
     ASSERT_EQ(images.size(), 1u);
     EXPECT_EQ(images[0]->GetBox().GetSize().x, 128.0f);
 
-    // drawn once decoded (the frames wait for the state, not for time; R42's 30 frames at 60 fps
-    // are a budget for an idle machine, printed below)
+    // Wait for that same decode, then let the next frame upload and draw the result.
     const auto decodeStart = std::chrono::steady_clock::now();
-    int frames = 1;
-    double uploadMs = 0.0;
-    for (; frames < 2000 && !showsImage(test); frames++){
-        const double frameStart = compat::threadCpuMs();
-        ASSERT_TRUE(test.renderFrame());
-        uploadMs = std::max(uploadMs, compat::threadCpuMs() - frameStart);
-        if (!showsImage(test))
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
+    HtmlUIImageCache::Request request;
+    request.path = large;
+    HtmlUIImageCache::AcquireInfo acquired;
+    auto image = HtmlUIImageCache::get().acquire(request, nullptr, &acquired);
+    ASSERT_TRUE(image && acquired.cacheHit);
+    image->finish();
+    const double frameStart = compat::threadCpuMs();
+    ASSERT_TRUE(test.renderFrame());
+    const double uploadMs = compat::threadCpuMs() - frameStart;
     const double visibleMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - decodeStart).count();
     ASSERT_TRUE(showsImage(test)) << "the image never appeared";
     EXPECT_EQ(test.renderer.getStats().imagesPending, 0u);
-    std::printf("[bench] ImageDecodeIsAsync: idle frame %.2f ms, first frame %.2f ms (+%.2f), upload frame %.2f ms, visible after %d frames, %.1f ms\n",
-                idleMs, firstMs, firstMs - idleMs, uploadMs, frames, visibleMs);
+    std::printf("[bench] ImageDecodeIsAsync: idle frame %.2f ms, first frame %.2f ms (+%.2f), upload frame %.2f ms, visible after %.1f ms\n",
+                idleMs, firstMs, firstMs - idleMs, uploadMs, visibleMs);
     // R42 on a quiet machine (JASPER_HTMLUI_PERF_SLACK set): <= 3 ms added, the upload frame <= 4 ms, visible within 0.5 s.
     // The upload frame's bound holds on a hardware device only: on the reference renderer (llvmpipe)
     // drawing is the main thread's own CPU work, and the frame that first draws the texture took
@@ -754,7 +754,8 @@ TEST_F(RenderRendererGpu, ImageDecodeIsAsync){
     test.context->UnloadDocument(document);
 
     // decoding="sync": complete in the first frame (another file: nothing cached)
-    const std::string syncFile = writeLargePng(dir, "sync.png");
+    const std::string syncFile = dir.file("sync.png").generic_string();
+    ASSERT_TRUE(std::filesystem::copy_file(large, syncFile));
     document = test.loadFromMemory(imageDocument(syncFile, "decoding=\"sync\""), "sync.rml");
     ASSERT_NE(document, nullptr);
     ASSERT_TRUE(test.renderFrame());
@@ -762,7 +763,8 @@ TEST_F(RenderRendererGpu, ImageDecodeIsAsync){
     test.context->UnloadDocument(document);
 
     // a deterministic clock (a fixed UI time) waits for the decode in the same frame
-    const std::string fixedFile = writeLargePng(dir, "fixed.png");
+    const std::string fixedFile = dir.file("fixed.png").generic_string();
+    ASSERT_TRUE(std::filesystem::copy_file(large, fixedFile));
     HtmlUIClock::setFixedTime(1.0);
     document = test.loadFromMemory(imageDocument(fixedFile), "fixed.rml");
     ASSERT_NE(document, nullptr);
@@ -875,11 +877,10 @@ TEST_F(RenderRendererGpu, PrewarmImageIsReadyForTheFirstFrame){
     bool called = false;
     job->onDone = [&called](){ called = true; };
     EXPECT_FALSE(job->done);
-    for (int i = 0; i < 2000 && !job->done; i++){
-        cache.update();
-        if (!job->done)
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
+    ASSERT_EQ(job->images.size(), 1u);
+    job->images.front()->finish();
+    jobs::drainMainQueue();
+    job->onDone = nullptr;
     ASSERT_TRUE(job->done);
     EXPECT_TRUE(called);
     EXPECT_EQ(job->progress(), 1.0f);

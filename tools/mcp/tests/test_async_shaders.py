@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 
 import pngdiff
+import ui_input
 from harness import Editor
 
 ALL_QUIRKS_ON = "gl_no_worker_context:on,gl_no_compile_threads:on,gl_no_warm_draws:on"
@@ -36,11 +37,11 @@ S: dict = {}
 async def idle(ed: Editor, frames: int = 3000) -> dict:
     """get_render_stats.shader_creation once nothing is pending."""
     stats: dict = {}
-    for _ in range(frames // 10):
+    for _ in range(frames // 2):
         stats = (await ed.call("get_render_stats"))["shader_creation"]
         if stats["pending_shaders"] == 0 and stats["pending_pipelines"] == 0 and stats["pending_warm_draws"] == 0:
             return stats
-        await ed.call("wait", frames=10, timeout_seconds=900)
+        await ui_input.frames(ed)
     raise AssertionError(f"shader creation never went idle: {stats!r}")
 
 
@@ -133,7 +134,6 @@ async def test_lobe_toggle_never_empty(ed: Editor):
     variant), and the last one differs from before (the coat's highlight)."""
     scene = await ball_scene(ed)
     await ed.call("set_entity_state", scene=scene, entity="Ball", active=False)
-    await ed.call("wait", frames=5)
     background = await scene_shot(ed)
     await ed.call("set_entity_state", scene=scene, entity="Ball", active=True)
     await idle(ed)
@@ -150,7 +150,6 @@ async def test_lobe_toggle_never_empty(ed: Editor):
         stats = (await ed.call("get_render_stats"))["shader_creation"]
         if stats["pending_shaders"] == 0 and stats["pending_pipelines"] == 0 and stats["pending_warm_draws"] == 0:
             break
-        await ed.call("wait", frames=5, timeout_seconds=900)
     ed.check_eq(empty_frames, 0, "no frame lost the ball while its variant was created")
     await idle(ed)
     after = await scene_shot(ed)
@@ -169,7 +168,7 @@ async def test_record_and_export(ed: Editor):
         await ed.call("save_scene", scene=scene)
         await ed.call("play", action="start", scene=scene)
         try:
-            await ed.call("wait", frames=30, timeout_seconds=900)
+            await ed.call("wait", frames=30)
             stats = (await ed.call("get_render_stats"))["shader_creation"]
             ed.check_eq(stats["warmup"]["recording"], True, "Play records")
             await idle(ed)
@@ -206,7 +205,7 @@ async def test_lua_api(ed: Editor):
     scene = await ball_scene(ed)
     await ed.call("play", action="start", scene=scene)
     try:
-        await ed.call("wait", frames=10, timeout_seconds=900)
+        await ed.call("wait", frames=10)
         values = (await ed.call("eval_lua", code="""
             return ShaderPool.getPendingShaderCount() >= 0, ShaderPool.getPendingPipelineCount() >= 0,
                    type(ShaderPool.isGpuCreationIdle()), ShaderWarmup.isDone(), ShaderWarmup.getProgress(),
@@ -234,7 +233,7 @@ async def test_forced_gpu_quirks_draw_the_same_image(ed: Editor):
             await other.call("set_scene_camera", scene=sid, position=[0, 0.5, 3.0], target=[0, 0, 0],
                              display={"show_grid_3d": False, "hide_light_icons": True, "hide_selection_outline": True})
             await idle(other)
-            await other.call("wait", frames=5)
+            await ui_input.frames(other)
             await idle(other)
             shots.append(await scene_shot(other))
             info = await other.call("get_device_info")

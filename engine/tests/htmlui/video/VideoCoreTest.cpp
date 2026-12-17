@@ -27,7 +27,6 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
-#include <thread>
 
 using namespace jasperengine;
 using namespace jasperengine::test;
@@ -601,43 +600,34 @@ TEST(VideoStream, InlineModeGivesTheSameFrames){
 }
 
 TEST(VideoStream, RealTimeNeverBlocks){
-    // the decoder needs 200 ms a frame (5 fps) against the clock's 30 frames a second: it is behind
-    // from the second frame on, whatever the machine's load (a slower machine only widens the gap)
-    VideoStream::setDecodeDelayForTesting(200);
-    {
-        VideoStream stream(videoFixture("testcard-noaudio.webm"), true, false);
-        ASSERT_EQ(stream.waitOpen(), VideoStream::State::READY);
-        int64_t shown = -1;
-        int newest = -1;
-        bool late = false;
-        const auto start = std::chrono::steady_clock::now();
-        for (int step = 0; step < 60; step++){
-            // the clock runs at 60 fps
-            const double t = step / 60.0;
-            VideoFrame frame;
-            const auto before = std::chrono::steady_clock::now();
-            const VideoStream::FrameResult result = stream.acquireFrame(0, t, false, shown, frame);
-            const auto took = std::chrono::steady_clock::now() - before;
-            // a wall-clock budget: enforced where JASPER_HTMLUI_PERF_SLACK asks for it (compat/PerfFixtures.h)
-            const double tookMs = std::chrono::duration<double, std::milli>(took).count();
-            if (const double slack = compat::benchmarkPerfSlack(); slack > 0.0){
-                EXPECT_LT(tookMs, 20.0 * slack) << "a real-time request blocked";
-            }
-            if (result == VideoStream::FrameResult::NEW || result == VideoStream::FrameResult::STALE){
-                EXPECT_GT(frame.sequence, shown);
-                shown = frame.sequence;
-                newest = cardIndexOf(frame);
-                if (result == VideoStream::FrameResult::STALE)
-                    late = true;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(16));
-        }
-        (void)start;
-        EXPECT_GT(newest, 0);
-        // behind: an older frame was shown late, or the decoder skipped ahead to a keyframe
-        EXPECT_TRUE(late || stream.getStats().seeks > 0);
+    using Result = VideoStream::FrameResult;
+    // The test card has keyframes at 0 and 30. Even a full four-frame queue is over half a second
+    // behind frame 25. A blocking request would return 25. A real-time one skips to the next key.
+    VideoStream stream(videoFixture("testcard-noaudio.webm"), true, false);
+    ASSERT_EQ(stream.waitOpen(), VideoStream::State::READY);
+    VideoFrame frame;
+    const auto start = std::chrono::steady_clock::now();
+    const Result result = stream.acquireFrame(0, cardTime(25), false, -1, frame);
+    const double tookMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    if (const double slack = compat::benchmarkPerfSlack(); slack > 0.0){
+        EXPECT_LT(tookMs, 20.0 * slack) << "a real-time request blocked";
     }
-    VideoStream::setDecodeDelayForTesting(0);
+    ASSERT_EQ(result, Result::NOT_READY);
+    ASSERT_EQ(stream.acquireFrame(0, cardTime(30), true, -1, frame), Result::NEW);
+    EXPECT_EQ(cardIndexOf(frame), 30);
+    EXPECT_GT(stream.getStats().seeks, 0u);
+
+    // Advance the same decoder inline to hold it two frames behind the next request.
+    VideoStream late(videoFixture("testcard-noaudio.webm"), false, false);
+    ASSERT_EQ(late.waitOpen(), VideoStream::State::READY);
+    int64_t shown = -1;
+    for (int target : {3, 5, 7}){
+        late.pump(2);
+        ASSERT_EQ(late.acquireFrame(0, cardTime(target), false, shown, frame), Result::STALE);
+        EXPECT_GT(frame.sequence, shown);
+        EXPECT_EQ(cardIndexOf(frame), target - 2);
+        shown = frame.sequence;
+    }
 }
 
 TEST(VideoStream, Errors){
@@ -676,31 +666,36 @@ TEST(VideoStream, AudioRingFollowsTheMediaClock){
     std::shared_ptr<VideoAudioRing> ring = stream.getAudioRing();
     ASSERT_TRUE(ring);
     EXPECT_EQ(ring->getChannels(), 2);
-    // let the worker fill it, then read 2 s in 10 ms blocks as a mixer does
+    // The worker fills low audio before decoding each picture. Request a fresh picture every
+    // 200 ms (six frames, beyond its four-frame queue), then mix that interval in 10 ms blocks.
     std::vector<float> all, block(480 * 2);
-    for (int i = 0; i < 200; i++){
-        for (int wait = 0; wait < 500 && ring->getBufferedFrames() < 480 && ring->getWritePosition() < 96000; wait++)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        ring->read(block.data(), 480);
-        all.insert(all.end(), block.begin(), block.end());
-    }
+    auto mix = [&](int first, int intervals){
+        all.clear();
+        int64_t shown = -1;
+        for (int i = 0; i < intervals; i++){
+            VideoFrame frame;
+            ASSERT_EQ(stream.acquireFrame(0, cardTime(first + 6 * i), true, shown, frame), VideoStream::FrameResult::NEW);
+            shown = frame.sequence;
+            ASSERT_GE(ring->getBufferedFrames(), 20u * 480);
+            for (int j = 0; j < 20; j++){
+                ring->read(block.data(), 480);
+                all.insert(all.end(), block.begin(), block.end());
+            }
+        }
+    };
+    ASSERT_NO_FATAL_FAILURE(mix(0, 10));
     EXPECT_EQ(ring->getReadPosition(), 96000);
-    EXPECT_LE(onsetIn(all, 2, 0, 0, 4800), 24);
-    EXPECT_LE(onsetIn(all, 2, 0, 48000, 4800), 24);
-    EXPECT_GE(onsetIn(all, 2, 0, 48000, 4800), 0);
+    for (int at : {0, 48000}){
+        const int onset = onsetIn(all, 2, 0, at, 4800);
+        EXPECT_GE(onset, 0);
+        EXPECT_LE(onset, 24);
+    }
 
     // from 0.5 s: the next burst is 0.5 s into what is read
     stream.syncAudio(24000);
-    for (int wait = 0; wait < 2000 && ring->getReadPosition() != 24000; wait++)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    stream.waitAudioSync();
     ASSERT_EQ(ring->getReadPosition(), 24000);
-    all.clear();
-    for (int i = 0; i < 60; i++){
-        for (int wait = 0; wait < 500 && ring->getBufferedFrames() < 480; wait++)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        ring->read(block.data(), 480);
-        all.insert(all.end(), block.begin(), block.end());
-    }
+    ASSERT_NO_FATAL_FAILURE(mix(15, 3));
     // After a sync the first packet is placed by its block timestamp, which WebM keeps in
     // milliseconds (FFmpeg's muxer also rounds pts minus the codec delay): up to about 1 ms off,
     // then samples are counted. From the start (above) the placement is exact.
@@ -983,7 +978,7 @@ TEST(VideoAudioSync, Decisions){
 // against the media clock) stays within one block, or one block plus the dead band.
 TEST(VideoAudioSync, DriftStaysBoundedOnTheFixtureClock){
     for (double speed : {1.0, 1.03, 0.97}){
-        VideoStream stream(videoFixture("testcard.webm"), true, true);
+        VideoStream stream(videoFixture("testcard.webm"), false, true);
         stream.setLoop(true);
         ASSERT_EQ(stream.waitOpen(), VideoStream::State::READY);
         std::shared_ptr<VideoAudioRing> ring = stream.getAudioRing();
@@ -995,8 +990,9 @@ TEST(VideoAudioSync, DriftStaysBoundedOnTheFixtureClock){
             const double media = step / 60.0;
             owed += 800.0 * speed;                         // 48000 / 60 frames at the consumer's speed
             while (owed >= 480.0){
-                for (int wait = 0; wait < 500 && ring->getBufferedFrames() < 480; wait++)
-                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                // A correction may also drop one block. Drive the decoder on the fixture clock.
+                while (ring->getBufferedFrames() < 480 + VideoAudioRing::MAX_CORRECTION_PER_READ && stream.pump(1)){}
+                ASSERT_GE(ring->getBufferedFrames(), 480 + VideoAudioRing::MAX_CORRECTION_PER_READ);
                 ring->read(block.data(), 480);
                 owed -= 480.0;
             }

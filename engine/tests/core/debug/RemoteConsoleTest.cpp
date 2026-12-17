@@ -12,6 +12,7 @@
 
 #include "AllocationCounter.h"
 #include "LogCapture.h"
+#include "support/AsyncReceipts.h"
 
 #include <gtest/gtest.h>
 
@@ -19,6 +20,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -56,6 +58,7 @@ namespace {
         void SetUp() override{
             console::reset();
             console::setCommandsEnabled(true);
+            remote::setQueueWaitForTests(0, &queued);
             CommandSpec ping;
             ping.name = "ping";
             ping.args = {ArgSpec{"times", ArgType::Int, true, "1", 1, 5, {}}};
@@ -72,22 +75,32 @@ namespace {
         void TearDown() override{
             remote::stop();
             remote::setQueueWaitForTests(0);
-            remote::setQueuedHookForTests(nullptr);
             console::reset();
         }
         int counted = 0;
+        jobs::Semaphore wake;
+        remote::RequestQueued queued = [this](uintptr_t){ wake.release(); };
+        std::atomic<bool> done{false};
+
+        void serveWhile(std::thread& client){
+            while (!done.load()){
+                wake.acquire();
+                if (remote::pending()) remote::serviceRequests();
+            }
+            client.join();
+        }
     };
 
 #if defined(_WIN32)
     using ClientSocket = SOCKET;
     const ClientSocket NO_CLIENT = INVALID_SOCKET;
     void closeClient(ClientSocket s){ closesocket(s); }
-    void shutdownClientSend(ClientSocket s){ ::shutdown(s, SD_SEND); }
+    int shutdownClientSend(ClientSocket s){ return ::shutdown(s, SD_SEND); }
 #else
     using ClientSocket = int;
     const ClientSocket NO_CLIENT = -1;
     void closeClient(ClientSocket s){ close(s); }
-    void shutdownClientSend(ClientSocket s){ ::shutdown(s, SHUT_WR); }
+    int shutdownClientSend(ClientSocket s){ return ::shutdown(s, SHUT_WR); }
 #endif
 
     // a client of the listener: one line out, one line in
@@ -108,7 +121,7 @@ namespace {
             ::send(socket, data.data(), static_cast<int>(data.size()), 0);
         }
         // a half-close: the server reads the end of the stream after what was sent
-        void shutdownSend(){ shutdownClientSend(socket); }
+        int shutdownSend(){ return shutdownClientSend(socket); }
         // the next line, "" at the end of the stream
         std::string receive(){
             while (buffer.find('\n') == std::string::npos){
@@ -128,17 +141,6 @@ namespace {
                 closeClient(socket);
         }
     };
-
-    // the main thread's frames while `client` runs: a request is answered only by serviceRequests
-    void serveWhile(std::thread& client, std::atomic<bool>& done){
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-        while (!done.load() && std::chrono::steady_clock::now() < until){
-            if (remote::pending())
-                remote::serviceRequests();
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        }
-        client.join();
-    }
 
     const std::string token = "0123456789abcdef0123456789abcdef";
 
@@ -223,7 +225,6 @@ TEST_F(RemoteConsole, LoopbackListenerNeedsTheToken){
     }
     EXPECT_FALSE(remote::pending()) << "nothing reached the main thread";
 
-    std::atomic<bool> done{false};
     nlohmann::json hello, answer, completion, malformed;
     std::thread client([&](){
         Client editor;
@@ -238,8 +239,9 @@ TEST_F(RemoteConsole, LoopbackListenerNeedsTheToken){
             malformed = nlohmann::json::parse(editor.receive(), nullptr, false);
         }
         done = true;
+        wake.release();
     });
-    serveWhile(client, done);
+    serveWhile(client);
     EXPECT_EQ(hello, (nlohmann::json{{"ok", true}}));
     EXPECT_EQ(answer["id"], 1);
     EXPECT_EQ(answer["result"]["lines"], (nlohmann::json{"pong x3"}));
@@ -281,24 +283,28 @@ TEST_F(RemoteConsole, HeldMainThreadOrGoneClientDropsTheLine){
 
     // a client that sends and goes: its line is dropped, never run, while the main thread keeps
     // servicing every frame (it may take the line before the listener looks at the client)
-    remote::setQueueWaitForTests(5000);
-    const int dropped = remote::goneClientLinesForTests();
     serverSawClientClose = false;
-    remote::setQueuedHookForTests(waitForClientClose);
-    {
-        Client gone;
-        ASSERT_TRUE(gone.connectTo(port));
-        gone.send(nlohmann::json({{"token", token}}).dump());
-        gone.receive();
-        gone.send(nlohmann::json({{"id", 10}, {"command", "count"}}).dump());
-        gone.shutdownSend();
-    }
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (remote::goneClientLinesForTests() == dropped && counted == 0 && std::chrono::steady_clock::now() < until){
-        remote::serviceRequests();
-        std::this_thread::yield();
-    }
+    queued = [this](uintptr_t client){
+        waitForClientClose(client);
+        wake.release();
+    };
+    remote::setQueueWaitForTests(5000, &queued);
+    const int dropped = remote::goneClientLinesForTests();
+    Client gone;
+    ASSERT_TRUE(gone.connectTo(port));
+    gone.send(nlohmann::json({{"token", token}}).dump());
+    ASSERT_FALSE(gone.receive().empty());
+    gone.send(nlohmann::json({{"id", 10}, {"command", "count"}}).dump());
+    ASSERT_EQ(gone.shutdownSend(), 0);
+    std::string reply;
+    std::thread closing([&](){
+        reply = gone.receive();
+        done = true;
+        wake.release();
+    });
+    serveWhile(closing);
     EXPECT_TRUE(serverSawClientClose.load()) << "the server's socket never read the client's close within 5 s";
+    EXPECT_TRUE(reply.empty());
     EXPECT_EQ(remote::goneClientLinesForTests(), dropped + 1) << "the gone client's line was dropped";
     EXPECT_FALSE(remote::pending());
     EXPECT_EQ(counted, 0) << "a line whose client went never runs";
@@ -306,30 +312,32 @@ TEST_F(RemoteConsole, HeldMainThreadOrGoneClientDropsTheLine){
 
 // review finding 6: a client that never says its token cannot hold the listener past the handshake
 TEST_F(RemoteConsole, StalledClientCannotHoldTheListener){
-    ASSERT_TRUE(remote::start(token));
+    auto elapsedMs = std::make_shared<std::atomic<int>>(0);
+    remote::nextStalledHandshakeMs = elapsedMs;
+    const bool started = remote::start(token);
+    remote::nextStalledHandshakeMs.reset();
+    ASSERT_TRUE(started);
     const int port = remote::port();
-    Client staller;
+    Client staller, editor;
     ASSERT_TRUE(staller.connectTo(port));
+    // Queue the editor before the partial token starts advancing the staller's clock.
+    ASSERT_TRUE(editor.connectTo(port));
+    editor.send(nlohmann::json({{"token", token}}).dump());
     // one byte, never a whole line (Client::send would end it with a newline)
     ASSERT_EQ(::send(staller.socket, "{", 1, 0), 1);
-    std::atomic<bool> done{false};
     nlohmann::json answer;
-    const auto started = std::chrono::steady_clock::now();
+    int heldMs = 0;
     std::thread client([&](){
-        Client editor;
-        if (editor.connectTo(port)){
-            editor.send(nlohmann::json({{"token", token}}).dump());
-            editor.receive();
-            editor.send(nlohmann::json({{"id", 1}, {"command", "ping"}}).dump());
-            answer = nlohmann::json::parse(editor.receive(), nullptr, false);
-        }
+        editor.receive();
+        heldMs = elapsedMs->load();
+        editor.send(nlohmann::json({{"id", 1}, {"command", "ping"}}).dump());
+        answer = nlohmann::json::parse(editor.receive(), nullptr, false);
         done = true;
+        wake.release();
     });
-    serveWhile(client, done);
-    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    serveWhile(client);
+    EXPECT_EQ(heldMs, 2000) << "the editor waited for the staller's token deadline";
     EXPECT_EQ(answer["result"]["lines"], (nlohmann::json{"pong x1"})) << answer.dump();
-    EXPECT_GE(seconds, 1.5) << "the staller held the listener until its handshake ran out";
-    EXPECT_LT(seconds, 4.0) << "the staller was closed after the 2 s handshake";
 }
 
 // R26: one console line over the loopback listener, the main thread servicing at once: at most
@@ -338,7 +346,6 @@ TEST_F(RemoteConsole, LoopbackRoundTripBudget){
     ASSERT_TRUE(remote::start(token));
     const int port = remote::port();
     constexpr int trips = 20;
-    std::atomic<bool> done{false};
     double ms = 0.0;
     int ok = 0;
     std::thread client([&](){
@@ -355,8 +362,9 @@ TEST_F(RemoteConsole, LoopbackRoundTripBudget){
         }
         ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / trips;
         done = true;
+        wake.release();
     });
-    serveWhile(client, done);
+    serveWhile(client);
     EXPECT_EQ(ok, trips);
     std::printf("[bench] remote console loopback round trip of help: %.3f ms (budget 50)\n", ms);
     if (testsupport::perfSlack() > 0.0){

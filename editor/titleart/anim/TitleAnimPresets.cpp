@@ -37,7 +37,6 @@ namespace fs = std::filesystem;
 namespace {
 
     std::string projectDirectory;
-    std::string userDirectoryOverride;
 
     struct Library {
         std::vector<TitleAnimPreset> presets;
@@ -307,14 +306,8 @@ void TitleAnimPresets::setProjectDir(const std::string& dir){
     reload();
 }
 
-void TitleAnimPresets::setUserDirForTesting(const std::string& dir){
-    userDirectoryOverride = dir;
-    reload();
-}
-
 std::string TitleAnimPresets::folderOf(const std::string& scope){
     if (scope == "project") return projectDirectory.empty() ? std::string() : (fs::path(projectDirectory) / "EditorSettings" / "TitleLibrary" / "AnimationPresets").string();
-    if (!userDirectoryOverride.empty()) return userDirectoryOverride;
     return (AppSettings::getConfigDirectory() / "title-library" / "animation-presets").string();
 }
 

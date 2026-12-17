@@ -12,6 +12,9 @@
 // and fires onFailure instead.
 
 #include "AssetIOService.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/support/AssetIORetryClock.h"
+#endif
 
 #include "Log.h"
 #include "io/Data.h"
@@ -87,10 +90,11 @@ namespace{
     // a half-written or renamed file is retried for this long (S05 hot reload)
     constexpr double kRetryWindowMs = 200.0;
     constexpr int kRetrySleepMs = 10;
-    // the test hooks (setRetryHookForTesting, setRetryWindowForTesting): read on the retry path only
+#ifdef JASPERENGINE_TEST_RECEIPTS
     std::mutex retryHookMutex;
     std::function<void(const std::string&)> retryHook;
-    std::atomic<int> retryWindowForTestingMs{0};
+    std::function<void(int)> retryWait;
+#endif
 
     jobs::detail::Scheduler* schedulerOf(jobs::JobSystem* system){
         return system->getScheduler();
@@ -682,6 +686,9 @@ bool AssetIOService::readFile(const std::string& path, uint64_t offset, uint32_t
 
     // a whole file: a half-written, truncated or renamed file is retried for a while
     const auto start = std::chrono::steady_clock::now();
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    int virtualMs = 0;
+#endif
     for (;;){
         std::unique_ptr<FileData> file;
         if (openRead(path, file)){
@@ -701,16 +708,22 @@ bool AssetIOService::readFile(const std::string& path, uint64_t offset, uint32_t
             error = "Failed to read file: " + path;
         }
         const double elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        const int windowForTesting = retryWindowForTestingMs.load(std::memory_order_relaxed);
-        if (elapsed >= (windowForTesting > 0 ? (double)windowForTesting : kRetryWindowMs))
-            return false;
+#ifdef JASPERENGINE_TEST_RECEIPTS
         std::function<void(const std::string&)> hook;
+        std::function<void(int)> wait;
         {
             std::lock_guard<std::mutex> lock(retryHookMutex);
             hook = retryHook;
+            wait = retryWait;
         }
+        if ((wait ? virtualMs : elapsed) >= kRetryWindowMs)
+            return false;
         if (hook)
             hook(path);
+#else
+        if (elapsed >= kRetryWindowMs)
+            return false;
+#endif
         // the window waits for a file being replaced; a cancelled load waits for nothing. A queued
         // request asks its own state: a waiter helping it may be a job with another CancelToken
         if (io ? io->isDead() : jobs::cancelRequested()){
@@ -718,15 +731,21 @@ bool AssetIOService::readFile(const std::string& path, uint64_t offset, uint32_t
             error = cancelledError();
             return false;
         }
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        if (wait){
+            wait(kRetrySleepMs);
+            virtualMs += kRetrySleepMs;
+            continue;
+        }
+#endif
         std::this_thread::sleep_for(std::chrono::milliseconds(kRetrySleepMs));
     }
 }
 
-void AssetIOService::setRetryHookForTesting(std::function<void(const std::string& path)> hook){
+#ifdef JASPERENGINE_TEST_RECEIPTS
+void AssetIORetryClock::setRetryHooks(std::function<void(const std::string&)> retry, std::function<void(int)> wait){
     std::lock_guard<std::mutex> lock(retryHookMutex);
-    retryHook = std::move(hook);
+    retryHook = std::move(retry);
+    retryWait = std::move(wait);
 }
-
-void AssetIOService::setRetryWindowForTesting(int windowMs){
-    retryWindowForTestingMs.store(std::max(windowMs, 0), std::memory_order_relaxed);
-}
+#endif

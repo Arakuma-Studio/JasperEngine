@@ -24,15 +24,6 @@ namespace jasperengine::editor::ui {
 
 namespace {
 
-    std::function<double()>& clockOverride() {
-        static std::function<double()> clock;
-        return clock;
-    }
-
-    double now() {
-        return clockOverride() ? clockOverride()() : ImGui::GetTime();
-    }
-
     // per row transient state (ImGuiID of the row)
     struct RowState {
         bool pressed = false;           // the value or the label is held
@@ -220,10 +211,6 @@ namespace {
 
 }
 
-void setDocRowClockForTesting(std::function<double()> clock) {
-    clockOverride() = std::move(clock);
-}
-
 double docRowStep(const DocRowOptions& options) {
     if (options.step > 0.0) return options.step;
     if (options.integer) return 1.0;
@@ -302,7 +289,7 @@ DocRowResult docRowNumber(const char* id, double value, const DocRowOptions& opt
     ImGui::PushID(id);
     const ImGuiID rowId = ImGui::GetID("##row");
     RowState& state = states()[rowId];
-    const double t = now();
+    const double t = ImGui::GetTime();
     const bool flashing = state.flashUntil > t;
     std::string tip;
     if (flashing) tip = clampMessage(state.wheelDelta, options);

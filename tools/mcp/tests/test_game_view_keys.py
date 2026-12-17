@@ -10,7 +10,6 @@ are pressed.
 
 from __future__ import annotations
 
-import asyncio
 import os
 import shutil
 import subprocess
@@ -20,7 +19,6 @@ from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Game Keys", "xvfb": "harness"}
-TIMEOUT = 600
 
 COUNTER = """---@class KeyCounter : ScriptInstance
 local KeyCounter = { properties = {} }
@@ -77,7 +75,6 @@ async def test_escape_in_the_focused_game_view_reaches_the_game(ed: Editor):
         ed.check(ids, "the editor's X window")
         xdo(ed, "windowfocus", "--sync", ids[-1])
         await ed.call("wait", frames=6)
-        await asyncio.sleep(0.2)
 
         await press(ed, "Escape")
         ed.check_eq((await keys(ed))["escape"], 1, "the game read Escape")

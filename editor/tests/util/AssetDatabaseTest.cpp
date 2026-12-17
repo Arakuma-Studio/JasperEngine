@@ -491,6 +491,7 @@ TEST_F(AssetDatabaseTest, RefreshSeesRemovedFiles){
 TEST_F(AssetDatabaseTest, RefreshSeesMovedFiles){
     project.write("a.prefab", prefab(assetDatabaseGuidA));
     open();
+    database.waitForBackgroundWork();
     std::filesystem::rename(project.file("a.prefab"), project.file("moved/a.prefab"));
     const std::vector<AssetDatabaseChange> changes = database.refresh();
     ASSERT_EQ(changes.size(), 1u);
@@ -688,6 +689,7 @@ TEST_F(AssetDatabaseTest, MoveAssetsKeepsTheGuids){
     project.write("dir/a.prefab", prefab(assetDatabaseGuidA));
     project.write("dir/b.prefab", prefab(assetDatabaseGuidB));
     open();
+    database.waitForBackgroundWork();
     std::filesystem::rename(project.file("dir"), project.file("other"));
     const std::vector<AssetDatabaseChange> changes = database.moveAssets(project.path() / "dir", project.path() / "other");
     EXPECT_EQ(count(changes, AssetDatabaseChange::Type::Moved), 2u);
@@ -698,6 +700,7 @@ TEST_F(AssetDatabaseTest, MoveAssetsKeepsTheGuids){
 TEST_F(AssetDatabaseTest, RenamingAwayFromAnAssetTypeRemovesTheAsset){
     project.write("a.prefab", prefab(assetDatabaseGuidA));
     open();
+    database.waitForBackgroundWork();
     std::filesystem::rename(project.file("a.prefab"), project.file("a.bak"));
     const std::vector<AssetDatabaseChange> changes = database.moveAssets(project.path() / "a.prefab", project.path() / "a.bak");
     ASSERT_EQ(changes.size(), 1u);
@@ -759,6 +762,7 @@ TEST_F(AssetDatabaseTest, ImportingACopyGivesItANewGuidAndRedoRepeatsIt){
 TEST_F(AssetDatabaseTest, ImportingAFileWhoseTwinIsGoneTreatsItAsMoved){
     project.write("a.prefab", prefab(assetDatabaseGuidA));
     open();
+    database.waitForBackgroundWork();
     std::filesystem::rename(project.file("a.prefab"), project.file("b.prefab"));
     const std::vector<AssetDatabaseChange> changes = database.importAssets(project.path() / "b.prefab");
     ASSERT_EQ(changes.size(), 1u);

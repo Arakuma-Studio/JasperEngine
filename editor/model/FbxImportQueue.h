@@ -51,9 +51,13 @@ namespace jasperengine::editor {
         FbxImportQueue(const FbxImportQueue&) = delete;
         FbxImportQueue& operator=(const FbxImportQueue&) = delete;
 
+        // Why a file is queued: asked for (a load, a reimport, a change, a setting), or only checked
+        // for a change (the open scenes' models, every second): a check is no import until it finds one
+        enum class Cause { Request, Check };
         // Any thread. A file whose last conversion failed is skipped until it changes, unless forced.
-        void request(const std::filesystem::path& fbx, bool force = false);
-        // Queued or converting
+        void request(const std::filesystem::path& fbx, bool force = false, Cause cause = Cause::Request);
+        // Queued or converting, but not while it is only being checked (a check counts once it finds
+        // that the file needs converting; a request counts at once)
         bool isPending(const std::filesystem::path& fbx) const;
         // Its last conversion failed and the FBX has not changed since
         bool hasFailed(const std::filesystem::path& fbx) const;
@@ -94,6 +98,7 @@ namespace jasperengine::editor {
         std::condition_variable ended; // a conversion ended
         std::map<std::filesystem::path, bool> queued;
         std::set<std::filesystem::path> running;
+        std::set<std::filesystem::path> checking; // queued or running only as a check that found nothing yet
         std::map<std::filesystem::path, Stamp> failures;
         Progress counts;
         bool announced = false;

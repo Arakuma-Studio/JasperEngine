@@ -109,6 +109,9 @@ TEST(ActionPreviewSnapshotTest, LastWriteWins) {
 
     commandWrite(target, ComponentType::Transform, "position", [&]() { actionPreviewSnapshotTransformOf(scene, target).position = Vector3(1, 0, 0); });
     commandWrite(target, ComponentType::Transform, "position", [&]() { actionPreviewSnapshotTransformOf(scene, target).position = Vector3(2, 0, 0); });
+    snapshot.restore(&scene);
+    EXPECT_EQ(actionPreviewSnapshotTransformOf(scene, target).position, Vector3(2, 0, 0));
+
     // an undo writes the value back the same way
     commandWrite(target, ComponentType::Transform, "position", [&]() { actionPreviewSnapshotTransformOf(scene, target).position = Vector3(1, 0, 0); });
 

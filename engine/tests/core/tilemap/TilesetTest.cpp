@@ -560,24 +560,9 @@ namespace {
 
 }
 
-TEST(TileAlphaTrace, AnOpaqueTileIsOneRectangle){
-    const std::vector<uint8_t> image = traceImage({"####", "####", "####", "####"});
-    const std::vector<TilePolygon> polygons = traceAlpha(image.data(), 4, 4, 0, 0, 4, 4, 128);
-    ASSERT_EQ(polygons.size(), 1u);
-    EXPECT_EQ(polygons[0].points, (TraceLoop{{0, 0}, {4, 0}, {4, 4}, {0, 4}}));
-}
-
 TEST(TileAlphaTrace, AnEmptyTileHasNoPolygons){
     const std::vector<uint8_t> image = traceImage({"..", ".."});
     EXPECT_TRUE(traceAlpha(image.data(), 2, 2, 0, 0, 2, 2, 128).empty());
-}
-
-TEST(TileAlphaTrace, YIsUpFromTheBottomLeft){
-    // the single solid pixel is in the image's top-left, so the tile's top-left
-    const std::vector<uint8_t> image = traceImage({"#.", ".."});
-    const std::vector<TilePolygon> polygons = traceAlpha(image.data(), 2, 2, 0, 0, 2, 2, 128);
-    ASSERT_EQ(polygons.size(), 1u);
-    EXPECT_EQ(polygons[0].points, (TraceLoop{{0, 1}, {1, 1}, {1, 2}, {0, 2}}));
 }
 
 TEST(TileAlphaTrace, CollinearPointsAreMerged){

@@ -680,14 +680,6 @@ TextureAlphaBorder editor::Stream::stringToTextureAlphaBorder(const std::string&
     return StreamSchema::textureAlphaBorder().fromString(str);
 }
 
-std::string editor::Stream::anchorPresetToString(AnchorPreset preset) {
-    return StreamSchema::anchorPreset().toString(preset);
-}
-
-AnchorPreset editor::Stream::stringToAnchorPreset(const std::string& str) {
-    return StreamSchema::anchorPreset().fromString(str);
-}
-
 std::string editor::Stream::materialAlphaModeToString(MaterialAlphaMode mode) {
     return StreamSchema::materialAlphaMode().toString(mode);
 }
@@ -734,14 +726,6 @@ std::string editor::Stream::materialLightingToString(MaterialLighting mode) {
 
 MaterialLighting editor::Stream::stringToMaterialLighting(const std::string& str) {
     return StreamSchema::materialLighting().fromString(str);
-}
-
-std::string editor::Stream::lightShadingToString(LightShading shading) {
-    return StreamSchema::lightShading().toString(shading);
-}
-
-LightShading editor::Stream::stringToLightShading(const std::string& str) {
-    return StreamSchema::lightShading().fromString(str);
 }
 
 void editor::Stream::encodeComponentShaderLibrary(YAML::Node& node, const std::vector<std::pair<std::string, Texture>>& textures,
@@ -958,14 +942,6 @@ ScriptPropertyType editor::Stream::stringToScriptPropertyType(const std::string&
     return StreamSchema::scriptPropertyType().fromString(str);
 }
 
-std::string editor::Stream::particleEmitterShapeToString(ParticleEmitterShape shape) {
-    return StreamSchema::particleEmitterShape().toString(shape);
-}
-
-ParticleEmitterShape editor::Stream::stringToParticleEmitterShape(const std::string& str) {
-    return StreamSchema::particleEmitterShape().fromString(str);
-}
-
 namespace {
 
 std::string terrainBrushModeToString(editor::TerrainBrushMode mode) {
@@ -982,10 +958,6 @@ std::string terrainBrushFalloffToString(editor::TerrainBrushFalloff falloff) {
 
 } // namespace
 
-std::string editor::Stream::layoutGroupTypeToString(LayoutGroupType type) {
-    return StreamSchema::layoutGroupType().toString(type);
-}
-
 std::string editor::Stream::canvasGroupRenderModeToString(CanvasGroupRenderMode mode) {
     return mode == CanvasGroupRenderMode::FLATTEN ? "FLATTEN" : "PER_ELEMENT";
 }
@@ -994,26 +966,6 @@ CanvasGroupRenderMode editor::Stream::stringToCanvasGroupRenderMode(const std::s
     std::string upper = str;
     std::transform(upper.begin(), upper.end(), upper.begin(), [](unsigned char c){ return (char)std::toupper(c); });
     return upper == "FLATTEN" ? CanvasGroupRenderMode::FLATTEN : CanvasGroupRenderMode::PER_ELEMENT;
-}
-
-LayoutGroupType editor::Stream::stringToLayoutGroupType(const std::string& str) {
-    return StreamSchema::layoutGroupType().fromString(str);
-}
-
-std::string editor::Stream::scrollbarTypeToString(ScrollbarType type) {
-    return StreamSchema::scrollbarType().toString(type);
-}
-
-ScrollbarType editor::Stream::stringToScrollbarType(const std::string& str) {
-    return StreamSchema::scrollbarType().fromString(str);
-}
-
-std::string editor::Stream::progressbarTypeToString(ProgressbarType type) {
-    return StreamSchema::progressbarType().toString(type);
-}
-
-ProgressbarType editor::Stream::stringToProgressbarType(const std::string& str) {
-    return StreamSchema::progressbarType().fromString(str);
 }
 
 std::string editor::Stream::scalingModeToString(Scaling mode) {
@@ -1040,22 +992,6 @@ editor::WindowMode editor::Stream::stringToWindowMode(const std::string& str) {
     return StreamSchema::windowMode().fromString(str);
 }
 
-std::string editor::Stream::lightTypeToString(LightType type) {
-    return StreamSchema::lightType().toString(type);
-}
-
-LightType editor::Stream::stringToLightType(const std::string& str) {
-    return StreamSchema::lightType().fromString(str);
-}
-
-std::string editor::Stream::fogTypeToString(FogType type) {
-    return StreamSchema::fogType().toString(type);
-}
-
-FogType editor::Stream::stringToFogType(const std::string& str) {
-    return StreamSchema::fogType().fromString(str);
-}
-
 static std::string shadowQualityToString(ShadowQuality quality) {
     return editor::StreamSchema::shadowQuality().toString(quality);
 }
@@ -1078,22 +1014,6 @@ std::string editor::Stream::lightStateToString(LightState state) {
 
 LightState editor::Stream::stringToLightState(const std::string& str) {
     return StreamSchema::lightState().fromString(str);
-}
-
-std::string editor::Stream::audioSourceStateToString(AudioSourceState state) {
-    return StreamSchema::audioSourceState().toString(state);
-}
-
-AudioSourceState editor::Stream::stringToAudioSourceState(const std::string& str) {
-    return StreamSchema::audioSourceState().fromString(str);
-}
-
-std::string editor::Stream::uiDocumentRenderModeToString(UIDocumentRenderMode mode) {
-    return StreamSchema::uiDocumentRenderMode().toString(mode);
-}
-
-UIDocumentRenderMode editor::Stream::stringToUIDocumentRenderMode(const std::string& str) {
-    return StreamSchema::uiDocumentRenderMode().fromString(str);
 }
 
 FluidOutput editor::Stream::stringToFluidOutput(const std::string& str) {
@@ -1138,14 +1058,6 @@ std::string editor::Stream::latticeMaskChannelToString(LatticeMaskChannel mask) 
 
 LatticeMaskChannel editor::Stream::stringToLatticeMaskChannel(const std::string& str) {
     return StreamSchema::latticeMaskChannel().fromString(str);
-}
-
-std::string editor::Stream::audioSourceAttenuationToString(AudioSourceAttenuation attenuation) {
-    return StreamSchema::audioSourceAttenuation().toString(attenuation);
-}
-
-AudioSourceAttenuation editor::Stream::stringToAudioSourceAttenuation(const std::string& str) {
-    return StreamSchema::audioSourceAttenuation().fromString(str);
 }
 
 std::string editor::Stream::uiEventStateToString(UIEventState state) {

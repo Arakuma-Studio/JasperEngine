@@ -30,13 +30,14 @@ async def setup(ed: Editor) -> dict:
     made = await ed.call("create_scene", name="FogDoctor", type="3D", path="scenes/FogDoctor")
     S["scene"] = made["scene"]["id"]
     await ed.call("select_scene", scene=S["scene"])
-    ground = await ed.call("create_entity", scene=S["scene"], type="plane", name="Ground")
-    await ed.call("set_transform", scene=S["scene"], entity=ground["entity_id"], scale=[50, 1, 50])
+    await ed.call("create_entity", scene=S["scene"], type="plane", name="Ground", scale=[50, 1, 50])
     S["sun"] = (await ed.call("create_entity", scene=S["scene"], type="directional_light", name="Sun"))["entity_id"]
     # the main camera the opacity is estimated along: 2 m up, looking at the origin
     camera = (await ed.call("create_entity", scene=S["scene"], type="camera", name="Main Camera", position=[0, 2, 10]))["entity_id"]
     await ed.call("set_main_camera", scene=S["scene"], entity=camera)
     S["fog"] = (await ed.call("create_entity", scene=S["scene"], type="fog", name="Fog"))["entity_id"]
+    # Diagnostics need the render pass data, independent of the number of pixels drawn.
+    await ed.call("configure_game_view", resolution="320x180")
     # no light shafts: whether the sun's shadow map draws is not what these tests are about
     await set_fog(ed, type="height", volumetric=True, attenuationDistance=120.0, maximumHeight=40.0, lightShafts=False)
     return S
@@ -47,10 +48,8 @@ async def set_fog(ed: Editor, **values):
 
 
 async def info(ed: Editor, view: str = "game") -> dict:
-    """What the view ran, after it drew a few frames."""
-    await ed.screenshot(view)
-    await ed.call("wait", frames=4)
-    await ed.screenshot(view)
+    """One capture waits for the view to be visible, loaded and rendered."""
+    await ed.screenshot(view, max_width=64)
     return await ed.call("get_atmosphere_info", scene=S["scene"], view=view)
 
 
@@ -100,9 +99,9 @@ async def test_opacity_round_trip(ed: Editor):
 async def test_local_volumes_need_the_volumetric_fog(ed: Editor):
     ed.require_tools("create_entity", "get_atmosphere_info")
     s = await setup(ed)
-    volume = (await ed.call("create_entity", scene=s["scene"], type="local_volumetric_fog", name="Cave Mist"))["entity_id"]
+    volume = (await ed.call("create_entity", scene=s["scene"], type="local_volumetric_fog",
+                            name="Cave Mist", position=[0, 1, -4]))["entity_id"]
     s["volume"] = volume
-    await ed.call("set_transform", scene=s["scene"], entity=volume, position=[0, 1, -4])
     await set_fog(ed, volumetric=False)
     got = await info(ed)
     needs = diagnostic(ed, got, "volumetric_needs_height")
@@ -114,8 +113,8 @@ async def test_local_volumes_need_the_volumetric_fog(ed: Editor):
     ed.check("volumetric_needs_height" not in codes(got), f"fixed: {got['diagnostics']}")
 
     # a volume past the volumetric distance is culled, and says why
-    far = (await ed.call("create_entity", scene=s["scene"], type="local_volumetric_fog", name="Far Mist"))["entity_id"]
-    await ed.call("set_transform", scene=s["scene"], entity=far, position=[0, 1, -400])
+    far = (await ed.call("create_entity", scene=s["scene"], type="local_volumetric_fog",
+                            name="Far Mist", position=[0, 1, -400]))["entity_id"]
     got = await info(ed)
     ed.check_in("volume_culled", codes(got, far), f"the far volume: {got['diagnostics']}")
     ed.check("volume_culled" not in codes(got, volume), "the near one is drawn")

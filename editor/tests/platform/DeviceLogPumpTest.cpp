@@ -10,13 +10,13 @@
 #include "support/EditorTestSupport.h"
 
 #include "Out.h"
+#include "jobs/Primitives.h"
 #include "platform/DeviceLogPump.h"
 #include "platform/DeviceRunner.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -101,24 +101,23 @@ TEST(DeviceLogPump, DropsAboveTheRateAndSaysHowMany) {
 }
 
 TEST(DeviceLogPump, ItsThreadHandsLinesOnWithoutTicks) {
-    std::mutex mutex;
+    jobs::Event delivered;
+    const auto caller = std::this_thread::get_id();
+    bool fromWorker = true;
     std::vector<DeviceLogLine> got;
     DeviceLogPump pump([&](std::vector<DeviceLogLine>&& batch) {
-        std::lock_guard<std::mutex> lock(mutex);
+        if (std::this_thread::get_id() == caller) fromWorker = false;
         got.insert(got.end(), batch.begin(), batch.end());
+        if (got.size() == 2) delivered.set();
     });
     pump.start();
     pump.push(LogLevel::Warn, "one");
     pump.push(LogLevel::Error, "two");
-    // the state, not the time: until the pump's thread handed both on
-    for (int i = 0; i < 500; i++) {
-        {
-            std::lock_guard<std::mutex> lock(mutex);
-            if (got.size() == 2) break;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    // Bound a stalled worker. stop() flushes leftovers on this thread after the join.
+    const bool beforeStop = delivered.waitFor(5000);
     pump.stop();
+    EXPECT_TRUE(beforeStop);
+    EXPECT_TRUE(fromWorker);
     ASSERT_EQ(got.size(), 2u);
     EXPECT_EQ(got[1].level, LogLevel::Error);
 }

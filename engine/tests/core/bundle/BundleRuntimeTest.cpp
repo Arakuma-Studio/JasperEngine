@@ -15,6 +15,7 @@
 #include "bundle/BundleCatalog.h"
 #include "bundle/BundleCatalogFile.h"
 #include "bundle/BundleRuntime.h"
+#include "bundle/BundleSigning.h"
 #include "bundle/BundleSources.h"
 #include "bundle/BundleState.h"
 #include "bundle/Bundles.h"
@@ -30,9 +31,11 @@
 #include "script/DataAsset.h"
 #include "script/LuaContentViews.h"
 #include "support/AllocationCounter.h"
+#include "support/JobsTestUtil.h"
 #include "texture/CookedTextures.h"
 #include "thread/MainThreadQueue.h"
 #include "thread/ResourceProgress.h"
+#include "util/Sha256.h"
 
 #include "TempDir.h"
 #include "TestSystem.h"
@@ -48,7 +51,6 @@
 #include <memory>
 #include <random>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace BundleRuntimeTest_cpp {
@@ -193,17 +195,10 @@ namespace {
         return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     }
 
-    // the frames of a running game, as far as a mount sees them: what jobs::postToMain queued (the
-    // start of a frame), then MainThreadQueue (before onUpdate); false when `done` never held
-    bool pumpUntil(const std::function<bool()>& done) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-        while (!done()) {
-            if (std::chrono::steady_clock::now() > deadline) return false;
-            jobs::drainMainQueue();
-            MainThreadQueue::drain();
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        return true;
+    // A verified mount applies at frame start and calls back before onUpdate.
+    void advanceMountFrame() {
+        jobs::drainMainQueue();
+        MainThreadQueue::drain();
     }
 
     BundleMountOptions whenMountedOption() {
@@ -556,15 +551,14 @@ TEST_F(BundleRuntimeTest, MountCallsBackOnTheMainThreadQueue) {
     writeBundle("later.jbundle", spec("later", 200, {{"assets/later.txt", "later"}}));
     bool called = false;
     BundleMountResult got;
+    testsupport::SingleBackgroundSlot background;
     Bundles::mount("data://bundles/later.jbundle", {}, [&](const BundleMountResult& result) {
         called = true;
         got = result;
     });
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (!called && std::chrono::steady_clock::now() < deadline) {
-        MainThreadQueue::drain();
-        if (!called) std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
+    background.drain();
+    EXPECT_FALSE(called);
+    MainThreadQueue::drain();
     ASSERT_TRUE(called);
     EXPECT_FALSE(got.error) << got.error.message;
     EXPECT_EQ(content("asset://later.txt"), "later");
@@ -576,10 +570,9 @@ TEST_F(BundleRuntimeTest, MountCallsBackOnTheMainThreadQueue) {
         called = true;
         got = result;
     });
-    while ((!called || !refused) && std::chrono::steady_clock::now() < deadline) {
-        MainThreadQueue::drain();
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
+    background.drain();
+    MainThreadQueue::drain();
+    EXPECT_TRUE(called);
     EXPECT_TRUE(refused) << "a file that is not there cannot be opened";
     EXPECT_EQ(got.error.code, "not_in_bundle_directory");
 }
@@ -662,6 +655,57 @@ TEST_F(BundleRuntimeTest, AnEntryThatFailsItsHashMarksTheBundleCorrupt) {
     EXPECT_EQ(content("asset://y.txt"), "fine");
 }
 
+TEST_F(BundleRuntimeTest, MountingACompressedCopyKeepsTheSharedLuaModule) {
+    const std::string path = "lua/shared/Popup.lua";
+    const std::string source = "local M = {} function M.clear() M.ui = nil end return M";
+    BundleManifest base = baseManifest();
+    base.lua[path].sha256 = sha256Hex(source);
+    makeBuild({{path, source}}, base);
+    ASSERT_TRUE(startBundles().active);
+    LuaChunkSource initial;
+    ASSERT_NE(luaContentViews(), nullptr);
+    ASSERT_TRUE(luaContentViews()->readLua(-1, "shared/Popup.lua", initial));
+
+    TestBundleSpec game = spec("game", 200, {{path, source, true}});
+    game.manifest.lua[path].sha256 = sha256Hex(source);
+    writeBundle("game.jbundle", game);
+    const auto same = Bundles::mountNow("data://bundles/game.jbundle", whenMountedOption());
+    ASSERT_FALSE(same.error) << same.error.message;
+    EXPECT_TRUE(same.replaced.empty());
+    LuaChunkSource compressed;
+    ASSERT_TRUE(luaContentViews()->readLua(-1, "shared/Popup.lua", compressed));
+    EXPECT_NE(compressed.bundle, initial.bundle);
+    EXPECT_EQ(compressed.identity, initial.identity);
+    EXPECT_EQ(compressed.bytes, initial.bytes);
+
+    CipherKey key{};
+    ASSERT_TRUE(randomBytes(key));
+    game.ownKey = key;
+    game.manifest.buildStamp = 250;
+    writeBundle("encrypted.jbundle", game);
+    auto unlocked = whenMountedOption();
+    unlocked.key = ownKeyText(key);
+    const auto protectedCopy = Bundles::mountNow("data://bundles/encrypted.jbundle", unlocked);
+    ASSERT_FALSE(protectedCopy.error) << protectedCopy.error.message;
+    EXPECT_TRUE(protectedCopy.replaced.empty());
+    LuaChunkSource encrypted;
+    ASSERT_TRUE(luaContentViews()->readLua(-1, "shared/Popup.lua", encrypted));
+    EXPECT_NE(encrypted.bundle, compressed.bundle);
+    EXPECT_EQ(encrypted.identity, initial.identity);
+    EXPECT_EQ(encrypted.bytes, initial.bytes);
+
+    const std::string revised = "return {version=2}";
+    TestBundleSpec update = spec("game", 300, {{path, revised, true}});
+    update.manifest.lua[path].sha256 = sha256Hex(revised);
+    writeBundle("update.jbundle", update);
+    const auto changed = Bundles::mountNow("data://bundles/update.jbundle", whenMountedOption());
+    ASSERT_FALSE(changed.error) << changed.error.message;
+    EXPECT_EQ(changed.replaced, std::vector<std::string>{path});
+    LuaChunkSource latest;
+    ASSERT_TRUE(luaContentViews()->readLua(-1, "shared/Popup.lua", latest));
+    EXPECT_NE(latest.identity, initial.identity);
+}
+
 // R21: the Lua views give the newest copy, and an older bundle broken against it its own
 TEST_F(BundleRuntimeTest, LuaViewsGiveEachBundleTheCopyItRuns) {
     BundleManifest base = baseManifest();
@@ -742,6 +786,140 @@ TEST_F(BundleRuntimeTest, StartupProtectionDisablesABundleThatFailsTwoStarts) {
     EXPECT_TRUE(std::filesystem::exists(folder() / "base-fixed.jbundle"));
 }
 
+// R31: the app catches up with a download that already passed probation on the previous build.
+TEST_F(BundleRuntimeTest, AHealthyAppUpdateReleasesDownloadsItNowEmbeds) {
+    makeBuild({{"assets/menu.txt", "old"}}, baseManifest(50));
+    writeBundle("base.jbundle", spec("base", 100, {{"assets/menu.txt", "menu"}}));
+    writeBundle("extra.jbundle", spec("extra", 200, {{"assets/extra.txt", "extra"}}));
+    ASSERT_TRUE(startBundles().active);
+    ASSERT_EQ(fileStatus("base", 100), "active");
+    ASSERT_TRUE(Bundles::markHealthy());
+    BundleRuntime::end();
+
+    makeBuild({{"assets/menu.txt", "menu"}});
+    writeBundle("older.jbundle", spec("base", 80, {{"assets/menu.txt", "older"}}));
+    TestBundleSpec unsignedFile = spec("base", 60, {{"assets/menu.txt", "unsigned"}});
+    unsignedFile.signer.reset();
+    writeBundle("unsigned.jbundle", unsignedFile);
+    ASSERT_TRUE(startBundles().active);
+    ASSERT_EQ(fileStatus("base", 100), "superseded");
+    ASSERT_EQ(fileStatus("base", 80), "superseded");
+    BundleRuntime::startSceneLoaded(0.0);
+    BundleRuntime::scriptError(1.0);
+    BundleRuntime::tick(kHealthyWindowSeconds + 1.0);
+    EXPECT_TRUE(std::filesystem::exists(folder() / "base.jbundle"));
+    EXPECT_TRUE(std::filesystem::exists(folder() / "older.jbundle"));
+
+    ASSERT_TRUE(restart().active);
+    BundleRuntime::startSceneLoaded(0.0);
+    BundleRuntime::tick(kHealthyWindowSeconds - 1.0);
+    EXPECT_TRUE(std::filesystem::exists(folder() / "base.jbundle"));
+    BundleRuntime::tick(kHealthyWindowSeconds + 1.0);
+    EXPECT_FALSE(std::filesystem::exists(folder() / "base.jbundle"));
+    EXPECT_FALSE(std::filesystem::exists(folder() / "older.jbundle"));
+    EXPECT_EQ(fileStatus("base", 100), "<unknown>");
+    EXPECT_EQ(content("asset://menu.txt"), "menu");
+    EXPECT_TRUE(std::filesystem::exists(folder() / "unsigned.jbundle"));
+    EXPECT_TRUE(std::filesystem::exists(folder() / "extra.jbundle"));
+    EXPECT_EQ(content("asset://extra.txt"), "extra");
+}
+
+TEST_F(BundleRuntimeTest, AppCleanupKeepsADownloadThatArrivedDuringStartup) {
+    makeBuild({{"assets/menu.txt", "embedded"}});
+    writeBundle("old.jbundle", spec("base", 80, {{"assets/menu.txt", "older"}}));
+    writeBundle("base.jbundle", spec("base", 90, {{"assets/menu.txt", "old"}}));
+    ASSERT_TRUE(startBundles().active);
+    ASSERT_EQ(fileStatus("base", 90), "superseded");
+    writeBundle("base.jbundle", spec("base", 200, {{"assets/menu.txt", "new"}}));
+    EXPECT_FALSE(Bundles::markHealthy()) << "no bundle was on probation";
+    EXPECT_FALSE(std::filesystem::exists(folder() / "old.jbundle"));
+    ASSERT_TRUE(std::filesystem::exists(folder() / "base.jbundle"));
+    ASSERT_TRUE(restart().active);
+    EXPECT_EQ(fileStatus("base", 200), "active");
+    EXPECT_EQ(content("asset://menu.txt"), "new");
+}
+
+// Startup cleanup must not claim either a later download or a replacement already registered
+// for the next start. Both can arrive at paths previously occupied by fallback files.
+TEST_F(BundleRuntimeTest, HealthyDownloadOnlyRetiresTheFallbackItStartedWith) {
+    makeBuild({{"assets/menu.txt", "embedded"}});
+    writeBundle("old.jbundle", spec("base", 110, {{"assets/menu.txt", "old"}}));
+    writeBundle("pending.jbundle", spec("base", 120, {{"assets/menu.txt", "older"}}));
+    writeBundle("current.jbundle", spec("base", 200, {{"assets/menu.txt", "current"}}));
+    ASSERT_TRUE(startBundles().active);
+    ASSERT_EQ(fileStatus("base", 110), "superseded");
+    ASSERT_EQ(fileStatus("base", 120), "superseded");
+    ASSERT_EQ(fileStatus("base", 200), "active");
+
+    writeBundle("old.jbundle", spec("base", 300, {{"assets/menu.txt", "new"}}));
+    writeBundle("pending.jbundle", spec("base", 400, {{"assets/menu.txt", "later"}}));
+    const auto mounted = Bundles::mountNow("data://bundles/pending.jbundle", {});
+    ASSERT_FALSE(mounted.error) << mounted.error.message;
+    ASSERT_EQ(mounted.status, "pending_restart");
+    ASSERT_TRUE(Bundles::markHealthy());
+    EXPECT_TRUE(std::filesystem::exists(folder() / "old.jbundle"));
+    EXPECT_TRUE(std::filesystem::exists(folder() / "pending.jbundle"));
+    EXPECT_EQ(fileStatus("base", 400), "pending_restart");
+    EXPECT_EQ(content("asset://menu.txt"), "current");
+
+    ASSERT_TRUE(restart().active);
+    EXPECT_EQ(fileStatus("base", 300), "superseded");
+    EXPECT_EQ(fileStatus("base", 400), "active");
+    EXPECT_EQ(content("asset://menu.txt"), "later");
+    ASSERT_TRUE(Bundles::markHealthy());
+    EXPECT_FALSE(std::filesystem::exists(folder() / "old.jbundle"));
+    EXPECT_FALSE(std::filesystem::exists(folder() / "current.jbundle"));
+    EXPECT_TRUE(std::filesystem::exists(folder() / "pending.jbundle"));
+}
+
+// R25: only the Android index the player reads can supply a downloaded texture.
+TEST_F(BundleRuntimeTest, AndroidChecksTheTextureFamilyInUseBeforeMounting) {
+    struct ResetProvider {
+        ~ResetProvider() { CookedTextures::setProvider(nullptr, ""); }
+    } reset;
+    auto provider = [](const std::string&, CookedTextureEntry&) { return false; };
+    CookedTextures::setProvider(provider, "android_etc2");
+    BundleManifest base = baseManifest();
+    base.platform = "android";
+    base.textureFamilies = {"mobile", "android_etc2"};
+    makeBuild({{"assets/menu.txt", "embedded"}}, base);
+    BundleStartOptions options;
+    options.folder = folder();
+    options.engineHooks = false;
+    options.capabilities = capabilities();
+    options.capabilities->platform = "android";
+    options.capabilities->textureFamilies = base.textureFamilies;
+    ASSERT_TRUE(BundleRuntime::start(options).active);
+
+    TestBundleSpec game = spec("game", 200, {{"assets/game.txt", "game"}});
+    game.manifest.platform = "android";
+    game.manifest.textureFamilies = {"mobile"};
+    writeBundle("game.jbundle", game);
+    const std::string path = "data://bundles/game.jbundle";
+    BundleFileInfo info;
+    ASSERT_FALSE(Bundles::info(path, info));
+    EXPECT_FALSE(info.compatible);
+    EXPECT_NE(info.reason.find("android_etc2"), std::string::npos);
+    EXPECT_EQ(Bundles::mountNow(path, {}).error.code, "wrong_platform");
+    EXPECT_EQ(Bundles::mountNow(path, whenMountedOption()).error.code, "wrong_platform");
+    EXPECT_EQ(content("asset://game.txt"), "<unreadable>");
+
+    BundleRuntime::end();
+    ASSERT_TRUE(BundleRuntime::start(options).active);
+    EXPECT_EQ(statusOf("game"), "wrong_platform");
+    EXPECT_EQ(statusOf("base"), "active");
+    EXPECT_EQ(content("asset://game.txt"), "<unreadable>");
+    CookedTextures::setProvider(provider, "mobile");
+    ASSERT_FALSE(Bundles::info(path, info));
+    EXPECT_TRUE(info.compatible);
+    CookedTextures::setProvider(provider, "android_etc2");
+    game.manifest.textureFamilies.push_back("android_etc2");
+    game.manifest.buildStamp++;
+    writeBundle("both.jbundle", game);
+    ASSERT_FALSE(Bundles::mountNow("data://bundles/both.jbundle", whenMountedOption()).error);
+    EXPECT_EQ(content("asset://game.txt"), "game");
+}
+
 // R66: a signed catalog compared with what is installed; an unsigned one is refused
 TEST_F(BundleRuntimeTest, CompareReadsASignedCatalogAgainstWhatIsInstalled) {
     makeBuild({{"assets/menu.txt", "embedded"}});
@@ -764,7 +942,8 @@ TEST_F(BundleRuntimeTest, CompareReadsASignedCatalogAgainstWhatIsInstalled) {
         return out;
     };
     catalog.entries = {entry("base", 500, "1.15"), entry("mini", 300, "1.15"), entry("next", 900, "2.0"), entry("other", 100, "1.15"),
-                       entry("gamma", 400, "1.15")};
+                       entry("gamma", 400, "1.15"), entry("phone", 600, "1.15")};
+    catalog.entries.back().textureFamilies = {"mobile"};
     const std::string text = catalog.toJson();
     std::vector<uint8_t> file = encodeCatalogFile(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()), 0, CipherNonce{});
     const std::vector<uint8_t> unsignedFile = file;
@@ -780,6 +959,7 @@ TEST_F(BundleRuntimeTest, CompareReadsASignedCatalogAgainstWhatIsInstalled) {
                                                            {"mini", "up_to_date"},
                                                            {"next", "incompatible:needs_app_update"},
                                                            {"other", "not_installed"},
+                                                           {"phone", "incompatible:wrong_platform"},
                                                            {"gamma", "installed_unusable:wrong_platform"}}));
     for (const BundleCompareRow& row : rows) {
         // one download target per build, beside the file in use (R31)
@@ -798,7 +978,7 @@ TEST_F(BundleRuntimeTest, CompareReadsASignedCatalogAgainstWhatIsInstalled) {
     EXPECT_EQ(Bundles::compare(unsignedFile, rows).code, "bad_signature");
     ASSERT_TRUE(testsupport::writeTestFile(dir.path() / "catalog.jcatalog", file));
     EXPECT_FALSE(Bundles::compareFile("data://catalog.jcatalog", rows));
-    EXPECT_EQ(rows.size(), 5u);
+    EXPECT_EQ(rows.size(), 6u);
 }
 
 // R19 When Mounted: a newer base mounted while the game runs serves its copies at once (the
@@ -869,21 +1049,19 @@ TEST_F(BundleRuntimeTest, WhenMountedWaitsUntilNoLoadIsInFlight) {
 
     bool called = false;
     BundleMountResult got;
+    testsupport::SingleBackgroundSlot background;
     Bundles::mount("data://bundles/base.jbundle", whenMountedOption(), [&](const BundleMountResult& result) {
         called = true;
         got = result;
     });
-    // verified, then asked again at the start of each frame while the texture loads
-    int waitingFrames = 0;
-    EXPECT_TRUE(pumpUntil([&]() {
-        if (jobs::mainQueueSize() > 0) waitingFrames++;
-        return called || waitingFrames >= 20;
-    }));
+    background.drain();
+    for (int frame = 0; frame < 20 && !called; ++frame) advanceMountFrame();
     EXPECT_FALSE(called);
     EXPECT_EQ(content("asset://menu.txt"), "embedded");
 
     ResourceProgress::completeBuild(kBuild);
-    ASSERT_TRUE(pumpUntil([&]() { return called; }));
+    advanceMountFrame();
+    ASSERT_TRUE(called);
     EXPECT_FALSE(got.error) << got.error.message;
     EXPECT_EQ(got.status, "active");
     EXPECT_EQ(content("asset://menu.txt"), "newer");
@@ -894,7 +1072,7 @@ TEST_F(BundleRuntimeTest, WhenMountedWaitsUntilNoLoadIsInFlight) {
 TEST_F(BundleRuntimeTest, WhenMountedFallsBackToTheNextStartWhenALoadDoesNotEnd) {
     SceneManager::clearAll();
     makeBuild({{"assets/menu.txt", "embedded"}});
-    applyWaitSeconds = 0.05;
+    applyWaitSeconds = 0.0; // the load is still in flight at the first opportunity to apply
     startBundles();
     TestBundleSpec newer = spec("base", 500, {{"assets/menu.txt", "newer"}});
     newer.manifest = baseManifest(500);
@@ -904,12 +1082,16 @@ TEST_F(BundleRuntimeTest, WhenMountedFallsBackToTheNextStartWhenALoadDoesNotEnd)
 
     bool called = false;
     BundleMountResult got;
+    testsupport::SingleBackgroundSlot background;
     Bundles::mount("data://bundles/base.jbundle", whenMountedOption(), [&](const BundleMountResult& result) {
         called = true;
         got = result;
     });
-    const bool answered = pumpUntil([&]() { return called; });
+    background.drain();
+    advanceMountFrame();
+    const bool answered = called;
     ResourceProgress::completeBuild(kBuild);
+    if (!answered) advanceMountFrame(); // release a wrongly deferred callback before its captures die
     ASSERT_TRUE(answered);
     EXPECT_EQ(got.error.code, "restart_required");
     EXPECT_NE(got.error.message.find("models/huge.glb"), std::string::npos) << got.error.message;
@@ -1113,7 +1295,8 @@ TEST_F(BundleRuntimeTest, UnlockingWhenMountedAppliesTheCopiesItReplacesAtTheNex
     EXPECT_FALSE(now.error) << now.error.message;
     EXPECT_TRUE(now.applies.empty());
     EXPECT_EQ(content("asset://vip.txt"), "vip only");
-    ASSERT_TRUE(pumpUntil([&]() { return called; }));
+    advanceMountFrame();
+    ASSERT_TRUE(called);
     EXPECT_TRUE(got.replaced.empty());
     EXPECT_EQ(content("asset://shared.txt"), "embedded");
 
@@ -1128,7 +1311,8 @@ TEST_F(BundleRuntimeTest, UnlockingWhenMountedAppliesTheCopiesItReplacesAtTheNex
     EXPECT_EQ(now.applies, "next_frame");
     EXPECT_EQ(content("asset://vip.txt"), "vip only");
     EXPECT_EQ(content("asset://shared.txt"), "embedded") << "replacing what is served waits for the safe point";
-    ASSERT_TRUE(pumpUntil([&]() { return called; }));
+    advanceMountFrame();
+    ASSERT_TRUE(called);
     EXPECT_FALSE(got.error) << got.error.message;
     EXPECT_EQ(got.status, "active");
     EXPECT_EQ(got.replaced, (std::vector<std::string>{"assets/shared.txt"}));

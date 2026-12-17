@@ -15,6 +15,7 @@ from pathlib import Path
 import build_cache
 from audio_refs import TRACE_ENV, voice_lines, write_tone
 from harness import Editor, skip
+from job_result import wait_job
 
 REPO = Path(__file__).resolve().parents[3]
 CI = True
@@ -87,10 +88,8 @@ async def test_a_prebuilt_player_plays_the_editors_picks(ed: Editor):
     runtime = await build_cache.player_runtime(ed, "glcore", "release")
     out = ed.scratch.root / "export-events"
     await ed.console_since(limit=500)
-    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
-    while job["status"] == "running":
-        await asyncio.sleep(2)
-        job = await ed.call("get_job", job_id=job["job_id"])
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt")
+    job = await wait_job(ed, job)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     ed.check_eq(job["result"]["player_id"], runtime.name, f"{job}")
 

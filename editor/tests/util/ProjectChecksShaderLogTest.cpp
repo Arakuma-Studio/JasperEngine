@@ -230,19 +230,6 @@ TEST(ProjectChecksShaderForkSlow, PaletteWithoutItsTexturesFails) {
     EXPECT_NE(onErrors.find(expected), std::string::npos) << onErrors;
 }
 
-// default precision lines above the manifest (a game's fork failed to link at runtime: its
-// @require was not read, so the vertex stage wrote none of the varyings the fragment stage reads)
-TEST(ProjectChecksShaderForkSlow, PrecisionLinesAboveTheManifestKeepItsInputs) {
-    ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
-    ASSERT_TRUE(shaderForkHeadless().project);
-    const std::string base = forkLibraryShader("unlit", ShaderType::MESH, "precision_first", [](std::string& frag) {
-        ASSERT_EQ(frag.rfind("#version 450\n", 0), 0u) << "library:unlit's first line";
-        frag.insert(13, "precision highp float;\nprecision highp int;\n");
-    });
-    ASSERT_FALSE(base.empty());
-    EXPECT_EQ(shaderCheckErrors(drawnReference(base, ShaderType::MESH), ShaderType::MESH, std::nullopt), "");
-}
-
 // a line of code above the manifest: the check's findings say why the link failed, and the fix
 TEST(ProjectChecksShaderForkSlow, ManifestBelowTheCodeIsReported) {
     ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";

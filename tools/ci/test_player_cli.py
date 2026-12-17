@@ -110,23 +110,23 @@ def fresh_copy(source: Path, target: Path) -> Path:
 class Xvfb:
     """A virtual X server for the players (--headless keeps the GPU device: D9)."""
 
-    def __init__(self, display: str = ":97"):
-        self.display = display
-        self.process = None
-
     def __enter__(self):
+        self.process = None
         if os.environ.get("DISPLAY"):
             return self
-        self.process = subprocess.Popen(["Xvfb", self.display, "-screen", "0", "1600x900x24"],
-                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        os.environ["DISPLAY"] = self.display
-        time.sleep(1)
+        # The helper reports a free display once ready and keeps it until we close stdin.
+        self.process = subprocess.Popen([REPO / "tools/with-xvfb.sh", "sh", "-c", 'echo "$DISPLAY"; cat >/dev/null'],
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        display = self.process.stdout.readline().strip()
+        if not display:
+            self.process.communicate()
+            raise Failure(f"with-xvfb.sh gave no display (exit {self.process.returncode})")
+        os.environ["DISPLAY"] = display
         return self
 
     def __exit__(self, *exc):
         if self.process:
-            self.process.terminate()
-            self.process.wait(timeout=10)
+            self.process.communicate()
             os.environ.pop("DISPLAY", None)
 
 
@@ -202,8 +202,7 @@ def check_linux(args, players: Path, out: Path) -> None:
               ", ".join(f"{b} {h[:12]}" for b, h in sorted(hashes.items())))
 
         # R19: bad options exit 2, content of another player 5
-        backend = backends[0]
-        exe = Path(lines(build(args.editor, players, project, out / f"linux-{backend}", "linux", "--backend", backend), "executable")[0])
+        exe = executables[backends[0]]
         bad = run([exe, "--quit-after", "zero"], cwd=exe.parent, check=False, timeout=60)
         if bad.returncode != 2:
             raise Failure(f"--quit-after zero exited {bad.returncode}, not 2")

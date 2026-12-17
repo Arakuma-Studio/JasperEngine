@@ -12,11 +12,10 @@ Stop collects the Play's Lua garbage. Shared Script Modules (#565) make require(
 script's file its class, reloaded once.
 """
 
-import asyncio
 import os
 import re
 
-from harness import Editor
+from harness import Editor, over_budget
 
 CI = True
 EDITOR = {"create": True, "name": "Script Reload CI"}
@@ -27,12 +26,14 @@ COUNTER = """local Counter = {{ properties = {{ {{ name = "step", type = "int", 
 
 function Counter:init()
     self.count = 0
+    self.updates = 0
     reloadInits = (reloadInits or 0) + 1
     RegisterEngineEvent(self, "onUpdate")
 end
 
 function Counter:onUpdate()
     self.count = self.count + {add}
+    self.updates = self.updates + 1
 end
 {extra}
 return Counter
@@ -84,14 +85,14 @@ async def count(ed: Editor) -> int:
     return await lua(ed, "return script('Counter', 'Counter', 'Reload').count")
 
 
-async def rising_by(ed: Editor) -> int:
-    """How much the count grows per frame now"""
-    a = await count(ed)
+async def check_increment(ed: Editor, step: int):
+    # Read the count and update number together. The game keeps running between MCP calls.
+    code = "local c = script('Counter', 'Counter', 'Reload'); return c.count, c.updates"
+    before, first = (await ed.call("eval_lua", code=code))["values"]
     await ed.call("wait", frames=4)
-    b = await count(ed)
-    ed.check(b > a, f"the count rises ({a} -> {b})")
-    # the frames between the two reads are not exact: the step divides the growth
-    return b - a
+    after, last = (await ed.call("eval_lua", code=code))["values"]
+    ed.check(last > first, f"the script ran ({first} -> {last})")
+    ed.check_eq(after - before, (last - first) * step, f"each update adds {step}")
 
 
 async def start(ed: Editor, policy: str = "reload"):
@@ -108,7 +109,7 @@ async def start(ed: Editor, policy: str = "reload"):
 
 async def test_reload_keeps_the_instance_and_runs_the_new_code(ed: Editor):
     s = await start(ed)
-    ed.check_eq((await rising_by(ed)) % 1, 0, "the old code adds 1 per frame")
+    await check_increment(ed, 1)
     before = await count(ed)
     inits = await lua(ed, "return reloadInits")
 
@@ -118,8 +119,7 @@ async def test_reload_keeps_the_instance_and_runs_the_new_code(ed: Editor):
     ed.check(reloaded, f"Counter.lua reloaded: {r}")
     ed.check_eq(reloaded[0]["instances"], 1, "one live instance")
     ed.check(await count(ed) >= before, "the count is kept (the same instance)")
-    step = await rising_by(ed)
-    ed.check(step >= 10 and step % 10 == 0, f"the new code adds 10 per frame (rose by {step})")
+    await check_increment(ed, 10)
     ed.check_eq(await lua(ed, "return reloadHooks"), 1, "onReload ran once")
     ed.check_eq(await lua(ed, "return reloadInits"), inits, "init did not run again")
     lines = [e["message"] for e in await ed.console_since(None, limit=1000) if "Counter reloaded" in e.get("message", "")]
@@ -131,7 +131,7 @@ async def test_broken_file_keeps_the_old_code(ed: Editor):
     s = await start(ed)
     await ed.call("write_file", path=s["path"], content=COUNTER.format(add=10, extra=""))
     await ed.call("reload_scripts", paths=[s["path"]], language="lua")
-    ed.check_eq((await rising_by(ed)) % 10, 0, "the new code runs")
+    await check_increment(ed, 10)
 
     r = await ed.call_raw("write_file", {"path": s["path"], "content": BROKEN})
     r = await ed.call("reload_scripts", paths=[s["path"]], language="lua")
@@ -141,8 +141,7 @@ async def test_broken_file_keeps_the_old_code(ed: Editor):
     status = await ed.call("get_script_status")
     ed.check_eq(status["lua"]["state"], "error", f"the Lua status: {status['lua']}")
     ed.check(any(f.get("line") == 3 for f in status["lua"]["findings"]), f"findings carry the line: {status['lua']}")
-    step = await rising_by(ed)
-    ed.check(step % 10 == 0, f"the old code (adds 10) keeps running (rose by {step})")
+    await check_increment(ed, 10)
     console = await ed.call("read_console", limit=200, types=["error"])
     located = [e for e in console["entries"] if any(l["file"].endswith("Counter.lua") and l["line"] == 3 for l in e.get("locations", []))]
     ed.check(located, "the Console error has its location (path:line)")
@@ -159,25 +158,18 @@ async def test_external_save_reloads_within_the_budget(ed: Editor):
     """Another program saves the file: the watcher delivers it, the game runs the new code
     within 300 ms of the save ([Script Reload] ... ms after the save)."""
     s = await start(ed)
-    await ed.console_since(None, limit=1)
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
     path = ed.project / s["path"]
     temp = path.with_name(path.name + ".tmp")
     temp.write_text(COUNTER.format(add=10, extra=""))
     os.replace(temp, path)
-    timings = []
-    for _ in range(40):
-        await ed.call("wait", frames=2)
-        for e in await ed.console_since(None, limit=1000):
-            m = re.search(r"\[Script Reload\] Reloaded Counter\.lua .*?([0-9.]+) ms after the save", e.get("message", ""))
-            if m:
-                timings.append(float(m.group(1)))
-        if timings:
-            break
-    ed.check(timings, "the watcher's change reloaded the script")
-    slack = float(os.environ.get("JASPER_TEST_PERF_SLACK", "2"))
-    ed.check(timings[0] <= 300 * slack, f"save to new code {timings[0]} ms (budget 300 ms, slack {slack})")
-    step = await rising_by(ed)
-    ed.check(step % 10 == 0, f"the new code runs (rose by {step})")
+    log = await ed.call("wait_for_log", since=cursor, contains="[Script Reload] Reloaded Counter.lua")
+    timings = [float(m.group(1)) for e in log.get("entries", [])
+               if (m := re.search(r"([0-9.]+) ms after the save", e["message"]))]
+    ed.check(timings, f"the watcher reloaded the script: {log}")
+    over = over_budget("save to new code", {"Counter.lua": timings[0]}, 300, unit="ms")
+    ed.check(not over, f"over budget: {over}")
+    await check_increment(ed, 10)
     await ed.call("play", action="stop")
 
 
@@ -186,11 +178,11 @@ async def test_reload_after_stopping_play_defers(ed: Editor):
     path = ed.project / s["path"]
     # content no earlier call wrote, after the last call's write window (a file stamped while a
     # writing tool ran is that tool's, not an external change)
-    await asyncio.sleep(0.05)
+    await ed.call("get_play_state")
     path.write_text(COUNTER.format(add=7, extra="-- edited while playing\n"))
     deferred = None
     seen = []
-    for _ in range(20):
+    for _ in range(120):
         r = await ed.call_raw("get_play_state")
         changes = (r.structured or {}).get("external_changes") or {}
         if changes:
@@ -199,16 +191,13 @@ async def test_reload_after_stopping_play_defers(ed: Editor):
             deferred = deferred or changes.get("deferred")
             if deferred:
                 break
-        await asyncio.sleep(0.2)
     if not deferred:
         synced = await ed.call_raw("sync_files", {"paths": [s["path"]], "full": False})
         status = await ed.call_raw("editor_status")
         ed.fail(f"external_changes.deferred says the script waits for Play to stop: seen {seen}; sync_files "
                 f"{synced.text[:600]} {synced.structured}; file_watcher {(status.structured or {}).get('file_watcher')}; "
                 f"settings {(await ed.call('get_script_status'))['settings']}")
-    ed.check_eq((await rising_by(ed)) % 1, 0, "the old code runs")
-    step = await rising_by(ed)
-    ed.check(step < 7 * 4, f"still the old code: +1 per frame, not +7 (rose by {step})")
+    await check_increment(ed, 1)
     await ed.call("play", action="stop")
     await ed.call("set_script_settings", changes_while_playing="reload")
 

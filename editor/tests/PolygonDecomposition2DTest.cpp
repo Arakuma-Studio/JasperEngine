@@ -16,8 +16,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace PolygonDecomposition2DTest_cpp {
@@ -447,8 +449,17 @@ namespace {
     // the input's area: the pieces are the outline, not a simplification of it
     void expectFaithful(const Polygon& input, const Decomposition2D& result, double tolerance, const char* what) {
         ASSERT_TRUE(result.error.empty()) << what << ": " << result.error;
+        // A retained vertex has zero distance to its own piece. Only points removed
+        // by decomposition need a distance check against the entire outline.
+        std::set<std::pair<float, float>> vertices;
+        for (const Polygon& piece : result.pieces) {
+            for (const Vector2& v : piece) {
+                if (std::isfinite(v.x) && std::isfinite(v.y)) vertices.emplace(v.x, v.y);
+            }
+        }
         double maxDeviation = 0.0;
         for (const Vector2& v : input) {
+            if (vertices.contains({v.x, v.y})) continue;
             double d = 1e300;
             for (const Polygon& piece : result.pieces) d = std::min(d, distanceToPiece(v, piece));
             maxDeviation = std::max(maxDeviation, d);

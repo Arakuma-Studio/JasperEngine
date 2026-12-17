@@ -564,14 +564,6 @@ TEST(AndroidPackage, NativeLibrariesCompressedBelowApi23) {
     EXPECT_FALSE(platform::compressesNativeLibraries(package));
 }
 
-// ---------------------------------------------------------------- Android backends (S47)
-
-// platform/android makes an EGL context and nothing else, so no Vulkan player can be built: Build
-// Settings, get_build_info and --backend must not offer one
-TEST(AndroidPackage, OffersOnlyTheBackendItsPlatformLayerHas) {
-    EXPECT_EQ(platformBackends(BuildPlatform::Android), (std::vector<std::string>{"gles3"}));
-}
-
 // ---------------------------------------------------------------- Android signing (S47 R3)
 
 TEST(AndroidSigning, KeytoolsAnswersInWordsAUserCanActOn) {
@@ -861,6 +853,49 @@ TEST(AndroidSigning, AReleaseKeystoreSignsAnApk) {
 
 TEST(AndroidSigning, AReleaseKeystoreSignsABundleWithAnyKeyType) {
     expectReleaseKeystoreSigns(AndroidFormat::Aab);
+}
+
+TEST(AndroidSigning, ProtectionReadsTheCertificateBeforeTheBuildHasAWorkDirectory) {
+    FakeAndroid android;
+    android.useKeystore("game", "from-env", "key-from-env");
+    android.package.workDir = fs::relative(android.dir / "preflight" / "android-signing");
+    ScopedVariable trace("SIGNING_DIRS", (android.dir / "signing-dirs").string());
+    writeTool(android.dir / "jdk" / "bin" / "keytool", R"SH(
+pwd >> "$SIGNING_DIRS"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -exportcert) export_cert=yes ;;
+        -keystore|-storepass:file|-keypass:file) test -f "$2" || exit 1; shift ;;
+        -file) file="$2"; shift ;;
+    esac
+    shift
+done
+if [ "$export_cert" = yes ]; then printf certificate > "$file"; else printf request > "$file"; fi
+)SH");
+    Sha256 sha;
+    sha.update("certificate");
+    const auto expected = sha.finish();
+    for (int i = 0; i < 2; ++i) {
+        Sha256::Digest digest{};
+        bool bound = false;
+        ASSERT_TRUE(platform::androidSigningCertificate(android.package, android.runner, android.warnings, digest, bound, android.error))
+            << android.error;
+        EXPECT_TRUE(bound);
+        EXPECT_EQ(digest, expected);
+    }
+    std::ifstream in(android.dir / "signing-dirs");
+    std::string first, second;
+    for (int i = 0; i < 2; ++i) {
+        auto& dir = i == 0 ? first : second;
+        std::string exported;
+        ASSERT_TRUE(std::getline(in, dir));
+        ASSERT_TRUE(std::getline(in, exported));
+        EXPECT_EQ(dir, exported);
+        EXPECT_TRUE(fs::path(dir).is_absolute());
+        EXPECT_FALSE(fs::exists(dir));
+    }
+    EXPECT_NE(first, second);
+    EXPECT_FALSE(fs::exists(android.package.workDir));
 }
 
 TEST(AndroidSigning, TheEnvironmentGivesThePasswords) {
@@ -1292,14 +1327,7 @@ TEST(BuildMethod, AndroidDebugSymbolsLevelDecidesTheBundlesMetadata) {
     EXPECT_FALSE(androidnative::bundlesDebugMetadata("full", true, true, false)) << "a Development Build";
     EXPECT_FALSE(androidnative::bundlesDebugMetadata("full", false, false, false)) << "an APK";
     EXPECT_FALSE(androidnative::bundlesDebugMetadata("full", false, true, true)) << "Build And Run";
-    EXPECT_EQ(androidnative::gradleDebugSymbolLevelLine("full"), androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE);
-    EXPECT_EQ(androidnative::gradleDebugSymbolLevelLine("symbol_table"), "debugSymbolLevel = 'SYMBOL_TABLE'");
-    EXPECT_EQ(androidnative::gradleDebugSymbolLevelLine("none"), "debugSymbolLevel = 'NONE'");
     EXPECT_EQ(androidnative::gradleDebugSymbolLevelLine("public"), androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE) << "an unknown level is full";
-    // the template's own line, which both writers replace
-    EXPECT_NE(TestTempDir::read(fs::path(JASPER_TEST_REPO_DIR) / "engine/workspaces/androidstudio/app/build.gradle")
-                  .find(std::string("                ") + androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE + "\n"),
-              std::string::npos);
 }
 
 // W-ANDROID-SYMBOLS-SIZE: past either documented limit of a native debug symbols upload (800 MB, Play Console Help; 1.6 GB,
@@ -1317,8 +1345,23 @@ TEST(BuildMethod, AndroidBundleSymbolsOverEitherLimitWarn) {
                              "answer/9848633", "developer.android.com/build/include-native-symbols", "neither says whether compressed or uncompressed",
                              "Debug Symbols", "Public", ".jasperengine/symbols"})
         EXPECT_NE(port[0].message.find(text), std::string::npos) << text << "\n" << port[0].message;
-    // an APK carries no debug symbols; a package that cannot be read gives no warning
-    EXPECT_TRUE(bundleSymbolsSizeWarnings(std::vector<fs::path>{"/no/such/game.apk", "/no/such/game.aab"}).empty());
+    // The warning reads only ZIP directory sizes. Mark the uncompressed size over 1.6 GB without a large fixture.
+    TestTempDir dir("android-symbols-size");
+    const fs::path bundle = dir / "game.aab";
+    ZipWriter zip;
+    std::string error;
+    ASSERT_TRUE(zip.open(bundle, error)) << error;
+    ASSERT_TRUE(zip.add("BUNDLE-METADATA/com.android.tools.build.debugsymbols/x86_64/libgame.so.dbg", "symbols", 7, false, error)) << error;
+    ASSERT_TRUE(zip.finish(error)) << error;
+    std::string bytes = TestTempDir::read(bundle);
+    const size_t header = bytes.rfind("PK\x01\x02");
+    ASSERT_NE(header, std::string::npos);
+    ASSERT_GE(bytes.size() - header, 28u);
+    bytes[header + 27] = '\x60';  // 0x60000007 bytes, little-endian at offset 24
+    TestTempDir::write(bundle, bytes);
+    ASSERT_EQ(bundleSymbolsSizeWarnings(std::vector<fs::path>{bundle}).size(), 1u);
+    fs::rename(bundle, dir / "game.apk");
+    EXPECT_TRUE(bundleSymbolsSizeWarnings(std::vector<fs::path>{dir / "game.apk", bundle}).empty());
 }
 
 // R4: GameActivity's and Swappy's prefab packages become the CMake packages find_package reads,

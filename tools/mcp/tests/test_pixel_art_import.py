@@ -13,7 +13,6 @@ from __future__ import annotations
 from harness import Editor
 
 CI = True
-TIMEOUT = 600
 EDITOR = {"create": True, "name": "Pixel Art Import"}
 M = "submeshes[0].material."
 

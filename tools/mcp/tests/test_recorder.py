@@ -25,17 +25,17 @@ points per game second. record_game:
 - shadows_debug_view shadow_factor records a grey shadow mask and leaves the scene's own view (#79).
 """
 
-import asyncio
-
 import array
 import json
 import math
 import shutil
 import subprocess
+from functools import cache
 from pathlib import Path
 
 import harness
 import pngdiff
+import ui_input
 from audio_refs import capture_sessions, read_float_wav, write_tone
 from harness import Editor
 
@@ -178,11 +178,8 @@ async def finished_job(ed: Editor, job_id: str) -> dict:
         state = await ed.call("get_job", job_id=job_id)
         if state.get("status") not in ("running", "pending"):
             break
-        try:
-            await ed.call("wait", frames=5, timeout_seconds=60)
-        except harness.ToolError as e:
-            # the recording ends Play (exit_play): the job finishes with it
-            ed.check("Play ended" in str(e), f"{e}")
+        # exit_play can stop game frames before the next status receipt.
+        await ui_input.frames(ed, 4)
     play = await ed.call("get_play_state")
     if play.get("state") not in (None, "stopped"):
         await ed.call("play", action="stop")
@@ -252,6 +249,7 @@ def ffprobe(path: Path) -> dict:
     return json.loads(out.stdout or "{}")
 
 
+@cache
 def has_h264() -> bool:
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg or not shutil.which("ffprobe"):
@@ -432,16 +430,21 @@ async def test_script_saved_during_a_take_reloads_in_it(ed: Editor):
         await ed.call("set_script_settings", changes_while_playing="reload")
         _, path = await script_scene(ed, "ReloadTake", RELOADED.replace("BODY", "self.updates = (self.updates or 0) + 1"))
         out = ed.scratch.root / "rec-reload"
-        take = asyncio.create_task(ed.call_raw("record_game", {"frames": 6000, "fps": 30, "format": "png", "width": 64, "height": 64,
-                                                               "output": str(out), "timeout_seconds": 1200}, timeout=1500))
-        # the take is under way once its first frames are on disk (under hidden names until it ends)
-        for _ in range(1200):
-            if take.done() or (out.is_dir() and any(out.iterdir())):
-                break
-            await asyncio.sleep(0.05)
-        ed.check(not take.done(), "the take was still running when the script was saved")
-        (ed.project / path).write_text(RELOADED.replace("BODY", 'error("saved during the take")'))
-        r = await take
+        saved = False
+
+        async def change_script(progress, total, message):
+            nonlocal saved
+            if not saved and total and 0 < progress < total:
+                target = ed.project / path
+                temp = target.with_suffix(".tmp")
+                temp.write_text(RELOADED.replace("BODY", 'error("saved during the take")'))
+                temp.replace(target)
+                saved = True
+
+        # A progress notification marks a recorded frame without a second auto-syncing MCP call.
+        r = await ed.call_raw("record_game", {"frames": 6000, "fps": 30, "format": "png", "width": 64, "height": 64,
+                                              "output": str(out), "timeout_seconds": 1200}, progress=change_script, timeout=1500)
+        ed.check(saved, "the running take reported a frame before it ended")
         ed.check(r.is_error and "saved during the take" in r.text,
                  f"the new code ran during the take (its error ended Play): {r.text[:600]}")
         ed.check(0 < r.structured.get("frames", 0) < 6000, f"the take ended early: {r.structured.get('frames')}")

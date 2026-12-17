@@ -20,6 +20,7 @@ from pathlib import Path
 import build_cache
 import pngdiff
 from harness import Editor, skip
+from job_result import wait_job
 
 REPO = Path(__file__).resolve().parents[3]
 CI = True
@@ -62,16 +63,6 @@ return NoCompiler
 """
 
 
-async def wait_job(ed: Editor, job: dict, timeout: float) -> dict:
-    deadline = asyncio.get_event_loop().time() + timeout
-    while job["status"] == "running":
-        if asyncio.get_event_loop().time() > deadline:
-            ed.fail(f"job {job['job_id']} still running: {job}")
-        await asyncio.sleep(2)
-        job = await ed.call("get_job", job_id=job["job_id"], log_lines=10)
-    return job
-
-
 async def test_a_baked_animation_plays_in_the_exported_player(ed: Editor):
     if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
         skip("set JASPER_SLOW_BUILD=1 to build and run a real prebuilt player (the run builds its runtime once)")
@@ -106,8 +97,8 @@ async def test_a_baked_animation_plays_in_the_exported_player(ed: Editor):
 
     runtime = await build_cache.player_runtime(ed, "glcore", "release")
     out = ed.scratch.root / "export-title-anim"
-    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=900)
-    job = await wait_job(ed, job, TIMEOUT - 300)
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt")
+    job = await wait_job(ed, job)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     ed.check_eq(job["result"]["player_id"], runtime.name, f"{job}")
     ed.check_eq(job["result"]["method_used"], "prebuilt", f"{job}")
@@ -149,8 +140,8 @@ async def test_a_baked_animation_plays_in_the_exported_player(ed: Editor):
     await ed.call("create_script", kind="lua", name="NoCompiler", content=NO_COMPILER, entity="Logo", scene=sid)
     await ed.call("save_scene", scene=sid)
     out = ed.scratch.root / "export-title-anim-no-compiler"
-    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=900)
-    job = await wait_job(ed, job, 600)
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt")
+    job = await wait_job(ed, job)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     t = 0.25
     shot = ed.scratch.root / "player_no_compiler.png"
@@ -193,4 +184,5 @@ async def test_a_baked_title_costs_no_extra_draws(ed: Editor):
     await ed.call("wait", frames=20)
     title = await ed.call("get_render_stats")
     await ed.call("play", action="stop")
-    ed.check_eq(title.get("draw_calls"), twin.get("draw_calls"), f"the Baked title draws like its Image twin: {title} vs {twin}")
+    ed.check(twin.get("draw_calls", 0) > 0, f"the plain Image drew in Play: {twin}")
+    ed.check_eq(title.get("draw_calls"), twin["draw_calls"], f"the Baked title draws like its Image twin: {title} vs {twin}")

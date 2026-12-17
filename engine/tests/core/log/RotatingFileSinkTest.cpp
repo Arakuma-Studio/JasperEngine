@@ -32,14 +32,14 @@ TEST(FileSinkTest, RotatesAtRuntime) {
     TempDir dir;
     RotatingFileSink::Options options;
     options.path = dir.file("game.log").string();
-    options.maxBytes = 1024 * 1024;
+    options.maxBytes = 16 * 1024;
     options.maxFiles = 3;
     RotatingFileSink sink(options);
     ASSERT_TRUE(sink.isOpen());
     const std::string text(1000, 'r');
     const size_t lineBytes = 1000 + 30;
-    // 3 MB in batches of 64 lines
-    for (int i = 0; i < 3 * 1024; i++) {
+    // Force a fourth rotation so a sink that retains an extra archive is caught.
+    for (int i = 0; i < 80; i++) {
         sink.write(rotatingFileSinkMakeRecord(text));
         if (i % 64 == 63) sink.flush();
     }

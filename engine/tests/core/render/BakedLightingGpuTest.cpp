@@ -688,8 +688,8 @@ TEST_F(BakedLightingGpu, StandInIsNotABakedFallback){
     bake.light(light, 0);
     bake.mask(bake.receiver(floor, 0, 0, ROOM_SIZE), 0, roomCoverage);
     scene.getBakedLightingRuntime().setData(bake.data);
-    GpuEnvironment::drawFrames(10);
-    ASSERT_GT(heldAsks.load(), 0) << "the baked variant was never asked for";
+    ASSERT_TRUE(GpuEnvironment::runFrames([&heldAsks](){ return heldAsks.load() > 0; }))
+        << "the baked variant was never asked for";
     const Submesh& standIn = meshOf(floor).submeshes[0];
     ASSERT_EQ(ShaderPool::getBakedLighting(standIn.shaderProperties), ShaderPool::BakedLighting::MASKS);
     ASSERT_TRUE(standIn.shader && standIn.shader->isCreated()) << "the floor draws nothing while its variant builds";

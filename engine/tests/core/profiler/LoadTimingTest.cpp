@@ -10,6 +10,7 @@
 #include "jobs/JobSystem.h"
 #include "profiler/LoadTiming.h"
 #include "profiler/Profile.h"
+#include "support/ManualClock.h"
 
 #include "TempDir.h"
 

@@ -12,7 +12,6 @@ Screenshots of each step go to $JE_EVIDENCE_DIR (else the scratch directory).
 
 from __future__ import annotations
 
-import asyncio
 import os
 import shutil
 from pathlib import Path
@@ -37,7 +36,8 @@ def evidence(ed: Editor) -> Path:
 
 
 async def shot(ed: Editor, name: str) -> None:
-    await ed.screenshot("editor", evidence(ed) / f"{name}.png", focus=False, max_width=0)
+    if os.environ.get("JE_EVIDENCE_DIR") or os.environ.get("JASPER_KEEP_SCRATCH"):
+        await ed.screenshot("editor", evidence(ed) / f"{name}.png", focus=False, max_width=0)
 
 
 def ui_of(ed: Editor) -> ui_input.Ui:
@@ -46,7 +46,7 @@ def ui_of(ed: Editor) -> ui_input.Ui:
     return STATE["ui"]
 
 
-async def test_contact_sheet_setup(ed: Editor):
+async def test_contact_sheet_button_needs_a_selection(ed: Editor):
     await ed.call("get_project_summary")
     (ed.project / "assets" / "sprites").mkdir(parents=True, exist_ok=True)
     await ed.call("set_project_settings", values={"editor.assets_dir": "assets", "graphics.pixels_per_unit": 16})
@@ -66,8 +66,6 @@ async def test_contact_sheet_setup(ed: Editor):
     await ed.call("focus_window", window="game")
     await ui_of(ed).frames(4)
 
-
-async def test_contact_sheet_button_needs_a_selection(ed: Editor):
     ui = ui_of(ed)
     button = await ui.find("Contact Sheet...##GameContactSheet", "Game")
     ed.check(button is not None, "the Game view's toolbar draws Contact Sheet...")
@@ -78,6 +76,38 @@ async def test_contact_sheet_button_needs_a_selection(ed: Editor):
         if button and button.get("enabled", True):
             break
     ed.check(button and button.get("enabled", True), f"enabled with one GameObject selected: {button}")
+
+
+async def save_sheet(ed: Editor, name: str) -> Path:
+    ui = ui_of(ed)
+    before = {e["id"] for e in (await ed.call("get_undo_history", scope="project", limit=500))["entries"]}
+    save = await ui.find("Save As...##cs_save", "Contact Sheet")
+    ed.check(save is not None, f"{name}: Save As...")
+    x, y = ui.centre(save["rect"])
+    ui.xdo("mousemove", str(x), str(y))
+    await ui.frames(4)
+    # The file picker blocks the ui.click frame pacer once the button goes up.
+    ui.xdo("mousedown", "1")
+    await ui.frames(2)
+    ui.xdo("mouseup", "1")
+    picker = None
+    for _ in range(80):
+        r = await ed.call_raw("editor_status", {})
+        picker = (r.structured or {}).get("dialog")
+        if picker and picker["kind"] == "file_picker":
+            break
+    ed.check(picker and picker["kind"] == "file_picker", f"{name}: Save As... asks where: {picker}")
+    target = ed.project / "assets" / "sheets" / f"{name}.png"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    await ed.call("respond_dialog", values={"path": str(target)})
+    for _ in range(120):
+        if target.exists():
+            break
+        await ui_input.frames(ed, 4)
+    ed.check(target.exists(), f"{name}: Save As... writes the PNG")
+    added = [e for e in (await ed.call("get_undo_history", scope="project", limit=500))["entries"] if e["id"] not in before]
+    ed.check_eq(len(added), 1, f"{name}: one undo step: {[e['name'] for e in added]}")
+    return target
 
 
 async def test_contact_sheet_capture_and_save(ed: Editor):
@@ -99,36 +129,9 @@ async def test_contact_sheet_capture_and_save(ed: Editor):
     ed.check(await ui.find("Status", "Contact Sheet") is not None, "with the checks table")
     await shot(ed, "2-contact-sheet-captured")
 
-    before = {e["id"] for e in (await ed.call("get_undo_history", scope="project", limit=500))["entries"]}
-    save = await ui.find("Save As...##cs_save", "Contact Sheet")
-    ed.check(save is not None, "its Save As... button")
-    x, y = ui.centre(save["rect"])
-    ui.xdo("mousemove", str(x), str(y))
-    await ui.frames(4)
-    # not ui.click: its frame pacer is refused once the picker holds the editor
-    ui.xdo("mousedown", "1")
-    await ui.frames(2)
-    ui.xdo("mouseup", "1")
-    picker = None
-    for _ in range(80):
-        r = await ed.call_raw("editor_status", {})
-        picker = (r.structured or {}).get("dialog")
-        if picker and picker["kind"] == "file_picker":
-            break
-        await asyncio.sleep(0.25)
-    ed.check(picker and picker["kind"] == "file_picker", f"Save As... asks where: {picker}")
-    target = ed.project / "assets" / "sheets" / "hero_sheet.png"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    await ed.call("respond_dialog", values={"path": str(target)})
-    for _ in range(120):
-        if target.exists():
-            break
-        await ui_input.frames(ed, 4)
-    ed.check(target.exists(), "Save As... writes the PNG")
+    target = await save_sheet(ed, "hero_sheet")
     width, height, _ = pngdiff.decode(target.read_bytes())
     ed.check(width > 24 and height > 24, f"a sheet, not a frame: {width}x{height}")
-    added = [e for e in (await ed.call("get_undo_history", scope="project", limit=500))["entries"] if e["id"] not in before]
-    ed.check_eq(len(added), 1, f"one undo step: {[e['name'] for e in added]}")
     await ed.call("undo", scope="project")
     ed.check(not target.exists(), "undo removes it")
     await shot(ed, "3-contact-sheet-saved")
@@ -153,33 +156,7 @@ async def capture_and_save(ed: Editor, name: str, tool_args: dict) -> None:
             break
     await ui.frames(6)
     await shot(ed, f"{name}-captured")
-    before = {e["id"] for e in (await ed.call("get_undo_history", scope="project", limit=500))["entries"]}
-    save = await ui.find("Save As...##cs_save", "Contact Sheet")
-    ed.check(save is not None, f"{name}: Save As...")
-    x, y = ui.centre(save["rect"])
-    ui.xdo("mousemove", str(x), str(y))
-    await ui.frames(4)
-    ui.xdo("mousedown", "1")
-    await ui.frames(2)
-    ui.xdo("mouseup", "1")
-    picker = None
-    for _ in range(80):
-        r = await ed.call_raw("editor_status", {})
-        picker = (r.structured or {}).get("dialog")
-        if picker and picker["kind"] == "file_picker":
-            break
-        await asyncio.sleep(0.25)
-    ed.check(picker and picker["kind"] == "file_picker", f"{name}: Save As... asks where: {picker}")
-    target = ed.project / "assets" / "sheets" / f"{name}.png"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    await ed.call("respond_dialog", values={"path": str(target)})
-    for _ in range(120):
-        if target.exists():
-            break
-        await ui_input.frames(ed, 4)
-    ed.check(target.exists(), f"{name}: Save As... writes the PNG")
-    added = [e for e in (await ed.call("get_undo_history", scope="project", limit=500))["entries"] if e["id"] not in before]
-    ed.check_eq(len(added), 1, f"{name}: one undo step: {[e['name'] for e in added]}")
+    target = await save_sheet(ed, name)
     await ed.call("tool_groups", enable=["pixel_art"])
     want = await ed.call_raw("capture_contact_sheet", tool_args, timeout=300)
     ed.check(not want.is_error, f"{name}: the tool captures it: {want.text[:400]}")

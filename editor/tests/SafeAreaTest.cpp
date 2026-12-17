@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include "Engine.h"
+#include "EngineTestAccess.h"
 #include "Screen.h"
 #include "System.h"
 #include "Scene.h"
@@ -33,11 +34,9 @@
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
-#include <chrono>
 #include <cmath>
 #include <mutex>
 #include <set>
-#include <thread>
 #include <string>
 #include <vector>
 
@@ -79,6 +78,8 @@ namespace {
         // the warnings containing `needle` (the engine's logger delivers on its own thread)
         std::vector<std::string> warningsWith(const std::string& needle) {
             ::jasperengine::Logger::flush();
+            // The sink can still forward a new line after the flush.
+            std::lock_guard<std::mutex> lock(test::TestSystem::instanceMutex());
             std::vector<std::string> found;
             for (const std::string& w : warnings) if (w.find(needle) != std::string::npos) found.push_back(w);
             return found;
@@ -280,7 +281,8 @@ TEST_F(SafeAreaTest, OversizeWarningNamesTheAxisAndTheSize) {
     EXPECT_TRUE(system.warningsWith("Screen.setExtraInsets").empty());
 
     Screen::setExtraInsets(EdgeInsets(1550, 0, 20, 0));
-    safeAreaExpectRect(Screen::getSafeArea(), Screen::getSafeArea().getX(), 0, 1, 720);
+    // The cutout takes 87 1/3 canvas units. The one-unit fallback is centred between 1637 1/3 and 1540.
+    safeAreaExpectRect(Screen::getSafeArea(), 1588.167f, 0, 1, 720);
     const std::vector<std::string> warned = system.warningsWith("Screen.setExtraInsets");
     ASSERT_EQ(warned.size(), 1u);
     EXPECT_EQ(warned[0], "Screen.setExtraInsets: the extra insets are larger than the safe area's width; Screen.safeArea is 1x720");
@@ -478,11 +480,10 @@ TEST_F(SafeAreaTest, RotationArrivalOrdersGiveOneEventWithTheFinalValue) {
     start();
     seen.clear();
     system.orientation = ScreenOrientation::LandscapeLeft;
-    Engine::systemOrientationChanged();
+    EngineTestAccess::refreshOrientation([] { return 1.0; });
     Screen::setPlatformSafeArea(landscape);
     EXPECT_TRUE(seen.empty());
-    std::this_thread::sleep_for(std::chrono::duration<double>(Engine::ORIENTATION_SIZE_TIMEOUT + 0.1));
-    Engine::systemOrientationChanged();
+    EngineTestAccess::refreshOrientation([] { return 1.5; });
     EXPECT_FALSE(Engine::isOrientationPending());
     Screen::dispatchSafeAreaEvent();
     ASSERT_EQ(seen.size(), 1u);

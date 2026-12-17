@@ -10,7 +10,8 @@
 
 #include "script/ScriptBase.h"
 #include "memory/HeapTrim.h"
-#include "jobs/JobSystem.h"
+#include "support/AsyncReceipts.h"
+#include "support/JobsTestUtil.h"
 #include "registry/EntityCloner.h"
 #include "component/AudioSourceComponent.h"
 #include "component/CameraComponent.h"
@@ -33,18 +34,15 @@
 
 #ifndef _WIN32
 #include "net/Http.h"
+#include "net/HttpBackend.h"
 #include "thread/MainThreadQueue.h"
 #include "util/TestHttpServer.h"
-#include <chrono>
-#include <thread>
 #endif
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
-#include <thread>
 
 namespace PersistenceTest_cpp {
 
@@ -242,15 +240,15 @@ TEST_F(PersistenceTest, ASceneLoadRequestsAHeapTrim) {
     writeManager();
     writeLevel();
     registerAB();
+    testsupport::SingleBackgroundSlot background;
     ASSERT_TRUE(SceneManager::loadScene("A"));
+    background.drain();
+    ASSERT_FALSE(memory::heapTrimPending());
     const uint64_t before = memory::heapTrimCount();
     loadAndFrame("B");
+    background.drain();
+    ASSERT_FALSE(memory::heapTrimPending());
 #if (defined(__linux__) && defined(__GLIBC__)) || defined(__APPLE__)
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (memory::heapTrimCount() == before && std::chrono::steady_clock::now() < deadline) {
-        jobs::pump(5.0);
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
     EXPECT_GT(memory::heapTrimCount(), before) << "the load's end asked for a trim";
 #else
     EXPECT_EQ(memory::heapTrimCount(), before);
@@ -1209,20 +1207,21 @@ TEST_F(PersistenceTest, HttpRequestsFollowPersistentObjects) {
     jaspertest::TestHttpServer server;
     ASSERT_TRUE(server.started());
     Http::shutdown();
-    lua("got = {}; SLOW = '" + server.url("/slow/400") + "'; LONG = '" + server.url("/slow/3000") + "'");
+    HttpTesting::runningTransfers(HttpTesting::Wait::Idle);
+    lua("got = {}; URL = '" + server.url("/held") + "'");
     writeScript("Fetcher",
         "local M = {}\n"
         "local function note(tag) return function(r) got[#got + 1] = tag .. ':' .. r.errorCode .. r.body end end\n"
         "function M:init()\n"
         "  DontDestroyOnLoad(self)\n"
-        "  Http.get(SLOW, {owner = self.gameObject}, note('object'))\n"
-        "  Http.get(SLOW, {owner = self}, note('self'))\n"
-        "  Http.get(LONG, {owner = self.scene}, note('scene'))\n"
+        "  Http.get(URL, {owner = self.gameObject}, note('object'))\n"
+        "  Http.get(URL, {owner = self}, note('self'))\n"
+        "  Http.get(URL, {owner = self.scene}, note('scene'))\n"
         "end\n"
         "return M\n");
     writeScript("LevelFetcher",
         "local M = {}\n"
-        "function M:init() Http.get(LONG, {owner = self}, function(r) got[#got + 1] = 'level' end) end\n"
+        "function M:init() Http.get(URL, {owner = self}, function(r) got[#got + 1] = 'level' end) end\n"
         "return M\n");
     Scene* levelA = nullptr;
     SceneManager::registerScene(1, "A", [this, &levelA]() {
@@ -1241,6 +1240,8 @@ TEST_F(PersistenceTest, HttpRequestsFollowPersistentObjects) {
 
     ASSERT_TRUE(SceneManager::loadScene("A"));
     ASSERT_EQ(persistentNamed("Fetcher").size(), 1u);
+    ASSERT_EQ(Http::getStats().active, 4u);
+    for (int i = 0; i < 4; ++i) server.waitForHeld();
     loadAndFrame("B");
     EXPECT_EQ(Engine::getMainScene()->findEntity("LevelFetcher"), NULL_ENTITY);
 
@@ -1255,18 +1256,13 @@ TEST_F(PersistenceTest, HttpRequestsFollowPersistentObjects) {
         }
     }
 
-    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (std::chrono::steady_clock::now() < end && lua("return #got") != "2") {
-        frame();
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    server.releaseHeld();
+    HttpTesting::runningTransfers(HttpTesting::Wait::Idle);
+    frame();
     EXPECT_EQ(lua("table.sort(got); return table.concat(got, ' ')"), "object:slow self:slow")
         << "the moved object's and its script's requests call back, through the frame";
     EXPECT_EQ(Http::getStats().active, 0u) << "the level's and the deleted scene's requests ended";
-    for (int i = 0; i < 20; i++) {
-        frame();
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    frame();
     EXPECT_EQ(lua("return #got"), "2") << "no callback for the cancelled ones";
     Http::shutdown();
     MainThreadQueue::clear();

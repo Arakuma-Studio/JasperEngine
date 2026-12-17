@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include "ScriptDataTestSupport.h"
+#include "support/SoundPoolTestAccess.h"
 
 #include "Project.h"
 #include "Scene.h"
@@ -22,13 +23,11 @@
 
 #include "soloud.h"
 
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <functional>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace sound_pool_lifetime_test {
@@ -87,7 +86,7 @@ using namespace jasperengine;
         }
 
         void TearDown() override {
-            SoundPool::holdLoads(false);
+            SoundPoolTestAccess::holdLoads(false);
             Engine::removeScene(scene);
             delete scene;
             scene = nullptr;
@@ -109,15 +108,6 @@ using namespace jasperengine;
             for (double t = 0.0; t < seconds - 1e-9; t += 0.02) step();
         }
 
-        // frames until `done` (a load on a worker thread): the state, not a time
-        bool until(const std::function<bool()>& done) {
-            for (int i = 0; i < 5000 && !done(); i++) {
-                step();
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
-            return done();
-        }
-
         AudioSource source(const std::string& file) {
             AudioSource sound(scene);
             sound.loadSound(file);
@@ -136,12 +126,11 @@ using namespace jasperengine;
 
         void removeSource(AudioSource& sound) { scene->removeComponent<AudioSourceComponent>(sound.getEntity()); }
 
-        // frames, with no other request, until a preload's state is no longer Loading
+        // The first update may have collected it already. Otherwise wait for this read and
+        // decode, leaving the next frame to collect it and dispatch any onLoad.
         AudioLoadState settled(const std::string& file, AudioLoadType type = AudioLoadType::Auto) {
-            for (int i = 0; i < 2000 && AudioSystem::getLoadState(file, type) == AudioLoadState::Loading; i++) {
-                step();
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
+            SoundPoolTestAccess::pendingLoadHandle(file, type).wait();
+            step();
             return AudioSystem::getLoadState(file, type);
         }
 
@@ -163,13 +152,13 @@ using namespace sound_pool_lifetime_test;
 TEST_F(SoundPoolLifetime, SwitchingBackDoesNotDecodeAgain) {
     clip("a.wav", 4410);
     clip("b.wav", 4410);
-    const uint64_t before = SoundPool::getDecodeCount();
+    const uint64_t before = SoundPoolTestAccess::getDecodeCount();
     AudioSource sound = source("a.wav");
     sound.loadSound("b.wav");
     step();
     sound.loadSound("a.wav");
     step();
-    EXPECT_EQ(SoundPool::getDecodeCount() - before, 2u) << "a once, b once";
+    EXPECT_EQ(SoundPoolTestAccess::getDecodeCount() - before, 2u) << "a once, b once";
     EXPECT_EQ(sound.getLoadState(), AudioLoadState::Loaded);
     EXPECT_TRUE(cached("b.wav")) << "b stays, unused";
 
@@ -191,13 +180,13 @@ TEST_F(SoundPoolLifetime, ASharedClipStaysWhileAnotherSourceHoldsIt) {
     first.loadSound("b.wav");
     step();
     ASSERT_TRUE(cached("a.wav"));
-    const uint64_t before = SoundPool::getDecodeCount();
+    const uint64_t before = SoundPoolTestAccess::getDecodeCount();
     second.stop();
     step();
     second.play();
     step();
     EXPECT_TRUE(second.isPlaying());
-    EXPECT_EQ(SoundPool::getDecodeCount(), before) << "its next play decodes nothing";
+    EXPECT_EQ(SoundPoolTestAccess::getDecodeCount(), before) << "its next play decodes nothing";
 }
 
 // AC10 (REQ-10, REQ-37): the unused clips stay within the budget, the least recently released
@@ -273,7 +262,8 @@ TEST_F(SoundPoolLifetime, FreeVoiceClipsAreBounded) {
     for (int i = 0; i < 50; i++) clip("f" + std::to_string(i) + ".wav", 25600);
     for (int i = 0; i < 50; i++) EXPECT_TRUE(Audio::play("f" + std::to_string(i) + ".wav").isValid());
     step();
-    ASSERT_TRUE(until([]() { return AudioSystem::getVoiceCount() == 0; }));
+    run(0.7);   // mix past the 25600 frames at 44.1 kHz on the null driver
+    ASSERT_EQ(AudioSystem::getVoiceCount(), 0u);
     step();
     EXPECT_LE(SoundPool::getUnusedBytes(), 1 * MiB);
     EXPECT_LE(SoundPool::getEntries().size(), 11u);
@@ -291,7 +281,9 @@ TEST_F(SoundPoolLifetime, LoadStateAndOnLoadUnderAsyncLoading) {
     EXPECT_EQ(sound.getLoadState(), AudioLoadState::Loading);
     EXPECT_TRUE(loads.empty()) << "never inside loadSound";
     EXPECT_EQ(sound.getLength(), 0.0);
-    ASSERT_TRUE(until([&loads]() { return !loads.empty(); }));
+    step();
+    settled("a.wav");
+    ASSERT_FALSE(loads.empty());
     run(0.1);
     ASSERT_EQ(loads.size(), 1u);
     EXPECT_TRUE(loads[0]);
@@ -310,7 +302,9 @@ TEST_F(SoundPoolLifetime, LoadStateAndOnLoadUnderAsyncLoading) {
     std::vector<bool> failures;
     missing.getComponent<AudioSourceComponent>().onLoad.add("test", std::function<void(bool)>([&failures](bool ok) { failures.push_back(ok); }));
     missing.loadSound("missing.wav");
-    ASSERT_TRUE(until([&failures]() { return !failures.empty(); }));
+    step();
+    settled("missing.wav");
+    ASSERT_FALSE(failures.empty());
     run(0.1);
     ASSERT_EQ(failures.size(), 1u);
     EXPECT_FALSE(failures[0]);
@@ -321,7 +315,7 @@ TEST_F(SoundPoolLifetime, LoadStateAndOnLoadUnderAsyncLoading) {
 TEST_F(SoundPoolLifetime, FadeInStartsWithTheVoice) {
     clip("a.wav", 44100);
     Engine::setAsyncLoading(true);
-    SoundPool::holdLoads(true);
+    SoundPoolTestAccess::holdLoads(true);
     AudioSource sound(scene);
     sound.loadSound("a.wav");
     sound.fadeIn(1.0);
@@ -329,8 +323,9 @@ TEST_F(SoundPoolLifetime, FadeInStartsWithTheVoice) {
     AudioSourceComponent& audio = sound.getComponent<AudioSourceComponent>();
     ASSERT_EQ(audio.handle, 0u);
     EXPECT_EQ(audio.fade.elapsed, 0.0) << "the fade waits for the voice";
-    SoundPool::holdLoads(false);
-    ASSERT_TRUE(until([&sound]() { return sound.getComponent<AudioSourceComponent>().handle != 0; }));
+    SoundPoolTestAccess::holdLoads(false);
+    settled("a.wav");
+    ASSERT_NE(sound.getComponent<AudioSourceComponent>().handle, 0u);
     const AudioSourceComponent& started = sound.getComponent<AudioSourceComponent>();
     // the frame the voice started: at most the fade's gain after 20 ms (one frame)
     EXPECT_LE(started.volume, 0.02 + 1e-6);
@@ -374,27 +369,30 @@ TEST_F(SoundPoolLifetime, ASourceTakesTheCollectedPreload) {
     clip("a.wav", 44100);
     clip("b.wav", 44100);
     Engine::setAsyncLoading(true);
-    SoundPool::holdLoads(true);
+    SoundPoolTestAccess::holdLoads(true);
+    const uint64_t decodes = SoundPoolTestAccess::getDecodeCount();
     ASSERT_TRUE(AudioSystem::preload("a.wav"));
     AudioSource sound(scene);
     std::vector<bool> loads;
     sound.getComponent<AudioSourceComponent>().onLoad.add("test", std::function<void(bool)>([&loads](bool ok) { loads.push_back(ok); }));
     sound.loadSound("a.wav");
-    const uint64_t decodes = SoundPool::getDecodeCount();
-    SoundPool::holdLoads(false);
-    ASSERT_TRUE(until([&loads]() { return !loads.empty(); }));
+    SoundPoolTestAccess::holdLoads(false);
+    step();
+    settled("a.wav");
+    ASSERT_FALSE(loads.empty());
     run(0.1);
     ASSERT_EQ(loads.size(), 1u);
     EXPECT_TRUE(loads[0]);
     EXPECT_EQ(sound.getLoadState(), AudioLoadState::Loaded);
-    EXPECT_LE(SoundPool::getDecodeCount() - decodes, 1u) << "one sample for both";
+    EXPECT_EQ(SoundPoolTestAccess::getDecodeCount() - decodes, 1u) << "one sample for both";
     EXPECT_EQ(holders("a.wav"), 2) << "the pin and the source";
 
-    SoundPool::holdLoads(true);
+    SoundPoolTestAccess::holdLoads(true);
     ASSERT_TRUE(AudioSystem::preload("b.wav"));
     ASSERT_EQ(SoundPool::loadClipNow("b.wav").state, ResourceLoadState::Finished);
-    SoundPool::holdLoads(false);
-    ASSERT_TRUE(until([]() { return SoundPool::getLoadingCount() == 0; })) << "the load it overtook is dropped";
+    SoundPoolTestAccess::holdLoads(false);
+    settled("b.wav");
+    ASSERT_EQ(SoundPool::getLoadingCount(), 0u) << "the load it overtook is dropped";
     EXPECT_EQ(AudioSystem::getLoadState("b.wav"), AudioLoadState::Loaded);
 }
 
@@ -403,16 +401,16 @@ TEST_F(SoundPoolLifetime, ASourceTakesTheCollectedPreload) {
 TEST_F(SoundPoolLifetime, NoPendingLoadCostsTheFrameNothing) {
     clip("a.wav", 4410);
     Engine::setAsyncLoading(true);
-    const uint64_t idle = SoundPool::getCollectPasses();
+    const uint64_t idle = SoundPoolTestAccess::getCollectPasses();
     run(1.0);
-    EXPECT_EQ(SoundPool::getCollectPasses(), idle) << "50 idle frames";
+    EXPECT_EQ(SoundPoolTestAccess::getCollectPasses(), idle) << "50 idle frames";
 
     ASSERT_TRUE(AudioSystem::preload("a.wav"));
     ASSERT_EQ(settled("a.wav"), AudioLoadState::Loaded);
     step();
-    const uint64_t done = SoundPool::getCollectPasses();
+    const uint64_t done = SoundPoolTestAccess::getCollectPasses();
     run(1.0);
-    EXPECT_EQ(SoundPool::getCollectPasses(), done) << "nothing pending after the load";
+    EXPECT_EQ(SoundPoolTestAccess::getCollectPasses(), done) << "nothing pending after the load";
 }
 
 // #973: a Play stop is the game exiting: what its scripts preloaded is no longer pinned (cached as
@@ -429,12 +427,12 @@ TEST_F(SoundPoolLifetime, PlayStopReleasesTheGamesPreloads) {
     project.resetPlayAudio(true);
     ASSERT_TRUE(AudioSystem::preload("a.wav"));
     ASSERT_EQ(settled("a.wav"), AudioLoadState::Loaded);
-    SoundPool::holdLoads(true);
+    SoundPoolTestAccess::holdLoads(true);
     ASSERT_TRUE(AudioSystem::preload("slow.wav"));
     EXPECT_EQ(holders("a.wav"), 1);
     project.resetPlayAudio(false);
 
-    SoundPool::holdLoads(false);
+    SoundPoolTestAccess::holdLoads(false);
     EXPECT_EQ(settled("slow.wav"), AudioLoadState::Loaded) << "a load still on its way at the stop ends";
     EXPECT_EQ(holders("a.wav"), 0) << "unpinned";
     EXPECT_EQ(holders("slow.wav"), 0) << "not pinned when it arrives";
@@ -453,14 +451,15 @@ TEST_F(SoundPoolLifetime, PlayStopReleasesTheGamesPreloads) {
 TEST_F(SoundPoolLifetime, ALoadedPreloadIsNotHeldByItsLoad) {
     clip("a.wav", 4410);
     Engine::setAsyncLoading(true);
-    SoundPool::holdLoads(true);
+    SoundPoolTestAccess::holdLoads(true);
     ASSERT_TRUE(AudioSystem::preload("a.wav"));
     // the worker that has not let go yet: a second handle of the load, finished
-    jobs::TaskRef late = SoundPool::pendingLoadHandle("a.wav");
+    jobs::TaskRef late = SoundPoolTestAccess::pendingLoadHandle("a.wav");
     ASSERT_TRUE(late.isValid());
     late.wait();
-    SoundPool::holdLoads(false);
-    ASSERT_EQ(settled("a.wav"), AudioLoadState::Loaded);
+    SoundPoolTestAccess::holdLoads(false);
+    step();
+    ASSERT_EQ(AudioSystem::getLoadState("a.wav"), AudioLoadState::Loaded);
     EXPECT_EQ(holders("a.wav"), 1) << "the preload's pin alone";
     EXPECT_EQ(eval("return AudioSystem.unload('a.wav')"), "1") << "a script's unload frees it at once";
     EXPECT_EQ(AudioSystem::getLoadState("a.wav"), AudioLoadState::Unloaded);

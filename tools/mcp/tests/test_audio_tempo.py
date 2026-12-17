@@ -18,7 +18,6 @@ import audio_refs as ar  # noqa: E402
 
 CI = True
 EDITOR = {"create": True}
-TIMEOUT = 600
 RATE = 48000
 LOOP = "assets/music/loop.wav"
 

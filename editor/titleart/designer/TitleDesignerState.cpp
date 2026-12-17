@@ -541,22 +541,13 @@ bool TitleDesignerState::stage(const ta::Json& ops, std::string* error) {
     workingDoc = std::move(applied.doc);
     rebuildPreview();
     changes++;
-    if (commitPerStage) {
-        // the red control of the one-step-per-gesture tests: every stage is a step
-        committing = true;
-        std::string why;
-        TitleArtEditOptions options;
-        options.undoName = gestureStep;
-        doc->edit(staged, options);
-        committing = false;
-    }
     return true;
 }
 
 bool TitleDesignerState::endGesture(std::string* error) {
     if (!gesture) return true;
     gesture = false;
-    if (staged.empty() || commitPerStage) {
+    if (staged.empty()) {
         staged = ta::Json::array();
         rebuild();
         return true;

@@ -9,8 +9,6 @@
 #include "jobs/JobSystem.h"
 #include "util/JoltJobAdapter.h"
 
-#include "JobsTestUtil.h"
-
 #include "Jolt/Jolt.h"
 #include "Jolt/Core/Factory.h"
 #include "Jolt/Core/JobSystemThreadPool.h"
@@ -160,15 +158,19 @@ TEST(JobsJolt, DestroyingTheAdapterWaitsForItsQueuedJobs){
 
     // every worker busy: the envelope stays queued while the barrier's waiter runs the job
     std::atomic<int> started{0};
-    jobs::Event release;
+    jobs::Event occupied, release;
     std::vector<jobs::Task<void>> blockers;
     for (int i = 0; i < workers; i++){
         blockers.push_back(system.submit([&]{
-            started++;
+            if (++started == workers) occupied.set();
             release.wait();
         }, {jobs::Lane::High, jobs::GateClass::Default, "blocker"}));
     }
-    ASSERT_TRUE(testsupport::spinUntil([&]{ return started.load() == workers; }, 10000.0));
+    if (!occupied.waitFor(10000.0)){
+        release.set();
+        for (auto& blocker : blockers) blocker.wait();
+        FAIL() << "the worker pool never filled";
+    }
 
     std::atomic<int> ran{0};
     auto adapter = std::make_unique<JoltJobAdapter>(64, 8);
@@ -189,8 +191,11 @@ TEST(JobsJolt, DestroyingTheAdapterWaitsForItsQueuedJobs){
     // envelope (were it still there), and a worker freeing a job of the destroyed adapter
     // would have crashed by the time the next one finished too
     for (int i = 0; i < 2 * workers; i++){
-        jobs::Task<void> after = system.submit([]{}, {jobs::Lane::High, jobs::GateClass::Default, "after"});
-        ASSERT_TRUE(testsupport::spinUntil([&]{ return after.isReady(); }, 10000.0));
+        jobs::Event startedAfter;
+        jobs::Task<void> after = system.submit([&]{ startedAfter.set(); }, {jobs::Lane::High, jobs::GateClass::Default, "after"});
+        const bool ranOnWorker = startedAfter.waitFor(10000.0);
+        after.wait();
+        ASSERT_TRUE(ranOnWorker);
     }
     EXPECT_EQ(ran.load(), 1);
 }

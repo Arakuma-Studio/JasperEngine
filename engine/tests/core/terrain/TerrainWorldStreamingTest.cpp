@@ -171,7 +171,8 @@ TEST(TerrainWorldStreaming, OverviewFollowsAnEditFlushedBeforeItsRefresh) {
     ASSERT_FALSE(flushed.empty());
     for (const TileCoord& tile : flushed) runtime->releaseFlushed(tile);
 
-    EXPECT_TRUE(world.pumpUntil([&] { return std::abs(farHeight() - raised) < 0.05f; }, 5.0)) << "the overview still shows " << farHeight();
+    world.pump(TerrainWorldRuntime::OVERVIEW_REFRESH_PLAY);
+    EXPECT_LT(std::abs(farHeight() - raised), 0.05f) << "the overview still shows " << farHeight();
 }
 
 TEST(TerrainWorldStreaming, BrushHoverPinsTiles) {
@@ -195,8 +196,11 @@ TEST(TerrainWorldStreaming, BrushHoverPinsTiles) {
     EXPECT_TRUE(runtime->tiles().pinned(TileCoord(0, 0))) << "edited";
     EXPECT_FALSE(runtime->tiles().pinned(TileCoord(-2, -2))) << "no longer hovered";
     EXPECT_TRUE(runtime->tiles().pinned(TileCoord(-1, -1)));
-    // the brush gone (no call for HOVER_SECONDS), its pin goes at a pump
-    EXPECT_TRUE(world.pumpUntil([&] { return !runtime->tiles().pinned(TileCoord(-1, -1)); }, 5.0));
+    // The brush keeps its pin until a pump past HOVER_SECONDS.
+    runtime->pump(0.25);
+    EXPECT_TRUE(runtime->tiles().pinned(TileCoord(-1, -1)));
+    runtime->pump(1.0);
+    EXPECT_FALSE(runtime->tiles().pinned(TileCoord(-1, -1)));
     EXPECT_TRUE(runtime->tiles().pinned(TileCoord(0, 0))) << "edited";
 }
 
@@ -251,6 +255,10 @@ TEST(TerrainWorldStreaming, ZeroWorkersStillLoad) {
 // ShaderPoolThreadsGpu.TwoThreadsLoadScenesThatMakeTheSameNewVariant); SANITIZE=thread reports the race
 // on every run, ASan when a walk meets a reallocation.
 TEST(TerrainWorldStreaming, PumpsWhileOtherThreadsMakeScenes) {
+    // A live world makes a dropped walk visible while the empty scenes join the list.
+    auto world = std::make_unique<WorldScene>(0, 0);
+    TerrainWorldRuntime* const expected = world->runtime();
+    ASSERT_TRUE(expected);
     constexpr int loaders = 2;
     constexpr int scenesEach = 16;
     std::vector<std::unique_ptr<Scene>> made[loaders];
@@ -264,16 +272,24 @@ TEST(TerrainWorldStreaming, PumpsWhileOtherThreadsMakeScenes) {
             finished.fetch_add(1);
         });
     }
-    int runtimes = 0;
+    int badWalks = 0;
     do {
         TerrainWorldSystem::pumpAll();
-        TerrainWorldSystem::forEachRuntime([&](TerrainWorldRuntime&) { runtimes++; });
+        int visits = 0;
+        TerrainWorldRuntime* seen = nullptr;
+        TerrainWorldSystem::forEachRuntime([&](TerrainWorldRuntime& active) {
+            visits++;
+            seen = &active;
+        });
+        if (visits != 1 || seen != expected) badWalks++;
         walking.store(true);
     } while (finished.load() < loaders);
     for (std::thread& thread : threads) thread.join();
-    EXPECT_EQ(runtimes, 0);
+    EXPECT_EQ(badWalks, 0);
     // the main thread lets them go, as the engine's scenes go; the pump then walks none of them
     for (auto& scenes : made) scenes.clear();
+    world.reset();
+    int runtimes = 0;
     TerrainWorldSystem::pumpAll();
     TerrainWorldSystem::forEachRuntime([&](TerrainWorldRuntime&) { runtimes++; });
     EXPECT_EQ(runtimes, 0);

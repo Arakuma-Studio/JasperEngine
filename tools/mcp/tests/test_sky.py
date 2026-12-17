@@ -11,7 +11,6 @@ from htmlui_pixels import decode_png
 
 CI = True
 EDITOR = {"create": True, "name": "Sky"}
-TIMEOUT = 600
 
 CLEAR = (0, 0, 255)
 

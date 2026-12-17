@@ -94,16 +94,6 @@ namespace {
 
     // ---------------------------------------------------------------- denied terms
 
-    struct VfxLibDenied {
-        bool loaded = false;
-        std::vector<std::string> terms;     // lower case, as listed
-    };
-
-    VfxLibDenied& vfxLibDeniedStore(){
-        static VfxLibDenied store;
-        return store;
-    }
-
     std::string vfxLibEmbeddedText(const std::string& path){
         for (const VfxLibraryEmbeddedFile* f = vfx_library_embedded_files; f->path; f++){
             if (path == f->path) return std::string(reinterpret_cast<const char*>(f->data), f->size);
@@ -112,12 +102,8 @@ namespace {
     }
 
     const std::vector<std::string>& vfxLibDeniedTerms(){
-        VfxLibDenied& s = vfxLibDeniedStore();
-        if (!s.loaded){
-            s.terms = titlelibrary::parseDeniedTerms(vfxLibEmbeddedText(VFX_LIB_DENIED_FILE));
-            s.loaded = true;
-        }
-        return s.terms;
+        static const auto terms = titlelibrary::parseDeniedTerms(vfxLibEmbeddedText(VFX_LIB_DENIED_FILE));
+        return terms;
     }
 
     // ---------------------------------------------------------------- reading entries
@@ -884,12 +870,6 @@ bool vfxBuiltinResource(std::string_view resourcePath, std::string& bytes){
         }
     }
     return false;
-}
-
-void setVfxDeniedTermsForTesting(const std::string& text){
-    VfxLibDenied& s = vfxLibDeniedStore();
-    s.terms = titlelibrary::parseDeniedTerms(text.empty() ? vfxLibEmbeddedText(VFX_LIB_DENIED_FILE) : text);
-    s.loaded = true;
 }
 
 // ---------------------------------------------------------------- prefs

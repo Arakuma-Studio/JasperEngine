@@ -13,11 +13,10 @@ pose fixture project, playing a small .poseanim written here in the file format 
 Runs on a scratch copy of tools/fixtures/pose-animation.
 """
 
-import asyncio
 import json
-import time
 
 from harness import Editor, REPO
+from job_result import wait_job
 
 EDITOR = {"project": REPO / "tools" / "fixtures" / "pose-animation"}
 CI = True
@@ -30,7 +29,7 @@ S: dict = {}
 ANIM = "assets/anims/raise.poseanim"
 ANIM_STORED = "anims/raise.poseanim"
 ONE_SHOT = "anims/oneshot.poseanim"
-# long enough (2.12 s) to be seen half way through between two tool calls on a loaded machine
+# 2.12 s from the last pose to the first, played backwards
 LONG_SHOT = "anims/longshot.poseanim"
 HAND = "mixamorig:LeftHand"
 ARM = "mixamorig:LeftArm"
@@ -96,8 +95,25 @@ async def arm_rotation(ed: Editor):
     return found
 
 
-async def frames(ed: Editor, seconds: float):
-    await ed.call("wait", seconds=seconds)
+async def wait_loaded(ed: Editor, name: str = "Hero"):
+    await ed.call("wait", until=f"object('{name}', 'Model'):getPoseAnimator():isLoaded()", frames=600)
+
+
+async def wait_for_pose(ed: Editor, frames: int, model: str = "Hero", hand: str = HAND):
+    # A spring crosses its target before it settles. Check the hand over two successive
+    # intervals in game frames so neither the first crossing nor a turning point is enough.
+    await ed.call("wait", frames=frames, until=f"""
+        local prev = poseHandSample
+        if prev and Engine.frameCount - prev.frame < 2 then return false end
+        local p = object('{model}', 'Model'):getBone('{hand}'):getWorldPosition()
+        local still = prev and p:distance(prev.position) < 1e-4
+        if still and prev.still then
+            poseHandSample = nil
+            return true
+        end
+        poseHandSample = {{frame = Engine.frameCount, position = p, still = still}}
+        return false
+    """)
 
 
 async def test_add_component(ed: Editor):
@@ -165,20 +181,15 @@ async def test_scene_round_trip(ed: Editor):
 
 
 async def test_play_bones_move(ed: Editor):
-    started = await ed.call("play", action="start")
+    started = await ed.call("play", action="start", fixed_fps=60, auto_pause=True, render=False)
     ed.check_eq(started["state"], "playing", f"play: {started}")
-    deadline = time.monotonic() + 60
-    while True:
-        v = await lua(ed, "return object('Hero', 'Model'):getPoseAnimator():isLoaded()")
-        if v[0]:
-            break
-        ed.check(time.monotonic() < deadline, "the animator never loaded")
-        await frames(ed, 0.2)
+    await wait_loaded(ed)
 
-    rotations = []
-    for _ in range(4):
+    # The holds last 0.3 s, with 0.12 s between poses.
+    rotations = [await arm_rotation(ed)]
+    for _ in range(3):
+        await ed.call("wait", frames=24)
         rotations.append(await arm_rotation(ed))
-        await frames(ed, 0.17)
     ed.check(len({json.dumps(r) for r in rotations}) >= 3, f"the arm does not move over time: {rotations}")
 
 
@@ -195,18 +206,18 @@ async def test_go_to_pose(ed: Editor):
     # arms down (pose 0, neutral) then out to the side (pose "T": raise 90 = the T-pose)
     ok = await lua(ed, "return object('Hero', 'Model'):getPoseAnimator():goToPose(0, 0.1, 0, 0)")
     ed.check_eq(ok, [True], "goToPose(0)")
-    await frames(ed, 1.0)
+    await wait_for_pose(ed, 60)
     playing = await lua(ed, "return object('Hero', 'Model'):getPoseAnimator():isPlaying()")
     ed.check_eq(playing, [False], "playback stops for a live transition")
     down = await hand_y(ed)
     ed.check(down < S["edit_hand_y"] - 0.35, f"pose 0 has the arms down: hand y {down}, rest {S['edit_hand_y']}")
+    S["down_hand_y"] = down
 
     ok = await lua(ed, "return object('Hero', 'Model'):getPoseAnimator():goToPose('T', 0.1, 0, 0)")
     ed.check_eq(ok, [True], "goToPose('T')")
-    await frames(ed, 1.0)
+    await wait_for_pose(ed, 60)
     side = await hand_y(ed)
     ed.check(close(side, S["edit_hand_y"], 0.03), f"pose T is the T-pose: hand y {side}, rest {S['edit_hand_y']}")
-    S["down_hand_y"] = down
 
     bad = await lua(ed, "return object('Hero', 'Model'):getPoseAnimator():goToPose('nope')")
     ed.check_eq(bad, [False], "goToPose of an unknown pose")
@@ -214,16 +225,16 @@ async def test_go_to_pose(ed: Editor):
 
 async def test_weight_zero_leaves_the_rest_pose(ed: Editor):
     await lua(ed, "object('Hero', 'Model'):getPoseAnimator():goToPose(0, 0.05, 0, 0)")
-    await frames(ed, 0.6)
+    await wait_for_pose(ed, 30)
     ed.check(await hand_y(ed) < S["edit_hand_y"] - 0.35, "arms down before the weight change")
     await lua(ed, "object('Hero', 'Model'):getPoseAnimator():setWeight(0)")
-    await frames(ed, 0.4)
+    await ed.call("wait", frames=2)
     ed.check(close(await hand_y(ed), S["edit_hand_y"], 1e-3), "weight 0: the bones are back in the rest pose")
     await lua(ed, "object('Hero', 'Model'):getPoseAnimator():setWeight(0.5)")
-    await frames(ed, 0.4)
+    await ed.call("wait", frames=2)
     half = await hand_y(ed)
     ed.check(S["down_hand_y"] + 0.05 < half < S["edit_hand_y"] - 0.05, f"weight 0.5 is in between: {half}")
-    await frames(ed, 0.4)
+    await ed.call("wait", frames=6)
     ed.check(close(await hand_y(ed), half, 1e-3), "weight 0.5 is stable over frames")
     await lua(ed, "object('Hero', 'Model'):getPoseAnimator():setWeight(1)")
 
@@ -239,34 +250,28 @@ async def test_pause_freezes_go_to_pose(ed: Editor):
     # fixed_fps + auto_pause: the game runs only inside wait, 1/60 s a frame, so the pause lands a
     # quarter into the 1 s transition however slowly the machine draws (on the wall clock a loaded
     # machine's game ran on between the calls and the pause landed anywhere in the transition)
-    await ed.call("play", action="set", fixed_fps=60, auto_pause=True)
-    try:
-        await lua(ed, "object('Hero', 'Model'):getPoseAnimator():goToPose('T', 0.05, 0, 0)")
-        await ed.call("wait", frames=30)
-        await lua(ed, "local a = object('Hero', 'Model'):getPoseAnimator(); a:goToPose(0, 1.0, 0, 0)")
-        await ed.call("wait", frames=15)
-        await lua(ed, "object('Hero', 'Model'):getPoseAnimator():pause()")
-        frozen = await hand_y(ed)
-        ed.check(S["down_hand_y"] + 0.05 < frozen < S["edit_hand_y"] - 0.02, f"paused half way down: {frozen}")
-        await ed.call("wait", frames=30)
-        ed.check(close(await hand_y(ed), frozen, 1e-4), "pause froze the transition")
-        await lua(ed, "object('Hero', 'Model'):getPoseAnimator():goToPose(0, 0.05, 0, 0)")
-        await ed.call("wait", frames=30)
-        ed.check(await hand_y(ed) < S["edit_hand_y"] - 0.35, "a new goToPose runs again")
-    finally:
-        await ed.call("play", action="set", fixed_fps=0, auto_pause=False)
+    hand = f"object('Hero', 'Model'):getBone('{HAND}'):getWorldPosition().y"
+    await lua(ed, "object('Hero', 'Model'):getPoseAnimator():goToPose('T', 0.05, 0, 0)")
+    await ed.call("wait", until=f"math.abs({hand} - {S['edit_hand_y']}) < 0.03", frames=30)
+    await lua(ed, "local a = object('Hero', 'Model'):getPoseAnimator(); a:goToPose(0, 1.0, 0, 0)")
+    await ed.call("wait", frames=15)
+    await lua(ed, "object('Hero', 'Model'):getPoseAnimator():pause()")
+    frozen = await hand_y(ed)
+    ed.check(S["down_hand_y"] + 0.05 < frozen < S["edit_hand_y"] - 0.02, f"paused half way down: {frozen}")
+    await ed.call("wait", frames=30)
+    ed.check(close(await hand_y(ed), frozen, 1e-4), "pause froze the transition")
+    await lua(ed, "object('Hero', 'Model'):getPoseAnimator():goToPose(0, 0.05, 0, 0)")
+    await ed.call("wait", until=f"math.abs({hand} - {S['down_hand_y']}) < 0.03", frames=30)
+    ed.check(await hand_y(ed) < S["edit_hand_y"] - 0.35, "a new goToPose runs again")
 
 
 async def test_empty_path_restores_the_bones(ed: Editor):
     ed.check(await hand_y(ed) < S["edit_hand_y"] - 0.35, "arms down before")
     await lua(ed, "object('Hero', 'Model'):getPoseAnimator():setAnimation('')")
-    await frames(ed, 0.3)
+    await ed.call("wait", frames=2)
     ed.check(close(await hand_y(ed), S["edit_hand_y"], 1e-3), "no animation: the bones are back in the rest pose")
     await lua(ed, f"object('Hero', 'Model'):getPoseAnimator():setAnimation('{ANIM_STORED}')")
-    deadline = time.monotonic() + 30
-    while not (await lua(ed, "return object('Hero', 'Model'):getPoseAnimator():isLoaded()"))[0]:
-        ed.check(time.monotonic() < deadline, "the animator never loaded again")
-        await frames(ed, 0.2)
+    await wait_loaded(ed)
 
 
 async def test_negative_speed_one_shot_starts_at_the_end(ed: Editor):
@@ -277,28 +282,20 @@ async def test_negative_speed_one_shot_starts_at_the_end(ed: Editor):
             a:play()
             a:setAnimation('{LONG_SHOT}')
         """)
-        deadline = time.monotonic() + 30
-        while not (await lua(ed, "return object('Hero', 'Model'):getPoseAnimator():isLoaded()"))[0]:
-            ed.check(time.monotonic() < deadline, "the one-shot never loaded")
-            await frames(ed, 0.05)
+        await wait_loaded(ed)
+        await ed.call("wait", frames=1)
         v = await lua(ed, "local a = object('Hero', 'Model'):getPoseAnimator(); return a:getTime(), a:getLength(), a:isPlaying()")
         ed.check(v[2] and 0.5 * v[1] < v[0] < v[1], f"backwards from the end: time {v[0]} of {v[1]}, playing {v[2]}")
-        await frames(ed, 0.2)
+        await ed.call("wait", frames=12)
         later = await lua(ed, "return object('Hero', 'Model'):getPoseAnimator():getTime()")
         ed.check(later[0] < v[0], f"time goes down: {v[0]} -> {later[0]}")
-        deadline = time.monotonic() + 30
-        while (await lua(ed, "return object('Hero', 'Model'):getPoseAnimator():isPlaying()"))[0]:
-            ed.check(time.monotonic() < deadline, "the backwards one-shot never ended")
-            await frames(ed, 0.2)
+        await ed.call("wait", until="not object('Hero', 'Model'):getPoseAnimator():isPlaying()", frames=180)
         v = await lua(ed, "return object('Hero', 'Model'):getPoseAnimator():getTime()")
         ed.check_eq(v, [0], "the backwards one-shot ends at time 0")
     finally:
         # the next tests play forwards whatever happened here
         await lua(ed, f"local a = object('Hero', 'Model'):getPoseAnimator(); a:setSpeed(1); a:setAnimation('{ANIM_STORED}'); a:play()")
-    deadline = time.monotonic() + 30
-    while not (await lua(ed, "return object('Hero', 'Model'):getPoseAnimator():isLoaded()"))[0]:
-        ed.check(time.monotonic() < deadline, "the animator never loaded again")
-        await frames(ed, 0.2)
+    await wait_loaded(ed)
 
 
 async def test_stop_and_one_shot(ed: Editor):
@@ -308,7 +305,7 @@ async def test_stop_and_one_shot(ed: Editor):
         return a:isPlaying(), a:getTime()
     """)
     ed.check_eq(v, [False, 0], "stop: not playing, time 0")
-    await frames(ed, 0.3)
+    await ed.call("wait", frames=2)
     ed.check(await hand_y(ed) < S["edit_hand_y"] - 0.35, "stop shows pose 0 (arms down)")
 
     await lua(ed, f"""
@@ -318,14 +315,8 @@ async def test_stop_and_one_shot(ed: Editor):
         a:setAnimation('{ONE_SHOT}')
         a:play()
     """)
-    deadline = time.monotonic() + 30
-    while True:
-        v = await lua(ed, "local a = object('Hero', 'Model'):getPoseAnimator(); return finished, a:isPlaying(), a:isLoaded(), a:getTime(), a:getLength()")
-        if v[0] >= 1:
-            break
-        ed.check(time.monotonic() < deadline, f"the one-shot never finished: {v}")
-        await frames(ed, 0.2)
-    await frames(ed, 0.3)
+    await ed.call("wait", until="finished >= 1", frames=600)
+    await ed.call("wait", frames=18)
     v = await lua(ed, "local a = object('Hero', 'Model'):getPoseAnimator(); return finished, a:isPlaying(), math.abs(a:getTime() - a:getLength()) < 1e-4")
     ed.check_eq(v, [1, False, True], "one-shot: onFinish once, stopped at the end")
     # the last pose (T) stays
@@ -333,7 +324,7 @@ async def test_stop_and_one_shot(ed: Editor):
 
 
 async def test_stop_play_restores_the_scene(ed: Editor):
-    await ed.call("play", action="stop")
+    await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
     ed.check(close(await hand_y(ed, allow_edit_mode=True), S["edit_hand_y"], 1e-4), "Stop restores the bones")
     got = json.dumps(await ed.call("get_entity", entity="Hero", components=["poseanimator"]))
     ed.check(ANIM in got and ONE_SHOT not in got, f"Stop restores the component: {got[:500]}")
@@ -342,30 +333,22 @@ async def test_stop_play_restores_the_scene(ed: Editor):
 async def test_on_finish_does_not_survive_stop(ed: Editor):
     """play 1 sets onFinish; play 2 does not: its one-shot end calls nothing (no released closure)"""
     async def one_shot_play(register: bool):
-        await ed.call("play", action="start")
+        await ed.call("play", action="start", fixed_fps=60, auto_pause=True, render=False)
         code = f"local a = object('Hero', 'Model'):getPoseAnimator(); "
         if register:
             code += "a.onFinish = function() Log.print('pose-on-finish-called') end; "
         code += f"a:setAnimation('{ONE_SHOT}'); a:play()"
         await lua(ed, code)
-        deadline = time.monotonic() + 30
-        while True:
-            v = await lua(ed, "local a = object('Hero', 'Model'):getPoseAnimator(); return a:isLoaded() and not a:isPlaying()")
-            if v[0]:
-                break
-            ed.check(time.monotonic() < deadline, "the one-shot never ended")
-            await frames(ed, 0.2)
-        await ed.call("play", action="stop")
+        await ed.call("wait", frames=600, until="local a = object('Hero', 'Model'):getPoseAnimator(); return a:isLoaded() and not a:isPlaying()")
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
 
-    def calls(entries):
-        return [e for e in entries if "pose-on-finish-called" in e.get("message", "")]
-
+    await ed.console_since(None, limit=1)
     await one_shot_play(True)
-    first = calls(await ed.console_since(None, limit=1000))
+    first = await ed.console_since(contains="pose-on-finish-called", limit=2)
     ed.check_eq(len(first), 1, f"play 1: onFinish called once: {first}")
     await one_shot_play(False)
-    second = calls(await ed.console_since(None, limit=1000))
-    ed.check_eq(len(second), 1, f"play 2 called play 1's onFinish: {second}")
+    second = await ed.console_since(contains="pose-on-finish-called", limit=1)
+    ed.check_eq(second, [], f"play 2 called play 1's onFinish: {second}")
 
 
 async def test_clip_under_the_animator(ed: Editor):
@@ -376,33 +359,34 @@ async def test_clip_under_the_animator(ed: Editor):
                                   "keys": [{"time": 0, "value": [0, 0, -0.5, 0.8660254]},
                                            {"time": 1, "value": [0, 0, -0.5, 0.8660254]}]}])
     ed.check(made, "edit_animation")
-    await ed.call("play", action="start")
-    deadline = time.monotonic() + 60
-    while not (await lua(ed, "return object('Hero', 'Model'):getPoseAnimator():isLoaded()"))[0]:
-        ed.check(time.monotonic() < deadline, "the animator never loaded")
-        await frames(ed, 0.2)
-    await lua(ed, "object('Hero', 'Model'):getPoseAnimator():goToPose('T', 0.05, 0, 0)")
-    await frames(ed, 0.5)
-    angles = {}
-    for weight in (1, 0, 0.5):
-        await lua(ed, f"object('Hero', 'Model'):getPoseAnimator():setWeight({weight})")
-        await frames(ed, 0.3)
-        angles[weight] = await arm_angle(ed)
-    ed.check(angles[1] < 3, f"weight 1: the pose (T): {angles}")
-    ed.check(close(angles[0], 60, 1.5), f"weight 0: the clip's 60 degrees: {angles}")
-    ed.check(close(angles[0.5], angles[0] / 2, 2.5), f"weight 0.5: half way between the clip and the pose: {angles}")
-    await frames(ed, 0.3)
-    ed.check(close(await arm_angle(ed), angles[0.5], 0.2), f"weight 0.5 over a clip is stable: {angles}")
-    await ed.call("play", action="stop")
-    await ed.call("undo")
+    await ed.call("play", action="start", fixed_fps=60, auto_pause=True, render=False)
+    try:
+        await wait_loaded(ed)
+        await lua(ed, "object('Hero', 'Model'):getPoseAnimator():goToPose('T', 0.05, 0, 0)")
+        await wait_for_pose(ed, 30)
+        angles = {}
+        for weight in (1, 0, 0.5):
+            await lua(ed, f"object('Hero', 'Model'):getPoseAnimator():setWeight({weight})")
+            await ed.call("wait", frames=2)
+            angles[weight] = await arm_angle(ed)
+        ed.check(angles[1] < 3, f"weight 1: the pose (T): {angles}")
+        ed.check(close(angles[0], 60, 1.5), f"weight 0: the clip's 60 degrees: {angles}")
+        ed.check(close(angles[0.5], angles[0] / 2, 2.5), f"weight 0.5: half way between the clip and the pose: {angles}")
+        await ed.call("wait", frames=6)
+        ed.check(close(await arm_angle(ed), angles[0.5], 0.2), f"weight 0.5 over a clip is stable: {angles}")
+    finally:
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
+        await ed.call("undo")
 
 
 async def test_missing_file_logs_one_error(ed: Editor):
     # a file that does not exist (yet): only the project-relative form names it
     await ed.call("add_component", entity="Robot", component="poseanimator",
                   values={"poseanimator": {"animation": "assets/anims/missing.poseanim"}})
-    await ed.call("play", action="start")
-    await frames(ed, 1.0)
+    await ed.call("play", action="start", fixed_fps=60, auto_pause=True, render=False)
+    # Cross the animator's one-second retry to catch repeated errors.
+    await wait_loaded(ed)
+    await ed.call("wait", frames=62)
     entries = await ed.console_since(None, types=["error"], limit=1000)
     errors = [e.get("message", "") for e in entries if "missing.poseanim" in e.get("message", "")]
     ed.check_eq(len(errors), 1, f"one error for the missing file: {errors}")
@@ -411,12 +395,9 @@ async def test_missing_file_logs_one_error(ed: Editor):
 
     # a good path loads it again: the A-pose robot (Blender rest rotations, twist bones) in a T-pose
     await lua(ed, f"object('Robot', 'Model'):getPoseAnimator():setAnimation('{ANIM_STORED}')")
-    deadline = time.monotonic() + 30
-    while not (await lua(ed, "return object('Robot', 'Model'):getPoseAnimator():isLoaded()"))[0]:
-        ed.check(time.monotonic() < deadline, "the robot's animator never loaded")
-        await frames(ed, 0.2)
+    await wait_loaded(ed, "Robot")
     await lua(ed, "object('Robot', 'Model'):getPoseAnimator():goToPose('T', 0.1, 0, 0)")
-    await frames(ed, 1.0)
+    await wait_for_pose(ed, 60, "Robot", "hand.L")
     v = await lua(ed, """
         local m = object('Robot', 'Model')
         return m:getBone('hand.L'):getWorldPosition().y, m:getBone('upper_arm.L'):getWorldPosition().y
@@ -425,27 +406,13 @@ async def test_missing_file_logs_one_error(ed: Editor):
 
     # the same path set again after a failure (Inspector / set_properties) loads again
     await lua(ed, "object('Robot', 'Model'):getPoseAnimator():setAnimation('anims/missing.poseanim')")
-    await frames(ed, 0.5)
+    await ed.call("wait", until="not object('Robot', 'Model'):getPoseAnimator():isLoaded()", frames=60)
     write_asset(ed, "anims/missing.poseanim", animation([pose("Down", 0), pose("T", 90)]))
     await ed.call("set_properties", entity="Robot", values={"poseanimator": {"animation": "assets/anims/missing.poseanim"}})
-    deadline = time.monotonic() + 30
-    while not (await lua(ed, "return object('Robot', 'Model'):getPoseAnimator():isLoaded()"))[0]:
-        ed.check(time.monotonic() < deadline, "the fixed file never loaded through set_properties")
-        await frames(ed, 0.2)
-    await ed.call("play", action="stop")
+    await wait_loaded(ed, "Robot")
+    await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
     (ed.project / "assets" / "anims" / "missing.poseanim").unlink()
     await ed.call("remove_component", entity="Robot", component="poseanimator")
-
-
-async def wait_job(ed: Editor, job_id: str, timeout: float, poll: float = 3.0) -> dict:
-    deadline = time.monotonic() + timeout
-    while True:
-        job = await ed.call("get_job", job_id=job_id, log_lines=10)
-        if job["status"] != "running":
-            return job
-        if time.monotonic() > deadline:
-            ed.fail(f"job {job_id} still running after {timeout}s: {job}")
-        await asyncio.sleep(poll)
 
 
 async def test_export_preserves_pose_assets(ed: Editor):
@@ -453,12 +420,10 @@ async def test_export_preserves_pose_assets(ed: Editor):
     write_asset(ed, "models/hero_tpose.gltf.humanoid", {"format": "jasperengine.humanoid", "version": 1, "bones": {}})
     await ed.call("save_scene")
     out = ed.scratch.root / "export-pose"
-    raw = await ed.call_raw("build_project", {"mode": "source", "output_dir": str(out), "platform": "linux",
-                                              "overwrite": True, "timeout_seconds": 900})
-    r = raw.value
-    if isinstance(r, dict) and r.get("status") == "running":
-        r = await wait_job(ed, r["job_id"], 900)
-    ed.check_eq(r["status"], "succeeded", raw.text[:2000])
+    job = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux",
+                        backends=["opengl"], overwrite=True)
+    job = await wait_job(ed, job)
+    ed.check_eq(job["status"], "succeeded", f"exporting the pose assets: {job}")
     # The exported scene must reference the authored asset; the scenes ship cooked, as the
     # prebuilt player reads them (S98 WP-1)
     ed.check(any(ANIM_STORED.encode() in p.read_bytes() for p in (out / "project" / "content" / "scenes").glob("*.jscn")),

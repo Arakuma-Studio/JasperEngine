@@ -38,6 +38,11 @@ namespace {
 }
 
 TEST_F(ProjectSaveAsTest, SaveAsOfASavedProjectCopiesIt) {
+    dir.write(".jasperengine/build/old.o", "old build");
+    ASSERT_TRUE(exists(".jasperengine/build/old.o"));
+    // Opening the project empties its trash. Leave both a deletion and a save in flight.
+    dir.write(".trash/old.png", "deleted before");
+    dir.write("assets/.hero.png.meta.7850-1782.je-tmp", "half a meta");
     jasperengine::test::TempDir other;
     const fs::path target = other.path() / "Copy";
     ASSERT_TRUE(project->saveProjectToPath(target));
@@ -48,6 +53,9 @@ TEST_F(ProjectSaveAsTest, SaveAsOfASavedProjectCopiesIt) {
     EXPECT_TRUE(fs::exists(target / "project.yaml"));
     EXPECT_TRUE(exists("assets/hero.png")) << "the original stays as it was saved";
     EXPECT_FALSE(fs::exists(target / ".jasperengine/build")) << "no build tree is copied";
+    EXPECT_FALSE(fs::exists(target / "assets/.hero.png.meta.7850-1782.je-tmp"));
+    EXPECT_FALSE(fs::exists(target / ".trash")) << "deleted files stay with the original";
+    EXPECT_TRUE(exists(".trash/old.png"));
 }
 
 // The undo steps name the old folder's files: after Save As an undo would write into the original
@@ -64,24 +72,6 @@ TEST_F(ProjectSaveAsTest, SaveAsDropsTheOldProjectsUndoSteps) {
     ASSERT_TRUE(project->saveProjectToPath(other.path() / "Copy"));
     EXPECT_FALSE(history().canUndo()) << "no step of the original's files is left to undo";
     EXPECT_TRUE(exists("assets/hero 1.png")) << "the original keeps what was done";
-}
-
-// a save in flight (io/AtomicFile.h) is renamed over its file a moment later: never copied
-TEST_F(ProjectSaveAsTest, SaveAsCopiesNoAtomicWriteInFlight) {
-    dir.write("assets/.hero.png.meta.7850-1782.je-tmp", "half a meta");
-    jasperengine::test::TempDir other;
-    ASSERT_TRUE(project->saveProjectToPath(other.path() / "Copy"));
-    EXPECT_TRUE(fs::exists(other.path() / "Copy/assets/hero.png"));
-    EXPECT_FALSE(fs::exists(other.path() / "Copy/assets/.hero.png.meta.7850-1782.je-tmp"));
-}
-
-TEST_F(ProjectSaveAsTest, SaveAsLeavesTheTrashBehind) {
-    // written once the project is open: opening a project empties its trash
-    dir.write(".trash/old.png", "deleted before");
-    jasperengine::test::TempDir other;
-    ASSERT_TRUE(project->saveProjectToPath(other.path() / "Copy"));
-    EXPECT_FALSE(fs::exists(other.path() / "Copy" / ".trash")) << "deleted files stay with the original";
-    EXPECT_TRUE(exists(".trash/old.png"));
 }
 
 #ifndef _WIN32

@@ -140,6 +140,17 @@ bool TitleArtChecks::select(const std::vector<std::string>& names, std::vector<c
     return true;
 }
 
+TitleCheckImage* TitleCheckContext::renderOnce(const std::string& key, const titleart::RenderRequest& request, std::string& error) {
+    auto it = images.find(key);
+    if (it != images.end()) return &it->second;
+    TitleCheckImage image;
+    renderKey = key;
+    const bool rendered = render(request, image, error);
+    renderKey.clear();
+    if (!rendered) return nullptr;
+    return &images.emplace(key, std::move(image)).first->second;
+}
+
 TitleCheckReport TitleArtChecks::run(const std::vector<const CheckDef*>& checks, TitleCheckContext& context) {
     TitleCheckReport report;
     for (const CheckDef* def : checks) {

@@ -29,10 +29,8 @@ Runs on a scratch copy of the fixture project (canvas 1280 x 720, assets in asse
 
 from __future__ import annotations
 
-import asyncio
 import math
 import os
-import time
 
 import harness
 from harness import Editor, TestFailure, REPO
@@ -186,15 +184,8 @@ async def test_effect_clock_controls_rendering(ed: Editor):
     r = await ed.call("set_ui_effect_time", time=1.5)
     ed.check_eq(r["time"], 1.5, f"pinned: {r}")
     # the project effect compiles on first use (async in the editor): wait for its region
-    deadline = time.monotonic() + 60
-    while True:
-        image = await shot(ed, "t1")
-        _, sd = stats(image, REGIONS["tint"]["rect"])
-        if sd >= REGIONS["tint"]["sd"] or time.monotonic() > deadline:
-            break
-        await asyncio.sleep(1.0)
+    image = await wait_tint(ed, "t1", lambda mean, sd: sd >= REGIONS["tint"]["sd"])
     S["t1"] = image
-    ed.check(sd >= REGIONS["tint"]["sd"], "the project effect compiled and rendered")
     errors = [e for e in await console_errors(ed) if "[HTML UI]" in e or "hader" in e]
     ed.check(not errors, f"errors: {errors}")
 
@@ -344,6 +335,16 @@ async def state_shot(ed: Editor, label: str) -> Shot:
     return Shot(png, raw.value)
 
 
+async def wait_replay(ed: Editor, selector: str, *, splat: bool = False) -> None:
+    for _ in range(120):
+        r = await ed.call("inspect_ui", scene=S["state-scene"], entity=S["state-entity"], selector=selector, depth=0)
+        state = r["elements"][0]["effects"][0].get("state") or {}
+        if state.get("steps", 0) > 0 and not state["replaying"] and (not splat or state["splats"]):
+            return
+        await ed.call("wait", frames=1)
+    ed.fail(f"{selector}: replay did not finish: {state}")
+
+
 async def test_stateful_effects(ed: Editor):
     write(ed, "assets/ui/stateful.html", STATE_HTML)
     write(ed, "assets/ui/stateful.css", STATE_CSS)
@@ -358,21 +359,13 @@ async def test_stateful_effects(ed: Editor):
     # pipeline is made when it first runs (on a GPU the fog can be done while the trail still waits):
     # wait for all three to have replayed, then for the fog
     # (a replay's frame on a loaded runner with llvmpipe can take tens of seconds, as state_shot says)
-    deadline = time.monotonic() + 300
     for selector in (".fog", ".ink", ".trail"):
-        while True:
-            r = await ed.call("inspect_ui", scene=S["state-scene"], entity=S["state-entity"], selector=selector, depth=0)
-            state = r["elements"][0]["effects"][0].get("state") or {}
-            if (state.get("steps", 0) > 0 and not state.get("replaying", True)) or time.monotonic() > deadline:
-                break
-            await ed.call("wait", frames=5, timeout_seconds=300)
-    deadline = time.monotonic() + 90
-    while True:
+        await wait_replay(ed, selector)
+    for _ in range(60):
         first = await state_shot(ed, "state-t1")
         _, sd = stats(first, STATE_REGIONS["fog"])
-        if sd >= 4 or time.monotonic() > deadline:
+        if sd >= 4:
             break
-        await asyncio.sleep(1.0)
     ed.check(sd >= 4, f"the fog draws (sd {sd:.1f})")
     _, trail_sd = stats(first, STATE_REGIONS["trail"])
     ed.check(trail_sd >= 20, f"the time-trail filter draws its content (sd {trail_sd:.1f})")
@@ -399,15 +392,16 @@ async def test_stateful_effects(ed: Editor):
     await ed.call("wait", frames=2)
     live = await state_shot(ed, "state-live")
     ed.check(not same(first, live, STATE_REGIONS["fog"]), "the live clock moves the fog")
-    await ed.call("set_ui_effect_time", time=1.5)
 
 
 async def test_stateful_splat_in_play(ed: Editor):
     rect = STATE_REGIONS["ink"]
+    # A splat at the pinned time lands on the last step. Six steps cover its replay.
+    await ed.call("set_ui_effect_time", time=0.1)
     await ed.call("play", action="start", scene=S["state-scene"], fixed_fps=60, auto_pause=True)
     try:
-        await ed.call("set_ui_effect_time", time=1.5)
         await ed.call("send_input", events=[{"type": "mouse", "action": "move", "x": 20, "y": 700}], space="canvas", frames_after=3)
+        await wait_replay(ed, ".ink")
         before = await state_shot(ed, "ink-before")
         _, sd_before = stats(before, rect)
         code = ("local ink = UIDocument(scene, entity('Stateful')):querySelector('.ink')\n"
@@ -416,7 +410,8 @@ async def test_stateful_splat_in_play(ed: Editor):
         ed.check_eq(values, [1], "one simulation took the splat")
         none = (await ed.call("eval_lua", code="return UIDocument(scene, entity('Stateful')):querySelector('.ink'):effectSplat{ x = 1, y = 1, effect = 'fog' }"))["values"]
         ed.check_eq(none, [0], "a splat for an effect the element does not use is not taken")
-        await ed.call("wait", frames=18)
+        await ed.call("wait", frames=1)
+        await wait_replay(ed, ".ink", splat=True)
         after = await state_shot(ed, "ink-after")
         mean, sd_after = stats(after, rect)
         ed.check(not same(before, after, rect) and sd_after > sd_before + 3,
@@ -451,14 +446,14 @@ async def probe_effect(ed: Editor) -> dict:
     return effects[0] if effects else {}
 
 
-async def probe_steps_until(ed: Editor, predicate, seconds: float = 90.0) -> dict:
-    deadline = time.monotonic() + seconds
-    while True:
+async def probe_steps_until(ed: Editor, predicate) -> dict:
+    for _ in range(360):
         effect = await probe_effect(ed)
         state = effect.get("state")
-        if (state and predicate(state)) or time.monotonic() > deadline:
+        if state and predicate(state):
             return effect
-        await asyncio.sleep(0.25)
+        await ed.call("wait", frames=2)
+    ed.fail(f"the simulation did not reach the expected step: {effect}")
 
 
 async def test_stateful_project_effect(ed: Editor):
@@ -554,17 +549,14 @@ async def test_check_ui_effect_diagnostics(ed: Editor):
     (ed.project / "assets/ui/bad.css").unlink()
 
 
-async def wait_tint(ed: Editor, label: str, predicate, seconds: float = 60.0) -> Shot:
+async def wait_tint(ed: Editor, label: str, predicate) -> Shot:
     """Screenshots until the tint region satisfies predicate(mean, sd)."""
-    deadline = time.monotonic() + seconds
-    while True:
+    for _ in range(60):
         image = await shot(ed, label)
         mean, sd = stats(image, REGIONS["tint"]["rect"])
         if predicate(mean, sd):
             return image
-        if time.monotonic() > deadline:
-            ed.fail(f"{label}: the tint region stays at mean {tuple(round(v) for v in mean)} sd {sd:.1f}")
-        await asyncio.sleep(0.5)
+    ed.fail(f"{label}: the tint region stays at mean {tuple(round(v) for v in mean)} sd {sd:.1f}")
 
 
 async def test_hot_reload_project_effect(ed: Editor):

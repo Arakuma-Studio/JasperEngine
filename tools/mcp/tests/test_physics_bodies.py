@@ -22,7 +22,6 @@ from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Physics Bodies"}
-TIMEOUT = 600
 
 
 async def scene3d(ed: Editor, name: str) -> int:
@@ -41,15 +40,16 @@ async def test_capsule_half_height_zero(ed: Editor):
     ed.check_eq(made["colliders"][0].get("half_height"), 0, f"a capsule with no cylinder part: {made['colliders'][0]}")
     await ed.check_error("edit_colliders", scene=sid, entity="Pill", update=[{"index": 0, "half_height": -1}], contains="half_height")
     await ed.call("save_scene", scene=sid)
-    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True, render=False)
     try:
-        await ed.call("wait", frames=180)
+        # A sleeping dynamic body has settled. Keep the original three-second frame cap.
+        await ed.call("wait", until="object('Pill', 'GameObject'):getRigidbody():isSleeping()", frames=180, poll_frames=5)
         live = await ed.call("get_runtime_entity", entity="Pill", include_script_state=False)
         y = live["components"]["transform"]["position"][1]
         # Jolt's penetration slop lets a resting body sink up to 0.02 m
         ed.check(abs(y - 0.5) < 0.02, f"rests on the floor at its radius: {live['components']['transform']}")
     finally:
-        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0, render=True)
 
 
 async def test_decompose_mesh_collider(ed: Editor):
@@ -79,7 +79,7 @@ async def test_decompose_mesh_collider(ed: Editor):
     await ed.call("edit_colliders", scene=sid, entity="Ring", body_type="dynamic")
     await ed.call("save_scene", scene=sid)
     await ed.console_since(None)
-    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True, render=False)
     try:
         await ed.call("wait", frames=30)
         live = await ed.call("get_runtime_entity", entity="Ring", include_script_state=False)
@@ -88,7 +88,7 @@ async def test_decompose_mesh_collider(ed: Editor):
         errors = [e["message"] for e in await ed.console_since() if "static-only" in e["message"]]
         ed.check_eq(errors, [], "no static-only refusal")
     finally:
-        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0, render=True)
 
 
 def variants_gltf(folder) -> None:
@@ -170,7 +170,7 @@ async def test_attach_to_parent_body(ed: Editor):
     ed.check(got["components"]["rigidbody"]["attachToParentBody"] is True, f"{got['components']}")
     await ed.call("save_scene", scene=sid)
     await ed.call("tool_groups", enable=["physics"])
-    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True, render=False)
     try:
         await ed.call("wait", frames=2)
         hit = await ed.call("query_physics", shape="ray", origin=[2, 10, 0], direction=[0, -1, 0], max_distance=20)
@@ -182,7 +182,7 @@ async def test_attach_to_parent_body(ed: Editor):
         car = (await ed.call("get_runtime_entity", entity="Car", include_script_state=False))["components"]["transform"]["position"]
         ed.check(car[1] < 2.95, f"the compound falls: {car}")
     finally:
-        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0, render=True)
 
 
 POSES = """local out = {}
@@ -195,7 +195,7 @@ return table.concat(out, ';')"""
 
 
 async def play_poses(ed: Editor, sid: int) -> list:
-    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True, render=False)
     try:
         poses = []
         for _ in range(3):
@@ -203,20 +203,31 @@ async def play_poses(ed: Editor, sid: int) -> list:
             poses.append((await ed.call("eval_lua", code=POSES))["values"][0])
         return poses
     finally:
-        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
 
 
-async def test_two_plays_of_a_pile_are_identical(ed: Editor):
-    sid = await scene3d(ed, "Pile")
+async def pile_scene(ed: Editor, title: str, *, hulls: bool) -> int:
+    sid = await scene3d(ed, title)
+    pieces, colliders = [], []
     for i in range(8):
         name = f"Piece{i}"
         position = [(i % 3) * 0.7 - 0.7 + 0.05 * i, 1 + i * 0.9, (i % 2) * 0.3]
-        await ed.call("create_entity", scene=sid, name=name, type="box", position=position, rotation={"euler": [10 * i, 20 * i, 0]})
-        shape = {"shape": "box"} if i % 2 == 0 else {
+        pieces.append(("create_entity", {"scene": sid, "name": name, "type": "box", "position": position,
+                                         "rotation": {"euler": [10 * i, 20 * i, 0]}}))
+        shape = {"shape": "box"} if not hulls or i % 2 == 0 else {
             "shape": "convex_hull", "vertices": [[0.4 * ((k * 37) % 7 - 3) / 3, 0.4 * ((k * 11) % 5 - 2) / 2, 0.4 * ((k * 23) % 9 - 4) / 4]
                                                  for k in range(16)]}
-        await ed.call("edit_colliders", scene=sid, entity=name, body_type="dynamic", add=[shape])
+        colliders.append(("edit_colliders", {"scene": sid, "entity": name, "body_type": "dynamic", "add": [shape]}))
+    # Let the boxes get their mesh bounds before fitting their colliders.
+    for calls in (pieces, colliders):
+        result = await ed.batch(calls)
+        ed.check_eq(result["succeeded"], len(calls), f"the whole pile was built: {result}")
     await ed.call("save_scene", scene=sid)
+    return sid
+
+
+async def test_two_plays_of_a_pile_are_identical(ed: Editor):
+    sid = await pile_scene(ed, "Pile", hulls=True)
     first = await play_poses(ed, sid)
     second = await play_poses(ed, sid)
     ed.check(first[0] != first[2], f"the pile moved: {first[0][:120]}")
@@ -226,26 +237,20 @@ async def test_two_plays_of_a_pile_are_identical(ed: Editor):
 async def other_level(ed: Editor, sid: int, prefix: str) -> None:
     # another level in the same editor session: a Play whose script tears half the pile down (the
     # Stop brings those pieces back, decoded after the others) and runs a while
-    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True, render=False)
     try:
         await ed.call("wait", frames=5)
         await ed.call("eval_lua", code=f"for i = 0, 3 do GameObject.destroy(object('{prefix}' .. i)) end; return true")
         await ed.call("wait", frames=30)
     finally:
-        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
 
 
 async def test_a_3d_play_after_another_level_runs_as_a_fresh_one(ed: Editor):
     # #463: a level's result depended on what the same editor session played before (the arcade
     # port's level 37 failed after levels 1..36 and completed after 1, 2, 3, 12): a Play after one
     # whose script destroyed bodies runs as the first Play of the session, bit for bit (3D here)
-    sid = await scene3d(ed, "PileAfterLevel")
-    for i in range(8):
-        name = f"Piece{i}"
-        position = [(i % 3) * 0.7 - 0.7 + 0.05 * i, 1 + i * 0.9, (i % 2) * 0.3]
-        await ed.call("create_entity", scene=sid, name=name, type="box", position=position, rotation={"euler": [10 * i, 20 * i, 0]})
-        await ed.call("edit_colliders", scene=sid, entity=name, body_type="dynamic", add=[{"shape": "box"}])
-    await ed.call("save_scene", scene=sid)
+    sid = await pile_scene(ed, "PileAfterLevel", hulls=False)
     fresh = await play_poses(ed, sid)
     await other_level(ed, sid, "Piece")
     again = await play_poses(ed, sid)
@@ -258,9 +263,15 @@ async def test_a_2d_play_after_another_level_runs_as_a_fresh_one(ed: Editor):
     sid2 = (await ed.call("create_scene", name="Pile2DAfterLevel", type="2d", path="scenes/Pile2DAfterLevel"))["scene"]["id"]
     await ed.call("create_entity", scene=sid2, name="Ground", type="rigidbody2d", position=[0, -200, 0])
     await ed.call("edit_colliders", scene=sid2, entity="Ground", body_type="static", add=[{"shape": "box", "size": [2000, 40], "fit": False}])
+    # Explicit sizes need no mesh bounds between creation and fitting.
+    crates = []
     for i in range(8):
-        await ed.call("create_entity", scene=sid2, name=f"Crate{i}", type="rigidbody2d", position=[(i % 3) * 30 - 30 + 3 * i, -150 + i * 45, 0])
-        await ed.call("edit_colliders", scene=sid2, entity=f"Crate{i}", body_type="dynamic", add=[{"shape": "box", "size": [40, 40], "fit": False}])
+        crates.append(("create_entity", {"scene": sid2, "name": f"Crate{i}", "type": "rigidbody2d",
+                                         "position": [(i % 3) * 30 - 30 + 3 * i, -150 + i * 45, 0]}))
+        crates.append(("edit_colliders", {"scene": sid2, "entity": f"Crate{i}", "body_type": "dynamic",
+                                          "add": [{"shape": "box", "size": [40, 40], "fit": False}]}))
+    made = await ed.batch(crates)
+    ed.check_eq(made["succeeded"], len(crates), f"the whole pile was built: {made}")
     await ed.call("save_scene", scene=sid2)
     fresh2 = await play_poses_2d(ed, sid2)
     await other_level(ed, sid2, "Crate")
@@ -279,7 +290,7 @@ return table.concat(out, ';')"""
 
 
 async def play_poses_2d(ed: Editor, sid: int) -> list:
-    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True, render=False)
     try:
         poses = []
         for _ in range(3):
@@ -287,7 +298,7 @@ async def play_poses_2d(ed: Editor, sid: int) -> list:
             poses.append((await ed.call("eval_lua", code=POSES_2D))["values"][0])
         return poses
     finally:
-        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
 
 
 CONSTRAINT_SHOTS = harness.REPO / "build" / "test-results" / "rigidbody-constraints"
@@ -316,7 +327,7 @@ async def test_constraints_freeze_the_runners_axes(ed: Editor):
     await ed.check_error("set_properties", scene=sid, entity="Runner",
                          values={"rigidbody": {"constraints": frozen + ["freeze_position_x", "freeze_position_y"]}}, contains="static or kinematic")
     await ed.call("save_scene", scene=sid)
-    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True, render=False)
     try:
         await ed.call("wait", frames=2)
         await ed.call("eval_lua", code="local rb = object('Runner', 'GameObject'):getRigidbody(); "
@@ -327,4 +338,4 @@ async def test_constraints_freeze_the_runners_axes(ed: Editor):
         ed.check(abs(z) < 1e-4, f"Z is frozen: {z}")
         ed.check(abs(w) > 0.99999, f"no rotation: w {w}")
     finally:
-        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0, render=True)

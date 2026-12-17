@@ -69,8 +69,6 @@ namespace jasperengine::editor{
         std::string describe() const override;
         const char* typeName() const override { return "CreateClipCmd"; }
 
-        // why the last execute failed ("can't write <path>: <reason>", a scene command's)
-        const std::string& getFailure() const { return failureText; }
         // where execute() also writes its failure (the history deletes a command that fails)
         void reportFailureTo(std::shared_ptr<std::string> sink) { failureSink = std::move(sink); }
 

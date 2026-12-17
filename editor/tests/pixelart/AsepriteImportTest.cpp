@@ -287,7 +287,10 @@ TEST(AsepriteImportTest, Slices) {
     const AsepriteImport moved = importOf(importFixture("aseprite-tests", "slices-moving.aseprite"));
     ASSERT_TRUE(moved.ok());
     ASSERT_FALSE(moved.sheet.slices.empty());
-    EXPECT_EQ(moved.sheet.slices[0].keys.size(), moving.slices[0].keys.size());
+    ASSERT_EQ(moved.sheet.slices[0].keys.size(), moving.slices[0].keys.size());
+    for (size_t i = 0; i < moving.slices[0].keys.size(); i++) {
+        EXPECT_EQ(moved.sheet.slices[0].keys[i].frame, static_cast<int>(moving.slices[0].keys[i].frame));
+    }
 }
 
 // AC8: the asset database's sub-asset GUIDs of a file survive a rename of the file (with its meta),

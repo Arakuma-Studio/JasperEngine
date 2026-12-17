@@ -23,7 +23,6 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
-#include <cstdio>
 #include <functional>
 #include <memory>
 #include <string>
@@ -754,28 +753,21 @@ TEST_F(CharacterControllerTest, ShortDeltaMovesWeighOnADynamicGroundByTheirDelta
     EXPECT_NEAR(shortChange, oneChange, 5.0e-4f) << "the short moves weighed for longer than their delta";
 }
 
-// A delta of a millisecond or more is swept over itself, as before the short-delta sweep: one move
-// of 1/60 s and one of 1 ms, their exact state printed for a comparison with the code before
+// Each move reports its velocity over the active fixed step, even when the step changes.
 TEST_F(CharacterControllerTest, MoveOnAMillisecondOrMoreIsSweptOverItsDelta){
     floor();
     const Entity walker = controller(Vector3(0.0f, 0.0f, 0.0f));
     CharacterController cc(scene.get(), walker);
     steps(30);
     ASSERT_TRUE(cc.isGrounded());
-    const auto print = [&](const char* label){
-        const CharacterControllerComponent& c = component(walker);
-        const Vector3 p = position(walker);
-        std::printf("[ccdt-state] %s position %a %a %a velocity %a %a %a flags %d grounded %d\n", label, (double)p.x, (double)p.y, (double)p.z,
-                    (double)c.velocity.x, (double)c.velocity.y, (double)c.velocity.z, c.collisionFlags, c.isGrounded ? 1 : 0);
-    };
     const Vector3 start = position(walker);
     resolveTransforms();
     Input::beginFixedStep();
     cc.move(Vector3(0.05f, -0.01f, 0.02f));
-    print("1/60");
+    EXPECT_NEAR(cc.getVelocity().x, 3.0f, 0.1f);
     Engine::setUpdateTime(1.0e-3f);
     cc.move(Vector3(0.002f, -0.001f, 0.0f));
-    print("1ms");
+    EXPECT_NEAR(cc.getVelocity().x, 2.0f, 0.1f);
     Engine::setUpdateTime(CHARACTER_CONTROLLER_DT);
     Input::endFixedStep();
     EXPECT_NEAR(position(walker).x - start.x, 0.052f, 1.0e-3f);

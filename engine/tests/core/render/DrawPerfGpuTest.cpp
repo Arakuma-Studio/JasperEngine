@@ -30,7 +30,6 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <cstdio>
 #include <memory>
 #include <vector>
@@ -370,21 +369,6 @@ TEST_F(DrawPerfGpu, LightsComingAndGoingReloadNothing){
         EXPECT_EQ(submesh.shaderProperties, properties[i]) << "box " << i << " changed variant";
         EXPECT_EQ(submesh.render.getPipelineId(PIP_RTT), pipelines[i]) << "box " << i << " reloaded";
     }
-    EXPECT_NO_ENGINE_ERRORS();
-}
-
-TEST_F(DrawPerfGpu, StaticSceneUpdateCost){
-    JASPER_REQUIRE_GPU();
-    // 2,000 static meshes, no light, no mesh LOD, no terrain: what a frame costs with those off
-    // (printed only: docs/perf/draw-perf.md)
-    for (int i = 0; i < 2000; i++)
-        box(-10.0f + 0.5f * (float)(i % 40), -6.0f + 0.5f * (float)(i / 40 % 25), -(float)(i / 1000) * 2.0f, false);
-    settle();
-    constexpr int FRAMES = 20;
-    const auto start = std::chrono::steady_clock::now();
-    GpuEnvironment::drawFrames(FRAMES);
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / FRAMES;
-    std::printf("[bench] 2,000 static unlit meshes, lights, LOD and terrain off: %.2f ms a frame (update and draw)\n", ms);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

@@ -41,7 +41,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -202,25 +201,23 @@ namespace {
 
     // Frames until the view shows a picture other than `before` and holds it for a few frames: a
     // Realtime title's render and a decoded video frame land frames after they are asked for.
-    // Empty when none did within the time a title render may take on a software device.
     std::vector<uint8_t> vfxMediaSettledAfter(const std::vector<uint8_t>& before){
         std::vector<uint8_t> last;
         int same = 0;
-        const auto start = std::chrono::steady_clock::now();
-        while (std::chrono::steady_clock::now() - start < std::chrono::minutes(3)){
-            GpuEnvironment::drawFrames(1);
+        const bool stable = GpuEnvironment::runFrames([&](){
             std::vector<uint8_t> now = readTarget();
             if (now == before){
                 same = 0;
                 last.clear();
-                continue;
+                return false;
             }
             same = now == last ? same + 1 : 0;
             last = std::move(now);
-            if (same >= 3)
-                return last;
-        }
-        return std::vector<uint8_t>();
+            return same >= 3;
+        });
+        if (!stable)
+            last.clear();
+        return last;
     }
 
     size_t vfxMediaLitPixels(const std::vector<uint8_t>& rgba){

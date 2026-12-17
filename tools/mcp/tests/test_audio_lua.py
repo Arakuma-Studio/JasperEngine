@@ -167,7 +167,7 @@ async def test_calls_inside_a_contact_callback_are_deferred(ed: Editor):
     await ed.call("create_script", kind="lua", name="AudioInContact", content=WATCH, entity="Watch", scene=scene)
     await ed.call("save_scene", scene=scene)
     await ed.console_since(limit=500)
-    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True)
+    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True, render=False)
     try:
         await ed.call("wait", frames=90)
         got = (await lua(ed, """
@@ -177,7 +177,7 @@ async def test_calls_inside_a_contact_callback_are_deferred(ed: Editor):
         problems = await ed.console_since(types=["error"], limit=20)
         ed.check(not problems, f"no error: {problems}")
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", render=True)
 
 
 async def test_audio_source_additions(ed: Editor):

@@ -23,8 +23,6 @@
 #include "titleart/runtime/TitleArtScheduler.h"
 #include "titleart/runtime/TitleLiveCompose.h"
 
-#include <limits>
-#include <chrono>
 #include <cstdio>
 
 namespace TitleFxLiveGpuTest_cpp {
@@ -38,7 +36,6 @@ namespace {
     constexpr const char* TITLE = "00000001";
     constexpr const char* GENERATOR = "00000301";
     constexpr float SCALE = 0.25f;
-    constexpr uint32_t FXLIVE_UNLIMITED = 1000000000u;
 
     // the document of one definition: the standard title with the effect, or the generator's
     // first preset over (following) it; its L param exposed as "p"
@@ -132,28 +129,6 @@ namespace {
         return s;
     }
 
-    // frames of the scheduler until the live has no work (programs compile on the way)
-    int titleFxLiveFrames(TitleArtLive& live, const TitleJobFactory& factory, int maxFrames = std::numeric_limits<int>::max()) {
-        TitleLiveLimits limits;
-        static double clock = 0.0;
-        TitleScheduleContext context;
-        context.factory = factory;
-        context.budgetUs = FXLIVE_UNLIMITED;
-        const auto start = std::chrono::steady_clock::now();
-        int n = 0;
-        while (live.hasWork() && n < maxFrames && std::chrono::steady_clock::now() - start < std::chrono::minutes(3)) {
-            SystemRender::updateGpuCreation();
-            RuntimeShaderCompiler::beginFrame();
-            TitleArtScheduler::schedule({&live}, context);
-            SystemRender::commit();
-            size_t cache = 0;
-            clock += 1.0 / 60.0;
-            live.endFrame(clock, 1.0 / 60.0, limits, cache);
-            n++;
-        }
-        return n;
-    }
-
     uint64_t titleFxLiveHashOf(const std::vector<FieldOverride>& overrides) {
         uint64_t h = 7;
         for (const FieldOverride& o : overrides) h = hashCombine(h, fnv1a64(o.layerId + "|" + o.path + "|" + o.value.dump()));
@@ -192,7 +167,7 @@ namespace {
             // (a preset of 2,600 particles predicts 1.04 ms on the desktop tier)
             live.setLiveBudgetMs(1000.0);
             live.setState(titleFxLiveStateOf(), 1, {});
-            titleFxLiveFrames(live, factory);
+            runLiveFrames(live, factory);
             ASSERT_TRUE(live.front().valid()) << live.status().error;
             const Json* layer = findLayer(c.doc->root, c.layer);
             ASSERT_NE(layer, nullptr);
@@ -211,7 +186,7 @@ namespace {
                 const uint64_t passesBefore = renderer.stats().passes;
                 live.setState(titleFxLiveStateOf(), hash, overrides);
                 EXPECT_TRUE(live.liveWaiting()) << "a change of an L param composes live: " << live.status().liveFallback;
-                const int took = titleFxLiveFrames(live, factory);
+                const int took = runLiveFrames(live, factory);
                 const uint64_t livePasses = renderer.stats().passes - passesBefore;
                 ASSERT_EQ(live.front().hash, hash) << live.status().error;
                 EXPECT_EQ(live.rendersDone(), renders) << "no re-render: " << live.status().liveFallback;
@@ -280,7 +255,7 @@ TEST_F(TitleFxLiveGpu, S58MinimumSet) {
         const TitleJobFactory factory = makeRendererJobFactory(renderer, &assets);
         TitleArtLive live("assets/live.titleart", TitleArtRenderMode::REALTIME, c.doc, hashTitleArt(*c.doc).document);
         live.setState(titleFxLiveStateOf(), 1, {});
-        titleFxLiveFrames(live, factory);
+        runLiveFrames(live, factory);
         ASSERT_TRUE(live.front().valid()) << live.status().error;
         // a keyed track: a new value every frame (five frames of a ramp through the three values)
         const std::vector<Json> values = valuesOf(*c.param, Json());
@@ -289,7 +264,7 @@ TEST_F(TitleFxLiveGpu, S58MinimumSet) {
             const std::vector<FieldOverride> overrides{FieldOverride{c.layer, c.field, values[(size_t)frame % values.size()]}};
             live.setState(titleFxLiveStateOf(), titleFxLiveHashOf(overrides) + (uint64_t)frame * 0x100000000ull, overrides);
             EXPECT_TRUE(live.liveWaiting()) << "frame " << frame << ": " << live.status().liveFallback;
-            titleFxLiveFrames(live, factory);
+            runLiveFrames(live, factory);
             EXPECT_TRUE(live.status().liveFallback.empty()) << live.status().liveFallback;
             if (frame == 4) {
                 uint64_t passes = 0;
@@ -313,7 +288,7 @@ TEST_F(TitleFxLiveGpu, ALiveEffectBeforeOneWithoutALiveVariantReRenders) {
     const TitleJobFactory factory = makeRendererJobFactory(renderer, &assets);
     TitleArtLive live("assets/live.titleart", TitleArtRenderMode::REALTIME, c.doc, hashTitleArt(*c.doc).document);
     live.setState(titleFxLiveStateOf(), 1, {});
-    titleFxLiveFrames(live, factory);
+    runLiveFrames(live, factory);
     ASSERT_TRUE(live.front().valid()) << live.status().error;
     const uint64_t renders = live.rendersDone();
     const std::vector<FieldOverride> overrides{FieldOverride{c.layer, c.field, Json(0.7)}};
@@ -321,7 +296,7 @@ TEST_F(TitleFxLiveGpu, ALiveEffectBeforeOneWithoutALiveVariantReRenders) {
     EXPECT_FALSE(live.liveWaiting());
     EXPECT_NE(live.status().liveFallback.find("Gaussian Blur after Gradient Overlay"), std::string::npos) << live.status().liveFallback;
     EXPECT_NE(live.status().liveFallback.find("has no live variant: the change re-renders"), std::string::npos);
-    titleFxLiveFrames(live, factory);
+    runLiveFrames(live, factory);
     EXPECT_EQ(live.rendersDone(), renders + 1) << "it re-rendered";
     EXPECT_EQ(live.liveComposesDone(), 0u);
 }
@@ -332,7 +307,7 @@ TEST_F(TitleFxLiveGpu, OverTheLiveBudgetReRenders) {
     const TitleJobFactory factory = makeRendererJobFactory(renderer, &assets);
     TitleArtLive live("assets/live.titleart", TitleArtRenderMode::REALTIME, c.doc, hashTitleArt(*c.doc).document);
     live.setState(titleFxLiveStateOf(), 1, {});
-    titleFxLiveFrames(live, factory);
+    runLiveFrames(live, factory);
     ASSERT_TRUE(live.front().valid()) << live.status().error;
     live.setLiveBudgetMs(1e-6);
     const std::vector<FieldOverride> overrides{FieldOverride{c.layer, c.field, Json(2.0)}};

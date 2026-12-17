@@ -1,21 +1,19 @@
 """S82 Title Designer through MCP (docs/specs/S82-title-designer.md AC30, AC34, AC35; R74, R77-R81;
 jasper://docs/title-art "Title Designer"): focus_window's `title_designer` keys and `state`, the
 screenshot view of the window, get_title's `designer` block, the window's actions producing the
-documents edit_title produces, and an agent's edit while the document is open.
+documents edit_title produces, and both agent and external edits while the document is open.
 """
 
-import asyncio
 import json
 import re
 import struct
 
-import harness
 import pngdiff
+import ui_input
 from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Title Designer"}
-TIMEOUT = 600
 
 S: dict = {}
 
@@ -185,10 +183,10 @@ async def test_canvas_shows_edits(ed: Editor):
     # nor a status-bar message that clears by itself (the software renderer's notice, the chip of
     # the agent edit that created the document)
     state = await settled_state(ed)
-    for _ in range(30):
+    for _ in range(600):
         if not state.get("messages_until"):
             break
-        await asyncio.sleep(min(1.0, state["messages_until"] + 0.05))
+        await ui_input.frames(ed, 8)
         state = (await focus(ed))["state"]
     ed.check_eq(state.get("messages_until"), 0, "the timed status messages cleared")
     # busy goes false once everything shown has drawn: no thumbnail or tile still to come, none failed
@@ -198,6 +196,7 @@ async def test_canvas_shows_edits(ed: Editor):
     again = await ed.screenshot("title_designer", max_width=600)
     ed.check_eq(first, again, "an idle canvas gives the same image")
     await ed.call("edit_title", path=path, ops=[{"op": "set", "layer": "Title", "values": {"style.face.fill.color": "#ff2020"}}])
+    await settled_state(ed)
     changed = await ed.screenshot("title_designer", max_width=600)
     ed.check(changed != first, "the canvas shows the edit")
 
@@ -211,7 +210,7 @@ async def settled_state(ed: Editor) -> dict:
         if not state.get("busy") and canvas.get("has_image") and canvas.get("title_drawn"):
             await ed.call("editor_status")
             return (await focus(ed))["state"]
-        await asyncio.sleep(1.0)
+        await ui_input.frames(ed, 8)
     ed.fail(f"the canvas never settled: {state}")
     return state
 
@@ -238,3 +237,23 @@ async def test_canvas_title_over_backdrop(ed: Editor):
         shot = await ed.screenshot("title_designer", max_width=0)
         ed.check(red_pixels(shot) > 40, f"zoom {zoom}: the red title shows on the canvas ({state.get('canvas')})")
 
+
+
+async def test_hot_reload(ed: Editor):
+    """S80 AC7. Another program's edit reloads the open document."""
+    await setup(ed)
+    path = "assets/titles/reload.titleart"
+    await create(ed, path)
+    opened = await focus(ed, path=path)
+    ed.check_eq(opened["state"]["path"], path, "the designer holds the document open between calls")
+    rev = (await ed.call("get_title", path=path))["rev"]
+    file = ed.project / path
+    file.write_text(file.read_text().replace('"text": "Title"', '"text": "Outside"', 1))
+    got = await ed.call("get_title", path=path)
+    ed.check_eq(got["layers"][0]["text"], "Outside", "the outside edit is read")
+    ed.check(got["rev"] > rev, "a new rev")
+    file.write_text("{ not json")
+    current = await ed.call("get_title", path=path)
+    problems = current.get("external_changes", {}).get("problems", [])
+    ed.check(any(p.get("path") == path for p in problems), f"a broken file is a problem with its path: {problems}")
+    ed.check_eq(current["layers"][0]["text"], "Outside", "the last good version stays loaded")

@@ -12,10 +12,12 @@
 //   /redirect/{n}         302 to /redirect/{n-1}; /redirect/0 is 200 "redirected"
 //   /redirect-code/{code}?to=PATH   that redirect status to PATH (absolute URL or path)
 //   /slow/{ms}            waits, then 200 "slow"
+//   /held                 waits for releaseHeld(), then 200 "slow"
 //   /bytes/{n}[?etag=X]   n bytes (byte i = i % 251) with Content-Length and ETag "X" ("v1");
 //                         honours Range: bytes=N- (with If-Range: a 200 when it is not the ETag)
 //   /chunked/{n}          the same bytes, chunked
 //   /trickle/{n}/{ms}     n bytes in 16 KiB chunks, `ms` between chunks (Content-Length)
+//                         ?stages=1 or 2 holds after chunk one (releaseHeld) and two (releaseTail)
 //   /echo                 JSON {method, path, query, headers (lowercase), body_hex, body_size}
 //   /gzip                 "gzip body " x 100, Content-Encoding: gzip
 //   /png                  a 4x2 RGBA PNG
@@ -25,10 +27,14 @@
 //   /file/{name}          a file given to addFile (video tests): ETag and Last-Modified, a matching
 //                         If-None-Match is 304, Range: bytes=N- is 206; ?trickle=MS sends it in
 //                         4 KiB chunks MS apart, ?cut=N closes the connection after N body bytes
+//                         ?hold=1 withholds the final quarter until releaseHeld()
 #pragma once
+
+#include "jobs/Primitives.h"
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <string>
@@ -36,6 +42,9 @@
 #include <vector>
 
 namespace jaspertest {
+
+    // Drain queued callbacks, parking between HTTP deliveries. False once no work can satisfy done.
+    bool waitForHttp(const std::function<bool()>& done, int* frames = nullptr);
 
     class TestHttpServer {
     public:
@@ -57,6 +66,12 @@ namespace jaspertest {
         std::string lastHeader(const std::string& path, const std::string& name) const;
         void resetCounters();
 
+        // One receipt per /held request. Teardown releases any cancelled transfers.
+        void waitForHeld() { arrived.acquire(); }
+        void releaseHeld() { released.set(); }
+        void holdNext() { released.reset(); }
+        void releaseTail() { tailReleased.set(); }
+
         // the bytes /bytes/{n} sends
         static std::string pattern(size_t n, size_t offset = 0);
 
@@ -68,7 +83,8 @@ namespace jaspertest {
     private:
         int listenSocket = -1;
         int boundPort = 0;
-        std::atomic<bool> stopping{false};
+        jasperengine::jobs::Event stopping, released, tailReleased;
+        jasperengine::jobs::Semaphore arrived;
         std::thread acceptThread;
         std::mutex mutex;
         std::vector<std::thread> connections;

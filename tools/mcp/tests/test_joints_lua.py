@@ -51,7 +51,7 @@ async def test_lua_joint_lives_under_body(ed: Editor):
     wheel = (await ed.call("create_entity", scene=sid, name="Wheel", type="rigidbody2d", position=[0, 150, 0]))["entity_id"]
     await ed.call("edit_colliders", scene=sid, entity=wheel, body_type="dynamic", add=[{"shape": "circle", "radius": 10, "fit": False}])
 
-    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True, render=False)
     try:
         await ed.call("wait", frames=2)
         made = (await ed.call("eval_lua", scene=sid, code=MAKE_2D))["values"]
@@ -71,7 +71,7 @@ async def test_lua_joint_lives_under_body(ed: Editor):
         ed.check(gone is False, "destroying bodyA took its joint")
         ed.check_eq(await joint_errors(ed, cursor), [], "no joint errors after its body went")
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", render=True)
 
 
 async def test_lua_joint3d_lives_under_body(ed: Editor):
@@ -81,7 +81,7 @@ async def test_lua_joint3d_lives_under_body(ed: Editor):
     await ed.call("create_entity", scene=sid, type="sphere", name="Ball", position=[0, 4, 0], scale=[0.5, 0.5, 0.5])
     await ed.call("edit_colliders", scene=sid, entity="Ball", body_type="dynamic", add=[{"shape": "sphere"}])
 
-    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True, render=False)
     try:
         await ed.call("wait", frames=2)
         made = (await ed.call("eval_lua", scene=sid, code=MAKE_3D))["values"]
@@ -99,7 +99,7 @@ async def test_lua_joint3d_lives_under_body(ed: Editor):
         ed.check(gone is False, "destroying bodyA took its joint")
         ed.check_eq(await joint_errors(ed, cursor), [], "no joint errors after its body went")
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", render=True)
 
 
 async def test_add_joint_from_lua(ed: Editor):

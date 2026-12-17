@@ -13,6 +13,7 @@
 #include "spritenormals/SpriteNormalsPaint.h"
 #include "spritenormals/SpriteNormalsPreview.h"
 #include "spritenormals/SpriteNormalsRecipe.h"
+#include "tests/support/CancelAtCheckpoint.h"
 
 #include <gtest/gtest.h>
 
@@ -21,8 +22,6 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
-#include <thread>
-#include <chrono>
 
 using namespace jasperengine::editor::spritenormals;
 namespace fs = std::filesystem;
@@ -614,18 +613,16 @@ TEST(SpriteNormalsHires, AHoleInGlassIsNotOutside) {
 }
 
 TEST(SpriteNormalsHires, CancelMidSolveIsCancelled) {
-    // one large island: the cancel flag set while it solves gives Cancelled, never Ok with a flat shape
-    std::atomic<bool> cancel{false};
+    // Cancel after the first multigrid pass on a single large island. Losing the final
+    // island's cancellation would return Ok with a flat shape.
     Request request;
-    request.color = disc(2048, 2048, 1000.0f);
+    request.color = disc(512, 512, 250.0f);
     request.settings = preset(Preset::Painted);
+    jasperengine::editor::test::CancelAtCheckpoint cancel;
     Control control;
-    control.cancel = &cancel;
-    Result result;
-    std::thread worker([&] { result = generate(request, control); });
-    std::this_thread::sleep_for(std::chrono::milliseconds(60));
-    cancel = true;
-    worker.join();
+    control.cancel = &cancel.flag;
+    const Result result = generate(request, control);
+    EXPECT_TRUE(cancel.flag.load());
     EXPECT_EQ(result.status, Status::Cancelled);
     EXPECT_TRUE(result.normal.empty());
 }
@@ -704,8 +701,9 @@ TEST(SpriteNormalsHires, PaintedPatchesAreNoCreases) {
     const Result r = run(sphere, preset(Preset::Default), 4, {}, false, true);
     PaintOverlay paint = PaintOverlay::blank(600, 600);
     Image painted = r.normal;
-    for (int y = 150; y < 450; y++) {
-        for (int x = 150; x < 450; x++) {
+    // Leave over half the interior measurable even after the blur margin around the paint.
+    for (int y = 220; y < 380; y++) {
+        for (int x = 220; x < 380; x++) {
             const size_t i = static_cast<size_t>(y) * 600 + x;
             paint.rgba[i * 4] = 128;
             paint.rgba[i * 4 + 1] = 128;
@@ -717,6 +715,7 @@ TEST(SpriteNormalsHires, PaintedPatchesAreNoCreases) {
         }
     }
     const Metrics m = measure(painted, {}, false, 0.03f, &paint, &r.shape);
+    ASSERT_TRUE(m.creaseMeasured && m.innerPixels > 0);
     EXPECT_LT(m.creasePct, kCreasedPct);
     EXPECT_FALSE(warns(assess(preset(Preset::Default), m, 0, &r), "creased"));
     // a rounded square's X crease painted over along both diagonals: cleared
@@ -728,12 +727,13 @@ TEST(SpriteNormalsHires, PaintedPatchesAreNoCreases) {
     const Result q = run(square, rounded, 4, {}, false, true);
     EXPECT_GT(measure(q.normal, {}, false, 0.03f, nullptr, &q.shape).creasePct, kCreasedPct);
     PaintOverlay strokes = PaintOverlay::blank(600, 600);
-    for (int y = 0; y < 600; y++) {
-        for (int x = 0; x < 600; x++) {
-            if (std::abs(x - y) < 24 || std::abs(x + y - 599) < 24) strokes.rgba[(static_cast<size_t>(y) * 600 + x) * 4 + 3] = 255;
-        }
+    // The paint margins of seven dabs per diagonal cover the ridges but leave most of the square.
+    for (int y = 96; y <= 504; y += 68) {
+        for (int x : {y, 599 - y}) strokes.rgba[(static_cast<size_t>(y) * 600 + x) * 4 + 3] = 255;
     }
-    EXPECT_LT(measure(q.normal, {}, false, 0.03f, &strokes, &q.shape).creasePct, kCreasedPct);
+    const Metrics cleared = measure(q.normal, {}, false, 0.03f, &strokes, &q.shape);
+    ASSERT_TRUE(cleared.creaseMeasured && cleared.innerPixels > 0);
+    EXPECT_LT(cleared.creasePct, kCreasedPct);
 }
 
 TEST(SpriteNormalsHires, WrapTilesDoNotDependOnTheCut) {

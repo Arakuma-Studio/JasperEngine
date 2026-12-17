@@ -5,6 +5,7 @@
 // own sample lattice, read on the spline's job from tiles not in memory, exactly as it floods one
 // Terrain map holding the same samples at the same places.
 
+#include "TerrainTestJobs.h"
 #include "TerrainWorldTestSupport.h"
 
 #include "Scene.h"
@@ -24,9 +25,7 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <cmath>
-#include <thread>
 
 namespace TerrainWorldSplinesTest_cpp {
 
@@ -110,11 +109,8 @@ TEST(TerrainWorldSplines, WaterFillAcrossBorderMatchesOneMap) {
     std::string error;
     TerrainWorldRuntime* runtime = worldScene.getSystem<TerrainWorldSystem>()->ensureRuntime(world, &error);
     ASSERT_NE(runtime, nullptr) << error;
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (!runtime->isReady() && std::chrono::steady_clock::now() < until) {
-        worldScene.getSystem<TerrainWorldSystem>()->pump(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
+    drainTerrainJobs();
+    worldScene.getSystem<TerrainWorldSystem>()->pump(0.0);
     ASSERT_TRUE(runtime->isReady());
     // no focus: every tile is on disk, so a main-thread game query would answer from the overview
     for (int z = -1; z <= 0; z++) {

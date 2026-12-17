@@ -27,7 +27,6 @@
 
 #include <atomic>
 #include <cstdint>
-#include <functional>
 #include <string>
 #include <vector>
 
@@ -197,12 +196,6 @@ namespace jasperengine::loadtiming {
     JASPERENGINE_API bool lastLoad(LoadRecord& out);
     // the Profiler's Clear: the reads and the repeat counts
     JASPERENGINE_API void clearReads();
-
-    // tests: a clock in ns (null: the steady clock) and a clean state
-    JASPERENGINE_API void setClockForTest(std::function<uint64_t()> clock);
-    JASPERENGINE_API void resetForTest();
-    // the editor's rule (only GameFrameScope frames count) in a test
-    JASPERENGINE_API void setGameFrameScopedForTest(bool scoped);
 
 }
 

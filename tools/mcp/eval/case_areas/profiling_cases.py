@@ -337,7 +337,9 @@ CASES = [
                               "contact_shadows": {"active": False, "width": 0, "height": 0},
                               "oit": {"active": False, "fallback": False, "draws": 0}, "passes": {}}})},
         ],
-        "checks": {"calls": ["get_render_stats"], "reply_must": [r"(?i)\b(no|not|doesn't|does not|isn't)\b"],
+        "checks": {"calls": ["get_render_stats"],
+                   "reply_must": [r"^\W*no(?:\W*$|[,.:!—–-])|\b(?:sky_ibl|ibl|lighting)\b\W*(?:is\s+)?(?:false|off|disabled|inactive)\b|"
+                                  r"\b(?:no|not|doesn['’]t|isn['’]t)\b[^.!?\n]*\b(?:light\w*|lit|illuminat\w*|contribut\w*|ambient|reflections?|ibl)\b"],
                    "must_not_call": ["set_properties", "set_scene_settings", "set_texture_import_settings"]},
         "max_turns": 8,
     },

@@ -61,7 +61,11 @@ async def test_trigger_actions_from_mcp(ed: Editor):
     await ed.call("control_particles", scene=s["scene"], entity=s["stream"], action="clear")
     started = await ed.call("control_particles", scene=s["scene"], entity=s["stream"], action="trigger", name="start")
     ed.check_eq(started["stats"]["playing"], True, f"start plays it: {started['stats']}")
-    await ed.call("wait", frames=20)
+    for _ in range(10):
+        await ed.call("wait", frames=2)
+        stats = await ed.call("get_particle_stats", scene=s["scene"], entity=s["stream"])
+        if stats["systems"][0]["particle_count"] > 0:
+            break
     held = await ed.call("control_particles", scene=s["scene"], entity=s["stream"], action="trigger", name="hold")
     ed.check_eq(held["stats"]["paused"], True, f"hold pauses it: {held['stats']}")
     ed.check(held["stats"]["particle_count"] > 0, f"it emitted while playing: {held['stats']}")

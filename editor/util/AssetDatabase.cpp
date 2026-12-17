@@ -3,6 +3,9 @@
 
 #include "localization/StringTableDocument.h"
 #include "AssetDatabase.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../tests/asset/LinkedEntryLimit.h"
+#endif
 #include "io/AtomicFile.h"
 
 #include "Out.h"
@@ -626,8 +629,12 @@ struct editor::AssetDatabase::LinkTable {
 };
 
 namespace {
-    constexpr size_t DEFAULT_LINKED_ENTRY_LIMIT = 500000;
-    std::atomic<size_t> linkedEntryLimit{DEFAULT_LINKED_ENTRY_LIMIT};
+    size_t linkedEntryLimit() {
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        if (editor::test::LinkedEntryLimit::active) return editor::test::LinkedEntryLimit::active;
+#endif
+        return 500000; // S68 R7
+    }
 
     bool inSkippedDirectory(const fs::path& relative) {
         for (const fs::path& part : relative) {
@@ -646,10 +653,6 @@ namespace {
         }
         return false;
     }
-}
-
-void editor::AssetDatabase::setLinkedEntryLimitForTesting(size_t limit) {
-    linkedEntryLimit = limit ? limit : DEFAULT_LINKED_ENTRY_LIMIT;
 }
 
 size_t editor::AssetDatabase::writeMissingMetas() {
@@ -713,7 +716,7 @@ void editor::AssetDatabase::installLinks(std::shared_ptr<const LinkTable> table)
             }
         }
         if (table->truncated && warnedLinks.insert(std::string()).second) {
-            Out::warning("The folders linked into the project hold more than %zu entries: the asset database stops there", linkedEntryLimit.load());
+            Out::warning("The folders linked into the project hold more than %zu entries: the asset database stops there", linkedEntryLimit());
         }
     }
     if (same) return;
@@ -1855,7 +1858,7 @@ void editor::AssetDatabase::collectLinks(std::set<std::string>& pending, std::ve
     const fs::path realProject = safewrite::resolvedPath(projectPath);
     if (realProject.empty()) return;
     const WalkPaths walkPaths(projectPath);
-    size_t budget = linkedEntryLimit.load();
+    size_t budget = linkedEntryLimit();
     bool stopped = false;
     auto typeOfPath = [&](const std::string& relative) {
         const AssetTypeInfo* info = AssetTypes::find(relative, assetsDir);

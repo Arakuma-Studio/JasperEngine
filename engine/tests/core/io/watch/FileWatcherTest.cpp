@@ -9,12 +9,14 @@
 #include "WatchTestSupport.h"
 #include "backends/Backends.h"
 #include "jobs/detail/TimedWait.h"
+#include "support/AsyncReceipts.h"
 
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <thread>
 
 #if defined(JASPERENGINE_WATCH_FSEVENTS)
 #include <sys/qos.h>
@@ -42,6 +44,7 @@ namespace {
         std::vector<FileChange> changes;
         FileWatchService service;
         FileWatchSubscription subscription;
+        std::shared_ptr<WatchReceipt> receipt;
 
         void SetUp() override {
             // no System in this binary: the warnings are the test's
@@ -49,7 +52,9 @@ namespace {
             if (GetParam() == WatchBackendKind::Native && !FileWatcher::hasNative()) GTEST_SKIP() << "no native backend here";
         }
 
-        void startWatching(bool directories = false) {
+        void startWatching(bool directories = false, const fs::path& lateRemoval = {}) {
+            receipt = watchHooks().next = std::make_shared<WatchReceipt>();
+            receipt->lateRemoval = lateRemoval;
             ASSERT_TRUE(service.start(dir.path, GetParam(), POLL_INTERVAL));
             WatchFilter filter;
             filter.directories = directories;
@@ -59,7 +64,8 @@ namespace {
                 changesReady.notify_all();
             }, DeliverOn::Worker);
             // the index is built and every backend armed (a polling one has its baseline) before the first edit
-            ASSERT_TRUE(waitFor([this]() { return service.stats().indexReady; }, timeLimit(fileWatcherMs(5000))));
+            ASSERT_TRUE(receipt->indexed.waitFor(timeLimit(5000.0)));
+            ASSERT_TRUE(service.stats().indexReady);
         }
 
         // within 1 s (native) or interval + 1 s (polling) (AC1)
@@ -184,7 +190,6 @@ TEST_P(FileWatcherTests, TruncateWrite) {
     {
         std::ofstream out(target, std::ios::binary | std::ios::trunc);
         out.flush();
-        std::this_thread::sleep_for(fileWatcherMs(5));
         out << "body { color: red; }";
     }
     const std::vector<FileChange> got = collect(1);
@@ -199,7 +204,6 @@ TEST_P(FileWatcherTests, DeleteRecreate) {
     startWatching();
 
     fs::remove(target);
-    std::this_thread::sleep_for(fileWatcherMs(20));
     writeText(target, "v2 bytes");
     const std::vector<FileChange> got = collect(1);
     ASSERT_EQ(got.size(), 1u) << fileWatcherDescribe(got);
@@ -243,10 +247,12 @@ TEST_P(FileWatcherTests, OverflowEmitsRescan) {
     service.flush(fileWatcherMs(2000));
     service.injectOverflowForTesting();
     service.setSuppressDeliveryForTesting(false);
-    ASSERT_TRUE(waitFor([&]() {
-        std::lock_guard<std::mutex> lock(mutex);
-        return std::any_of(changes.begin(), changes.end(), [](const FileChange& c) { return c.kind == FileChangeKind::Rescan; });
-    }, fileWatcherMs(5000)));
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        ASSERT_TRUE(jobs::detail::timedWait(changesReady, lock, fileWatcherMs(5000), [&]() {
+            return std::any_of(changes.begin(), changes.end(), [](const FileChange& c) { return c.kind == FileChangeKind::Rescan; });
+        }));
+    }
     EXPECT_GE(service.stats().overflows, 1u);
     // the rescan turned the lost writes into ordinary changes, and the index is the disk
     EXPECT_TRUE(service.indexMatchesDiskForTesting());
@@ -310,8 +316,10 @@ TEST_P(FileWatcherTests, AnApplicationsExcludedFoldersCostNothing) {
     {
         FileWatchService plain;
         plain.setWarningHandler([](const std::string&) {});
+        const auto startup = watchHooks().next = std::make_shared<WatchReceipt>();
         ASSERT_TRUE(plain.start(dir.path, GetParam(), POLL_INTERVAL));
-        ASSERT_TRUE(waitFor([&]() { return plain.stats().indexReady; }, timeLimit(fileWatcherMs(5000))));
+        ASSERT_TRUE(startup->indexed.waitFor(timeLimit(5000.0)));
+        ASSERT_TRUE(plain.stats().indexReady);
         watchesWithout = plain.stats().watches;
         plain.stop();
     }
@@ -357,45 +365,52 @@ namespace {
         std::condition_variable changed;
         int arrived = 0;   // passes that reached the gate
         int allowed = 0;   // passes let through, in arrival order
-        bool open = false;
+        bool open = false, expired = false;
 
         void pass() {
             std::unique_lock<std::mutex> lock(mutex);
             const int ticket = arrived++;
             changed.notify_all();
-            changed.wait(lock, [&]() { return open || ticket < allowed; });
+            if (!jobs::detail::timedWait(changed, lock, timeLimit(fileWatcherMs(5000)), [&]() { return open || ticket < allowed; })) {
+                expired = true;
+                open = true;
+                changed.notify_all();
+            }
         }
         bool waitArrived(int count) {
             std::unique_lock<std::mutex> lock(mutex);
-            return jobs::detail::timedWait(changed, lock, timeLimit(fileWatcherMs(5000)), [&]() { return arrived >= count; });
+            return jobs::detail::timedWait(changed, lock, timeLimit(fileWatcherMs(5000)), [&]() { return expired || arrived >= count; }) && !expired;
         }
         void allow(int count) {
             std::lock_guard<std::mutex> lock(mutex);
             allowed = count;
             changed.notify_all();
         }
-        void release() {
+        bool release() {
             std::lock_guard<std::mutex> lock(mutex);
             open = true;
             changed.notify_all();
+            return !expired;
         }
     };
 
-    // Once the service reports its index ready, an edit (new.lua) is reported
-    void expectChangesReported(const WatchTempDir& dir, FileWatchService& service, FileWatchService::State state) {
-        std::mutex mutex;
-        std::vector<FileChange> changes;
+    // Once the service reports its index ready, an edit (new.lua) is reported by
+    // the backend itself. A flush here would force a scan and hide a broken timer.
+    void expectChangesReported(const WatchTempDir& dir, FileWatchService& service, WatchBackendKind backend, FileWatchService::State state) {
+        const auto startup = watchHooks().next = std::make_shared<WatchReceipt>();
+        ASSERT_TRUE(service.start(dir.path, backend, POLL_INTERVAL));
+        const fs::path file = dir.path / "new.lua";
+        jobs::Event changed;
         FileWatchSubscription subscription = service.subscribe({}, [&](std::span<const FileChange> batch) {
-            std::lock_guard<std::mutex> lock(mutex);
-            changes.insert(changes.end(), batch.begin(), batch.end());
+            for (const auto& change : batch) {
+                if (change.path == file && change.kind == FileChangeKind::Added) changed.set();
+            }
         }, DeliverOn::Worker);
-        ASSERT_TRUE(waitFor([&]() { return service.stats().indexReady; }, timeLimit(fileWatcherMs(10000))));
+        ASSERT_TRUE(startup->indexed.waitFor(timeLimit(10000.0)));
+        ASSERT_TRUE(service.stats().indexReady);
         EXPECT_EQ(service.stats().state, state);
-        writeText(dir.path / "new.lua", "return 1");
-        EXPECT_TRUE(waitFor([&]() {
-            std::lock_guard<std::mutex> lock(mutex);
-            return !changes.empty();
-        }, timeLimit(fileWatcherMs(3000))));
+        writeText(file, "return 1");
+        EXPECT_TRUE(changed.waitFor(timeLimit(3000.0)));
     }
 
 }
@@ -406,7 +421,7 @@ namespace {
 TEST_P(FileWatcherPolling, DeleteRecreateAcrossALateScan) {
     const fs::path target = dir.path / "hero.png";
     writeText(target, "v1");
-    startWatching();
+    ASSERT_NO_FATAL_FAILURE(startWatching(false, target));
 
     auto gate = std::make_shared<ScanGate>();
     struct Unhook {
@@ -416,17 +431,22 @@ TEST_P(FileWatcherPolling, DeleteRecreateAcrossALateScan) {
             watch::setPollingScanHookForTesting(nullptr);
         }
     } unhook{gate};
-    watch::setPollingScanHookForTesting([gate]() { gate->pass(); });
+    watch::setPollingScanHookForTesting([gate](const fs::path* baseline) {
+        if (!baseline) gate->pass();
+    });
     ASSERT_TRUE(gate->waitArrived(1));
 
     // one pass sees the file gone; the next one is parked before it looks
-    fs::remove(target);
+    ASSERT_TRUE(fs::remove(target));
     gate->allow(1);
     ASSERT_TRUE(gate->waitArrived(2));
+    // The dispatcher processed the real removal, then crossed the old timer's
+    // two intervals plus 100 ms with the next scan still behind the gate.
+    ASSERT_TRUE(receipt->aged.waitFor(static_cast<double>(limit().count())));
+    EXPECT_TRUE(receipt->heldForScan) << "a timer could release this removal without the next scan";
+    EXPECT_TRUE(take().empty()) << "the next scan has not run";
     writeText(target, "v2 bytes");
-    // the late pass: held past any time-based hold (the old one was two intervals + 100 ms)
-    std::this_thread::sleep_for(POLL_INTERVAL * 3);
-    gate->release();
+    ASSERT_TRUE(gate->release()) << "the second scan escaped its gate";
 
     const std::vector<FileChange> got = collect(1);
     ASSERT_EQ(got.size(), 1u) << fileWatcherDescribe(got);
@@ -434,29 +454,23 @@ TEST_P(FileWatcherPolling, DeleteRecreateAcrossALateScan) {
     EXPECT_EQ(got[0].path, target);
 }
 
-// An edit made once the service reported its index ready is reported. The polling backend's first
-// look at the tree is its baseline: taken after that edit, the edit was in it and never reported
-// (FsEventsStart.WithNoStreamServedTheServicePolls on macOS, a preempted poll thread). The hook
-// holds the baseline until the edit exists; where the baseline comes first it gives up.
+// A baseline taken after indexReady used to swallow the first edit on a slow poll
+// thread. Observe readiness at the actual baseline, then make exactly one edit.
 TEST_P(FileWatcherPolling, AnEditAfterTheIndexIsReadyIsReported) {
-    const fs::path edit = dir.path / "new.lua";
     struct Unhook {
         ~Unhook() { watch::setPollingScanHookForTesting(nullptr); }
     } unhook;
-    watch::setPollingScanHookForTesting([edit]() {
-        waitFor([&]() {
-            std::error_code ec;
-            return fs::exists(edit, ec);
-        }, timeLimit(fileWatcherMs(300)));
+    auto armed = std::make_shared<jobs::Event>();
+    watch::setPollingScanHookForTesting([armed, root = dir.path, owner = &service](const fs::path* baseline) {
+        if (baseline && *baseline == root && !owner->stats().indexReady) armed->set();
     });
-    ASSERT_TRUE(service.start(dir.path, GetParam(), POLL_INTERVAL));
-    expectChangesReported(dir, service, FileWatchService::State::Polling);
+    expectChangesReported(dir, service, GetParam(), FileWatchService::State::Polling);
+    EXPECT_TRUE(armed->isSet()) << "the root baseline must finish before indexReady";
 }
 
 // The same in a folder linked in from out of the root, which a polling backend of its own watches:
 // started once the service reported its index ready, that backend's baseline could come after an edit
-// (SeesChangesThroughLinkedFolders/Polling, 1 in 900 under load). The hook holds every baseline until
-// the edit is made; where they all come before the index is ready, it gives up.
+// (SeesChangesThroughLinkedFolders/Polling, 1 in 900 under load).
 TEST_P(FileWatcherPolling, AnEditInALinkedFolderAfterTheIndexIsReadyIsReported) {
     WatchTempDir elsewhere;
     const fs::path edit = elsewhere.path / "lib" / "a.lua";
@@ -464,27 +478,26 @@ TEST_P(FileWatcherPolling, AnEditInALinkedFolderAfterTheIndexIsReadyIsReported) 
     std::error_code ec;
     fs::create_directory_symlink(elsewhere.path / "lib", dir.path / "shared", ec);
     if (ec) GTEST_SKIP() << "no symbolic links here";
-    auto edited = std::make_shared<std::atomic<bool>>(false);
     struct Unhook {
         ~Unhook() { watch::setPollingScanHookForTesting(nullptr); }
     } unhook;
-    watch::setPollingScanHookForTesting([edited]() {
-        waitFor([&]() { return edited->load(); }, timeLimit(fileWatcherMs(300)));
+    auto rootArmed = std::make_shared<jobs::Event>();
+    auto linkArmed = std::make_shared<jobs::Event>();
+    watch::setPollingScanHookForTesting([rootArmed, linkArmed, root = dir.path, link = edit.parent_path(), owner = &service](const fs::path* baseline) {
+        if (!baseline || owner->stats().indexReady) return;
+        if (*baseline == root) rootArmed->set();
+        if (*baseline == link) linkArmed->set();
     });
-    ASSERT_TRUE(service.start(dir.path, GetParam(), POLL_INTERVAL));
-    subscription = service.subscribe({}, [this](std::span<const FileChange> batch) {
-        std::lock_guard<std::mutex> lock(mutex);
-        changes.insert(changes.end(), batch.begin(), batch.end());
-    }, DeliverOn::Worker);
-    ASSERT_TRUE(waitFor([this]() { return service.stats().indexReady; }, timeLimit(fileWatcherMs(5000))));
+    ASSERT_NO_FATAL_FAILURE(startWatching());
+    EXPECT_TRUE(rootArmed->isSet()) << "the root baseline must finish before indexReady";
+    EXPECT_TRUE(linkArmed->isSet()) << "the linked baseline must finish before indexReady";
     writeText(edit, "return 2, edited");
-    edited->store(true);
+    ASSERT_TRUE(service.flush(timeLimit(fileWatcherMs(1000))));
     const fs::path seen = dir.path / "shared" / "a.lua";
-    EXPECT_TRUE(waitFor([&]() {
-        service.flush(timeLimit(fileWatcherMs(1000)));
-        std::lock_guard<std::mutex> lock(mutex);
-        return std::any_of(changes.begin(), changes.end(), [&](const FileChange& c) { return c.path == seen && c.kind == FileChangeKind::Modified; });
-    }, timeLimit(fileWatcherMs(3000)))) << fileWatcherDescribe(take());
+    const auto got = take();
+    EXPECT_TRUE(std::any_of(got.begin(), got.end(), [&](const FileChange& c) {
+        return c.path == seen && c.kind == FileChangeKind::Modified;
+    })) << fileWatcherDescribe(got);
 }
 
 INSTANTIATE_TEST_SUITE_P(Polling, FileWatcherPolling, ::testing::Values(WatchBackendKind::Polling),
@@ -549,9 +562,10 @@ TEST(FileWatcherRules, BackendNames) {
 TEST(FileWatcherBackends, StopEndsAFlushOnAnotherThread) {
     struct CountingSink : watch::WatchSink {
         std::atomic<bool> stopped{false};
-        std::atomic<int> afterStop{0};
+        std::atomic<int> beforeStop{0}, afterStop{0};
         void onRawEvents(std::vector<watch::RawEvent>&&) override {
             if (stopped) afterStop++;
+            else beforeStop++;
         }
         void onBackendFailed(const std::string&) override {}
     };
@@ -564,22 +578,37 @@ TEST(FileWatcherBackends, StopEndsAFlushOnAnotherThread) {
             std::string error;
             ASSERT_TRUE(watcher->start(dir.path, sink, error)) << error;
             std::atomic<bool> flushing{true};
-            std::atomic<int> flushes{0};
+            WatchFlush overlap(timeLimit(3000.0));
+            const std::string prefix = std::to_string(native) + "-" + std::to_string(round) + "-";
             std::thread flusher([&]() {
                 for (int i = 0; flushing; i++) {
-                    writeText(dir.path / ("f" + std::to_string(i % 4) + ".txt"), std::to_string(i));
+                    writeText(dir.path / (prefix + std::to_string(i % 4) + ".txt"), std::to_string(i));
+                    if (i == 2) watchHooks().flush = &overlap;
                     watcher->flush(timeLimit(fileWatcherMs(500)));
-                    flushes++;
+                    if (watchHooks().flush) {
+                        watchHooks().flush = nullptr;
+                        overlap.ready.set();   // the flush could have failed before taking its lock
+                    }
                 }
             });
-            EXPECT_TRUE(waitFor([&]() { return flushes.load() >= 2; }, timeLimit(fileWatcherMs(3000)))) << watcher->name();
-            // into the next flush
-            std::this_thread::sleep_for(fileWatcherMs(1 + round));
+            const bool ready = overlap.ready.waitFor(overlap.limitMs);
+            if (!ready) {
+                flushing = false;
+                overlap.stopping.set();
+            }
+            watchHooks().flush = &overlap;
             watcher->stop();
+            watchHooks().flush = nullptr;
             sink.stopped = true;
             flushing = false;
+            // Each backend must let the held flush proceed before stop returns.
+            // A cleanup wake after that point cannot serve as its acknowledgement.
+            const bool released = ready && overlap.stopping.isSet() && overlap.resumed.isSet();
+            if (!released) overlap.stopping.set();
             flusher.join();
+            EXPECT_TRUE(overlap.held && released) << watcher->name();
             EXPECT_FALSE(watcher->flush(fileWatcherMs(50))) << watcher->name() << ": a stopped backend has nothing to flush";
+            EXPECT_GT(sink.beforeStop.load(), 0) << watcher->name();
             EXPECT_EQ(sink.afterStop.load(), 0) << watcher->name();
         }
     }
@@ -637,8 +666,7 @@ TEST(FsEventsStart, AStreamThatIsNotServedIsReplaced) {
     FileWatchService service;
     service.setWarningHandler([](const std::string&) {});
     DeadStreams dead(1);
-    ASSERT_TRUE(service.start(dir.path, WatchBackendKind::Native, POLL_INTERVAL));
-    expectChangesReported(dir, service, FileWatchService::State::Watching);
+    expectChangesReported(dir, service, WatchBackendKind::Native, FileWatchService::State::Watching);
 }
 
 TEST(FsEventsStart, WithNoStreamServedTheServicePolls) {
@@ -646,8 +674,7 @@ TEST(FsEventsStart, WithNoStreamServedTheServicePolls) {
     FileWatchService service;
     service.setWarningHandler([](const std::string&) {});
     DeadStreams dead(3);
-    ASSERT_TRUE(service.start(dir.path, WatchBackendKind::Native, POLL_INTERVAL));
-    expectChangesReported(dir, service, FileWatchService::State::Degraded);
+    expectChangesReported(dir, service, WatchBackendKind::Native, FileWatchService::State::Degraded);
 }
 
 // A flush waits on a condition variable for the marker's callback, which lends that callback no
@@ -699,11 +726,11 @@ TEST(FileWatcherBackends, AStartOnAThreadThatEndsStillWatches) {
     ASSERT_TRUE(started) << error;
     const fs::path file = dir.path / "after.txt";
     writeText(file, "x");
-    EXPECT_TRUE(waitFor([&]() {
-        watcher->flush(timeLimit(fileWatcherMs(1000)));
+    EXPECT_TRUE(watcher->flush(timeLimit(fileWatcherMs(1000)))) << watcher->name();
+    {
         std::lock_guard<std::mutex> lock(sink.mutex);
-        return std::find(sink.paths.begin(), sink.paths.end(), file) != sink.paths.end();
-    }, timeLimit(fileWatcherMs(3000)))) << watcher->name();
+        EXPECT_NE(std::find(sink.paths.begin(), sink.paths.end(), file), sink.paths.end()) << watcher->name();
+    }
     watcher->stop();
 }
 

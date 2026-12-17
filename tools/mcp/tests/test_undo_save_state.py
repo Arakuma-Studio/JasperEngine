@@ -32,8 +32,6 @@ async def test_undo_past_a_save_leaves_the_scene_modified(ed: Editor):
     path = ed.project / rel
     sid = (await ed.call("create_scene", name="Undo Past Save", type="3D", path=rel))["scene"]["id"]
     await ed.call("create_entity", scene=sid, type="cube", name="Cube", select=False)
-    # drawn first, so its derived geometry (vertexCount) is in every save
-    await ed.call("wait", frames=3)
     await ed.call("save_scene", scene=sid)
     before = path.read_bytes()
     await ed.call("set_transform", scene=sid, entity="Cube", position=[1, 2, 3])

@@ -54,6 +54,7 @@ class JobsArgs(unittest.TestCase):
     def test_jobs_else_the_memory(self):
         self.assertEqual(self.jobs_args(JOBS="5"), "-j 5")
         rule = subprocess.run([sys.executable, "-I", str(HERE / "build_jobs.py")], capture_output=True, text=True,
+                              env={k: v for k, v in os.environ.items() if k not in ("UNITY", "SANITIZE")},
                               check=True, timeout=60).stdout.strip()
         self.assertEqual(self.jobs_args(), f"-j {rule}")
         self.assertEqual(self.jobs_args(KEEP_GOING="1"), f"-j {rule} -- -k 0")

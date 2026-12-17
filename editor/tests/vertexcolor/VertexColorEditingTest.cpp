@@ -22,15 +22,13 @@
 #include "vertexcolor/VertexColorEditorInternal.h"
 #include "vertexcolor/VertexColorFile.h"
 #include "jobs/JobSystem.h"
+#include "jobs/Primitives.h"
 
-#include <atomic>
-#include <chrono>
 #include <fstream>
 #include <functional>
 #include <future>
 #include <iterator>
 #include <limits>
-#include <thread>
 
 namespace VertexColorEditingTest_cpp {
 
@@ -1158,20 +1156,21 @@ TEST_F(VertexColorEditing, QuitFlushWritesWhatWaitsBehindABusyWriteChannel) {
     const std::string path = colorsOf(box)->data.path;
     ASSERT_TRUE(project->saveSceneNow(sceneId));
 
-    std::atomic<bool> release{false};
+    jobs::Event release;
     jobs::SubmitOptions options;
     options.name = "vertex-colors-busy-channel";
     jobs::Task<void> busy = jobs::system().ioWriteChannel().submit([&release]() {
-        while (!release.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        release.wait();
     }, options);
-    ASSERT_TRUE(edit(box, {fillAll(kBlue)}).ok);
+    const bool edited = edit(box, {fillAll(kBlue)}).ok;
     const bool flushed = flushVertexColorFiles();
     vc::Data onDisk;
     std::string error;
     const bool read = vc::readFile(project->getAssetsPath() / path, onDisk, error);
-    release = true;
+    release.set();
     busy.wait();
 
+    ASSERT_TRUE(edited);
     EXPECT_TRUE(flushed);
     ASSERT_TRUE(read) << error;
     ASSERT_EQ(onDisk.targets.size(), 1u);

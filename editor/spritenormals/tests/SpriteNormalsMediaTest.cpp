@@ -970,11 +970,11 @@ TEST(SpriteNormalsHostile, InflatedBytesBeyondTheNeededAreIgnored) {
     chunk(still, "IHDR", ihdr);
     chunk(still, "IDAT", zlibStored(raw));
     chunk(still, "IEND", {});
-    EXPECT_EQ(px(load(still).color, 0, 0), (C{10, 20, 30, 40}));
+    EXPECT_EQ(load(still).color.data, (Bytes{10, 20, 30, 40}));
     // the same in an APNG frame
     ApngFrame extra = rect(0, 0, 1, 1, kGreen);
     extra.zlibData = zlibStored(raw);
-    EXPECT_EQ(px(load(apng(1, 1, {rect(0, 0, 1, 1, kRed), extra})).color, 1, 0), (C{10, 20, 30, 40}));
+    EXPECT_EQ(load(apng(1, 1, {rect(0, 0, 1, 1, kRed), extra})).color.data, (Bytes{255, 0, 0, 255, 10, 20, 30, 40}));
     // too short is still an error
     ApngFrame shortFrame = rect(0, 0, 1, 1, kGreen);
     shortFrame.zlibData = zlibStored({0, 1, 2});

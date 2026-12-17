@@ -500,6 +500,7 @@ namespace jasperengine {
         // time) a quarter turn waits for its view size (0: none waits)
         static int lastOrientation;
         static double orientationPendingSince;
+        static void refreshOrientation(double (*clockNow)());
         static std::atomic<bool> asyncLoading;
         static bool frameRunning;
         static bool developmentBuild;

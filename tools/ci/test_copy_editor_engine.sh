@@ -50,10 +50,11 @@ INST="$TMP/install/bin/engine"
 mkdir -p "$INST/core/action" "$INST/core/object" "$INST/libs/rmlui/Tests"
 echo a > "$INST/core/action/ParticleSystem.h"; echo b > "$INST/core/object/ParticleSystem.h"
 echo d > "$INST/libs/rmlui/Tests/T.cpp"
+echo c > "$SRC/core/object/Added.h"
 copy "$INST" -DPRUNE_ONLY=ON -DINSTALL_EXCLUDES=ON
 check '[[ ! -e $INST/core/action/ParticleSystem.h && ! -e $INST/libs/rmlui/Tests/T.cpp ]]' "the install loses the deleted header and the excluded files"
 check '[[ -f $INST/core/object/ParticleSystem.h ]]' "the install keeps the engine's files"
-check '[[ ! -e $INST/tests && ! -e $INST/CMakePresets.json ]]' "PRUNE_ONLY copies nothing"
+check '[[ ! -e $INST/core/object/Added.h && ! -e $INST/tests && ! -e $INST/CMakePresets.json ]]' "PRUNE_ONLY copies nothing"
 
 if (( fails )); then echo "$fails check(s) failed"; exit 1; fi
 echo "all checks passed"

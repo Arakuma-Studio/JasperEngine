@@ -33,10 +33,11 @@ TEST(Project, NonAssetTopLevelDirs) {
 
     TestTempDir dir("non-asset-dirs");
     const fs::path root = dir.path() / "Game";
+    fs::create_directories(root);
+    std::ofstream(root / "project.yaml") << "name: Game\n";
     Project project;
     project.setSkipProjectLock(true);
-    std::string error;
-    ASSERT_TRUE(project.createProjectAt(root, "Game", &error)) << error;
+    ASSERT_TRUE(project.loadProject(root, false));
     const fs::path top = project.getProjectPath();
     EXPECT_TRUE(project.isNonAssetDir(top / "Recordings"));
     EXPECT_TRUE(project.isNonAssetDir(top / "EditorSettings"));
@@ -62,10 +63,11 @@ TEST(Project, NonAssetTopLevelDirs) {
 TEST(ProjectNonAssetDirs, TestsFolderNeedsItsMarker) {
     TestTempDir dir("tests-folder-marker");
     const fs::path root = dir.path() / "Game";
+    fs::create_directories(root);
+    std::ofstream(root / "project.yaml") << "name: Game\n";
     Project project;
     project.setSkipProjectLock(true);
-    std::string error;
-    ASSERT_TRUE(project.createProjectAt(root, "Game", &error)) << error;
+    ASSERT_TRUE(project.loadProject(root, false));
     const fs::path top = project.getProjectPath();
     fs::create_directories(top / "Tests");
     fs::create_directories(top / "GameTests");
@@ -85,10 +87,11 @@ TEST(ProjectNonAssetDirs, TestsFolderNeedsItsMarker) {
 TEST(ProjectNonAssetDirs, NestedProjectIsSkipped) {
     TestTempDir dir("nested-project");
     const fs::path root = dir.path() / "Game";
+    fs::create_directories(root);
+    std::ofstream(root / "project.yaml") << "name: Game\n";
     Project project;
     project.setSkipProjectLock(true);
-    std::string error;
-    ASSERT_TRUE(project.createProjectAt(root, "Game", &error)) << error;
+    ASSERT_TRUE(project.loadProject(root, false));
     const fs::path top = project.getProjectPath();
     fs::create_directories(top / "tools" / "sample");
     EXPECT_FALSE(project.isNonAssetDir(top / "tools" / "sample"));

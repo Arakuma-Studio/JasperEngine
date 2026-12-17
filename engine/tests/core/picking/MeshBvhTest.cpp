@@ -88,26 +88,28 @@ TEST(MeshBvh, MatchesBruteForceRandomRays){
         EXPECT_EQ(bvh.hasTree(), sizes[m] >= MeshBvh::BRUTE_FORCE_TRIANGLES) << sizes[m];
         const PickFaces faces[2] = {PickFaces::BOTH, PickFaces::FRONT};
         const std::vector<TestRay> rays = randomRays(2000, 77 + m);
-        for (PickSimdPath path : availablePaths()){
-            ASSERT_TRUE(setPickSimdPath(path));
-            uint32_t hits = 0;
-            for (const TestRay& testRay : rays){
-                const MeshBvhRay ray = makeRay(testRay, faces);
-                MeshBvhHit expected, actual;
-                const bool expectedHit = raycastTriangles(geometry, ray, expected);
+        const auto paths = availablePaths();
+        uint32_t hits = 0;
+        for (const TestRay& testRay : rays){
+            const MeshBvhRay ray = makeRay(testRay, faces);
+            MeshBvhHit expected;
+            const bool expectedHit = raycastTriangles(geometry, ray, expected);
+            if (expectedHit) hits++;
+            for (PickSimdPath path : paths){
+                ASSERT_TRUE(setPickSimdPath(path));
+                MeshBvhHit actual;
                 const bool actualHit = bvh.raycast(ray, actual);
                 ASSERT_EQ(actualHit, expectedHit) << "mesh " << sizes[m] << " path " << pickSimdPathName(path);
                 if (!expectedHit){
                     continue;
                 }
-                hits++;
                 ASSERT_EQ(actual.triangle, expected.triangle) << "mesh " << sizes[m] << " path " << pickSimdPathName(path);
                 ASSERT_EQ(actual.submesh, expected.submesh);
                 ASSERT_LE(std::fabs(actual.t - expected.t), 1e-5f * expected.t);
             }
-            if (sizes[m] >= 1000){
-                EXPECT_GT(hits, 100u) << "the rays should meet the bigger meshes";
-            }
+        }
+        if (sizes[m] >= 1000){
+            EXPECT_GT(hits, 100u) << "the rays should meet the bigger meshes";
         }
     }
 }

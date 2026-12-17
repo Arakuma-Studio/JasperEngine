@@ -12,7 +12,6 @@ from harness import Editor
 import ui_input
 
 EDITOR = {"create": True, "name": "Inspector Add Script", "xvfb": "harness", "ui_probe": True}
-TIMEOUT = 600
 CI = True
 
 ENEMY = """local Enemy = {

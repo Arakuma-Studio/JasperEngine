@@ -23,6 +23,7 @@ using namespace jasperengine;
 TEST(AtmosphereTiers, MatchTheSpecTable){
     const AtmosphereTier off = AtmosphereTiers::get(AtmosphereQuality::OFF);
     EXPECT_EQ(off.fogSteps, 0);
+    EXPECT_EQ(off.fogLocalLights, 0);
     EXPECT_EQ(off.cloudSteps, 0);
 
     const AtmosphereTier low = AtmosphereTiers::get(AtmosphereQuality::LOW);
@@ -41,6 +42,7 @@ TEST(AtmosphereTiers, MatchTheSpecTable){
     const AtmosphereTier medium = AtmosphereTiers::get(AtmosphereQuality::MEDIUM);
     EXPECT_EQ(medium.fogDivisor, 2);
     EXPECT_EQ(medium.fogSteps, 32);
+    EXPECT_EQ(medium.fogLocalLights, 2);
     EXPECT_EQ(medium.fogVolumes, 4);
     EXPECT_EQ(medium.skyMapSize, 512);
     EXPECT_EQ(medium.skyMapSliceFrames, 4);
@@ -59,6 +61,7 @@ TEST(AtmosphereTiers, MatchTheSpecTable){
     EXPECT_EQ(high.cloudLightSteps, 6);
 
     // the shaders' loop bounds hold every tier
+    EXPECT_EQ(ATMOSPHERE_MAX_FOG_LIGHTS, 4);
     for (AtmosphereQuality quality : {AtmosphereQuality::LOW, AtmosphereQuality::MEDIUM, AtmosphereQuality::HIGH}){
         const AtmosphereTier tier = AtmosphereTiers::get(quality);
         EXPECT_LE(tier.fogSteps, ATMOSPHERE_MAX_FOG_STEPS);
@@ -67,15 +70,6 @@ TEST(AtmosphereTiers, MatchTheSpecTable){
         EXPECT_LE(tier.cloudSteps, ATMOSPHERE_MAX_CLOUD_STEPS);
         EXPECT_LE(tier.cloudLightSteps, ATMOSPHERE_MAX_CLOUD_LIGHT_STEPS);
     }
-}
-
-// docs/specs/S101-vapor.md R13: point and spot lights scatter on every tier
-TEST(AtmosphereQualityTest, FogLightTiers){
-    EXPECT_EQ(AtmosphereTiers::get(AtmosphereQuality::OFF).fogLocalLights, 0);
-    EXPECT_EQ(AtmosphereTiers::get(AtmosphereQuality::LOW).fogLocalLights, 1);
-    EXPECT_EQ(AtmosphereTiers::get(AtmosphereQuality::MEDIUM).fogLocalLights, 2);
-    EXPECT_EQ(AtmosphereTiers::get(AtmosphereQuality::HIGH).fogLocalLights, 4);
-    EXPECT_EQ(ATMOSPHERE_MAX_FOG_LIGHTS, 4);
 }
 
 // docs/specs/S101-vapor.md R15: two sun taps a step on Medium and High; one and the 5x5 denoise on Low

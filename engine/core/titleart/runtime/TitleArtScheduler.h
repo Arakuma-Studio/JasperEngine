@@ -128,8 +128,6 @@ namespace jasperengine::titleart {
         const AssetResolver* assetResolver();
         // tests: a job factory instead of the renderer's
         void setJobFactoryForTesting(TitleJobFactory factory);
-        // tests: the clock (seconds) the retries and the release delay read
-        void setClockForTesting(double seconds);
 
         // the pool's live bytes (get_title, get_vram_report)
         size_t poolBytes() const;
@@ -148,7 +146,6 @@ namespace jasperengine::titleart {
         bool playerResolver = false;    // the resolver is the default one (made again on a new prefix)
         TitleJobFactory testFactory;
         double clock = 0.0;
-        bool testClock = false;
         double idleSeconds = 0.0;
         uint64_t contextId = 0;
         TitleLiveLimits limits;

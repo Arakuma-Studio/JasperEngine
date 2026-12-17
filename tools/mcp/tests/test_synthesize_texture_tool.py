@@ -24,7 +24,6 @@ project with small generated textures (value noise; a 16-bit height companion; a
 
 from __future__ import annotations
 
-import asyncio
 import json
 import math
 import os
@@ -36,6 +35,7 @@ from pathlib import Path
 
 import harness
 from harness import REPO as REPO_ROOT, Editor, TestFailure
+from job_result import job_reply
 from htmlui_pixels import decode_png
 
 # a job does not finish while this file is in the project (JASPER_TEST_JOB_HOLD; a dot file is no asset)
@@ -274,12 +274,16 @@ async def test_undo_removes_set(ed: Editor):
     check(all((ed.project / p).is_file() for p in paths), "redo writes them again")
 
 
+async def finished(ed: Editor, job: str):
+    return (await job_reply(ed, job)).structured
+
+
 async def test_job_and_cancel(ed: Editor):
     hold = ed.project / HOLD
     # held past its timeout: the call returns the job, which finishes once let go
     hold.write_text("")
     try:
-        r = await ed.call_raw("synthesize_texture", {"examples": [ALBEDO], "size": 768, "quality": "high", "seed": 3,
+        r = await ed.call_raw("synthesize_texture", {"examples": [ALBEDO], "size": 768, "quality": "draft", "seed": 3,
                                                      "companions": "none", "timeout_seconds": 1})
     finally:
         hold.unlink()
@@ -287,11 +291,7 @@ async def test_job_and_cancel(ed: Editor):
     v = r.structured
     check(v.get("status") == "running" and v.get("job_id"), f"a run past its timeout returns a job: {v}")
     job = v["job_id"]
-    for _ in range(600):
-        state = await ed.call("get_job", job_id=job)
-        if state["status"] != "running":
-            break
-        await asyncio.sleep(0.5)
+    state = await finished(ed, job)
     check(state["status"] == "succeeded", f"the job finishes: {state}")
     check(state["result"]["width"] == 768 and "metrics" in state["result"], f"its result: {state['result']}")
     # the finished job's get_job carries the images the call would have returned
@@ -304,16 +304,12 @@ async def test_job_and_cancel(ed: Editor):
     out = f"{TEX}/cancelled.png"
     hold.write_text("")
     try:
-        r = await ed.call_raw("synthesize_texture", {"examples": [ALBEDO], "size": 1024, "quality": "high", "seed": 4,
+        r = await ed.call_raw("synthesize_texture", {**BASE, "seed": 4,
                                                      "companions": "none", "output": out, "wait": False})
         job = r.structured["job_id"]
         cancel = await ed.call("cancel_job", job_id=job)
         check("ancel" in json.dumps(cancel), f"cancel_job: {cancel}")
-        for _ in range(100):
-            state = await ed.call("get_job", job_id=job)
-            if state["status"] != "running":
-                break
-            await asyncio.sleep(0.2)
+        state = await finished(ed, job)
     finally:
         hold.unlink()
     check(state["status"] == "cancelled", f"cancelled: {state}")
@@ -460,18 +456,17 @@ async def test_failed_write_changes_nothing(ed: Editor):
 async def test_overwrite_race_and_outputs_in_assets(ed: Editor):
     out = f"{TEX}/race/rock_r.png"
     jobs = []
-    for seed in (31, 32):
-        r = await ed.call_raw("synthesize_texture", {**BASE, "output": out, "seed": seed, "companions": "none", "size": 256, "wait": False})
-        check(not r.is_error, r.text)
-        jobs.append(r.structured["job_id"])
-    states = []
-    for job in jobs:
-        for _ in range(300):
-            state = await ed.call("get_job", job_id=job)
-            if state["status"] != "running":
-                break
-            await asyncio.sleep(0.2)
-        states.append(state)
+    # Neither writer may commit before both have passed the initial overwrite check.
+    hold = ed.project / HOLD
+    hold.touch()
+    try:
+        for seed in (31, 32):
+            r = await ed.call_raw("synthesize_texture", {**BASE, "output": out, "seed": seed, "companions": "none", "wait": False})
+            check(not r.is_error, r.text)
+            jobs.append(r.structured["job_id"])
+    finally:
+        hold.unlink()
+    states = [await finished(ed, job) for job in jobs]
     statuses = sorted(s["status"] for s in states)
     check(statuses == ["failed", "succeeded"], f"one writes, the other is refused at write time: {states}")
     failed = next(s for s in states if s["status"] == "failed")
@@ -538,20 +533,20 @@ async def test_project_switch_during_a_run(ed: Editor):
     other = ed.scratch.root / "switched" / "Other"
     for show in (False, True):
         out = f"{TEX}/switch_{int(show)}.png"
-        r = await ed.call_raw("synthesize_texture", {"examples": [ALBEDO], "size": 2048, "quality": "high", "seed": 13, "companions": "none",
-                                                     "output": out, "wait": False, "show_in_editor": show})
-        check(not r.is_error, r.text)
-        job = r.structured["job_id"]
-        await asyncio.sleep(0.3)
-        if not other.exists():
-            await ed.call("create_project", path=str(other), name="Other", unsaved="discard")
-        else:
-            await ed.call("open_project", path=str(other), unsaved="discard")
-        for _ in range(200):
-            state = await ed.call("get_job", job_id=job)
-            if state["status"] != "running":
-                break
-            await asyncio.sleep(0.2)
+        hold = original / HOLD
+        hold.touch()
+        try:
+            r = await ed.call_raw("synthesize_texture", {**BASE, "seed": 13, "companions": "none", "output": out,
+                                                         "wait": False, "show_in_editor": show})
+            check(not r.is_error, r.text)
+            job = r.structured["job_id"]
+            if not other.exists():
+                await ed.call("create_project", path=str(other), name="Other", unsaved="discard")
+            else:
+                await ed.call("open_project", path=str(other), unsaved="discard")
+        finally:
+            hold.unlink()
+        state = await finished(ed, job)
         check(state["status"] == "failed" and "project changed" in json.dumps(state), f"show_in_editor {show}: the job says why: {state}")
         check(not (original / out).exists() and not (other / out).exists(), f"show_in_editor {show}: nothing written in either project")
         await ed.call("open_project", path=str(original), unsaved="discard")

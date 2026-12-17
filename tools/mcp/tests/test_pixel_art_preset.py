@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+import ui_input
 from harness import REPO, Editor
 
 CI = True
@@ -40,7 +41,7 @@ async def cooks_idle(ed: Editor) -> None:
         busy = [row["path"] for row in report["textures"] if row["platforms"]["desktop"]["status"] in ("queued", "cooking")]
         if not busy:
             return
-        await ed.call("wait", frames=10)
+        await ui_input.frames(ed, 10)
     ed.check(False, f"the texture cooks did not finish: {busy}")
 
 

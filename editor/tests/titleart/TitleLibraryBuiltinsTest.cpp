@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include "jobs/JobSystem.h"
 #include "titleart/TitleArtIO.h"
 #include "titleart/TitleArtOps.h"
 #include "titleart/TitleArtSchema.h"
@@ -26,8 +27,11 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
+#include <utility>
+#include <vector>
 
 namespace TitleLibraryBuiltinsTest_cpp {
 
@@ -89,6 +93,7 @@ namespace {
             TitleLibrary::get().setBuiltinsForTesting({});
             TitleLibrary::get().setProject({});
         }
+        void TearDown() override { TitleLibrary::get().setBuiltinsForTesting({}); }
     };
 
     // ---- AC7: Pachislop's layers in our names ----
@@ -168,7 +173,12 @@ namespace {
 
 TEST_F(TitleLibraryBuiltins, CaptureRoundTripsEveryBuiltIn) {
     int checked = 0;
-    // a copy: each pass replaces the built-in set, which invalidates the store's listing
+    struct Capture {
+        std::string source, id;
+        TitleLibraryBuiltinsJson layers;
+    };
+    std::vector<Capture> captures;
+    auto files = TitleLibrary::get().builtinFiles();
     const std::vector<LibraryItemInfo> looks = TitleLibrary::get().items(LibraryKind::Look);
     for (const LibraryItemInfo& item : looks) {
         if (item.scope != LibraryScope::BuiltIn || !item.available) continue;
@@ -179,17 +189,20 @@ TEST_F(TitleLibraryBuiltins, CaptureRoundTripsEveryBuiltIn) {
         ASSERT_NE(layer, nullptr);
         CaptureOptions options;
         options.name.en = "Captured";
-        options.id = "metal/captured";
+        options.id = "metal/captured-" + std::to_string(captures.size());
         TitleLook captured;
         std::string error;
         ASSERT_TRUE(captureLook(applied.doc, (*layer)["id"].get<std::string>(), options, captured, nullptr, &error)) << error;
-        auto files = std::map<std::string, std::string>(TitleLibrary::get().builtinFiles());
-        files["looks/metal/captured.titlelook"] = writeLook(captured);
-        TitleLibrary::get().setBuiltinsForTesting(files);
-        const TitleOpsResult again = titleLibraryBuiltinsApplyOps(textDoc(), TitleLibraryBuiltinsJson{{"op", "apply_look"}, {"layer", "Title"}, {"look", "metal/captured"}});
-        TitleLibrary::get().setBuiltinsForTesting({});
+        files["looks/" + options.id + ".titlelook"] = writeLook(captured);
+        captures.push_back({item.ref, options.id, strippedIds(applied.doc.root["layers"])});
+    }
+    // Index the complete set of captures once. Keep the original presets available to all of them.
+    TitleLibrary::get().setBuiltinsForTesting(std::move(files));
+    for (auto& [source, id, a] : captures) {
+        SCOPED_TRACE(source);
+        const TitleOpsResult again = titleLibraryBuiltinsApplyOps(textDoc(), TitleLibraryBuiltinsJson{{"op", "apply_look"}, {"layer", "Title"}, {"look", id}});
         ASSERT_TRUE(again.ok) << again.error();
-        TitleLibraryBuiltinsJson a = strippedIds(applied.doc.root["layers"]), b = strippedIds(again.doc.root["layers"]);
+        TitleLibraryBuiltinsJson b = strippedIds(again.doc.root["layers"]);
         // the look's own record differs by design
         std::function<void(TitleLibraryBuiltinsJson&)> clearLook = [&](TitleLibraryBuiltinsJson& v) {
             if (v.is_object()) {
@@ -225,23 +238,32 @@ TEST_F(TitleLibraryBuiltins, CaptureRoundTripsEveryBuiltIn) {
 
 TEST_F(TitleLibraryBuiltins, EverySchemeOnEveryLookIsIdempotent) {
     int checked = 0;
+    // The library is main-thread only. Each worker recolours a private document with a loaded scheme.
+    std::vector<std::shared_ptr<const titleart::ColorScheme>> schemes;
+    for (const LibraryItemInfo& item : TitleLibrary::get().items(LibraryKind::ColorScheme)) {
+        if (item.scope != LibraryScope::BuiltIn) continue;
+        schemes.push_back(TitleLibrary::get().colorScheme(item.ref, nullptr));
+        ASSERT_TRUE(schemes.back()) << item.ref;
+    }
+    ASSERT_FALSE(schemes.empty());
     for (const LibraryItemInfo& look : TitleLibrary::get().items(LibraryKind::Look)) {
         if (look.scope != LibraryScope::BuiltIn || !look.available) continue;
         const TitleOpsResult applied = titleLibraryBuiltinsApplyOps(textDoc(), TitleLibraryBuiltinsJson{{"op", "apply_look"}, {"layer", "Title"}, {"look", look.ref}});
         ASSERT_TRUE(applied.ok) << look.ref << ": " << applied.error();
-        for (const LibraryItemInfo& scheme : TitleLibrary::get().items(LibraryKind::ColorScheme)) {
-            if (scheme.scope != LibraryScope::BuiltIn) continue;
-            SCOPED_TRACE(look.ref + " + " + scheme.ref);
-            auto s = TitleLibrary::get().colorScheme(scheme.ref, nullptr);
-            ASSERT_TRUE(s);
-            TitleArtDoc once = applied.doc;
-            titleart::applyColorScheme(once, *s, titleart::SchemeTarget{});
-            TitleArtDoc twice = once;
-            titleart::applyColorScheme(twice, *s, titleart::SchemeTarget{});
-            ASSERT_EQ(titleart::writeTitleArt(once), titleart::writeTitleArt(twice));
+        std::vector<std::pair<std::string, std::string>> writes(schemes.size());
+        jobs::parallelFor(schemes.size(), [&](size_t i) {
+            TitleArtDoc doc = applied.doc;
+            titleart::applyColorScheme(doc, *schemes[i], titleart::SchemeTarget{});
+            writes[i].first = titleart::writeTitleArt(doc);
+            titleart::applyColorScheme(doc, *schemes[i], titleart::SchemeTarget{});
+            writes[i].second = titleart::writeTitleArt(doc);
+        });
+        for (size_t i = 0; i < schemes.size(); ++i) {
+            ASSERT_EQ(writes[i].first, writes[i].second) << look.ref << " + " << schemes[i]->id;
             checked++;
         }
     }
+    EXPECT_GT(checked, 0);
     std::cout << "[idempotent] " << checked << " look x scheme pairs" << std::endl;
 }
 

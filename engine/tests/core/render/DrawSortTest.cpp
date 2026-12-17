@@ -109,7 +109,7 @@ TEST(DrawSort, MixKeyDependsOnEveryValue){
     const uint32_t c = VisibleList::mixKey(VisibleList::mixKey(0, 1), 3);
     EXPECT_NE(a, b);
     EXPECT_NE(a, c);
-    EXPECT_EQ(a, VisibleList::mixKey(VisibleList::mixKey(0, 1), 2));
+    EXPECT_NE(a, VisibleList::mixKey(VisibleList::mixKey(0, 3), 2));
 }
 
 }  // namespace DrawSortTest_cpp

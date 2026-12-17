@@ -19,7 +19,6 @@ from harness import Editor
 
 EDITOR = {"project": harness.REPO / "tools" / "fixtures" / "pose-animation"}
 CI = True
-TIMEOUT = 600
 
 # (variant, view in front): every variant with each view
 CYCLES = [(variant, view) for view in ("scene", "game") for variant in ("starting", "at_once", "after_frames")]
@@ -74,6 +73,8 @@ async def system_entities(ed: Editor) -> int:
 
 
 async def test_build_scene_with_every_gizmo(ed: Editor):
+    # These draws exercise the gizmo maps. No pixel or screen position is sampled.
+    await ed.call("configure_game_view", resolution="320x180")
     calls = [("create_entity", {"name": name, "type": kind, "position": [i * 1.5, 1, -3]})
              for i, (kind, name) in enumerate(KINDS)]
     calls += [("create_entity", {"name": name, "type": kind}) for kind, name in UNPLACED]
@@ -115,8 +116,7 @@ async def test_stop_right_after_start(ed: Editor):
         count = await system_entities(ed)
         ed.check_eq(count, S["system"], f"cycle {cycle} ({variant}, {view}): System entities")
     await ed.check_alive()
-    for _, name in KINDS + UNPLACED + [("", "Body")]:
-        await ed.call("get_entity", entity=name)
+    await batch_ok(ed, [("get_entity", {"entity": name}) for _, name in KINDS + UNPLACED + [("", "Body")]])
     state = await ed.call("get_play_state")
     ed.check_eq(state["state"], "stopped")
 

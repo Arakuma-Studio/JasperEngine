@@ -248,7 +248,8 @@ async def check_cpp(cmd: list[str], fixture: Path, out: Path, report: Report) ->
 
 
 async def run(editor: Path, fixture: Path, out: Path, tolerance: float = 0.0,
-              modes: tuple[str, ...] = ("input", "autopilot"), cpp: bool = True) -> Report:
+              modes: tuple[str, ...] = ("input", "autopilot"), cpp: bool = True,
+              play_size: tuple[int, int] | None = None) -> Report:
     """Every check above against `fixture`, in `out` (emptied first); returns the report (its
     failures empty when the upgrade passed). `modes`: the play runs to compare."""
     cmd = [str(Path(editor).resolve())]
@@ -338,7 +339,7 @@ async def run(editor: Path, fixture: Path, out: Path, tolerance: float = 0.0,
         env = {"UPGRADE_AUTOPILOT": "1"} if mode == "autopilot" else {}
         ed = harness.Editor(project=work, command=cmd, env=env, call_timeout=900)
         async with ed:
-            run = await playrun.play(ed, shots_dir, mode, START)
+            run = await playrun.play(ed, shots_dir, mode, START, size=play_size)
         lua_errors = [p for p in run["problems"] if p.get("type") == "error"]
         report.check(not lua_errors, f"play ({mode}): no error in the Console"
                      + ("" if not lua_errors else f": {json.dumps(lua_errors)[:1200]}"))
@@ -356,8 +357,7 @@ async def run(editor: Path, fixture: Path, out: Path, tolerance: float = 0.0,
                 continue
             a, b = pngdiff.load(old), pngdiff.load(shots_dir / name)
             sizes = f"{a[0]}x{a[1]} -> {b[0]}x{b[1]}"
-            # both at the project's aspect (playrun): compared at one size, the Game view's size
-            # following each editor's layout
+            # The two editors can render the same aspect at different sizes.
             a, b = pngdiff.downscale(a, *SHOT_SIZE), pngdiff.downscale(b, *SHOT_SIZE)
             ok, fraction, diff_png = pngdiff.compare(a, b)
             (shots_dir / name.replace(".png", ".diff.png")).write_bytes(diff_png)

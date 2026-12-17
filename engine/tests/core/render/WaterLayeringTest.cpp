@@ -29,6 +29,10 @@ namespace {
         return water;
     }
 
+    int drawRank(const AABB& box, const Vector3& eye, const std::vector<WaterLayer>& waters, Entity self){
+        return waterPlace(box, eye, waters, waterGroupDistances(waters), self, 0.0f).rank;
+    }
+
     AABB rankBox(float x, float y, float z, float half){
         return AABB(Vector3(x - half, y - half, z - half), Vector3(x + half, y + half, z + half));
     }
@@ -41,22 +45,22 @@ TEST(WaterLayering, Rank){
     const Vector3 under(0.0f, -3.0f, 8.0f);
 
     // seen from above: under the surface is behind it, over it in front
-    EXPECT_EQ(waterRank(rankBox(0.0f, -1.0f, 0.0f, 0.5f), above, lake, 99), 1);
-    EXPECT_EQ(waterRank(rankBox(0.0f, 2.0f, 0.0f, 0.5f), above, lake, 99), -1);
+    EXPECT_EQ(drawRank(rankBox(0.0f, -1.0f, 0.0f, 0.5f), above, lake, 99), 1);
+    EXPECT_EQ(drawRank(rankBox(0.0f, 2.0f, 0.0f, 0.5f), above, lake, 99), -1);
     // seen from below: the other way round
-    EXPECT_EQ(waterRank(rankBox(0.0f, 2.0f, 0.0f, 0.5f), under, lake, 99), 1);
-    EXPECT_EQ(waterRank(rankBox(0.0f, -1.0f, 0.0f, 0.5f), under, lake, 99), -1);
+    EXPECT_EQ(drawRank(rankBox(0.0f, 2.0f, 0.0f, 0.5f), under, lake, 99), 1);
+    EXPECT_EQ(drawRank(rankBox(0.0f, -1.0f, 0.0f, 0.5f), under, lake, 99), -1);
     // crossing the wave band, or outside the area: not layered by it
-    EXPECT_EQ(waterRank(rankBox(0.0f, 0.1f, 0.0f, 0.5f), above, lake, 99), 0);
-    EXPECT_EQ(waterRank(rankBox(0.0f, -0.6f, 0.0f, 0.5f), above, lake, 99), 0);
-    EXPECT_EQ(waterRank(rankBox(30.0f, -1.0f, 0.0f, 0.5f), above, lake, 99), 0);
+    EXPECT_EQ(drawRank(rankBox(0.0f, 0.1f, 0.0f, 0.5f), above, lake, 99), 0);
+    EXPECT_EQ(drawRank(rankBox(0.0f, -0.6f, 0.0f, 0.5f), above, lake, 99), 0);
+    EXPECT_EQ(drawRank(rankBox(30.0f, -1.0f, 0.0f, 0.5f), above, lake, 99), 0);
     // a box overlapping the area's edge counts
-    EXPECT_EQ(waterRank(rankBox(20.3f, -1.0f, 0.0f, 0.5f), above, lake, 99), 1);
+    EXPECT_EQ(drawRank(rankBox(20.3f, -1.0f, 0.0f, 0.5f), above, lake, 99), 1);
     // nothing to rank by
-    EXPECT_EQ(waterRank(AABB(), above, lake, 99), 0);
-    EXPECT_EQ(waterRank(rankBox(0.0f, -1.0f, 0.0f, 0.5f), above, {}, 99), 0);
+    EXPECT_EQ(drawRank(AABB(), above, lake, 99), 0);
+    EXPECT_EQ(drawRank(rankBox(0.0f, -1.0f, 0.0f, 0.5f), above, {}, 99), 0);
     // a water does not rank itself
-    EXPECT_EQ(waterRank(rankBox(0.0f, -1.0f, 0.0f, 0.5f), above, lake, 1), 0);
+    EXPECT_EQ(drawRank(rankBox(0.0f, -1.0f, 0.0f, 0.5f), above, lake, 1), 0);
 }
 
 TEST(WaterLayering, NestedPoolOverLake){
@@ -66,9 +70,9 @@ TEST(WaterLayering, NestedPoolOverLake){
     const Vector3 eye(0.0f, 8.0f, 1.0f);
     const AABB lakeBox(Vector3(-20.0f, 0.0f, -20.0f), Vector3(20.0f, 0.0f, 20.0f));
     const AABB poolBox(Vector3(-2.0f, 2.0f, -2.0f), Vector3(2.0f, 2.0f, 2.0f));
-    const int lake = waterRank(lakeBox, eye, waters, 1);
-    const int pool = waterRank(poolBox, eye, waters, 2);
-    const int fish = waterRank(rankBox(0.0f, 1.2f, 0.0f, 0.3f), eye, waters, 3);
+    const int lake = drawRank(lakeBox, eye, waters, 1);
+    const int pool = drawRank(poolBox, eye, waters, 2);
+    const int fish = drawRank(rankBox(0.0f, 1.2f, 0.0f, 0.3f), eye, waters, 3);
     EXPECT_EQ(lake, 1);
     EXPECT_EQ(fish, 0);
     EXPECT_EQ(pool, -1);
@@ -80,10 +84,10 @@ TEST(WaterLayering, ClampedAndFinite){
     std::vector<WaterLayer> many;
     for (int i = 0; i < 20; i++)
         many.push_back(rankLayer((Entity)(i + 1), 10.0f + i, 0.0f, 50.0f));
-    EXPECT_EQ(waterRank(rankBox(0.0f, 0.0f, 0.0f, 0.5f), Vector3(0.0f, 100.0f, 0.0f), many, 99), 8);
-    EXPECT_EQ(waterRank(rankBox(0.0f, 0.0f, 0.0f, 0.5f), Vector3(0.0f, -100.0f, 0.0f), many, 99), -8);
+    EXPECT_EQ(drawRank(rankBox(0.0f, 0.0f, 0.0f, 0.5f), Vector3(0.0f, 100.0f, 0.0f), many, 99), 8);
+    EXPECT_EQ(drawRank(rankBox(0.0f, 0.0f, 0.0f, 0.5f), Vector3(0.0f, -100.0f, 0.0f), many, 99), -8);
     const float inf = std::numeric_limits<float>::infinity();
-    EXPECT_EQ(waterRank(AABB(Vector3(-inf, -inf, -inf), Vector3(inf, inf, inf)), Vector3(0.0f, 100.0f, 0.0f), many, 99), 0);
+    EXPECT_EQ(drawRank(AABB(Vector3(-inf, -inf, -inf), Vector3(inf, inf, inf)), Vector3(0.0f, 100.0f, 0.0f), many, 99), 0);
 }
 
 namespace {

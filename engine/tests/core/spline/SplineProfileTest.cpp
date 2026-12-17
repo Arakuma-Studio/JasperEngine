@@ -209,8 +209,10 @@ TEST(SplineProfileTests, ADegenerateClosedProfileStopsClaimingToBeClosed){
 }
 
 TEST(SplineProfileTests, NonFiniteDimensionsDoNotReachThePointList){
-    const SplineProfile profile =
-        buildProfile(profileRectangleParams(std::nanf(""), std::numeric_limits<float>::infinity()));
+    const float infinity = std::numeric_limits<float>::infinity();
+    const SplineProfile profile = buildProfile(profileRectangleParams(std::nanf(""), infinity));
+    ASSERT_FALSE(profile.points.empty());
+    EXPECT_TRUE(buildProfile(profileRectangleParams(infinity, 3.0f)).isValid()) << "the finite height still gives a vertical section";
 
     for (const SplineProfilePoint& p : profile.points){
         EXPECT_TRUE(std::isfinite(p.position.x));

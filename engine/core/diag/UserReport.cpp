@@ -6,6 +6,9 @@
 // report's content, written by the crash handler (CrashHandler.cpp writeUserReport).
 
 #include "UserReport.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/core/support/AsyncReceipts.h"
+#endif
 #include "Journal.h"
 #include "detail/CrashState.h"
 
@@ -65,11 +68,15 @@ namespace je_user_report {
     // a reset (Play stop) drops async report callbacks still in flight
     std::atomic<uint64_t> createEpoch{0};
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
     bool (*creationIdleProbe)() = nullptr;
+#endif
 
     // what a screenshot waits for (spec S32): no shader or pipeline being made, no texture loading
     bool creationIdle() {
+#ifdef JASPERENGINE_TEST_RECEIPTS
         if (creationIdleProbe) return creationIdleProbe();
+#endif
         return Engine::isSettledForCapture();
     }
 
@@ -266,13 +273,20 @@ namespace jasperengine::diag::userreport {
         const uint64_t generation = s.generation;
         const int maxWidth = s.maxWidth;
         const size_t maxBytes = s.maxBytes;
-        jobs::enqueueDetached([pixels = std::move(rgba), width, height, maxWidth, maxBytes, generation]() mutable {
+        jobs::enqueueDetached([pixels = std::move(rgba), width, height, maxWidth, maxBytes, generation
+#ifdef JASPERENGINE_TEST_RECEIPTS
+                               , posted = test::ReportEncode::submitted()
+#endif
+        ]() mutable {
             Encoded encoded = encode(std::move(pixels), width, height, maxWidth, maxBytes);
             jobs::postToMain([encoded = std::move(encoded), generation]() mutable {
                 je_user_report::UserReportState& current = je_user_report::userReportState();
                 if (current.generation != generation || current.phase != je_user_report::Phase::Encoding) return;
                 je_user_report::applyEncoded(current, std::move(encoded));
             });
+#ifdef JASPERENGINE_TEST_RECEIPTS
+            posted.set_value();
+#endif
         }, jobs::Lane::Normal, "user-report-encode");
     }
 
@@ -408,8 +422,10 @@ namespace jasperengine::diag::userreport {
         return out;
     }
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
     void setCreationIdleProbeForTesting(bool (*probe)()) {
         je_user_report::creationIdleProbe = probe;
     }
+#endif
 
 }

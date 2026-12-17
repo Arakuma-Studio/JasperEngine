@@ -10,14 +10,10 @@
 #include "AnimatorTestUtil.h"
 
 #include "Engine.h"
-#include "pool/AnimationClipPoolTesting.h"
+#include "jobs/JobSystem.h"
 #include "support/AllocationCounter.h"
 
-#include <atomic>
-#include <chrono>
 #include <cstring>
-#include <memory>
-#include <thread>
 
 namespace AnimatorHotPathTest_cpp {
 
@@ -47,10 +43,6 @@ namespace {
     class AnimatorHotPath : public ::testing::Test, public AnimatorFixture {
     protected:
         Entity twin = NULL_ENTITY;
-
-        void TearDown() override{
-            setAnimationClipPoolTestHooks(AnimationClipPoolTestHooks());
-        }
 
         // A second character with the same hierarchy
         Entity addTwin(){
@@ -309,49 +301,24 @@ TEST_F(AnimatorHotPath, ThreadPoolFirstUseMatchesTheCallingThread){
     ASSERT_TRUE(instance(root).bound);
     AnimationClipPool::clear();
 
-    // the thread pool, the second clip held back while the frames run
-    auto release = std::make_shared<std::atomic<bool>>(false);
-    struct Release{
-        std::shared_ptr<std::atomic<bool>> flag;
-        ~Release(){ *flag = true; }
-    } releaseAtEnd{release};
-    AnimationClipPoolTestHooks hooks;
-    hooks.beforeInsert = [release](const std::string& key){
-        if (key.find("late.anim") == std::string::npos) return;
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-        while (!*release && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    };
-    setAnimationClipPoolTestHooks(hooks);
-    const bool wasAsync = Engine::isAsyncLoading();
-    struct AsyncOff{
-        bool was;
-        ~AsyncOff(){ Engine::setAsyncLoading(was); }
-    } asyncOff{wasAsync};
-    Engine::setAsyncLoading(true);
-    animator(path, addTwin());
     size_t asyncEvents = 0;
-    scene.getComponent<AnimatorComponent>(twin).onEvent.add("async", [&](const AnimationEvent&){ asyncEvents++; });
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    // the frames pass until the first clip is there, and some more
-    int after = 0;
-    while (after < 10 && std::chrono::steady_clock::now() < until){
-        // only the twin moves while it waits
+    {
+        animtest::AsyncClipLoads async;
+        // Only the large clip needs a worker. Queue it behind a held Background job.
+        jobs::Event release;
+        jobs::enqueueDetached([&]{ release.wait(); }, jobs::Lane::Background, "hold-late-clip");
+        animator(path, addTwin());
+        scene.getComponent<AnimatorComponent>(twin).onEvent.add("async", [&](const AnimationEvent&){ asyncEvents++; });
         scene.getComponent<AnimatorComponent>(root).enabled = false;
         step(kHotPathDt);
-        if (AnimationClipPool::get(base)) after++;
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    ASSERT_GE(after, 10) << "the first clip never arrived";
-    AnimatorInstance* waiting = scene.getComponent<AnimatorComponent>(twin).runtime.get();
-    ASSERT_TRUE(waiting);
-    EXPECT_FALSE(waiting->bound) << "no bind until every clip is there";
-    *release = true;
-    const auto bindUntil = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (!instance(twin).bound && std::chrono::steady_clock::now() < bindUntil){
+        EXPECT_TRUE(AnimationClipPool::get(base)) << "the first clip never arrived";
+        step(kHotPathDt, 9);
+        AnimatorInstance* waiting = scene.getComponent<AnimatorComponent>(twin).runtime.get();
+        EXPECT_TRUE(waiting && !waiting->bound) << "no bind until every clip is there";
+        release.set();
+        async.background.drain();
         step(0.0);
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    Engine::setAsyncLoading(wasAsync);
     ASSERT_TRUE(instance(twin).bound);
     EXPECT_FLOAT_EQ(instance(twin).currentState(1).normalizedTime, 0.0f) << "no time passed before the clips";
 
