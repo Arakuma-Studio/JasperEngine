@@ -13,6 +13,7 @@
 #include "script/LuaJson.h"
 #include "texture/TextureData.h"
 #include "thread/MainThreadQueue.h"
+#include "util/Sha256.h"
 
 #include <algorithm>
 #include <atomic>
@@ -321,6 +322,7 @@ HttpTransfer::HttpTransfer(uint64_t id, HttpRequestDesc desc, const std::string&
     m_maxBody = desc.maxBodySize;
     m_keepPartial = desc.keepPartial;
     m_resume = desc.resume;
+    if (desc.expectedSha256) m_expectedSha256 = std::move(*desc.expectedSha256);
     m_partPath = std::move(partPath);
     m_finalPath = std::move(finalPath);
     m_givenPath = desc.filePath;
@@ -679,6 +681,22 @@ void HttpTransfer::finish(const std::string& errorCode, const std::string& detai
         }
     } else {
         response.error = describeFailure(code, reason, elapsed);
+    }
+
+    // Check the closed file in chunks, including the prefix of a resumed response.
+    // Keep cancellation available during the read and leave the old destination untouched.
+    if (response.ok && m_toFile && !m_expectedSha256.empty() && !isCancelled()){
+        std::string digest;
+        if (!sha256File(pathOf(m_partPath), digest)){
+            response.ok = false;
+            code = "file";
+            response.error = "cannot read " + m_givenPath + ".part to check SHA-256: " + response.url;
+        } else if (digest != m_expectedSha256){
+            response.ok = false;
+            code = "checksum";
+            response.error = "SHA-256 mismatch for " + m_givenPath + ": " + response.url;
+            m_keepPartial = false; // a retry must start over, even with keepPartial
+        }
     }
 
     // a cancel that came first wins; once committed, a cancel is too late
@@ -1178,6 +1196,17 @@ namespace jasperengine {
             if (code.empty() && offline && !entry->local){
                 code = "offline";
                 error = "offline (simulated: the Game view's Network is set to Offline): " + url;
+            }
+            if (code.empty() && desc.expectedSha256){
+                if (!entry->isFile || method == "HEAD"){
+                    code = "file";
+                    error = "expectedSha256 needs a file download: " + url;
+                } else if (desc.expectedSha256->size() != 64 || desc.expectedSha256->find_first_not_of("0123456789abcdefABCDEF") != std::string::npos){
+                    code = "file";
+                    error = "expectedSha256 must have 64 hexadecimal digits: " + url;
+                } else {
+                    *desc.expectedSha256 = HttpUtil::lower(*desc.expectedSha256);
+                }
             }
             if (code.empty() && desc.responseType == HttpResponseType::File){
                 std::string systemPath;
