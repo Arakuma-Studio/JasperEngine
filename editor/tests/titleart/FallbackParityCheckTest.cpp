@@ -91,6 +91,42 @@ TEST(FallbackParityCheckTest, GlintStarsAreHeldToTheMeanAndTheRestPerPixel) {
     EXPECT_FALSE(plain.measured.contains("glints_off"));
 }
 
+TEST(FallbackParityCheckTest, WaitingForTheFallbackKeepsBothIndependentDraws) {
+    registerBuiltinTitleChecks();
+    const TitleArtDoc doc = fallbackParityCheckDocOf(false);
+    const std::vector<const CheckDef*> checks{TitleArtChecks::find("deterministic"), TitleArtChecks::find("fallback_parity")};
+    for (bool different : {false, true}) {
+        TitleCheckContext context{doc, "assets/title.titleart"};
+        int draws = 0, isolated = 0, fallback = 0;
+        context.render = [&](const titleart::RenderRequest& request, TitleCheckImage& out, std::string& error) {
+            if (request.testFlags & titleart::TITLE_ART_TEST_NO_FLOAT_TARGETS) {
+                EXPECT_EQ(context.renderKey, "rgba8");
+                if (++fallback == 1) {
+                    error = "not_ready: the fallback program is being built";
+                    return false;
+                }
+            } else if (request.isolateLayer.empty()) {
+                ++draws;
+            } else {
+                ++isolated;
+            }
+            out = fallbackParityCheckRender(different && draws == 2 && request.isolateLayer.empty() ? 0.05 : 0.0);
+            return true;
+        };
+        const auto first = TitleArtChecks::run(checks, context);
+        ASSERT_EQ(first.checks.size(), 2u);
+        EXPECT_EQ(first.checks[1].status, TitleCheckStatus::Fail);
+        const auto retry = TitleArtChecks::run(checks, context);
+        ASSERT_EQ(retry.checks.size(), 2u);
+        EXPECT_EQ(retry.checks[0].status, different ? TitleCheckStatus::Fail : TitleCheckStatus::Pass);
+        EXPECT_EQ(retry.checks[1].status, TitleCheckStatus::Pass);
+        EXPECT_EQ(draws, 3) << "two fresh draws and a separate base for the fallback comparison";
+        EXPECT_EQ(isolated, different ? 2 : 0) << "only a mismatch needs two draws of the layer";
+        EXPECT_EQ(fallback, 2);
+        EXPECT_TRUE(context.renderKey.empty());
+    }
+}
+
 TEST(FallbackParityCheckTest, EachCallRendersAtItsOwnOptions) {
     // two check_title calls on one document, the second at another render scale, from contexts
     // that live where the first one did (red: the second reused the first call's renders)

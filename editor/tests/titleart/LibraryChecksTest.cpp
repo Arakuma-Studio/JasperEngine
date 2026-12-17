@@ -173,6 +173,35 @@ TEST(LibraryChecksTest, ThePixelChecksSkipWithoutARenderFunction) {
     }
 }
 
+TEST(LibraryChecksTest, WaitingForTheColourKeepsTheCompletedCoverage) {
+    const TitleArtDoc doc = libraryChecksDocWith(libraryChecksTextLayer(LibraryChecksJson{{"bevel", {{"enabled", true}}}}));
+    TitleCheckContext context{doc, "assets/title.titleart"};
+    int coverage = 0, colour = 0;
+    context.render = [&](const titleart::RenderRequest& request, TitleCheckImage& out, std::string& error) {
+        if (request.overrides.size() > 1) {
+            EXPECT_EQ(context.renderKey, "face:mask:00000001");
+            ++coverage;
+        } else {
+            EXPECT_EQ(context.renderKey, "face:colour:00000001");
+            if (++colour == 1) {
+                error = "not_ready: waiting for the colour";
+                return false;
+            }
+        }
+        out = metalFace(true);
+        return true;
+    };
+    const TitleCheckReport first = runCheck("metal_range", context);
+    ASSERT_EQ(first.checks.size(), 1u);
+    EXPECT_EQ(first.checks[0].status, TitleCheckStatus::Fail);
+    const TitleCheckReport retry = runCheck("metal_range", context);
+    ASSERT_EQ(retry.checks.size(), 1u);
+    EXPECT_EQ(retry.checks[0].status, TitleCheckStatus::Pass);
+    EXPECT_EQ(coverage, 1);
+    EXPECT_EQ(colour, 2);
+    EXPECT_TRUE(context.renderKey.empty());
+}
+
 TEST(LibraryChecksTest, MetalRangeRendersTheFaceWithoutRimsAndFixesTheFinish) {
     const TitleArtDoc doc = libraryChecksDocWith(libraryChecksTextLayer(LibraryChecksJson{{"bevel", {{"enabled", true}}}}));
     TitleCheckContext context{doc, "assets/title.titleart"};

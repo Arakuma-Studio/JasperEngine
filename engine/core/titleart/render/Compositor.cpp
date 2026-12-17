@@ -21,7 +21,7 @@ using namespace jasperengine::titleart;
 // ---- the job's shared state ----
 
 TitleJobState::TitleJobState(TitleRenderServices& renderServices, std::shared_ptr<const TitleArtDoc> snapshot)
-    : services(renderServices), doc(std::move(snapshot)), generation(renderServices.generation) {
+    : services(renderServices), caps(renderServices.caps), doc(std::move(snapshot)), generation(renderServices.generation) {
 }
 
 bool TitleJobState::alive(std::string& error) const {
@@ -373,7 +373,7 @@ void TitlePlanner::kernel(const std::string& label, const std::string& layerId, 
     std::shared_ptr<TitleJobState> state = st;
     step.run = [state, run, compiling](const TitleRectI&, std::string& error) {
         if (!state->alive(error)) return false;
-        TitleJobRunner runner(state->services);
+        TitleJobRunner runner(state->services, state->caps);
         if (!run(*state, runner, error)) return false;
         *compiling = runner.compiling();
         return true;
