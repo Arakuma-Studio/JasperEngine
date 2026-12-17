@@ -1491,7 +1491,8 @@ bool editor::Project::convertFbxModel(const fs::path& fbxPath, bool force) {
     return current;
 }
 
-editor::Project::ModelImport editor::Project::requestModelImport(const fs::path& fbxPath, bool force) {
+editor::Project::ModelImport editor::Project::requestModelImport(const fs::path& fbxPath, ModelImportRequest request) {
+    const bool force = request == ModelImportRequest::Reimport;
     // The import mirrors the assets directory
     if (!isInsideAssetsPath(fbxPath)) {
         Out::error("Cannot import %s: it is outside the project assets", FileUtils::pathToUtf8(fbxPath.filename()).c_str());
@@ -1507,7 +1508,10 @@ editor::Project::ModelImport editor::Project::requestModelImport(const fs::path&
         return ModelImport::Failed;
     }
     if (force || !fbxImports->isPending(fbxPath)) {
-        fbxImports->request(fbxPath, force);
+        // A thumbnail can draw the existing import immediately. Its freshness check
+        // must not turn a loaded scene model back into a pending one.
+        const bool check = imported && request == ModelImportRequest::Preview;
+        fbxImports->request(fbxPath, force, check ? FbxImportQueue::Cause::Check : FbxImportQueue::Cause::Request);
     }
     return imported && !force ? ModelImport::Ready : ModelImport::Pending;
 }
@@ -1531,7 +1535,7 @@ bool editor::Project::isModelReloadPending(const std::string& filename) {
 bool editor::Project::importFbxModel(const fs::path& fbxPath, bool force) {
     // REQ-32: the main thread never converts a model (nor waits for one)
     if (getEditorHost().isMainThread()) {
-        return requestModelImport(fbxPath, force) != ModelImport::Failed;
+        return requestModelImport(fbxPath, force ? ModelImportRequest::Reimport : ModelImportRequest::Load) != ModelImport::Failed;
     }
     if (!isInsideAssetsPath(fbxPath)) {
         Out::error("Cannot import %s: it is outside the project assets", FileUtils::pathToUtf8(fbxPath.filename()).c_str());
