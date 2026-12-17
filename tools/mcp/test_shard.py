@@ -142,6 +142,15 @@ class Plans(Base):
         self.assertEqual(lanes[("test_some.py", ("test_setup", "test_end"))], "")
         self.assertTrue(all(lane == "" for (f, _), lane in lanes.items() if f != "test_whole.py"))
 
+    def test_each_shard_file_names_its_workers(self):
+        # tools/ci/mcp_shard.sh runs a shard at its plan file's "workers" (2 when absent): the Namespace
+        # shards were planned at 4 editors and ran at 2 while only plan.json carried the count
+        (self.tmp / "list.txt").write_text("\n".join(TESTS) + "\n")
+        out = self.tmp / "out"
+        self.assertEqual(shard.main(["plan", "--tests", str(self.tmp / "list.txt"), "--shard", "1:4",
+                                     "--shard", "2:2:speed=0.7", "--out", str(out)]), 0)
+        self.assertEqual([json.loads((out / f"plan-{k}.json").read_text())["workers"] for k in "12"], [4, 2])
+
     def test_shard_specs(self):
         s = shard.parse_shard("H:8:gpu:speed=0.5:gpu_speed=0.1")
         self.assertEqual((s.name, s.workers, s.gpu, s.speed, s.gpu_speed), ("H", 8, True, 0.5, 0.1))
