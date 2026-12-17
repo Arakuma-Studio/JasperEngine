@@ -37,8 +37,7 @@ same features through the existing MCP tools, plus a view of loaded clips and me
 **Out of scope**
 - What already exists (§Triage): the mixer, its groups, effects, snapshots and exposed parameters,
   streaming, PlayOneShot, free voices, the music system, DontDestroyOnLoad.
-- Unity Audio Reverb Zones, Audio Chorus Filter (SoLoud has no chorus; `flanger` is the nearest),
-  spatializer plugins and HRTF. These follow the audio-mixer design's non-goals.
+- Unity Audio Reverb Zones, spatializer plugins and HRTF. These follow the audio-mixer design's non-goals.
 - Mixer sends and receives, and nested mixers (also audio-mixer non-goals).
 - A general ECS feature for several components of one type on one entity. REQ-24 solves this for
   Audio Sources only (D6).
@@ -132,7 +131,7 @@ Counts: FIXED 3 (AU2, AU3, S5 audio), PARTIAL 3 (AU1, AU5, AU6), MISSING 1 (AU4)
   effects go on to their end on silence, as a group's do: an echo repeats, a reverb decays.
   - Length, from the values at the end: an echo to -60 dB (delay x ceil(3 / -log10(decay))); a
     reverb to -60 dB of Freeverb's combs plus its allpasses (room size 0.5: about 1.7 s at 48 kHz); a flanger
-    its delay; every other type nothing. Effects in series add up. At most 10 s: Freeze and a decay
+    its delay. Pitch Shifter and Chorus use REQ-51 and REQ-57. Effects in series add up. At most 10 s: Freeze and a decay
     of 1 stop there. The last tenth (at most 1 s) fades to 0. The computed time decides, never a
     measured silence (an echo has silent gaps).
   - The sound has ended for everything else: `isPlaying` is false, `onStop` runs, `getVoiceCount`
@@ -153,7 +152,7 @@ Counts: FIXED 3 (AU2, AU3, S5 audio), PARTIAL 3 (AU1, AU5, AU6), MISSING 1 (AU4)
     while its sound plays: the filters on the audio thread, and on the game thread a handle check
     and a compare per tail a frame.
 - **REQ-5 Unity names.** Add Component lists Audio Low Pass Filter, Audio High Pass Filter, Audio
-  Echo Filter, Audio Distortion Filter and Audio Reverb Filter. Each one adds that effect to the
+  Echo Filter, Audio Chorus Filter, Audio Distortion Filter and Audio Reverb Filter. Each adds that effect to the
   GameObject's Audio Source, and adds an Audio Source first if the GameObject has none. The
   glossary maps them, and maps Unity's `cutoffFrequency` / `lowpassResonanceQ` to `cutoff` /
   `resonance`.
@@ -384,6 +383,31 @@ Audio Source.
   an Audio Source's `effects`. It needs no version bump: an engine without it keeps the effect in
   the file, inactive, with a warning (the unknown-type rule), and plays the sound unshifted.
 
+### Functional — Chorus (#1271)
+
+- **REQ-55 Controls.** `chorus` adds three delayed voices in one group or source slot. The Audio
+  Mixer, Inspector, Lua and MCP use the same controls. Add Component offers Audio Chorus Filter.
+  The effect uses the existing type and parameter maps with no version change. Linear levels
+  `dry` (0.7), `wet1`, `wet2`, `wet3` (0.1 each) run from 0 to 1. `delayMs` is 1–100 ms (25),
+  `rate` 0.01–20 Hz (0.8, frequency curve), `depth` 0–1 (0.25), `feedback` −0.95 to 0.95 (0).
+- **REQ-56 Sound.** Three sine waves 120° apart move fractional reads around `delayMs` by
+  ±`depth × min(5 ms, delayMs / 2)`. Smooth delay and excursion edits with a 5 ms time constant.
+  Each channel adds its scaled taps to its scaled direct signal before the common wet mix. Return
+  the level-weighted average of the taps times signed feedback to the delay line. At fixed settings
+  and full Wet, a peak bound is dry + sum of tap levels / (1 − absolute feedback). The defaults
+  give unity. The #1271 levels 1, 0.708, 1 with feedback 0.09 and dry 1 can reach about +12 dB.
+  The direct path adds no group latency. A fully wet effect with dry 0 delays the entire signal.
+- **REQ-57 Off and tails.** Wet 0, or dry 1 with all taps at 0, passes input unchanged, discards
+  feedback and lets a source with no other active effect play directly. With no taps, dry 0 at
+  full Wet mutes the sound. No taps, bypass or wet 0 needs no tail. Otherwise allow one longest
+  delay rounded up to whole frames and, with feedback, enough further periods to fall by 60 dB.
+  Leave enough time for the block holding the first copy to play before the final tenth fades.
+  Keep the existing stop and 10 s cap.
+- **REQ-58 Cost.** Allocate delay storage at creation for 105 ms at twice the initial rate clamped
+  to 96–192 kHz, plus two guard samples per channel. Higher playback rates shorten delays. The
+  callback allocates nothing and skips tap work once silence has drained the line. Budget 40 µs
+  active and 3 µs off or drained per 512 stereo frames at 48 kHz on the benchmark runner.
+
 ## 6. Design constraints & decisions
 
 - **D1 One effect catalogue.** Source effects reuse `AudioEffects` (types, parameter tables,
@@ -496,6 +520,9 @@ narrowly: `UNIT_SUITE=editor UNIT_TEST_ARGS=--gtest_filter=<Suite>.*`,
 | AC32 | REQ-49, REQ-50, REQ-51, REQ-53, REQ-54 | `AudioMixerIOTest.APitchShifterIsAKnownEffectAndKeepsVersionOne`; `AudioMixerRuntimeTest.APitchShifterGroupKeepsTheSpeedAndReportsItsDelay` (a 220 Hz clip through a group at 0.5 is heard at 110 Hz ±1 % and still plays; the group's latency is its average delay, 0 at pitch 1 and bypassed); `AudioLuaTest.LuaMovesAPitchShiftersPitchOverTime`; `AudioSourceEffects.APitchShifterMovesTheSourcesPitchAndKeepsItsSpeed` and `EmptyOrBypassedPlaysTheSampleDirectly` (a source's pitch shifter at 1 makes no wrapper); `AudioSourceEffectTails.APitchShifterPlaysOutWhatItHolds` (the delayed end of a shot is heard after the sound ended, nothing after its longest delay). Red: main parses `pitchshift` as an unknown type, plays the clip unshifted and reports no delay |
 | AC33 | REQ-53 | `test_audio_mixer.py::test_pitch_shifter_group` (add by Unity's name, `latency_ms`, the valid parameters in an error, undo) and `test_audio_source_effects.py::test_set_properties_refuses_what_a_source_cannot_hold` (a source holds one); the eval case `guard_pitch_shifter_keeps_the_speed`; screenshots of both Add Effect menus from a scratch project |
 | AC34 | REQ-52 | `je-bench-audio`: `pitchshift_*_block_us` beside `reverb_block_us`, gated in `tools/perf/bench-thresholds.json` |
+| AC35 | REQ-56–58 | `ChorusFilter.*` checks each tap, timing across rates and block sizes, signed repeats, gain, isolation, bypass, finite output and callback allocations. `je-bench-audio` gates active, idle and off costs |
+| AC36 | REQ-55–57 | Chorus cases in `AudioMixerIOTest`, `AudioMixerRuntimeTest`, `AudioLuaTest`, `AudioSourceEffects` and `AudioSourceEffectTails` cover round-trip, a shifted voice, controls, direct play, late audio and stop |
+| AC37 | REQ-55 | `test_audio_mixer.py` and `test_audio_source_effects.py` check the reported edit, parameter units, undo, redo, source alias and Lua. Eval `guard_chorus_after_pitch_shifter` checks the three levels and controls. Before #1271 the catalogue lookup fails and MCP rejects Chorus |
 
 ## 8. Dependencies & conflicts
 
@@ -601,6 +628,8 @@ REQ-18 to REQ-23, REQ-31.
 
 ## Deviations
 
+- **#1271** adds Chorus to the original scope. The requested controls include three parallel taps.
+  The existing Flanger has one. REQ-55–58 define the engine's mixing, sweep and feedback laws.
 - **WP-A, REQ-37: the cache's cost is O(pool entries), not O(unused entries),** paid when an entry is cached, a
   holder releases one, or a free voice ends; never per frame. The pool cannot see which entries became unused
   without reading their holders' counts.
