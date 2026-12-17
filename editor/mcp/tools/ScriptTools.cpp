@@ -203,6 +203,8 @@ bool writeFilesUndoable(McpContext& ctx, std::vector<WriteFilesCmd::Item> items,
     auto* cmd = new WriteFilesCmd(std::move(items), [context, alsoSync](const std::vector<fs::path>& changed) {
         std::vector<fs::path> files = changed;
         files.insert(files.end(), alsoSync.begin(), alsoSync.end());
+        // a new file is in the asset database before the tool returns, not when the sync's walk lands
+        ProjectFileWrites::identifyNewFiles(context->project(), changed);
         syncFiles(*context, files, false);
     });
     cmd->setNoMerge();
@@ -810,12 +812,6 @@ void createScriptTool(const CallPtr& call) {
         call->fail(error);
         return;
     }
-    // the asset database knows the new files now, not at its next Background walk: a save before
-    // that walk wrote the reference without the GUID every later save writes
-    for (const fs::path& file : {header, source}) {
-        if (!file.empty()) project->resolveAsset(projectRelative(project, file), std::string(), AssetType::Unknown);
-    }
-
     Json data = {
         {"kind", kind},
         {"class_name", name},

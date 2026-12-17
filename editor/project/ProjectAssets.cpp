@@ -242,12 +242,12 @@ void editor::Project::bindMaterialAssetRefs(Material& material) {
 }
 
 bool editor::Project::importUnseenAsset(const std::string& relative) {
+    if (relative.empty() || !assetDatabase.isOpen() || assetDatabase.lookupPath(relative).found()) return false;
+    const fs::path file = FileUtils::pathFromUtf8(relative);
     std::error_code ec;
-    if (relative.empty() || !assetDatabase.isOpen() || assetDatabase.lookupPath(relative).found() || !fs::is_regular_file(projectPath / relative, ec)) {
-        return false;
-    }
+    if (!fs::is_regular_file(projectPath / file, ec)) return false;
     // what else the database learns waits for the next refresh, as resolvePrefabPath does
-    std::vector<AssetDatabase::Change> changes = assetDatabase.importAssets(relative);
+    std::vector<AssetDatabase::Change> changes = assetDatabase.importAssets(file);
     pendingAssetChanges.insert(pendingAssetChanges.end(), changes.begin(), changes.end());
     return assetDatabase.lookupPath(relative).found();
 }

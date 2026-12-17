@@ -355,11 +355,14 @@ async def test_create_tile_rules_from_the_menu_and_a_tileset(ed: Editor):
 
 async def test_tileset_thumbnail_is_its_contact_sheet(ed: Editor):
     """R71: a .tileset's Project window thumbnail shows its tiles, not the file icon"""
+    # Registering the new asset can finish its thumbnail before edit_tileset returns.
+    thumbs = ed.project / ".jasperengine" / "thumbs"
+    before = {p.name for p in thumbs.glob("*")}
     await ed.call("edit_tileset", path="assets/sets/sheet.tileset", output=True,
                   sources=[{"texture": "assets/art/tiles.png", "tile_size": [CELL, CELL], "skip_empty": False}])
-    thumbs = ed.project / ".jasperengine" / "thumbs"
-    before = {p.name for p in thumbs.glob("*")} if thumbs.exists() else set()
     await open_folder(ed, "assets/sets")
+    await wait_ui(ed, lambda s: entry(s, "sheet.tileset"), "sheet.tileset listed")
+    expected = {colour(i) for i in range(16)}
     sheet = None
     for _ in range(120):
         for path in (thumbs.glob("*") if thumbs.exists() else []):
@@ -367,12 +370,12 @@ async def test_tileset_thumbnail_is_its_contact_sheet(ed: Editor):
                 continue
             width, height, rgba = pngdiff.load(path)
             seen = {tuple(rgba[i:i + 3]) for i in range(0, len(rgba), 4)}
-            if colour(0) in seen and colour(15) in seen:
+            if expected <= seen:
                 sheet = (path, width, height)
         if sheet:
             break
         await ui_input.frames(ed, 4)
-    ed.check(sheet, f"a thumbnail with the first and last tiles' colours was written: {sorted(p.name for p in thumbs.glob('*'))}")
+    ed.check(sheet, f"a new thumbnail with all 16 tile colours was written: {sorted(p.name for p in thumbs.glob('*'))}")
     await shot(ed, "tileset-thumbnail")
 
 
