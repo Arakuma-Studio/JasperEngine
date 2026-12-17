@@ -220,6 +220,10 @@ async def test_tracked_extensions(ed: Editor):
         disk_write(ed, rel, content + (b"\n" if isinstance(content, bytes) else "\n"))
         ext = ext_of(await status(ed))
         ed.check(ext is not None and ext["changed"] == [rel], f"a modified {Path(rel).suffix}: {ext}")
+    # the call that reported the new files returned before the editor's walk gave them their metas:
+    # each file has its identity before the folder goes, or that walk writes metas into it meanwhile
+    for rel in files:
+        await ed.call("resolve_asset", asset=rel)
     shutil.rmtree(ed.project / "assets/ui/pick/extra")
     ext = ext_of(await status(ed))
     ed.check(ext is not None and sorted(ext.get("removed", [])) == sorted(files), f"removed: {ext}")
