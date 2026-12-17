@@ -855,6 +855,49 @@ TEST(AndroidSigning, AReleaseKeystoreSignsABundleWithAnyKeyType) {
     expectReleaseKeystoreSigns(AndroidFormat::Aab);
 }
 
+TEST(AndroidSigning, ProtectionReadsTheCertificateBeforeTheBuildHasAWorkDirectory) {
+    FakeAndroid android;
+    android.useKeystore("game", "from-env", "key-from-env");
+    android.package.workDir = fs::relative(android.dir / "preflight" / "android-signing");
+    ScopedVariable trace("SIGNING_DIRS", (android.dir / "signing-dirs").string());
+    writeTool(android.dir / "jdk" / "bin" / "keytool", R"SH(
+pwd >> "$SIGNING_DIRS"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -exportcert) export_cert=yes ;;
+        -keystore|-storepass:file|-keypass:file) test -f "$2" || exit 1; shift ;;
+        -file) file="$2"; shift ;;
+    esac
+    shift
+done
+if [ "$export_cert" = yes ]; then printf certificate > "$file"; else printf request > "$file"; fi
+)SH");
+    Sha256 sha;
+    sha.update("certificate");
+    const auto expected = sha.finish();
+    for (int i = 0; i < 2; ++i) {
+        Sha256::Digest digest{};
+        bool bound = false;
+        ASSERT_TRUE(platform::androidSigningCertificate(android.package, android.runner, android.warnings, digest, bound, android.error))
+            << android.error;
+        EXPECT_TRUE(bound);
+        EXPECT_EQ(digest, expected);
+    }
+    std::ifstream in(android.dir / "signing-dirs");
+    std::string first, second;
+    for (int i = 0; i < 2; ++i) {
+        auto& dir = i == 0 ? first : second;
+        std::string exported;
+        ASSERT_TRUE(std::getline(in, dir));
+        ASSERT_TRUE(std::getline(in, exported));
+        EXPECT_EQ(dir, exported);
+        EXPECT_TRUE(fs::path(dir).is_absolute());
+        EXPECT_FALSE(fs::exists(dir));
+    }
+    EXPECT_NE(first, second);
+    EXPECT_FALSE(fs::exists(android.package.workDir));
+}
+
 TEST(AndroidSigning, TheEnvironmentGivesThePasswords) {
     FakeAndroid android;
     ScopedVariable store("FAKE_STORE", "from-env"), key("FAKE_KEY", "key-from-env"), alias("FAKE_ALIAS", "game");
