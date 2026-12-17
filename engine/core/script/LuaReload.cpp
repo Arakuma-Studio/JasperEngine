@@ -364,6 +364,29 @@ int lua_reload::errorLine(const std::string& message, const std::string& path){
 // ------------------------------------------------------------------ scripts
 
 namespace {
+    // A module often closes over the table it returns (local M = {}). Holders keep the old
+    // table, so its replacement methods and their local helpers must use that table too.
+    // Follow Lua closures only, once each, without relying on names stripped from bytecode.
+    void rebindModuleSelf(lua_State* L, int old, int fresh, std::set<const void*>& seen) {
+        const int base = lua_gettop(L);
+        if (!seen.insert(lua_topointer(L, base)).second) return;
+        for (int fn = base; fn <= lua_gettop(L); ++fn) {
+            for (int i = 1; lua_checkstack(L, 2) && lua_getupvalue(L, fn, i); ++i) {
+                if (lua_rawequal(L, -1, fresh)) {
+                    lua_pop(L, 1);
+                    lua_pushvalue(L, old);
+                    lua_setupvalue(L, fn, i);
+                } else if (lua_isfunction(L, -1) && !lua_iscfunction(L, -1) && seen.insert(lua_topointer(L, -1)).second) {
+                    // Keep the helper on the stack to visit after this function.
+                    continue;
+                } else {
+                    lua_pop(L, 1);
+                }
+            }
+        }
+        lua_settop(L, base);
+    }
+
     // The table at `old` takes the code of the one at `fresh`, in place: functions replaced,
     // added or removed, new data keys added, existing ones keep their values
     void patchModuleTable(lua_State* L, int old, int fresh, std::vector<std::string>& added, std::vector<std::string>& removed) {
@@ -385,10 +408,18 @@ namespace {
             removed.push_back(name);
         }
 
+        // Attached script classes take their defaults from the new chunk. Their live
+        // state is on each instance. Only a plain require() module keeps state here.
+        lua_pushstring(L, "__scriptInstanceClass");
+        lua_rawget(L, old);
+        const bool scriptClass = !lua_isnil(L, -1);
+        lua_pop(L, 1);
+        std::set<const void*> seen;
         lua_pushnil(L);
         while (lua_next(L, fresh) != 0) {
             // key at -2, value at -1
             const bool isFunction = lua_isfunction(L, -1);
+            if (!scriptClass && isFunction && !lua_iscfunction(L, -1)) rebindModuleSelf(L, old, fresh, seen);
             lua_pushvalue(L, -2);
             lua_rawget(L, old);
             const bool existed = !lua_isnil(L, -1);

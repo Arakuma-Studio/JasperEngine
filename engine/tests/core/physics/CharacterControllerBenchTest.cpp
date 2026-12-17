@@ -149,6 +149,8 @@ TEST(CharacterControllerBench, TenControllersAndThePostStep){
     double total = 0.0, moving = 0.0;
     for (int i = 0; i < steps; i++){
         const float speed = (i / 75) % 2 == 0 ? 2.0f : -2.0f;
+        // simpleMove takes the last frame delta outside the fixed phase. Move on the same clock as physics.
+        Input::beginFixedStep();
         const auto start = std::chrono::steady_clock::now();
         for (CharacterController& cc : controllers)
             cc.simpleMove(Vector3(0.0f, 0.0f, speed));
@@ -157,7 +159,6 @@ TEST(CharacterControllerBench, TenControllersAndThePostStep){
         // the frame's Transform pass is not the controllers' cost (and the test's own loop)
         s.resolveTransforms();
         const auto stepStart = std::chrono::steady_clock::now();
-        Input::beginFixedStep();
         s.scene->fixedUpdate(CHARACTER_CONTROLLER_BENCH_DT);
         Input::endFixedStep();
         total += moved + std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stepStart).count();
@@ -186,6 +187,7 @@ TEST(CharacterControllerBench, TenControllersWithoutInnerBodies){
     double total = 0.0, moving = 0.0;
     for (int i = 0; i < steps; i++){
         const float speed = (i / 75) % 2 == 0 ? 2.0f : -2.0f;
+        Input::beginFixedStep();
         const auto start = std::chrono::steady_clock::now();
         for (CharacterController& cc : controllers)
             cc.simpleMove(Vector3(0.0f, 0.0f, speed));
@@ -194,7 +196,6 @@ TEST(CharacterControllerBench, TenControllersWithoutInnerBodies){
         // the frame's Transform pass is not the controllers' cost (and the test's own loop)
         s.resolveTransforms();
         const auto stepStart = std::chrono::steady_clock::now();
-        Input::beginFixedStep();
         s.scene->fixedUpdate(CHARACTER_CONTROLLER_BENCH_DT);
         Input::endFixedStep();
         total += moved + std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stepStart).count();
