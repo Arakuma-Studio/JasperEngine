@@ -21,6 +21,8 @@
 #include <string>
 #include <vector>
 
+namespace jasperengine::editor { struct BuildProtection; }
+
 namespace jasperengine::editor::publish {
 
     struct ValidationTarget {
@@ -38,6 +40,8 @@ namespace jasperengine::editor::publish {
         // runs `aapt2 dump badging <apk>`: true with its output (tests inject one); null: the SDK's
         // aapt2 (a missing one is a finding)
         std::function<bool(const std::filesystem::path& apk, std::string& output)> dumpBadging;
+        // The build can check the manifest inside its Android pack. A later publish has no keys.
+        const BuildProtection* protection = nullptr;
     };
 
     TargetOs targetOs(BuildPlatform platform);
