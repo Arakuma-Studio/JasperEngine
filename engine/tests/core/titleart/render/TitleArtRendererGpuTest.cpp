@@ -425,6 +425,22 @@ TEST_F(TitleArtRendererGpu, IdleIsFree) {
     EXPECT_EQ(renderer->cacheEntries(), 0u);
 }
 
+TEST_F(TitleArtRendererGpu, TrimIfIdleWaitsForALiveJob) {
+    // R49 through the owner's idle clock: nothing is freed under a live job (its 3D steps read what
+    // the renderer keeps), everything once none is
+    auto renderer = makeRenderer();
+    std::unique_ptr<TitleRenderJob> job = renderer->begin(titleArtRendererRequestOf(classicDoc(320, 180)));
+    ASSERT_TRUE(job);
+    EXPECT_EQ(renderer->rendersBegun(), 1u);
+    EXPECT_FALSE(renderer->trimIfIdle()) << "a job is alive";
+    ASSERT_TRUE(runJob(*job));
+    job.reset();
+    EXPECT_TRUE(renderer->trimIfIdle());
+    EXPECT_EQ(renderer->poolStats().targets, 0u);
+    EXPECT_EQ(renderer->cacheEntries(), 0u);
+    EXPECT_EQ(renderer->keptGpuBytes(), 0u);
+}
+
 TEST_F(TitleArtRendererGpu, ClassicFixtureBudget) {
     // R41 on the test device: the classic-style fixture at 1920 x 1080 within llvmpipe's 8 s
     auto renderer = makeRenderer();

@@ -266,6 +266,8 @@ namespace {
 
 TitleJobFactory jasperengine::titleart::makeRendererJobFactory(TitleArtRenderer& renderer, const AssetResolver* assets){
     return [&renderer, assets](const TitleJobSpec& spec) -> std::unique_ptr<TitleJob> {
+        // a live title's glyph atlas counts against its renderer's GPU budget (R44)
+        if (spec.atlas) spec.atlas->joinBudget(renderer.gpuBudget());
         if (spec.compose) return makeTitleAnimComposeJob(renderer, assets, spec);
         if (spec.atlas) return makeGlyphAtlasJob(renderer, assets, spec);
         return std::make_unique<RendererJob>(renderer, assets, spec);
