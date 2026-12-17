@@ -15,6 +15,7 @@
 #include "bundle/BundleCatalog.h"
 #include "bundle/BundleCatalogFile.h"
 #include "bundle/BundleRuntime.h"
+#include "bundle/BundleSigning.h"
 #include "bundle/BundleSources.h"
 #include "bundle/BundleState.h"
 #include "bundle/Bundles.h"
@@ -33,6 +34,7 @@
 #include "texture/CookedTextures.h"
 #include "thread/MainThreadQueue.h"
 #include "thread/ResourceProgress.h"
+#include "util/Sha256.h"
 
 #include "TempDir.h"
 #include "TestSystem.h"
@@ -660,6 +662,57 @@ TEST_F(BundleRuntimeTest, AnEntryThatFailsItsHashMarksTheBundleCorrupt) {
     EXPECT_EQ(alpha->status, "corrupt");
     EXPECT_NE(alpha->reason.find("assets/x.txt"), std::string::npos) << alpha->reason;
     EXPECT_EQ(content("asset://y.txt"), "fine");
+}
+
+TEST_F(BundleRuntimeTest, MountingACompressedCopyKeepsTheSharedLuaModule) {
+    const std::string path = "lua/shared/Popup.lua";
+    const std::string source = "local M = {} function M.clear() M.ui = nil end return M";
+    BundleManifest base = baseManifest();
+    base.lua[path].sha256 = sha256Hex(source);
+    makeBuild({{path, source}}, base);
+    ASSERT_TRUE(startBundles().active);
+    LuaChunkSource initial;
+    ASSERT_NE(luaContentViews(), nullptr);
+    ASSERT_TRUE(luaContentViews()->readLua(-1, "shared/Popup.lua", initial));
+
+    TestBundleSpec game = spec("game", 200, {{path, source, true}});
+    game.manifest.lua[path].sha256 = sha256Hex(source);
+    writeBundle("game.jbundle", game);
+    const auto same = Bundles::mountNow("data://bundles/game.jbundle", whenMountedOption());
+    ASSERT_FALSE(same.error) << same.error.message;
+    EXPECT_TRUE(same.replaced.empty());
+    LuaChunkSource compressed;
+    ASSERT_TRUE(luaContentViews()->readLua(-1, "shared/Popup.lua", compressed));
+    EXPECT_NE(compressed.bundle, initial.bundle);
+    EXPECT_EQ(compressed.identity, initial.identity);
+    EXPECT_EQ(compressed.bytes, initial.bytes);
+
+    CipherKey key{};
+    ASSERT_TRUE(randomBytes(key));
+    game.ownKey = key;
+    game.manifest.buildStamp = 250;
+    writeBundle("encrypted.jbundle", game);
+    auto unlocked = whenMountedOption();
+    unlocked.key = ownKeyText(key);
+    const auto protectedCopy = Bundles::mountNow("data://bundles/encrypted.jbundle", unlocked);
+    ASSERT_FALSE(protectedCopy.error) << protectedCopy.error.message;
+    EXPECT_TRUE(protectedCopy.replaced.empty());
+    LuaChunkSource encrypted;
+    ASSERT_TRUE(luaContentViews()->readLua(-1, "shared/Popup.lua", encrypted));
+    EXPECT_NE(encrypted.bundle, compressed.bundle);
+    EXPECT_EQ(encrypted.identity, initial.identity);
+    EXPECT_EQ(encrypted.bytes, initial.bytes);
+
+    const std::string revised = "return {version=2}";
+    TestBundleSpec update = spec("game", 300, {{path, revised, true}});
+    update.manifest.lua[path].sha256 = sha256Hex(revised);
+    writeBundle("update.jbundle", update);
+    const auto changed = Bundles::mountNow("data://bundles/update.jbundle", whenMountedOption());
+    ASSERT_FALSE(changed.error) << changed.error.message;
+    EXPECT_EQ(changed.replaced, std::vector<std::string>{path});
+    LuaChunkSource latest;
+    ASSERT_TRUE(luaContentViews()->readLua(-1, "shared/Popup.lua", latest));
+    EXPECT_NE(latest.identity, initial.identity);
 }
 
 // R21: the Lua views give the newest copy, and an older bundle broken against it its own
