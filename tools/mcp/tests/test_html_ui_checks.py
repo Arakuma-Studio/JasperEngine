@@ -154,15 +154,15 @@ def check_eq(actual, expected, message: str = "") -> None:
 
 
 def _ignore_copy(directory: str, names: list[str]) -> set[str]:
-    ignored = {".git"} & set(names)
-    if Path(directory).name == ".jasperengine" and "build" in names:
-        ignored.add("build")
-    return ignored
+    # .jasperengine is the editor's own folder, out of version control: a running editor writes in it
+    # at any moment (its asset cache is saved in the background), so a copy of a live project would
+    # race those writes
+    return {".git", ".jasperengine"} & set(names)
 
 
 @contextmanager
 def scratch_project(source: Path | None = None):
-    """A temporary copy of the minimal HTML project (or of `source`), without .git and .jasperengine/build."""
+    """A temporary copy of the minimal HTML project (or of `source`), without .git and .jasperengine."""
     tmp = Path(tempfile.mkdtemp(prefix="jasper-uicheck-"))
     try:
         project = tmp / "project"
