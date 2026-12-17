@@ -183,18 +183,12 @@ namespace {
             return r;
         }
 
-        // a render by key (cached for this run unless `fresh`); false with `error`
-        const TitleCheckImage* get(const std::string& key, const titleart::RenderRequest& request, std::string& error, bool fresh = false) {
-            if (!fresh) {
-                auto it = cache.find(key);
-                if (it != cache.end()) return &it->second;
-            }
+        // A later pass of this check retries only renders that have yet to finish.
+        const TitleCheckImage* get(const std::string& key, const titleart::RenderRequest& request, std::string& error) {
+            auto it = cache.find(key);
+            if (it != cache.end()) return &it->second;
             TitleCheckImage image;
             if (!ctx.render(request, image, error)) return nullptr;
-            if (fresh) {
-                freshImages.push_back(std::make_unique<TitleCheckImage>(std::move(image)));
-                return freshImages.back().get();
-            }
             return &(cache[key] = std::move(image));
         }
         const TitleCheckImage* base(std::string& error) { return get("base", request(), error); }
@@ -210,7 +204,6 @@ namespace {
 
     private:
         std::map<std::string, TitleCheckImage> cache;
-        std::vector<std::unique_ptr<TitleCheckImage>> freshImages;
     };
 
     // one Renders per check run: the checks of one context share it (TitleCheckContext::renders: a
@@ -1066,9 +1059,11 @@ namespace {
     void deterministic(TitleCheckContext& ctx, Out& out) {
         Renders& renders = rendersOf(ctx);
         std::string error;
-        const TitleCheckImage* a = renders.get("det:a", renders.request(), error, true);
+        // Distinct keys force two independent draws, separate from the base image. A retry
+        // while a later check waits for a program keeps this pair in the same context.
+        const TitleCheckImage* a = renders.get("det:a", renders.request(), error);
         if (!a) return renderFailed(out, error);
-        const TitleCheckImage* b = renders.get("det:b", renders.request(), error, true);
+        const TitleCheckImage* b = renders.get("det:b", renders.request(), error);
         if (!b) return renderFailed(out, error);
         const bool same = a->width == b->width && a->height == b->height && a->rgba == b->rgba;
         TitleCheckResult r = result(same ? TitleCheckStatus::Pass : TitleCheckStatus::Fail, "", "two fresh renders compared byte for byte");
@@ -1081,8 +1076,8 @@ namespace {
             for (const std::string& id : visibleTopLayers(ctx.doc, 8)) {
                 titleart::RenderRequest alone = renders.request();
                 alone.isolateLayer = id;
-                const TitleCheckImage* x = renders.get("det:x:" + id, alone, error, true);
-                const TitleCheckImage* y = renders.get("det:y:" + id, alone, error, true);
+                const TitleCheckImage* x = renders.get("det:x:" + id, alone, error);
+                const TitleCheckImage* y = renders.get("det:y:" + id, alone, error);
                 if (x && y && x->rgba != y->rgba) culprits.push_back(layerName(ctx.doc, id));
             }
             std::string names;
