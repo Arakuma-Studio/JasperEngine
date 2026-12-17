@@ -2,18 +2,18 @@
 ball falling through a trigger (T3) log the same callbacks in editor Play and in an exported
 Linux player.
 
-The Desktop build compiles the engine from source (~20-60 min at 3 jobs on this host): set
+For the compiled Desktop game, set
 JASPER_SLOW_BUILD=1 to run it.
 """
 
-import asyncio
 import os
-import time
 from pathlib import Path
 
+import harness
 from harness import Editor, skip
+from job_result import wait_build
 
-EDITOR = {"create": True, "name": "Contacts Export"}
+EDITOR = {"create": True, "name": "Contacts Export", "env": harness.compile_env("test_physics_contacts_export")}
 CI_EXCLUDED = ("long-running (about 50 minutes on a loaded server: its test builds and runs a real Desktop player); "
                "in the full suite (MCP_SUITE=all) on the build servers")
 TIMEOUT = int(os.environ.get("JASPER_BUILD_TIMEOUT", "7200"))
@@ -63,12 +63,12 @@ async def test_play_and_export_log_the_same_callbacks(ed: Editor):
     })
 
     await ed.console_since(None)
-    await ed.call("play", action="start", scene=sid, auto_pause=True, fixed_fps=60)
+    await ed.call("play", action="start", scene=sid, auto_pause=True, fixed_fps=60, render=False)
     try:
         await ed.call("wait", frames=180)
         play = parity_lines(e["message"] for e in await ed.console_since())
     finally:
-        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0, render=True)
     # the faller crosses the trigger (both sides Enter and Exit), then lands with the lander
     for expected in ("parity collision enter Floor Lander", "parity collision enter Lander Floor",
                      "parity trigger enter Zone Faller", "parity trigger enter Faller Zone",
@@ -76,14 +76,9 @@ async def test_play_and_export_log_the_same_callbacks(ed: Editor):
         ed.check(expected in play, f"editor Play has '{expected}': {play}")
 
     out = ed.scratch.root / "export-desktop"
-    t0 = time.monotonic()
-    r = await ed.call("build_project", mode="desktop", output_dir=str(out), build_jobs=3, timeout_seconds=30)
-    job = r
-    while job["status"] == "running":
-        await asyncio.sleep(15)
-        job = await ed.call("get_job", job_id=r["job_id"], log_lines=10)
-        if time.monotonic() - t0 > TIMEOUT:
-            ed.fail(f"build still running: {job}")
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), build_jobs=min(3, harness.build_jobs()), wait=False)
+    job = await wait_build(ed, job, cursor)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     exe = Path(job["result"]["executable"])
     raw = await ed.call_raw("run_build", {"seconds": 6, "screenshot": False})

@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include "support/EditorTestSupport.h"
+#include "support/JobsTestUtil.h"
 #include "support/TestTempDir.h"
 
 #include "Project.h"
@@ -33,7 +34,6 @@
 #include <memory>
 #include <set>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace ProjectFileListTest_cpp {
@@ -290,7 +290,11 @@ TEST_F(ProjectFileListTest, AnExcludedFoldersChangeReachesEveryReaderAtOnce) {
     ASSERT_TRUE(list.vouched());
     const auto readers = [&]() {
         ModelUsageIndex& index = ModelUsageIndex::get();
-        for (int i = 0; i < 500 && !index.refreshInBackground(*project); i++) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        testsupport::SingleBackgroundSlot background;
+        if (!index.refreshInBackground(*project)) {
+            background.drain();
+            EXPECT_TRUE(index.refreshInBackground(*project));
+        }
         return index.scriptReaders();
     };
     const auto checked = [&]() {

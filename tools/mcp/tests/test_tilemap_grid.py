@@ -65,7 +65,7 @@ async def undo_count(ed: Editor, sid: int) -> int:
     return len(history["entries"])
 
 
-async def test_setup(ed: Editor):
+async def test_create_each_layout(ed: Editor):
     await ed.call("tool_groups", enable=["tilemaps"])
     write_sheet(ed, TILES_PNG, 16, 4, 4)
     # a sides_16 terrain over the 4x4 sheet: the fixture the terrain and lake tests paint with
@@ -73,8 +73,6 @@ async def test_setup(ed: Editor):
                          terrain_sets=[{"name": "Ground", "mode": "sides", "terrains": [{"name": "Water", "color": "#3a6fd8"}], "template": "sides_16", "origin": 0}])
     ed.check_eq(made["report"]["verdict"], "PASS", f"the fixture tileset's coverage: {made['report']}")
 
-
-async def test_create_each_layout(ed: Editor):
     sid = await scene(ed, "Layouts")
     for layout in ("rectangle", "isometric", "isometric_staggered", "hexagon"):
         made = await ed.call("edit_tilemap", scene=sid, create={"name": f"G_{layout}"}, layout=layout, tileset=TILESET,

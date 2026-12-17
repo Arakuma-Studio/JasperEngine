@@ -52,7 +52,6 @@ async def project_file(ui: Ui, name: str, folders=("assets", "mats")) -> list[fl
     """A file of the Project window (its probe rect), opening the folders on the way"""
     await ui.focus_window("project")
     for _ in range(12):
-        await ui.frames(4)
         items = ui.ed.ui_items()
         rect = items.get("project.file." + name)
         if rect:
@@ -61,6 +60,8 @@ async def project_file(ui: Ui, name: str, folders=("assets", "mats")) -> list[fl
             if "project.file." + folder in items:
                 await ui.double_click(centre(ui, items["project.file." + folder]), until=ui_input.project_folder_open(ui.ed, folder))
                 break
+        else:
+            await ui.frames()
     ui.ed.fail(f"the Project window never lists {name}: {sorted(ui.ed.ui_items())}")
 
 
@@ -76,23 +77,12 @@ async def focused(ed: Editor) -> str:
     return (await ed.call("editor_status"))["windows"]["focused"]
 
 
-async def test_setup(ed: Editor):
-    await ed.call("create_scene", name="Linked", type="3D", path="scenes/Linked")
-    await ed.call("create_entity", name="Ball", type="box")
-    await ed.call("create_material", path=MATERIAL, values={"baseColorFactor": [0.8, 0.2, 0.1, 1.0], "metallicFactor": 0.75})
-    await ed.call("link_material", entity="Ball", material=MATERIAL)
-    await ed.call("tool_groups", enable=["particles"])
-    await ed.call("create_particle_effect", path=EFFECT, preset="smoke")
-    await ed.call("sync_files")
-    STATE["material"] = (ed.project / MATERIAL).read_bytes()
-
-
 async def ball_exists(ed: Editor) -> bool:
     return not (await ed.call_raw("get_entity", {"entity": "Ball"})).is_error
 
 
 async def fresh(ed: Editor) -> None:
-    """The file and the linked Ball as test_setup left them: a failed test leaves neither broken for the next"""
+    """Restore the file and linked Ball after an earlier test failed."""
     file = ed.project / MATERIAL
     if file.read_bytes() != STATE["material"]:
         file.write_bytes(STATE["material"])
@@ -104,10 +94,17 @@ async def fresh(ed: Editor) -> None:
 
 
 async def test_double_click_material_shows_it_in_the_inspector(ed: Editor):
+    await ed.call("create_scene", name="Linked", type="3D", path="scenes/Linked")
+    await ed.call("create_entity", name="Ball", type="box")
+    await ed.call("create_material", path=MATERIAL, values={"baseColorFactor": [0.8, 0.2, 0.1, 1.0], "metallicFactor": 0.75})
+    await ed.call("link_material", entity="Ball", material=MATERIAL)
+    await ed.call("tool_groups", enable=["particles"])
+    await ed.call("create_particle_effect", path=EFFECT, preset="smoke")
+    await ed.call("sync_files")
+    STATE["material"] = (ed.project / MATERIAL).read_bytes()
     ui = Ui(ed)
     rect = await project_file(ui, "Shiny.material")
     ui.ed.check(await ui.double_click(centre(ui, rect), until=lambda: inspector_focused(ui.ed)), "the double click focuses the Inspector")
-    await ui.frames(6)
     ed.check_eq(await focused(ed), "Inspector", "the Inspector takes the focus")
     ed.check_eq(await buffers(ed), [], "no text buffer opens")
     await probe_item(ui, "asset.header")
@@ -126,17 +123,15 @@ async def test_double_click_particles_opens_the_particle_effect_window(ed: Edito
     await probe_item(ui, "asset.particles.header")
     await ui.focus_window("inspector")
     await ui.key("Delete")
-    await ui.frames(4)
     ed.check(await ball_exists(ed), "Delete with the effect in the Inspector leaves the GameObject")
     # Assets > Open runs what a double-click runs: the particle previews make frames on this software
     # renderer longer than ImGui's double-click time, so two real clicks do not read as one here
     await ed.call("run_command", id="assets.open")
-    await ui.frames(6)
+    await probe_item(ui, "particle_effect.stage")
     ed.check_eq(await focused(ed), "Particle Effect", "the Particle Effect window takes the focus (S91)")
     ed.check_eq(await buffers(ed), [], "no text buffer opens")
     status = (await ed.call("editor_status"))["ui"]["particle_effect"]
     ed.check_eq(status["effect"], EFFECT, "the window shows the effect")
-    await probe_item(ui, "particle_effect.stage")
     await shot(ed, "particle-effect-window")
 
 
@@ -148,7 +143,6 @@ async def test_open_as_text_stays_in_the_context_menu(ed: Editor):
     await ui.click(centre(ui, rect), button="3")
     menu = await probe_item(ui, "project.menu.open_as_text")
     await ui.click(centre(ui, menu))
-    await ui.frames(6)
     ed.check_eq(await buffers(ed), ["Shiny.material"], "Open as Text opens its text")
     await ed.call("code_editor", action="close", path=MATERIAL)
 
@@ -166,7 +160,6 @@ async def linked_clearcoat(ed: Editor) -> bool:
 async def show_material(ed: Editor, ui: Ui) -> None:
     rect = await project_file(ui, "Shiny.material")
     ui.ed.check(await ui.double_click(centre(ui, rect), until=lambda: inspector_focused(ui.ed)), "the double click focuses the Inspector")
-    await ui.frames(6)
     await probe_item(ui, "asset.material.preview")
     ui.focus()
 
@@ -183,7 +176,6 @@ async def test_inspector_edits_the_file_as_one_project_step(ed: Editor):
 
     # Advanced Surface (InspectorMaterialPbr): a click is a step, the file and the linked mesh have it
     await ui.click(ui.centre((await ui.reveal("Clear Coat", "Inspector"))["rect"]))
-    await ui.frames(6)
     clicked = file.read_text()
     ed.check("clearcoat" in clicked and clicked != before, f"the file has the lobe: {clicked}")
     ed.check_eq(await linked_clearcoat(ed), True, "the linked submesh follows")
@@ -194,32 +186,28 @@ async def test_inspector_edits_the_file_as_one_project_step(ed: Editor):
     # Ctrl+Z with the Inspector focused is the project's: the bytes come back
     ed.check_eq(await focused(ed), "Inspector", "the Inspector has the focus")
     await ui.key("ctrl+z")
-    await ui.frames(6)
     ed.check_eq(file.read_text(), before, "Ctrl+Z gives the file back byte for byte")
     ed.check_eq(await linked_clearcoat(ed), False, "and the linked submesh")
 
     # a drag is one step, however many values it passes through
     item = await ui.reveal("##input_float_submeshes[0].material.roughnessFactor", "Inspector")
     start = ui.centre(item["rect"])
-    await ui.drag(start, (start[0] - 60, start[1]))
-    await ui.frames(6)
+    await ui.drag(start, (start[0] - 60, start[1]), steps=4)
     dragged = file.read_text()
     ed.check(dragged != before and "roughnessFactor" in dragged, f"the drag reached the file: {dragged}")
     ed.check_eq(await undo_steps(ed, "project"), project_steps + 1, "a drag is one step")
     ed.check_eq(await undo_steps(ed, "scene"), scene_steps, "and none in the scene")
     await ed.call("undo", scope="project")
-    await ui.frames(6)
     ed.check_eq(file.read_text(), before, "its undo gives the file back byte for byte")
 
     # Esc while the mouse is down: nothing written, no step (docs/undo.md, Drags)
     steps = await undo_steps(ed, "project")
     item = await ui.reveal("##input_float_submeshes[0].material.roughnessFactor", "Inspector")
     start = ui.centre(item["rect"])
-    await ui.drag(start, (start[0] - 60, start[1]), release=False)
+    await ui.drag(start, (start[0] - 60, start[1]), steps=4, release=False)
     await ui.key("Escape")
     await ui.frames(2)
     await ui.release()
-    await ui.frames(6)
     ed.check_eq(file.read_text(), before, "Esc leaves the file as it was")
     ed.check_eq(await undo_steps(ed, "project"), steps, "and adds no step")
 
@@ -230,15 +218,13 @@ async def test_an_agent_edit_reaches_the_rows(ed: Editor):
     await fresh(ed)
     await show_material(ed, ui)
     await ed.call("update_material", path=MATERIAL, values={"metallicFactor": 0.125})
-    await ui.frames(6)
+    await ui.frames()
     # the next row edit starts from the agent's value: it would write the old one back otherwise
     await ui.click(ui.centre((await ui.reveal("Clear Coat", "Inspector"))["rect"]))
-    await ui.frames(6)
     text = (ed.project / MATERIAL).read_text()
     ed.check("metallicFactor: 0.125" in text and "clearcoat" in text, f"both edits are in the file: {text}")
     await ed.call("undo", scope="project")
     await ed.call("undo", scope="project")
-    await ui.frames(6)
 
 
 async def test_a_file_that_did_not_read_completely_is_not_written(ed: Editor):
@@ -255,7 +241,6 @@ async def test_a_file_that_did_not_read_completely_is_not_written(ed: Editor):
     ed.check(refused.is_error and "did not load completely" in refused.text, f"the agent's path refuses this file too: {refused.text[:300]}")
     await show_material(ed, ui)
     await ui.click(ui.centre((await ui.reveal("Clear Coat", "Inspector"))["rect"]))
-    await ui.frames(6)
     # (this editor serves MCP on stdio: nobody to answer the modal, so it refuses as a headless host does)
     ed.check_eq(file.read_text(), damaged, "the file is not written")
     ed.check_eq(await linked_clearcoat(ed), False, "and the linked submesh goes back to what the file has")
@@ -267,7 +252,7 @@ async def roughness_drag(ed: Editor, ui: Ui) -> tuple[int, int]:
     """Starts a drag on the Roughness row; the mouse stays down"""
     item = await ui.reveal("##input_float_submeshes[0].material.roughnessFactor", "Inspector")
     start = ui.centre(item["rect"])
-    await ui.drag(start, (start[0] - 60, start[1]), release=False)
+    await ui.drag(start, (start[0] - 60, start[1]), steps=4, release=False)
     return start
 
 
@@ -278,18 +263,16 @@ async def test_ctrl_z_during_a_drag_only_puts_the_drag_back(ed: Editor):
     await show_material(ed, ui)
     file = ed.project / MATERIAL
     await ed.call("update_material", path=MATERIAL, values={"metallicFactor": 0.375})
-    await ui.frames(6)
+    await ui.frames()
     before = file.read_text()
     steps = await undo_steps(ed, "project")
     await roughness_drag(ed, ui)
     await ui.key("ctrl+z")
     await ui.frames(2)
     await ui.release()
-    await ui.frames(6)
     ed.check_eq(file.read_text(), before, "the older step is not undone and nothing is written")
     ed.check_eq(await undo_steps(ed, "project"), steps, "no step is taken or added")
     await ed.call("undo", scope="project")
-    await ui.frames(6)
 
 
 async def test_color_window_session_is_one_step_and_esc_reverts_it(ed: Editor):
@@ -302,7 +285,6 @@ async def test_color_window_session_is_one_step_and_esc_reverts_it(ed: Editor):
     steps = await undo_steps(ed, "project")
     swatch = await probe_item(ui, "inspector.color.submeshes[0].material.baseColorFactor")
     await ui.click(centre(ui, swatch))
-    await ui.frames(6)
     picker = {}
     for _ in range(20):
         picker = (await ed.call("editor_status"))["ui"]["color_picker"]
@@ -316,13 +298,11 @@ async def test_color_window_session_is_one_step_and_esc_reverts_it(ed: Editor):
 
     async def pick(fx: float, fy: float):
         await ui.click(ui.at([area["x"] + area["width"] * fx, area["y"] + area["height"] * fy]))
-        await ui.frames(4)
 
     await pick(0.30, 0.30)
     await pick(0.45, 0.35)
     ed.check_eq(file.read_text(), before, "a session is written when it ends, not at each release")
     await ui.key("Escape")
-    await ui.frames(6)
     ed.check_eq(file.read_text(), before, "Esc reverts the session")
     ed.check_eq(await undo_steps(ed, "project"), steps, "and adds no step")
 
@@ -337,12 +317,10 @@ async def test_a_change_during_a_drag_is_not_overwritten(ed: Editor):
     await ed.call("update_material", path=MATERIAL, values={"metallicFactor": 0.625})
     await ui.frames(2)
     await ui.release()
-    await ui.frames(6)
     text = file.read_text()
     ed.check("metallicFactor: 0.625" in text, f"the agent's edit stays in the file: {text}")
     ed.check("roughnessFactor: 1" in text, f"the drag on the older values is not written: {text}")
     await ed.call("undo", scope="project")
-    await ui.frames(6)
 
 
 async def test_an_edit_left_when_the_view_goes_does_not_come_back_later(ed: Editor):
@@ -358,17 +336,15 @@ async def test_an_edit_left_when_the_view_goes_does_not_come_back_later(ed: Edit
     await ed.call("sync_files")
     await ui.frames(4)
     await ui.release()
-    await ui.frames(6)
     ed.check("asset.material.preview" not in ed.ui_items(), "the Inspector no longer shows it")
     rect = await project_file(ui, "Other.material")
     await ui.click(centre(ui, rect))
-    await ui.frames(6)
     await probe_item(ui, "asset.material.preview")
     ed.check(not file.exists(), "showing another material does not bring the deleted one back")
     file.write_bytes(STATE["material"])
     await ed.call("sync_files")
     await ed.call("link_material", entity="Ball", material=MATERIAL)
-    await ui.frames(6)
+    await ui.frames()
 
 
 async def scene_is_unsaved(ed: Editor) -> bool:
@@ -387,7 +363,6 @@ async def test_esc_leaves_the_linked_scene_saved(ed: Editor):
     await ui.key("Escape")
     await ui.frames(2)
     await ui.release()
-    await ui.frames(6)
     ed.check(not await scene_is_unsaved(ed), "Esc puts the unsaved mark back too (docs/undo.md, Drags)")
 
 
@@ -401,14 +376,12 @@ async def test_an_edit_in_play_stays_on_the_linked_mesh_after_stop(ed: Editor):
         await ed.call("wait", game_seconds=0.2)
         await show_material(ed, ui)
         await ui.click(ui.centre((await ui.reveal("Clear Coat", "Inspector"))["rect"]))
-        await ui.frames(6)
         ed.check("clearcoat" in (ed.project / MATERIAL).read_text(), "the file has the edit")
     finally:
         await ed.call("play", action="stop")
-    await ui.frames(6)
+    await ui.frames()
     ed.check_eq(await linked_clearcoat(ed), True, "after Stop the linked submesh agrees with the file")
     await ed.call("undo", scope="project")
-    await ui.frames(6)
 
 
 async def test_a_write_keeps_guid_references_unknown_keys_and_line_endings(ed: Editor):
@@ -429,7 +402,6 @@ async def test_a_write_keeps_guid_references_unknown_keys_and_line_endings(ed: E
     await ed.call("sync_files")
     await show_material(ed, ui)
     await ui.click(ui.centre((await ui.reveal("Clear Coat", "Inspector"))["rect"]))
-    await ui.frames(6)
     raw = file.read_bytes()
     text = raw.decode().replace("\r\n", "\n")
     ed.check(b"clearcoat" in raw, f"the edit is written: {text}")
@@ -439,7 +411,7 @@ async def test_a_write_keeps_guid_references_unknown_keys_and_line_endings(ed: E
     ed.check(reference in text, f"the texture and its GUID stay: {text}")
     file.write_bytes(original)
     await ed.call("sync_files")
-    await ui.frames(6)
+    await ui.frames()
 
 
 # ---- a real double click across slow frames (util/DoubleClicks.h) ----
@@ -455,13 +427,7 @@ async def folder_clicks(slow_ms: int, apart_ms: int, label: str) -> bool:
         await ed.call("sync_files")
         ui = Ui(ed)
         await ui.focus_window("project")
-        rect = None
-        for _ in range(60):
-            rect = ed.ui_items().get("project.file.Folder")
-            if rect:
-                break
-            await ui.frames(2)
-        ed.check(rect, f"the Project window lists Folder: {sorted(ed.ui_items())[:30]}")
+        rect = await ui.wait_probe("project.file.Folder")
         await ui.move(centre(ui, rect))
         await ui_input.input_ready(ed)
         ui.xdo("click", "--repeat", "2", "--delay", str(apart_ms), "1")
@@ -488,24 +454,17 @@ async def test_two_clicks_far_apart_are_not_a_double_click(ed: Editor):
 # ---- the Hierarchy's timed refresh (S98 REQ-31) ----
 
 
-async def hierarchy_wait_item(ed: Editor, name: str, frames: int = 300) -> None:
-    for _ in range(frames // 5):
-        if ed.ui_items().get(name):
-            return
-        await ed.call("wait", frames=5)
-    ed.fail(f"{name} is not drawn: {sorted(k for k in ed.ui_items() if k.startswith('hierarchy.node.'))}")
-
-
 async def test_name_written_without_a_command_shows(ed: Editor):
     scene = (await ed.call("create_scene", name="Refresh", type="3D"))["scene"]["id"]
     for name in ("Before", "RefreshMe", "After"):
         await ed.call("create_entity", scene=scene, type="cube", name=name, select=False)
+    ui = Ui(ed)
     await ed.call("focus_window", window="hierarchy")
-    await hierarchy_wait_item(ed, "hierarchy.node.RefreshMe")
+    await ui.wait_probe("hierarchy.node.RefreshMe", frames=300)
     renamed = await ed.call("eval_lua", allow_edit_mode=True,
                             code='local e = scene:findEntity("RefreshMe"); GameObject(scene, e).name = "Refreshed"; return e')
     ed.check(renamed["values"][0], f"the GameObject was renamed: {renamed}")
-    await hierarchy_wait_item(ed, "hierarchy.node.Refreshed")
+    await ui.wait_probe("hierarchy.node.Refreshed", frames=300)
     ed.check(not ed.ui_items().get("hierarchy.node.RefreshMe"), "the old name's row is gone")
     for name in ("Before", "After"):
         ed.check(ed.ui_items().get(f"hierarchy.node.{name}"), f"the row {name} stays")

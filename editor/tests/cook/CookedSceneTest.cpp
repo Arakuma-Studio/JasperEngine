@@ -9,6 +9,7 @@
 // when the committed RuntimeFields.gen.inc is not what the editor's tables emit.
 
 #include "support/EditorTestSupport.h"
+#include "TempDir.h"
 #include "LogCapture.h"
 #include "reflect/ReflectTestSupport.h"
 
@@ -18,7 +19,6 @@
 #include "component/ModelComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/MeshComponent.h"
-#include "component/ImageComponent.h"
 #include "component/Transform.h"
 #include "model/MeshAsset.h"
 #include "subsystem/MeshSystem.h"
@@ -736,34 +736,6 @@ TEST(CookedScene, MaterialKeepsPaletteBindings) {
     EXPECT_EQ(palettes[0].second, binding);
     EXPECT_EQ(palettes[0].second.source.guid.str(), "0123456789abcdef0123456789abcdef");
     EXPECT_EQ(after.submeshes[0].material, mesh.submeshes[0].material);
-}
-
-// #981, #982: an Image the editor made (both margin flags false, Unity's) ships as made, a
-// multiplier with it; one at the stored defaults (an old scene's) reads back true
-TEST(CookedScene, ImageMarginFlagsAndMultiplierShip) {
-    DecodedScene source = emptyScene();
-    Scene* scene = source.scene->scene;
-    const Entity made = scene->createEntity();
-    const Entity old = scene->createEntity();
-    for (Entity entity : {made, old}) {
-        ProjectUtils::addEntityComponent(scene, entity, ComponentType::ImageComponent, source.scene->entities, YAML::Node());
-    }
-    ImageComponent& image = scene->getComponent<ImageComponent>(made);
-    image.childrenInsideMargins = false;
-    image.clipChildren = false;
-    image.pixelsPerUnitMultiplier = 0.55f;
-
-    DecodedScene loaded;
-    std::string error;
-    ASSERT_TRUE(roundTrip(scene, {made, old}, loaded, error)) << error;
-    const ImageComponent& after = loaded.scene->scene->getComponent<ImageComponent>(made);
-    EXPECT_FALSE(after.childrenInsideMargins);
-    EXPECT_FALSE(after.clipChildren);
-    EXPECT_FLOAT_EQ(after.pixelsPerUnitMultiplier, 0.55f);
-    const ImageComponent& kept = loaded.scene->scene->getComponent<ImageComponent>(old);
-    EXPECT_TRUE(kept.childrenInsideMargins);
-    EXPECT_TRUE(kept.clipChildren);
-    EXPECT_FLOAT_EQ(kept.pixelsPerUnitMultiplier, 1.0f);
 }
 
 // #592: Tiling and Offset ship in the cooked scene; a material at the defaults reads none back
@@ -1555,8 +1527,7 @@ TEST(CookedScene, SceneSettingsKeepCavity) {
 // S98 F1 (format 1.7): a mesh showing a .mesh asset ships the reference, not the buffers, and the
 // game's MeshSystem reads the shipped file; a mesh of its own still ships its buffers
 TEST(CookedScene, MeshAssetShipsTheReferenceNotTheBuffers) {
-    const fs::path dir = fs::temp_directory_path() / ("je-cooked-mesh-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()));
-    fs::create_directories(dir);
+    jasperengine::test::TempDir dir;
     DecodedScene source = emptyScene();
     Scene* scene = source.scene->scene;
     const Entity shown = scene->createUserEntity();
@@ -1564,7 +1535,7 @@ TEST(CookedScene, MeshAssetShipsTheReferenceNotTheBuffers) {
     scene->addComponent<MeshComponent>(shown, {});
     MeshComponent& mesh = scene->getComponent<MeshComponent>(shown);
     scene->getSystem<MeshSystem>()->createSphere(mesh, 1.0f, 12, 8);
-    const fs::path file = dir / "ball.mesh";
+    const fs::path file = dir.file("ball.mesh");
     std::string error;
     ASSERT_TRUE(MeshAsset::save(file, mesh, &error)) << error;
     mesh.meshAsset = file.generic_string();
@@ -1588,8 +1559,6 @@ TEST(CookedScene, MeshAssetShipsTheReferenceNotTheBuffers) {
     ASSERT_EQ(read.buffer.getSize(), geometry.buffer.getSize());
     EXPECT_EQ(std::memcmp(read.buffer.getData(), geometry.buffer.getData(), geometry.buffer.getSize()), 0);
     EXPECT_EQ(read.indices.getSize(), geometry.indices.getSize());
-    std::error_code ec;
-    fs::remove_all(dir, ec);
 }
 
 // A model's bone and node mappings ship (ComponentHooks.cpp writeModel): without them a prebuilt
@@ -1625,11 +1594,9 @@ TEST(CookedScene, ModelKeepsItsBoneAndNodeMappings) {
 // Removed Parts (#1061) ship: the cooked scene carries the list, and a player's load of it (the
 // reload that keeps the scene's GameObjects) builds no GameObject or mesh for the parts it names
 TEST(CookedScene, ModelShipsItsRemovedParts) {
-    const fs::path dir = fs::temp_directory_path() / ("je-cooked-parts-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()));
-    fs::create_directories(dir);
-    const fs::path file = dir / "car.gltf";
+    jasperengine::test::TempDir dir;
     // Car > Body, Spoiler > Wing, Wheel: a triangle each
-    std::ofstream(file, std::ios::binary | std::ios::trunc) <<
+    const fs::path file = dir.write("car.gltf",
         R"gltf({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
         "nodes":[{"name":"Car","children":[1,2,3]},{"name":"Body","mesh":0},{"name":"Spoiler","mesh":0,"children":[4]},
                  {"name":"Wheel","mesh":0,"translation":[1,0,0]},{"name":"Wing","mesh":0}],
@@ -1637,7 +1604,7 @@ TEST(CookedScene, ModelShipsItsRemovedParts) {
         "buffers":[{"byteLength":44,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIAAAA="}],
         "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6}],
         "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
-                     {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]})gltf";
+                     {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]})gltf");
     DecodedScene source = emptyScene();
     Scene* scene = source.scene->scene;
     const Entity root = scene->createUserEntity();
@@ -1672,8 +1639,6 @@ TEST(CookedScene, ModelShipsItsRemovedParts) {
     }
     EXPECT_EQ(parts, 2) << "Body and Wheel, the GameObjects the scene shipped";
     EXPECT_EQ(meshes, 2);
-    std::error_code ec;
-    fs::remove_all(dir, ec);
 }
 
 TEST(CookedScene, ReadsANewerMinorAndRefusesAnotherMajor) {

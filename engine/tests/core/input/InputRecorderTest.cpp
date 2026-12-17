@@ -12,6 +12,7 @@
 #include "Scene.h"
 #include "TestSystem.h"
 #include "component/Transform.h"
+#include "device/Device.h"
 #include "input/InputRecorder.h"
 #include "input/InputScriptRunner.h"
 #include "input/StateHash.h"
@@ -32,6 +33,7 @@
 #include <filesystem>
 #include <limits>
 #include <string>
+#include <utility>
 
 namespace jasperengine {
     // the frame counter Engine::systemDraw advances after the latch
@@ -63,6 +65,8 @@ namespace {
             Engine::onBack.remove("core-tests-input-recorder");
             InputRecorder::end();
             ScriptRunner::stopAll();
+            // The synthetic frames never consume the recorded low-memory notifications.
+            Device::resetSession();
             Engine::systemTouchCancel();
             Engine::systemGamepadDisconnect(0);
             // a focus loss (Engine::systemFocus(false), a script's focus_lost) took the window focus
@@ -364,16 +368,17 @@ TEST_F(InputRecorderTest, RecordsTheAccelerometerOncePerFrame){
     runFrame();
     recorded.push_back(Input::getDeviceAcceleration());
     std::shared_ptr<ParsedScript> script = stop();
-    std::vector<std::string> samples;
+    std::vector<std::pair<uint32_t, Vector3>> samples;
     for (const ScriptAction& a : script->actions) {
         if (a.type == ActionType::Accelerometer)
-            samples.push_back(std::to_string(a.frame) + " " + Vector3(a.value, a.value2, a.value3).toString());
+            samples.emplace_back(a.frame, Vector3(a.value, a.value2, a.value3));
     }
-    EXPECT_EQ(samples, (std::vector<std::string>{"0 " + Vector3(0.2f, 0.0f, -1.0f).toString(),
-                                                 "3 " + Vector3(0.5f, 0.0f, -0.866f).toString()})) << trace(*script);
+    const decltype(samples) expected = {{0, Vector3(0.2f, 0.0f, -1.0f)}, {3, Vector3(0.5f, 0.0f, -0.866f)}};
+    EXPECT_EQ(samples, expected) << trace(*script);
     std::string written;
     ASSERT_TRUE(writeScript(*script, written, error)) << error;
-    EXPECT_NE(written.find(R"("type":"accelerometer","x":0.5,"y":0.0,"z":-0.866)"), std::string::npos) << written;
+    const ScriptJson lastSample = {{"frame", 3}, {"type", "accelerometer"}, {"x", 0.5}, {"y", 0.0}, {"z", -0.866}};
+    EXPECT_EQ(ScriptJson::parse(written).at("events").at(1), lastSample) << written;
 
     Input::reset();
     auto player = std::make_shared<ScriptPlayer>(script, PlayerHost(), PlayOptions());
@@ -399,16 +404,17 @@ TEST_F(InputRecorderTest, OneAccelerometerRecordPerFrameAroundOtherEvents){
     Engine::systemKeyUp(D_KEY_A, false, 0);
     runFrame();
     std::shared_ptr<ParsedScript> script = stop();
-    std::vector<std::string> recorded;
+    std::vector<std::pair<uint32_t, ActionType>> recorded;
     for (const ScriptAction& a : script->actions) {
-        if (a.type == ActionType::Accelerometer)
-            recorded.push_back(std::to_string(a.frame) + " accelerometer " + Vector3(a.value, a.value2, a.value3).toString());
-        else
-            recorded.push_back(std::to_string(a.frame) + " " + actionTypeName(a.type) + " " + std::to_string(a.code));
+        recorded.emplace_back(a.frame, a.type);
+        if (a.type == ActionType::Accelerometer) {
+            EXPECT_EQ(Vector3(a.value, a.value2, a.value3), Vector3(0.3f, 0.0f, -0.9f));
+        } else {
+            EXPECT_EQ(a.code, D_KEY_A);
+        }
     }
-    EXPECT_EQ(recorded, (std::vector<std::string>{"0 accelerometer " + Vector3(0.3f, 0.0f, -0.9f).toString(),
-                                                  "0 key down " + std::to_string(D_KEY_A),
-                                                  "1 key up " + std::to_string(D_KEY_A)})) << trace(*script);
+    const decltype(recorded) expected = {{0, ActionType::Accelerometer}, {0, ActionType::KeyDown}, {1, ActionType::KeyUp}};
+    EXPECT_EQ(recorded, expected) << trace(*script);
 
     Input::reset();
     auto player = std::make_shared<ScriptPlayer>(script, PlayerHost(), PlayOptions());

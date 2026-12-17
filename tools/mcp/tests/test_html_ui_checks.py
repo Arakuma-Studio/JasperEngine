@@ -234,13 +234,6 @@ def hook_input(project: Path, rel: str | None = None, tool: str = "Write", **too
     return json.dumps(data)
 
 
-def touch_write(path: Path, text: str) -> None:
-    """Write so the mtime surely differs from the previous write (coarse-mtime filesystems)."""
-    time.sleep(0.02)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-
-
 def normalized(findings) -> set[tuple]:
     return {(f["path"], f["line"], f["col"], f["severity"], f["code"]) for f in findings}
 
@@ -454,15 +447,12 @@ async def test_live_document_reports_fallback_glyphs(ed: Editor):
     code = ("local d = UIDocument(scene, entity('Title')); local out = {} "
             "for _, x in ipairs(d:getDiagnostics()) do if x.code == 'HTMLUI-FONT-0001' then "
             "out[#out + 1] = {x.file, x.line, x.severity, x.message} end end return out")
-    found = []
-    # the report follows the frame that draws the text: ask until it is there (a hang guard, not a duration)
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-        values = (await ed.call("eval_lua", allow_edit_mode=True, scene=scene, code=code))["values"]
-        found = values[0] or []
-        if found:
-            break
-        await ed.call("editor_status")
+    # The render pass records fallback glyphs. UIDocumentSystem reports them on the next update.
+    await ed.call("inspect_ui", scene=scene, entity=ent["entity_id"], depth=0, limit=1)
+    await ed.screenshot("game", scene=scene, max_width=128)
+    await ed.call("wait", frames=1)
+    values = (await ed.call("eval_lua", allow_edit_mode=True, scene=scene, code=code))["values"]
+    found = values[0] or []
     ed.check_eq([(f[0], f[1], f[2]) for f in found], [("ui/fallback_title.html", line_of(html, 'id="title"'), "info")],
                 f"one report at the title, none for the face that has every letter: {found}")
     ed.check("U+00D3" in found[0][3] and "ahemnoo, sans-serif" in found[0][3].lower(), f"it names the character and the family: {found}")
@@ -641,7 +631,7 @@ async def test_hook_ui_warnings_once():
         check_eq(r.returncode, 0, r.stderr)
 
         css = "assets/ui/shop_llm.css"
-        touch_write(project / css, LLM_CSS)
+        write(project, css, LLM_CSS)
         r = run_check(project, "--hook", stdin=hook_input(project, css))
         check_eq(r.returncode, 2, f"new UI warnings exit 2: {r.stdout}{r.stderr}")
         check_eq(r.stdout, "", "hook mode writes to stderr only")
@@ -654,7 +644,6 @@ async def test_hook_ui_warnings_once():
         check_eq((r.returncode, r.stdout, r.stderr), (0, "", ""), "the same input again: silent")
 
         # a shell edit (no file in the hook input) adding one more unsupported declaration
-        time.sleep(0.02)
         subprocess.run(["sed", "-i", "s/^.grid { gap: 16px; }$/.grid { gap: 16px; zoom: 2; }/", str(project / css)], check=True)
         r = run_check(project, "--hook", stdin=hook_input(project, tool="Bash", command="sed -i ..."))
         check_eq(r.returncode, 2, f"the new warning: {r.stderr}")
@@ -663,23 +652,23 @@ async def test_hook_ui_warnings_once():
         check("'zoom'" in warned[0] and warned[0].startswith(f"{css}:{line_of(LLM_CSS, '.grid { gap')}:"), warned[0])
 
         # moving code does not show a warning again (the key has no line)
-        touch_write(project / css, "/* moved */\n\n" + (project / css).read_text())
+        write(project, css, "/* moved */\n\n" + (project / css).read_text())
         r = run_check(project, "--hook", stdin=hook_input(project, css))
         check_eq((r.returncode, r.stderr), (0, ""), "moved lines: nothing new")
 
         # fixing it: silent; reintroducing it shows it again
-        touch_write(project / css, (project / css).read_text().replace(" zoom: 2;", ""))
+        write(project, css, (project / css).read_text().replace(" zoom: 2;", ""))
         r = run_check(project, "--hook", stdin=hook_input(project, css))
         check_eq((r.returncode, r.stderr), (0, ""), "fixed: silent")
         saved = json.loads(state.read_text())
         check(not any("'zoom'" in k for k in saved["ui_reported"].get(css, [])), f"the fixed warning dropped out: {saved}")
-        touch_write(project / css, (project / css).read_text().replace(".grid { gap: 16px; }", ".grid { gap: 16px; zoom: 2; }"))
+        write(project, css, (project / css).read_text().replace(".grid { gap: 16px; }", ".grid { gap: 16px; zoom: 2; }"))
         r = run_check(project, "--hook", stdin=hook_input(project, css))
         check(r.returncode == 2 and "'zoom'" in r.stderr, f"a warning fixed and brought back shows again: {r.stderr}")
 
         # errors always show
         html = "assets/ui/shop_llm.html"
-        touch_write(project / html, LLM_HTML)
+        write(project, html, LLM_HTML)
         for attempt in range(2):
             r = run_check(project, "--hook", stdin=hook_input(project, html))
             check_eq(r.returncode, 2, f"run {attempt + 1}: errors exit 2 every time: {r.stderr}")

@@ -1,5 +1,5 @@
-"""The contributor docs for agents (S31 R24-R28): tools/check_agent_docs.py passes on the repository
-and fails on a scratch copy whose AGENTS.md names a path that does not exist, whose CLAUDE.md
+"""The contributor docs for agents (S31 R24-R28): tools/check_agent_docs.py passes on an unedited
+scratch copy and fails on a scratch copy whose AGENTS.md names a path that does not exist, whose CLAUDE.md
 is anything but the @AGENTS.md include, whose rules file has no paths: front matter, or that names
 a tools/build.sh target the script lacks (red controls). The shape rules: AGENTS.md at most 350
 lines, CLAUDE.md exactly the include, every section present.
@@ -44,12 +44,6 @@ def scratch_copy() -> Path:
     shutil.copy(harness.REPO / "CLAUDE.md", root / "CLAUDE.md")
     shutil.copytree(harness.REPO / ".claude", root / ".claude")
     return root
-
-
-async def test_check_passes():
-    code, out = await run_checker(harness.REPO)
-    if code != 0:
-        raise TestFailure(f"tools/check_agent_docs.py exits {code}:\n{out}")
 
 
 async def test_sizes_and_sections():

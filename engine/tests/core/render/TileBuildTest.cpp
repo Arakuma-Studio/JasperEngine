@@ -160,9 +160,11 @@ TEST(TileBuild, TilesListTheLightsReachingThemInSceneOrder){
 TEST(TileBuild, PastTheTileCapTheNearestWin){
     const TiledLights::View view = perspectiveView();
     std::vector<TiledLights::Light> lights;
-    // 40 lights reaching the centre tile, the farther the higher their scene index
-    for (int i = 0; i < 40; i++)
-        lights.push_back(pointLight(Vector3(0.0f, 0.0f, -5.0f - (float)i), 1.0f, i));
+    // Put the farthest light first so scene order alone picks the wrong lights.
+    for (int i = 0; i < 40; i++){
+        const float distance = i == 0 ? 50.0f : 5.0f + (float)i;
+        lights.push_back(pointLight(Vector3(0.0f, 0.0f, -distance), 1.0f, i));
+    }
     TiledLights builder;
     std::vector<float> texels;
     TiledLights::Stats stats;
@@ -171,19 +173,20 @@ TEST(TileBuild, PastTheTileCapTheNearestWin){
     const std::vector<int> centre = tileList(texels, view.grid, 8, 4);
     ASSERT_EQ((int)centre.size(), TiledLights::MAX_LIGHTS_PER_TILE);
     EXPECT_GT(stats.droppedFromTiles, 0);
-    // the 32 nearest: scene indices 0..31 (view-local indices are scene order)
+    // The nearest 32 are scene indices 1..32.
     for (int i = 0; i < TiledLights::MAX_LIGHTS_PER_TILE; i++)
-        EXPECT_EQ(builder.getViewLights()[(size_t)centre[(size_t)i]], i);
+        EXPECT_EQ(builder.getViewLights()[(size_t)centre[(size_t)i]], i + 1);
     EXPECT_TRUE(std::is_sorted(centre.begin(), centre.end()));
 }
 
 TEST(TileBuild, PastTheViewCapTheNearestWin){
     const TiledLights::View view = perspectiveView(32, 18);
     std::vector<TiledLights::Light> lights;
-    // spread over the view, each farther from the camera than the one before
+    // Spread over the view with the farthest light first.
     for (int i = 0; i < 300; i++){
         const Vector3 direction = Vector3((float)(i % 20) - 10.0f, (float)((i / 20) % 15) * 0.5f - 3.5f, -10.0f).normalized();
-        lights.push_back(pointLight(direction * (10.0f + (float)i * 0.1f), 0.3f, i));
+        const float distance = i == 0 ? 50.0f : 10.0f + (float)i * 0.1f;
+        lights.push_back(pointLight(direction * distance, 0.3f, i));
     }
     TiledLights builder;
     std::vector<float> texels;
@@ -194,7 +197,7 @@ TEST(TileBuild, PastTheViewCapTheNearestWin){
     // the farthest went: the view lists the 256 nearest, in scene order
     ASSERT_EQ((int)builder.getViewLights().size(), TiledLights::MAX_LIGHTS_PER_VIEW);
     for (int k = 0; k < TiledLights::MAX_LIGHTS_PER_VIEW; k++)
-        EXPECT_EQ(builder.getViewLights()[(size_t)k], k);
+        EXPECT_EQ(builder.getViewLights()[(size_t)k], k + 1);
     EXPECT_EQ(texels.size(), (size_t)TiledLights::TEXTURE_WIDTH * (size_t)TiledLights::textureRows(view.grid) * 4);
 }
 

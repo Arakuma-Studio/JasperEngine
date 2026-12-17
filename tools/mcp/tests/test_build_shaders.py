@@ -4,9 +4,8 @@
 removes and clears shader overrides in one project undo step, build_project shaders goes through
 the same command (undoable now), and get_build_info reports Play's own C++ toolchain check."""
 
-import asyncio
-
 from harness import Editor
+from job_result import wait_job
 
 EDITOR = {"create": True, "name": "Build Shaders"}
 CI = True
@@ -20,14 +19,6 @@ async def keys(ed: Editor) -> list[str]:
     found = [s["key"] for s in info["shaders"]]
     ed.check(len(found) >= 1, f"the scene needs shaders: {info['shaders']}")
     return found
-
-
-async def test_group_lists_the_tool(ed: Editor):
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("edit_build_shaders" not in default, "hidden until the shipping group is enabled")
-    await ed.call("tool_groups", enable=["shipping"])
-    ed.check("edit_build_shaders" in {t.name for t in await ed.tools(groups=None)}, "listed once enabled")
-    await ed.call("tool_groups", disable=["shipping"])
 
 
 async def test_edit_without_building(ed: Editor):
@@ -58,12 +49,10 @@ async def test_build_project_shaders_is_undoable(ed: Editor):
     key = (await keys(ed))[0]
     out_dir = ed.scratch.root / "build-out"
     # a source export (no compiler): the overrides apply before it starts
-    started = await ed.call("build_project", mode="source", output_dir=str(out_dir), overwrite=True, shaders={"exclude": [key]},
-                            wait=False)
-    # edits wait for the export (the busy policy): the job ends first
-    job_id = started.get("job_id") or (await ed.call("get_build_info"))["running_job"]
-    while job_id and (await ed.call("get_job", job_id=job_id))["status"] == "running":
-        await asyncio.sleep(0.5)
+    job = await ed.call("build_project", mode="source", output_dir=str(out_dir), overwrite=True,
+                        backends=["opengl"], shaders={"exclude": [key]})
+    job = await wait_job(ed, job)
+    ed.check_eq(job["status"], "succeeded", f"{job}")
     ed.check_eq([s["key"] for s in (await ed.call("edit_build_shaders"))["excluded"]], [key], "build_project applied it")
     await ed.call("undo", scope="project")
     ed.check_eq((await ed.call("edit_build_shaders"))["excluded"], [], "one project undo step")

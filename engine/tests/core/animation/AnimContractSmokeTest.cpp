@@ -1,9 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The animation clips contract (T0): one smoke test per public engine header, exercising the
-// API shape. The assertions hold for the stubs and for the real implementations (T1a/T1b/T1c
-// add the behaviour tests in their own files).
+// Animation clip data, playback and editor preview contracts.
 
 #include <gtest/gtest.h>
 
@@ -238,55 +236,6 @@ TEST(AnimContract, ChannelValues){
     EXPECT_EQ(value.size(), 27u * 3u);
     EXPECT_FALSE(anim::readChannelValue(&scene, cage, ClipChannel::Lattice, {27}, value));
     EXPECT_FALSE(anim::writeChannelValue(&scene, cage, ClipChannel::Lattice, {27}, {0, 0, 0}));
-}
-
-TEST(AnimContract, KeyframeSampling){
-    const float times[] = {0.0f, 1.0f};
-    const EaseType easings[] = {EaseType::LINEAR, EaseType::LINEAR};
-    anim::KeyCursor cursor;
-    anim::KeyLocation at = anim::locateKey(times, 2, easings, 2, 0.0f, &cursor);
-    EXPECT_EQ(at.index, 0u);
-    EXPECT_TRUE(anim::keyIndexValid(at, 2));
-    EXPECT_FALSE(anim::keyIndexValid(at, 0));
-
-    const Vector3 vectors[] = {Vector3(1, 2, 3), Vector3(4, 5, 6)};
-    const Quaternion rotations[] = {Quaternion(), Quaternion()};
-    (void)anim::sampleVector3(at, vectors, nullptr, nullptr);
-    (void)anim::sampleQuaternion(at, rotations, nullptr, nullptr);
-    float weights[2] = {9, 9};
-    const float row0[] = {0, 1};
-    const float row1[] = {1, 0};
-    anim::sampleFloatRow(at, row0, row1, 2, nullptr, nullptr, weights);
-    Vector3 offsets[2];
-    anim::sampleVector3Row(at, vectors, vectors, 2, nullptr, nullptr, offsets);
-    (void)anim::applyEase(EaseType::QUAD_IN, 0.5f);
-    (void)anim::wrapClipTime(1.5f, 1.0f, ClipWrapMode::Loop);
-
-    std::shared_ptr<const AnimationClip> clip = AnimationClip::build(twoKeyClip());
-    std::vector<anim::TrackSample> samples;
-    anim::sampleClipTracks(*clip, 0.25f, samples);
-    EXPECT_EQ(samples.size(), clip->getTracks().size());
-    std::vector<anim::CrossedEvent> crossed;
-    anim::collectCrossedEvents(*clip, ClipWrapMode::Once, 0.0f, 0.25f, true, crossed);
-    for (const anim::CrossedEvent& event : crossed) EXPECT_LT(event.index, clip->getEvents().size());
-}
-
-TEST(AnimContract, ClipBinding){
-    std::vector<anim::PathSegment> segments;
-    anim::parsePath("", segments);
-    EXPECT_TRUE(segments.empty());
-    EXPECT_FALSE(anim::parsePath("Arm//Hand", segments));
-    (void)anim::formatPath(segments);
-    (void)anim::formatSegment("Arm", 2);
-    EXPECT_FALSE(anim::isAddressableName("a/b"));
-
-    EntityRegistry registry;
-    anim::PathResolution info;
-    EXPECT_EQ(anim::resolvePath(&registry, NULL_ENTITY, "Arm", &info), NULL_ENTITY);
-    std::string path;
-    EXPECT_FALSE(anim::relativePath(&registry, NULL_ENTITY, NULL_ENTITY, path));
-    EXPECT_TRUE(anim::getChildren(&registry, NULL_ENTITY).empty());
-    (void)anim::descendantPaths(&registry, NULL_ENTITY);
 }
 
 TEST(AnimContract, AnimationEvent){

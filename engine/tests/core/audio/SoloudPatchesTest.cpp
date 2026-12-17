@@ -13,9 +13,11 @@
 
 #include <gtest/gtest.h>
 
+#include "TempDir.h"
 #include "audio/SoloudEngineFile.h"
 #include "audio/SourceEffects.h"
 #include "component/AudioSourceComponent.h"
+#include "jobs/Primitives.h"
 #include "support/AllocationCounter.h"
 
 #include "soloud.h"
@@ -26,6 +28,7 @@
 #include "soloud_wavstream.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -39,7 +42,6 @@
 #include <map>
 #include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 #if defined(__SSE2__) || defined(_M_X64)
@@ -97,10 +99,8 @@ namespace {
 
     // one name per test: a death test's child runs the test again up to its statement
     fs::path patchWriteTemp(const std::string& name, const std::vector<unsigned char>& bytes) {
-        const fs::path path = fs::temp_directory_path() / ("jasper-soloud-test-" + name);
-        std::ofstream out(path, std::ios::binary);
-        out.write(reinterpret_cast<const char*>(bytes.data()), (std::streamsize)bytes.size());
-        return path;
+        static const jasperengine::test::TempDir files;
+        return files.write(name, std::string(bytes.begin(), bytes.end()));
     }
 
     // a SoLoud of its own on the null driver: mono, no clipping, mixed by the test. A source keeps
@@ -424,12 +424,17 @@ TEST(SoloudOggCodebooks, AStreamThatDecodesWithABookOfNoEntriesStillFails) {
             oggWriteSmallCodebook(w, dims, 0, false);
             return true;
         }, 0, [](OggBitWriter&) {});
+    ASSERT_FALSE(emptied.empty());
     SoLoud::Wav wav;
-    if (wav.loadMem(emptied.data(), (unsigned int)emptied.size(), true, false) == SoLoud::SO_NO_ERROR) {
-        float loudest = 0.0f;
-        for (unsigned int i = 0; i < wav.mSampleCount * wav.mChannels; i++) loudest = std::max(loudest, std::fabs(wav.mData[i]));
-        EXPECT_EQ(loudest, 0.0f) << "no packet decodes: the clip is silence, not noise";
+    if (wav.loadMem(emptied.data(), (unsigned int)emptied.size(), true, false) != SoLoud::SO_NO_ERROR) {
+        EXPECT_EQ(wav.mSampleCount, 0u);
+        return;
     }
+    ASSERT_GT(wav.mSampleCount, 0u);
+    ASSERT_GT(wav.mChannels, 0u);
+    ASSERT_NE(wav.mData, nullptr);
+    EXPECT_TRUE(std::all_of(wav.mData, wav.mData + wav.mSampleCount * wav.mChannels,
+                            [](float sample) { return sample == 0.0f; })) << "no packet decodes: the clip must be silent";
 }
 
 // ---- stb_vorbis: FFmpeg's page granules do not cut a clip's end ------------------------------------
@@ -714,7 +719,6 @@ TEST(SoloudStreamSeek, WavFlacAndMp3LoopsWrapToTheirLoopPoint) {
         ASSERT_EQ(whole.load(file.c_str()), SoLoud::SO_NO_ERROR);
         expectLoopWrapsToItsPoint(stream, whole, 0.25, 1e-5f);
     }
-    fs::remove(wav);
 }
 
 TEST(SoloudStreamSeek, AnOggLoopWrapsToItsLoopPoint) {
@@ -824,8 +828,6 @@ TEST(SoloudMp3Loader, ALargeId3CoverIsSkippedByTheWholeAndTheStreamedDecode) {
         played.play(*source);
         EXPECT_LT(worstDifference(played.mix(kPatchRate), 0, ref, 0, kPatchRate), 1e-6f);
     }
-    std::error_code ec;
-    fs::remove(path, ec);
 }
 
 
@@ -873,19 +875,34 @@ TEST(SoloudMix, LeavesTheCallersDenormalModes) {
 
 // The mixer holds the audio mutex for the whole mix, and setGlobalVolume and setPostClipScaler take
 // it: changing them while the nosound backend mixes on its own thread, as AudioSystem does on a
-// machine without a device, is no data race (it was one under TSan: PersistenceTest). The loop runs
-// across several of that thread's mixes; nothing here depends on how many
+// machine without a device, is no data race (it was one under TSan: PersistenceTest).
+// The relaxed requests leave it to the audio mutex to order each write with the next mix.
 TEST(SoloudMix, GlobalSettersShareTheAudioMutexWithTheMixerThread) {
+    struct MixReceipt : SoLoud::Filter {
+        std::atomic<int> requested{0};
+        jasperengine::jobs::Event mixed[2];
+        struct Instance : SoLoud::FilterInstance {
+            MixReceipt& receipt;
+            int sent = 0;
+            explicit Instance(MixReceipt& owner) : receipt(owner) {}
+            void filter(float*, unsigned int, unsigned int, unsigned int, float, SoLoud::time) override {
+                if (sent < receipt.requested.load(std::memory_order_relaxed)) receipt.mixed[sent++].set();
+            }
+        };
+        SoLoud::FilterInstance* createInstance() override { return new Instance(*this); }
+    } receipt;
     SoLoud::Soloud soloud;
     ASSERT_EQ(soloud.init(SoLoud::Soloud::CLIP_ROUNDOFF, SoLoud::Soloud::NOSOUND, kPatchRate, 512, 2), SoLoud::SO_NO_ERROR);
-    int changes = 0;
-    for (const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(200); std::chrono::steady_clock::now() < until; changes++) {
-        soloud.setGlobalVolume(changes % 2 ? 0.5f : 1.0f);
-        soloud.setPostClipScaler(changes % 2 ? 1.0f : 0.95f);
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
+    soloud.setGlobalFilter(0, &receipt);
+    soloud.setGlobalVolume(0.5f);
+    receipt.requested.store(1, std::memory_order_relaxed);
+    receipt.mixed[0].wait();
+    soloud.setPostClipScaler(1.0f);
+    receipt.requested.store(2, std::memory_order_relaxed);
+    receipt.mixed[1].wait();
     soloud.deinit();
-    EXPECT_GT(changes, 0);
+    EXPECT_FLOAT_EQ(soloud.getGlobalVolume(), 0.5f);
+    EXPECT_FLOAT_EQ(soloud.getPostClipScaler(), 1.0f);
 }
 
 // ---- S-6: a bus never reads ahead of its voices -------------------------------------------------

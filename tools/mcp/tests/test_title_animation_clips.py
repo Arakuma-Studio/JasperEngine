@@ -5,7 +5,6 @@ from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Title Animation Clips"}
-TIMEOUT = 600
 
 DOC = "assets/driven.titleart"
 CLIP = "assets/anim/scrub.anim"

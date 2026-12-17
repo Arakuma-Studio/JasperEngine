@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "Logger.h"
+#ifdef JASPERENGINE_TEST_CLOCKS
+    #include "../../tests/core/support/ManualClock.h"
+#endif
 #include "profiler/Profile.h"
 #include "Backtrace.h"
 // timed waits TSan can see (GCC 11 misses libstdc++'s steady-clock wait)
@@ -859,9 +862,19 @@ namespace je_logger {
 #endif
 
     JE_LOGGER_NOINLINE bool captureBacktrace(LoggerState& s, LogRecord& record, ThreadState& thread) {
-        const int64_t now = logMonotonicMs();
+        int64_t now = logMonotonicMs();
         {
             std::lock_guard<std::mutex> lock(s.backtraceMutex);
+#ifdef JASPERENGINE_TEST_CLOCKS
+            // End the preceding test's window before measuring this caller's first burst.
+            if (auto* clock = test::ManualClock::active) {
+                now = clock->windowMs(now);
+                if (clock->firstBacktrace) {
+                    s.backtraceWindowMs = now - 1000;
+                    clock->firstBacktrace = false;
+                }
+            }
+#endif
             if (now - s.backtraceWindowMs >= 1000) {
                 s.backtraceWindowMs = now;
                 s.backtraceCount = 0;
@@ -983,7 +996,10 @@ namespace je_logger {
             return;
         }
 
-        const int64_t nowMs = logMonotonicMs();
+        int64_t nowMs = logMonotonicMs();
+#ifdef JASPERENGINE_TEST_CLOCKS
+        if (auto* clock = test::ManualClock::active) nowMs = clock->windowMs(nowMs);
+#endif
         ValveSummary summaries[2];
         size_t summaryCount = 0;
         bool pass = true;

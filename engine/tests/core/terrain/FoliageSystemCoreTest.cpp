@@ -13,10 +13,8 @@
 #include "subsystem/MeshSystem.h"
 #include "support/AllocationCounter.h"
 
-#include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <thread>
 
 namespace FoliageSystemCoreTest_cpp {
 
@@ -39,8 +37,6 @@ TEST(FoliageSystemCore, SameHashWithZeroOneAndFourWorkers) {
         AssetIOService::instance().start();
         SCOPED_TRACE("workers " + std::to_string(workers[i]));
         FoliageFixture fixture;
-        // a deadline, not a frame count: the cells run on the workers and the mesh loads on the IO
-        // service, and with workers the pump runs neither
         fixture.settle();
         EXPECT_FALSE(fixture.foliage->hasPendingUpdates());
         EXPECT_GT(fixture.foliage->getInstanceCount(fixture.entity, 0), 0u);
@@ -86,19 +82,17 @@ TEST(FoliageSystemCore, NoCellPlacedOnTheMainThreadWithWorkers) {
 TEST(FoliageSystemCore, ApplyStaysWithinBudget) {
     FoliageFixture fixture;
     // the budget holds whatever a frame could take: apply cuts off, and the rest waits
-    // the mesh loads through the asset IO service, which waitForJobs does not wait for: a deadline,
-    // not a frame count
     int frames = 0;
     double worst = 0.0;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    for (; std::chrono::steady_clock::now() < deadline; frames++) {
+    for (; frames < FoliageFixture::SETTLE_FRAMES; frames++) {
         fixture.frame();
         worst = std::max(worst, fixture.foliage->getStats(fixture.entity).mainThreadMs);
         fixture.foliage->waitForJobs();
         if (frames > 2 && !fixture.foliage->hasPendingUpdates()) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        terrainworldtest::drainTerrainJobs();
     }
     EXPECT_FALSE(fixture.foliage->hasPendingUpdates());
+    EXPECT_GT(fixture.foliage->getStats(fixture.entity).detailCellsPlaced, 0u) << "no cells were applied during the measurement";
     // R5's 0.5 ms cut, plus the one cell that may finish past it: 50 ms only catches a cut that
     // does not work at all. A wall clock: printed always, enforced where perfSlack() asks for it
     // (the benchmark run), since a loaded host or a sanitizer alone passes it (59.4 ms under ASan)

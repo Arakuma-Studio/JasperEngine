@@ -653,6 +653,7 @@ TEST(RegisteredPropertyTest, HotReloadAppliesAChangedDefinition){
         ASSERT_TRUE(DocumentLoader::sameRml(*fresh, *p.compiled));
         DocumentLoader::restyle(p.document, fresh, options);
         p.compiled = fresh;
+        jasperengine::htmlui::compat::updateRuntime(p.context);
         p.context->Update();
     };
     reload("@property --rph2-w { syntax: '<length>'; inherits: false; initial-value: 30px; }\n"

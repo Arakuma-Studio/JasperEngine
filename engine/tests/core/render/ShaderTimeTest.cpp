@@ -11,9 +11,7 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <cstdint>
-#include <thread>
 #include <vector>
 
 namespace ShaderTimeTest_cpp {
@@ -31,6 +29,15 @@ namespace {
             ASSERT_EQ(Engine::getGameFrames(), before + 1) << "the frame ran as a game frame";
         }
 
+        static void expectSystemLatch(){
+            const double before = Engine::getSystemTime();
+            Engine::latchShaderTime();
+            const double latched = Engine::getShaderTimeSeconds();
+            EXPECT_GE(latched, before);
+            EXPECT_LE(latched, Engine::getSystemTime());
+            EXPECT_EQ(Engine::getShaderTime(), static_cast<float>(latched));
+        }
+
         void TearDown() override{
             Engine::setPinnedShaderTime(-1.0);
             Engine::setFixedDeltatime(0.0);
@@ -42,16 +49,16 @@ namespace {
 
 TEST_F(ShaderTimeTest, LatchedOncePerFrame){
     Engine::setFixedDeltatime(0.0);
-    Engine::latchShaderTime();
-    const float latched = Engine::getShaderTime();
-    std::this_thread::sleep_for(std::chrono::milliseconds(30));
-    // the wall clock moved on, the frame's shader time did not
-    EXPECT_EQ(Engine::getShaderTime(), latched);
-    EXPECT_GT((float)Engine::getSystemTime(), latched + 0.02f);
-
-    Engine::latchShaderTime();
-    EXPECT_GT(Engine::getShaderTime(), latched + 0.02f);
-    EXPECT_NEAR(Engine::getShaderTime(), (float)Engine::getSystemTime(), 0.01f);
+    // Put the latch a day ahead. Unpinning leaves it alone until the next frame.
+    const double pinned = Engine::getSystemTime() + 86400.0;
+    Engine::setPinnedShaderTime(pinned);
+    Engine::setPinnedShaderTime(-1.0);
+    EXPECT_EQ(Engine::getShaderTime(), static_cast<float>(pinned));
+    expectSystemLatch();
+    const double first = Engine::getShaderTimeSeconds();
+    gameFrame();
+    EXPECT_GE(Engine::getShaderTimeSeconds(), first);
+    expectSystemLatch();
 }
 
 TEST_F(ShaderTimeTest, FixedDeltaAdvancesExactly){
@@ -91,8 +98,7 @@ TEST_F(ShaderTimeTest, FixedDeltaAdvancesExactly){
 
     // back to the wall clock
     Engine::setFixedDeltatime(0.0);
-    Engine::latchShaderTime();
-    EXPECT_NEAR(Engine::getShaderTime(), (float)Engine::getSystemTime(), 0.01f);
+    expectSystemLatch();
 }
 
 TEST_F(ShaderTimeTest, PinnedHoldsUntilUnpinned){
@@ -114,8 +120,7 @@ TEST_F(ShaderTimeTest, PinnedHoldsUntilUnpinned){
 
     // and the wall clock without one
     Engine::setFixedDeltatime(0.0);
-    Engine::latchShaderTime();
-    EXPECT_NEAR(Engine::getShaderTime(), (float)Engine::getSystemTime(), 0.01f);
+    expectSystemLatch();
 }
 
 }  // namespace ShaderTimeTest_cpp

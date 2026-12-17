@@ -9,6 +9,7 @@
 #include "Scene.h"
 #include "component/MeshComponent.h"
 #include "component/ModelComponent.h"
+#include "jobs/Primitives.h"
 #include "object/Camera.h"
 #include "object/Light.h"
 #include "object/Model.h"
@@ -24,8 +25,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
-#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <memory>
@@ -212,19 +211,17 @@ namespace {
     // runs `work` on a thread flagged as a game's loading thread, the frames going on here
     template <typename Work>
     void onALoadingThread(const std::string& what, Work work){
-        std::atomic<bool> finished{false};
+        jobs::Event finished;
         std::thread loading([&](){
             {
                 Engine::AsyncThreadScope scope;
                 work();
             }
-            finished.store(true);
+            finished.set();
         });
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10);
-        while (!finished.load() && std::chrono::steady_clock::now() < deadline)
-            GpuEnvironment::drawFrames(1);
-        ASSERT_TRUE(finished.load()) << what << ": the loading thread never finished";
+        const bool ready = GpuEnvironment::runFrames([&finished](){ return finished.isSet(); });
         loading.join();
+        ASSERT_TRUE(ready) << what << ": the loading thread never finished";
     }
 
     // The same file on the main thread and on a game's loading thread: the hierarchy and the frame

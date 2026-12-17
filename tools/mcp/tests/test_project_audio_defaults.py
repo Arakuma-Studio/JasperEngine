@@ -2,19 +2,18 @@
 new project has on disk, the Master readouts agents read in Play, the ceiling holding on a hot signal,
 the output stage applying, and existing projects keeping no mixer through a save.
 
-S35's capture is not on main yet: the true peak and the loudness are the Master tap's, and
+The deterministic driver advances the Master tap by game frames.
 AudioMixerRuntimeTest.ANewProjectHoldsItsCeilingAtTheOutput proves in the unit tests that under the
 linear stage they are what leaves the device.
 """
 
 import json
-import math
 import shutil
-import struct
 from pathlib import Path
 
 import yaml
 
+from audio_refs import write_tone
 from harness import Editor
 
 EDITOR = {"create": True, "name": "Audio Defaults"}
@@ -23,14 +22,6 @@ TIMEOUT = 900
 
 MIXER = "audio/Main.mixer"
 FIXTURES = Path(__file__).resolve().parents[1].parent / "fixtures"
-
-
-def write_tone(path, seconds=2.0, frequency=1000.0, amplitude=0.5, rate=48000):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    data = b"".join(struct.pack("<h", int(round(amplitude * 32767 * math.sin(2 * math.pi * frequency * i / rate))))
-                    for i in range(int(seconds * rate)))
-    header = b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
-    path.write_bytes(header + b"data" + struct.pack("<I", len(data)) + data)
 
 
 async def test_a_new_project_has_the_mixer_and_the_keys(ed: Editor):
@@ -73,15 +64,16 @@ async def test_settings_are_validated(ed: Editor):
 
 
 async def test_loudness_readouts(ed: Editor):
-    write_tone(ed.project / "tone.wav")
+    write_tone(ed.project / "tone.wav", seconds=2.0, rate=48000)
     await ed.call("create_entity", name="Tone", type="audio_source")
     await ed.call("set_properties", entity="Tone",
                   values={"audiosource": {"filename": "tone.wav", "looping": True, "state": "playing"}})
-    await ed.call("play", action="start", auto_pause=False)
+    await ed.call("audio_session", action="arm", capture=True)
+    await ed.call("play", action="start", fixed_fps=60, auto_pause=True, render=False)
     try:
         first = (await ed.call("audio_mixer", action="get"))["loudness"]
         ed.check_eq(first["target_lufs"], -18, "the target")
-        await ed.call("wait", seconds=1.5)
+        await ed.call("wait", frames=90)
         data = await ed.call("audio_mixer", action="get")
         loudness = data["loudness"]
         # a stereo 1 kHz tone reads as loud in LUFS as its peak in dBFS (EBU Tech 3341)
@@ -98,33 +90,37 @@ async def test_loudness_readouts(ed: Editor):
         ed.check_eq(set(short), {"momentary_lufs", "true_peak_dbtp"}, "get_play_state's results only")
         ed.check(abs(short["momentary_lufs"] - level) < 0.3, f"get_play_state's LUFS-M: {short}")
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
 
 
 async def test_the_ceiling_holds_on_a_hot_signal(ed: Editor):
     await ed.call("audio_mixer", action="edit", ops=[{"op": "add_group", "name": "Hot"},
                                                      {"op": "set_group", "name": "Hot", "volume": 18}])
     await ed.call("set_properties", entity="Tone", values={"audiosource": {"outputGroup": "Hot"}})
-    await ed.call("play", action="start", auto_pause=False)
+    await ed.call("audio_session", action="arm", capture=True)
+    await ed.call("play", action="start", fixed_fps=60, auto_pause=True, render=False)
     try:
         await ed.call("audio_mixer", action="get")
-        await ed.call("wait", seconds=1.0)
+        await ed.call("wait", frames=60)
         loudness = (await ed.call("audio_mixer", action="get"))["loudness"]
         ed.check(loudness["true_peak_dbtp"] <= -0.9, f"the ceiling: {loudness}")
         ed.check(loudness["true_peak_dbtp"] > -3, f"held at the ceiling, not under it: {loudness}")
         ed.check(loudness["gain_reduction_db"] > 3, f"the limiter works: {loudness}")
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
 
 
 async def test_the_output_stage_applies(ed: Editor):
     for stage in ("roundoff", "linear"):
+        since = (await ed.call("read_console", limit=1))["next_cursor"]
         await ed.call("set_project_settings", values={"audio.output_stage": stage})
-        await ed.call("play", action="start", auto_pause=False)
-        await ed.call("wait", seconds=0.3)
-        await ed.call("play", action="stop")
-        console = await ed.call("read_console", limit=200)
-        lines = [e["message"] for e in console["entries"] if "Audio output stage" in e["message"]]
+        await ed.call("play", action="start", fixed_fps=60, auto_pause=True, render=False)
+        try:
+            await ed.call("wait", frames=2)
+        finally:
+            await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
+        console = await ed.call("read_console", since=since, contains="Audio output stage")
+        lines = [e["message"] for e in console["entries"]]
         ed.check(lines and stage in lines[-1], f"{stage}: {lines[-3:]}")
 
 
@@ -137,13 +133,15 @@ async def test_existing_projects_stay_as_they_are(ed: Editor):
             continue
         copy = ed.scratch.root / ("existing-" + fixture.name)
         shutil.copytree(fixture, copy)
-        async with Editor(project=str(copy), label="existing") as other:
-            settings = (await other.call("get_project_settings", keys=[
-                "audio.mixer", "audio.output_stage", "audio.ios_session_category"]))["settings"]
-            ed.check_eq(settings["audio.mixer"], "", f"{fixture.name}: no mixer")
-            ed.check_eq(settings["audio.output_stage"], "roundoff", f"{fixture.name}: roundoff")
-            ed.check_eq(settings["audio.ios_session_category"], "default", f"{fixture.name}: the default session")
-            await other.call("save_project", untitled_scene_dir="scenes")
+        # Open each isolated copy directly. Editor(project=...) would save a second copy.
+        opened = await ed.call("open_project", path=str(copy), unsaved="discard")
+        ed.check_eq(Path(opened["path"]).resolve(), copy.resolve(), f"opened {fixture.name}")
+        settings = (await ed.call("get_project_settings", keys=[
+            "audio.mixer", "audio.output_stage", "audio.ios_session_category"]))["settings"]
+        ed.check_eq(settings["audio.mixer"], "", f"{fixture.name}: no mixer")
+        ed.check_eq(settings["audio.output_stage"], "roundoff", f"{fixture.name}: roundoff")
+        ed.check_eq(settings["audio.ios_session_category"], "default", f"{fixture.name}: the default session")
+        await ed.call("save_project", untitled_scene_dir="scenes")
         after = yaml.safe_load((copy / "project.yaml").read_text())
         ed.check("audio" not in after, f"{fixture.name}: no audio node: {after.get('audio')}")
         ed.check(not list(copy.rglob("*.mixer")), f"{fixture.name}: no mixer file")

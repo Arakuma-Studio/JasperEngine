@@ -59,10 +59,11 @@ async def test_preview_writes_nothing(ed: Editor):
     ed.check_eq(len(slices), len(TIMES), f"one slice per take: {slices}")
     for s, at in zip(slices, TIMES):
         ed.check(abs(s["start_s"] - at) < 0.012, f"slice at {at}: {s}")
-    width, height = struct.unpack(">II", r.images[0][0][16:24])
-    ed.check_eq((width, height), (768, 184), "the slices image")
     ed.check(not (ed.project / "assets/slice/p.soundevent").exists(), "preview writes no event")
     ed.check(not (ed.project / "assets/slice/p_01.wav").exists(), "preview writes no clip")
+    ed.check(r.images, "preview returns the slices image")
+    width, height = struct.unpack(">II", r.images[0][0][16:24])
+    ed.check_eq((width, height), (768, 184), "the slices image")
 
 
 async def test_slices_become_a_shuffle_event_in_one_undo_step(ed: Editor):
@@ -121,7 +122,7 @@ async def test_a_source_without_licence_is_a_problem(ed: Editor):
     await ed.call("sync_files")
     r = await slice_call(ed, "unknown", source=rel)
     ed.check(not r.is_error, r.text)
-    ed.check("source has no licence: the slices' licence is unknown" in r.value["problems"], r.value["problems"])
+    ed.check_in("source has no licence: the slices' licence is unknown", r.value["problems"])
 
 
 async def test_slices_of_a_looped_type_are_untyped_unless_slice_type_says(ed: Editor):

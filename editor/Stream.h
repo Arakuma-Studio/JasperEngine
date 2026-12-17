@@ -31,19 +31,14 @@
 #include "util/TextEffects.h"
 
 namespace jasperengine{
-    enum class ActionState;
     enum class Collider2DType;
     enum class Collider3DType;
     enum class PivotPreset;
     enum class RigidbodyMotionQuality;
     enum class ScriptType;
     enum class AlphaTweenTarget;
-    enum class AnchorPreset;
-    enum class AudioSourceAttenuation;
-    enum class AudioSourceState;
     enum class CanvasGroupRenderMode;
     enum class FluidOutput;
-    enum class FogType;
     enum class Joint2DType;
     enum class Joint3DType;
     enum class JointAnchorSpace;
@@ -54,14 +49,8 @@ namespace jasperengine{
     enum class LatticeMaskChannel;
     enum class LatticeOutside;
     enum class LatticeStage;
-    enum class LayoutGroupType;
-    enum class LightShading;
-    enum class LightType;
     enum class LineRendererMode : int;
-    enum class ProgressbarType;
     enum class RigidbodyInterpolation;
-    enum class ScrollbarType;
-    enum class UIDocumentRenderMode;
     struct Submesh;
     struct TerrainFoliageLayer;
     struct TerrainSurfaceLayer;
@@ -104,20 +93,8 @@ namespace jasperengine::editor {
         static std::string windingOrderToString(WindingOrder order);
         static WindingOrder stringToWindingOrder(const std::string& str);
 
-        static std::string lightTypeToString(LightType type);
-        static LightType stringToLightType(const std::string& str);
-
-        static std::string fogTypeToString(FogType type);
-        static FogType stringToFogType(const std::string& str);
-
         static std::string lightStateToString(LightState state);
         static LightState stringToLightState(const std::string& str);
-
-        static std::string audioSourceStateToString(AudioSourceState state);
-        static AudioSourceState stringToAudioSourceState(const std::string& str);
-
-        static std::string uiDocumentRenderModeToString(UIDocumentRenderMode mode);
-        static UIDocumentRenderMode stringToUIDocumentRenderMode(const std::string& str);
 
         static FluidOutput stringToFluidOutput(const std::string& str);
         // lattice enums: the lowercase enumerator names (spec §2.0)
@@ -137,9 +114,6 @@ namespace jasperengine::editor {
         static YAML::Node encodeLatticeTrackKeys(const std::vector<std::vector<Vector3>>& keys);
         static std::vector<std::vector<Vector3>> decodeLatticeTrackKeys(const YAML::Node& node);
 
-        static std::string audioSourceAttenuationToString(AudioSourceAttenuation attenuation);
-        static AudioSourceAttenuation stringToAudioSourceAttenuation(const std::string& str);
-
         static std::string uiEventStateToString(UIEventState state);
         static UIEventState stringToUIEventState(const std::string& str);
 
@@ -148,9 +122,6 @@ namespace jasperengine::editor {
 
         static std::string pivotPresetToString(PivotPreset preset);
         static PivotPreset stringToPivotPreset(const std::string& str);
-
-        static std::string anchorPresetToString(AnchorPreset preset);
-        static AnchorPreset stringToAnchorPreset(const std::string& str);
 
         static std::string materialAlphaModeToString(MaterialAlphaMode mode);
         static MaterialAlphaMode stringToMaterialAlphaMode(const std::string& str);
@@ -166,28 +137,14 @@ namespace jasperengine::editor {
         static MaterialDepthTest stringToMaterialDepthTest(const std::string& str);
         static std::string materialLightingToString(MaterialLighting mode);
         static MaterialLighting stringToMaterialLighting(const std::string& str);
-        static std::string lightShadingToString(LightShading shading);
-        static LightShading stringToLightShading(const std::string& str);
-
         static std::string scriptPropertyTypeToString(ScriptPropertyType type);
         static ScriptPropertyType stringToScriptPropertyType(const std::string& str);
-
-        static std::string particleEmitterShapeToString(ParticleEmitterShape shape);
-        static ParticleEmitterShape stringToParticleEmitterShape(const std::string& str);
 
         static std::string scriptTypeToString(ScriptType type);
         static ScriptType stringToScriptType(const std::string& str);
 
-        static std::string layoutGroupTypeToString(LayoutGroupType type);
-        static LayoutGroupType stringToLayoutGroupType(const std::string& str);
         static std::string canvasGroupRenderModeToString(CanvasGroupRenderMode mode);
         static CanvasGroupRenderMode stringToCanvasGroupRenderMode(const std::string& str);
-
-        static std::string scrollbarTypeToString(ScrollbarType type);
-        static ScrollbarType stringToScrollbarType(const std::string& str);
-
-        static std::string progressbarTypeToString(ProgressbarType type);
-        static ProgressbarType stringToProgressbarType(const std::string& str);
 
         static std::string scalingModeToString(Scaling mode);
         static Scaling stringToScalingMode(const std::string& str);
@@ -726,9 +683,6 @@ namespace jasperengine::editor {
 
         static YAML::Node encodeRagdollComponent(const RagdollComponent& ragdoll);
         static RagdollComponent decodeRagdollComponent(const YAML::Node& node, const RagdollComponent* oldRagdoll = nullptr);
-
-        static std::string actionStateToString(ActionState state);
-        static ActionState stringToActionState(const std::string& str);
 
         static YAML::Node encodeSpriteAnimationComponent(const SpriteAnimationComponent& spriteanim);
         static SpriteAnimationComponent decodeSpriteAnimationComponent(const YAML::Node& node, const SpriteAnimationComponent* oldSpriteanim = nullptr);

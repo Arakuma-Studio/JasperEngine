@@ -13,7 +13,7 @@
 //   list     writes DIR/reports.txt: "abnormal <0|1>", "last <id|->", then "<id> <kind> <handled>"
 //   where    writes the reports directory install resolved to DIR/where.txt (DIR may be relative)
 //   ring     logs 300 lines, writes the crash ring to DIR/ring.txt
-//   hang     starts the watchdog (200 ms) and stalls the main thread for 700 ms in a phase
+//   hang     stalls the main thread under a watchdog with a controlled clock
 //   savegame_loop  writes a 4 MiB SaveGame slot (DIR/saves/slot1) again and again until killed
 //            (SaveGameKillSlow); JASPER_SAVEGAME_INPLACE=1 rewrites one file in place instead,
 //            the red control of that test
@@ -34,6 +34,8 @@
 #include "diag/CrashHandler.h"
 #include "diag/detail/CrashState.h"
 #include "diag/HangWatchdog.h"
+#include "../core/support/AsyncReceipts.h"
+#include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
 #include "save/SaveFormat.h"
 #include "save/SaveGameStore.h"
@@ -55,6 +57,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #if defined(_WIN32)
 #include <windows.h>
@@ -118,7 +121,8 @@ namespace je_crash_test {
     __attribute__((noinline))
 #endif
     void crashTestStall() {
-        std::this_thread::sleep_for(std::chrono::milliseconds(700));
+        // A different thread must capture this frame while the main thread is in it.
+        std::thread(diag::watchdog::poll).join();
         std::atomic_signal_fence(std::memory_order_seq_cst);
     }
 
@@ -208,6 +212,10 @@ int main(int argc, char** argv) {
         savegame::SaveGameStore& store = savegame::SaveGameStore::instance();
         store.setFolder(root / "saves");
         const bool inPlace = std::getenv("JASPER_SAVEGAME_INPLACE") != nullptr;
+#if !defined(_WIN32)
+        // The parent chooses a cut point on the second generation, after one good snapshot.
+        const char* stopAt = argument(argc, argv, "--stop-at");
+#endif
         for (int64_t i = 1;; i++) {
             std::string payload;
             savegame::SaveError error;
@@ -219,13 +227,39 @@ int main(int argc, char** argv) {
                 file.sections.push_back({"main", std::make_shared<const std::string>(std::move(payload))});
                 const std::string bytes = savegame::buildSaveFile(file);
                 std::filesystem::create_directories(root / "saves");
-                std::ofstream(root / "saves" / "slot1.g1.jsave", std::ios::binary | std::ios::trunc)
-                    .write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+                std::ofstream stream(root / "saves" / "slot1.g1.jsave", std::ios::binary | std::ios::trunc);
+#if !defined(_WIN32)
+                if (stopAt && i == 2){
+                    const int chunk = std::atoi(stopAt);
+                    const size_t count = chunk > 0 ? (static_cast<size_t>(chunk) - 1) * io::kWriteChunkSize :
+                                         (std::strcmp(stopAt, "open") == 0 ? 0 : bytes.size());
+                    if (count > bytes.size()) return 3;
+                    stream.write(bytes.data(), static_cast<std::streamsize>(count)).flush();
+                    std::raise(SIGSTOP);
+                    return 3;
+                }
+#endif
+                stream.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
                 continue;
             }
+#if !defined(_WIN32)
+            if (stopAt && i == 2){
+                io::setAtomicFileFaultInjector([stopAt, chunk = std::atoi(stopAt)]
+                    (std::string_view step, const std::filesystem::path&) mutable {
+                    if (step == stopAt || (step == "write" && --chunk == 0)) std::raise(SIGSTOP);
+                    return std::error_code();
+                });
+            }
+#endif
             if (!store.write("slot1", "main", std::move(payload), savegame::WriteOptions(), nullptr).ok()) return 3;
-            store.flush("slot1");
+            if (!store.flush("slot1").ok()) return 3;
             jobs::drainMainQueue();
+#if !defined(_WIN32)
+            if (stopAt && i == 2){
+                if (std::strcmp(stopAt, "published") == 0) std::raise(SIGSTOP);
+                return 3; // missing cut point: let the waiting parent fail
+            }
+#endif
         }
     }
 
@@ -449,17 +483,22 @@ int main(int argc, char** argv) {
     } else if (name == "hang") {
         diag::WatchdogConfig watch;
         watch.thresholdMs = 200;
-        watch.pollMs = 50;
+        uint64_t now = 0;
+        watch.pollMs = 0;
+        watch.clock = [&now]() { return now; };
         watch.product = "jasperengine-crash-test";
         diag::watchdog::start(watch);
+        // On Windows a stack can name this frame only after the symbols have loaded.
+        diag::watchdog::detail::waitForSymbolsForTest(std::chrono::seconds(10));
         diag::heartbeat();
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        diag::watchdog::poll();
+        now += 700'000'000;
         {
             diag::PhaseScope phase("crash-test:stall");
             crashTestStall();
         }
         diag::heartbeat();
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        diag::watchdog::poll();
         diag::watchdog::stop();
     } else {
         std::fprintf(stderr, "jasperengine-crash-test: unknown mode '%s'\n", mode);

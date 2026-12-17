@@ -15,7 +15,6 @@
 #include <fstream>
 #include <iterator>
 #include <string>
-#include <thread>
 
 namespace EngineApiSyncTest_cpp {
 
@@ -85,9 +84,11 @@ TEST_F(EngineApiSync, CopiesTheWantedFilesOnce) {
 TEST_F(EngineApiSync, ReadsWhatChangedOnEitherSide) {
     run();
     // a newer editor's header, and a copy someone edited
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
     writeText(source / "core" / "Engine.h", "// engine, newer and longer\n");
-    writeText(dest / "core" / "Scene.h", "// edited by hand\n");
+    const auto copy = dest / "core" / "Scene.h";
+    const auto stamp = fs::last_write_time(copy);
+    writeText(copy, "// Scene\n");
+    fs::last_write_time(copy, stamp - std::chrono::seconds(2));
     const engineapi::SyncStats stats = run();
     EXPECT_EQ(stats.read, 2);
     EXPECT_EQ(stats.updated, 2);

@@ -399,7 +399,7 @@ TEST(BundleEdits, ARenamedSceneStaysInItsBundle) {
     const BundleRegistry registry(p.project);
     EXPECT_EQ(registry.bundleOfScene(guid), "arcade");
     const BundleEntry* entry = bundles::find(registry.entries(), "arcade");
-    ASSERT_TRUE(entry && entry->readable);
+    ASSERT_TRUE(entry && entry->readable && !entry->definition.scenes.empty());
     EXPECT_EQ(registry.scenePath(entry->definition.scenes.front()), "scenes/Arena.scene");
     EXPECT_TRUE(registry.validate("arcade").empty()) << allMessages(registry.validate("arcade"));
 

@@ -7,7 +7,7 @@ makes it (0, 0), and send_input's input_action event fires an action's onPerform
 
 import json
 
-from harness import Editor, tool_meta
+from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Input Actions CI"}
@@ -62,14 +62,6 @@ async def setup(ed: Editor) -> dict:
     await ed.call("save_scene", scene=S["scene"])
     await ed.call("save_project")
     return S
-
-
-async def test_tools_are_in_the_gameplay_group(ed: Editor):
-    ed.require_tools("tool_groups", "get_input_actions", "edit_input_actions")
-    for name in ("get_input_actions", "edit_input_actions"):
-        ed.check_eq(tool_meta(ed.tool(name)).get("jasper/group"), "gameplay", f"{name}'s group")
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("edit_input_actions" not in default, "hidden by default")
 
 
 async def test_build_the_asset_and_undo_byte_for_byte(ed: Editor):

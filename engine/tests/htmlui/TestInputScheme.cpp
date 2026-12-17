@@ -14,6 +14,8 @@
 #include "compat/DocumentLoader.h"
 #include "input/InputActions.h"
 #include "input/InputScheme.h"
+#include "jobs/JobSystem.h"
+#include "jobs/Primitives.h"
 #include "object/ui/UIDocument.h"
 
 #include <RmlUi/Core/ComputedValues.h>
@@ -25,11 +27,10 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
+#include <initializer_list>
 #include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 using namespace jasperengine;
@@ -67,6 +68,26 @@ namespace {
             EXPECT_TRUE(document.load(path)) << path;
             frames(3);
             return document;
+        }
+
+        void loadForPointerSwitch(std::initializer_list<const char*> paths){
+            // The pointer compiles are detached jobs. Serialize their FIFO lane just for setup
+            // so this event runs after all of them, including the last compile to finish.
+            auto& pool = jobs::system();
+            auto& gate = pool.getGate();
+            const int previous = gate.getMaxOverride();
+            gate.setMaxOverride(1);
+            for (const char* path : paths)
+                load(path);
+            jobs::Event ready;
+            pool.enqueueDetached([&](){ ready.set(); }, jobs::Lane::Background, "input-scheme-ready");
+            if (pool.isSingleThreaded()){
+                while (!ready.isSet())
+                    pool.pump(1.0);
+            }else{
+                ready.wait();
+            }
+            gate.setMaxOverride(previous);
         }
 
         static void frames(int count){
@@ -234,8 +255,7 @@ TEST_F(InputSchemeDocumentTest, HoverFollowsPointer){
     TestSystem::get().touchDevice = true;
     InputSchemeTracker::reset(true);
     const size_t cacheBefore = htmlui::compat::DocumentLoader::cacheSize();
-    load("input-scheme/hover.html");
-    load("input-scheme/plain.html");
+    loadForPointerSwitch({"input-scheme/hover.html", "input-scheme/plain.html"});
     Rml::ElementDocument* hover = findDocument(fixture->getScene(), "scheme-hover");
     Rml::ElementDocument* plain = findDocument(fixture->getScene(), "scheme-plain");
     ASSERT_NE(hover, nullptr);
@@ -249,11 +269,6 @@ TEST_F(InputSchemeDocumentTest, HoverFollowsPointer){
 
     // the mouse's variant is compiled in the background after the load (three compiles: two
     // documents and the variant)
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-    while (htmlui::compat::DocumentLoader::cacheSize() < cacheBefore + 3 && std::chrono::steady_clock::now() < deadline){
-        frames(1);
-        std::this_thread::yield();
-    }
     const size_t prewarmed = htmlui::compat::DocumentLoader::cacheSize();
     ASSERT_EQ(prewarmed, cacheBefore + 3) << "the other pointer's variant was not prewarmed";
 
@@ -296,20 +311,15 @@ TEST_F(InputSchemeDocumentTest, HoverFollowsPointer){
 TEST_F(InputSchemeDocumentTest, SchemeSwitchCost){
     TestSystem::get().touchDevice = true;
     InputSchemeTracker::reset(true);
-    for (int i = 0; i < 3; i++)
-        load("bench/input-scheme.html");
+    const char* path = "bench/input-scheme.html";
+    loadForPointerSwitch({path, path, path});
     ASSERT_EQ(documentCount(fixture->getScene()), 3);
     // the prewarmed variant of the hover query (one document file: one variant)
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
     std::shared_ptr<const htmlui::compat::CompatDocument> compiled =
         htmlui::compat::DocumentLoader::compiledOf(findDocument(fixture->getScene(), "input-scheme bench"));
     ASSERT_TRUE(compiled && compiled->dependsOnPointer);
     htmlui::compat::CompatOptions fine = compiled->options;
     fine.coarsePointer = false;
-    while (!htmlui::compat::DocumentLoader::findCompiled(compiled->sourcePath, fine) && std::chrono::steady_clock::now() < deadline){
-        frames(1);
-        std::this_thread::yield();
-    }
     ASSERT_NE(htmlui::compat::DocumentLoader::findCompiled(compiled->sourcePath, fine), nullptr) << "the other pointer's variant was not prewarmed";
     // the frame after it is in parses both variants' sheets for each document (HtmlUIContext::update)
     frames(1);

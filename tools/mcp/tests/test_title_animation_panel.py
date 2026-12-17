@@ -5,18 +5,20 @@ land in build/shots for a person to look at.
 
 from pathlib import Path
 
-import harness
+import ui_input
 from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Title Animation Panel"}
-TIMEOUT = 600
 
 SHOTS = Path(__file__).resolve().parents[3] / "build" / "shots"
 
 
 async def shot(ed: Editor, name: str) -> bytes:
-    await ed.call("wait", frames=12)
+    for _ in range(4):
+        state = (await ed.call("focus_window", window="title_designer"))["state"]
+        if not state["busy"] and state.get("canvas", {}).get("title_drawn"):
+            break
     data = await ed.screenshot("title_designer", max_width=0)
     SHOTS.mkdir(parents=True, exist_ok=True)
     (SHOTS / name).write_bytes(data)
@@ -42,7 +44,7 @@ async def test_the_strip_opens_with_animations(ed: Editor):
          "keys": [[0, 0], [0.3, 1]], "stagger": {"each": 0.05, "order": "forward"}},
         {"op": "set_marker", "animation": "Intro", "name": "impact", "time": 0.5},
     ])
-    await ed.call("wait", frames=12)
+    await ui_input.frames(ed, 12)
     r = await ed.call("focus_window", window="title_designer", title_designer={"path": path})
     ed.check_eq(r["state"]["panels"]["animation"], True, "the first animation opens it")
     await shot(ed, "title-animation-panel.png")

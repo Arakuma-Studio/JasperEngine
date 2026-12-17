@@ -40,20 +40,22 @@ async def spheres(ed: Editor) -> int:
     # a camera of its own, at the Scene view's start pose (no-camera spec)
     await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", position=[10, 4, 10], select=False,
                   values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
-    S["balls"] = []
-    for i in range(16):
-        # each Model draws its sphere itself (no Preserve Hierarchy, which a new project places with): the
-        # tests set the Mesh of the Model's own GameObject
-        ball = await ed.call("create_entity", scene=scene, type="model", model="assets/models/sphere.gltf", name=f"Ball{i}",
-                             position=[(i % 4) * 2 - 3, 0.5, (i // 4) * 2 - 3], select=False,
-                             values={"model": {"preserveHierarchy": False}})
-        S["balls"].append(ball["entity_id"])
+    # Each Model draws its own sphere so the tests can set its Mesh.
+    batch = await ed.batch([
+        ("create_entity", {"scene": scene, "type": "model", "model": "assets/models/sphere.gltf", "name": f"Ball{i}",
+                           "position": [(i % 4) * 2 - 3, 0.5, (i // 4) * 2 - 3], "select": False,
+                           "values": {"model": {"preserveHierarchy": False}}})
+        for i in range(16)
+    ])
+    ed.check_eq(batch["succeeded"], 16, "every sphere was created")
+    S["balls"] = [row["structured"]["entity_id"] for row in batch["results"]]
     await ed.call("create_entity", scene=scene, type="plane", name="Floor", scale=[20, 1, 20], select=False)
     # a still scene's cached shadow slots draw nothing, and settled() waits for a still scene
     lights = harness.find_entities(await ed.call("find_entities", scene=scene, component="light"))
     await ed.call("set_properties", scene=scene, entity=harness.entity_id_of(lights[0]),
                   values={"light": {"shadowUpdateMode": "every_frame"}})
-    await ed.call("wait", frames=30)
+    # The Scene capture waits for all 16 model loads before the Play tests edit their meshes.
+    await ed.screenshot("scene", scene=scene, max_width=128)
     S["scene"] = scene
     return scene
 
@@ -109,7 +111,7 @@ async def test_new_counters(ed: Editor):
 async def test_gpu_instancing_setting(ed: Editor):
     scene = await spheres(ed)
     got = await ed.call("get_project_settings", keys=["graphics.gpu_instancing"])
-    ed.check("gpu_instancing" in str(got), f"the key is listed: {got}")
+    ed.check(got["settings"]["graphics.gpu_instancing"] is True, f"GPU instancing starts enabled: {got}")
 
     await ed.call("set_project_settings", values={"graphics.gpu_instancing": False})
     await ed.call("play", action="start", scene=scene)
@@ -125,23 +127,21 @@ async def test_gpu_instancing_setting(ed: Editor):
     # undoable (undo scope project), back on
     await ed.call("undo", scope="project")
     got = await ed.call("get_project_settings", keys=["graphics.gpu_instancing"])
-    ed.check("True" in str(got) or "true" in str(got), f"undo turned it back on: {got}")
+    ed.check(got["settings"]["graphics.gpu_instancing"] is True, f"undo turned it back on: {got}")
     ed.check("gpuInstancing" not in (ed.project / "project.yaml").read_text(), "the default is not written")
 
 
 async def test_mesh_opt_out(ed: Editor):
     scene = await spheres(ed)
     balls = S["balls"]
-    for ball in balls:
-        await ed.call("set_properties", scene=scene, entity=ball, values={"mesh": {"allowGpuInstancing": False}})
+    await ed.call("set_properties", scene=scene, entities=balls, values={"mesh": {"allowGpuInstancing": False}})
     await ed.call("play", action="start", scene=scene)
     try:
         stats = await settled(ed)
     finally:
         await ed.call("play", action="stop")
     ed.check_eq(stats["instanced_draws"], 0, "a Mesh that does not allow it draws alone")
-    for ball in balls:
-        await ed.call("set_properties", scene=scene, entity=ball, values={"mesh": {"allowGpuInstancing": True}})
+    await ed.call("set_properties", scene=scene, entities=balls, values={"mesh": {"allowGpuInstancing": True}})
 
 
 async def culling_scene(ed: Editor) -> int:
@@ -256,13 +256,11 @@ async def test_render_budget_counts_instanced_draws(ed: Editor):
     mobile scene without a project budget is held to the default one (#593: every submesh counted
     as its own draw, and no budget at all refused the check)"""
     scene = await spheres(ed)
-    # the editor's Scene view builds the spheres' instancing variants as it draws them
-    for _ in range(30):
-        r = await ed.call("check_render_budgets", scene=scene, platform="mobile", timeout=600)
-        values = r["values"]
-        if values["draw_calls"] < values["draw_calls_without_instancing"]:
-            break
-        await ed.call("wait", frames=10)
+    # Culling can still be frontmost. Draw Spheres again to build the instancing
+    # variants after the Mesh opt-out test. The budget reads them without drawing.
+    await ed.screenshot("scene", scene=scene, max_width=128)
+    r = await ed.call("check_render_budgets", scene=scene, platform="mobile", timeout=600)
+    values = r["values"]
     ed.check(r["ok"] and r["budget_source"] == "default", f"the default mobile budget, met: {r}")
     ed.check_eq((r["budgets"]["triangles"], r["budgets"]["draw_calls"]), (300000, 150), "the default's figures")
     ed.check(values["draw_calls_without_instancing"] >= 17, f"16 spheres and the floor apart: {values}")
@@ -348,7 +346,6 @@ async def test_render_cost_draw_mode(ed: Editor):
     await ed.call("open_scene", scene=scene)
     try:
         await ed.call("set_scene_camera", scene=scene, display={"draw_mode": "shaded"})
-        await ed.call("wait", frames=5)
         shaded = await ed.call_raw("screenshot", {"view": "scene", "scene": scene, "max_width": 640})
         ed.check(not shaded.is_error and shaded.images, shaded.text)
         for metric in ("draws", "triangles", "shadow_draws"):
@@ -356,7 +353,6 @@ async def test_render_cost_draw_mode(ed: Editor):
             ed.check_eq(r["display"]["draw_mode"], "render_cost")
             ed.check_eq(r["display"]["render_cost_metric"], metric)
         await ed.call("set_scene_camera", scene=scene, display={"render_cost_metric": "triangles"})
-        await ed.call("wait", frames=10)
         cost = await ed.call_raw("screenshot", {"view": "scene", "scene": scene, "max_width": 640})
         ed.check(not cost.is_error and cost.images, cost.text)
         w, h, a = pngdiff.decode(shaded.images[0][0])

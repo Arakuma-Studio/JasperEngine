@@ -31,6 +31,7 @@
 #include "script/DataAsset.h"
 #include "script/LuaContentViews.h"
 #include "support/AllocationCounter.h"
+#include "support/JobsTestUtil.h"
 #include "texture/CookedTextures.h"
 #include "thread/MainThreadQueue.h"
 #include "thread/ResourceProgress.h"
@@ -50,7 +51,6 @@
 #include <memory>
 #include <random>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace BundleRuntimeTest_cpp {
@@ -195,17 +195,10 @@ namespace {
         return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     }
 
-    // the frames of a running game, as far as a mount sees them: what jobs::postToMain queued (the
-    // start of a frame), then MainThreadQueue (before onUpdate); false when `done` never held
-    bool pumpUntil(const std::function<bool()>& done) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-        while (!done()) {
-            if (std::chrono::steady_clock::now() > deadline) return false;
-            jobs::drainMainQueue();
-            MainThreadQueue::drain();
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        return true;
+    // A verified mount applies at frame start and calls back before onUpdate.
+    void advanceMountFrame() {
+        jobs::drainMainQueue();
+        MainThreadQueue::drain();
     }
 
     BundleMountOptions whenMountedOption() {
@@ -558,15 +551,14 @@ TEST_F(BundleRuntimeTest, MountCallsBackOnTheMainThreadQueue) {
     writeBundle("later.jbundle", spec("later", 200, {{"assets/later.txt", "later"}}));
     bool called = false;
     BundleMountResult got;
+    testsupport::SingleBackgroundSlot background;
     Bundles::mount("data://bundles/later.jbundle", {}, [&](const BundleMountResult& result) {
         called = true;
         got = result;
     });
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (!called && std::chrono::steady_clock::now() < deadline) {
-        MainThreadQueue::drain();
-        if (!called) std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
+    background.drain();
+    EXPECT_FALSE(called);
+    MainThreadQueue::drain();
     ASSERT_TRUE(called);
     EXPECT_FALSE(got.error) << got.error.message;
     EXPECT_EQ(content("asset://later.txt"), "later");
@@ -578,10 +570,9 @@ TEST_F(BundleRuntimeTest, MountCallsBackOnTheMainThreadQueue) {
         called = true;
         got = result;
     });
-    while ((!called || !refused) && std::chrono::steady_clock::now() < deadline) {
-        MainThreadQueue::drain();
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
+    background.drain();
+    MainThreadQueue::drain();
+    EXPECT_TRUE(called);
     EXPECT_TRUE(refused) << "a file that is not there cannot be opened";
     EXPECT_EQ(got.error.code, "not_in_bundle_directory");
 }
@@ -1058,21 +1049,19 @@ TEST_F(BundleRuntimeTest, WhenMountedWaitsUntilNoLoadIsInFlight) {
 
     bool called = false;
     BundleMountResult got;
+    testsupport::SingleBackgroundSlot background;
     Bundles::mount("data://bundles/base.jbundle", whenMountedOption(), [&](const BundleMountResult& result) {
         called = true;
         got = result;
     });
-    // verified, then asked again at the start of each frame while the texture loads
-    int waitingFrames = 0;
-    EXPECT_TRUE(pumpUntil([&]() {
-        if (jobs::mainQueueSize() > 0) waitingFrames++;
-        return called || waitingFrames >= 20;
-    }));
+    background.drain();
+    for (int frame = 0; frame < 20 && !called; ++frame) advanceMountFrame();
     EXPECT_FALSE(called);
     EXPECT_EQ(content("asset://menu.txt"), "embedded");
 
     ResourceProgress::completeBuild(kBuild);
-    ASSERT_TRUE(pumpUntil([&]() { return called; }));
+    advanceMountFrame();
+    ASSERT_TRUE(called);
     EXPECT_FALSE(got.error) << got.error.message;
     EXPECT_EQ(got.status, "active");
     EXPECT_EQ(content("asset://menu.txt"), "newer");
@@ -1083,7 +1072,7 @@ TEST_F(BundleRuntimeTest, WhenMountedWaitsUntilNoLoadIsInFlight) {
 TEST_F(BundleRuntimeTest, WhenMountedFallsBackToTheNextStartWhenALoadDoesNotEnd) {
     SceneManager::clearAll();
     makeBuild({{"assets/menu.txt", "embedded"}});
-    applyWaitSeconds = 0.05;
+    applyWaitSeconds = 0.0; // the load is still in flight at the first opportunity to apply
     startBundles();
     TestBundleSpec newer = spec("base", 500, {{"assets/menu.txt", "newer"}});
     newer.manifest = baseManifest(500);
@@ -1093,12 +1082,16 @@ TEST_F(BundleRuntimeTest, WhenMountedFallsBackToTheNextStartWhenALoadDoesNotEnd)
 
     bool called = false;
     BundleMountResult got;
+    testsupport::SingleBackgroundSlot background;
     Bundles::mount("data://bundles/base.jbundle", whenMountedOption(), [&](const BundleMountResult& result) {
         called = true;
         got = result;
     });
-    const bool answered = pumpUntil([&]() { return called; });
+    background.drain();
+    advanceMountFrame();
+    const bool answered = called;
     ResourceProgress::completeBuild(kBuild);
+    if (!answered) advanceMountFrame(); // release a wrongly deferred callback before its captures die
     ASSERT_TRUE(answered);
     EXPECT_EQ(got.error.code, "restart_required");
     EXPECT_NE(got.error.message.find("models/huge.glb"), std::string::npos) << got.error.message;
@@ -1302,7 +1295,8 @@ TEST_F(BundleRuntimeTest, UnlockingWhenMountedAppliesTheCopiesItReplacesAtTheNex
     EXPECT_FALSE(now.error) << now.error.message;
     EXPECT_TRUE(now.applies.empty());
     EXPECT_EQ(content("asset://vip.txt"), "vip only");
-    ASSERT_TRUE(pumpUntil([&]() { return called; }));
+    advanceMountFrame();
+    ASSERT_TRUE(called);
     EXPECT_TRUE(got.replaced.empty());
     EXPECT_EQ(content("asset://shared.txt"), "embedded");
 
@@ -1317,7 +1311,8 @@ TEST_F(BundleRuntimeTest, UnlockingWhenMountedAppliesTheCopiesItReplacesAtTheNex
     EXPECT_EQ(now.applies, "next_frame");
     EXPECT_EQ(content("asset://vip.txt"), "vip only");
     EXPECT_EQ(content("asset://shared.txt"), "embedded") << "replacing what is served waits for the safe point";
-    ASSERT_TRUE(pumpUntil([&]() { return called; }));
+    advanceMountFrame();
+    ASSERT_TRUE(called);
     EXPECT_FALSE(got.error) << got.error.message;
     EXPECT_EQ(got.status, "active");
     EXPECT_EQ(got.replaced, (std::vector<std::string>{"assets/shared.txt"}));

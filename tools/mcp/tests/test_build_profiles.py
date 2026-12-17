@@ -19,6 +19,7 @@ from pathlib import Path
 
 import build_cache
 import harness
+import ui_input
 from harness import Editor, skip
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -287,17 +288,20 @@ async def test_active_profile_in_play(ed: Editor):
     await ed.call("edit_build_profile", action="delete", name="Demo")
 
 
+async def wait_dialog(ed: Editor, title: str) -> dict:
+    for _ in range(40):
+        dialog = (await ed.call("editor_status")).get("dialog")
+        if dialog and dialog.get("title") == title:
+            return dialog
+        await ui_input.frames(ed)
+    ed.fail(f"expected {title}, got {dialog}")
+
+
 async def test_build_settings_profile_pane(ed: Editor):
     """AC14: Add Build Profile, a Store Title over 30 (the counter's warning), Switch Profile, in Build Settings"""
     await setup(ed)
     await ed.call("run_command", id="file.buildSettings")
-    d = None
-    for _ in range(40):
-        d = (await ed.call("editor_status")).get("dialog")
-        if d and d.get("title") == "Build Settings":
-            break
-        await asyncio.sleep(0.25)
-    ed.check(d and d.get("title") == "Build Settings", f"Build Settings opens: {d}")
+    await wait_dialog(ed, "Build Settings")
     try:
         await ed.call("respond_dialog", values={"new_profile_name": "Pane Demo", "new_profile_platform": "Android"})
         r = await ed.call("respond_dialog", choice="add_build_profile")
@@ -587,13 +591,7 @@ async def test_build_settings_bundles_pane(ed: Editor):
     so, Create Key refuses a secret key file inside the project, and makes the key with one outside it"""
     await bundle_setup(ed)
     await ed.call("run_command", id="file.buildSettings")
-    d = None
-    for _ in range(40):
-        d = (await ed.call("editor_status")).get("dialog")
-        if d and d.get("title") == "Build Settings":
-            break
-        await asyncio.sleep(0.25)
-    ed.check(d and d.get("title") == "Build Settings", f"Build Settings opens: {d}")
+    await wait_dialog(ed, "Build Settings")
     file = ed.project / BUNDLES / "pane-bonus.bundle"
     try:
         # selecting a bundle opens the Bundles tab, where Add Bundle is
@@ -609,13 +607,7 @@ async def test_build_settings_bundles_pane(ed: Editor):
         ed.check_in("No signing key: bundles cannot be exported", (await ed.call("editor_status"))["dialog"]["message"])
         await ed.check_error("respond_dialog", choice="ok", contains="Build Bundle is greyed out")
         await ed.call("respond_dialog", choice="create_key")
-        d = None
-        for _ in range(20):
-            d = (await ed.call("editor_status")).get("dialog")
-            if d and d.get("title") == "Create Bundle Signing Key":
-                break
-            await asyncio.sleep(0.25)
-        ed.check(d and d.get("title") == "Create Bundle Signing Key", f"Create Key asks where to save: {d}")
+        d = await wait_dialog(ed, "Create Bundle Signing Key")
         ed.check_in("never accept another bundle", json.dumps(d), "the warning of R27")
         await ed.check_error("respond_dialog", values={"secret_key_file": str(ed.project / "bundle.jbundlekey")}, choice="ok",
                              contains="outside the project")
@@ -623,13 +615,7 @@ async def test_build_settings_bundles_pane(ed: Editor):
         await ed.call("respond_dialog", values={"secret_key_file": str(ed.scratch.root / "pane-keys" / "game.jbkey")}, choice="ok")
         ed.check((ed.project / "EditorSettings" / "BundleSigning.yaml").is_file(), "Create Key listed the public key")
         ed.check((ed.scratch.root / "pane-keys" / "game.jbkey").is_file(), "and wrote the secret where it was asked to")
-        d = None
-        for _ in range(20):
-            d = (await ed.call("editor_status")).get("dialog")
-            if d and d.get("title") == "Build Settings":
-                break
-            await asyncio.sleep(0.25)
-        ed.check(d and d.get("title") == "Build Settings", f"back in Build Settings: {d}")
+        d = await wait_dialog(ed, "Build Settings")
         ed.check("No signing key" not in d.get("message", ""), f"with a key the pane no longer says there is none: {d}")
     finally:
         await ed.call("respond_dialog", choice="cancel")
@@ -973,13 +959,7 @@ async def test_bundle_play_trace(ed: Editor):
         ed.check("play_trace_missing" not in base, f"the menu opened nothing base lacks: {base}")
 
         await ed.call("run_command", id="file.buildSettings")
-        d = None
-        for _ in range(40):
-            d = (await ed.call("editor_status")).get("dialog")
-            if d and d.get("title") == "Build Settings":
-                break
-            await asyncio.sleep(0.25)
-        ed.check(d and d.get("title") == "Build Settings", f"Build Settings opens: {d}")
+        await wait_dialog(ed, "Build Settings")
         try:
             await ed.call("respond_dialog", values={"bundle": "bonus"})
             await ed.call("respond_dialog", choice=f"bundle_add_to_extra_paths_{index}")

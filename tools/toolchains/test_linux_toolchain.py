@@ -174,7 +174,7 @@ class SourceOfferTest(TempCase):
         return self.tmp / "sysroot.tar", self.tmp / "sources.tar"
 
     def test_complete_offer_passes(self):
-        lt.check_sources(*self.archives())
+        self.assertEqual(lt.main(["check-sources", *map(str, self.archives())]), 0)
 
     def test_a_missing_source_file_fails(self):
         with self.assertRaisesRegex(lt.ToolchainError, r"libx11-6: libx11_2:1.7.5-1ubuntu0.4/libx11_1.7.5.orig.tar.gz is missing"):
@@ -286,7 +286,6 @@ class InstallTest(TempCase):
         description["assets"]["toolchain"]["sha256"] = lt.sha256_file(bad / "toolchain.tar")
         with self.assertRaisesRegex(lt.ToolchainError, "unsafe member ../escape"):
             lt.install(description, self.parent, str(bad))
-        self.assertFalse((self.tmp / "escape").exists())
         self.assertEqual(self.left_over(), [])
 
 

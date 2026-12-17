@@ -26,6 +26,7 @@
 #include "component/ScaleTracksComponent.h"
 #include "component/Transform.h"
 #include "component/TranslateTracksComponent.h"
+#include "jobs/Primitives.h"
 #include "object/Model.h"
 #include "pool/ModelPool.h"
 #include "subsystem/MeshSystem.h"
@@ -34,7 +35,6 @@
 #include "tiny_gltf.h"
 
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -742,26 +742,13 @@ TEST(ModelSubClips, FindAnimationDoesNotWaitForAnotherModelsLoad){
     EXPECT_EQ(component.animationClipNames, (std::vector<std::string>{"Walk", "Idle", "Animation 2", "Wave", "Wave 2"}));
     const std::vector<Entity> animations = component.animations;
 
-    // a loader thread holds the lock (as MeshSystem::loadGLTF of a pooled model does) until released
-    std::atomic<bool> locked{false};
-    std::atomic<bool> release{false};
-    std::thread loader([&](){
-        std::lock_guard<std::recursive_mutex> lock(MeshSystem::getPooledGLTFMutex());
-        locked = true;
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        while (!release && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    });
-    while (!locked) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    const auto start = std::chrono::steady_clock::now();
-    const Entity wave2 = model.findAnimation("Wave 2").getEntity();
-    model.playAnimation("Walk", 0.0f);
-    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    release = true;
-    loader.join();
-    EXPECT_EQ(wave2, animations[4]);
-    const ActionComponent& walk = scene.getComponent<ActionComponent>(animations[0]);
-    EXPECT_TRUE(walk.startTrigger || walk.state == ActionState::Running);
-    EXPECT_LT(seconds, 5.0) << "the lookups waited for the loader's lock";
+    {
+        animtest::PooledLockHolder loader;
+        EXPECT_EQ(model.findAnimation("Wave 2").getEntity(), animations[4]);
+        model.playAnimation("Walk", 0.0f);
+        const ActionComponent& walk = scene.getComponent<ActionComponent>(animations[0]);
+        EXPECT_TRUE(walk.startTrigger || walk.state == ActionState::Running);
+    }
 
     // the names go with the parse
     scene.getSystem<MeshSystem>()->destroyModel(scene.getComponent<ModelComponent>(model.getEntity()));
@@ -911,56 +898,57 @@ TEST(ModelSubClips, ConcurrentBuildsAgree){
         EXPECT_EQ(failures.load(), 0) << "private parses";
     }
 
-    const int rounds = 12;
-    std::vector<std::string> copies(rounds);
-    std::atomic<int> current{-1};
-    std::atomic<bool> stop{false};
+    // Each builder sees the private file before we pool it. For each pooled read, hold
+    // the glTF mutex with the buffers out until all builders have seen the pooled entry.
+    constexpr int rounds = 12, builders = 6, cycles = 5;
     std::atomic<int> failures{0};
-    std::atomic<int> pooledBuilds{0};
     std::vector<std::thread> threads;
-    for (int t = 0; t < 6; t++){
+    std::string modelPath;
+    jobs::Semaphore begin[builders], ready, complete;
+    for (int t = 0; t < builders; ++t){
         threads.emplace_back([&, t](){
             size_t i = (size_t)t;
-            while (!stop){
-                int round = current.load();
-                if (round < 0){
-                    std::this_thread::yield();
-                    continue;
+            for (int round = 0; round < rounds; ++round){
+                for (int phase = 0; phase <= cycles; ++phase){
+                    begin[t].acquire();
+                    const bool pooled = (bool)ModelPool::getGLTF(MeshSystem::getModelFilenameKey(modelPath));
+                    if (pooled != (phase > 0)) failures++;
+                    ready.release();
+                    if (!buildMatches(modelPath, i++ % heroClips.size())) failures++;
+                    complete.release();
                 }
-                const std::string& model = copies[round];
-                const bool pooled = (bool)ModelPool::getGLTF(MeshSystem::getModelFilenameKey(model));
-                if (!buildMatches(model, i++ % heroClips.size())) failures++;
-                if (pooled) pooledBuilds++;
             }
         });
     }
-    for (int round = 0; round < rounds; round++){
-        copies[round] = copyFixture("hero_animated.gltf");
-        current = round;
-        // let the builders start on the private parse, then pool the copy under them
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    auto startReaders = [&](){
+        for (auto& reader : begin) reader.release();
+        for (int t = 0; t < builders; ++t) ready.acquire();
+    };
+    auto joinReaders = [&](){
+        for (int t = 0; t < builders; ++t) complete.acquire();
+    };
+    for (int round = 0; round < rounds; ++round){
+        modelPath = copyFixture("hero_animated.gltf");
+        startReaders();
         Scene scene;
         Model model(&scene);
-        if (!scene.getSystem<MeshSystem>()->loadGLTF(model.getEntity(), copies[round], false, true, false)) failures++;
-        // a writer that keeps loadGLTF's rule (the pooled model changes only under the mutex) and
-        // whose change a reader without the mutex would see: the buffers are gone for a moment
-        std::shared_ptr<tinygltf::Model> pooled = ModelPool::getGLTF(MeshSystem::getModelFilenameKey(copies[round]));
+        if (!scene.getSystem<MeshSystem>()->loadGLTF(model.getEntity(), modelPath, false, true, false)) failures++;
+        joinReaders();
+        auto pooled = ModelPool::getGLTF(MeshSystem::getModelFilenameKey(modelPath));
         if (!pooled) failures++;
-        for (int cycle = 0; pooled && cycle < 5; cycle++){
+        for (int cycle = 0; cycle < cycles; ++cycle){
             {
                 std::lock_guard<std::recursive_mutex> lock(MeshSystem::getPooledGLTFMutex());
                 std::vector<tinygltf::Buffer> buffers;
-                buffers.swap(pooled->buffers);
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                buffers.swap(pooled->buffers);
+                if (pooled) buffers.swap(pooled->buffers);
+                startReaders();
+                if (pooled) buffers.swap(pooled->buffers);
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            joinReaders();
         }
     }
-    stop = true;
     for (std::thread& thread : threads) thread.join();
     EXPECT_EQ(failures.load(), 0);
-    EXPECT_GT(pooledBuilds.load(), 0) << "some builds read the pooled parse";
 }
 
 // The node paths against the entities loadGLTF builds, on a hierarchy that is not trivially

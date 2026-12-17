@@ -13,13 +13,13 @@
 #include "AnimTestEnvironment.h"
 
 #include "Engine.h"
+#include "jobs/JobSystem.h"
 #include "animation/AnimationClip.h"
 #include "animation/AnimationClipIO.h"
 #include "pool/AnimationClipPool.h"
 #include "pool/AnimationClipPoolTesting.h"
 
 #include <atomic>
-#include <chrono>
 #include <map>
 #include <mutex>
 #include <set>
@@ -330,30 +330,9 @@ TEST_F(ClipPool, InvalidateDuringAnInFlightLoadIsNotCached){
 
 namespace {
 
-    struct AsyncLoadingOn{
-        AsyncLoadingOn(): was(Engine::isAsyncLoading()){ Engine::setAsyncLoading(true); }
-        ~AsyncLoadingOn(){
-            Engine::setAsyncLoading(was);
-            setAnimationClipPoolTestHooks(AnimationClipPoolTestHooks());
-        }
-        bool was;
-    };
-
     // over pollOrLoad's limit for a load in the call, and the same clip
     std::string largeClipText(float x){
         return clipPoolClipText(x) + std::string(70000, ' ');
-    }
-
-    std::shared_ptr<const AnimationClip> clipPoolPollUntilDone(const std::string& path, std::string* error = nullptr){
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        bool loading = true;
-        std::shared_ptr<const AnimationClip> clip;
-        while (loading && std::chrono::steady_clock::now() < until){
-            clip = AnimationClipPool::pollOrLoad(path, loading, error);
-            if (loading) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        EXPECT_FALSE(loading) << path << " still building";
-        return clip;
     }
 
 }
@@ -369,14 +348,14 @@ TEST_F(ClipPool, PollOrLoadParsesAnimOnAWorker){
     sync.reset();
     AnimationClipPool::clear();
 
-    AsyncLoadingOn async;
-    std::atomic<bool> release{false};
+    animtest::AsyncClipLoads async;
+    jobs::Event release;
+    const auto caller = std::this_thread::get_id();
     std::thread::id builtOn;
     AnimationClipPoolTestHooks hooks;
     hooks.beforeInsert = [&](const std::string&){
         builtOn = std::this_thread::get_id();
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-        while (!release && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (builtOn != caller) release.wait();
     };
     setAnimationClipPoolTestHooks(hooks);
     bool loading = false;
@@ -385,8 +364,8 @@ TEST_F(ClipPool, PollOrLoadParsesAnimOnAWorker){
     EXPECT_TRUE(loading) << "the call does not parse";
     EXPECT_FALSE(AnimationClipPool::pollOrLoad(p("async.anim"), loading, &error));
     EXPECT_TRUE(loading) << "one job, polled";
-    release = true;
-    std::shared_ptr<const AnimationClip> clip = clipPoolPollUntilDone(p("async.anim"), &error);
+    release.set();
+    std::shared_ptr<const AnimationClip> clip = async.load(p("async.anim"), &error);
     setAnimationClipPoolTestHooks(AnimationClipPoolTestHooks());
     ASSERT_TRUE(clip) << error;
     EXPECT_NE(builtOn, std::this_thread::get_id()) << "parsed on a worker";
@@ -402,11 +381,11 @@ TEST_F(ClipPool, PollOrLoadParsesAnimOnAWorker){
     EXPECT_FALSE(AnimationClipPool::getOrLoad(p("broken.anim"), &syncError));
     Engine::setAsyncLoading(true);
     std::string asyncError;
-    EXPECT_FALSE(clipPoolPollUntilDone(p("broken.anim"), &asyncError));
+    EXPECT_FALSE(async.load(p("broken.anim"), &asyncError));
     EXPECT_EQ(asyncError, syncError);
     EXPECT_FALSE(syncError.empty());
     animtest::writeAsset(p("broken.anim"), largeClipText(4));
-    EXPECT_TRUE(clipPoolPollUntilDone(p("broken.anim")));
+    EXPECT_TRUE(async.load(p("broken.anim")));
 
     // a small file and a missing one: in the call, with no job and no frame's wait
     animtest::writeAsset(p("small.anim"), clipPoolClipText(6));
@@ -421,7 +400,7 @@ TEST_F(ClipPool, PollOrLoadParsesAnimOnAWorker){
 // AC7 (R16): no threads (web without pthreads): the same clip in the call, on the calling thread
 TEST_F(ClipPool, PollOrLoadWithoutThreadsLoadsInTheCall){
     animtest::writeAsset(p("nothreads.anim"), largeClipText(5));
-    AsyncLoadingOn async;
+    animtest::AsyncClipLoads async;
     std::thread::id builtOn;
     AnimationClipPoolTestHooks hooks;
     hooks.singleThreaded = [](){ return true; };
@@ -450,39 +429,37 @@ TEST_F(ClipPool, PollOrLoadWithoutThreadsLoadsInTheCall){
 // of a finished job does not keep a clip alive that its users released
 TEST_F(ClipPool, PollOrLoadInvalidateAndRelease){
     animtest::writeAsset(p("flight.anim"), largeClipText(1));
-    AsyncLoadingOn async;
-    std::atomic<int> stage{0};
+    animtest::AsyncClipLoads async;
+    jobs::Event ready, release;
+    bool parsed = false;
     AnimationClipPoolTestHooks hooks;
     hooks.beforeInsert = [&](const std::string&){
-        if (stage == 0){
-            stage = 1;
-            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-            while (stage == 1 && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
+        if (!jobs::isWorker()) return;
+        parsed = true;
+        ready.set();
+        release.wait();
     };
     setAnimationClipPoolTestHooks(hooks);
     bool loading = false;
     EXPECT_FALSE(AnimationClipPool::pollOrLoad(p("flight.anim"), loading));
     EXPECT_TRUE(loading);
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (stage == 0 && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    ASSERT_EQ(stage, 1) << "the worker parsed";
+    if (loading){
+        // A failed parse must wake us too. The marker cannot pass a worker parked in beforeInsert.
+        jobs::enqueueDetached([&]{ ready.set(); }, jobs::Lane::Background, "clip-parse-failed");
+        ready.wait();
+    }
+    EXPECT_TRUE(parsed) << "the worker parsed";
     animtest::writeAsset(p("flight.anim"), largeClipText(2));
     AnimationClipPool::invalidate(p("flight.anim"));
-    stage = 2;
-    std::shared_ptr<const AnimationClip> clip = clipPoolPollUntilDone(p("flight.anim"));
+    release.set();
+    std::shared_ptr<const AnimationClip> clip = async.load(p("flight.anim"));
     setAnimationClipPoolTestHooks(AnimationClipPoolTestHooks());
     ASSERT_TRUE(clip);
     EXPECT_FLOAT_EQ(endX(clip), 2.0f) << "the file after the invalidate";
 
     std::weak_ptr<const AnimationClip> weak = clip;
     clip.reset();
-    // the finished job's own references go when it returns
-    const auto freed = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (!weak.expired() && std::chrono::steady_clock::now() < freed){
-        AnimationClipPool::clearUnused();
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
+    AnimationClipPool::clearUnused();
     EXPECT_TRUE(weak.expired()) << "nothing but the pool held it";
 }
 
@@ -491,7 +468,9 @@ TEST_F(ClipPool, PollOrLoadInvalidateAndRelease){
 // SoundPool flake, #1191)
 TEST_F(ClipPool, AClipPolledFromItsJobIsNotHeldByIt){
     animtest::writeAsset(p("taken.anim"), largeClipText(4));
-    AsyncLoadingOn async;
+    animtest::AsyncClipLoads async;
+    // Keep the first poll pending until we own a second handle, even on a fast worker.
+    testsupport::WorkerBlocker hold(jobs::system(), jobs::Lane::Background);
     AnimationClipPoolTestHooks hooks;
     hooks.singleThreaded = [](){ return false; };
     setAnimationClipPoolTestHooks(hooks);
@@ -501,8 +480,10 @@ TEST_F(ClipPool, AClipPolledFromItsJobIsNotHeldByIt){
     // the worker that has not let go yet: a second handle of the job, finished
     jobs::TaskRef late = animationClipPoolPendingLoad(p("taken.anim"));
     ASSERT_TRUE(late.isValid());
+    hold.unblock();
     late.wait();
-    std::shared_ptr<const AnimationClip> clip = clipPoolPollUntilDone(p("taken.anim"));
+    std::shared_ptr<const AnimationClip> clip = AnimationClipPool::pollOrLoad(p("taken.anim"), loading);
+    EXPECT_FALSE(loading);
     ASSERT_TRUE(clip);
     std::weak_ptr<const AnimationClip> weak = clip;
     clip.reset();

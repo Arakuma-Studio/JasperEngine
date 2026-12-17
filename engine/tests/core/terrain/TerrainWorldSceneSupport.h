@@ -7,6 +7,7 @@
 // A cooked Terrain World on disk and a scene running it, pumped by hand (T4's streaming tests and
 // the Simulation Culling ground rule's, TerrainWorldResidencyTest.cpp).
 
+#include "TerrainTestJobs.h"
 #include "TerrainWorldTestSupport.h"
 
 #include "Scene.h"
@@ -14,7 +15,6 @@
 #include "component/TerrainComponent.h"
 #include "component/TerrainWorldComponent.h"
 #include "component/Transform.h"
-#include "jobs/JobSystem.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "subsystem/TerrainWorldSystem.h"
 
@@ -22,10 +22,8 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <filesystem>
 #include <fstream>
-#include <thread>
 #include <vector>
 
 namespace terrainworldtest {
@@ -76,6 +74,7 @@ namespace terrainworldtest {
         jasperengine::test::TempDir files;
         Scene scene;
         Entity entity = NULL_ENTITY;
+        double now = 0.0;
 
         explicit WorldScene(int low = -2, int high = 1) {
             writeCookedWorld(files.path() / "World.terrainworld", low, high);
@@ -96,14 +95,16 @@ namespace terrainworldtest {
             return made;
         }
 
-        // pumps (with the jobs' pump for 0 workers) until the condition holds; false at the timeout
+        void pump(double dt = 1.0 / 60.0) {
+            drainTerrainJobs();
+            now += dt;
+            scene.getSystem<TerrainWorldSystem>()->pump(now);
+        }
+
         template<typename F>
-        bool pumpUntil(F&& condition, double seconds = 20.0) {
-            const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
-            while (std::chrono::steady_clock::now() < until) {
-                if (jasperengine::jobs::hasSystem() && jasperengine::jobs::system().isSingleThreaded()) jasperengine::jobs::system().pump(4.0);
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
-                scene.getSystem<TerrainWorldSystem>()->pump(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+        bool pumpUntil(F&& condition) {
+            for (int frame = 0; frame < 20 * 60; frame++) {
+                pump();
                 if (condition()) return true;
             }
             return false;

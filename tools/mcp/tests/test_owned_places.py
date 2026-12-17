@@ -4,7 +4,6 @@ editor's own internal writers opt in. Probes: importing/writing over project.yam
 .jasperengine/.git/.trash (incl. via /proc/self/root), run_build of an arbitrary program, a project
 created nested inside another, build settings slipped in through build.yaml, and crafted roots."""
 
-import asyncio
 import hashlib
 import os
 import shutil
@@ -13,7 +12,7 @@ from pathlib import Path
 
 import yaml
 
-from harness import Editor, make_native_player, project_player_name, record_built_player, skip, symlinks_permitted
+from harness import Editor, make_native_player, project_player_name, record_built_player, skip
 
 EDITOR = {"create": True, "name": "Owned Places"}
 CI = True
@@ -132,7 +131,7 @@ async def test_run_build_refuses_an_arbitrary_program(ed: Editor):
         forged = {"desktop": dict(entry["desktop"], resolved=str(shell_copy.resolve()))}
         r = await ed.call_raw("write_file", {"path": ".jasperengine/user/runbuild.yaml", "content": yaml.safe_dump(forged)})
         ed.check(r.is_error, f"write runbuild.yaml over MCP: {r.text[:200]}")
-        await asyncio.sleep(1)
+        # Each run_build reply above is final. No detached player was requested.
         ed.check(not (v / "run_build.txt").exists(), "nothing ran")
     finally:
         shutil.rmtree(v, ignore_errors=True)

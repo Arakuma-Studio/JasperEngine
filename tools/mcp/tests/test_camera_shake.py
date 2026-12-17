@@ -229,12 +229,13 @@ async def test_d2_camera_follow_obstacle_avoidance(ed: Editor):
         shots.mkdir(parents=True, exist_ok=True)
         (shots / "camera-follow-obstacle-avoidance-inspector.png").write_bytes(await ed.screenshot("editor", max_width=1600))
         # the wall goes: back out over Recover Time
+        await ed.call("play", action="set", render=False)
         await ed.call("set_runtime_property", entity="Wall", component="transform", property="position", value=[0, 100, 4])
         await ed.call("wait", frames=40)
         runtime = (await runtime_of(ed, "Main Camera", "camerafollow"))["camerafollow"]["runtime"]
         ed.check(runtime["obstructed"] is False and abs(runtime["distance"] - 8) < 0.05, f"back out: {runtime}")
     finally:
-        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
     await ed.call("remove_component", scene=s["scene"], entity=s["camera"], component="camerafollow")
     await ed.call("delete_entities", scene=s["scene"], entities=["Wall"])
 

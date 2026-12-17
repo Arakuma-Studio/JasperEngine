@@ -14,7 +14,6 @@ agent surfaces of the new controls.
 import base64
 import json
 import struct
-import time
 import zlib
 
 from harness import Editor
@@ -140,14 +139,8 @@ async def test_instanced_blend_shapes_say_why_they_do_not_draw(ed: Editor):
     await ed.call("add_component", scene=sid, entity=blade, component="instancedmesh")
     await ed.call("set_properties", scene=sid, entity=blade,
                   values={"instancedmesh": {"instances": [{"position": [x, 0, 0]} for x in range(3)]}})
-    start = time.monotonic()
-    said = []
-    while time.monotonic() - start < 60:
-        await ed.call("wait", frames=5)
-        log = await ed.call("read_console", since=cursor, levels=["error"], contains="blend shapes", limit=10)
-        said = [e["message"] for e in log["entries"]]
-        if said:
-            break
+    log = await ed.call("wait_for_log", since=cursor, levels=["error"], contains="blend shapes", timeout_ms=30000)
+    said = [e["message"] for e in log.get("entries", [])]
     ed.check(said, "the Console says why the instanced mesh does not draw")
     for needle in ("ShapedBlade", "16", "Instanced Mesh", "bake"):
         ed.check_in(needle, said[0], "the message names the GameObject and the fix")

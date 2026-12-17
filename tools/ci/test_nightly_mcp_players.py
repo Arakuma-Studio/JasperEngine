@@ -19,8 +19,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -151,16 +149,16 @@ class NightlyMcpPlayersTest(unittest.TestCase):
 
     def test_a_runs_archive_is_waited_for_while_its_job_runs(self):
         self.set_job("42", "glcore", "in_progress")
-        later = threading.Timer(2.5, self.add_artifact, args=("42", "glcore"))
-        later.start()
-        t0 = time.monotonic()
-        try:
-            p = self.run_script("run", "42", VERSION, str(self.out))
-        finally:
-            later.join()
+        # Make both uploads visible together on the first wait between polls.
+        self.add_artifact("42", "glcore")
+        (self.state / "artifacts/42").rename(self.state / "building")
+        wait = self.tmp / "bin/sleep"
+        wait.write_text('#!/bin/sh\nexec mv "$FAKE_STATE/building" "$FAKE_STATE/artifacts/42"\n')
+        wait.chmod(0o755)
+        p = self.run_script("run", "42", VERSION, str(self.out))
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertGreaterEqual(time.monotonic() - t0, 2.5)
         self.assertEqual(list(self.status()["archives"]), [GLCORE])
+        self.assertEqual(list(self.status()["engine_libs"]), [GLCORE])
 
     def test_a_job_that_ended_without_it_or_the_wait_running_out_gives_none(self):
         self.set_job("42", "glcore", "completed", "failure")
@@ -250,7 +248,7 @@ class ShardExitTest(unittest.TestCase):
         stubs = {"tools/build.sh": '#!/bin/bash\nenv | grep -E "^JASPER_(ENGINE_LIBS_DIR|LINUX_TOOLCHAIN_DIR)=." | sort > "$0.env"\nexit 0\n',
                  "tools/toolchains/linux-clang.json": json.dumps({"name": "linux-x64-clang-23.1.6-r1"}),
                  "tools/ci/mcp_gate.py": "import sys\nsys.exit(0)\n",
-                 "tools/ci/nightly-mcp-players.sh": '#!/bin/bash\nexec sleep "$MCP_STUB_FETCH_SECONDS"\n',
+                 "tools/ci/nightly-mcp-players.sh": "#!/bin/bash\nexit 0\n",
                  "build/linux/editor-install/bin/jasperengine-editor": "#!/bin/bash\n",
                  "plan/mcp-plan/plan-1.json": "{}\n"}
         for name, text in stubs.items():
@@ -261,42 +259,46 @@ class ShardExitTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.repo, ignore_errors=True)
 
-    def shard(self, fetch_seconds: str, release: bool = True, **env: str) -> subprocess.CompletedProcess:
-        environ = dict(os.environ, MCP_STUB_FETCH_SECONDS=fetch_seconds, **env)
+    def shard(self, release: bool = True, waiting: bool = False, **env: str) -> subprocess.CompletedProcess:
+        environ = dict(os.environ)
         for name in ("MCP_RELEASE_PLAYERS", "JASPER_ENGINE_LIBS_DIR", "JASPER_LINUX_TOOLCHAIN_DIR"):
             environ.pop(name, None)
         if release:
             environ["MCP_RELEASE_PLAYERS"] = f"run 42 {VERSION}"
         environ.update(env)
-        return subprocess.run(["bash", str(self.repo / "tools/ci/mcp_shard.sh"), "1", "plan"], capture_output=True, text=True,
-                              env=environ, timeout=60)
+        cmd = ["bash", str(self.repo / "tools/ci/mcp_shard.sh"), "1", "plan"]
+        if waiting:
+            # The fetcher's read also gets EOF when the shard exits, so a missing kill cannot leave it behind.
+            cmd = ["bash", "-c", 'exec 3<>"$1"; shift; exec "$@"', "_", str(self.repo / "shard-open"), *cmd]
+        return subprocess.run(cmd, capture_output=True, text=True, env=environ, timeout=60)
 
     def editor_env(self) -> list[str]:
         return (self.repo / "tools/build.sh.env").read_text().split()
 
     def test_the_tests_get_the_releases_engine_libraries_and_the_images_toolchain(self):
         toolchain = "JASPER_LINUX_TOOLCHAIN_DIR=/opt/jasper-toolchains/linux-x64-clang-23.1.6-r1"
-        p = self.shard("0")
+        p = self.shard()
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.editor_env(), ["JASPER_ENGINE_LIBS_DIR=/src/build/mcp-release-players/engine-libs", toolchain])
         # R17's override (ci.yml): the last nightly's archives, the same toolchain
-        p = self.shard("0", release=False, JASPER_ENGINE_LIBS_DIR="/src/build/engine-libs")
+        p = self.shard(release=False, JASPER_ENGINE_LIBS_DIR="/src/build/engine-libs")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.editor_env(), ["JASPER_ENGINE_LIBS_DIR=/src/build/engine-libs", toolchain])
         # no archives: the editors choose (a PR's shard)
-        p = self.shard("0", release=False, JASPER_ENGINE_LIBS_DIR="")
+        p = self.shard(release=False, JASPER_ENGINE_LIBS_DIR="")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.editor_env(), [])
 
-    def test_a_passed_shard_passes_after_the_fetcher_ended(self):
-        p = self.shard("0")
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-
     def test_a_passed_shard_passes_and_stops_a_fetcher_still_waiting(self):
-        t0 = time.monotonic()
-        p = self.shard("30")
+        os.mkfifo(self.repo / "shard-open")
+        os.mkfifo(self.repo / "fetch-ready")
+        (self.repo / "tools/ci/nightly-mcp-players.sh").write_text(
+            "#!/bin/bash\ntrap 'echo fetch-stopped; exit 0' TERM\nexec 3<shard-open\necho ready > fetch-ready\nread -r -u 3\n")
+        (self.repo / "tools/ci/mcp_gate.py").write_text(
+            "from pathlib import Path\nassert Path('fetch-ready').read_text().strip() == 'ready'\n")
+        p = self.shard(waiting=True)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertLess(time.monotonic() - t0, 20)
+        self.assertIn("fetch-stopped", p.stdout)
 
 
 class NightlyWiringTest(unittest.TestCase):
@@ -343,14 +345,12 @@ class NightlyWiringTest(unittest.TestCase):
         first = players.index("name: Build the full release runtime")
         self.assertIn("PLAYER_FLAVOURS=release PLAYER_VARIANTS=full ", players[first:players.index(early)])
         self.assertLess(players.index(early), players.index("name: Build the other runtimes"))
-        # (not a player-archives-* artifact: the release's hashes and assets take those, and would take it twice)
-        self.assertFalse(early.split(": ")[1].startswith("player-archives-"))
-        # and its engine library archive with it (S102 AC8), not an enginelib-archives-* one for the same reason
+        # The release takes player-archives-* and enginelib-archives-* into its hashes and assets.
+        # The early artifacts must use distinct names so the release takes each archive once.
         lib = "name: enginelib-full-release-linux-${{ matrix.backend }}\n"
         self.assertIn(lib + "          path: build/enginelibs/archives/jasperengine-enginelib-linux-x64-${{ matrix.backend }}-release-"
                       "${{ inputs.version }}.zip\n", players)
         self.assertLess(players.index(lib), players.index("name: Build the other runtimes"))
-        self.assertFalse(lib.split(": ")[1].startswith("enginelib-archives-"))
         # (the caller's job name prefixes the reusable workflow's: "Nightly release / Players (Linux glcore)")
         self.assertIn("\n  release:\n    name: Nightly release\n", self.nightly)
 

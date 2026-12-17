@@ -23,9 +23,9 @@
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
-#include <thread>
 
 #ifndef _WIN32
+    #include <cerrno>
     #include <signal.h>
     #include <spawn.h>
     #include <sys/resource.h>
@@ -224,22 +224,30 @@ TEST(ZipImport, AWriteThatFailsAtTheLastFlushFailsTheImport) {
     const fs::path parent = dir.path() / "Projects";
     fs::create_directories(parent);
     const fs::path zip = dir.path() / "Game.zip";
-    writeZip(zip, {{"Game/project.yaml", std::string(500, 'a')}});
+    writeZip(zip, {{"Game/readme.txt", "ok"}, {"Game/project.yaml", std::string(500, 'a')}});
 
     rlimit limit{};
     ASSERT_EQ(getrlimit(RLIMIT_FSIZE, &limit), 0);
     const rlimit unlimited = limit;
     limit.rlim_cur = 100;
     void (*const previous)(int) = signal(SIGXFSZ, SIG_IGN);
-    ASSERT_EQ(setrlimit(RLIMIT_FSIZE, &limit), 0);
+    // Let the staging owner marker reach disk before failing the project file's final flush.
+    bool limited = false;
+    auto limitNextFile = [&](float, const std::string& entry) {
+        if (entry != "Game/readme.txt") return true;
+        limited = setrlimit(RLIMIT_FSIZE, &limit) == 0;
+        return limited;
+    };
     fs::path projectDir;
     std::string error;
-    const bool imported = importer::importZip(zip, parent, ZipLimits(), nullptr, projectDir, error);
+    const bool imported = importer::importZip(zip, parent, ZipLimits(), limitNextFile, projectDir, error);
     setrlimit(RLIMIT_FSIZE, &unlimited);
     signal(SIGXFSZ, previous);
 
+    ASSERT_TRUE(limited);
     EXPECT_FALSE(imported) << "imported to " << projectDir;
     EXPECT_NE(error.find("cannot write"), std::string::npos) << error;
+    EXPECT_NE(error.find("project.yaml"), std::string::npos) << error;
     EXPECT_TRUE(emptyFolder(parent));
 }
 #endif
@@ -480,6 +488,16 @@ namespace {
     bool runCrashChild() {
         const char* spec = std::getenv(crashChildEnv);
         if (!spec) return false;
+        // Stop this child exactly when the staging hook signals a partial copy.
+        // waitpid can then distinguish the hold from an early import failure.
+        ::alarm(120);  // Keep the hang guard in the disposable child.
+        io::setAtomicFileFaultInjector([](std::string_view step, const fs::path& path) -> std::error_code {
+            if (step == "rename" && path.filename() == "hold.held") {
+                ::alarm(0);
+                ::raise(SIGSTOP);
+            }
+            return {};
+        });
         const std::string text = spec;
         const size_t first = text.find('|'), second = text.find('|', first + 1);
         const std::string what = text.substr(0, first);
@@ -526,21 +544,25 @@ namespace {
             fs::remove(hold, ec);
         }
         // true once the copy waits at the hold, with part of its files written
-        bool reachedHold() const {
-            std::error_code ec;
-            const fs::path held = hold.string() + ".held";
-            for (int i = 0; started && i < 6000; i++) {
-                if (fs::exists(held, ec)) return true;
-                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        bool reachedHold() {
+            if (!started) return false;
+            int status = 0;
+            pid_t observed;
+            do {
+                observed = ::waitpid(pid, &status, WUNTRACED);
+            } while (observed < 0 && errno == EINTR);
+            if (observed != pid || !WIFSTOPPED(status)) {
+                started = false;
+                return false;
             }
-            return false;
+            return WSTOPSIG(status) == SIGSTOP;
         }
         void kill9() {
             if (!started) return;
             started = false;
             ::kill(pid, SIGKILL);
             int status = 0;
-            ::waitpid(pid, &status, 0);
+            while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
         }
 
     private:

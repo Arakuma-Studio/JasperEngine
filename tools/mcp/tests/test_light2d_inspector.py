@@ -10,7 +10,6 @@ import ui_input
 
 CI = True
 EDITOR = {"xvfb": "harness", "create": True, "name": "Light2D Inspector"}
-TIMEOUT = 600
 
 INSPECTOR = "Inspector"
 SET_HEIGHT = "Set Height 64##light2d_height"

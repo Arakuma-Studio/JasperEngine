@@ -15,7 +15,6 @@ from harness import Editor
 
 CI = True
 EDITOR = {"project": harness.REPO / "tools" / "fixtures" / "particles-legacy"}
-TIMEOUT = 600
 
 SCENE = "Legacy K.scene"
 

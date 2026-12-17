@@ -7,16 +7,15 @@
 // then stayed Loading for ever. Title Art's programs are asked for frame after frame, so a title
 // waited for its shaders on Android for good (S81's render gate, Deviation 37).
 
-#include "../render/TitleRenderTestSupport.h"
+#include "GpuEnvironment.h"
+#include "JobsTestUtil.h"
 
 #include "io/AssetIOService.h"
 #include "jobs/JobSystem.h"
 #include "pool/ShaderPool.h"
 #include "shader/RuntimeShaderCompiler.h"
 
-#include <chrono>
 #include <filesystem>
-#include <thread>
 
 namespace RuntimeShaderCompilerRelaunchTest_cpp {
 
@@ -24,15 +23,32 @@ using namespace jasperengine;
 
 namespace {
 
+    // Stop the asset readers with the pool and start them on its replacement. They keep the
+    // system passed at start(), so leaving them on a retired pool cancels every later read.
+    void restartCompilerJobs(const jobs::Config& config){
+        RuntimeShaderCompiler::shutdown();
+        AssetIOService::instance().stop();
+        jobs::shutdown();
+        jobs::initialize(config);
+        AssetIOService::instance().start();
+    }
+
     ResourceLoadState runtimeShaderCompilerRelaunchSettle(ShaderKey key){
-        const auto start = std::chrono::steady_clock::now();
-        ResourceLoadState state = ResourceLoadState::Loading;
-        while (state == ResourceLoadState::Loading && std::chrono::steady_clock::now() - start < std::chrono::seconds(60)){
-            RuntimeShaderCompiler::beginFrame();
-            state = RuntimeShaderCompiler::request(key).state;
-            if (state == ResourceLoadState::Loading) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-        return state;
+        jobs::Config config;
+        config.workers = 1;
+        restartCompilerJobs(config);
+        std::error_code ec;
+        std::filesystem::remove_all(RuntimeShaderCompiler::getCacheDirectory(), ec);
+        EXPECT_FALSE(ec) << ec.message();
+        RuntimeShaderCompiler::beginFrame();
+        const auto first = RuntimeShaderCompiler::request(key).state;
+        if (jobs::system().isSingleThreaded()) return first;
+        EXPECT_EQ(first, ResourceLoadState::Loading);
+        // The only worker takes the compiler's Heavy job before this marker. An incorrectly
+        // retired compiler queue leaves the variant Loading even after the marker runs.
+        testsupport::SingleBackgroundSlot{}.drain(jobs::GateClass::Heavy);
+        RuntimeShaderCompiler::beginFrame();
+        return RuntimeShaderCompiler::request(key).state;
     }
 
 }
@@ -44,22 +60,9 @@ TEST(RuntimeShaderCompilerRelaunchGpu, AVariantFirstAskedAfterAnEngineRelaunchCo
     RuntimeShaderCompiler::setEnabled(true);
     RuntimeShaderCompiler::setAsync(true);
     const ShaderKey key = ShaderPool::getShaderKey(ShaderType::TITLE_ART, 36);
-    std::error_code ec;
-    std::filesystem::remove_all(RuntimeShaderCompiler::getCacheDirectory(), ec);
     EXPECT_EQ(runtimeShaderCompilerRelaunchSettle(key), ResourceLoadState::Finished) << "the first engine run compiles it";
-    // what a recreated Android activity does: the runtime compiler and the job system shut down,
-    // a new job system starts; the variant is not on disk, so it must compile. The asset readers
-    // stop and start with the jobs, as the engine's shutdown and init do: they take the process
-    // job system only at start(), so a later test's reads would go to the shut-down pool and end
-    // cancelled (NoiseTestSupport's WorkerScope)
-    RuntimeShaderCompiler::shutdown();
-    std::filesystem::remove_all(RuntimeShaderCompiler::getCacheDirectory(), ec);
-    AssetIOService::instance().stop();
-    jobs::shutdown();
-    jobs::initialize(jobs::Config{});
-    AssetIOService::instance().start();
     EXPECT_EQ(runtimeShaderCompilerRelaunchSettle(key), ResourceLoadState::Finished) << "the relaunched engine compiles it too";
-    RuntimeShaderCompiler::shutdown();
+    restartCompilerJobs(jobs::Config{});
     RuntimeShaderCompiler::setEnabled(enabled);
     RuntimeShaderCompiler::setAsync(async);
 }

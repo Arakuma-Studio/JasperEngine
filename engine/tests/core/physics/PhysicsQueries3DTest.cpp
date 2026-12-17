@@ -22,12 +22,14 @@
 #include "object/Model.h"
 #include "object/physics/Rigidbody.h"
 #include "physics/PhysicsQueries3D.h"
+#include "pool/ModelPool.h"
 #include "pool/TextureDataPool.h"
 #include "registry/PhysicsLayers.h"
 #include "script/ScriptRuntime.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
+#include "support/JobsTestUtil.h"
 #include "texture/TextureData.h"
 #include "../ecs/EcsTestUtil.h"
 
@@ -480,9 +482,11 @@ TEST_F(PhysicsQueries3DTest, CollidersAnswerQueriesFromTheScriptsInit){
     // are in the world for their queries all the same, a MeshCollider on a loading model included
     const Entity wall = body(Vector3(0, 0, 0), {boxCollider(Vector3(1, 2, 1))});
 
-    const bool wasAsync = Engine::isAsyncLoading();
+    struct RestoreAsyncLoading{
+        bool was = Engine::isAsyncLoading();
+        ~RestoreAsyncLoading(){ Engine::setAsyncLoading(was); }
+    } restore;
     Engine::setAsyncLoading(true);
-    MeshSystem::setModelLoadDelayForTest(300);
     Model post(scene.get());
     const Entity postEntity = post.getEntity();
     Transform& postTransform = scene->getComponent<Transform>(postEntity);
@@ -492,8 +496,12 @@ TEST_F(PhysicsQueries3DTest, CollidersAnswerQueriesFromTheScriptsInit){
     ModelComponent& model = scene->getComponent<ModelComponent>(postEntity);
     model.filename = file;
     model.needUpdateModel = true;
+    // A cold load, held at the reader's Background gate through both queries. Only the
+    // synchronous load at script startup can supply the mesh.
+    ModelPool::invalidate(MeshSystem::getModelFilenameKey(file));
+    testsupport::SingleBackgroundSlot background;
+    testsupport::WorkerBlocker hold(jobs::system(), jobs::Lane::Background);
     scene->getSystem<MeshSystem>()->update(0);
-    MeshSystem::setModelLoadDelayForTest(0);
     ASSERT_TRUE(scene->getSystem<MeshSystem>()->isAsyncModelLoadPending(postEntity, file));
     Collider3D meshCollider;
     meshCollider.type = Collider3DType::MESH;
@@ -507,7 +515,6 @@ TEST_F(PhysicsQueries3DTest, CollidersAnswerQueriesFromTheScriptsInit){
     const RayReturn atWall = Physics::raycast(scene.get(), Vector3(-5, 0, 0), Vector3(1, 0, 0), 10.0f);
     const RayReturn atPost = Physics::raycast(scene.get(), Vector3(10, 0.6f, -5), Vector3(0, 0, 1), 10.0f);
     ScriptRuntime::forgetScene(scene.get());
-    Engine::setAsyncLoading(wasAsync);
 
     EXPECT_TRUE(atWall.hit);
     EXPECT_EQ(atWall.body, wall);

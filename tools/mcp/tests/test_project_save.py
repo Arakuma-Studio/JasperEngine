@@ -499,6 +499,8 @@ async def test_save_all_migrated(ed: Editor):
     """#516: a scene and a prefab read in an older format are migrated in memory and not marked modified,
     so save_scene all leaves them; all + migrated writes them in the current format, a closed scene too
     (red before: no migrated, the files stayed at their old versions)."""
+    # The handshake can finish before --create has made the project directory.
+    await ed.call("editor_status")
     fixtures = REPO / "editor" / "tests" / "fixtures" / "migrations"
     (ed.project / "old").mkdir(exist_ok=True)
     shutil.copy(fixtures / "scene-v0.scene", ed.project / "old" / "OpenOld.scene")

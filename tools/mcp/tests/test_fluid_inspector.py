@@ -22,11 +22,8 @@ Runs in a new empty project (EDITOR create).
 
 from __future__ import annotations
 
-import asyncio
 import math
-import os
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -272,7 +269,8 @@ async def test_preview_animates_and_presets_change_the_look(ed: Editor):
     ui: Ui = S["ui"]
     made = await ed.call("create_entity", scene=S["scene"], type="fluid_simulation")
     S["fluid"] = fluid = made["entity_id"]
-    await set_values(ed, fluid, {"seed": 7})
+    await set_values(ed, S["bare"], {"enabled": False})
+    await set_values(ed, fluid, {"seed": 7, "dyeResolution": 512})
     await select(ed, fluid)
     await ed.call("frame_entity", scene=S["scene"], entity=fluid)
     await ui.frames(10)
@@ -280,31 +278,31 @@ async def test_preview_animates_and_presets_change_the_look(ed: Editor):
 
     # Play: the start burst moves
     await ui.click_item("fluid.preview.play")
-    await ui.settle(1.0, frames=4)
+    await ui.frames(4)
     a = region(await shot(ed, "preview-a"), rect)
-    await ui.settle(1.0, frames=4)
+    await ui.frames(4)
     b = region(await shot(ed, "preview-b"), rect)
     ed.check(brightness(a) > 8, f"the fluid shows dye on its Sprite (brightness {brightness(a):.1f})")
     ed.check(difference(a, b) > 1.0, f"the preview animates (difference {difference(a, b):.2f})")
 
     # Pause holds it still
     await ui.click_item("fluid.preview.pause")
-    await ui.settle(0.5, frames=4)
+    await ui.frames(4)
     c = region(await shot(ed, "paused-c"), rect)
-    await ui.settle(1.0, frames=4)
+    await ui.frames(4)
     d = region(await shot(ed, "paused-d"), rect)
     ed.check(difference(c, d) < 0.5, f"paused, it holds still (difference {difference(c, d):.2f})")
 
     # a preset changes the look of the same (paused) fluid: Mobile has no shading, bloom or sunrays
     await ui.click_item("fluid.preset")
     await ui.click_popup_item("fluid.preset.mobile")
-    await ui.settle(0.5, frames=4)
+    await ui.frames(4)
     e = region(await shot(ed, "preset-mobile"), rect)
     v = await values(ed, fluid)
     ed.check(not v["shading"] and not v["bloom"] and not v["sunrays"], f"Mobile applied: {v}")
     ed.check(difference(d, e) > 1.0, f"the preset changes the look (difference {difference(d, e):.2f})")
     await ed.call("undo", scene=S["scene"])
-    await ui.settle(0.5, frames=4)
+    await ui.frames(4)
     g = region(await shot(ed, "preset-undone"), rect)
     ed.check(difference(d, g) < difference(d, e) / 2,
              f"undo brings the look back ({difference(d, g):.2f} vs {difference(d, e):.2f})")
@@ -320,7 +318,7 @@ async def test_paint_dye_brush(ed: Editor):
     # a black fluid that keeps its dye where it is put (no push, no swirl, no glow): a stroke's
     # dye stays where it was painted
     await set_values(ed, fluid, {"splatsOnStart": False, "densityDissipation": 0.1, "splatForce": 0.0, "curl": 0.0,
-                                 "bloom": False, "sunrays": False})
+                                 "bloom": False, "sunrays": False, "dyeResolution": 128, "simResolution": 32})
     await ui.click_item("fluid.restart")
     await ui.frames(10)
     sprite = await sprite_rect(ed)
@@ -361,7 +359,7 @@ async def test_paint_dye_brush(ed: Editor):
     w, h = x1 - x0, y1 - y0
     await ui.drag(x0 + 0.25 * w, y0 + 0.3 * h, 0.5 * w, 0.3 * h, steps=10)
     await ui.move(view[0] + 5, view[1] + 5)       # the circle off the Sprite
-    await ui.settle(0.5, frames=4)
+    await ui.frames(4)
     image = await shot(ed, "paint-stroke")
     lit = {name: brightness(region(image, box)) for name, box in quads.items()}
     # against the same quadrant before the stroke: how much dye a stroke leaves follows the frames the
@@ -392,6 +390,8 @@ async def test_preview_bar_on_a_play_created_fluid(ed: Editor):
     # a fluid the running game made is read only in the Inspector (Stop destroys it), but its
     # preview bar is no edit: Random Splats still bursts it
     ui = S["ui"]
+    # Only the spawned simulation needs to run while the Inspector receives input.
+    await set_values(ed, S["fluid"], {"enabled": False})
     await ed.call("play", action="start", scene=S["scene"], timeout_seconds=300)
     try:
         got = await ed.call("eval_lua", code='local f = FluidSimulation(getScene()); f.name = "Spawned"; '

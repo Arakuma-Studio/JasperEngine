@@ -11,6 +11,7 @@ vetoes while locked, with a monitor that prints the decision). Play runs with au
 import asyncio
 import json
 
+import ui_input
 from harness import Editor, RawEditor
 
 CI = True
@@ -121,12 +122,12 @@ async def start(ed: Editor) -> None:
     st = await ed.call("get_play_state")
     if st["state"] != "stopped":
         await ed.call("play", action="stop")
-    started = await ed.call("play", action="start", scene=s["scene"], auto_pause=True, fixed_fps=60)
+    started = await ed.call("play", action="start", scene=s["scene"], auto_pause=True, fixed_fps=60, render=False)
     ed.check_eq(started["state"], "playing", f"start: {started}")
 
 
 async def stop(ed: Editor) -> None:
-    await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+    await ed.call("play", action="stop", auto_pause=False, fixed_fps=0, render=True)
 
 
 async def no_errors(ed: Editor, since) -> None:
@@ -191,11 +192,11 @@ async def test_timer_after_game_time(ed: Editor):
 
 async def test_timer_respects_editor_pause(ed: Editor):
     await start(ed)
-    await ed.call("play", action="set", auto_pause=False)
     await lua(ed, "pausedFired = false; Timer.after(0.25, function() pausedFired = true end)")
-    paused = await ed.call("play", action="pause")
+    paused = await ed.call("play", action="pause", auto_pause=False)
     ed.check_eq(paused["state"], "paused", f"pause: {paused}")
-    await asyncio.sleep(1.0)
+    # wait would step the paused game. Advance only the editor, past the 15-frame timer.
+    await ui_input.frames(ed, 16)
     ed.check_eq(await lua(ed, "return pausedFired"), [False], "a game timer does not run in the editor's Pause")
     await lua(ed, "stepFrames = 0; Timer.nextFrame(function() stepFrames = stepFrames + 1 end) "
                   "Timer.afterFrames(2, function() stepFrames = stepFrames + 10 end)")
@@ -291,21 +292,25 @@ async def test_coroutine_wait(ed: Editor):
 async def test_timer_error_pauses_play(ed: Editor):
     since = await cursor(ed)
     await start(ed)
-    await ed.call("play", action="set", auto_pause=False)
-    await lua(ed, "Timer.after(0.05, function() error('timer boom') end)")
-    r = await ed.call_raw("wait", {"seconds": 10})
-    st = await ed.call("get_play_state")
-    ed.check(st["state"] != "playing", f"the erroring timer paused (then stopped) Play: {st['state']} / {r.text[:300]}")
-    errors = [e.get("message", "") for e in await ed.console_since(since, types=["error"], limit=100)]
-    ed.check(any("timer boom" in e and "traceback" in e for e in errors), f"reported with a traceback: {errors[:3]}")
-    if st["state"] != "stopped":
+    try:
+        await lua(ed, "Timer.after(0.05, function() error('timer boom') end)")
+        await ed.call("play", action="set", auto_pause=False)
+        r = await ed.call_raw("wait", {"frames": 10})
+        st = await ed.call("get_play_state")
+        ed.check(st["state"] != "playing", f"the erroring timer paused (then stopped) Play: {st['state']} / {r.text[:300]}")
+        errors = [e.get("message", "") for e in await ed.console_since(since, types=["error"], limit=100)]
+        ed.check(any("timer boom" in e and "traceback" in e for e in errors), f"reported with a traceback: {errors[:3]}")
+    finally:
         await stop(ed)
 
 
 async def test_editor_tasks_fifo(ed: Editor):
     """Main-thread tasks go through the editor scheduler: many concurrent calls, all answered."""
-    results = await asyncio.gather(*[ed.call("read_console", limit=1) for _ in range(30)])
-    ed.check_eq(len(results), 30, "every call answered")
+    since = await cursor(ed)
+    messages = [f"editor task {n}" for n in range(30)]
+    await asyncio.gather(*(lua(ed, f"Log.info('{message}')", allow_edit_mode=True) for message in messages))
+    emitted = await ed.call("read_console", since=since, categories=["lua"], contains="editor task ", limit=100)
+    ed.check_eq([e["message"] for e in emitted["entries"]], messages, "each main-thread task ran once, in order")
     timers = await ed.call("list_timers", domain="real")
     ed.check("editor" in timers and "pending" in timers["editor"], f"editor scheduler listed: {timers}")
 
@@ -349,7 +354,7 @@ async def test_set_log_level_roundtrip(ed: Editor):
 async def test_wait_for_log(ed: Editor):
     since = await cursor(ed)
     waiting = asyncio.create_task(ed.call("wait_for_log", since=since, contains="waited for this", timeout_ms=10000))
-    await asyncio.sleep(0.3)
+    await ui_input.frames(ed, 2)
     await lua(ed, "Log.info('waited for this')", allow_edit_mode=True)
     r = await waiting
     ed.check_eq(r["timed_out"], False, f"wait_for_log: {r}")
@@ -369,15 +374,22 @@ async def test_mcp_logging_notifications():
             "name": "eval_lua", "arguments": {"code": "Log.info('not sent') Log.warn('streamed warning')",
                                               "allow_edit_mode": True}}})
         await raw.response(3)
-        deadline = asyncio.get_running_loop().time() + 10
-        found = None
-        while asyncio.get_running_loop().time() < deadline and not found:
-            for m in raw.messages:
-                p = m.get("params") or {}
-                if m.get("method") == "notifications/message" and "streamed warning" in json.dumps(p.get("data")):
-                    found = p
-            await asyncio.sleep(0.1)
-        if not found:
+
+        async def warning():
+            # The logger drains asynchronously. Arm the reader before checking what arrived.
+            while True:
+                raw._new.clear()
+                for m in raw.messages:
+                    p = m.get("params") or {}
+                    if m.get("method") == "notifications/message" and "streamed warning" in json.dumps(p.get("data")):
+                        return p
+                if raw._reader.done():
+                    raw.fail("the editor closed stdout before the warning")
+                await raw._new.wait()
+
+        try:
+            found = await asyncio.wait_for(warning(), 10)
+        except asyncio.TimeoutError:
             raw.fail("no notifications/message for the warning")
         if found["level"] != "warning" or found["logger"] != "lua":
             raw.fail(f"notification fields: {found}")

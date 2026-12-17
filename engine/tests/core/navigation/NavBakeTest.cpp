@@ -354,23 +354,21 @@ void NavBakeTest::runtimeUpdateTiles(bool carving){
     ASSERT_TRUE(handle.setDestination(destination));
     steps(10);
     ASSERT_TRUE(handle.isOnNavMesh());
-    // beside the walker's line, not on it: the tiles land after a wall-clock bake, and an agent
-    // the crate lands on stands in a hole, off the navmesh
+    // A crate on the walker's line would cut a hole under its feet.
     scene->getComponent<Transform>(crate).position = Vector3(-5.0f, 1.0f, 4.0f);
     resolveTransforms(*scene);
     AABB box(Vector3(-8.0f, -1.0f, -3.0f), Vector3(8.0f, 3.0f, 8.0f));
     std::string error;
+    BakeSteps bakeSteps(nav);
     ASSERT_TRUE(nav->updateTiles(surface, box, error)) << error;
     int ticks = 0;
     Vector3 previous = position(walker);
-    const auto since = std::chrono::steady_clock::now();
-    while (bakeRunning(surface, since)) {
+    while (bakeSteps.running(surface)) {
         step();
         ticks++;
         EXPECT_TRUE(handle.isOnNavMesh()) << "tick " << ticks;
         EXPECT_FALSE(handle.isPathPending() && handle.getPathStatus() == nav::PathStatus::Invalid) << "tick " << ticks;
-        // it keeps moving until it arrives: with few workers (a 3-core runner) the bake can outlast
-        // the walk, and an agent standing at its destination is right not to move
+        // Carving can keep taking ticks after the walker reaches its destination.
         const Vector3 flat(previous.x, destination.y, previous.z);
         if (flat.distance(destination) > 1.0f) {
             EXPECT_GT(position(walker).distance(previous), 0.0f) << "tick " << ticks;
@@ -578,12 +576,12 @@ TEST_F(NavBakeTest, RuntimeCarvingBakeDeferred){
             completedWith = nav->getNavMesh(surface);
         });
     std::string error;
+    BakeSteps bakeSteps(nav);
     ASSERT_TRUE(nav->bake(surface, NavBakeMode::FULL, error)) << error;
     const int budget = nav::getSettings().effectiveCarveTilesPerTick();
     int stagedTicks = 0;
     int swapTick = -1;
-    const auto since = std::chrono::steady_clock::now();
-    for (tick = 0; bakeRunning(surface, since); tick++) {
+    for (tick = 0; bakeSteps.running(surface); tick++) {
         step();
         const NavSurfaceStatus status = nav->getSurfaceStatus(surface);
         if (status.queuedBuilds > 0) {

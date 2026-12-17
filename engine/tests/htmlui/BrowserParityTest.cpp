@@ -286,8 +286,9 @@ TEST_P(BrowserParity, MatchesChromium){
                 failures.push_back(file + ": no reference image");
                 continue;
             }
-            const StrictMetrics image = compareStrict(capture.image, reference, sidecar.gate);
-            savePng(base + ".diff.png", strictHeatMap(capture.image, reference, sidecar.gate));
+            Image diff;
+            const StrictMetrics image = compareStrict(capture.image, reference, sidecar.gate, &diff);
+            savePng(base + ".diff.png", diff);
             metrics << file << ": " << image.text() << (sidecar.boxes ? " (reported only: text-heavy)" : "") << "\n";
             if (!image.passes() && !sidecar.boxes)
                 failures.push_back(file + " image: " + image.text() + "; heat map " + base + ".diff.png");
@@ -299,8 +300,8 @@ TEST_P(BrowserParity, MatchesChromium){
                 if (!loadPng(browserReferenceDirectory() + "/" + noTextFile, noTextReference)){
                     failures.push_back(noTextFile + ": no reference image");
                 }else{
-                    const StrictMetrics noText = compareStrict(capture.noTextImage, noTextReference, sidecar.gate);
-                    savePng(base + ".notext.diff.png", strictHeatMap(capture.noTextImage, noTextReference, sidecar.gate));
+                    const StrictMetrics noText = compareStrict(capture.noTextImage, noTextReference, sidecar.gate, &diff);
+                    savePng(base + ".notext.diff.png", diff);
                     metrics << noTextFile << ": " << noText.text() << "\n";
                     if (!noText.passes())
                         failures.push_back(noTextFile + " image: " + noText.text() + "; heat map " + base + ".notext.diff.png");

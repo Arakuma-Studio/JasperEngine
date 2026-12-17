@@ -82,8 +82,9 @@ async def test_external_property_picked_up(ed: Editor):
     touch_write(path, with_property(MOVER, "jump", 3))
     report = external(await status_call(ed))
     ed.check(report is not None and rel in report["changed"], "unrelated calls report external script changes")
-    listed = (await ed.call("list_scripts", entity=entity))["scripts"][0]
-    jump = next((p for p in listed["properties"] if p["name"] == "jump"), None)
+    listed = await ed.call("list_scripts", entity=entity)
+    ed.check("external_changes" not in listed, "an external edit is not repeated on list_scripts")
+    jump = next((p for p in listed["scripts"][0]["properties"] if p["name"] == "jump"), None)
     ed.check(jump is not None and jump["value"] == 3, "the added property is parsed before the caller continues")
     ed.check(external(await status_call(ed)) is None, "an external edit is reported once")
     touch_write(path, with_property(path.read_text(), "dash", 7))
@@ -91,8 +92,9 @@ async def test_external_property_picked_up(ed: Editor):
     ed.check_in(rel, forced["changed"]["modified"], "forced rescan reports its own pickup")
     changes = [c for c in forced["script_properties"] if c["script"] == "PropertyPickup"]
     ed.check(changes and "dash" in changes[0].get("added", []), "forced pickup reports its schema change")
-    listed = (await ed.call("list_scripts", entity=entity))["scripts"][0]
-    dash = next((p for p in listed["properties"] if p["name"] == "dash"), None)
+    listed = await ed.call("list_scripts", entity=entity)
+    ed.check("external_changes" not in listed, "forced pickup is not repeated on list_scripts")
+    dash = next((p for p in listed["scripts"][0]["properties"] if p["name"] == "dash"), None)
     ed.check(dash is not None and dash["value"] == 7, "forced pickup applies the added property's authored default")
     ed.check(external(await status_call(ed)) is None, "forced pickup is not reported again")
 
@@ -115,9 +117,11 @@ async def test_broken_lua_problem_with_line(ed: Editor):
 
 async def test_mcp_writes_not_reported(ed: Editor):
     entity = (await ed.call("create_entity", name="ToolOwnedFiles", type="cube"))["entity_id"]
-    await ed.call("create_material", path="materials/Owned.material", values={"baseColorFactor": [1, 0, 0, 1]})
-    fork = await ed.call("fork_shader", entity=entity, name="OwnedFork")
     await ed.screenshot(view="game", save_path="assets/owned-shot.png")
+    material = await ed.call("create_material", path="materials/Owned.material", values={"baseColorFactor": [1, 0, 0, 1]})
+    ed.check("external_changes" not in material, "the tool's screenshot is not an external edit")
+    fork = await ed.call("fork_shader", entity=entity, name="OwnedFork")
+    ed.check("external_changes" not in fork, "the tool's material is not an external edit")
     ed.check((ed.project / fork["frag_path"]).is_file(), "shader fixture was actually written")
     ed.check((ed.project / "assets/owned-shot.png").is_file(), "screenshot fixture was actually written")
     ed.check(external(await status_call(ed)) is None, "tool-owned writes are not attributed to another actor")

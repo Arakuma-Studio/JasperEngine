@@ -25,8 +25,8 @@
 #include "titleart/render/TitleArtRenderer.h"
 #include "titleart/render/TitleEffectContext.h"
 #include "titleart/render/TitlePassKit.h"
-#include "shader/RuntimeShaderCompiler.h"
 
+#include "../render/TitleRenderTestSupport.h"
 #include "TitleStandardTitle.h"
 
 #include "GpuEnvironment.h"
@@ -36,7 +36,6 @@
 #include "TestPaths.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -312,24 +311,6 @@ namespace jasperengine::titleart::fxtest {
 
     // ---- the standard title ----
 
-    // a job run to the end, frame by frame (its programs compile on the way)
-    bool runJob(TitleRenderJob& job, std::string& error) {
-        const auto start = std::chrono::steady_clock::now();
-        while (std::chrono::steady_clock::now() - start < std::chrono::minutes(3)) {
-            SystemRender::updateGpuCreation();
-            RuntimeShaderCompiler::beginFrame();
-            const bool done = job.step(StepBudget{});
-            SystemRender::commit();
-            if (done) return true;
-            if (job.failed()) {
-                error = "the render failed: " + job.error();
-                return false;
-            }
-        }
-        error = "the render did not finish";
-        return false;
-    }
-
     // a document rendered whole at `scale` with the module's own text and geometry and the test
     // fonts: `format` Linear gives linear premultiplied floats, Srgb8 straight sRGB bytes
     bool renderDocument(const TitleArtDoc& doc, float scale, TitleOutputFormat format, LinearImage* linear, Rgba8Image* srgb,
@@ -342,7 +323,7 @@ namespace jasperengine::titleart::fxtest {
         request.output = format;
         request.assets = &assets;
         std::unique_ptr<TitleRenderJob> job = renderer.begin(request);
-        if (!job || !runJob(*job, error)) return false;
+        if (!job || !standard::runJob(*job, error)) return false;
         for (const TitleProblem& p : job->problems()) {
             if (p.code == "glyph_missing" || p.code == "asset_missing" || p.code == "geometry_unavailable") {
                 error = p.code + ": " + p.message;

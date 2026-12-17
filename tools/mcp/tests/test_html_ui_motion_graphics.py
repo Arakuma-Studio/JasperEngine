@@ -8,7 +8,6 @@ rasterization (at the full 1080x1350).
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import shutil
@@ -199,11 +198,11 @@ async def test_motion_graphics_procedural_cost_per_frame(ed: Editor):
         # Profile the fixed recording clock, so the six-second timeline stays active even
         # when thirty software-rendered frames take more than six wall-clock seconds.
         for _ in range(120):
-            if output.is_dir() and any(path.stat().st_size > 0 for path in output.glob(".frame_*.je-tmp")):
-                break
             state = await ed.call("get_job", job_id=job_id)
             ed.check_eq(state["status"], "running", f"the recording is still arming: {state}")
-            await ed.call("wait", frames=1, timeout_seconds=60)
+            if state["progress"] is not None and state["progress"] > 0:
+                break
+            await ed.call("wait", frames=1)
         else:
             ed.fail("the profiling recording did not capture its first frame")
 
@@ -223,13 +222,12 @@ async def test_motion_graphics_procedural_cost_per_frame(ed: Editor):
             samples.append({"frame": frame, "geometry_cpu_ms": rows[0]["total_ms"], "frame_cpu_ms": profile["cpu_ms"]})
         # Run the game to the recording's last frame, where it ends Play (exit_play): `wait`
         # reports that end as an error, and the job finishes once its writes are flushed.
-        ran = await ed.call_raw("wait", {"frames": 64, "timeout_seconds": 60})
+        ran = await ed.call_raw("wait", {"frames": 64})
         ed.check(ran.is_error and "Play ended" in ran.text, f"the recording ended Play within 64 frames: {ran.text[:500]}")
         for _ in range(600):
             state = await ed.call("get_job", job_id=job_id)
             if state["status"] != "running":
                 break
-            await asyncio.sleep(0.5)
         ed.check_eq(state["status"], "succeeded", f"the profiling recording completed: {state}")
         ed.check_eq(state["result"]["frames"], 64, "the profiling workload captured every fixed-time frame")
         output = ed.scratch.root / "motion-graphics-cost.json"

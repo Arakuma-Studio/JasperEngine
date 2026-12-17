@@ -13,6 +13,7 @@
 #include "Scene.h"
 #include "SceneSettings.h"
 #include "component/MeshComponent.h"
+#include "component/ReflectionProbeComponent.h"
 #include "object/Camera.h"
 #include "object/Light.h"
 #include "object/Mesh.h"
@@ -20,6 +21,7 @@
 #include "object/environment/Fog.h"
 #include "object/environment/ReflectionProbe.h"
 #include "object/environment/Skybox.h"
+#include "pool/ShaderPool.h"
 #include "shader/ShaderUniforms.h"
 #include "profiler/GpuMemory.h"
 #include "render/SSAOFrameStats.h"
@@ -50,6 +52,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace SSRCompositeGpuTest_cpp {
@@ -220,16 +223,31 @@ namespace {
             floor->setMaterial(material);
         }
 
-        bool render(int extraFrames = 3){
+        bool render(int extraFrames = 0){
             Scene* current = &scene;
             const bool loaded = GpuEnvironment::runFrames([current](){
-                return current->getSystem<RenderSystem>()->isAllLoaded();
+                auto system = current->getSystem<RenderSystem>();
+                if (!system->isAllLoaded() || !ShaderPool::isCreationIdle())
+                    return false;
+                // A captured probe needs all six faces. Authored maps can finish on different frames.
+                auto probes = current->getComponentArray<ReflectionProbeComponent>();
+                for (size_t i = 0; i < probes->size(); i++){
+                    if (!system->isReflectionProbeReady(probes->getEntity(i)))
+                        return false;
+                }
+                // During compilation the previous AO method can still be active.
+                if (current->isSSAOEnabled()){
+                    const auto stats = system->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME);
+                    const std::string_view expected = current->getSSAOMethod() == SSAOMethod::CORTAO ? "cortao" : "classic";
+                    return stats.active && stats.receivers && stats.effective == expected;
+                }
+                return true;
             });
             GpuEnvironment::drawFrames(extraFrames);
             return loaded;
         }
 
-        std::vector<uint8_t> shot(int view, float intensity = 1.0f, int extraFrames = 3){
+        std::vector<uint8_t> shot(int view, float intensity = 1.0f, int extraFrames = 0){
             scene.setSSRDebugMode(view);
             scene.setSSRIntensity(intensity);
             EXPECT_TRUE(render(extraFrames));
@@ -298,7 +316,7 @@ TEST_F(SSRCompositeGpu, LocalProbeIsReplacedNotAdded){
     auto probe = std::make_unique<ReflectionProbe>(&scene);
     probe->setPosition(0.0f, 1.5f, 0.0f);
     probe->setBoxSize(30.0f, 10.0f, 30.0f);
-    ASSERT_TRUE(render(40));
+    ASSERT_TRUE(render());
 
     const std::vector<size_t> hitWithProbe = hit(true);
     const std::vector<uint8_t> withProbe = shot(VIEW_OFF);
@@ -761,7 +779,7 @@ TEST_F(SSRCompositeGpu, AuthoredProbesInTwoSlotsAreReplaced){
         probes[h]->setBoxSize(15.0f, 10.0f, 30.0f);
         probes[h]->setTextures(faces[0], faces[1], faces[2], faces[3], faces[4], faces[5]);
     }
-    ASSERT_TRUE(render(30));
+    ASSERT_TRUE(render());
 
     const std::vector<size_t> hitWithProbes = hit();
     const std::vector<uint8_t> withProbes = shot(VIEW_OFF);
@@ -1107,7 +1125,7 @@ TEST_F(SSRCompositeGpu, ProbeIsReplacedUnderAToneCurve){
         auto probe = std::make_unique<ReflectionProbe>(&scene);
         probe->setPosition(0.0f, 1.5f, 0.0f);
         probe->setBoxSize(30.0f, 10.0f, 30.0f);
-        EXPECT_TRUE(render(40));
+        EXPECT_TRUE(render());
         const std::vector<uint8_t> reflection = shot(VIEW_REFLECTION);
         const std::vector<uint8_t> withProbe = shot(VIEW_OFF);
         probe.reset();

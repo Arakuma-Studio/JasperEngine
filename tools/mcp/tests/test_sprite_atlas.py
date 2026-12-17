@@ -32,7 +32,6 @@ R33-R36; AC6, AC7, AC11-AC13, AC16, AC17), on a new project holding three item t
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import hashlib
 import json
@@ -45,6 +44,7 @@ from pathlib import Path
 import harness
 import pngdiff
 from harness import REPO, Editor, TestFailure
+from job_result import wait_job
 
 CI = True
 # a build does not finish while this file is in the project (JASPER_TEST_JOB_HOLD; a dot file is no asset)
@@ -95,24 +95,13 @@ def hashes(root: Path) -> dict:
     return out
 
 
-async def wait_job(ed: Editor, job_id: str, timeout: float = 300.0) -> dict:
-    deadline = time.monotonic() + timeout
-    while True:
-        job = await ed.call("get_job", job_id=job_id, log_lines=10)
-        if job["status"] != "running":
-            return job
-        if time.monotonic() > deadline:
-            ed.fail(f"job {job_id} still running after {timeout}s: {job}")
-        await asyncio.sleep(0.3)
-
-
 async def atlas_call(ed: Editor, tool: str, expect_error: bool = False, **args):
     """The tool's result (a finished job's result when it ran as one) and its images"""
     raw = await ed.call_raw(tool, args)
     value = raw.structured if raw.structured is not None else raw.value
     images = [img for img, _ in raw.images]
     if isinstance(value, dict) and value.get("status") == "running" and value.get("job_id"):
-        job = await wait_job(ed, value["job_id"])
+        job = await wait_job(ed, value)
         result = job.get("result", {})
         images = [base64.b64decode(i) for i in result.pop("images", [])]
         if job["status"] != "succeeded":
@@ -127,15 +116,16 @@ async def atlas_call(ed: Editor, tool: str, expect_error: bool = False, **args):
     return value, images
 
 
-async def built(ed: Editor, path: str = ATLAS, timeout: float = 120.0) -> dict:
-    deadline = time.monotonic() + timeout
-    while True:
-        got = await ed.call("get_sprite_atlas", path=path, limit=200)
-        if got.get("build_state") in ("built", "failed"):
+async def built(ed: Editor, path: str = ATLAS, *, changed=None) -> dict:
+    # A previous build can still be visible while the changed member is importing.
+    for _ in range(300):
+        got = await ed.call("get_sprite_atlas", path=path, limit=1)
+        if got["build_state"] == "failed":
+            ed.fail(f"{path} failed to build: {got}")
+        if got["build_state"] == "built" and (changed is None or changed(got)):
             return got
-        if time.monotonic() > deadline:
-            ed.fail(f"{path} never built: {got}")
-        await ed.call("wait", seconds=0.2)
+        await ed.call("wait", frames=2)
+    ed.fail(f"{path} never reached the expected build: {got}")
 
 
 def atlas_cache(ed: Editor) -> list[Path]:
@@ -209,12 +199,10 @@ async def test_disabled_mode_writes_without_building(ed: Editor):
     await set_mode(ed, "disabled")
     try:
         path = "assets/ui/off.spriteatlas"
-        start = time.monotonic()
         raw = await ed.call_raw("edit_sprite_atlas", {"path": path, "create": True, "add": ITEMS, "output": True})
-        took = time.monotonic() - start
         value = raw.structured or {}
         check(not raw.is_error and value.get("written") is True and value.get("built") is False, f"written, not built: {raw.text} {value}")
-        check(value.get("status") != "running" and took < 20, f"no build waited for ({took:.1f} s): {value}")
+        check(value.get("status") != "running" and "job_id" not in value, f"no build job started: {value}")
         check("Disabled" in value.get("next", "") and "sprite_atlas.mode" in value.get("next", ""), f"next says why and how: {value}")
         check((ed.project / path).is_file(), "the file is written")
         got = await ed.call("get_sprite_atlas", path=path)
@@ -369,7 +357,6 @@ async def textures_of(ed: Editor, scene, names) -> list[str]:
 
 async def set_mode(ed: Editor, mode: str):
     await ed.call("set_project_settings", values={"sprite_atlas.mode": mode})
-    await ed.call("wait", frames=10)
 
 
 async def test_transparent_atlas(ed: Editor):
@@ -392,11 +379,9 @@ async def test_transparent_atlas(ed: Editor):
     tex_disabled = await textures_of(ed, sid, ["Hero", "Sword"])
     await set_mode(ed, "enabled")
     await built(ed)
-    await ed.call("wait", frames=10)
     enabled = await screenshot(ed, sid)
     tex_enabled = await textures_of(ed, sid, ["Hero", "Sword"])
-    evidence = REPO / "build" / "s45-evidence"
-    evidence.mkdir(parents=True, exist_ok=True)
+    evidence = ed.scratch.root
     (evidence / "atlas-disabled.png").write_bytes(disabled)
     (evidence / "atlas-enabled.png").write_bytes(enabled)
     da, ea = pngdiff.decode(disabled), pngdiff.decode(enabled)
@@ -410,6 +395,7 @@ async def test_transparent_atlas(ed: Editor):
     check(tex_disabled[0] != tex_enabled[0] and tex_disabled[1] != tex_enabled[1], "Disabled: their own textures")
     # Enabled for Builds: the editor draws the sources
     await set_mode(ed, "enabled_for_builds")
+    await screenshot(ed, sid)  # Draw with the restored source textures before reading the meshes.
     check(await textures_of(ed, sid, ["Hero", "Sword"]) == tex_disabled, "Enabled for Builds: the editor draws the sources")
     await set_mode(ed, "enabled")
     # the scene file names the sources only
@@ -480,21 +466,12 @@ async def test_incremental(ed: Editor):
     for run in range(20):
         # (new colours, the same trimmed size: seeds of the same class mod 6)
         (ed.project / big[1]).write_bytes(item_png(11 + 6 * (run + 1), size=60, inset=0))
-        count = (await ed.call("get_sprite_atlas", path=path)).get("frame_count")
         start = time.monotonic()
         await ed.call("sync_files", paths=[big[1]])
-        deadline = time.monotonic() + 30
-        while True:
-            got = await ed.call("get_sprite_atlas", path=path, include_pages=False)
-            files = page_files()
-            new = set(files) - set(before)
-            if got.get("build_state") == "built" and new:
-                break
-            if time.monotonic() > deadline:
-                ed.fail(f"run {run}: the change never reached a page: {got}")
-            await asyncio.sleep(0.01)
+        got = await built(ed, path, changed=lambda _: set(page_files()) - set(before))
         timings.append((time.monotonic() - start) * 1000.0)
-        check(count == got["frame_count"], "the same frames")
+        files = page_files()
+        check(first["frame_count"] == got["frame_count"], "the same frames")
         if run == 0:
             changed = [n for n in files if n not in before]
             check(len(changed) == 1, f"only the changed member's page is new: {changed}")
@@ -507,12 +484,10 @@ async def test_incremental(ed: Editor):
     # a member of a new size: the layout changes
     (ed.project / big[2]).write_bytes(item_png(3, size=40, inset=0))
     await ed.call("sync_files", paths=[big[2]])
-    await ed.call("wait", seconds=1.0)
-    after = await built(ed, path)
+    after = await built(ed, path, changed=lambda _: set(page_files()) - set(before))
     check(after.get("relayout") is True, f"a member of a new size relayouts: {after.get('relayout')}")
     sizes = sorted(tuple(p["size"]) for p in after["pages"])
     check((40 + 3, 40 + 3) in sizes or any(s[0] < 60 for s in sizes), f"a smaller page for the new size: {sizes}")
-    await built(ed, path)
 
 
 async def test_progress_and_cancel(ed: Editor):
@@ -520,13 +495,13 @@ async def test_progress_and_cancel(ed: Editor):
     running build (the editor keeps its last build)"""
     grid = "assets/many/grid@4x4.png"
     (ed.project / grid).parent.mkdir(parents=True, exist_ok=True)
-    # 65,536 cells, each its own (no duplicates to merge): builds long enough to cancel one
+    # 65,536 distinct cells exercise progress across hundreds of pages. HOLD gates cancellation.
     (ed.project / grid).write_bytes(png(1024, 1024, lambda x, y: (x // 4, y // 4, (x * 7 + y) & 255, 255)))
     await ed.call("sync_files", paths=[grid])
     path = "assets/ui/many.spriteatlas"
     settings = {"max_size": 64, "compression": "lossless", "filter": "point", "extrude": 0, "padding": 0, "trim": False}
     await atlas_call(ed, "edit_sprite_atlas", path=path, create=True, add=[grid], settings=settings, include_pages=False, output=True)
-    first = await built(ed, path, timeout=300)
+    first = await built(ed, path)
     check(first["build_state"] == "built" and len(first["pages"]) >= 200, f"65,536 frames on many pages: {len(first.get('pages', []))}")
     # a build to its end: its job's progress is the pages written (held past the call's wait, then let go)
     hold = ed.project / HOLD
@@ -537,7 +512,7 @@ async def test_progress_and_cancel(ed: Editor):
         hold.unlink()
     value = raw.structured or {}
     check(value.get("status") == "running" and value.get("job_id"), f"a build job: {raw.text} {value}")
-    job = await wait_job(ed, value["job_id"])
+    job = await wait_job(ed, value)
     second = await built(ed, path)
     pages = len(second["pages"])
     check(job["status"] == "succeeded" and job.get("progress") == 1.0 and job["result"].get("built") is True, f"the job's progress is done: {job}")
@@ -548,7 +523,7 @@ async def test_progress_and_cancel(ed: Editor):
         value = raw.structured or {}
         check(value.get("status") == "running" and value.get("job_id"), f"a build job: {raw.text} {value}")
         await ed.call("cancel_job", job_id=value["job_id"])
-        job = await wait_job(ed, value["job_id"])
+        job = await wait_job(ed, value)
     finally:
         hold.unlink()
     check(job["status"] == "cancelled", f"cancelled: {job}")
@@ -605,14 +580,7 @@ async def test_deleted_and_renamed_members(ed: Editor):
     builds = first.get("frame_count")
     (ed.project / members[1]).unlink()
     await ed.call("sync_files", paths=[members[1]])
-    deadline = time.monotonic() + 60
-    while True:
-        got = await ed.call("get_sprite_atlas", path=path)
-        if got.get("build_state") == "built" and members[1] not in got.get("members", []):
-            break
-        if time.monotonic() > deadline:
-            ed.fail(f"the atlas never dropped the deleted member: {got}")
-        await ed.call("wait", seconds=0.2)
+    got = await built(ed, path, changed=lambda atlas: members[1] not in atlas["members"])
     check(got["frame_count"] == builds - 1, f"one frame fewer: {got['frame_count']} vs {builds}")
     check(any(w["kind"] == "missing_member" and "y.png" in w["message"] for w in got["warnings"]), f"the missing member is warned about: {got['warnings']}")
     renamed = "assets/gone/x_renamed.png"
@@ -621,14 +589,7 @@ async def test_deleted_and_renamed_members(ed: Editor):
     if meta.exists():
         meta.rename(ed.project / (renamed + ".meta"))
     await ed.call("sync_files", paths=[members[0], renamed, members[0] + ".meta", renamed + ".meta"])
-    deadline = time.monotonic() + 60
-    while True:
-        got = await ed.call("get_sprite_atlas", path=path)
-        if got.get("build_state") == "built" and renamed in got.get("members", []):
-            break
-        if time.monotonic() > deadline:
-            ed.fail(f"the atlas never followed the rename: {got}")
-        await ed.call("wait", seconds=0.2)
+    got = await built(ed, path, changed=lambda atlas: renamed in atlas["members"])
     check(members[0] not in got["members"], f"the old path is gone: {got['members']}")
     # the atlas deleted: its cache folder goes with it
     guid = json.loads((ed.project / path).read_text())["guid"]
@@ -663,7 +624,7 @@ async def test_export(ed: Editor):
     desktop_pages = len(desktop["pages"])
     web = await ed.call("get_sprite_atlas", path=path, platform="web")
     if web.get("status") == "running":
-        web = (await wait_job(ed, web["job_id"]))["result"]
+        web = (await wait_job(ed, web))["result"]
     web_pages = len(web["pages"])
     check(web_pages > desktop_pages, f"web (max 64): more pages than desktop: {web['pages']} vs {desktop['pages']}")
     sid = (await ed.call("create_scene", name="ExportAtlas", type="2d"))["scene"]["id"]
@@ -677,9 +638,8 @@ async def test_export(ed: Editor):
     await ed.call("edit_build_scenes", action="set_start", scene=scene_path)
     for platform, pages in (("linux", desktop_pages), ("web", web_pages)):
         out = ed.scratch.root / f"export-atlas-{platform}"
-        r = await ed.call("build_project", mode="source", output_dir=str(out), platform=platform, timeout_seconds=900)
-        if r.get("status") == "running":
-            r = await wait_job(ed, r["job_id"], 900)
+        r = await ed.call("build_project", mode="source", output_dir=str(out), platform=platform)
+        r = await wait_job(ed, r)
         check(r["status"] == "succeeded", f"{platform}: {r!r}")
         assets = out / "project" / "assets"
         if not assets.is_dir():

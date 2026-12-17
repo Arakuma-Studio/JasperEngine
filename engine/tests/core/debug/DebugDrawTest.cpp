@@ -133,6 +133,7 @@ TEST_F(DebugDrawTest, ATimedShapeLivesItsUnscaledSeconds) {
     ASSERT_EQ(shapes().size(), 1u);
     EXPECT_DOUBLE_EQ(shapes()[0].expires, start + 0.5);
     DebugDraw::beginFixedStep();
+    DebugDraw::endFixedStep();
     DebugDrawState& state = scene.getDebugDraw();
     state.prune(DebugDraw::fixedSteps(), DebugDraw::frames(), start + 0.4);
     EXPECT_EQ(state.size(), 1u);

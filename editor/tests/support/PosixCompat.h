@@ -3,9 +3,8 @@
 
 #pragma once
 
-// The POSIX calls the editor tests make for their scratch names and environment (getpid, setenv,
-// unsetenv, usleep): <unistd.h>, or the same names over the CRT on Windows, which has no
-// <unistd.h>
+// The editor tests use getpid, setenv and unsetenv for scratch names and the environment.
+// Windows provides the same operations through the CRT.
 
 #ifdef _WIN32
 
@@ -13,9 +12,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
-
-#include <chrono>
-#include <thread>
 
 inline int setenv(const char* name, const char* value, int overwrite) {
     if (!overwrite && std::getenv(name)) return 0;
@@ -32,11 +28,6 @@ inline int setenv(const char* name, const wchar_t* value, int overwrite) {
 // (the CRT removes a variable set to "")
 inline int unsetenv(const char* name) {
     return _putenv_s(name, "") == 0 ? 0 : -1;
-}
-
-inline int usleep(unsigned int microseconds) {
-    std::this_thread::sleep_for(std::chrono::microseconds(microseconds));
-    return 0;
 }
 
 #else

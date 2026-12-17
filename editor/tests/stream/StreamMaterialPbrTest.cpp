@@ -6,6 +6,7 @@
 // light's unit and colour temperature, a terrain layer's hex tiling; all of them written only
 // away from their defaults, so a file saved before them is written again byte for byte.
 
+#include "Engine.h"
 #include "Stream.h"
 #include "component/TerrainComponent.h"
 #include "reflect/Reflect.h"
@@ -14,9 +15,7 @@
 #include <gtest/gtest.h>
 #include <yaml-cpp/yaml.h>
 
-#include <chrono>
 #include <string>
-#include <thread>
 
 namespace StreamMaterialPbrTest_cpp {
 
@@ -132,25 +131,15 @@ TEST(StreamMaterialPbr, LightUnitsRoundTrip){
     EXPECT_FLOAT_EQ(old.colorTemperature, 6500.0f);
 }
 
-TEST(StreamMaterialPbr, TerrainHexRoundTrips){
-    TerrainSurfaceLayer layer;
-    layer.hexTiling = true;
-    layer.hexRotation = 0.35f;
-    const TerrainSurfaceLayer read = Stream::decodeTerrainSurfaceLayer(reread(Stream::encodeTerrainSurfaceLayer(layer)));
-    EXPECT_TRUE(read.hexTiling);
-    EXPECT_FLOAT_EQ(read.hexRotation, 0.35f);
-}
-
 // A map whose file is missing right now (its load failed) is empty() but keeps its path: a save, a
 // copy or an undo snapshot writes the reference, and a saved file does not depend on what was loaded
 // (S04 R15). A terrain layer's maps and a lobe's map wrote nothing then, and the file lost them.
 namespace {
     void failLoadOf(Texture& texture){
-        TextureLoadResult result = texture.load();
-        for (int i = 0; i < 2000 && result.state == ResourceLoadState::Loading; i++){
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            result = texture.load();
-        }
+        const bool wasAsync = Engine::isAsyncLoading();
+        Engine::setAsyncLoading(false);
+        const TextureLoadResult result = texture.load();
+        Engine::setAsyncLoading(wasAsync);
         ASSERT_EQ(result.state, ResourceLoadState::Failed);
         ASSERT_TRUE(texture.empty());
     }

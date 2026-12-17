@@ -310,6 +310,9 @@ TEST_F(TerrainMaterialsGpu, LimitedHighDrawsWithoutLayers){
     ASSERT_TRUE(render());
     std::vector<uint8_t> frame;
     ASSERT_TRUE(readFrame(frame));
+    const size_t centre = ((size_t)(frameHeight / 2) * frameWidth + frameWidth / 2) * 4;
+    ASSERT_GT(frame.size(), centre + 2);
+    EXPECT_GT(frame[centre + 1], frame[centre + 2]) << "the green terrain should cover the blue sky";
     EXPECT_NO_ENGINE_ERRORS();
 }
 
@@ -472,12 +475,14 @@ TEST_F(TerrainMaterialsGpu, LowHeightAndNormal){
 // AC12: each define set uploads its reflected size, with no sokol validation error
 TEST_F(TerrainMaterialsGpu, BlockSizes){
     JASPER_REQUIRE_GPU();
+    frameWidth = 64;
+    frameHeight = 36;
     makeTerrain(14.0f, rollingHills);
     addPbrLayer(0, "grass", 90, 150, 60);
     addPbrLayer(1, "rock", 140, 130, 120);
     setBlendMap(0, [](float u, float v){ return bands(u, v, 2); });
     const auto blockVectors = [&](){
-        EXPECT_TRUE(render());
+        EXPECT_TRUE(render(0));
         const MeshComponent& mesh = scene.getComponent<MeshComponent>(terrain->getEntity());
         unsigned int size = 0;
         mesh.submeshes[0].shader.get()->shaderData.getUniformBlockMembers("u_fs_terrainLayers", size);
@@ -694,7 +699,7 @@ TEST_F(TerrainMaterialsGpu, TwelveLayers){
 namespace {
 
     // Every variant T3 makes, one test each, drawn on a small frame: each layer set (none, nine colour, nine
-    // PBR) at each tier, with Limit Layers Per Pixel and without, with holes and without, at each Lit Quality,
+    // PBR) at each tier, both layer limits on High, with holes and without, at each Lit Quality,
     // and each feature, limited, at each tier and Lit Quality. A whole combination no test drew once crashed
     // llvmpipe's JIT (LimitedHighDraws*); one test per variant names each one that fails. Every case sets only
     // what a terrain can set (its layers and fields, the tier, Lit Quality) and the engine's own rule picks the
@@ -721,12 +726,17 @@ namespace {
             for (LitQuality lit : {LitQuality::STANDARD, LitQuality::HIGH}){
                 for (terraincore::TerrainQuality tier : {terraincore::TerrainQuality::HIGH, terraincore::TerrainQuality::MEDIUM, terraincore::TerrainQuality::LOW}){
                     for (bool limit : {false, true}){
+                        // Medium and Low always cap the layer count. Only High reads the switch.
+                        if (limit && tier != terraincore::TerrainQuality::HIGH) continue;
                         for (bool holes : {false, true}){
                             cases.push_back({layers, lit, tier, limit, holes, VariantFeature::NONE});
                         }
                     }
                     for (int f = static_cast<int>(VariantFeature::MACRO_NOISE); f <= static_cast<int>(VariantFeature::MACRO_NORMAL); f++){
-                        cases.push_back({layers, lit, tier, true, false, static_cast<VariantFeature>(f)});
+                        // Cliff projection is set on each layer. With none, the base case already drew it.
+                        const auto feature = static_cast<VariantFeature>(f);
+                        if (layers == VariantLayers::NONE && feature == VariantFeature::CLIFF) continue;
+                        cases.push_back({layers, lit, tier, true, false, feature});
                     }
                     // the Scene view's Terrain views (R42), which the editor draws on any terrain
                     if (lit == LitQuality::STANDARD){
@@ -865,7 +875,7 @@ TEST_P(TerrainVariantGpu, Draws){
         }, 600)) << "the world never streamed in";
         ASSERT_FALSE(everyTileFailed) << "every tile of the world failed to load (the log names why)";
     }
-    ASSERT_TRUE(render()) << "never settled";
+    ASSERT_TRUE(render(0)) << "never settled";
     std::vector<uint8_t> frame;
     ASSERT_TRUE(readFrame(frame));
     // an image: mostly the terrain (not SetUp's background colour), and not black where it is lit

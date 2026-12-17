@@ -17,7 +17,6 @@ from harness import Editor, find_key
 
 EDITOR = {"create": True, "name": "Play Startup Scenes"}
 CI = True
-TIMEOUT = 600
 
 S: dict = {}
 
@@ -243,27 +242,29 @@ async def test_child_ui_scene_lays_out_for_the_play_resolution(ed: Editor):
 
         # the reporter's sequence: a Play started landscape and turned portrait (right), then Play started
         # again, and restarted, with the view already portrait; also after a resize during that Play
-        await ed.call("configure_game_view", resolution="1920x1080")
+        # For these long runs and the prefab cases below, draw at 1/4 width and height.
+        # Fit Width and Expand keep the original logical sizes at the same aspect.
+        await ed.call("configure_game_view", resolution="480x270")
         await ed.call("play", action="start", scene=main)
         try:
             await ed.call("wait", frames=3)
-            await ed.call("configure_game_view", resolution="1080x2340")
+            await ed.call("configure_game_view", resolution="270x585")
             await ed.call("wait", frames=3)
-            results["turned"] = ((1080, 2340), (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0])
+            results["turned"] = ((270, 585), (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0])
         finally:
             await ed.call("play", action="stop")
         await ed.call("play", action="start", scene=main)
         try:
             await ed.call("wait", frames=3)
-            results["again3"] = ((1080, 2340), (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0])
+            results["again3"] = ((270, 585), (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0])
             await ed.call("wait", frames=27)
-            results["again30"] = ((1080, 2340), (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0])
+            results["again30"] = ((270, 585), (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0])
             await ed.call("play", action="restart")
             await ed.call("wait", frames=3)
-            results["restart3"] = ((1080, 2340), (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0])
-            await ed.call("configure_game_view", resolution="1080x2400")
+            results["restart3"] = ((270, 585), (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0])
+            await ed.call("configure_game_view", resolution="270x600@400")
             await ed.call("wait", frames=10)
-            results["restart_resized"] = ((1080, 2400), (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0])
+            results["restart_resized"] = ((270, 600), (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0])
         finally:
             await ed.call("play", action="stop")
 
@@ -384,7 +385,7 @@ async def test_prefab_instance_saved_landscape_stays_stretched_in_portrait(ed: E
         await ed.call("save_scene", scene=main)
 
         await ed.call("set_project_settings", values={"graphics.canvas_width": 3480})
-        await ed.call("configure_game_view", resolution="2400x1080")
+        await ed.call("configure_game_view", resolution="600x270@400")
         await ed.call("screenshot", view="game", scene=hud, max_width=64)
         await ed.call("create_ui", scene=hud, root={
             "type": "image", "name": "Menu", "color": [0, 0, 0, 0.8], "layout": {"anchor": "stretch"},
@@ -401,7 +402,7 @@ async def test_prefab_instance_saved_landscape_stays_stretched_in_portrait(ed: E
         # a member moved in the instance: a position override, whose offsets follow from it
         await ed.call("set_transform", scene=hud, entity="MenuCopy/Badge", position=[300, 200, 0])
         await ed.call("set_project_settings", values={"graphics.canvas_width": 2784})
-        await ed.call("configure_game_view", resolution="1920x1080")
+        await ed.call("configure_game_view", resolution="480x270")
         await ed.call("screenshot", view="game", scene=hud, max_width=64)
         # a second one saved at its prefab's own size, its root carrying a script property override
         await ed.call("create_ui", scene=hud, root={"type": "image", "name": "Same", "color": [0, 0, 0, 0.5]})
@@ -433,7 +434,7 @@ async def test_prefab_instance_saved_landscape_stays_stretched_in_portrait(ed: E
 
         seen = {}
         # opened from disk and played at once in portrait (no Play before)
-        await ed.call("configure_game_view", resolution="1080x2340")
+        await ed.call("configure_game_view", resolution="270x585")
         await ed.call("play", action="start", scene=main)
         try:
             await ed.call("wait", frames=3)
@@ -443,11 +444,11 @@ async def test_prefab_instance_saved_landscape_stays_stretched_in_portrait(ed: E
         finally:
             await ed.call("play", action="stop")
         # a Play started landscape and turned portrait, then Play and a restart with the view portrait
-        await ed.call("configure_game_view", resolution="1920x1080")
+        await ed.call("configure_game_view", resolution="480x270")
         await ed.call("play", action="start", scene=main)
         try:
             await ed.call("wait", frames=3)
-            await ed.call("configure_game_view", resolution="1080x2340")
+            await ed.call("configure_game_view", resolution="270x585")
             await ed.call("wait", frames=40)
             seen["turned"] = (await ed.call("eval_lua", code=STRETCHED_SIZE))["values"][0]
         finally:
@@ -518,7 +519,7 @@ async def test_persisted_instance_root_stays_stretched(ed: Editor):
         await ed.call("save_scene", scene=main)
 
         await ed.call("set_project_settings", values={"graphics.canvas_width": 3480})
-        await ed.call("configure_game_view", resolution="2400x1080")
+        await ed.call("configure_game_view", resolution="600x270@400")
         await ed.call("screenshot", view="game", scene=hud, max_width=64)
         await ed.call("create_ui", scene=hud, root={"type": "image", "name": "Keeper", "color": [0, 0, 0, 0.5]})
         await ed.call("eval_lua", scene=hud, allow_edit_mode=True, code=(
@@ -536,7 +537,7 @@ async def test_persisted_instance_root_stays_stretched(ed: Editor):
 
         # real time: no fixed frame rate, no pause
         await ed.call("set_project_settings", values={"graphics.canvas_width": 2784})
-        await ed.call("configure_game_view", resolution="1920x1080")
+        await ed.call("configure_game_view", resolution="480x270")
         await ed.call("play", action="start", scene=main)
         try:
             await ed.call("wait", frames=30)

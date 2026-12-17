@@ -345,9 +345,9 @@ async def test_guide_snippets_play(ed: Editor):
             return table.concat(out, '\\n'), object('{name}', 'UIDocument').loaded""", allow_edit_mode=True)
         ed.check_eq(diags, ["", True], f"{name}: loads clean in edit mode")
 
-    # fixed_fps + auto_pause: the game runs only inside wait / send_input, each frame exactly 1/60 s,
-    # so every check sees the same frame however fast the machine is (the wall clock decides nothing)
-    started = await ed.call("play", action="start", scene=S["scene"], fixed_fps=60, auto_pause=True)
+    # The guide animations use game time. Keep their full duration across all eight
+    # documents with a fixed 30 Hz clock that only runs inside wait / send_input.
+    started = await ed.call("play", action="start", scene=S["scene"], fixed_fps=30, auto_pause=True)
     ed.check(started, "play started")
     try:
         await play_checks(ed)
@@ -356,7 +356,7 @@ async def test_guide_snippets_play(ed: Editor):
 
 
 async def play_checks(ed: Editor):
-    await ed.call("wait", frames=60)
+    await ed.call("wait", game_seconds=1)
 
     # the menu: Lucide icons, the entrance animation done, the first button focused
     values = await lua(ed, """local doc = object('Menu', 'UIDocument')
@@ -389,7 +389,7 @@ async def play_checks(ed: Editor):
     ed.check_eq(await text_of(ed, "HUD", "#health-label"), "100 / 100", "{{ health }}")
     await lua(ed, "local hud = object('HUD', 'UIDocument'):getDataModel('hud'); hud.health = 25; "
                   "table.insert(hud.log, '-75 HP'); hud.score = 1200")
-    await ed.call("wait", frames=30)
+    await ed.call("wait", game_seconds=0.5)
     values = await lua(ed, """local doc = object('HUD', 'UIDocument')
         local fill = doc:getElementById('health-fill')
         return doc:getElementById('health-label').textContent, fill.classList:contains('low'),
@@ -411,7 +411,7 @@ async def play_checks(ed: Editor):
     log = ("_G.guideLog = ''\nlocal print = function(...) "
            "_G.guideLog = _G.guideLog .. table.concat({...}, ' ') .. '\\n' end\n")
     await lua(ed, prelude("Menu") + log + fragment("lua", "anime.createTimeline({ defaults"))
-    await ed.call("wait", frames=150)
+    await ed.call("wait", game_seconds=2.5)
     printed = (await lua(ed, "return _G.guideLog"))[0]
     lines = printed.splitlines()
     ed.check(len(lines) == 2 and lines[0] == "menu shown" and re.fullmatch(r"hp 0(\.0)?", lines[1]),

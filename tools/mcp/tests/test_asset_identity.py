@@ -11,13 +11,11 @@ hud.css and textures/brick.png in its text.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import shutil
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
 import yaml
@@ -390,16 +388,14 @@ async def test_a_folder_deleted_file_by_file_leaves_no_meta(ed: Editor):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes((ed.project / "assets/textures/mask.png").read_bytes())
     await ed.call("sync_files")
-    # (the walk that writes their metas can end after the call)
+    # find_references refreshes the database before answering. Force the walk here, and again
+    # between removing the meta and its file (the point at which the meta used to reappear).
+    await ed.call("find_references", asset="assets/deleted_by_hand/icon.png")
     metas = [Path(str(p) + ".meta") for p in (folder / "icon.png", folder / "other.png", kept)]
-    deadline = time.monotonic() + 20
-    while not all(m.exists() for m in metas) and time.monotonic() < deadline:
-        await asyncio.sleep(0.1)
     ed.check(all(m.exists() for m in metas), f"the new files got their metas: {[m.name for m in metas if not m.exists()]}")
 
-    # the deleter's pause between two of its files, long past the editor's walk of the first delete
     (folder / "icon.png.meta").unlink()
-    await asyncio.sleep(0.3)
+    await ed.call("find_references", asset="assets/deleted_by_hand/icon.png")
     for name in ("icon.png", "other.png.meta", "other.png"):
         (folder / name).unlink()
     try:
@@ -436,13 +432,11 @@ async def test_runtime_built_paths_are_named_not_counted(ed: Editor):
         'local function badge(kind) return Texture("/runtime_ui/badges/" .. kind .. ".png") end\n'
         'return { icon = icon, coin = coin, badge = badge }\n')
     await ed.call("sync_files")
-    deadline = time.monotonic() + 20
-    sword = {}
-    while time.monotonic() < deadline:
+    for _ in range(120):
         sword = await ed.call("find_references", asset="assets/runtime_ui/icons/sword.png")
         if sword.get("runtime_paths"):
             break
-        await asyncio.sleep(0.2)
+        await ed.call("wait", frames=2)
     ed.check_eq(sword["references"], [], "a runtime-built path counted as a reference")
     ed.check_eq(sword.get("runtime_paths"), [{"script": "scripts/RuntimeIcons.lua", "line": 3, "pattern": "assets/runtime_ui/icons/*.png"}])
     ed.check("runtime_paths" in sword.get("next", ""), f"{sword.get('next')}")

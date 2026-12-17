@@ -101,7 +101,7 @@ async def test_play_drives_the_car(ed: Editor):
     st = await ed.call("get_play_state")
     if st["state"] != "stopped":
         await ed.call("play", action="stop")
-    started = await ed.call("play", action="start", scene=s["scene"], auto_pause=True, fixed_fps=60)
+    started = await ed.call("play", action="start", scene=s["scene"], auto_pause=True, fixed_fps=60, render=False)
     ed.check_eq(started["state"], "playing", f"start: {started}")
     try:
         await ed.call("wait", frames=60)
@@ -119,7 +119,7 @@ async def test_play_drives_the_car(ed: Editor):
         ed.check(state["rpm"] > 10, f"the rear wheel spins: {state}")
         ed.check(abs(state["motorTorque"] - 600) < 1e-3, f"the script's torque: {state}")
     finally:
-        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0, render=True)
 
 
 async def test_vehicle_menu_one_undo_step(ed: Editor):

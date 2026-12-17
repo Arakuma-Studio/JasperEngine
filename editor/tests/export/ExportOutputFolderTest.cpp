@@ -26,8 +26,8 @@ namespace fs = std::filesystem;
         Project project;
         ScratchProject() {
             project.setSkipProjectLock(true);
-            std::string error;
-            EXPECT_TRUE(project.createProjectAt(dir.path() / "Game", "Game", &error)) << error;
+            TestTempDir::write(dir.path() / "Game" / "project.yaml", "name: Game\nassetsDir: assets\nluaDir: scripts\n");
+            EXPECT_TRUE(project.loadProject(dir.path() / "Game", false));
         }
         ~ScratchProject() {
             for (SceneProject& scene : project.getScenes()) CommandHandle::remove(scene.id);

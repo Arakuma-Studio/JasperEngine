@@ -29,12 +29,12 @@
 #include "json.hpp"
 #include "support/EditorTestSupport.h"
 #include "support/ModelFixtures.h"
+#include "TempDir.h"
 #include "TestSystem.h"
 #include "LogCapture.h"
 
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <functional>
@@ -53,6 +53,8 @@ namespace {
 
     class PlacedModel : public ::testing::Test {
     protected:
+        jasperengine::test::TempDir temp;
+
         static void SetUpTestSuite(){
             editor::test::ensureEngine();
         }
@@ -67,7 +69,7 @@ namespace {
 
     // one textured triangle on a one-bone skin with a blend shape weighing 0.5 in the file: it
     // lifts the vertices by 0.5 and turns the normals towards +X
-    fs::path writeSkinnedBlendShape(){
+    fs::path writeSkinnedBlendShape(const fs::path& dir){
         std::vector<unsigned char> data;
         append<float>(data, {0, 0, 0, 1, 0, 0, 0, 1, 0});       // 0: positions
         append<float>(data, {0, 0, 1, 0, 0, 1, 0, 0, 1});       // 36: normals
@@ -78,8 +80,6 @@ namespace {
         append<float>(data, {2, 0, 0, 2, 0, 0, 2, 0, 0});       // 204: normal displacements
         append<uint16_t>(data, {0, 1, 2, 0});                    // 240: indices (padded)
 
-        const fs::path dir = fs::temp_directory_path() / "jasperengine-editor-tests-placed";
-        fs::create_directories(dir);
         {
             std::ofstream bin(dir / "blade.bin", std::ios::binary);
             bin.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
@@ -120,15 +120,13 @@ namespace {
 
     // one triangle on one node, and `animations` animations of one translation channel each: the
     // loader makes an entity per animation and per channel
-    fs::path writeManyAnimations(int animations){
+    fs::path writeManyAnimations(const fs::path& dir, int animations){
         std::vector<unsigned char> data;
         append<float>(data, {0, 0, 0, 1, 0, 0, 0, 1, 0});  // 0: positions
         append<float>(data, {0, 0, 1, 0, 0, 1, 0, 0, 1});  // 36: normals
         append<uint16_t>(data, {0, 1, 2, 0});               // 72: indices (padded)
         append<float>(data, {0, 1});                        // 80: key times
         append<float>(data, {0, 0, 0, 0, 1, 0});            // 88: translations
-        const fs::path dir = fs::temp_directory_path() / "jasperengine-editor-tests-many-animations";
-        fs::create_directories(dir);
         {
             std::ofstream bin(dir / "swim.bin", std::ios::binary);
             bin.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
@@ -209,7 +207,7 @@ namespace {
 }
 
 TEST_F(PlacedModel, SkinnedBlendShapeLoadsAtRestAsStaticGeometry){
-    const fs::path path = writeSkinnedBlendShape();
+    const fs::path path = writeSkinnedBlendShape(temp.path());
     Scene scene;
     const Entity chunk = chunkEntity(scene);
     ASSERT_TRUE(scene.getSystem<MeshSystem>()->loadPlacedModel(chunk, path.string()));
@@ -229,7 +227,7 @@ TEST_F(PlacedModel, SkinnedBlendShapeLoadsAtRestAsStaticGeometry){
 }
 
 TEST_F(PlacedModel, TheLoaderFlagsLuaCanPassKeepTheSkin){
-    const fs::path path = writeSkinnedBlendShape();
+    const fs::path path = writeSkinnedBlendShape(temp.path());
     Scene scene;
     const Entity entity = chunkEntity(scene);
     // skipEntities and bakeSceneRoot, as ECSClassesLua's loadGLTF takes them
@@ -240,7 +238,7 @@ TEST_F(PlacedModel, TheLoaderFlagsLuaCanPassKeepTheSkin){
 }
 
 TEST_F(PlacedModel, FoliageShipsTheVariantTheChunkAsksFor){
-    const fs::path path = writeSkinnedBlendShape();
+    const fs::path path = writeSkinnedBlendShape(temp.path());
 
     // what a foliage chunk of the model asks for (MeshSystem::updateFoliageLayer, RenderSystem::loadMesh)
     Scene chunkScene;
@@ -293,7 +291,7 @@ TEST_F(PlacedModel, FoliageShipsTheVariantTheChunkAsksFor){
 
 TEST_F(PlacedModel, ProbingAModelOfManyAnimationsTakesNoSystemEntities){
     // more animation entities than the 1000 system ids (the arcade port's jellyfish: 18 clips, 1026 channels)
-    const fs::path path = writeManyAnimations(600);
+    const fs::path path = writeManyAnimations(temp.path(), 600);
     Scene scene;
     const Entity entity = scene.createEntity();
     scene.addComponent<Transform>(entity, {});
@@ -356,13 +354,8 @@ TEST_F(PlacedModel, AnFbxWhoseImportIsNotThereYetIsNotRead){
     // errors for 4 models), and the list it answered complete lacked those models' variants. A read
     // now loads nothing of it and says why: pending (the gate queued its import: read again once
     // it lands), not imported (its import failed: left out), or neither (its source is gone).
-    const fs::path dir = fs::temp_directory_path() / "jasperengine-editor-tests-unimported";
-    fs::create_directories(dir);
-    const fs::path fbx = dir / "unimported.fbx";
-    std::ofstream(fbx, std::ios::binary | std::ios::trunc) << "; an FBX whose import has not run yet\n";
+    const fs::path fbx = temp.write("unimported.fbx", "; an FBX whose import has not run yet\n");
     const fs::path imported(MeshSystem::getImportedModelPath(fbx.string()));
-    std::error_code ec;
-    fs::remove(imported, ec);
     ShaderVariantCollector::takeModelsAwaitingImport();
     UnimportedScene placed(fbx);
 
@@ -373,7 +366,6 @@ TEST_F(PlacedModel, AnFbxWhoseImportIsNotThereYetIsNotRead){
         ImportGateScope gate([&](const std::string& filename){ return filename == fbx.string(); });
         pendingKeys = placed.read();
         std::vector<std::string> notImported;
-        std::printf("[unimported] errors while reading the shaders 3 times: %zu\n", log.count(D_LOG_ERROR, ""));
         EXPECT_GT(ShaderVariantCollector::takeModelsAwaitingImport(&notImported), 0u) << "the model waits for its import";
         EXPECT_TRUE(notImported.empty());
         EXPECT_TRUE(ShaderVariantCollector::waitsForModelImports(&placed.scene));
@@ -406,11 +398,11 @@ TEST_F(PlacedModel, AnFbxWhoseImportIsNotThereYetIsNotRead){
         EXPECT_EQ(ShaderVariantCollector::takeModelsAwaitingImport(&notImported), 0u);
         EXPECT_TRUE(notImported.empty());
         EXPECT_GT(landedKeys.size(), pendingKeys.size()) << "the model's own variants, once it can be read";
-        fs::remove(imported, ec);
+        ASSERT_TRUE(fs::remove(imported));
     }
     {
         // the source is gone: nothing to wait for and nothing named (the scene's load reports it)
-        fs::remove(fbx, ec);
+        ASSERT_TRUE(fs::remove(fbx));
         ImportGateScope gate([](const std::string&){ return false; });
         placed.read();
         std::vector<std::string> notImported;

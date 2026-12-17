@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "HangWatchdog.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/core/support/AsyncReceipts.h"
+#endif
 #include "detail/CrashState.h"
 #include "log/Backtrace.h"
 
@@ -48,17 +51,19 @@ HANDLE readyEvent = nullptr;
 CONTEXT capturedContext{};
 ULONG_PTR stackLow = 0, stackHigh = 0;
 std::atomic<bool> disabled{false};
-std::atomic<bool> stallWalker{false};
-// The test's stall ends after 1 s or when forceWalkerStallForTest(false) sets this (manual reset),
-// so no stalled walk outlives its test
-std::atomic<HANDLE> stallRelease{nullptr};
+#ifdef JASPERENGINE_TEST_RECEIPTS
+HANDLE stallRelease = nullptr;
+HANDLE stallAbandoned = nullptr;
+#endif
 // 0 idle, 1 requested, 2 walking, 3 walked (frames final), 4 abandoned: a walk the watchdog gave
 // up on never starts, and one it gave up on midway is never formatted
 std::atomic<int> walkState{0};
 // the helper is still on the last request (its symbols loading): a new one is not sent
 std::atomic<bool> helperBusy{false};
+#ifdef JASPERENGINE_TEST_RECEIPTS
 // warmSymbols has loaded what it loads (or found nothing to load)
-std::atomic<bool> symbolsWarm{false};
+HANDLE symbolsWarm = nullptr;
+#endif
 char capturedText[16384]{};
 // How long a report waits for symbol names once the main thread runs again: the first lookup
 // in a module loads its PDB (hundreds of MB in a debug build), which the warm-up started
@@ -236,10 +241,16 @@ size_t formatFrames(char* out, size_t capacity, bool symbols) {
 // The walk while the main thread is suspended; the names after the watchdog resumed it
 DWORD WINAPI walkMain(void*) {
     while (WaitForSingleObject(requestEvent, INFINITE) == WAIT_OBJECT_0) {
-        if (stallWalker.load(std::memory_order_acquire)) WaitForSingleObject(stallRelease.load(std::memory_order_acquire), 1000);
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        // Normally open. A test can hold the walker until the main thread resumes.
+        WaitForSingleObject(stallRelease, 1000);
+#endif
         int expected = 1;
         if (!walkState.compare_exchange_strong(expected, 2, std::memory_order_acq_rel)) {
             helperBusy.store(false, std::memory_order_release);
+#ifdef JASPERENGINE_TEST_RECEIPTS
+            SetEvent(stallAbandoned);
+#endif
             continue;
         }
         frameCount = walkFrames(capturedContext);
@@ -261,10 +272,12 @@ DWORD WINAPI walkMain(void*) {
 // Loads the symbols of the engine's and the program's modules once, beside the watchdog: the first
 // report then names its frames without waiting for a symbol file
 DWORD WINAPI warmSymbols(void*) {
-    std::lock_guard<std::timed_mutex> lock(Backtrace::dbgHelpMutex());
+#ifdef JASPERENGINE_TEST_RECEIPTS
     struct Warm {
-        ~Warm() { symbolsWarm.store(true, std::memory_order_release); }
+        ~Warm() { SetEvent(symbolsWarm); }
     } warm;
+#endif
+    std::lock_guard<std::timed_mutex> lock(Backtrace::dbgHelpMutex());
     if (!Backtrace::initializeSymbolsLocked()) return 0;
     HANDLE process = static_cast<HANDLE>(Backtrace::dbgHelpProcess());
     HMODULE engine = nullptr;
@@ -369,6 +382,12 @@ void initializeMainThreadCapture() {
         walkedEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         readyEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (!requestEvent || !walkedEvent || !readyEvent) return;
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        stallRelease = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+        stallAbandoned = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        symbolsWarm = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!stallRelease || !stallAbandoned || !symbolsWarm) return;
+#endif
         // Every Sym* call (including startup) shares the logger's process-wide lock.
         {
             std::lock_guard<std::timed_mutex> lock(Backtrace::dbgHelpMutex());
@@ -415,43 +434,30 @@ void initializeMainThreadCapture() {
     available = true;
 #endif
 }
+#ifdef JASPERENGINE_TEST_RECEIPTS
 bool waitForSymbolsForTest(std::chrono::milliseconds timeout) {
 #if defined(_WIN32)
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
-    while (!je_hang_capture::symbolsWarm.load(std::memory_order_acquire)) {
-        if (std::chrono::steady_clock::now() >= deadline) return false;
-        Sleep(10);
-    }
+    return WaitForSingleObject(je_hang_capture::symbolsWarm, static_cast<DWORD>(timeout.count())) == WAIT_OBJECT_0;
 #else
     (void)timeout;
-#endif
     return true;
+#endif
 }
-void forceWalkerStallForTest(bool enabled) {
+bool forceWalkerStallForTest(bool enabled) {
 #if defined(_WIN32)
     using namespace je_hang_capture;
-    if (enabled) {
-        HANDLE release = stallRelease.load(std::memory_order_acquire);
-        if (!release) {
-            release = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-            stallRelease.store(release, std::memory_order_release);
-        }
-        ResetEvent(release);
-        stallWalker.store(true, std::memory_order_release);
-        return;
-    }
-    stallWalker.store(false, std::memory_order_release);
-    if (HANDLE release = stallRelease.load(std::memory_order_acquire)) SetEvent(release);
-    // the released walk gives its abandoned request up: the next test's capture finds the helper
-    // free, not "busy" for the rest of the stall
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while (helperBusy.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) Sleep(1);
-    // the timeout the stall caused disables capture for the session: not for the tests after it
+    if (enabled) return ResetEvent(stallAbandoned) && ResetEvent(stallRelease);
+    // Even a helper scheduled after the capture deadline must discard the request
+    // and be idle before the next test can capture a stack.
+    const bool abandoned = SetEvent(stallRelease) && WaitForSingleObject(stallAbandoned, 2000) == WAIT_OBJECT_0;
     disabled.store(false, std::memory_order_release);
+    return abandoned && !helperBusy.load(std::memory_order_acquire);
 #else
     (void)enabled;
+    return false;
 #endif
 }
+#endif
 size_t captureMainThreadStack(char* out, size_t capacity, const char** why) {
     using namespace je_hang_capture;
     if (why) *why = "unavailable (capture signal reserved or backend disabled)";

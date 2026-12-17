@@ -10,6 +10,9 @@
 #if (defined(__linux__) || defined(__FreeBSD__)) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
 
 #include "net/HttpBackend.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/core/support/AsyncReceipts.h"
+#endif
 #include "net/CurlApi.h"
 
 #include <dlfcn.h>
@@ -29,10 +32,9 @@
 
 using namespace jasperengine;
 
-void jasperengineHttpResetBackend();
-
 namespace {
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
     std::mutex& namesMutex(){
         static std::mutex* m = new std::mutex();
         return *m;
@@ -42,6 +44,7 @@ namespace {
         static std::vector<std::string>* names = new std::vector<std::string>();
         return *names;
     }
+#endif
 
     std::vector<std::string> defaultLibraryNames(){
         return {"libcurl.so.4", "libcurl-gnutls.so.4", "libcurl.so"};
@@ -76,11 +79,13 @@ namespace {
     class CurlBackend : public HttpBackend {
     public:
         CurlBackend(){
-            std::vector<std::string> names;
+            auto names = defaultLibraryNames();
+#ifdef JASPERENGINE_TEST_RECEIPTS
             {
                 std::lock_guard<std::mutex> lock(namesMutex());
-                names = libraryNamesOverride().empty() ? defaultLibraryNames() : libraryNamesOverride();
+                if (!libraryNamesOverride().empty()) names = libraryNamesOverride();
             }
+#endif
             for (const std::string& name : names){
                 library = dlopen(name.c_str(), RTLD_NOW | RTLD_LOCAL);
                 if (library){
@@ -523,17 +528,14 @@ HttpBackend* jasperengine::createPlatformHttpBackend(){
     return new CurlBackend();
 }
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
 void HttpTesting::setCurlLibraryNames(const std::vector<std::string>& names){
     {
         std::lock_guard<std::mutex> lock(namesMutex());
         libraryNamesOverride() = names;
     }
-    jasperengineHttpResetBackend();
+    Http::terminate();
 }
-
-std::vector<std::string> HttpTesting::curlLibraryNames(){
-    std::lock_guard<std::mutex> lock(namesMutex());
-    return libraryNamesOverride().empty() ? defaultLibraryNames() : libraryNamesOverride();
-}
+#endif
 
 #endif

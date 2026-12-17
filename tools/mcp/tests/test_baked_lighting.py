@@ -1,5 +1,5 @@
-"""S105 baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md), AC21's M1 part: the lighting
-group is hidden until tool_groups enables it; apply_light_preset lists the presets (the effects' only
+"""S105 baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md), AC21's M1 part:
+apply_light_preset lists the presets (the effects' only
 until the patterns land), creates a preset's light on the surface under the Scene view's centre (R71)
 and applies one to a light, each one undo step, and an unknown id lists the ids; get_lighting_info's
 sample_effect gives min < max for a candle and min == max without an effect, without Play, and a 30 Hz
@@ -17,6 +17,7 @@ import shutil
 import subprocess
 
 import harness
+import ui_input
 from harness import Editor
 from htmlui_pixels import decode_png, image_difference
 
@@ -24,7 +25,6 @@ CI = True
 EDITOR = {"create": True}
 
 STATE: dict = {}
-LIGHTING_TOOLS = ("bake_lighting", "apply_light_preset", "get_lighting_info")
 
 
 async def step_ids(ed: Editor) -> list:
@@ -40,16 +40,6 @@ async def light_info(ed: Editor, entity: int, **args) -> dict:
     info = await ed.call("get_lighting_info", lights=[entity], **args)
     ed.check_eq(len(info["lights"]), 1, f"one light read: {info}")
     return info["lights"][0]
-
-
-async def test_group_hidden_until_enabled(ed: Editor):
-    listed = {t.name for t in await ed.tools(groups=None)}
-    for name in LIGHTING_TOOLS:
-        ed.check(name not in listed, f"{name} is hidden until lighting is enabled")
-    await ed.call("tool_groups", enable=["lighting"])
-    listed = {t.name for t in await ed.tools(groups=None)}
-    for name in LIGHTING_TOOLS:
-        ed.check(name in listed, f"{name} is listed once lighting is enabled")
 
 
 async def test_baked_ao_in_command_search(ed: Editor):
@@ -451,7 +441,8 @@ async def test_baked_probe_matches_gpu_capture(ed: Editor):
     await ed.call("set_properties", scene=scene, entities=spheres, values={"mesh": {"enabled": True}})
 
     await ed.call("set_properties", scene=scene, entity=probe, values={"reflectionprobe": {"mode": "static"}})
-    await ed.call("wait", frames=10)
+    # Static captures one cubemap face per render before filtering the six faces.
+    await ui_input.frames(ed, 10)
     with_static = await ed.screenshot("scene", out / "static.png", scene=scene, max_width=480)
 
     # 20 of 255 a channel: the bake's faces are 8-bit sRGB PNGs, cooked to BC1 (5:6:5 endpoints), and the GPU

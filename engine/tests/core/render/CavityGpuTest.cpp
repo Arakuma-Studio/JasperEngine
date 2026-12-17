@@ -552,9 +552,9 @@ namespace {
 
         // frames until everything is loaded and no mesh waits for a variant (turning Cavity on or
         // off may reload the meshes' depth programs), then a few more
-        bool render(){
+        bool render(const std::function<bool()>& passesReady = nullptr){
             Scene* current = &scene;
-            const auto settled = [current](){
+            const auto settled = [current, &passesReady](){
                 if (!current->getSystem<RenderSystem>()->isAllLoaded())
                     return false;
                 auto meshes = current->getComponentArray<MeshComponent>();
@@ -563,16 +563,21 @@ namespace {
                     if (mesh.needReload || mesh.needVariantReload)
                         return false;
                 }
-                return true;
+                return !passesReady || passesReady();
             };
             const bool ready = GpuEnvironment::runFrames(settled, 600);
-            GpuEnvironment::drawFrames(2);
+            if (!passesReady)
+                GpuEnvironment::drawFrames(2);
             return ready && settled();
         }
 
-        CavityFrame frameWith(const PostProcessingSettings& settings){
+        void renderWith(const PostProcessingSettings& settings){
             scene.setPostProcessing(settings);
             EXPECT_TRUE(render()) << "the scene never finished loading";
+        }
+
+        CavityFrame frameWith(const PostProcessingSettings& settings){
+            renderWith(settings);
             return cavityReadTarget();
         }
 
@@ -794,14 +799,14 @@ namespace {
             return renderSystem().getViewSSAOStats(VIEW);
         }
 
-        // Request attachment ids before recording. A ready mesh can precede its fullscreen passes.
         bool ready(){
-            if (!render())
-                return false;
-            SystemRender::getPassList(VIEW, false);
-            return GpuEnvironment::runFrames([this](){
+            return render([this](){
                 const SSAOFrameStats stats = ao();
-                return stats.active && stats.effective && std::string_view(stats.effective) == "cortao";
+                if (!stats.active || !stats.effective || std::string_view(stats.effective) != "cortao")
+                    return false;
+                // The next two settled frames record their attachments.
+                SystemRender::getPassList(VIEW, false);
+                return true;
             });
         }
 
@@ -1760,15 +1765,15 @@ TEST_F(CavityGpu, TextureSceneCameraKeepsItsTargetBesideTheDisplaysUiPass){
     Primitive cube(&scene);
     makeFrontCube(cube, cavityUnlit(0.3f, 0.3f, 0.3f));
 
-    frameWith(cavityOn(CavityType::BOTH));
+    renderWith(cavityOn(CavityType::BOTH));
     expectDrawn("display camera");
     expectSteadyTarget("display camera");
-    frameOff();
+    renderWith(PostProcessingSettings());
     EXPECT_EQ(targetsAlive(), 0u) << "display camera: the target stayed after Cavity was turned off";
 
     camera.setRenderToTexture(true);
     camera.setFramebufferSize(320, 180);
-    frameOff();
+    renderWith(PostProcessingSettings());
     const Entity display = scene.getDisplayCamera();
     ASSERT_NE(display, camera.getEntity());
     ASSERT_EQ(scene.getFrameCamera(), camera.getEntity());
@@ -1779,16 +1784,16 @@ TEST_F(CavityGpu, TextureSceneCameraKeepsItsTargetBesideTheDisplaysUiPass){
     EXPECT_EQ(off.mostAlive, 0u);
     EXPECT_EQ(off.inactiveFrames, 30);
 
-    frameWith(cavityOn(CavityType::BOTH));
+    renderWith(cavityOn(CavityType::BOTH));
     expectDrawn("texture camera");
     expectSteadyTarget("texture camera, UI-only pass after it");
     EXPECT_EQ(targetsCreated() - beforeTexture, 1u) << "the texture camera made its target more than once";
 
     // Cavity off frees it, on again makes one
-    frameOff();
+    renderWith(PostProcessingSettings());
     EXPECT_EQ(targetsAlive(), 0u) << "the target stayed after Cavity was turned off";
     EXPECT_FALSE(status().active);
-    frameWith(cavityOn(CavityType::BOTH));
+    renderWith(cavityOn(CavityType::BOTH));
     expectSteadyTarget("Cavity on again");
 
     // a new size: one target of it, the old one freed while unused
@@ -1809,7 +1814,7 @@ TEST_F(CavityGpu, TextureSceneCameraKeepsItsTargetBesideTheDisplaysUiPass){
     EXPECT_EQ(disabled.created, 0u);
     EXPECT_EQ(disabled.mostAlive, 0u);
     camera.setEnabled(true);
-    frameWith(cavityOn(CavityType::BOTH));
+    renderWith(cavityOn(CavityType::BOTH));
     expectSteadyTarget("enabled again");
     EXPECT_NO_ENGINE_ERRORS();
 }
@@ -1839,7 +1844,7 @@ TEST_F(CavityGpu, TextureSceneCameraKeepsItsTargetInEitherCameraOrder){
     ASSERT_EQ(scene.getDisplayCamera(), display);
     ASSERT_EQ(scene.getFrameCamera(), monitor.getEntity());
     ASSERT_LT(cameraOrder(display), cameraOrder(monitor.getEntity())) << "the UI-only pass must draw before the texture's";
-    frameWith(cavityOn(CavityType::BOTH));
+    renderWith(cavityOn(CavityType::BOTH));
     expectDrawn("UI-only pass before");
     expectSteadyTarget("texture camera, UI-only pass before it");
 
@@ -1857,7 +1862,7 @@ TEST_F(CavityGpu, TextureSceneCameraKeepsItsTargetInEitherCameraOrder){
     monitor.setEnabled(false);
     ASSERT_EQ(scene.getFrameCamera(), display);
     ASSERT_EQ(scene.getDisplayCamera(), display);
-    frameWith(cavityOn(CavityType::BOTH));
+    renderWith(cavityOn(CavityType::BOTH));
     expectDrawn("one camera");
     expectSteadyTarget("the default camera rendering to the texture");
     EXPECT_NO_ENGINE_ERRORS();
@@ -2099,7 +2104,7 @@ TEST_F(CavityGpu, TextureSceneCameraKeepsItsSsrTargetsBesideTheDisplaysUiPass){
     scene.setSSREnabled(true);
     scene.setSSRMaxSteps(8);
     scene.setSSRIntensity(0.0f);
-    frameWith(cavityOn(CavityType::BOTH));
+    renderWith(cavityOn(CavityType::BOTH));
     ASSERT_NE(scene.getDisplayCamera(), camera.getEntity());
     ASSERT_LT(cameraOrder(camera.getEntity()), cameraOrder(scene.getDisplayCamera()));
     expectDrawn("SSR");
@@ -3633,12 +3638,16 @@ TEST_F(CortaoGpu, LateEnableWaitsForPreparedMeshesAndLeavesNoOrphanedTargets){
     EXPECT_STREQ(ao().reason, "pending");
     EXPECT_EQ(ao().draws, 0u);
     EXPECT_FALSE(ao().active);
+    auto expectNoTargets = [](){
+        for (const gpumem::Allocation& allocation : gpumem::report(true, false).allocations){
+            EXPECT_NE(allocation.owner, "SSAO") << allocation.label;
+            EXPECT_NE(allocation.owner, "CORTAO") << allocation.label;
+        }
+    };
+    expectNoTargets();
     scene.setSSAOEnabled(false);
     ASSERT_TRUE(render());
-    for (const gpumem::Allocation& allocation : gpumem::report(true, false).allocations){
-        EXPECT_NE(allocation.owner, "SSAO") << allocation.label;
-        EXPECT_NE(allocation.owner, "CORTAO") << allocation.label;
-    }
+    expectNoTargets();
     scene.setSSAOEnabled(true);
     ASSERT_TRUE(ready());
     EXPECT_NO_ENGINE_ERRORS();

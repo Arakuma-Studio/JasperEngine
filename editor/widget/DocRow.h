@@ -137,7 +137,4 @@ namespace jasperengine::editor::ui {
     constexpr float DOC_ROW_SCRUB_SLOP = 3.0f;
     constexpr double DOC_ROW_CLAMP_FLASH_SECONDS = 0.6;
 
-    // tests: the clock the wheel bursts and flashes use (null: ImGui's time)
-    void setDocRowClockForTesting(std::function<double()> clock);
-
 }

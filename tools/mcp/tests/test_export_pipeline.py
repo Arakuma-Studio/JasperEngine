@@ -104,7 +104,9 @@ def saved_keys(path: Path) -> list[dict]:
     return yaml.safe_load(path.read_text()).get("shaderKeys") or []
 
 
-async def test_prepare(ed: Editor):
+async def test_failed_copy_fails_the_export(ed: Editor):
+    """A destination that exists as a folder where a file goes: the copy fails, and so does the
+    export, naming the file (before: success, the file missing from the game)"""
     await ed.call("create_entity", name="Box", type="cube")
     # named before its first save, so its file is scenes/Main.scene
     await ed.call("rename_scene", name="Main")
@@ -120,10 +122,6 @@ async def test_prepare(ed: Editor):
     await ed.call("write_file", path="inc/Util.h", content="#pragma once\n")
     ed.check((ed.project / "scenes" / "Main.scene").is_file(), f"the scene file: {sorted(p.name for p in ed.project.rglob('*.scene'))}")
 
-
-async def test_failed_copy_fails_the_export(ed: Editor):
-    """A destination that exists as a folder where a file goes: the copy fails, and so does the
-    export, naming the file (before: success, the file missing from the game)"""
     for rel in ("project/assets/ui/level.bin", "project/lua/Game.lua", "project/scripts/inc/Util.h", "project/main.cpp"):
         out = ed.scratch.root / ("blocked-" + rel.replace("/", "_"))
         (out / rel).mkdir(parents=True)
@@ -285,8 +283,7 @@ async def test_play_created_objects_record_variants(ed: Editor):
     for _ in range(100):
         if found("PBR_CLEARCOAT") and found("PBR_SHEEN"):
             break
-        await ed.call("editor_status")
-        await asyncio.sleep(0.1)
+        await ed.call("wait", frames=2)
 
     ed.check(found("PBR_CLEARCOAT"), f"the played scene's clearcoat sphere's variant is listed: {customs()}")
     ed.check(found("PBR_SHEEN"), f"the loaded scene's sheen sphere's variant is listed: {customs()}")
@@ -461,10 +458,10 @@ async def test_build_report_left_out(ed: Editor):
 
 async def test_build_report_referenced_by(ed: Editor):
     """AC4: why a texture and a material ship (their chains back to project.yaml), and an orphan unreferenced with the note;
-    get_build_report is in the shipping group: hidden in a new session, listed once tool_groups enables it"""
-    ed.check("get_build_report" not in {t.name for t in await ed.tools(groups=None)}, "hidden in a new session")
+    get_build_report is hidden until the session enables shipping"""
+    ed.check("get_build_report" not in {t.name for t in await ed.tools(groups=None)}, "hidden before enabling shipping")
     await ed.call("tool_groups", enable=["shipping"])
-    ed.check("get_build_report" in {t.name for t in await ed.tools()}, "listed once shipping is enabled")
+    ed.check("get_build_report" in {t.name for t in await ed.tools(groups=None)}, "listed once shipping is enabled")
     r = await ed.call_raw("get_build_report", {"referenced_by": ["textures/wall.png", "textures/orphan.png"]})
     ed.check(not r.is_error, r.text)
     items = {item["asset"]: item for item in r.structured["referenced_by"]}
@@ -616,4 +613,5 @@ async def test_a_map_the_editor_just_wrote_is_not_missing():
         await ed.call("save_scene", scene=sid)
         r = await ed.call_raw("build_project", {"mode": "source", "output_dir": str(ed.scratch.root / "fresh-map"), "platform": "linux",
                                                 "backends": ["opengl"], "timeout_seconds": 900})
-        ed.check(not r.is_error, f"the export takes the map just written: {r.text[:1500]}")
+        ed.check(not r.is_error and (r.structured or {}).get("status") == "succeeded",
+                 f"the export takes the map just written: {r.text[:1500]}")

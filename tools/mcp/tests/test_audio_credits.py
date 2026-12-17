@@ -10,11 +10,11 @@ from __future__ import annotations
 import json
 import os
 import sys
-import time
 from pathlib import Path
 
 import build_cache
 from harness import Editor, skip
+from job_result import wait_job
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import audio_refs as ar  # noqa: E402
@@ -53,9 +53,7 @@ async def export(ed: Editor, name: str, **args) -> tuple[Path, dict]:
         await ed.call("edit_build_scenes", action="set_start", scene=s["scenes_in_build"][0]["id"])
     out = ed.scratch.root / name
     r = await ed.call("build_project", mode="source", output_dir=str(out), **args)
-    deadline = time.monotonic() + TIMEOUT
-    while r.get("status") == "running" and time.monotonic() < deadline:
-        r = await ed.call("get_job", job_id=r.get("job_id") or r["id"])
+    r = await wait_job(ed, r)
     ed.check_eq(r["status"], "succeeded", f"{r}")
     return out, r
 

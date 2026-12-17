@@ -14,10 +14,10 @@ import re
 import shutil
 import subprocess
 import threading
-import time
 
 import build_cache
 from harness import Editor, Xvfb, skip
+from job_result import wait_job
 
 CI = True
 PREBUILT_PLAYERS = ["glcore-release"]
@@ -25,23 +25,30 @@ EDITOR = {"create": True, "name": "Hidden Player", "env": build_cache.player_env
 
 PROBE = """local HiddenProbe = {}
 function HiddenProbe:init()
-    self.updates, self.draws, self.shown, self.drawsAtShow, self.clock = 0, 0, 0, 0, 0
+    self.updates, self.draws, self.shown, self.drawsAtShow = 0, 0, 0, 0
     RegisterEngineEvent(self, "onUpdate")
     RegisterEngineEvent(self, "onDraw")
     RegisterEngineEvent(self, "onVisibilityChanged")
 end
 function HiddenProbe:onUpdate(dt)
     self.updates = self.updates + 1
-    self.clock = self.clock + Engine.unscaledDeltatime
-    if self.clock >= 0.25 then
-        self.clock = 0
-        print(string.format("hiddenprobe updates=%d draws=%d visible=%s", self.updates, self.draws, tostring(Engine.isVisible)))
+    -- Measure a full, uninterrupted second of game time in the new visibility state.
+    if not self.clock then
+        self.clock, self.firstUpdate, self.firstDraw = 0, self.updates, self.draws
+    else
+        self.clock = self.clock + Engine.unscaledDeltatime
+        if self.clock >= 1 then
+            print(string.format("hiddenprobe updates=%d draws=%d visible=%s",
+                  self.updates - self.firstUpdate, self.draws - self.firstDraw, tostring(Engine.isVisible)))
+            self.clock = nil
+        end
     end
     -- the second show, and drawn frames after it: done
     if self.shown >= 2 and self.draws - self.drawsAtShow >= 30 then Engine.quit(0) end
 end
 function HiddenProbe:onDraw() self.draws = self.draws + 1 end
 function HiddenProbe:onVisibilityChanged(visible)
+    self.clock = nil
     print("hiddenprobe visibility " .. tostring(visible))
     if visible then self.shown = self.shown + 1; self.drawsAtShow = self.draws end
 end
@@ -57,32 +64,32 @@ class Player:
         self.proc = subprocess.Popen([executable], cwd=cwd, env=self.env, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True)
         self.lines: list[str] = []
+        self.changed = threading.Condition()
+        self.closed = False
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self) -> None:
         for line in self.proc.stdout:
-            self.lines.append(line.rstrip("\n"))
+            with self.changed:
+                self.lines.append(line.rstrip("\n"))
+                self.changed.notify_all()
+        with self.changed:
+            self.closed = True
+            self.changed.notify_all()
 
-    def last(self):
-        for line in reversed(self.lines):
-            found = LINE.search(line)
-            if found:
-                return int(found.group(1)), int(found.group(2)), found.group(3)
-        return None
+    def wait_line(self, mark: int, text: str, timeout: float = 5.0) -> str:
+        with self.changed:
+            def match():
+                return next((line for line in self.lines[mark:] if text in line), "")
+            self.changed.wait_for(lambda: self.closed or match(), timeout)
+            return match()
 
-    async def wait_line(self, text: str, timeout: float = 20.0) -> bool:
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
-            if any(text in line for line in self.lines):
-                return True
-            await asyncio.sleep(0.1)
-        return False
-
-    async def counts_over(self, seconds: float) -> tuple[int, int]:
-        before = self.last()
-        await asyncio.sleep(seconds)
-        after = self.last()
-        return after[0] - before[0], after[1] - before[1]
+    async def counts(self, mark: int, visible: str, timeout: float = 5.0) -> tuple[int, int]:
+        line = await asyncio.to_thread(self.wait_line, mark, "visible=" + visible, timeout)
+        sample = LINE.search(line)
+        if not sample:
+            raise AssertionError(f"no player sample with visible={visible}: {self.lines[-30:]}")
+        return int(sample.group(1)), int(sample.group(2))
 
     def xdo(self, *args: str) -> str:
         return subprocess.run(["xdotool", *args], env=self.env, capture_output=True, text=True, timeout=20).stdout
@@ -104,19 +111,15 @@ async def test_a_hidden_player_updates_without_drawing(ed: Editor):
 
     await build_cache.player_runtime(ed, "glcore", "release")
     out = ed.scratch.root / "export-hidden-player"
-    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
-    while job["status"] == "running":
-        await asyncio.sleep(2)
-        job = await ed.call("get_job", job_id=job["job_id"])
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=30)
+    job = await wait_job(ed, job)
     ed.check_eq(job["status"], "succeeded", f"{job}")
 
     xvfb = Xvfb()
     display = await asyncio.to_thread(xvfb.start)
     player = Player(job["result"]["executable"], out, display)
     try:
-        ed.check(await player.wait_line("hiddenprobe updates="), f"the player runs: {player.lines[-30:]}")
-        await asyncio.sleep(1.0)
-        updates, draws = await player.counts_over(1.0)
+        updates, draws = await player.counts(0, "true", 20.0)
         ed.check(draws > 10, f"visible: the player draws ({updates}, {draws})")
         windows = player.xdo("search", "--name", "Hidden Player").split()
         ed.check(windows, "the player's window")
@@ -128,25 +131,17 @@ async def test_a_hidden_player_updates_without_drawing(ed: Editor):
                 (lambda: player.xprop("-id", window, "-f", "_NET_WM_STATE", "32a", "-set", "_NET_WM_STATE",
                                       "_NET_WM_STATE_HIDDEN"),
                  lambda: player.xprop("-id", window, "-remove", "_NET_WM_STATE"), "_NET_WM_STATE_HIDDEN")):
-            count = sum("Window hidden: updating at 60 Hz without drawing" in line for line in player.lines)
+            mark = len(player.lines)
             hide()
-            end = time.monotonic() + 5
-            while time.monotonic() < end and sum("Window hidden: updating at 60 Hz without drawing" in line
-                                                   for line in player.lines) == count:
-                await asyncio.sleep(0.1)
-            ed.check(sum("Window hidden: updating at 60 Hz without drawing" in line for line in player.lines) > count,
-                     f"{what}: the hidden line: {player.lines[-20:]}")
-            await asyncio.sleep(0.5)
-            updates, draws = await player.counts_over(1.0)
-            ed.check(updates >= 40, f"{what}: the game keeps updating ({updates} in a second)")
+            hidden = await asyncio.to_thread(player.wait_line, mark, "Window hidden: updating at 60 Hz without drawing")
+            ed.check(hidden, f"{what}: the hidden line: {player.lines[-20:]}")
+            updates, draws = await player.counts(mark, "false")
+            ed.check(updates >= 40, f"{what}: the game keeps updating ({updates} in a game second)")
             ed.check_eq(draws, 0, f"{what}: nothing is drawn")
-            shown = sum(line == "hiddenprobe visibility true" for line in player.lines)
+            mark = len(player.lines)
             show()
-            end = time.monotonic() + 5
-            while time.monotonic() < end and sum(line == "hiddenprobe visibility true" for line in player.lines) == shown:
-                await asyncio.sleep(0.1)
-            ed.check(sum(line == "hiddenprobe visibility true" for line in player.lines) > shown,
-                     f"{what}: shown again: {player.lines[-20:]}")
+            shown = await asyncio.to_thread(player.wait_line, mark, "hiddenprobe visibility true")
+            ed.check_eq(shown, "hiddenprobe visibility true", f"{what}: shown again: {player.lines[-20:]}")
         code = await asyncio.to_thread(player.proc.wait, 60)
         ed.check_eq(code, 0, f"the probe quits the game after the second show: {player.lines[-30:]}")
         ed.check(any("Window visible: drawing again" in line for line in player.lines), "the visible line")

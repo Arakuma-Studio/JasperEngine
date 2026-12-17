@@ -9,13 +9,11 @@ when they are not installed:
   - the editor's C++ script templates parse with zero errors, a deliberate error is reported.
 """
 
-import asyncio
 import json
 import re
 import shutil
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
 from harness import Editor, skip
@@ -329,16 +327,15 @@ return Good
 # helpers
 
 
-async def wait_tooling(ed: Editor, timeout: float = 240) -> None:
+async def wait_tooling(ed: Editor) -> None:
     """The editor syncs the engine API snapshot when it opens a project, the tool files last."""
-    deadline = time.monotonic() + timeout
     await ed.call("get_project_summary")
-    while time.monotonic() < deadline:
+    for _ in range(300):
         if (ed.project / LUA_DIR / "Globals.lua").exists() and (ed.project / CLANGD_DB).exists() \
                 and (ed.project / ".clangd").exists():
             return
-        await asyncio.sleep(0.5)
-    ed.fail(f"tool files not written in {timeout:.0f}s ({LUA_DIR}, {CLANGD_DB}, .clangd)")
+        await ed.call("wait", frames=5)
+    ed.fail(f"tool files not written ({LUA_DIR}, {CLANGD_DB}, .clangd)")
 
 
 def find_tool(name: str) -> str | None:

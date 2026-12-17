@@ -13,7 +13,6 @@ import os
 import shutil
 import subprocess
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -93,7 +92,8 @@ class Hooks(unittest.TestCase):
             self.skipTest("the image prune runs on Linux only")
         ledger = self.runner / "_work" / "_tool" / "je-ci-images.txt"
         ledger.parent.mkdir(parents=True)
-        now = int(time.time())
+        now = 1700000000
+        self.fake("date", f"#!/bin/sh\necho {now}\n")
         old, recent = now - 5 * 86400, now - 3600
         ledger.write_text(f"r/linux-build:a {old}\nr/linux-build:b {recent}\nr/web-build:c {old}\n"
                           f"r/linux-build:old {old}\nr/linux-build:busy {old}\nr/linux-build:a {old + 10}\n")

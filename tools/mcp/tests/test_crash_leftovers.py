@@ -17,7 +17,6 @@ import shutil
 import signal
 import subprocess
 import tempfile
-import time
 import zipfile
 from pathlib import Path
 
@@ -29,12 +28,14 @@ CI = True
 TIMEOUT = 900
 
 
-async def wait_for(predicate, seconds: float, what: str) -> None:
-    deadline = time.monotonic() + seconds
-    while not predicate():
-        if time.monotonic() > deadline:
-            raise TestFailure(f"timed out waiting for {what}")
-        await asyncio.sleep(0.05)
+async def wait_for(ed: Editor, predicate, what: str) -> None:
+    # The Hub has no project. Its read-only editor_status runs on the main thread
+    # even while a worker is held in an import or template copy.
+    for _ in range(240):
+        if predicate():
+            return
+        await ed.call("editor_status")
+    ed.check(predicate(), f"still waiting for {what} after 240 editor updates")
 
 
 def write_project_zip(path: Path) -> None:
@@ -132,7 +133,7 @@ class Scene:
     async def kill9_during(self, hub: HubEditor, tool: str, args: dict) -> None:
         """Starts the tool, waits for its copy at the hold, kills the editor there"""
         call = asyncio.create_task(hub.ed.call_raw(tool, args))
-        await wait_for(self.held.exists, 120, f"{tool} at the hold")
+        await wait_for(hub.ed, self.held.exists, f"{tool} at the hold")
         hub.kill9()
         with contextlib.suppress(BaseException):
             await asyncio.wait_for(call, 30)
@@ -156,7 +157,7 @@ async def test_the_next_start_removes_what_a_kill_left():
 
         async with HubEditor(scene.cwd) as hub:
             ed = hub.ed
-            await wait_for(lambda: not (into / "Packed.importing").exists() and not (made / "New.importing").exists(), 60,
+            await wait_for(ed, lambda: not (into / "Packed.importing").exists() and not (made / "New.importing").exists(),
                            "the start to remove the staging folders")
             ed.check_eq(sorted(os.listdir(into)), [], "nothing else stays beside the import")
             ed.check_eq(sorted(os.listdir(made)), [], "nothing else stays beside the copy")
@@ -177,7 +178,7 @@ async def test_a_live_owner_in_another_editor_is_never_touched():
         async with Editor(create=True, name="Second") as second:
             async with scene.held_editor() as hub:
                 call = asyncio.create_task(hub.ed.call_raw("import_project", {"source": str(scene.archive), "path": str(into), "timeout_seconds": 300}))
-                await wait_for(scene.held.exists, 120, "the import at the hold")
+                await wait_for(hub.ed, scene.held.exists, "the import at the hold")
                 before = sorted(p.name for p in staging.rglob("*"))
                 swept = await second.call("clear_project_leftovers", remove=[])
                 second.check_eq(swept["removed"], [], "nothing of a running editor")
@@ -276,27 +277,41 @@ async def test_the_hub_shows_a_leftover_with_its_buttons():
             gui = hub.ed
             env = dict(os.environ, DISPLAY=hub.display)
 
+            async def draw_input() -> None:
+                # frame_ms reports draws since the last status. Discard frames before the input.
+                await gui.call("editor_status")
+                drawn = 0
+                for _ in range(60):
+                    drawn += (await gui.call("editor_status"))["frame_ms"]["frames"]
+                    if drawn >= 2:
+                        return
+                gui.fail("the Hub did not draw after input")
+
             async def click(name: str) -> None:
                 x0, y0, x1, y1 = items()[name]
                 subprocess.run(["xdotool", "mousemove", str(int((x0 + x1) / 2)), str(int((y0 + y1) / 2))], env=env, check=True, timeout=20)
-                await asyncio.sleep(0.3)
-                subprocess.run(["xdotool", "click", "1"], env=env, check=True, timeout=20)
+                await draw_input()
+                subprocess.run(["xdotool", "mousedown", "1"], env=env, check=True, timeout=20)
+                try:
+                    await draw_input()
+                finally:
+                    subprocess.run(["xdotool", "mouseup", "1"], env=env, check=True, timeout=20)
 
-            await wait_for(lambda: "hub.leftover.0.remove" in items(), 120, "the Hub to list the folder")
+            await wait_for(gui, lambda: "hub.leftover.0.remove" in items(), "the Hub to list the folder")
             gui.check("hub.leftover.0.show" in items(), f"Show in Folder: {sorted(items())}")
             gui.check("hub.leftover.1.remove" not in items(), f"one row: {sorted(items())}")
 
             await click("hub.leftover.0.remove")
-            await wait_for(lambda: "hub.leftover.0.delete" in items(), 30, "Remove to ask first")
+            await wait_for(gui, lambda: "hub.leftover.0.delete" in items(), "Remove to ask first")
             gui.check((old / "my-work.txt").is_file(), "Remove alone removes nothing")
             await click("hub.leftover.0.keep")
-            await wait_for(lambda: "hub.leftover.0.remove" in items(), 30, "Keep to go back")
+            await wait_for(gui, lambda: "hub.leftover.0.remove" in items(), "Keep to go back")
             gui.check((old / "my-work.txt").is_file(), "Keep removes nothing")
 
             await click("hub.leftover.0.remove")
-            await wait_for(lambda: "hub.leftover.0.delete" in items(), 30, "Remove to ask again")
+            await wait_for(gui, lambda: "hub.leftover.0.delete" in items(), "Remove to ask again")
             await click("hub.leftover.0.delete")
-            await wait_for(lambda: not old.exists(), 30, "Delete to remove the folder")
-            await wait_for(lambda: not any(name.startswith("hub.leftover") for name in items()), 30, "the row to go")
+            await wait_for(gui, lambda: not old.exists(), "Delete to remove the folder")
+            await wait_for(gui, lambda: not any(name.startswith("hub.leftover") for name in items()), "the row to go")
     finally:
         scene.remove()

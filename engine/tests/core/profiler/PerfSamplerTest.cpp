@@ -6,6 +6,7 @@
 // thread's CPU from its thread clock, windows handed to the game, and its cost on and off. The
 // timelines run on the sampler's own clock (tickForTest), so no test waits for wall seconds.
 
+#include "Engine.h"
 #include "profiler/FrameTimes.h"
 #include "profiler/PerfSampler.h"
 #include "profiler/ThreadCpuClock.h"
@@ -276,6 +277,13 @@ TEST_F(PerfSamplerTest, WindowCallbackFiresAndRestarts){
     EXPECT_DOUBLE_EQ(PerfSampler::summary().seconds, 1.0);
     PerfSampler::setWindowSeconds(5);
     EXPECT_EQ(PerfSampler::getWindowSeconds(), 30) << "clamped to 30..3600";
+
+    // Stop drops the subscriber. Cross its boundary before the next Play resets the window to 300 s.
+    Engine::clearAllSubscriptions(false);
+    for (int i = 0; i < 30; i++)
+        second();
+    EXPECT_EQ(calls, 1);
+    EXPECT_DOUBLE_EQ(PerfSampler::summary().seconds, 31.0);
 }
 
 // AC7: off, frames allocate nothing and read no clock

@@ -895,6 +895,8 @@ TEST(NoiseThreads, ZeroWorkersRuns) {
     ASSERT_NE(result.graph, nullptr);
     EvalContext context;
     context.metresPerTexel = 8.0;
-    const std::vector<float> values = gridOf(*result.graph, squareDomain(32), context);
-    EXPECT_NE(hashFloats(values.data(), values.size()), 0u);
+    std::vector<float> values(32 * 32);
+    ASSERT_TRUE(result.graph->evaluateGrid(squareDomain(32), context, 0, values.data()));
+    const auto [low, high] = std::minmax_element(values.begin(), values.end());
+    EXPECT_LT(*low, *high) << "the erosion stage produced a flat grid";
 }

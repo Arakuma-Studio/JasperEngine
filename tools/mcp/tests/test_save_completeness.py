@@ -20,7 +20,7 @@ import time
 import yaml
 
 from harness import Editor, ToolError
-from scene_history import MODEL, MODEL_SOURCE, SCENE_INPUTS, Checked, make_prefab
+from scene_history import MODEL, MODEL_SOURCE, SCENE_INPUTS, Checked, make_prefab, top_level
 
 TIMEOUT = 1800
 CI = True
@@ -384,8 +384,13 @@ async def test_moves_duplicates_and_added_instances_survive_a_reopen():
             await h.entity("cube", "Gone")
             await h.entity("sphere", "Gone Child", parent="Gone")
             await h.entity("cube", "After Gone")
-            await ed.call("duplicate_entities", scene=sid, entities=["Gone"])
-            await h.check_save("a duplicate of a root")
+            made = await ed.call("duplicate_entities", scene=sid, entities=["Gone"])
+            saved = await h.check_save("a duplicate of a root")
+            if saved is not None:
+                roots = top_level(saved)
+                expected = ["Gone", made["created"][0]["name"], "After Gone"]
+                if roots[-3:] != expected:
+                    h.problem(f"the copy should follow its source's branch: expected {expected}, got {roots}")
 
         async def added_instance(h, sid):
             await ed.call("instantiate_prefab", scene=sid, prefab=pa, name="Outer")

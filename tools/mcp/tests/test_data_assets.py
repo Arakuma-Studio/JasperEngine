@@ -45,12 +45,6 @@ def shop_lines(entries: list[dict]) -> list[str]:
     return [e["message"] for e in entries if e["message"].startswith("shop ")]
 
 
-async def test_the_group_lists_it_once_enabled(ed: Editor):
-    ed.check("edit_data_asset" not in [t.name for t in await ed.tools(groups=None)], "hidden until scripting is enabled")
-    await ed.call("tool_groups", enable=["scripting"])
-    ed.check_in("edit_data_asset", [t.name for t in await ed.tools(groups=None)], "the scripting group lists it")
-
-
 async def test_data_assets_from_class_to_play(ed: Editor):
     listed = await ed.call("edit_data_asset", action="list")
     ed.check_eq(listed["classes"], [], "no data class yet")

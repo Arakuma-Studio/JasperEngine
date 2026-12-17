@@ -23,7 +23,6 @@ import audio_refs as ar  # noqa: E402
 
 CI = True
 EDITOR = {"xvfb": "harness", "create": True, "name": "Clip Inspector"}
-TIMEOUT = 600
 CLIP = "assets/sfx/tone.wav"
 RATE = 48000
 

@@ -19,7 +19,7 @@ from pathlib import Path
 
 import build_cache
 import harness
-from harness import Editor, free_port, wait_for_port
+from harness import Editor, free_port
 
 CI = True
 TIMEOUT = 1500
@@ -169,6 +169,8 @@ async def setup(ed: Editor) -> dict:
     (tests / "tests.yaml").write_text(TESTS_YAML)
     (tests / "menu.test.lua").write_text(MENU)
     (tests / "Data" / "one_coin" / "progress.json").write_text('{"coins": 1}')
+    # Finish importing these files before taking the snapshot's byte-for-byte baseline.
+    await ed.call("sync_files")
     S["project"] = project
     return S
 
@@ -432,7 +434,6 @@ async def test_stub_of_an_attached_script(ed: Editor):
 
 async def test_cli_test_command(ed: Editor):
     s = await setup(ed)
-    await wait_for_port(PORT)
     work = Path(tempfile.mkdtemp(prefix="jasper-test-cli-"))
     env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
     env["HOME"] = str(work)
@@ -557,7 +558,6 @@ Test.case("Record the roll", {tags = {"rec"}, data = "rec"}, function(t)
                  {type = "key", key = "right", action = "up"} })
     Test.waitFrames(10)
     Test.check(InputRecording.stop("data://roll.input.json") ~= nil, "the recording stopped")
-    Test.waitFrames(30)
 end)
 
 Test.case("The roll replays", {tags = {"replay"}, replay = "Input/roll.input.json"}, function(t)
@@ -586,15 +586,10 @@ async def test_replay_case_divergence(ed: Editor):
     recorded = await run_tests(ed, filter="tag:rec", keep_data=True)
     ed.check_eq(recorded["counts"]["passed"], 1, f"the recording case: {json.dumps(recorded)[:2000]}")
     sessions = s["project"] / ".jasperengine" / "user"
-    roll = None
-    for _ in range(100):
-        found = sorted(sessions.rglob("roll.input.json"))
-        if found:
-            roll = found[-1]
-            break
-        await asyncio.sleep(0.1)
-    ed.check(roll is not None, f"the recording was written under {sessions}")
-    recording = json.loads(roll.read_text())
+    # InputRecording.stop writes the file before returning.
+    found = sorted(sessions.rglob("roll.input.json"))
+    ed.check(found, f"the recording was written under {sessions}")
+    recording = json.loads(found[-1].read_text())
     ed.check(recording.get("checkpoints"), f"checkpoints were sampled: {list(recording)}")
     # a Lua recording starts "now"; this one started with the session, as Record Input's do
     recording["start"] = "play"

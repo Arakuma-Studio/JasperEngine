@@ -6,9 +6,18 @@
 // reads: tools/check_stream_keys.py.
 
 #include "support/EditorTestSupport.h"
-#include "component/ScriptComponent.h"
+#include "component/ActionComponent.h"
+#include "component/AudioSourceComponent.h"
 #include "component/FogComponent.h"
+#include "component/LayoutGroupComponent.h"
+#include "component/LightComponent.h"
+#include "component/ProgressbarComponent.h"
+#include "component/RectTransformComponent.h"
+#include "component/ScriptComponent.h"
+#include "component/ScrollbarComponent.h"
 #include "component/SkyboxComponent.h"
+#include "component/UIDocumentComponent.h"
+#include "particles/LegacyParticleSystem.h"
 
 #include "Stream.h"
 #include "StreamPreserved.h"
@@ -18,6 +27,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <initializer_list>
 #include <set>
 #include <string>
 
@@ -165,6 +175,59 @@ TEST(StreamSchema, EnumNamesReadBack) {
     check(StreamSchema::scalingMode());
     check(StreamSchema::terrainBrushMode());
     check(StreamSchema::materialPassOrder());
+    // A name can still round-trip after an enumerator disappears from its table.
+    auto checkValues = []<typename E>(const EnumTable<E>& table, std::initializer_list<E> values, E fallback) {
+        for (E value : values) {
+            const std::string name = table.toString(value);
+            EXPECT_FALSE(name.empty()) << table.typeName();
+            EXPECT_EQ(table.fromString(name), value) << table.typeName() << " " << name;
+        }
+        EXPECT_EQ(table.fromString("no such value"), fallback) << table.typeName();
+    };
+    checkValues(StreamSchema::actionState(), {
+        ActionState::Running, ActionState::Paused, ActionState::Stopped
+    }, ActionState::Stopped);
+    checkValues(StreamSchema::anchorPreset(), {
+        AnchorPreset::NONE, AnchorPreset::TOP_LEFT, AnchorPreset::TOP_RIGHT, AnchorPreset::BOTTOM_LEFT,
+        AnchorPreset::BOTTOM_RIGHT, AnchorPreset::CENTER_LEFT, AnchorPreset::CENTER_TOP,
+        AnchorPreset::CENTER_RIGHT, AnchorPreset::CENTER_BOTTOM, AnchorPreset::CENTER,
+        AnchorPreset::LEFT_WIDE, AnchorPreset::TOP_WIDE, AnchorPreset::RIGHT_WIDE,
+        AnchorPreset::BOTTOM_WIDE, AnchorPreset::VERTICAL_CENTER_WIDE, AnchorPreset::HORIZONTAL_CENTER_WIDE,
+        AnchorPreset::FULL_LAYOUT
+    }, AnchorPreset::NONE);
+    checkValues(StreamSchema::audioSourceAttenuation(), {
+        AudioSourceAttenuation::NO_ATTENUATION, AudioSourceAttenuation::INVERSE_DISTANCE,
+        AudioSourceAttenuation::LINEAR_DISTANCE, AudioSourceAttenuation::EXPONENTIAL_DISTANCE
+    }, AudioSourceAttenuation::NO_ATTENUATION);
+    checkValues(StreamSchema::audioSourceState(), {
+        AudioSourceState::Playing, AudioSourceState::Paused, AudioSourceState::Stopped
+    }, AudioSourceState::Stopped);
+    checkValues(StreamSchema::fogType(), {
+        FogType::LINEAR, FogType::EXPONENTIAL, FogType::EXPONENTIALSQUARED
+    }, FogType::LINEAR);
+    checkValues(StreamSchema::layoutGroupType(), {
+        LayoutGroupType::VERTICAL, LayoutGroupType::HORIZONTAL, LayoutGroupType::VERTICAL_WRAP,
+        LayoutGroupType::HORIZONTAL_WRAP
+    }, LayoutGroupType::VERTICAL);
+    checkValues(StreamSchema::lightShading(), {
+        LightShading::BOTH, LightShading::PIXEL, LightShading::VERTEX
+    }, LightShading::BOTH);
+    checkValues(StreamSchema::lightType(), {
+        LightType::DIRECTIONAL, LightType::POINT, LightType::SPOT
+    }, LightType::DIRECTIONAL);
+    checkValues(StreamSchema::particleEmitterShape(), {
+        ParticleEmitterShape::Box, ParticleEmitterShape::Sphere, ParticleEmitterShape::Hemisphere,
+        ParticleEmitterShape::Circle, ParticleEmitterShape::Cone
+    }, ParticleEmitterShape::Box);
+    checkValues(StreamSchema::progressbarType(), {
+        ProgressbarType::VERTICAL, ProgressbarType::HORIZONTAL
+    }, ProgressbarType::HORIZONTAL);
+    checkValues(StreamSchema::scrollbarType(), {
+        ScrollbarType::VERTICAL, ScrollbarType::HORIZONTAL
+    }, ScrollbarType::VERTICAL);
+    checkValues(StreamSchema::uiDocumentRenderMode(), {
+        UIDocumentRenderMode::TEXTURE, UIDocumentRenderMode::SCREEN, UIDocumentRenderMode::WORLD
+    }, UIDocumentRenderMode::SCREEN);
     // aliases read, and write as the current name
     EXPECT_EQ(StreamSchema::materialBlendMode().fromString("OPAQUE"), MaterialBlendMode::NONE);
     EXPECT_EQ(StreamSchema::fogType().fromString("exponentialSquared"), FogType::EXPONENTIALSQUARED);

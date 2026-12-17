@@ -174,7 +174,7 @@ TEST_F(TitleArtOpsTest, AddLayerFrom) {
     const TitleOpsResult r = apply(TitleArtOpsJson{{"op", "add_layer"}, {"from", from}});
     ASSERT_TRUE(r.ok) << r.error();
     const std::string id = r.newIds["0"]["layer"].get<std::string>();
-    EXPECT_NE(id, "00000002") << "fresh ids: the source's would collide with Logo";
+    ASSERT_NE(id, "00000002") << "fresh ids: the source's would collide with Logo";
     const TitleArtOpsJson* pasted = titleart::findLayer(r.doc.root, id);
     ASSERT_TRUE(pasted);
     const TitleArtOpsJson& a = (*pasted)["children"][0];

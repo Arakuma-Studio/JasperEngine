@@ -5,23 +5,24 @@
 
 #include <gtest/gtest.h>
 
+#include "Engine.h"
 #include "System.h"
+#include "TempDir.h"
 #include "TestSystem.h"
+#include "pool/AnimationClipPool.h"
+#include "pool/AnimationClipPoolTesting.h"
+#include "subsystem/MeshSystem.h"
 
 #include <filesystem>
-#include <fstream>
-#include <random>
+#include <mutex>
 
 using namespace jasperengine;
 
 namespace {
 
-    std::string makeAnimAssetDir(){
-        std::random_device device;
-        std::filesystem::path dir = std::filesystem::temp_directory_path() /
-                                    ("jasperengine-anim-tests-" + std::to_string(device()));
-        std::filesystem::create_directories(dir);
-        return dir.lexically_normal().generic_string();
+    const test::TempDir& animationFiles(){
+        static const test::TempDir files;
+        return files;
     }
 
     // where takeWarnings reads from in the test System's log
@@ -44,10 +45,6 @@ namespace {
         void OnTestEnd(const ::testing::TestInfo& info) override {
             if (isAnimationTest(info)) test::TestSystem::get().setAssetPath("");
         }
-        void OnTestProgramEnd(const ::testing::UnitTest&) override {
-            std::error_code ignored;
-            std::filesystem::remove_all(animtest::assetDir(), ignored);
-        }
     };
 
     // gtest owns the listener; appended when this file is loaded
@@ -59,16 +56,12 @@ namespace {
 }
 
 const std::string& animtest::assetDir(){
-    static const std::string dir = makeAnimAssetDir();
+    static const std::string dir = animationFiles().str();
     return dir;
 }
 
 std::string animtest::writeAsset(const std::string& relativePath, const std::string& text){
-    std::filesystem::path path = std::filesystem::path(assetDir()) / relativePath;
-    std::filesystem::create_directories(path.parent_path());
-    std::ofstream file(path, std::ios::binary | std::ios::trunc);
-    file << text;
-    return path.lexically_normal().generic_string();
+    return animationFiles().write(relativePath, text).lexically_normal().generic_string();
 }
 
 std::vector<std::string> animtest::takeWarnings(){
@@ -78,4 +71,35 @@ std::vector<std::string> animtest::takeWarnings(){
     }
     warningsFrom = test::TestSystem::get().getLogSequence();
     return out;
+}
+
+animtest::AsyncClipLoads::AsyncClipLoads(): wasAsync(Engine::isAsyncLoading()){
+    Engine::setAsyncLoading(true);
+}
+
+animtest::AsyncClipLoads::~AsyncClipLoads(){
+    Engine::setAsyncLoading(wasAsync);
+    setAnimationClipPoolTestHooks(AnimationClipPoolTestHooks());
+}
+
+std::shared_ptr<const AnimationClip> animtest::AsyncClipLoads::load(const std::string& path, std::string* error){
+    bool loading = false;
+    auto clip = AnimationClipPool::pollOrLoad(path, loading, error);
+    background.drain();
+    if (loading) clip = AnimationClipPool::pollOrLoad(path, loading, error);
+    EXPECT_FALSE(loading) << path << " still building";
+    return clip;
+}
+
+animtest::PooledLockHolder::PooledLockHolder(): loader([this](){
+    std::lock_guard<std::recursive_mutex> lock(MeshSystem::getPooledGLTFMutex());
+    locked.set();
+    EXPECT_TRUE(release.waitFor(10000.0)) << "the lookup waited on another load's glTF lock";
+}){
+    locked.wait();
+}
+
+animtest::PooledLockHolder::~PooledLockHolder(){
+    release.set();
+    loader.join();
 }

@@ -287,8 +287,6 @@ namespace jasperengine::editor {
         // Where the database knows a path by: project-relative, through the links the last scan found
         std::filesystem::path toRelative(const std::filesystem::path& path) const;
         const std::filesystem::path& getProjectPath() const { return projectPath; }
-        // Stops a scan's walk through links after this many entries (the bound of S68 R7; tests)
-        static void setLinkedEntryLimitForTesting(size_t limit);
         // Writes the metas deleted while their files stayed (metasMissing), with the GUIDs the
         // database kept for them; returns how many. Only the editor's own moments call it (an
         // explicit sync, a save, a move or a commit, close()), never a refresh: a folder being

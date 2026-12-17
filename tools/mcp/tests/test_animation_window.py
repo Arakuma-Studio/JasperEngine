@@ -24,12 +24,9 @@ Covered here, where the App's key routing, focus and real mouse input matter:
 
 from __future__ import annotations
 
-import asyncio
 import json
-import os
 import re
 import shutil
-import subprocess
 
 import harness
 import ui_input
@@ -48,7 +45,9 @@ S: dict = {}
 
 # ---------------------------------------------------------------------------- helpers
 
-def xdo(ed: Editor, *args: str) -> str:
+async def focus_x(ed: Editor, window: str = "animation") -> str:
+    """`window` holding the keyboard (ui_input's Ui.focus_window): a key sent while another window
+    has them reaches no shortcut of this one. Returns editor_status's name for it."""
     if not getattr(ed, "_xvfb", None) or not ed._xvfb.display:
         harness.skip("needs the harness' Xvfb (xvfb='harness')")
     if not shutil.which("xdotool"):
@@ -56,28 +55,11 @@ def xdo(ed: Editor, *args: str) -> str:
         # with the harness' Xvfb, a host without xdotool fails them instead of skipping quietly
         raise harness.TestFailure("xdotool is not installed: the Animation window's real-input tests need it with the "
                                   "harness' Xvfb (install xdotool, e.g. apt install xdotool)")
-    env = dict(os.environ, DISPLAY=ed._xvfb.display)
-    return subprocess.run(["xdotool", *args], env=env, capture_output=True, text=True, timeout=20).stdout
-
-
-async def focus_x(ed: Editor, window: str = "animation") -> str:
-    """`window` holding the keyboard (ui_input's Ui.focus_window): a key sent while another window
-    has them reaches no shortcut of this one. Returns editor_status's name for it."""
-    xdo(ed, "version")   # (no xdotool fails here, not skips: M5)
     return (await ui_input.for_editor(ed).focus_window(window))["keys_on"]
 
 
 async def key(ed: Editor, combo: str) -> None:
-    """A real key press (modifiers down, key down/up, modifiers up: `xdotool key ctrl+z` can land in one
-    frame with the release first), then a few frames."""
-    *modifiers, last = combo.split("+")
-    for modifier in modifiers:
-        xdo(ed, "keydown", "--clearmodifiers", modifier)
-    xdo(ed, "keydown", last)
-    xdo(ed, "keyup", last)
-    for modifier in reversed(modifiers):
-        xdo(ed, "keyup", modifier)
-    await ed.call("wait", frames=8)
+    await ui_input.for_editor(ed).key(combo)
 
 
 def center(rect):
@@ -85,25 +67,13 @@ def center(rect):
 
 
 async def click(ed: Editor, rect, button: str = "1") -> None:
-    x, y = center(rect)
-    xdo(ed, "mousemove", str(int(x)), str(int(y)))
-    await asyncio.sleep(0.3)
-    xdo(ed, "click", button)
-    await ed.call("wait", frames=6)
+    ui = ui_input.for_editor(ed)
+    await ui.click(ui.at(center(rect)), button=button)
 
 
 async def drag(ed: Editor, start, end, steps: int = 6) -> None:
-    xdo(ed, "mousemove", str(int(start[0])), str(int(start[1])))
-    await ed.call("wait", frames=4)
-    xdo(ed, "mousedown", "1")
-    await ed.call("wait", frames=3)
-    for n in range(1, steps + 1):
-        x = start[0] + (end[0] - start[0]) * n / steps
-        y = start[1] + (end[1] - start[1]) * n / steps
-        xdo(ed, "mousemove", str(int(x)), str(int(y)))
-        await ed.call("wait", frames=3)
-    xdo(ed, "mouseup", "1")
-    await ed.call("wait", frames=8)
+    ui = ui_input.for_editor(ed)
+    await ui.drag(ui.at(start), ui.at(end), steps=steps)
 
 
 async def modified(ed: Editor) -> bool:
@@ -159,7 +129,9 @@ async def saved_scene(ed: Editor) -> str:
 
 # ---------------------------------------------------------------------------- setup, C1 empty state
 
-async def test_setup(ed: Editor):
+async def test_scene_keys_stay_off_in_the_empty_state(ed: Editor):
+    """C1: Delete / Backspace / Ctrl+D / F2 in the focused window (its empty state, Robot selected in the
+    Hierarchy) never delete, duplicate or rename the scene selection."""
     ed.require_tools("focus_window", "write_file", "add_component", "select_entities", "preview_animation", "edit_animation", "undo")
     S["rest_hero"] = await position(ed, "Hero")
     rest = S["rest_hero"]
@@ -177,17 +149,14 @@ async def test_setup(ed: Editor):
     S["heroes"] = await count_named(ed, "Hero*")
     S["robots"] = await count_named(ed, "Robot*")
 
-
-async def test_scene_keys_stay_off_in_the_empty_state(ed: Editor):
-    """C1: Delete / Backspace / Ctrl+D / F2 in the focused window (its empty state, Robot selected in the
-    Hierarchy) never delete, duplicate or rename the scene selection."""
     await ed.call("select_entities", entities=["Robot"])
     await focus_x(ed)
-    ed.check(await ed.ui_rect("clip.emptyState.create"), f"Robot (no player) shows the empty state: {sorted(ed.ui_items())}")
+    await ui_input.for_editor(ed).wait_probe("clip.emptyState.create", notches=0)
     for combo in ("Delete", "BackSpace", "ctrl+d", "F2"):
         await key(ed, combo)
     ed.check_eq(await count_named(ed, "Robot*"), S["robots"], "Robot was neither deleted nor duplicated")
     ed.check(not await modified(ed), "no scene step")
+    ed.check(not await ui_input.text_input_active(ed), "F2 did not start renaming Robot")
 
 
 # ---------------------------------------------------------------------------- R5b, C1 with a key selected
@@ -197,7 +166,7 @@ async def test_keyboard_undo_goes_to_the_clip_after_a_window_edit(ed: Editor):
     project history; a key selected by a real click is what Delete and Ctrl+D act on, never Hero."""
     await ed.call("select_entities", entities=["Hero"])
     await focus_x(ed)
-    ed.check(await ed.ui_rect("clip.rowLabel.0"), f"Hero's clip shows: {sorted(ed.ui_items())}")
+    await ui_input.for_editor(ed).wait_probe("clip.rowLabel.0", notches=0)
     await ed.call("preview_animation", animation="Hero", action="seek", time=0.0)
     await ed.call("preview_animation", animation="Hero", action="stop")
     await focus_x(ed)
@@ -211,8 +180,7 @@ async def test_keyboard_undo_goes_to_the_clip_after_a_window_edit(ed: Editor):
     await key(ed, "ctrl+y")
     ed.check_eq(clip_keys(ed), [0.0, 0.1, 1.0], "real Ctrl+Y redid it")
     # a real click selects the key at 0.1: Delete deletes it, not Hero
-    rect = await ed.ui_rect("clip.key.0.1")
-    ed.check(rect, f"the key is drawn: {sorted(k for k in ed.ui_items() if k.startswith('clip.'))}")
+    rect = await ui_input.for_editor(ed).wait_probe("clip.key.0.1", notches=0)
     await click(ed, rect)
     await key(ed, "Delete")
     ed.check_eq(clip_keys(ed), [0.0, 1.0], "Delete removed the selected key")
@@ -220,7 +188,7 @@ async def test_keyboard_undo_goes_to_the_clip_after_a_window_edit(ed: Editor):
     await key(ed, "ctrl+z")
     ed.check_eq(clip_keys(ed), [0.0, 0.1, 1.0], "real Ctrl+Z restored the key")
     # Ctrl+D duplicates the selected key one frame later, not Hero
-    await click(ed, await ed.ui_rect("clip.key.0.1"))
+    await click(ed, await ui_input.for_editor(ed).wait_probe("clip.key.0.1", notches=0))
     await key(ed, "ctrl+d")
     ed.check_eq(clip_keys(ed), [0.0, 0.1, 0.1333, 1.0], "Ctrl+D duplicated the key")
     ed.check_eq(await count_named(ed, "Hero*"), S["heroes"], "Hero was not duplicated")
@@ -251,9 +219,8 @@ async def test_keys_only_while_focused(ed: Editor):
 
 
 async def test_undo_cancels_a_physics_gesture_before_a_clip_key(ed: Editor):
-    """Final review M3: with a clip commit the newest step (K in the window), a real Ctrl+Z during a
-    Physics Placement gesture of the Scene view cancels the gesture (its rule since before clips:
-    the scene history's undo cancels it) and leaves the clip's key."""
+    """Final review M3: a real Ctrl+Z during a Physics Placement gesture cancels the drop, keeping both
+    the clip key (the newest project step) and the later scene selection."""
     await ed.call("create_entity", name="Dropper", type="cube", position=[3, 4, 3])
     start = await position(ed, "Dropper")
     await ed.call("select_entities", entities=["Hero"])
@@ -268,28 +235,28 @@ async def test_undo_cancels_a_physics_gesture_before_a_clip_key(ed: Editor):
     await ed.call("select_entities", entities=["Dropper"])
     await focus_x(ed, "scene")
     # the pointer over the Scene view, G: Physics on; holding Space drops the selection
-    xdo(ed, "mousemove", "800", "300")
-    await asyncio.sleep(0.3)
-    xdo(ed, "key", "g")
-    await asyncio.sleep(0.3)
-    xdo(ed, "keydown", "space")
+    ui = ui_input.for_editor(ed)
+    await ui.move(ui.at((800, 300)))
+    await ui.key("g")
+    ui.xdo("keydown", "space")
     try:
         moved = False
         for _ in range(100):
             if not close(await position(ed, "Dropper"), start):
                 moved = True
                 break
-            await asyncio.sleep(0.05)
+            await ui.frames()
         ed.check(moved, "holding Space drops the selection (a running Physics Placement gesture)")
         await key(ed, "ctrl+z")
         ed.check(close(await position(ed, "Dropper"), start, 1e-4), "Ctrl+Z cancelled the gesture: Dropper back where it was")
         ed.check_eq(clip_keys(ed), keyed, "the clip's key is still there (the undo went to the gesture)")
+        selected = (await ed.call("get_selection"))["entities"]
+        ed.check_eq([e["name"] for e in selected], ["Dropper"], "Ctrl+Z kept the selection made after the clip key")
     finally:
-        xdo(ed, "keyup", "space")
-    await ed.call("wait", frames=20)
+        ui.xdo("keyup", "space")
+    await ui.frames()
     ed.check(close(await position(ed, "Dropper"), start, 1e-4), "nothing committed after the release")
-    xdo(ed, "key", "g")
-    await ed.call("wait", frames=4)
+    await ui.key("g")
     # the key goes (project undo), and Dropper with it
     await ed.call("undo", scope="project")
     ed.check_eq(clip_keys(ed), [0.0, 0.1, 1.0], "the key undone")
@@ -331,12 +298,12 @@ async def test_playhead_shortcuts_while_focused(ed: Editor):
     pausing_focus = await focus_x(ed)
     await key(ed, "space")
     held = await position(ed, "Hero")
-    await ed.call("wait", frames=10)
+    await ui_input.frames(ed)
     ed.check(close(await position(ed, "Hero"), held, 1e-5), f"Space paused it (Hero holds); focused at the press: {pausing_focus!r}")
     first = await playhead(ed)
     frame = first["time"] * 30
     ed.check(first["previewing"] and abs(frame - round(frame)) < 1e-3, f"the paused playhead sits on a frame: {first}")
-    await ed.call("wait", frames=10)
+    await ui_input.frames(ed)
     ed.check(abs((await playhead(ed))["time"] - first["time"]) < 1e-4, "Space paused it")
     await ed.call("preview_animation", animation="Hero", action="stop")
     ed.check(close(await position(ed, "Hero"), S["rest_hero"]), "stopping the preview restores Hero")
@@ -349,17 +316,13 @@ async def test_row_menu_opens_on_a_real_right_click(ed: Editor):
     """I2: the row label's right-click opens the menu (it was opened in the row's ID scope and never showed)"""
     await ed.call("select_entities", entities=["Hero"])
     await focus_x(ed)
-    label = await ed.ui_rect("clip.rowLabel.0")
-    ed.check(label, f"the row label is drawn: {sorted(ed.ui_items())}")
-    ed.check("clip.rowMenu.retarget" not in ed.ui_items(), "no menu before the click")
+    label = await ui_input.for_editor(ed).wait_probe("clip.rowLabel.0", notches=0)
+    ed.check(not ui_input.probe_drawn(ed, "clip.rowMenu.retarget"), "no menu before the click")
     await click(ed, label, "3")
-    item = await ed.ui_rect("clip.rowMenu.retarget", timeout=5)
-    ed.check(item, f"the row menu is open after a real right-click: {sorted(ed.ui_items())}")
+    item = await ui_input.for_editor(ed).wait_probe("clip.rowMenu.retarget", notches=0)
     await click(ed, item)
-    title = await ed.ui_rect("clip.rebind.title", timeout=5)
-    ed.check(title, f"Retarget... opens the Retarget popup: {sorted(ed.ui_items())}")
-    xdo(ed, "key", "Escape")
-    await ed.call("wait", frames=6)
+    await ui_input.for_editor(ed).wait_probe("clip.rebind.title", notches=0)
+    await key(ed, "Escape")
 
 
 async def test_label_splitter_drags_from_a_row(ed: Editor):
@@ -370,18 +333,17 @@ async def test_label_splitter_drags_from_a_row(ed: Editor):
     await ed.call("preview_animation", animation="Hero", action="seek", time=0.0)
     await ed.call("preview_animation", animation="Hero", action="stop")
     await focus_x(ed)
-    key0 = await ed.ui_rect("clip.key.0.0")
-    label = await ed.ui_rect("clip.rowLabel.0")
-    ed.check(key0 and label, f"the row and its first key are drawn: {sorted(k for k in ed.ui_items() if k.startswith('clip.'))}")
+    key0 = await ui_input.for_editor(ed).wait_probe("clip.key.0.0", notches=0)
+    label = await ui_input.for_editor(ed).wait_probe("clip.rowLabel.0", notches=0)
     # the key at time 0 is the time pad (two key radii: the key's width) right of the column's edge
     edge = center(key0)[0] - (key0[2] - key0[0])
     y = center(label)[1]
     await drag(ed, (edge, y), (edge + 40, y))
-    moved = await ed.ui_rect("clip.key.0.0")
+    moved = await ui_input.for_editor(ed).wait_probe("clip.key.0.0", notches=0)
     ed.check(moved and abs((center(moved)[0] - center(key0)[0]) - 40) <= 4,
              f"a drag at the row's height widened the column by 40 px: key 0 {key0} -> {moved}")
     await drag(ed, (edge + 40, y), (edge, y))
-    back = await ed.ui_rect("clip.key.0.0")
+    back = await ui_input.for_editor(ed).wait_probe("clip.key.0.0", notches=0)
     ed.check(back and abs(center(back)[0] - center(key0)[0]) <= 4, f"and back: {key0} -> {back}")
 
 
@@ -397,11 +359,10 @@ async def test_entity_mode_lanes_are_view_only_and_a_frame_drag_moves_one(ed: Ed
     ed.check_eq(saved_tracks(await saved_scene(ed), "RobotTweens"), [0, 0], "both frames stored on track 0")
     await ed.call("select_entities", entities=["RobotTweens"])
     await focus_x(ed)
-    first = await ed.ui_rect("entity.frame.0")
-    second = await ed.ui_rect("entity.frame.1")
-    ed.check(first and second, f"entity mode shows both frames: {sorted(k for k in ed.ui_items() if k.startswith('entity.'))}")
+    first = await ui_input.for_editor(ed).wait_probe("entity.frame.0", notches=0)
+    second = await ui_input.for_editor(ed).wait_probe("entity.frame.1", notches=0)
     ed.check(center(second)[1] > center(first)[1] + 2, f"shown on two lanes: {first} {second}")
-    await ed.call("wait", seconds=0.5)
+    await ui_input.for_editor(ed).frames()
     ed.check(not await modified(ed), "the lanes are view only: the scene is not modified")
     ed.check_eq(saved_tracks(await saved_scene(ed), "RobotTweens"), [0, 0], "saved tracks unchanged")
     # a real drag of the second frame one lane further down: lane 2, one scene step
@@ -421,14 +382,13 @@ async def test_entity_mode_dropdown_lists_the_clip_entries(ed: Editor):
     await ed.call("select_entities", entities=["Robot"])
     await saved_scene(ed)
     await focus_x(ed)
-    combo = await ed.ui_rect("entity.animationCombo")
-    ed.check(combo, f"entity mode shows its dropdown: {sorted(k for k in ed.ui_items() if k.startswith('entity.'))}")
+    combo = await ui_input.for_editor(ed).wait_probe("entity.animationCombo", notches=0)
     await click(ed, combo)
-    entry = await ed.ui_rect("entity.clipEntry.0")
+    entry = await ui_input.for_editor(ed).wait_probe("entity.clipEntry.0", notches=0)
     ed.check(entry and center(entry)[1] > center(combo)[1], f"the dropdown's first entry is below it: {entry} {combo}")
-    ed.check(not await ed.ui_rect("entity.clipEntry.1", timeout=1.0), "one clip entry (Create New Clip...): Robot has no player")
+    ed.check(not ui_input.probe_drawn(ed, "entity.clipEntry.1"), "one clip entry (Create New Clip...): Robot has no player")
     await click(ed, combo)
-    ed.check(not await ed.ui_rect("entity.clipEntry.0", timeout=1.0), "a second click closes the dropdown")
+    ed.check(not ui_input.probe_drawn(ed, "entity.clipEntry.0"), "a second click closes the dropdown")
     ed.check(not await modified(ed), "opening the dropdown changes nothing")
 
 

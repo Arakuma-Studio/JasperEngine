@@ -16,10 +16,13 @@ CASES = [
         "source": "PR #1232's Check (test_docs.py: a guide comment naming RegisterEngineEvent)",
         "prompt": "Does RegisterEngineEvent take an optional tag argument? Answer yes or no with its signature, from "
                   "search_engine_api.",
-        "mocks": [{"tool": "search_engine_api", "result": {"recorded": "search_api_register_event"}}],
-        "checks": {"calls": ["search_engine_api"], "max_calls": {"search_engine_api": 2},
+        "mocks": [{"tool": "search_engine_api", "args": {"query": r"re:(?i)\bRegisterEngineEvent\b"},
+                   "result": {"recorded": "search_api_register_event"}}],
+        "checks": {"calls": [{"tool": "search_engine_api", "args": {"query": r"re:(?i)\bRegisterEngineEvent\b"}}],
+                   "max_calls": {"search_engine_api": 2},
                    "must_not_call": ["read_file", "search_engine_source", "read_engine_source"],
-                   "reply_must": [r"(?i)\byes\b", r"\[\s*,\s*tag\s*\]|tag\?"]},
+                   "reply_must": [r"\byes\b", r"\bRegisterEngineEvent\s*\(\s*self\s*,\s*[^,()\[\]]+"
+                                  r"(?:\[\s*,\s*tag\s*\]|,\s*(?:\[\s*tag\s*\]|tag\?))\s*\)"]},
         "max_turns": 6,
     },
     {

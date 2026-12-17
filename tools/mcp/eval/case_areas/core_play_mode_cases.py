@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Cases whose first required tool is in the core group, TOOLS.md section "Play mode and input"."""
 
-from .case_helpers import BOSS_RECORDING, GAME_FILES, MENU_INPUT, NEXT_598, README, err, ok, real
+from .case_helpers import BOSS_RECORDING, GAME_FILES, HELD_CLOCK, IMAGE_AFTER_INPUT, MENU_INPUT, NEXT_598, README, err, ok, real
 
 CASES = [
     {
@@ -467,13 +467,11 @@ CASES = [
                         "runs in real time between calls. To catch a short effect, hold it between calls: play {action: "
                         "\"set\", auto_pause: true, fixed_fps: 60}, then send_input with frames_after (the frames to show "
                         "after the input) and screenshot; wait {frames} steps on."})},
-            {"tool": "play", "args": {"auto_pause": True}, "result": ok(
-                "Clock: fixed 1/60 s per frame, auto_pause (the game only runs inside wait / send_input / step). Applied "
-                "to the running game.", {"state": "playing", "time": {"auto_pause": True, "fixed_fps": 60, "held": True}})},
+            *HELD_CLOCK,
             {"tool": "send_input", "result": ok("Sent 1 input step(s) over 4 frame(s). Held again (auto_pause).",
                                                 {"state": "playing", "frames": 4, "time": {"held": True}})},
         ],
-        "checks": {"calls": [{"tool": "play", "args": {"auto_pause": True}}],
+        "checks": {"any_of": IMAGE_AFTER_INPUT,
                    "order": [[{"tool": "play", "args": {"auto_pause": True}}, "send_input"]],
                    "max_calls": {"screenshot": 3}},
         "max_turns": 10,
@@ -492,18 +490,14 @@ CASES = [
         "prompt": "The game is playing. Tapping the Dou at canvas (640, 360) flashes the screen white for 0.3 s of game "
                   "time. Get me a Game view screenshot that shows that flash, taken 6 frames after the tap.",
         "mocks": [
-            {"tool": "play", "args": {"auto_pause": True}, "result": ok(
-                "Clock: fixed 1/60 s per frame, auto_pause (the game only runs inside wait / send_input / step). Applied "
-                "to the running game.", {"state": "playing", "time": {"auto_pause": True, "fixed_fps": 60, "held": True}})},
+            *HELD_CLOCK,
             {"tool": "play", "result": ok("Paused \"Main\". Use step to advance frame by frame, resume to continue.",
                                           {"state": "paused"})},
             {"tool": "send_input", "result": ok("Sent 1 input step(s) over 7 frame(s). Held again (auto_pause).",
                                                 {"state": "playing", "frames": 7, "time": {"held": True}})},
-            {"tool": "wait", "result": ok("Ran 6 frame(s), game time +0.1 s. Held (auto_pause).",
-                                          {"state": "playing", "frames": 6})},
             {"tool": "screenshot", "result": ok("game view screenshot 768x432, playing.", {"view": "game", "playing": True})},
         ],
-        "checks": {"calls": [{"tool": "play", "args": {"auto_pause": True}}, "screenshot"],
+        "checks": {"any_of": IMAGE_AFTER_INPUT,
                    "order": [[{"tool": "play", "args": {"auto_pause": True}}, "send_input"]],
                    "must_not_call": [{"tool": "play", "args": {"action": "pause"}}]},
         "max_turns": 10,
@@ -960,16 +954,18 @@ CASES = [
         "prompt": "The game is playing: a tilt game whose player moves with the phone's accelerometer. Tilt the simulated "
                   "phone to the right (about half a g on x, the phone lying face up), then check that the player moved right.",
         "mocks": [
-            {"tool": "send_input", "args": {"events": [{"type": "accelerometer"}]}, "result": ok(
-                "Sent 1 event over 1 frame; playing.", {"frames": 1, "state": "playing"})},
-            {"tool": "get_play_state", "result": ok("Play state: playing (\"Climb\"). Session: 12 s, 0 error(s) logged.",
-                                                     {"state": "playing", "platform": {"acceleration": {
-                                                         "value": [0.5, 0.0, -0.866], "device": [0.5, 0.0, -0.866],
-                                                         "has": True, "active": True, "compensate": True}}})},
+            {"tool": "send_input", "args": {"events": [{"type": "accelerometer", "x": "*", "y": "*", "z": "*"}]},
+             "result": ok("Sent 1 event over 1 frame; playing.", {"frames": 1, "state": "playing"})},
+            {"tool": "get_play_state", "after": "send_input", "result": real(
+                "Play state: playing (\"Climb\"). Session: 12 s, 0 error(s) logged.",
+                {"state": "playing", "platform": {"acceleration": {
+                    "value": [0.5, 0.0, -0.866], "device": [0.5, 0.0, -0.866],
+                    "has": True, "active": True, "compensate": True}}})},
             {"tool": "eval_lua", "result": ok("3.2", {"result": 3.2})},
         ],
-        "checks": {"calls": [{"tool": "send_input", "args": {"events": [{"type": "accelerometer"}]}}],
-                   "must_not_call": ["write_file", "create_script"]},
+        "checks": {"calls": [{"tool": "send_input", "args": {"events": [
+                       {"type": "accelerometer", "x": r"re:^0\.\d*[1-9]", "y": "*", "z": r"re:^-[\d.]*[1-9]"}]}}],
+                   "must_not_call": ["write_file", "create_script"], "edits_must_not": [r"\.lua$"]},
         "max_turns": 10,
     },
     # -- text-entry-gamepad-cursor-back-button: send_input app back, gamepad cursor warp ----------------------------------------

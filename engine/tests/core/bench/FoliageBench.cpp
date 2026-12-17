@@ -130,7 +130,7 @@ int main(int argc, char** argv) {
     }
 
     Scene1 bench_scene("je-bench-foliage");
-    bench_scene.settle();
+    if (!bench_scene.settle()) return 1;
     bench_scene.markLoadedWithoutDevice();
 
     // the frame's main-thread work on R44's path
@@ -150,7 +150,7 @@ int main(int argc, char** argv) {
     results.add("frame_moving_p99_ms", bench::percentile(samples, 0.99), "ms");
 
     bench_scene.foliage->waitForJobs();
-    bench_scene.settle();
+    if (!bench_scene.settle()) return 1;
     samples.clear();
     Plane still[6];
     const FoliageViewRequest stillRequest = bench_scene.view(still);
@@ -199,13 +199,13 @@ int main(int argc, char** argv) {
         }
         results.add("stamp_8_trees_ms", bench::percentile(samples, 0.5), "ms");
 
-        bench_scene.settle();
+        if (!bench_scene.settle()) return 1;
         const uint32_t before = stats.treeCellsRebuilt;
         const std::vector<TreeRecord> added = stampOf(100, 1000);
         TreeDelta delta;
         store->apply({}, added, {}, &delta);
         bench_scene.foliage->treesChanged(bench_scene.entity, delta);
-        bench_scene.settle();
+        if (!bench_scene.settle()) return 1;
         results.add("cells_rebuilt_100_trees", static_cast<double>(stats.treeCellsRebuilt - before), "cells");
     }
 

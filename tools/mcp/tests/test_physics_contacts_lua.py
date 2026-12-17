@@ -47,25 +47,32 @@ return ContactWatch
 """
 
 
+async def add_boxes(ed: Editor, scene: str, body_type: str, boxes: list):
+    # Fit only once all the cubes have mesh bounds.
+    cubes = [("create_entity", {"scene": scene, "type": "cube", "name": name, "position": pos}) for name, pos, _ in boxes]
+    colliders = [("edit_colliders", {"scene": scene, "entity": name, "body_type": body_type, "add": [shape]})
+                 for name, _, shape in boxes]
+    for calls in (cubes, colliders):
+        made = await ed.batch(calls)
+        ed.check_eq(made["succeeded"], len(calls), f"building the boxes: {made}")
+
+
 async def test_lua_contact_handlers_run_on_the_lua_thread(ed: Editor):
     scene = "scenes/Contacts.scene"
     await ed.call("create_scene", path=scene, name="Contacts", type="3D")
     await ed.call("create_entity", scene=scene, type="cube", name="Floor", position=[0, -0.5, 0], scale=[30, 1, 30])
     await ed.call("edit_colliders", scene=scene, entity="Floor", body_type="static", add=[{"shape": "box"}])
-    for i in range(12):
-        name = f"Box {i}"
-        await ed.call("create_entity", scene=scene, type="cube", name=name, position=[(i % 4) * 1.1 - 2, 0.6 + (i // 4) * 1.1, 0])
-        await ed.call("edit_colliders", scene=scene, entity=name, body_type="dynamic", add=[{"shape": "box"}])
+    boxes = [(f"Box {i}", [(i % 4) * 1.1 - 2, 0.6 + (i // 4) * 1.1, 0], {"shape": "box"}) for i in range(12)]
     # The bodies are made, awake, before the scripts start (as in an exported game since #663), so
     # their first activations come before any handler: this box lands on the stack after it has
     # gone to sleep (about 2.3 s of game time) and wakes it inside a step, on Jolt's job threads
-    await ed.call("create_entity", scene=scene, type="cube", name="Dropper", position=[-2, 30, 0])
-    await ed.call("edit_colliders", scene=scene, entity="Dropper", body_type="dynamic", add=[{"shape": "box"}])
+    boxes.append(("Dropper", [-2, 30, 0], {"shape": "box"}))
+    await add_boxes(ed, scene, "dynamic", boxes)
     await ed.call("create_entity", scene=scene, type="empty", name="Watch")
     await ed.call("create_script", kind="lua", name="ContactWatch", content=SCRIPT, entity="Watch", scene=scene)
     await ed.call("save_scene", scene=scene)
 
-    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True)
+    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True, render=False)
     try:
         # the editor aborted here when a handler ran on one of Jolt's threads
         await ed.call("wait", frames=240)
@@ -80,7 +87,7 @@ async def test_lua_contact_handlers_run_on_the_lua_thread(ed: Editor):
         problems = await ed.call("read_console", types=["error"], limit=20)
         ed.check(not problems.get("entries"), f"no error: {problems.get('entries')}")
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
 
 
 # ---- spatial queries (docs/specs/spatial-queries.md AC18-AC21): query_physics' drawn bounds and
@@ -91,10 +98,9 @@ async def query_scene(ed: Editor, name: str) -> str:
     """Three bodies and a trigger along x: Left (x -3), Middle (0, layer 8), Right (3), Pickup (a trigger, 0, 0, 3)."""
     scene = f"scenes/{name}.scene"
     await ed.call("create_scene", path=scene, name=name, type="3D")
-    for entity, x, z in (("Left", -3, 0), ("Middle", 0, 0), ("Right", 3, 0), ("Pickup", 0, 3)):
-        await ed.call("create_entity", scene=scene, type="cube", name=entity, position=[x, 0, z])
-        await ed.call("edit_colliders", scene=scene, entity=entity, body_type="static",
-                      add=[{"shape": "box", "is_trigger": entity == "Pickup"}])
+    positions = (("Left", -3, 0), ("Middle", 0, 0), ("Right", 3, 0), ("Pickup", 0, 3))
+    await add_boxes(ed, scene, "static", [(name, [x, 0, z], {"shape": "box", "is_trigger": name == "Pickup"})
+                                         for name, x, z in positions])
     await ed.call("set_entity_state", scene=scene, entities=["Middle"], layer=8)
     await ed.call("save_scene", scene=scene)
     return scene
@@ -212,12 +218,17 @@ async def test_query_debug_draw(ed: Editor):
         ed.check(left > 0 and right == 0, f"the query drawn in its region only: {left} pixels left, {right} right")
         await ed.call("configure_game_view", physics_debug_queries=False)
         await ed.call("eval_lua", code="_G.queryDrawOn = false return true")
-        await ed.call("wait", frames=90)
+        # Entries expire on the unscaled game clock. Render the last four
+        # frames, as for the baseline, before comparing the Game view.
+        await ed.call("play", action="set", render=False)
+        await ed.call("wait", frames=86)
+        await ed.call("play", action="set", render=True)
+        await ed.call("wait", frames=4)
         off = await ed.screenshot("game", max_width=320)
         left, right, _, _ = changed(before, off)
         ed.check(left == 0 and right == 0, f"off: nothing drawn after the entries expired ({left}, {right})")
     finally:
-        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
         await ed.call("configure_game_view", physics_debug_queries=False)
 
 

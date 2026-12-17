@@ -23,7 +23,6 @@ from test_post_process_passes import write_png  # noqa: E402
 
 CI = True
 EDITOR = {"xvfb": "harness", "create": True, "name": "Post Process Inspector"}
-TIMEOUT = 600
 
 INSPECTOR = "Inspector"
 # the first pass's rows (drawn under PushID(pass index)): a manifest property's value, the Scale

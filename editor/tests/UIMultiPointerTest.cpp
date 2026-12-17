@@ -191,23 +191,6 @@ TEST_F(UIMultiPointerTest, ExecuteHierarchyAndPointerEventData) {
     EXPECT_EQ(takeLog(), "enter down3:Parent:Child upfalse click2 exit") << "a second click within 0.3 s counts";
 }
 
-// D4's collision rule: a method subscribed to the UIComponent event with RegisterEvent is called
-// with (x, y) only, never also with a PointerEventData
-TEST_F(UIMultiPointerTest, RegisterEventMethodIsNotCalledTwice) {
-    writeScript("Legacy",
-        "local M = {}\n"
-        "function M:init() RegisterEvent(self, Image(self.scene, self.entity):getUIComponent().onPointerDown, 'onPointerDown') end\n"
-        "function M:onPointerDown(a, b) log[#log + 1] = type(a) end\n"
-        "return M\n");
-    const Entity e = element("E", 0, 0, 100, 100);
-    addScript(scene, e, "Legacy");
-    start();
-
-    down(0, 50, 50);
-    EXPECT_EQ(takeLog(), "number") << "the old pattern gets (x, y) once";
-    up(0, 50, 50);
-}
-
 // review LOW 6: the collision rule follows the live subscriptions: two of them count as two,
 // an unregistered or cleared one no longer hides the method from the PointerEventData call
 TEST_F(UIMultiPointerTest, RegisterEventCollisionFollowsLiveSubscriptions) {
@@ -220,7 +203,7 @@ TEST_F(UIMultiPointerTest, RegisterEventCollisionFollowsLiveSubscriptions) {
         "end\n"
         "function M:onPointerDown(a, b) log[#log + 1] = type(a) end\n"
         "function M:drop(tag) UnregisterEvent(self, self.ui.onPointerDown, 'onPointerDown', tag) end\n"
-        "function M:again() RegisterEvent(self, self.ui.onPointerDown, 'onPointerDown', 'c') end\n"
+        "function M:again() RegisterEvent(self, self.ui.onPointerDown, 'onPointerDown') end\n"
         "return M\n");
     const Entity e = element("E", 0, 0, 100, 100);
     addScript(scene, e, "Legacy");

@@ -13,7 +13,6 @@ import os
 import shutil
 import socket
 import subprocess
-import time
 import uuid
 
 from harness import HTTP_TOKEN, Editor, RawEditor, skip
@@ -201,12 +200,12 @@ async def test_concurrent_http_and_stdio(ed: Editor):
 # -- cancellation and disconnects ---------------------------------------------------------
 
 
-async def wait_for_pending(ed: Editor, active: bool):
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        if ((await ed.call("editor_status"))["waiting_calls"] > 0) == active:
+async def wait_for_pending(ed: Editor):
+    # HTTP and stdio enqueue independently. Each status is a main-thread receipt.
+    for _ in range(60):
+        if (await ed.call("editor_status"))["waiting_calls"]:
             return
-    ed.fail(f"pending work never became {active}")
+    ed.fail("the HTTP wait never entered the pending state")
 
 
 async def test_http_cancel_mid_wait(ed: Editor):
@@ -214,20 +213,24 @@ async def test_http_cancel_mid_wait(ed: Editor):
     a = await http_client()
     b = await (await Http().connect()).initialize()
     b.session = a.session  # same MCP session, second connection
-    t0 = time.monotonic()
-    pending = asyncio.ensure_future(a.rpc("tools/call", {"name": "wait", "arguments": {"seconds": 30}}, id="long-1"))
-    await wait_for_pending(ed, True)
-    status, _, _ = await b.post({"jsonrpc": "2.0", "method": "notifications/cancelled",
-                                 "params": {"requestId": "long-1", "reason": "test"}})
-    ed.check_eq(status, 202, "cancel notification accepted")
-    r = await asyncio.wait_for(pending, 20)
-    ed.check(time.monotonic() - t0 < 15, "the cancelled wait still ran to its end")
-    ed.check("error" in r or r.get("result", {}).get("isError"), f"cancelled call answered as success: {r}")
-    # the connection and the server keep working
-    r = await a.call("editor_status")
-    ed.check(not r.get("isError"), "call after cancel")
-    a.close()
-    b.close()
+    pending = asyncio.create_task(a.rpc("tools/call", {"name": "wait", "arguments": {"seconds": 30}},
+                                        id="long-1", timeout=15))
+    try:
+        await wait_for_pending(ed)
+        status, _, _ = await b.post({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                                     "params": {"requestId": "long-1", "reason": "test"}})
+        ed.check_eq(status, 202, "cancel notification accepted")
+        r = await pending
+        ed.check_eq(r.get("error", {}).get("code"), -32800, f"HTTP cancellation returned {r}")
+        # the connection and the server keep working
+        r = await a.call("editor_status")
+        ed.check(not r.get("isError"), "call after cancel")
+        ed.check_eq(r["structuredContent"]["waiting_calls"], 0, "the cancelled call drained")
+    finally:
+        pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
+        a.close()
+        b.close()
     await ed.check_alive()
 
 
@@ -235,11 +238,13 @@ async def test_http_disconnect_mid_call(ed: Editor):
     """Clients that vanish mid-call, mid-headers or mid-body leave the server healthy."""
     c = await http_client()
     session = c.session
-    # mid-call: the answer has nobody to go to
+    # Prove the request actually entered the editor before disconnecting.
+    frames = 30
     body = json.dumps({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
-                       "params": {"name": "wait", "arguments": {"seconds": 2}}}).encode()
+                       "params": {"name": "wait", "arguments": {"frames": frames}}}).encode()
     c.writer.write(c.head(len(body)) + body)
     await c.writer.drain()
+    await wait_for_pending(ed)
     c.close()
     # mid-headers and mid-body
     for chunk in (b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Le",
@@ -255,21 +260,26 @@ async def test_http_disconnect_mid_call(ed: Editor):
     r = await d.call("editor_status")
     ed.check(not r.get("isError"), "call after disconnects")
     d.close()
-    await wait_for_pending(ed, False)  # wait for the abandoned deferred call to finish
+    # The abandoned wait started before this one and must finish no later.
+    await ed.call("wait", frames=frames)
     await ed.check_alive()
-    await ed.call("editor_status")
+    ed.check_eq((await ed.call("editor_status"))["waiting_calls"], 0, "abandoned call drained")
 
 
 async def raw_pending(raw: RawEditor, rid: int, active: bool):
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        rid += 1
-        raw.send({"jsonrpc": "2.0", "id": rid, "method": "tools/call",
-                  "params": {"name": "editor_status", "arguments": {}}})
-        result = await raw.response(rid)
-        if (result["result"]["structuredContent"]["waiting_calls"] > 0) == active:
-            return rid
-    raw.fail(f"pending work never became {active}")
+    # A status follows the wait in the same stdio queue. Cancellation is drained
+    # by the next editor tick, so cross a frame before checking an empty queue.
+    if not active:
+        raw.send({"jsonrpc": "2.0", "id": f"tick-{rid}", "method": "tools/call",
+                  "params": {"name": "wait", "arguments": {"frames": 1}}})
+        tick = await raw.response(f"tick-{rid}", 15)
+        if "result" not in tick or tick["result"].get("isError"):
+            raw.fail(f"frame after cancellation: {tick}")
+    raw.send({"jsonrpc": "2.0", "id": rid, "method": "tools/call",
+              "params": {"name": "editor_status", "arguments": {}}})
+    result = await raw.response(rid, 15)
+    if (result["result"]["structuredContent"]["waiting_calls"] > 0) != active:
+        raw.fail(f"expected pending work to be {active}: {result}")
 
 
 async def test_stdio_cancel_mid_wait():
@@ -278,25 +288,19 @@ async def test_stdio_cancel_mid_wait():
         await raw.initialize()
         raw.send({"jsonrpc": "2.0", "id": 10, "method": "tools/call",
                   "params": {"name": "wait", "arguments": {"seconds": 30}}})
-        marker = await raw_pending(raw, 200, True)
+        await raw_pending(raw, 200, True)
         raw.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 10}})
         raw.send({"jsonrpc": "2.0", "id": 11, "method": "ping"})
         await raw.response(11, 30)
-        raw.send({"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "editor_status", "arguments": {}}})
-        r = await raw.response(12, 60)
-        if "result" not in r:
-            raw.fail(f"editor_status after a cancel: {r}")
+        await raw_pending(raw, 12, False)
         # a batch cancelled while a nested call waits
         raw.send({"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "batch", "arguments": {
             "calls": [{"tool": "wait", "arguments": {"seconds": 20}}, {"tool": "editor_status", "arguments": {}}]}}})
-        marker = await raw_pending(raw, marker, True)
+        await raw_pending(raw, 201, True)
         raw.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 13}})
         raw.send({"jsonrpc": "2.0", "id": 14, "method": "tools/call", "params": {"name": "editor_status", "arguments": {}}})
-        t0 = time.monotonic()
-        await raw.response(14, 60)
-        if time.monotonic() - t0 > 15:
-            raw.fail("a call after a cancelled batch waited for the batch's nested wait")
-        await raw_pending(raw, marker, False)
+        await raw.response(14, 15)
+        await raw_pending(raw, 202, False)
         if any(m.get("id") in (10, 13) for m in raw.messages):
             raw.fail("a cancelled request was answered (MCP: no response after cancellation)")
         if raw.bad_lines:
@@ -315,36 +319,42 @@ async def test_stdio_slow_reader_does_not_freeze_editor():
         await raw.response(2, 60)
         # stop reading stdout at the pipe (asyncio would otherwise keep buffering it)
         stdout_pipe = raw.proc._transport.get_pipe_transport(1)
-        stdout_pipe.pause_reading()
-        for i in range(8):   # ~200 KB per answer, far over a pipe buffer
-            raw.send({"jsonrpc": "2.0", "id": 100 + i, "method": "tools/call", "params": {
-                "name": "read_file", "arguments": {"path": "stress/slow.txt", "max_lines": 6000}}})
-        await raw.proc.stdin.drain()
         import array
         import fcntl
+        import select
         import termios
         pipe = stdout_pipe.get_extra_info("pipe")
         capacity = fcntl.fcntl(pipe.fileno(), fcntl.F_GETPIPE_SZ)
-        deadline = time.monotonic() + 30
-        while True:
+        c = Http(port)
+
+        async def check_responsive():
+            for _ in range(2):
+                r = await c.call("editor_status", timeout=30)
+                assert not r.get("isError"), r
+
+        stdout_pipe.pause_reading()
+        try:
+            for i in range(8):   # ~200 KB per answer, far over a pipe buffer
+                raw.send({"jsonrpc": "2.0", "id": 100 + i, "method": "tools/call", "params": {
+                    "name": "read_file", "arguments": {"path": "stress/slow.txt", "max_lines": 6000}}})
+            await raw.proc.stdin.drain()
+            # The first response is one blocking write larger than the pipe.
+            # Wait for readability, then verify the writer really is blocked.
+            ready = select.poll()
+            ready.register(pipe, select.POLLIN)
+            if not await asyncio.to_thread(ready.poll, 30000):
+                raw.fail("the controlled stdout pipe never became readable")
+            await c.connect()
+            await c.initialize()
             available = array.array("i", [0])
             fcntl.ioctl(pipe.fileno(), termios.FIONREAD, available, True)
-            if available[0] >= capacity:
-                break
-            if time.monotonic() >= deadline:
-                raw.fail("the controlled stdout pipe never filled")
-            await asyncio.sleep(0.01)
-        c = await Http(port).connect()
-        await c.initialize()
-        t0 = time.monotonic()
-        for _ in range(2):
-            r = await c.call("editor_status", timeout=30)
-            assert not r.get("isError"), r
-        if time.monotonic() - t0 > 20:
-            raw.fail("HTTP calls were slow while the stdio client did not read")
-        c.close()
+            if available[0] < capacity:
+                raw.fail(f"stdout only held {available[0]} of {capacity} bytes")
+            await asyncio.wait_for(check_responsive(), 20)
+        finally:
+            stdout_pipe.resume_reading()
+            c.close()
         # read again: every answer arrives
-        stdout_pipe.resume_reading()
         for i in range(8):
             await raw.response(100 + i, 120)
         raw.send({"jsonrpc": "2.0", "id": 999, "method": "ping"})
@@ -531,7 +541,7 @@ async def test_calls_during_project_switch(ed: Editor):
         response, _ = await asyncio.gather(
             client.call("editor_status"),
             ed.call("create_project", path=str(target), name="Switched", unsaved="discard"))
-        ed.check(not response.get("isError"), response)
+        ed.check(not response.get("isError"), f"editor_status during a project switch: {response}")
         current = await client.call("editor_status")
         ed.check_eq(current["structuredContent"]["project"]["name"], "Switched",
                     "the established HTTP session resolves the new project")

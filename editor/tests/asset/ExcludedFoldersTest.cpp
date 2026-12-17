@@ -13,6 +13,7 @@
 #include "Stream.h"
 #include "command/type/ProjectSettingsValuesCmd.h"
 #include "io/watch/FileWatcher.h"
+#include "jobs/Primitives.h"
 #include "mcp/McpAutoSync.h"
 #include "procmat/ProceduralBake.h"
 #include "spritenormals/SpriteNormalsCheck.h"
@@ -30,13 +31,23 @@
 
 #include <array>
 #include <atomic>
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
 #include <vector>
+
+namespace jasperengine::editor {
+
+    struct AssetSearchIndexTestAccess {
+        static void finishFolderWalk(AssetSearchIndex& index) {
+            if (index.walking) index.folderWalk.wait();
+            index.refresh();
+        }
+    };
+
+}
 
 namespace ExcludedFoldersTest_cpp {
 
@@ -139,53 +150,30 @@ TEST(ExcludedFolders, ReplacedWhileWalkersRead) {
     ExcludedFoldersReset reset;
     const fs::path root = fs::temp_directory_path() / "je-excluded-root";
     constexpr int READERS = 4;
-    constexpr size_t READS_DURING = 200;
-    constexpr int MIN_REPLACEMENTS = 200;
-    const auto cap = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    std::atomic<bool> stop{false};
+    constexpr int READS_DURING = 200;
     std::atomic<size_t> torn{0};
-    std::array<std::atomic<size_t>, READERS> reads{};
+    jobs::Semaphore ready;
+    std::array<jobs::Semaphore, READERS> start;
     std::vector<std::thread> readers;
     for (int r = 0; r < READERS; r++) {
         readers.emplace_back([&, r]() {
-            while (!stop.load()) {
+            for (int round = 0; round <= READS_DURING; ++round) {
+                if (round > 0) start[r].acquire();
                 (void)ExcludedFolders::isExcluded(root / "docs" / "a.png");
                 const std::string glob = ExcludedFolders::coveringGlob(root / "tools");
                 if (!glob.empty() && glob != "tools") torn++;
-                reads[r]++;
+                ready.release();
             }
         });
     }
-    struct Join {
-        std::atomic<bool>& stop;
-        std::vector<std::thread>& threads;
-        ~Join() {
-            stop = true;
-            for (std::thread& thread : threads) thread.join();
-        }
-    } join{stop, readers};
-    const auto everyReader = [&](const std::array<size_t, READERS>& from, size_t atLeast) {
-        for (int r = 0; r < READERS; r++) {
-            if (reads[r].load() < from[r] + atLeast) return r;
-        }
-        return -1;
-    };
-    // the start latch: every reader has read once
-    const std::array<size_t, READERS> none{};
-    for (int starved = everyReader(none, 1); starved >= 0; starved = everyReader(none, 1)) {
-        ASSERT_TRUE(std::chrono::steady_clock::now() < cap) << "reader " << starved << " never read before the replacements";
-        std::this_thread::yield();
-    }
-    std::array<size_t, READERS> before{};
-    for (int r = 0; r < READERS; r++) before[r] = reads[r].load();
-    int replacements = 0;
-    for (int starved = 0; replacements < MIN_REPLACEMENTS || (starved = everyReader(before, READS_DURING)) >= 0; replacements++) {
-        ASSERT_TRUE(std::chrono::steady_clock::now() < cap)
-            << "reader " << starved << " read " << reads[starved].load() - before[starved] << " times during " << replacements
-            << " replacements (" << READS_DURING << " wanted)";
-        if (replacements % 2) ExcludedFolders::set(root, {"docs", "tools"});
+    for (int round = 0; round < READS_DURING; ++round) {
+        // Release all four readers to race this replacement before starting the next round.
+        for (int r = 0; r < READERS; ++r) ready.acquire();
+        for (auto& reader : start) reader.release();
+        if (round % 2) ExcludedFolders::set(root, {"docs", "tools"});
         else ExcludedFolders::clear();
     }
+    for (auto& thread : readers) thread.join();
     EXPECT_EQ(torn.load(), 0u) << "an answer neither state gives";
 }
 
@@ -218,6 +206,8 @@ namespace {
             writeText(dir.path() / "docs" / "Notes.scene", "id: 9099\nname: Notes\nsceneType: scene_3d\nentities: []\n");
             writeText(dir.path() / "docs" / "helper.lua", "return {}\n");
             writeBytes(dir.path() / "tools" / "kept.png", kPng, sizeof(kPng));
+            // Only the folder walk discovers this directory. The asset records imply all non-empty parents.
+            fs::create_directories(dir.path() / "tools" / "empty");
             writeBytes(dir.path() / "assets" / "excludedtest" / "kept.png", kPng, sizeof(kPng));
             std::ofstream yaml(dir.path() / "project.yaml", std::ios::app);
             yaml << "excludedFolders:\n  - docs\n";
@@ -270,15 +260,8 @@ TEST_F(ExcludedFoldersProject, NoWalkerEntersIt) {
 
     // the search index: the folders it walks and the records it builds
     AssetSearchIndex& search = project->getAssetSearchIndex();
-    for (int i = 0; i < 200 && search.size() == 0; i++) {
-        search.refresh();
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    for (int i = 0; i < 200; i++) {
-        search.refresh();
-        if (search.findByPath("tools") || search.findByPath("assets")) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    AssetSearchIndexTestAccess::finishFolderWalk(search);
+    ASSERT_NE(search.findByPath("tools/empty"), nullptr);
     EXPECT_EQ(search.findByPath("docs"), nullptr);
     EXPECT_EQ(search.findByPath("docs/shot.png"), nullptr);
 }
@@ -354,11 +337,9 @@ TEST_F(ExcludedFoldersProject, RecordingsHoldNoAssets) {
     // rule leaves out only the hidden, build and Excluded folders, so the checks see the libraries)
     EXPECT_TRUE(hasPath(ProjectChecks::findProjectFiles(dir.path(), {".png"}), "assets/Recordings/clip.png"));
     AssetSearchIndex& search = project->getAssetSearchIndex();
-    for (int i = 0; i < 200 && !search.findByPath("assets/Recordings"); i++) {
-        search.refresh();
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    ASSERT_NE(search.findByPath("assets/Recordings"), nullptr) << "the search walked the folders";
+    AssetSearchIndexTestAccess::finishFolderWalk(search);
+    ASSERT_NE(search.findByPath("tools/empty"), nullptr);
+    ASSERT_NE(search.findByPath("assets/Recordings"), nullptr);
     EXPECT_EQ(search.findByPath("Recordings"), nullptr);
     EXPECT_EQ(search.findByPath("Recordings/Main_002"), nullptr);
 }

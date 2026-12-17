@@ -22,7 +22,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -57,7 +56,8 @@ namespace {
             node("rows", "f", "$uv.y", ""),
             node("big", "f", "(4.0+$uv.x*0.0)", ""),
             node("negative", "f", "(-1.0+$uv.x*0.0)", ""),
-            node("nan", "f", "log(-1.0-$uv.x)", ""),
+            node("nan", "f", "uintBitsToFloat(0x7fc00000u + uint($uv.x))", ""),
+            node("nan_probe", "f", "(isnan($in($uv)) ? 1.0 : 0.0)", R"({"name": "in", "type": "f", "default": "0.0"})"),
             node("eighth", "f", "($in($uv)/8.0)", R"({"name": "in", "type": "f", "default": "0.0"})"),
         };
         std::string error;
@@ -66,25 +66,20 @@ namespace {
         return library;
     }
 
-    // Frames until the evaluation ends, as the editor's frames would
-    bool evaluate(ProceduralEvaluator& evaluator, EvaluationResult& result, double budgetMs = 8.0) {
-        const auto start = std::chrono::steady_clock::now();
-        while (!evaluator.advance(budgetMs, result)) {
-            GpuEnvironment::drawFrames(1);
-            if (std::chrono::steady_clock::now() - start > std::chrono::seconds(120)) return false;
-        }
-        return true;
+    // A readback becomes available after a committed frame.
+    void evaluate(ProceduralEvaluator& evaluator, EvaluationResult& result) {
+        while (!evaluator.advance(8.0, result)) GpuEnvironment::drawFrames(1);
     }
 
-    bool runSession(ProceduralSession& session, double now, double budgetMs = 8.0) {
-        const auto start = std::chrono::steady_clock::now();
-        session.update(now, budgetMs);
-        while (session.isStale() && session.error().empty()) {
+    bool runSession(ProceduralSession& session, double now) {
+        session.update(now, 8.0);
+        // A pending rebuild needs a later simulated time. Pumping more frames at this
+        // instant cannot release it, so report the missed debounce immediately.
+        while (session.isStale() && session.error().empty() && !session.isRebuildPending()) {
             GpuEnvironment::drawFrames(1);
-            session.update(now, budgetMs);
-            if (std::chrono::steady_clock::now() - start > std::chrono::seconds(120)) return false;
+            session.update(now, 8.0);
         }
-        return true;
+        return !session.isStale() && session.error().empty();
     }
 
     // Graph::findNode looks nodes up in id order, as load() and the edit ops keep them
@@ -137,7 +132,7 @@ TEST(ProceduralEvaluatorGpu, ReadsBackTheRowAtVZeroFirst) {
     ProceduralGpuEvaluator evaluator(EvaluatorTier::Software);
     ASSERT_TRUE(evaluator.prepare(plan, error)) << error;
     EvaluationResult result;
-    ASSERT_TRUE(evaluate(evaluator, result));
+    evaluate(evaluator, result);
     ASSERT_TRUE(result.ok) << result.error << "\n" << result.log;
     ASSERT_EQ(result.outputs.size(), 1u);
     const OutputImage& image = result.outputs[0];
@@ -151,20 +146,17 @@ TEST(ProceduralEvaluatorGpu, ReadsBackTheRowAtVZeroFirst) {
     EXPECT_EQ(image.rgba[3], 255);
 }
 
-TEST(ProceduralEvaluatorGpu, BuffersHoldValuesOutsideZeroToOne) {
-    JASPER_REQUIRE_GPU();
-    // R12: 4.0 stored in a Buffer and divided by 8 afterwards is 0.5 only if the Buffer is float
-    const auto library = tinyLibrary();
+static graph::Graph bufferedGraph(const char* source, const char* probe) {
     graph::Graph file;
     file.kind = PROCEDURAL_MATERIAL_KIND;
     graph::Node big, buffer, eighth, output;
     big.id = "a";
-    big.type = "big";
+    big.type = source;
     buffer.id = "b";
     buffer.type = BUFFER_NODE;
     buffer.params = {{"size", 6}};
     eighth.id = "c";
-    eighth.type = "eighth";
+    eighth.type = probe;
     output.id = "o";
     output.type = MATERIAL_OUTPUT_NODE;
     file.nodes = {big, buffer, eighth, output};
@@ -179,6 +171,14 @@ TEST(ProceduralEvaluatorGpu, BuffersHoldValuesOutsideZeroToOne) {
     three.from = {"c", "out"};
     three.to = {"o", "height"};
     file.edges = {one, two, three};
+    return file;
+}
+
+TEST(ProceduralEvaluatorGpu, BuffersHoldValuesOutsideZeroToOne) {
+    JASPER_REQUIRE_GPU();
+    // R12: 4.0 stored in a Buffer and divided by 8 afterwards is 0.5 only if the Buffer is float
+    const auto library = tinyLibrary();
+    const graph::Graph file = bufferedGraph("big", "eighth");
 
     PassPlan plan;
     std::string error;
@@ -187,7 +187,7 @@ TEST(ProceduralEvaluatorGpu, BuffersHoldValuesOutsideZeroToOne) {
     ProceduralGpuEvaluator evaluator(EvaluatorTier::Software);
     ASSERT_TRUE(evaluator.prepare(plan, error)) << error;
     EvaluationResult result;
-    ASSERT_TRUE(evaluate(evaluator, result));
+    evaluate(evaluator, result);
     ASSERT_TRUE(result.ok) << result.error << "\n" << result.log;
     EXPECT_NEAR(result.outputs[0].rgba[0], 128, 1);
 }
@@ -196,19 +196,21 @@ TEST(ProceduralEvaluatorGpu, TheQuantizePassClampsAndAPassWritesNoNaN) {
     JASPER_REQUIRE_GPU();
     const auto library = tinyLibrary();
     ProceduralGpuEvaluator evaluator(EvaluatorTier::Software);
-    const auto firstValue = [&](const char* type) -> int {
+    const auto firstValue = [&](const graph::Graph& file) -> int {
         PassPlan plan;
         std::string error;
-        EXPECT_TRUE(planGraph(singleNodeGraph(type), library, {}, optionsOf(16), plan, error)) << error;
+        EXPECT_TRUE(planGraph(file, library, {}, optionsOf(16), plan, error)) << error;
         EXPECT_TRUE(evaluator.prepare(plan, error)) << error;
         EvaluationResult result;
-        EXPECT_TRUE(evaluate(evaluator, result));
+        evaluate(evaluator, result);
         EXPECT_TRUE(result.ok) << result.error;
         return result.outputs.empty() ? -1 : result.outputs[0].rgba[0];
     };
-    EXPECT_EQ(firstValue("big"), 255);
-    EXPECT_EQ(firstValue("negative"), 0);
-    EXPECT_EQ(firstValue("nan"), 0);
+    EXPECT_EQ(firstValue(singleNodeGraph("big")), 255);
+    EXPECT_EQ(firstValue(singleNodeGraph("negative")), 0);
+    EXPECT_EQ(firstValue(singleNodeGraph("nan")), 0);
+    // Probe the float pass before conversion to bytes can hide a NaN.
+    EXPECT_EQ(firstValue(bufferedGraph("nan", "nan_probe")), 0);
 }
 
 TEST(ProceduralEvaluatorGpu, AFloatEditChangesTheImageWithNoCompile) {
@@ -338,7 +340,7 @@ TEST(ProceduralEvaluatorGpu, APassThatDoesNotCompileIsNamedWithItsLog) {
     std::string error;
     ASSERT_TRUE(evaluator.prepare(plan, error)) << "a compile failure is reported by advance";
     EvaluationResult result;
-    ASSERT_TRUE(evaluate(evaluator, result));
+    evaluate(evaluator, result);
     EXPECT_FALSE(result.ok);
     EXPECT_EQ(result.failedPass, 0);
     EXPECT_NE(result.error.find("broken node"), std::string::npos) << result.error;
@@ -363,7 +365,7 @@ TEST(ProceduralEvaluatorGpu, ACancelledEvaluationDrawsNothingMore) {
 
     // the plan stays: a value edit restarts it, compiling what the cancel skipped
     evaluator.setUniforms(0, plan.passes[0].uniforms);
-    ASSERT_TRUE(evaluate(evaluator, result));
+    evaluate(evaluator, result);
     EXPECT_TRUE(result.ok) << result.error;
 }
 
@@ -379,7 +381,7 @@ TEST(ProceduralEvaluatorGpu, APlanThatDoesNotReadBackLeavesTheImageOnTheDevice) 
     EXPECT_EQ(evaluator.outputTexture("height"), nullptr);
     ASSERT_TRUE(evaluator.prepare(plan, error)) << error;
     EvaluationResult result;
-    ASSERT_TRUE(evaluate(evaluator, result));
+    evaluate(evaluator, result);
     EXPECT_TRUE(result.ok) << result.error;
     EXPECT_TRUE(result.outputs.empty());
     TextureRender* texture = evaluator.outputTexture("height");
@@ -399,7 +401,7 @@ TEST(ProceduralEvaluatorGpu, TheSameInputsGiveTheSameBytes) {
         ProceduralGpuEvaluator evaluator(EvaluatorTier::Software);
         ASSERT_TRUE(evaluator.prepare(plan, error)) << error;
         EvaluationResult result;
-        ASSERT_TRUE(evaluate(evaluator, result));
+        evaluate(evaluator, result);
         ASSERT_TRUE(result.ok) << result.error;
         if (run == 0) first = result.outputs[0].rgba;
         else EXPECT_EQ(result.outputs[0].rgba, first);
@@ -415,7 +417,7 @@ TEST(ProceduralEvaluatorGpu, APassMatchesTheInterpreter) {
     ProceduralGpuEvaluator evaluator(EvaluatorTier::Software);
     ASSERT_TRUE(evaluator.prepare(plan, error)) << error;
     EvaluationResult result;
-    ASSERT_TRUE(evaluate(evaluator, result));
+    evaluate(evaluator, result);
     ASSERT_TRUE(result.ok) << result.error << "\n" << result.log;
     EvaluationResult reference;
     ASSERT_TRUE(evaluateOnCpu(plan, reference)) << reference.error;
@@ -453,12 +455,12 @@ TEST(ProceduralEvaluatorGpu, AValueEditInsideAnIterationStartsItOver) {
     std::string error;
     ASSERT_TRUE(evaluator.prepare(plan, error)) << error;
     EvaluationResult result;
-    ASSERT_TRUE(evaluate(evaluator, result));
+    evaluate(evaluator, result);
     ASSERT_TRUE(result.ok) << result.error << "\n" << result.log;
     EXPECT_NEAR(result.outputs[0].rgba[0], 51, 1) << "two iterations of + 0.1";
 
     evaluator.setUniforms(1, UniformBlock{{0.2f, 0.0f, 0.0f, 0.0f}});
-    ASSERT_TRUE(evaluate(evaluator, result));
+    evaluate(evaluator, result);
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_NEAR(result.outputs[0].rgba[0], 102, 1) << "two iterations of + 0.2 from the start, not on top of the last result";
 }

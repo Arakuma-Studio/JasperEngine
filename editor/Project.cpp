@@ -9974,8 +9974,14 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
         // the MCP tests of calls that arrive during a save (a large scene's) hold the save open
         static const int testDelayMs = []() {
             const char* value = std::getenv("JASPER_TEST_SCENE_SAVE_DELAY_MS");
+            if (value && std::strcmp(value, "until-unlock") == 0) return -1;
             return value ? std::max(0, std::atoi(value)) : 0;
         }();
+        if (testDelayMs < 0 && !jobs::isMainThread()) {
+            // The test owns this lock in the editor's scratch working directory until
+            // the edit has queued behind the save. Process exit releases it too.
+            io::ScopedFileLock held("scene-save.lock");
+        }
         if (testDelayMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(testDelayMs));
         bool success = false;
         try {

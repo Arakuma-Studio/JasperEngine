@@ -99,14 +99,10 @@ async def test_pad_and_effector_in_play(ed: Editor):
     await ed.call("create_entity", scene=sid, name="Leaf", type="cube", position=[-10, 0.5, 0], scale=[0.5, 0.5, 0.5])
     await ed.call("edit_colliders", scene=sid, entity="Leaf", body_type="dynamic", add=[{"shape": "box", "size": [1, 1, 1], "fit": False}])
     await ed.call("save_scene", scene=sid)
-    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True, render=False)
     try:
-        launch = {}
-        for _ in range(30):
-            await ed.call("wait", frames=1)
-            launch = (await ed.call("get_runtime_entity", entity="Pad", include_script_state=False)).get("launch_pad", {})
-            if launch.get("launches", 0) >= 1:
-                break
+        await ed.call("wait", until="object('Pad', 'GameObject'):getLaunchPad().launches > 0", frames=30)
+        launch = (await ed.call("get_runtime_entity", entity="Pad", include_script_state=False)).get("launch_pad", {})
         ed.check(launch.get("launches", 0) >= 1 and launch.get("reachable") is True, f"the pad launched: {launch}")
         ed.check(str(launch.get("last_launched", "")).endswith("Crate"), f"{launch}")
         # the 1.2 s flight at 60 steps a second: read it as it comes down, before it slides on
@@ -120,10 +116,11 @@ async def test_pad_and_effector_in_play(ed: Editor):
         leaf = await ed.call("get_runtime_entity", entity="Leaf", include_script_state=False)
         ed.check(any(str(e["path"]).endswith("Wind") for e in leaf.get("physics", {}).get("effectors", [])), f"{leaf.get('physics')}")
         # Play: the trajectory query sweeps the live world, and draws
+        await ed.call("play", action="set", render=True)
         got = await ed.call("query_physics", mode="trajectory", entity="Pad", draw=True)
         ed.check(got["reachable"] is True and got.get("drawn_lines", 0) > 0, f"{got}")
     finally:
-        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
 
 
 async def test_physics_materials_on_hits_and_mesh_slots(ed: Editor):

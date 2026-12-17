@@ -15,13 +15,12 @@
 #include "subsystem/MeshSystem.h"
 
 #include "LogCapture.h"
+#include "support/JobsTestUtil.h"
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <cmath>
 #include <filesystem>
-#include <thread>
 
 namespace GltfMaterialExtensionsTest_cpp {
 
@@ -43,17 +42,14 @@ namespace {
             return mesh.submeshes[0].material;
         }
 
-        // the pixels of a packed map, made on a job (polled as a draw would)
         std::shared_ptr<std::array<TextureData, 6>> generated(const std::string& id){
-            for (int attempt = 0; attempt < 500; attempt++){
-                TextureLoadResult result = TextureDataPool::loadGenerated(id);
-                if (result.state == ResourceLoadState::Finished)
-                    return result.data;
-                if (result.state != ResourceLoadState::Loading)
-                    return nullptr;
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            testsupport::SingleBackgroundSlot background;
+            TextureLoadResult result = TextureDataPool::loadGenerated(id);
+            if (result.state == ResourceLoadState::Loading){
+                background.drain(jobs::GateClass::Heavy);
+                result = TextureDataPool::loadGenerated(id);
             }
-            return nullptr;
+            return result.state == ResourceLoadState::Finished ? result.data : nullptr;
         }
 
         std::unique_ptr<Model> model;

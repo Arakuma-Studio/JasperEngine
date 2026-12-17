@@ -6,14 +6,15 @@ playhead, and the playing preview starts preview voices (none while Play capture
 mode, Add Property > Sound > Audio Clip adds an audio action and its frame in one undo step, a sound dragged
 onto the tracks adds one at the drop time, and Shift+A aligns the selected audio block's peak. The window's
 own logic (the cue edits, the alignment math, preview voices) is AnimationWindowClipTest's AudioLane* and
-EntityModeAudioActions. Screenshots go to build/s40-audio-editor-shots (fetched as evidence).
+EntityModeAudioActions. Set $JASPER_SHOTS_DIR to capture screenshots.
 """
 
-import asyncio
 import json
+import os
 import shutil
+from pathlib import Path
 
-import harness
+import ui_input
 from audio_refs import write_wav
 from harness import Editor
 from ui_input import Ui
@@ -44,20 +45,11 @@ def middle(ui: Ui, rect: list) -> tuple[int, int]:
 
 
 async def keep_shot(ed: Editor, name: str) -> None:
-    folder = harness.REPO / "build" / "s40-audio-editor-shots"
+    if not os.environ.get("JASPER_SHOTS_DIR"):
+        return
+    folder = Path(os.environ["JASPER_SHOTS_DIR"]) / "s40-audio-editor-shots"
     folder.mkdir(parents=True, exist_ok=True)
     await ed.screenshot(view="editor", path=folder / f"{name}.png", max_width=0)
-
-
-async def rect_of(ed: Editor, name: str, seconds: float = 40.0):
-    deadline = asyncio.get_running_loop().time() + seconds
-    while asyncio.get_running_loop().time() < deadline:
-        rect = ed.ui_items().get(name)
-        if rect:
-            return rect
-        await ed.call("wait", frames=3)
-    await keep_shot(ed, "not-drawn-" + name.replace(".", "-"))
-    ed.fail(f"{name} is not drawn: {sorted(ed.ui_items())[:80]}")
 
 
 def cues(ed: Editor) -> list:
@@ -93,33 +85,29 @@ async def test_the_lane_draws_the_cue_as_a_waveform_block(ed: Editor):
     await ed.call("run_command", id="window.soundBrowser")
     await ed.call("select_entities", scene=STATE["scene"], entities=["Walker"])
     await ed.call("focus_window", window="animation")
-
-
-    block = await rect_of(ed, "clip.audio.cue.0")
-    lane = await rect_of(ed, "clip.audio.lane")
+    ui = ui_input.for_editor(ed)
+    block = await ui.wait_probe("clip.audio.cue.0", notches=0)
+    lane = await ui.wait_probe("clip.audio.lane", notches=0)
     ed.check(block[1] >= lane[1] and block[3] <= lane[3], f"the block lies in the lane: {block} in {lane}")
     # the block is as long as the tick (0.5 s), once S36's analysis is in: wider than a marker
     for _ in range(60):
         block = ed.ui_items().get("clip.audio.cue.0", block)
         if block[2] - block[0] > 30:
             break
-        await ed.call("wait", frames=5)
+        await ui.frames()
     ed.check(block[2] - block[0] > 30, f"a block as long as its sound: {block}")
     await keep_shot(ed, "clip-lane-waveform")
 
 
 async def test_a_sound_event_dropped_on_the_lane_is_a_cue_in_one_undo_step(ed: Editor):
-    ui = Ui(ed)
+    ui = ui_input.for_editor(ed)
     ui.focus()
-    await ui.click(middle(ui, await rect_of(ed, "soundBrowser.source.Project")))
-    start = middle(ui, await rect_of(ed, "soundBrowser.card.steps"))
-    lane = await rect_of(ed, "clip.audio.lane")
+    await ui.click(middle(ui, await ui.wait_probe("soundBrowser.source.Project", notches=0)))
+    start = middle(ui, await ui.wait_probe("soundBrowser.card.steps", notches=0))
+    lane = await ui.wait_probe("clip.audio.lane", notches=0)
     target = (int((lane[0] + lane[2]) / 2), middle(ui, lane)[1])
-    await ui.press(start)
-    for i in range(1, 13):
-        await ui.move((start[0] + (target[0] - start[0]) * i // 12, start[1] + (target[1] - start[1]) * i // 12), frames=2)
-    await ui.release()
-    await ui.frames(10)
+    await ui.drag(start, target)
+    await ui.frames()
     got = cues(ed)
     ed.check_eq(len(got), 2, f"the drop added a cue: {got}")
     dropped = [c for c in got if c["sound"]["path"] == EVENT]
@@ -130,17 +118,17 @@ async def test_a_sound_event_dropped_on_the_lane_is_a_cue_in_one_undo_step(ed: E
 
 
 async def test_align_peak_puts_the_analysed_peak_on_the_playhead(ed: Editor):
-    ui = Ui(ed)
+    ui = ui_input.for_editor(ed)
     ui.focus()
     await ed.call("preview_animation", scene=STATE["scene"], animation="Walker", action="seek", time=1.0)
     await ed.call("preview_animation", scene=STATE["scene"], animation="Walker", action="stop")
     await ui.focus_window("animation")
-    block = await rect_of(ed, "clip.audio.cue.0")
+    block = await ui.wait_probe("clip.audio.cue.0", notches=0)
     await ui.click(middle(ui, block))
     await ui.key("Escape")   # the cue's popover opened on the click
     await ui.frames(4)
     await ui.key("shift+a")
-    await ui.frames(10)
+    await ui.frames()
     got = cues(ed)
     ed.check(abs(got[0]["time"] - 0.8) < 0.003, f"the tick's peak (0.2 s) on 1.0 s: {got}")
     await keep_shot(ed, "clip-lane-aligned-peak")
@@ -149,9 +137,10 @@ async def test_align_peak_puts_the_analysed_peak_on_the_playhead(ed: Editor):
 
 
 async def test_the_playing_preview_starts_preview_voices_but_not_in_a_capture(ed: Editor):
-    played = await ed.call("preview_animation", scene=STATE["scene"], animation="Walker", action="play", time=0.0)
+    await ed.call("preview_animation", scene=STATE["scene"], animation="Walker", action="seek", time=0.0)
+    await ed.call("preview_animation", scene=STATE["scene"], animation="Walker", action="play")
     for _ in range(40):
-        await ed.call("wait", frames=10)
+        await ui_input.frames(ed)
         played = await ed.call("preview_animation", scene=STATE["scene"], animation="Walker", action="pause")
         if played.get("audio_preview"):
             break
@@ -162,17 +151,17 @@ async def test_the_playing_preview_starts_preview_voices_but_not_in_a_capture(ed
     # a Play here captures (no device): the preview is off while it does (its mix is the game's)
     await ed.call("play", action="start", scene=STATE["scene"], fixed_fps=60)
     try:
-        await ed.call("wait", frames=10)
         state = await ed.call("audio_session", action="status")
         ed.check(state.get("capturing"), f"a capture runs: {state}")
+        await ed.call("preview_animation", scene=STATE["scene"], animation="Walker", action="play", expect_error=True)
     finally:
         await ed.call("play", action="stop")
     played = await ed.call("preview_animation", scene=STATE["scene"], animation="Walker", action="stop")
-    ed.check(played.get("audio_preview", {"started": started})["started"] == started, f"no preview voice since: {played}")
+    ed.check_eq(played.get("audio_preview", {}).get("started"), started, "no preview voice started during capture")
 
 
 async def test_entity_mode_add_property_sound_adds_an_audio_action_in_one_undo_step(ed: Editor):
-    ui = Ui(ed)
+    ui = ui_input.for_editor(ed)
     await ed.call("select_entities", scene=STATE["scene"], entities=["Sequencer"])
     await ed.call("focus_window", window="animation")
     ui.focus()
@@ -184,7 +173,7 @@ async def test_entity_mode_add_property_sound_adds_an_audio_action_in_one_undo_s
     await ui.click_item("Audio Clip")
     await ui.frames(4)
     await ui.click_item(TICK)
-    await ui.frames(10)
+    await ui.frames()
     actions = await frames_of(ed, "Sequencer")
     if len(actions) != before + 1:
         await keep_shot(ed, "entity-audio-action-missing")
@@ -197,19 +186,16 @@ async def test_entity_mode_add_property_sound_adds_an_audio_action_in_one_undo_s
 
 
 async def test_entity_mode_drop_and_align_peak_on_an_audio_block(ed: Editor):
-    ui = Ui(ed)
+    ui = ui_input.for_editor(ed)
     ui.focus()
     await ui.key("Escape")   # no menu left open over the tracks
     await ui.frames(4)
     before = await frames_of(ed, "Sequencer")
-    start = middle(ui, await rect_of(ed, "soundBrowser.card.tick"))
-    tracks = await rect_of(ed, "entity.tracks")
+    start = middle(ui, await ui.wait_probe("soundBrowser.card.tick", notches=0))
+    tracks = await ui.wait_probe("entity.tracks", notches=0)
     target = (int(tracks[0] + (tracks[2] - tracks[0]) * 0.4), int(tracks[1] + 12))
-    await ui.press(start)
-    for i in range(1, 13):
-        await ui.move((start[0] + (target[0] - start[0]) * i // 12, start[1] + (target[1] - start[1]) * i // 12), frames=2)
-    await ui.release()
-    await ui.frames(10)
+    await ui.drag(start, target)
+    await ui.frames()
     after = await frames_of(ed, "Sequencer")
     ed.check_eq(len(after), len(before) + 1, f"the drop added an audio action: {after}")
     ed.check(after[-1]["start_time"] > 0.0, f"at the drop time: {after[-1]}")
@@ -224,15 +210,18 @@ async def test_entity_mode_drop_and_align_peak_on_an_audio_block(ed: Editor):
     await ui.click_item("Preview", "Animation")
     await ui.frames(4)
     index = len(after) - 1
-    await ui.click(middle(ui, await rect_of(ed, f"entity.frame.{index}")))
+    await ui.click(middle(ui, await ui.wait_probe(f"entity.frame.{index}", notches=0)))
     await ui.frames(4)
-    # Align Peak is refused until the clip's analysis has its peak (a worker): pressed again until it moves
+    # Analysis runs on a worker. Wait until the selected block has its peak, then press the shortcut once.
     for _ in range(20):
-        await ui.key("shift+a")
-        await ui.frames(10)
-        aligned = await frames_of(ed, "Sequencer")
-        if aligned[index]["start_time"] != after[index]["start_time"]:
+        commands = await ed.call("search_editor", query="Align Peak", scopes=["command"])
+        if any(c.get("id") == "animation.alignCuePeak" and c["enabled"] for c in commands["results"]):
             break
+        await ui.frames()
+    else:
+        ed.fail(f"Align Peak did not become available: {commands}")
+    await ui.key("shift+a")
+    aligned = await frames_of(ed, "Sequencer")
     await keep_shot(ed, "entity-audio-aligned")
     # (the ruler click snaps to the frame grid: within a frame of 1.0 s)
     ed.check(abs(aligned[index]["start_time"] - 0.8) < 0.035,

@@ -39,7 +39,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -237,16 +236,6 @@ namespace {
             GpuEnvironment::drawFrames(2);
         }
 
-        // the mean wall time of a frame, the last read back so the device has drawn them all
-        // (printed only: the test device is a software rasterizer)
-        double frameMs(){
-            constexpr int frames = 10;
-            const auto start = std::chrono::steady_clock::now();
-            GpuEnvironment::drawFrames(frames);
-            readShadowPcssGlesTarget();
-            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / frames;
-        }
-
         uint64_t floorVariant(){
             return boxes.front()->getComponent<MeshComponent>().submeshes[0].shaderProperties;
         }
@@ -260,12 +249,10 @@ TEST_F(ShadowPcssGlesGpu, GlesProgramsDrawTheDesktopContactHardening){
     scene.setShadowQuality(ShadowQuality::HIGH);
     settle();
     const std::vector<uint8_t> high = readShadowPcssGlesTarget();
-    const double highMs = frameMs();
 
     scene.setShadowQuality(ShadowQuality::ULTRA);
     settle();
     const std::vector<uint8_t> desktop = readShadowPcssGlesTarget();
-    const double desktopMs = frameMs();
     // the floor's program: a variant of the built-in Lit, whose "builtin:lit#..." reference (its
     // Lit Quality) is a custom shader id
     const Submesh& floorSubmesh = boxes.front()->getComponent<MeshComponent>().submeshes[0];
@@ -326,14 +313,11 @@ TEST_F(ShadowPcssGlesGpu, GlesProgramsDrawTheDesktopContactHardening){
     ASSERT_EQ(boxes.front()->getComponent<MeshComponent>().submeshes[0].shader.get(), glesProgram.get())
         << "the floor draws another program than the GLES3 one";
     const std::vector<uint8_t> gles = readShadowPcssGlesTarget();
-    const double glesMs = frameMs();
     glesProgram.reset();
 
     keep(high, "shadow_pcss_gles_high");
     keep(desktop, "shadow_pcss_gles_ultra_desktop");
     keep(gles, "shadow_pcss_gles_ultra_gles3");
-    std::printf("[pcss-gles] llvmpipe %ux%u, sun-only Lit 'Dlo': High (Vogel) %.2f ms, Ultra (PCSS) %.2f ms, Ultra with the GLES3 programs %.2f ms a frame\n",
-                GpuEnvironment::target().getWidth(), GpuEnvironment::target().getHeight(), highMs, desktopMs, glesMs);
     const ShadowPcssGlesDifference fromDesktop = shadowPcssGlesDifferenceOf(desktop, gles);
     const ShadowPcssGlesDifference fromHigh = shadowPcssGlesDifferenceOf(high, gles);
     std::printf("[pcss-gles] GLES3 programs against desktop: max %d, %zu pixels; against High: max %d, %zu pixels\n",

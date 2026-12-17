@@ -18,12 +18,13 @@ an error, at once.
 A program built for one test is built for the next: the first test runs on the file's editor, each
 other on an editor of its own."""
 
-import asyncio
 import json
+from pathlib import Path
 
 from harness import Editor
+from job_result import wait_job
 
-DELAYED = {"JASPER_TEST_TITLE_PROGRAM_BUILD": "delay:30"}
+DELAYED = {"JASPER_TEST_TITLE_PROGRAM_BUILD": "delay:3"}
 
 CI = True
 TIMEOUT = 1500
@@ -42,13 +43,9 @@ async def finished(ed: Editor, reply: dict) -> dict:
     """The job's result when the call handed back its job_id."""
     if reply.get("status") != "running":
         return reply
-    for _ in range(3000):
-        job = await ed.call("get_job", job_id=reply["job_id"])
-        if job["status"] != "running":
-            ed.check_eq(job["status"], "succeeded", str(job)[:400])
-            return job["result"]
-        await asyncio.sleep(0.2)
-    ed.fail(f"job {reply['job_id']} still running")
+    reply = await wait_job(ed, reply)
+    ed.check_eq(reply["status"], "succeeded", str(reply)[:400])
+    return reply["result"]
 
 
 async def test_view_asset_waits_for_a_program_being_built(ed: Editor):
@@ -158,11 +155,14 @@ async def source_export(ed: Editor, name: str) -> tuple:
     """A source export for Linux (no compiler, no player): the output directory and what it said."""
     out = ed.scratch.root / name
     r = await ed.call_raw("build_project", {"mode": "source", "output_dir": str(out), "platform": "linux", "backends": ["opengl"],
-                                            "allow_missing_assets": True, "overwrite": True, "timeout_seconds": 1200})
+                                            "allow_missing_assets": True, "overwrite": True})
     ed.check(not r.is_error, r.text[:400])
-    result = await finished(ed, r.structured) if (r.structured or {}).get("status") == "running" else (r.structured or {})
-    ed.check_eq(result.get("status", "succeeded"), "succeeded", f"the export: {str(result)[:400]}")
-    return out, json.dumps(result.get("warnings", []))
+    job = await wait_job(ed, r.structured)
+    ed.check_eq(job["status"], "succeeded", f"the export: {str(job)[:400]}")
+    # Title Art's rebake and prebake warnings go to the build log.
+    result = job["result"]
+    log = Path(result["log_file"]).read_text(errors="replace")
+    return out, json.dumps(result["warnings"]) + "\n" + log
 
 
 async def test_export_rebakes_stale_outputs_while_programs_build(ed: Editor):
@@ -205,7 +205,8 @@ async def test_designer_canvas_and_animation_wait_for_programs(ed: Editor):
     """The Title Designer's canvas and its Animation panel's pose, asked for before any program is
     built, show once the programs are built (the panel says no error), and another time of the
     animation then shows another pose."""
-    async with Editor(create=True, name="Title Programs Designer", env=DELAYED) as slow:
+    # This one needs the first build to overlap the next request for the pose.
+    async with Editor(create=True, name="Title Programs Designer", env={"JASPER_TEST_TITLE_PROGRAM_BUILD": "delay:30"}) as slow:
         await slow.call("tool_groups", enable=["title_art", "editor_tools", "editor_ux"])
         await animated_title(slow)
         await slow.call("focus_window", window="title_designer", title_designer={"path": PATH, "zoom": "fit", "background": "black"})
@@ -224,11 +225,13 @@ async def test_designer_canvas_and_animation_wait_for_programs(ed: Editor):
             for _ in range(240):
                 state = (await slow.call("focus_window", window="title_designer", title_designer={}))["state"]
                 canvas = state.get("canvas", {})
+                if state.get("busy") or not canvas.get("title_drawn"):
+                    # focus_window already waits three editor frames on each read.
+                    continue
                 again = await slow.screenshot("title_designer", max_width=600)
-                if not state.get("busy") and canvas.get("title_drawn") and again == shot and again != unlike:
+                if again == shot and again != unlike:
                     return state, shot
                 shot = again
-                await asyncio.sleep(0.5)
             ed.fail(f"the canvas never settled on a new image: {state}")
             return state, shot
 

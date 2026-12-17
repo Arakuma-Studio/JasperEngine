@@ -5,7 +5,7 @@
 // can close while its crash handler still writes the report, so the probe gives the process
 // kLostEditorExitWait to exit before it says the editor still runs.
 
-#include "mcp/McpInstances.h"
+#include "mcp/LostEditorProbe.h"
 
 #include <gtest/gtest.h>
 
@@ -15,7 +15,9 @@
 #include <string>
 
 #ifndef _WIN32
+#include <cerrno>
 #include <csignal>
+#include <stdexcept>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -23,64 +25,84 @@
 namespace McpInstancesTest_cpp {
 
 namespace mcp = jasperengine::editor::mcp;
-using Clock = std::chrono::steady_clock;
+using Milliseconds = std::chrono::milliseconds;
 
 #ifndef _WIN32
 
-// A process that exits `exitAfterMs` after it starts (the editor that is still dying when the
-// connection closes)
-pid_t childExitingAfter(int exitAfterMs) {
-    const pid_t pid = ::fork();
-    if (pid == 0) {
-        ::usleep(static_cast<useconds_t>(exitAfterMs) * 1000);
-        ::_exit(0);
-    }
-    return pid;
-}
+// The child lives until its pipe closes. At the requested virtual time, let
+// it exit and wait for the real zombie that the CLI has to recognize.
+struct EditorProcess {
+    pid_t pid = -1;
+    int release = -1;
+    Milliseconds elapsed{0};
+    Milliseconds lifetime;
 
-void reap(pid_t pid) {
-    int status = 0;
-    ::waitpid(pid, &status, 0);
-}
+    explicit EditorProcess(Milliseconds delay = Milliseconds::max()) : lifetime(delay) {
+        int fds[2];
+        if (::pipe(fds) != 0) return;
+        pid = ::fork();
+        if (pid == 0) {
+            ::close(fds[1]);
+            char byte;
+            while (::read(fds[0], &byte, 1) < 0 && errno == EINTR) {}
+            ::_exit(0);
+        }
+        ::close(fds[0]);
+        release = fds[1];
+    }
+    ~EditorProcess() {
+        if (release >= 0) ::close(release);
+        if (pid > 0) {
+            while (::waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+        }
+    }
+
+    Milliseconds now() const { return elapsed; }
+    void pause(Milliseconds delay) {
+        if (delay.count() <= 0 || elapsed >= mcp::kLostEditorExitWait) throw std::runtime_error("lost editor probe did not finish");
+        elapsed += delay;
+        if (release < 0 || elapsed < lifetime) return;
+        ::close(release);
+        release = -1;
+        siginfo_t info{};
+        int status;
+        do {
+            status = ::waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOWAIT);
+        } while (status < 0 && errno == EINTR);
+        ASSERT_EQ(status, 0);
+    }
+};
 
 TEST(McpInstances, ALostEditorThatExitsSoonIsNoLongerRunning) {
     const std::filesystem::path log = std::filesystem::temp_directory_path() / ("je-lost-editor-" + std::to_string(::getpid()) + ".log");
     std::ofstream(log) << "FATAL: SIGSEGV (invalid memory access)\nbacktrace:\n#0 libjasperengine.so+0x15145e4\n";
-    const pid_t pid = childExitingAfter(400);
-    ASSERT_GT(pid, 0);
-    const Clock::time_point started = Clock::now();
-    const std::string text = mcp::lostEditorState(static_cast<int>(pid), log);
-    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started);
-    reap(pid);
+    EditorProcess editor(Milliseconds(400));
+    ASSERT_GT(editor.pid, 0);
+    const std::string text = mcp::detail::probeLostEditor(editor.pid, log, mcp::kLostEditorExitWait, editor);
     std::filesystem::remove(log);
     EXPECT_NE(text.find("is no longer running"), std::string::npos) << text;
     EXPECT_NE(text.find("FATAL: SIGSEGV"), std::string::npos) << "the log's end: " << text;
-    EXPECT_LT(took, mcp::kLostEditorExitWait) << "it returned as the process exited";
+    EXPECT_GE(editor.elapsed, editor.lifetime);
+    EXPECT_LT(editor.elapsed, mcp::kLostEditorExitWait) << "it returned as the process exited";
 }
 
 TEST(McpInstances, ALostEditorThatOutlivesTheWaitIsStillRunning) {
-    const pid_t pid = childExitingAfter(30000);
-    ASSERT_GT(pid, 0);
-    const Clock::time_point started = Clock::now();
-    const std::string text = mcp::lostEditorState(static_cast<int>(pid), {}, std::chrono::milliseconds(500));
-    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started);
-    ::kill(pid, SIGKILL);
-    reap(pid);
+    EditorProcess editor;
+    ASSERT_GT(editor.pid, 0);
+    const std::string text = mcp::detail::probeLostEditor(editor.pid, {}, Milliseconds(500), editor);
     EXPECT_NE(text.find("is still running"), std::string::npos) << text;
-    EXPECT_GE(took, std::chrono::milliseconds(500));
-    EXPECT_LT(took, std::chrono::milliseconds(5000)) << "a live editor is reported within the wait";
+    EXPECT_GE(editor.elapsed, Milliseconds(500));
+    EXPECT_LT(editor.elapsed, Milliseconds(5000)) << "a live editor is reported within the wait";
 }
 
 TEST(McpInstances, ATimedOutCallIsNotWaitedFor) {
-    const pid_t pid = childExitingAfter(30000);
-    ASSERT_GT(pid, 0);
-    const Clock::time_point started = Clock::now();
-    const std::string text = mcp::lostEditorState(static_cast<int>(pid), {}, std::chrono::milliseconds(0));
-    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started);
-    ::kill(pid, SIGKILL);
-    reap(pid);
-    EXPECT_EQ(text, "\nthe editor (pid " + std::to_string(pid) + ") is still running");
-    EXPECT_LT(took, std::chrono::milliseconds(1000));
+    EditorProcess editor;
+    ASSERT_GT(editor.pid, 0);
+    const std::string text = mcp::lostEditorState(editor.pid, {}, Milliseconds(0));
+    EXPECT_EQ(text, "\nthe editor (pid " + std::to_string(editor.pid) + ") is still running");
+    // A pause inside the probe could leave the public message unchanged.
+    mcp::detail::probeLostEditor(editor.pid, {}, Milliseconds(0), editor);
+    EXPECT_EQ(editor.elapsed, Milliseconds(0));
 }
 
 #endif

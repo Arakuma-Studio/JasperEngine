@@ -15,11 +15,11 @@ import asyncio
 import json
 import os
 import subprocess
-import time
 
 import build_cache
 import harness
 from harness import Editor, skip
+from job_result import wait_job
 
 CI = True
 TIMEOUT = 900
@@ -196,8 +196,9 @@ async def test_dialogue_template_runs_a_runner(ed: Editor):
     demo = json.loads((ed.project / "assets/ui/talk_assets/demo.dialogue").read_text(encoding="utf-8"))
     ed.check_eq(demo["metadata"]["namespace"], "talk_demo", "its namespace follows the document")
     await ed.call("save_scene", scene=scene, path="scenes/Talk")
-    ed.check(await ed.call("play", action="start", scene=scene, fixed_fps=60), "play started")
-    await ed.call("wait", frames=240)
+    ed.check(await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True), "play started")
+    ready = await ed.call("wait", until="object('Talk', 'UIDocument'):querySelector('.choice:nth-child(2)') ~= nil", frames=240)
+    ed.check_eq(ready["reason"], "condition", f"the second choice appeared: {ready}")
     state = await ed.call("get_runtime_entity", entity=entity, components=["dialoguerunner"])
     ed.check_eq(state["components"]["dialoguerunner"]["currentNode"], "n2", "the template's runner shows the first line")
     # a choice, then Space completes the new line
@@ -206,7 +207,7 @@ async def test_dialogue_template_runs_a_runner(ed: Editor):
     tree = await ed.call("inspect_ui", entity=entity, selector="#line", detail="full")
     text = str(tree["elements"][0])
     ed.check("Good eye." in text and "light low." in text, f"the second line, completed: {text[:300]}")
-    await ed.call("play", action="stop")
+    await ed.call("play", action="stop", auto_pause=False)
 
 
 async def test_export_runs_dialogue(ed: Editor):
@@ -243,11 +244,8 @@ return Transcript
     await ed.call("edit_build_scenes", action="set_start", scene=saved["scene"]["path"])
     runtime = await build_cache.player_runtime(ed, "glcore", "release")
     out = ed.scratch.root / "export-dialogue"
-    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
-    deadline = time.monotonic() + 1200
-    while job.get("status") == "running" and time.monotonic() < deadline:
-        await asyncio.sleep(3.0)
-        job = await ed.call("get_job", job_id=job["job_id"], log_lines=10)
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt")
+    job = await wait_job(ed, job)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     ed.check_eq((job["result"]["method_used"], job["result"]["player_id"]), ("prebuilt", runtime.name), f"{job}")
     ed.check("dialogue" in job["result"].get("modules", []), f"the build ships the dialogue module: {job['result']}")

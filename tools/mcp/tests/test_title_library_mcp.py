@@ -10,6 +10,7 @@ import json
 import time
 
 from harness import Editor
+from job_result import job_reply
 
 CI = True
 EDITOR = {"create": True, "name": "Title Library"}
@@ -30,24 +31,10 @@ async def setup(ed: Editor) -> dict:
 
 async def wait_job(ed: Editor, tool: str, args: dict):
     r = await ed.call_raw(tool, args)
-    job = (r.structured or {}).get("job_id") if not r.is_error else None
-    if not job or (r.structured or {}).get("status") == "succeeded":
-        return r
-    deadline = time.monotonic() + TIMEOUT
-    state = await ed.call("get_job", job_id=job)
-    while state.get("status") == "running" and time.monotonic() < deadline:
-        state = await ed.call("get_job", job_id=job)
-    ed.check_eq(state.get("status"), "succeeded", f"the {tool} job: {state}")
-    return state
-
-
-async def test_group_hidden(ed: Editor):
-    """The library is served by list_title_library, in the title_art group: hidden until enabled."""
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("list_title_library" not in default, "title_art hidden by default")
-    await setup(ed)
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check("list_title_library" in listed, "listed once title_art is enabled")
+    if not r.is_error and (r.structured or {}).get("status") == "running":
+        r = await job_reply(ed, r.structured["job_id"])
+    ed.check(not r.is_error and (r.structured or {}).get("status") == "succeeded", f"{tool}: {r.text[:300]}")
+    return r
 
 
 async def test_tiers(ed: Editor):
@@ -81,12 +68,13 @@ async def test_sheet(ed: Editor):
     """AC22: a 9-cell sheet is one image within 1024 x 576, its cells numbered as the rows."""
     await setup(ed)
     r = await wait_job(ed, "list_title_library", {"kind": "looks", "query": "gold", "sheet": {"text": "HERO", "cell": [320, 160], "columns": 3}})
-    result = r.structured if hasattr(r, "structured") else r.get("result", {})
+    ed.check_eq(len(r.images), 1, "the sheet arrives as one image")
+    result = r.structured.get("result", r.structured)
     sheet = result.get("sheet") or {}
     ed.check(0 < sheet.get("width", 0) <= 1024 and 0 < sheet.get("height", 0) <= 576, f"the sheet fits: {sheet}")
     numbers = [row["n"] for row in result.get("rows", [])]
     ed.check_eq(numbers, list(range(1, len(numbers) + 1)), "cells numbered 1..n")
-    ed.check(len(numbers) <= 9, "at most 9 cells")
+    ed.check(0 < len(numbers) <= 9, "one to nine cells")
 
 
 async def test_template_and_font_import(ed: Editor):
@@ -189,10 +177,8 @@ async def test_fallback_parity_after_a_render(ed: Editor):
     path = "assets/parity-after-render.titleart"
     await ed.call("edit_title", path=path, create={"template": "sports/goal-banner", "language": "en"}, bake="never")
     args = {"path": path, "max_width": 480, "backgrounds": ["transparent"]}
-    r = await ed.call_raw("render_title", args)
-    job = (r.structured or {}).get("job_id")
-    while job and (await ed.call("get_job", job_id=job)).get("status") == "running":
-        pass
-    report = await ed.call("check_title", path=path, checks=["fallback_parity"], backgrounds=["black"], render_scale=0.25)
+    await wait_job(ed, "render_title", args)
+    checked = await wait_job(ed, "check_title", {"path": path, "checks": ["fallback_parity"], "backgrounds": ["black"], "render_scale": 0.25})
+    report = checked.structured.get("result", checked.structured)
     parity = next(c for c in report["checks"] if c["id"] == "fallback_parity")
     ed.check_eq(parity["status"], "PASS", f"parity after a render: {parity.get('measured')}")

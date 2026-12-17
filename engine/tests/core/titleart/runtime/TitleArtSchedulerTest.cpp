@@ -138,11 +138,16 @@ TEST_F(TitleArtSchedulerTest, NoFrameRunsPastTheBudgetButTheGuaranteedStep) {
     auto log = std::make_shared<FakeLog>();
     const TitleJobFactory factory = fakeFactory(log, 10, 700);
     auto a = makeLive();
-    a->setState(titleArtSchedulerStateOf("a"), 1, {});
+    a->setState(titleArtSchedulerStateOf("a", 1), 1, {});
     double clock = 0.0;
+    // A second job with a known 700 us step cannot use the 600 us left by the first.
+    auto peer = makeLive();
+    peer->setState(titleArtSchedulerStateOf("peer"), 3, {});
+    titleArtSchedulerFrame({peer.get()}, fakeFactory(std::make_shared<FakeLog>(), 3, 700), 2000, clock);
+    ASSERT_TRUE(peer->hasWork());
     int frames = 0;
     while (a->hasWork() && frames < 100){
-        const TitleFrameReport report = titleArtSchedulerFrame({a.get()}, factory, 2000, clock);
+        const TitleFrameReport report = titleArtSchedulerFrame({a.get(), peer.get()}, factory, 2000, clock);
         // R15: whole steps while spent + estimate <= budget; the first always runs
         EXPECT_LE(report.spentUs, 2000.0) << "frame " << frames;
         EXPECT_GE(report.steps, 1u) << "a visible request makes progress every frame";

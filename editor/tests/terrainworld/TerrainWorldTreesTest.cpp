@@ -9,10 +9,9 @@
 
 #include "../terrain/TerrainProjectFixture.h"
 
-#include "EditorHost.h"
+#include "support/QueuedEditorHost.h"
 #include "component/TerrainWorldComponent.h"
 #include "foliage/FoliageOpRunner.h"
-#include "jobs/JobSystem.h"
 #include "subsystem/FoliageSystem.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "subsystem/TerrainWorldSystem.h"
@@ -27,13 +26,10 @@
 
 #include "zstd.h"
 
-#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <map>
-#include <mutex>
 #include <sstream>
-#include <thread>
 
 namespace TerrainWorldTreesTest_cpp {
 
@@ -43,25 +39,6 @@ using namespace jasperengine::terraincore;
 namespace {
 
     constexpr float TREES_TILE = 64.0f;
-
-    // The App's side of enqueueMainThreadTask: tasks wait for the next editor frame
-    struct TreesLoopHost : EditorHost {
-        std::mutex mutex;
-        std::vector<std::function<void()>> tasks;
-
-        void enqueueMainThreadTask(std::function<void()> task) override {
-            std::lock_guard<std::mutex> lock(mutex);
-            tasks.push_back(std::move(task));
-        }
-        void processMainThreadTasks() override {
-            std::vector<std::function<void()>> now;
-            {
-                std::lock_guard<std::mutex> lock(mutex);
-                now.swap(tasks);
-            }
-            for (std::function<void()>& task : now) task();
-        }
-    };
 
     std::map<std::string, std::string> treesFolderFiles(const fs::path& folder) {
         std::map<std::string, std::string> out;
@@ -95,7 +72,7 @@ namespace {
 
     class TerrainWorldTreesTest : public TerrainProjectFixture {
     protected:
-        TreesLoopHost host;
+        jasperengine::editor::test::QueuedEditorHost host;
         Entity world = NULL_ENTITY;
         fs::path folder;
         std::unique_ptr<TerrainFoliagePanel> panel;
@@ -144,15 +121,14 @@ namespace {
             TerrainWorldRuntime* live = runtime();
             live->tiles().budgets().gpu = false;
             live->addFocus(0.0f, 0.0f);
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-            while (std::chrono::steady_clock::now() < deadline) {
-                if (jobs::hasSystem() && jobs::system().isSingleThreaded()) jobs::system().pump(4.0);
-                scene->scene->getSystem<TerrainWorldSystem>()->pump(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
-                foliage()->update(0.016);
-                if (foliage()->getRegionCount(world) == 4) return true;
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            for (int z = -1; z <= 0; z++) {
+                for (int x = -1; x <= 0; x++) {
+                    if (!live->loadNow(TileCoord(x, z))) return false;
+                }
             }
-            return false;
+            scene->scene->getSystem<TerrainWorldSystem>()->pump(0.0);
+            foliage()->update(0.016);
+            return foliage()->getRegionCount(world) == 4;
         }
 
         std::vector<Vector3> points(std::initializer_list<std::pair<float, float>> xz) {
@@ -294,12 +270,7 @@ TEST_F(TerrainWorldTreesTest, MassPlaceDistributesPerTile) {
         outcome = done;
         finished = true;
     });
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    while (!finished && std::chrono::steady_clock::now() < deadline) {
-        host.processMainThreadTasks();
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-    ASSERT_TRUE(finished);
+    ASSERT_TRUE(host.runUntil(finished));
     ASSERT_TRUE(outcome.error.empty()) << outcome.error;
 
     const std::map<std::string, std::string> after = treesFolderFiles(folder);

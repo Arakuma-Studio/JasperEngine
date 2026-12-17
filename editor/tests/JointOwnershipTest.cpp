@@ -255,6 +255,7 @@ TEST(JointOwnership, DestroyingBodyATakesTheJointWithoutErrors) {
         joint2D = joint.getEntity();
     }
     h2.world.step(10);
+    ASSERT_TRUE(h2.world.scene.isEntityCreated(joint2D) && h2.world.j(joint2D).isLive());
     h2.world.scene.destroyHierarchy(h2.frame);
     EXPECT_FALSE(h2.world.scene.isEntityCreated(joint2D));
     h2.world.step(120);
@@ -267,6 +268,7 @@ TEST(JointOwnership, DestroyingBodyATakesTheJointWithoutErrors) {
         joint3D = joint.getEntity();
     }
     h3.world.step(10);
+    ASSERT_TRUE(h3.world.scene.isEntityCreated(joint3D) && h3.world.j(joint3D).isLive());
     h3.world.scene.destroyHierarchy(h3.frame);
     EXPECT_FALSE(h3.world.scene.isEntityCreated(joint3D));
     h3.world.step(120);

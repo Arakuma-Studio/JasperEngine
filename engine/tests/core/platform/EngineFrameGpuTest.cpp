@@ -9,8 +9,10 @@
 #include "EngineTime.h"
 #include "GpuEnvironment.h"
 #include "Scene.h"
+#include "jobs/Primitives.h"
 #include "manager/SceneManager.h"
 #include "render/SystemRender.h"
+#include "sokol/SokolCmdQueue.h"
 
 #include "sokol_time.h"
 
@@ -18,14 +20,22 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <vector>
 
 namespace jasperengine {
+
+    struct FrameQueueTestAccess {
+        static bool canCommitBeforeDraw(){
+            auto& permit = SokolCmdQueue::m_render_semaphore;
+            std::lock_guard<std::mutex> lock(permit.m_mutex);
+            return permit.m_count != 0;
+        }
+    };
 
     struct EngineTestAccess {
         // the last frame started `seconds` earlier (not before the clock's start: 1 tick at least)
@@ -110,8 +120,7 @@ TEST(EngineFrameGpu, SceneLoadClampsDelta){
             made.push_back(std::make_unique<Scene>());
             SceneManager::setScenePtr(id, made.back().get());
             Engine::setScene(made.back().get());
-            // the load holds the main thread that long
-            if (loadSeconds > 0.0) std::this_thread::sleep_for(std::chrono::duration<double>(loadSeconds));
+            if (loadSeconds > 0.0) EngineTestAccess::rewindFrameClock(loadSeconds);
         };
     };
     SceneManager::registerScene(57401, "SmoothStartFirst", factory(57401, 0.0));
@@ -121,12 +130,14 @@ TEST(EngineFrameGpu, SceneLoadClampsDelta){
 
     std::vector<double> deltas;
     std::vector<double> unscaled;
+    std::vector<double> periods;
     std::vector<int> steps;
     int stepsThisFrame = 0;
     Engine::onFixedUpdate.add(callbackTag, std::function<void()>([&stepsThisFrame](){ stepsThisFrame++; }));
     Engine::onUpdate.add(callbackTag, std::function<void()>([&](){
         deltas.push_back(Engine::getDeltatime());
         unscaled.push_back(Time::getUnscaledDeltaTime());
+        periods.push_back(Engine::getFramePeriod());
         steps.push_back(stepsThisFrame);
         stepsThisFrame = 0;
     }));
@@ -140,6 +151,7 @@ TEST(EngineFrameGpu, SceneLoadClampsDelta){
 
     ASSERT_EQ(deltas.size(), 3u);
     // frame 0 loaded the scene; frame 1 measured the load
+    ASSERT_GT(periods[1], updateTime) << "the load must cross the clamp threshold";
     EXPECT_LE(deltas[1], updateTime + 1e-9) << "the frame after the load got its duration: " << deltas[1] << " s";
     EXPECT_LE(unscaled[1], updateTime + 1e-9) << unscaled[1];
     EXPECT_LE(steps[1], 1) << "catch-up fixed steps after the load";
@@ -164,8 +176,10 @@ TEST(EngineFrameGpu, SmoothStartCapsTheFramesAfterALoad){
     GpuEnvironment::drawFrames(2);
     std::vector<double> deltas;
     Engine::onUpdate.add(callbackTag, std::function<void()>([&deltas](){ deltas.push_back(Engine::getDeltatime()); }));
-    // a load from the running game (applied in the next frame), then frames each held `hold` s
+    // Rewind the frame clock before each draw to supply a slow frame, even on a fast GPU.
+    std::vector<double> periods;
     auto loadThenSlowFrames = [&](int frames, int loadAgainAfter = -1){
+        periods.clear();
         deltas.clear();
         EXPECT_TRUE(SceneManager::loadScene(57403));
         GpuEnvironment::drawFrames(1);
@@ -173,8 +187,11 @@ TEST(EngineFrameGpu, SmoothStartCapsTheFramesAfterALoad){
             if (i == loadAgainAfter){
                 EXPECT_TRUE(SceneManager::loadScene(57403));
             }
-            std::this_thread::sleep_for(std::chrono::duration<double>(hold));
+            EngineTestAccess::rewindFrameClock(hold);
             GpuEnvironment::drawFrames(1);
+            const double period = Engine::getFramePeriod();
+            EXPECT_GT(period, step);
+            periods.push_back(std::min(period, static_cast<double>(Engine::getMaxDeltatime())));
         }
         // the load frame's own delta is before the load
         return std::vector<double>(deltas.begin() + 1, deltas.end());
@@ -182,8 +199,10 @@ TEST(EngineFrameGpu, SmoothStartCapsTheFramesAfterALoad){
 
     ASSERT_EQ(Time::getSmoothStartFrames(), 0) << "off by default";
     std::vector<double> off = loadThenSlowFrames(3);
+    const auto measuredOff = periods;
     Time::setSmoothStartFrames(3);
     std::vector<double> on = loadThenSlowFrames(4);
+    const auto measuredOn = periods;
     // the second load runs in the frame after the second slow frame: three capped frames from it
     std::vector<double> again = loadThenSlowFrames(6, 2);
     Engine::setFixedDeltatime(1.0 / 30.0);
@@ -198,12 +217,12 @@ TEST(EngineFrameGpu, SmoothStartCapsTheFramesAfterALoad){
 
     ASSERT_EQ(off.size(), 3u);
     EXPECT_LE(off[0], step + 1e-9) << "the load's own frame (a hold) is clamped whatever the setting";
-    EXPECT_GE(off[1], hold - 1e-3) << "off: a slow frame after the load keeps its measured delta";
-    EXPECT_GE(off[2], hold - 1e-3);
+    EXPECT_NEAR(off[1], measuredOff[1], 1e-6);
+    EXPECT_NEAR(off[2], measuredOff[2], 1e-6);
     ASSERT_EQ(on.size(), 4u);
     for (int i = 0; i < 3; i++)
         EXPECT_LE(on[i], step + 1e-9) << "frame " << i << " of the smooth start: " << on[i];
-    EXPECT_GE(on[3], hold - 1e-3) << "the fourth frame is measured again";
+    EXPECT_NEAR(on[3], measuredOn[3], 1e-6) << "the fourth frame is measured again";
     EXPECT_LE(on[3], Engine::getMaxDeltatime() + 1e-6);
     ASSERT_EQ(again.size(), 6u);
     for (int i = 0; i < 6; i++)
@@ -228,24 +247,25 @@ TEST(EngineFrameGpu, AfterAViewRestoreEveryCommittedBatchRuns){
     GpuEnvironment::drawFrames(2);
 
     std::atomic<int> ran{0};
-    std::atomic<bool> secondCommit{false};
-    std::atomic<bool> done{false};
+    jobs::Event firstCommitted, startSecond, secondCommitted;
     std::thread loader([&](){
-        for (int batch = 0; batch < 2; batch++){
+        auto commit = [&](){
             Engine::AsyncThreadScope scope;
             SystemRender::addQueueCommand([](void* counter){ static_cast<std::atomic<int>*>(counter)->fetch_add(1); }, &ran);
-            secondCommit.store(batch == 1);
-        }
-        done.store(true);
+        };
+        commit();
+        firstCommitted.set();
+        startSecond.wait();
+        commit();
+        secondCommitted.set();
     });
-    // no frame until the second commit had its chance to overtake the first batch
-    while (!secondCommit.load())
-        std::this_thread::yield();
-    const auto overtake = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
-    while (!done.load() && std::chrono::steady_clock::now() < overtake)
-        std::this_thread::yield();
-    for (int frame = 0; frame < 600 && !done.load(); frame++)
-        GpuEnvironment::drawFrames(1);
+    firstCommitted.wait();
+    // If a restore left a spare permit, force the second commit to overtake the
+    // first draw. Otherwise that draw must release the waiting producer.
+    const bool mayOvertake = FrameQueueTestAccess::canCommitBeforeDraw();
+    startSecond.set();
+    if (mayOvertake) secondCommitted.wait();
+    GpuEnvironment::drawFrames(1);
     loader.join();
     GpuEnvironment::drawFrames(2);
     EXPECT_EQ(ran.load(), 2) << "a committed batch never ran";

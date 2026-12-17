@@ -88,20 +88,36 @@ namespace {
         }
 
         void applyActivation(const ChangeSetScheduler::Activation& activation) {
-            for (const MeshId& id : activation.hide) screen.erase(id);
-            for (const auto& shown : activation.show) screen[shown.first] = shown.second;
+            // The screen starts balanced. Each directed edge's new balance is its old balance plus
+            // the shown edges minus the hidden ones. Check just that difference on small changes.
+            bool delta = auditEveryActivation && audited && activation.hide.size() * 2 < screen.size();
+            std::vector<MeshOut> removed;
+            if (delta) removed.reserve(activation.hide.size());
+            for (const MeshId& id : activation.hide) {
+                const auto it = screen.find(id);
+                if (it == screen.end()) continue;
+                if (delta && it->second && !it->second->empty()) {
+                    auto& indices = removed.emplace_back(*it->second).indices;
+                    for (size_t i = 0; i + 2 < indices.size(); i += 3) std::swap(indices[i], indices[i + 1]);
+                }
+                screen.erase(it);
+            }
+            for (const auto& shown : activation.show) {
+                if (!screen.insert_or_assign(shown.first, shown.second).second) delta = false;
+            }
             activationCount++;
             if (auditEveryActivation) {
-                const AuditResult audit = auditScreen();
+                std::vector<const MeshOut*> meshes;
+                if (delta) {
+                    for (const auto& mesh : removed) meshes.push_back(&mesh);
+                    for (const auto& shown : activation.show) meshes.push_back(shown.second.get());
+                } else {
+                    for (const auto& item : screen) meshes.push_back(item.second.get());
+                }
+                const AuditResult audit = auditWatertight(meshes);
                 EXPECT_TRUE(audit.watertight) << "activation " << activationCount << ": " << audit.unbalancedEdges << " of " << audit.edgesChecked;
                 if (!audit.watertight) audited = false;
             }
-        }
-
-        AuditResult auditScreen() const {
-            std::vector<const MeshOut*> meshes;
-            for (const auto& item : screen) meshes.push_back(item.second.get());
-            return auditWatertight(meshes);
         }
 
         Store& store;

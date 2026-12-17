@@ -6,15 +6,12 @@
 // any depth, images and quote paragraphs, plus those additions' own cases.
 
 #include "htmlui/widgets/Markdown/MarkdownParser.h"
+#include "htmlui/widgets/Markdown/MarkdownSyntax.h"
+#include "profiler/ThreadCpuClock.h"
 
 #include <gtest/gtest.h>
 
-#if defined(__GLIBC__)
-#include <malloc.h>
-#endif
-
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <string>
 #include <string_view>
@@ -266,9 +263,12 @@ std::string Repeat(std::string_view unit, size_t count)
 
 double ParseMilliseconds(const std::string& text, MarkdownDocument& out)
 {
-    const auto start = std::chrono::steady_clock::now();
+    const double start = jasperengine::ThreadCpuClock::nowMs();
     out = MarkdownParser::Parse(text);
-    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    const double finish = jasperengine::ThreadCpuClock::nowMs();
+    EXPECT_GE(start, 0.0);
+    EXPECT_GE(finish, start);
+    return finish - start;
 }
 
 size_t TableCells(const MarkdownDocument& document)
@@ -298,35 +298,12 @@ TEST(MarkdownParser, LinkTextNestedTenThousandDeepIsParsedFlat)
 }
 
 // Hostile replies (the review of #3950 measured each at 5 to 18 s, or a stack overflow) parse
-// in linear time: each input at its full size costs under 8 times the same input at a quarter
-// of it (linear is about 4, quadratic about 16), and under a second. Wall-clock time on a
-// shared machine moves several-fold from run to run, so the full-size times are printed, not
-// held to a figure; the ratio of two runs taken back to back is what holds.
+// in linear time: compare visits to bytes and nodes (linear is about 4, quadratic about 16).
+// The CPU limit separately includes allocation and the rest of the parse.
 TEST(MarkdownParser, HostileInputsParseInLinearTime)
 {
-#if defined(__GLIBC__)
-    // glibc maps the big blocks of a full-size parse from the system and gives them back on every
-    // run (its mmap and trim thresholds adapt only up to 32 MB), so each run pays page faults the
-    // quarter-size runs do not: up to 10 times the time for 2 times the text, with a parser that
-    // is linear. The allocator keeps its memory for this test, which measures the parser.
-    struct KeepHeap {
-        KeepHeap()
-        {
-            mallopt(M_MMAP_THRESHOLD, 512 * 1024 * 1024);
-            mallopt(M_TRIM_THRESHOLD, 1024 * 1024 * 1024);
-        }
-        ~KeepHeap()
-        {
-            // the default values back (128 KB each; set, they no longer adapt)
-            mallopt(M_MMAP_THRESHOLD, 128 * 1024);
-            mallopt(M_TRIM_THRESHOLD, 128 * 1024);
-            malloc_trim(0);
-        }
-    } keepHeap;
-#endif
-    constexpr double kMaxScaling = 8.0;
-    // Times below this are too short for a ratio to mean anything.
-    constexpr double kNoiseFloorMs = 2.0;
+    ASSERT_TRUE(jasperengine::ThreadCpuClock::isAvailable());
+    constexpr int kMaxScaling = 8;
     constexpr double kMaxFullSizeMs = 1000.0;
     const auto deepLists = [](size_t count) {
         std::string text;
@@ -369,19 +346,30 @@ TEST(MarkdownParser, HostileInputsParseInLinearTime)
     };
     for (const auto& [name, texts] : inputs)
     {
-        const auto fastest = [](const std::string& text) {
-            MarkdownDocument document;
-            double ms = ParseMilliseconds(text, document);
-            for (int run = 1; run < 3; ++run)
-                ms = std::min(ms, ParseMilliseconds(text, document));
-            EXPECT_FALSE(document.Blocks.empty());
-            return ms;
-        };
-        const double quarter = fastest(texts.first);
-        const double full = fastest(texts.second);
-        std::printf("[markdown] %s (%zu bytes): %.1f ms; a quarter of it: %.1f ms (fastest of 3)\n", name,
-                    texts.second.size(), full, quarter);
-        EXPECT_LT(full, kMaxScaling * std::max(quarter, kNoiseFloorMs)) << name;
+        // Interleave sizes and give each parse a fresh output. Freeing the previous
+        // document, including its sanitizer quarantine cost, falls outside the sample.
+        double quarter = 0.0, full = 0.0;
+        for (int run = 0; run < 3; ++run)
+        {
+            const auto measure = [run](const std::string& text, double& best) {
+                MarkdownDocument document;
+                const auto before = markdownParserVisits;
+                const double ms = ParseMilliseconds(text, document);
+                EXPECT_FALSE(document.Blocks.empty());
+                best = run == 0 ? ms : std::min(best, ms);
+                return markdownParserVisits - before;
+            };
+            const auto fullVisits = measure(texts.second, full);
+            const auto quarterVisits = measure(texts.first, quarter);
+            if (run == 0)
+                std::printf("[markdown] %s: %llu visits vs %llu at quarter size\n", name,
+                            static_cast<unsigned long long>(fullVisits), static_cast<unsigned long long>(quarterVisits));
+            EXPECT_GT(quarterVisits, 0u) << name;
+            EXPECT_GT(fullVisits, 0u) << name;
+            EXPECT_LT(fullVisits, kMaxScaling * quarterVisits) << name;
+        }
+        std::printf("[markdown] %s (%zu bytes): %.1f ms; a quarter of it: %.1f ms (fastest of 3)\n",
+                    name, texts.second.size(), full, quarter);
         EXPECT_LT(full, kMaxFullSizeMs) << name;
     }
 }
@@ -390,7 +378,8 @@ TEST(MarkdownParser, HostileInputsParseInLinearTime)
 // lines (108 KB that once grew into 100,002,000 cells) stays text.
 TEST(MarkdownParser, AHeaderWiderThanThirtyTwoColumnsIsText)
 {
-    const std::string text = Repeat("| h ", 2000) + "|\n" + Repeat("|---", 2000) + "|\n" + Repeat("|\n", 50000);
+    const std::string text = Repeat("| h ", 33) + "|\n" + Repeat("|---", 33) + "|\n\n" +
+                             Repeat("| h ", 2000) + "|\n" + Repeat("|---", 2000) + "|\n" + Repeat("|\n", 50000);
     MarkdownDocument document;
     const double ms = ParseMilliseconds(text, document);
     std::printf("[markdown] table bomb (%zu bytes): %.1f ms, %zu cells\n", text.size(), ms, TableCells(document));

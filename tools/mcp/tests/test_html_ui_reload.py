@@ -2,17 +2,14 @@
 
 The documented contract in docs/mcp/DESIGN.md and docs/mcp/guide/html-ui.md requires a call
 following a saved UI file to see the latest document, report located diagnostics, and share
-reload stamps with the editor poller. Core DOM, form-state, font and registered-property
+reload stamps with the editor watcher. Core DOM, form-state, font and registered-property
 reload behavior is owned by the engine's direct UIDocumentSystem tests. An HTML edit patches the
 live document (S17): its onReload runs instead of onLoad (the probe rebinds from either).
 """
 
-import asyncio
 import os
-import random
 import re
 import shutil
-import time
 from pathlib import Path
 
 from harness import REPO, Editor
@@ -121,10 +118,7 @@ def tiny_png(rgba=(255, 0, 0, 255)) -> bytes:
 
 
 def disk_write(ed: Editor, rel: str, text) -> Path:
-    """An external edit (the agent's own Write tool), outside the previous call's stamp window."""
-    # McpAutoSync::afterCall allows 15 ms of coarse-clock slack (end + 3 ms). An mtime
-    # increment alone can still be attributed to the previous writing call instead of picked up.
-    time.sleep(0.02)
+    """The preceding call has settled by the time the editor sends its reply."""
     path = ed.project / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     if isinstance(text, bytes):
@@ -176,7 +170,7 @@ def reloaded_htmls(ext: dict | None) -> list[str]:
 
 def reloaded_for_call(ext: dict | None, html: str) -> bool:
     """The edit reloaded the document before the call: the pick-up did (ui_reloaded), or the editor's
-    poller (0.25 s tick) saw the write first and the pick-up found it current (ui_current, 5.3 case 4)."""
+    watcher saw the write first and the pick-up found it current (ui_current, 5.3 case 4)."""
     return reloaded_htmls(ext) == [html] or (ext is not None and not ext.get("ui_reloaded") and ext.get("ui_current") == 1)
 
 
@@ -295,7 +289,7 @@ async def test_css_edit_reloads_before_call(ed: Editor):
     ext = ext_of(r)
     ed.check(ext is not None and PANEL_CSS in ext["changed"], f"the css edit is reported: {r.text[-400:]}")
     ed.check_eq(rgb(value), (0, 255, 0), f"the call already sees the new color ({value})")
-    # The poller and MCP share stamps. Either may win; both must expose the latest file once.
+    # The watcher and MCP share stamps. Either may win; both must expose the latest file once.
     ed.check(reloaded_for_call(ext, PANEL), f"the document is current before the call: {ext}")
     if ext.get("ui_reloaded"):
         item = ext["ui_reloaded"][0]
@@ -406,9 +400,10 @@ async def test_reload_during_play(ed: Editor):
         ed.check_eq(await click_ok(ed), 1, "one click reaches the reloaded Lua listener once")
     finally:
         await ed.call("play", action="stop")
-    await asyncio.sleep(0.6)
-    r = await status(ed)
-    ed.check(ext_of(r) is None or not ext_of(r).get("ui_reloaded"), f"stop: no second reload for the same changes: {ext_of(r)}")
+    # The first call can consume the change report. Check it as well as the
+    # status after the watcher has pumped the batches held during Stop.
+    for r in (await ed.call_raw("wait", {"frames": 2}), await status(ed)):
+        ed.check(not r.is_error and not (ext_of(r) or {}).get("ui_reloaded"), f"stop: no second reload for the same changes: {r.text[:300]}")
     _, value = await title_color(ed)
     ed.check_eq(rgb(value), (255, 255, 0), f"the edit-time document shows the edit: {value}")
 
@@ -421,7 +416,7 @@ async def test_mcp_write_not_external(ed: Editor):
     r, value = await title_color(ed)
     ed.check(ext_of(r) is None, f"an MCP write is not external: {ext_of(r)}")
     ed.check_eq(rgb(value), (255, 0, 255), f"reloaded by write_file: {value}")
-    await asyncio.sleep(0.6)
+    await ed.call("wait", frames=2)
     ed.check_eq(await load_count(ed, "Panel"), count_before + 1, "load_count +1")
 
 
@@ -560,12 +555,13 @@ async def test_burst_after_writing_call_during_play(ed: Editor):
             disk_write(ed, PANEL_CSS, PANEL_STYLE.replace("#ff0000", "#40ff40"))
             await title_color(ed, play=True)
             await ed.call("read_console", limit=1)
-            # the held batch is applied by the frame after the call: land the burst around it
-            time.sleep(random.random() * 0.25)
+            # Exercise the burst both immediately after the writing call and
+            # after the next frame has pumped the held watcher batch.
+            if n % 2:
+                await ed.call("wait", frames=1)
             last = n % 9
             for i in range(8):
                 (ed.project / PANEL_CSS).write_text(PANEL_STYLE.replace("#ff0000", f"#0{i}0{i}0{last}"), encoding="utf-8")
-            time.sleep(0.02)
             _, value = await title_color(ed, play=True)
             if rgb(value) != (7, 7, last):
                 wrong.append(f"round {n}: {value}, not #07070{last}")
@@ -584,8 +580,6 @@ async def test_delete_document_file_during_play(ed: Editor):
     await status(ed)
     await ed.call("play", action="start", scene=P["scene"])
     try:
-        # (an edit within a few ms of a writing call's end is taken as that call's: the settle scan)
-        time.sleep(0.05)
         (ed.project / html).unlink()
         r = await status(ed)
         ext = ext_of(r)
@@ -636,7 +630,6 @@ async def test_css_overwrite_renders_at_once(ed: Editor):
         for i, (css_color, rgb_color) in enumerate((("#00ff00", (0, 255, 0)), ("#ff00ff", (255, 0, 255)))):
             source = ed.scratch.root / f"panel-{i}.css"
             source.write_text(PANEL_STYLE.replace("--panel: #1e2430", f"--panel: {css_color}"), encoding="utf-8")
-            time.sleep(0.02)
             shutil.copyfile(source, ed.project / PANEL_CSS)
             r = await ed.call_raw("inspect_ui", {"scene": P["scene"], "entity": "Panel", "depth": 0, "limit": 1})
             ed.check(not r.is_error, r.text[:300])

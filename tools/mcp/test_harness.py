@@ -20,7 +20,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 import unittest.mock
 from contextlib import redirect_stdout
@@ -45,8 +44,11 @@ from harness import Editor, ProtocolError  # noqa: E402
 async def lost(how: str, timeout: float | None = None) -> str:
     async with Editor(fake=True, create=True, name="Lost") as ed:
         await ed.call("editor_status")
+        owner = ed.scratch.root / "original-home"
+        (ed.scratch.root / "editor.log").write_text(f"scratch: {ed.scratch.home}/probe\nowner: {owner}/probe\n")
         try:
-            await ed.call("go_away", how=how, timeout=timeout)
+            with unittest.mock.patch.dict(os.environ, {"HOME": str(owner)}):
+                await ed.call("go_away", how=how, timeout=timeout)
         except ProtocolError as error:
             return str(error)
         raise AssertionError(f"go_away {how} answered")
@@ -62,6 +64,8 @@ class LostConnection(unittest.TestCase):
         self.assertIn(f"going away: {how}", text, "quotes the stderr tail")
         self.assertIn(f"fake editor log: going away ({how})", text, "quotes the editor.log tail")
         self.assertNotIn(os.path.expanduser("~") + "/", text.replace("~/", ""), "no home path")
+        self.assertIn("scratch: <scratch home>/probe", text)
+        self.assertIn("owner: ~/probe", text)
         return text
 
     def test_exit_code(self):
@@ -81,9 +85,24 @@ class LostConnection(unittest.TestCase):
 
     def test_stopped_by_the_harness(self):
         async def run() -> str:
-            async with Editor(fake=True, create=True, name="Stopped") as ed:
-                call = asyncio.create_task(ed.call("go_away", how="hang"))
-                await asyncio.sleep(1.0)
+            async with Editor(fake=True, create=True, name="Stopped", env={"FAKE_HANG_STARTED": "started"}) as ed:
+                receipt = ed.scratch.root / "started"
+                os.mkfifo(receipt)
+                fd = os.open(receipt, os.O_RDWR | os.O_NONBLOCK)
+                received = asyncio.Event()
+                loop = asyncio.get_running_loop()
+                loop.add_reader(fd, received.set)
+                try:
+                    call = asyncio.create_task(ed.call("go_away", how="hang"))
+                    call.add_done_callback(lambda _: received.set())
+                    await received.wait()
+                    if call.done():
+                        await call
+                        self.fail("the hung call answered")
+                    self.assertEqual(os.read(fd, 5), b"ready")
+                finally:
+                    loop.remove_reader(fd)
+                    os.close(fd)
                 await ed.close()
                 try:
                     await call
@@ -154,7 +173,9 @@ class CrashReports(unittest.TestCase):
         self.folder("4-lost-at-close-v837", {"crash.txt": "reason: the X display connection was lost (:0)\n"
                                              "time_utc: 2026-12-07T08:02:01.123Z\nframe: 812\n"
                                              "stack: none (no signal: the editor ends itself when the X display is lost, by design)\n"})
-        closing = time.time()
+        closing = 1700000000
+        for crash in self.reports.glob("*/crash.txt"):
+            os.utime(crash, (closing, closing))
         os.utime(self.reports / "2-lost-before-close" / "crash.txt", (closing - 60, closing - 60))
         harness.save_crash_reports(self.reports, self.dest, "t", False, closing)
         marked = [p.parent.name for p in self.dest.glob("*/harness.txt")]
@@ -172,18 +193,18 @@ class Shutdown(unittest.TestCase):
     """An editor busy as its client closes is stopped before its display (its process group) goes."""
 
     def test_the_display_outlives_a_slow_editor(self):
-        async def run() -> Path:
-            async with Editor(fake=True, create=True, name="Slow", keep=True, env={"FAKE_SLOW_EXIT": "4"}) as ed:
+        async def run() -> Editor:
+            async with Editor(fake=True, create=True, name="Slow", keep=True, env={"FAKE_SLOW_EXIT": "1"}) as ed:
                 await ed.call("editor_status")
-            return ed.scratch.root
-        started = time.monotonic()
-        root = asyncio.run(run())
+            return ed
+        ed = asyncio.run(run())
+        root = ed.scratch.root
         self.addCleanup(shutil.rmtree, root, True)
         log = (root / "editor.log").read_text() if (root / "editor.log").exists() else ""
         self.assertIn("display alive at exit: True", log, (root / "editor.stderr.log").read_text()[-2000:])
         self.assertIn("SIGTERM: stopping after the draw", (root / "editor.stderr.log").read_text(),
                       "the grace ran out: the editor alone got SIGTERM")
-        self.assertLess(time.monotonic() - started, harness.EDITOR_EXIT_SECONDS)
+        self.assertEqual(ed._process.returncode, 0, "the editor exited without a SIGKILL")
 
 
 class ExitCrash(unittest.TestCase):
@@ -380,11 +401,11 @@ class AfterPlayerBuilds(unittest.TestCase):
     AFTER_PLAYER_BUILDS (its tests compile) starts once the runtime build is over, the other files meanwhile;
     a runtime the release brings (only an archive to wait for) and a run without builds hold nothing back."""
 
-    # tools/players/build_linux_player.sh's arguments; held until <gate>.release exists
+    # tools/players/build_linux_player.sh's arguments, held on the same FIFOs as test_build_cache.py
     FAKE_BUILD = """#!/bin/sh
 while [ "${1#--}" != "$1" ]; do shift 2; done
-touch "$FAKE_BUILD_GATE.started"
-while [ ! -f "$FAKE_BUILD_GATE.release" ]; do sleep 0.1; done
+echo ready > "$FAKE_BUILD_GATE.started"
+read -r release < "$FAKE_BUILD_GATE.release"
 mkdir -p "$4/linux-x64-$1-$2"
 echo '{"id": "linux-x64-'$1-$2'"}' > "$4/linux-x64-$1-$2/player-info.json"
 """
@@ -428,17 +449,18 @@ sys.exit(run_tests.main())
 
     def test_a_compiling_file_starts_once_the_build_is_over(self):
         built = self.cache / "linux-x64-glcore-development" / "players" / "linux-x64-glcore-development" / "player-info.json"
+        for event in (".started", ".release"):
+            os.mkfifo(self.gate.with_suffix(event))
         r = self.run_files(
             self.write("test_compiles.py", f'AFTER_PLAYER_BUILDS = "compiles"\n\nasync def test_after_the_build():\n'
                                            f'    assert __import__("pathlib").Path({str(built)!r}).is_file(), '
                                            f'"started while the runtime was being built"\n'),
             # (the other worker's file lets the build end once it has started)
-            self.write("test_meanwhile.py", f'import asyncio\nfrom pathlib import Path\nTIMEOUT = 60\n\n'
-                                            f'async def test_lets_the_build_end():\n'
-                                            f'    while not Path({str(self.gate) + ".started"!r}).is_file():\n'
-                                            f'        await asyncio.sleep(0.1)\n'
-                                            f'    Path({str(self.gate) + ".release"!r}).touch()\n'),
-            self.write("test_needs.py", 'PREBUILT_PLAYERS = ["glcore-development"]\n\nasync def test_nothing():\n    pass\n'))
+            self.write("test_meanwhile.py", f'from pathlib import Path\n\nasync def test_lets_the_build_end():\n'
+                                            f'    assert Path({str(self.gate) + ".started"!r}).read_text().strip() == "ready"\n'
+                                            f'    Path({str(self.gate) + ".release"!r}).write_text("go\\n")\n'),
+            self.write("test_needs.py", 'from pathlib import Path\nPREBUILT_PLAYERS = ["glcore-development"]\n\n'
+                                        f'async def test_started_with_it():\n    assert Path({str(built)!r}).is_file()\n'))
         self.assertIn("3 passed, 0 failed, 0 skipped", r.stdout, r.stdout[-3000:] + r.stderr[-1000:])
         self.assertIn("test_compiles.py start(s) while no prebuilt player runtime is being built", r.stdout)
 
@@ -452,20 +474,23 @@ sys.exit(run_tests.main())
         (release / "pending").write_text(rid + "\n")
         status = f'{{"version": "nightly-1", "from": "run 1", "why": "", "archives": {{"{rid}": "archives/{rid}.zip"}}}}'
         started = self.tmp / "compiles.started"
+        os.mkfifo(started)
+        runtime = self.cache / rid / "players" / rid / "player-info.json"
         compiles = self.write("test_compiles.py", f'AFTER_PLAYER_BUILDS = "compiles"\n\nasync def test_starts():\n'
-                                                  f'    __import__("pathlib").Path({str(started)!r}).touch()\n')
+                                                  f'    __import__("pathlib").Path({str(started)!r}).write_text("ready")\n')
         r = self.run_files(
             compiles,
-            # (the release's archive comes only once the compiling file has started: a wait for it would time out)
-            self.write("test_brings.py", f'import asyncio\nfrom pathlib import Path\nTIMEOUT = 60\n\n'
-                                         f'async def test_the_archive_comes():\n'
-                                         f'    while not Path({str(started)!r}).is_file():\n'
-                                         f'        await asyncio.sleep(0.1)\n'
+            # Needs is next in line while compiles waits for brings. Dropping the runtime gate would
+            # start it before the other worker could publish the release.
+            self.write("test_needs.py", 'from pathlib import Path\nPREBUILT_PLAYERS = ["glcore-release"]\n\n'
+                                        f'async def test_started_with_it():\n    assert Path({str(runtime)!r}).is_file()\n'),
+            self.write("test_brings.py", f'from pathlib import Path\n\nasync def test_the_archive_comes():\n'
+                                         f'    assert Path({str(started)!r}).read_text() == "ready"\n'
                                          f'    Path({str(release / "status.json")!r}).write_text({status!r})\n'),
-            self.write("test_needs.py", 'PREBUILT_PLAYERS = ["glcore-release"]\n\nasync def test_nothing():\n    pass\n'),
             JASPER_MCP_RELEASE_PLAYERS=str(release))
         self.assertIn("3 passed, 0 failed, 0 skipped", r.stdout, r.stdout[-3000:] + r.stderr[-1000:])
         self.assertFalse(self.gate.with_suffix(".started").exists(), "nothing was built")
+        started.unlink()
         r = self.run_files(compiles, JASPER_SLOW_BUILD="")
         self.assertIn("1 passed, 0 failed, 0 skipped", r.stdout, r.stdout[-3000:] + r.stderr[-1000:])
         self.assertNotIn("AFTER_PLAYER_BUILDS", r.stdout, "a run without the builds holds no file back")

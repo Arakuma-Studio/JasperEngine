@@ -14,7 +14,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <filesystem>
 
 namespace ProcMatThumbnailsTest_cpp {
 
@@ -27,9 +26,8 @@ namespace {
     class ProcMatThumbnailsTest : public ::testing::Test {
     protected:
         void SetUp() override {
-            std::string error;
-            library = NodeLibrary::fromDirectory(std::filesystem::path(JASPER_TEST_REPO_DIR) / "editor/procmat/nodes", error);
-            ASSERT_TRUE(library) << error;
+            library = NodeLibrary::shipped();
+            ASSERT_TRUE(library);
             file.kind = PROCEDURAL_MATERIAL_KIND;
             graph::Node noise;
             noise.id = "n1";

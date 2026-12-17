@@ -15,7 +15,6 @@ import ui_input
 # the harness owns the Xvfb so xdotool can click in the editor window
 EDITOR = {"xvfb": "harness", "create": True, "name": "Multi Selection Inspector"}
 CI = True
-TIMEOUT = 600
 
 M = "submeshes[0].material."
 INSPECTOR = "Inspector"
@@ -41,7 +40,6 @@ async def test_multi_selection_edits_keep_each_value(ed: Editor):
         await ed.call("set_properties", entity=eid, values={"mesh": {M + "stencil": stencil, M + "colorWrite": color_write}})
         ids.append(eid)
     await ed.call("select_entities", entities=ids)
-    await ed.call("wait", frames=10)
 
     ui = ui_input.Ui(ed)               # skips without xdotool or the harness's display
     await ed.call("focus_window", window="inspector")

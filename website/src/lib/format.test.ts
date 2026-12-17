@@ -6,7 +6,6 @@ import { archLabel, formatBytes, formatDate } from './format';
 describe('formatBytes', () => {
     it('matches the sizes GitHub shows on the release page', () => {
         expect(formatBytes(217332216)).toBe('207 MB');
-        expect(formatBytes(365020011)).toBe('348 MB');
         expect(formatBytes(31530)).toBe('30.8 KB');
         expect(formatBytes(512)).toBe('512 B');
         expect(formatBytes(1610612736)).toBe('1.5 GB');

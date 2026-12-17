@@ -15,7 +15,9 @@
     #endif
     #include <windows.h>
 #else
+    #include <cerrno>
     #include <csignal>
+    #include <future>
     #include <spawn.h>
     #include <sys/wait.h>
     #include <unistd.h>
@@ -46,15 +48,27 @@ namespace {
         pid_t pid = 0;
         char* argv[] = {const_cast<char*>(helper.c_str()), const_cast<char*>(logFile.c_str()), const_cast<char*>(mode), nullptr};
         if (posix_spawn(&pid, helper.c_str(), nullptr, nullptr, argv, environ) != 0) return false;
-        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        // Keep the child waitable until the watchdog no longer needs its PID.
+        std::promise<bool> exited;
+        auto event = exited.get_future();
+        std::thread waiter([pid, &exited]() {
+            siginfo_t info{};
+            int result;
+            do {
+                result = ::waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOWAIT);
+            } while (result < 0 && errno == EINTR);
+            exited.set_value(result == 0);
+        });
+        const bool ended = event.wait_for(timeout) == std::future_status::ready;
+        if (!ended) ::kill(pid, SIGKILL);
+        waiter.join();
+        if (!event.get()) return false;
         int status = 0;
-        while (std::chrono::steady_clock::now() < deadline) {
-            if (waitpid(pid, &status, WNOHANG) == pid) return true;
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        }
-        kill(pid, SIGKILL);
-        waitpid(pid, &status, 0);
-        return false;
+        pid_t reaped;
+        do {
+            reaped = ::waitpid(pid, &status, 0);
+        } while (reaped < 0 && errno == EINTR);
+        return ended && reaped == pid;
 #endif
     }
 

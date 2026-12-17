@@ -4,21 +4,20 @@ pieces reported), materials through edit_physics_material, and in Play get_runti
 joint read-outs and the car resting on its suspension. With JASPER_SLOW_BUILD=1 the same car runs
 in an exported Linux Desktop player (compiles the engine) and rests as it does in Play."""
 
-import asyncio
 import math
 import os
 import re
-import time
 
 import yaml
 
+import harness
 from harness import Editor, skip
+from job_result import wait_build
 
-EDITOR = {"create": True, "name": "Physics 2D"}
+EDITOR = {"create": True, "name": "Physics 2D", "env": harness.compile_env("test_physics_2d")}
 CI_EXCLUDED = ("long-running (about 30 minutes on a loaded server: a test builds and runs a real Desktop player); "
                "in the full suite (MCP_SUITE=all) on the build servers")
 TIMEOUT = int(os.environ.get("JASPER_BUILD_TIMEOUT", "7200"))
-JOBS = 3   # the host is shared: never more
 
 # on the front wheel joint: prints the car's pose once, after 150 fixed steps (2.5 s), in Play
 # and in the exported player
@@ -157,7 +156,7 @@ async def test_hill_climb_car_joints(ed: Editor):
     await ed.call("set_joint", scene=sid, joint="Car/RearWheelJoint", properties={"frequency": 3})
 
     try:
-        await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+        await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True, render=False)
         await ed.call("wait", frames=150)
         live = await ed.call("get_runtime_entity", entity="Car/FrontWheelJoint", include_script_state=False)
         readout = live["joint2d"]
@@ -179,7 +178,7 @@ async def test_hill_climb_car_joints(ed: Editor):
                              code="local j = object('Car/RearWheelJoint'):getJoint2D(); return j.useMotor, j.motorSpeed, j.jointSpeed < -100, j.type == Joint2DType.WHEEL"))["values"]
         ed.check(lua[0] is True and lua[1] == -720 and lua[2] is True and lua[3] is True, f"Lua Joint2D: {lua}")
     finally:
-        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
 
 
 
@@ -271,17 +270,6 @@ def car_probe_line(lines) -> dict:
     return {}
 
 
-async def wait_job(ed: Editor, job_id: str, timeout: float, poll: float = 15.0) -> dict:
-    deadline = time.monotonic() + timeout
-    while True:
-        job = await ed.call("get_job", job_id=job_id, log_lines=10)
-        if job["status"] not in ("running", "queued"):
-            return job
-        if time.monotonic() > deadline:
-            ed.fail(f"job {job_id} still running after {timeout}s: {job}")
-        await asyncio.sleep(poll)
-
-
 async def test_exported_player_runs_the_car(ed: Editor):
     """T3 in Play and in an exported Linux Desktop player: the car rests the same on its suspension
     (the scene goes through the Factory's generated C++)."""
@@ -293,19 +281,18 @@ async def test_exported_player_runs_the_car(ed: Editor):
     await ed.call("save_project", untitled_scene_dir="scenes")
 
     try:
-        await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+        await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True, render=False)
         await ed.call("wait", frames=200)
         console = await ed.call("read_console", contains="P2D_CAR", limit=5)
         play = car_probe_line([e["message"] for e in console["entries"]])
     finally:
-        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
     ed.check(play, f"the probe printed in Play: {console}")
 
     out = ed.scratch.root / "export-physics-2d"
-    t0 = time.monotonic()
-    r = await ed.call("build_project", mode="desktop", output_dir=str(out), start_scene=sid, build_jobs=JOBS, timeout_seconds=30)
-    job = r if r["status"] != "running" else await wait_job(ed, r["job_id"], TIMEOUT - 300)
-    print(f"[test] desktop build: {job['status']} in {time.monotonic() - t0:.0f}s")
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), start_scene=sid, build_jobs=min(3, harness.build_jobs()), wait=False)
+    job = await wait_build(ed, job, cursor)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     raw = await ed.call_raw("run_build", {"seconds": 8, "screenshot": False, "log_lines": 400})
     ed.check(not raw.is_error, raw.text)

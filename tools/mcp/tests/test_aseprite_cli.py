@@ -31,7 +31,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pngdiff  # noqa: E402  (tools/mcp/pngdiff.py)
 
 CI = True
-TIMEOUT = 600
 
 FIXTURES = REPO / "editor" / "tests" / "fixtures" / "aseprite"
 ASEFILE = FIXTURES / "asefile"

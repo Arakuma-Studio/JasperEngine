@@ -33,7 +33,6 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -287,22 +286,6 @@ namespace jasperengine::editor::spritenormals {
         // absolute path, since a relative one would be read from the working directory
         std::string spriteSourcePath(const fs::path& projectDir, const SpriteInfo& info) {
             return projectDir.empty() ? jasperengine::editor::FileUtils::pathToGenericUtf8(info.texture) : projectRelative(projectDir, info.texture);
-        }
-
-        // ---- running workers (SpriteNormalsRun::cancelAll): the texsynth SynthesisRun pattern,
-        // a registry every worker thread holds a copy of, so a thread outliving the editor's
-        // statics (exit) still locks and notifies a live object
-        struct RunRegistry {
-            std::mutex mutex;
-            std::condition_variable done;
-            std::vector<std::weak_ptr<SpriteNormalsRun>> runs;
-            int active = 0;
-            std::atomic<bool> shuttingDown{false};
-        };
-
-        std::shared_ptr<RunRegistry> registry() {
-            static const std::shared_ptr<RunRegistry> instance = std::make_shared<RunRegistry>();
-            return instance;
         }
 
         Result failedResult(const std::string& message) {
@@ -1376,6 +1359,11 @@ namespace jasperengine::editor::spritenormals {
     }
 
     // ------------------------------------------------------------------ SpriteNormalsRun
+
+    std::shared_ptr<SpriteNormalsRun::RunRegistry> SpriteNormalsRun::registry() {
+        static const std::shared_ptr<RunRegistry> instance = std::make_shared<RunRegistry>();
+        return instance;
+    }
 
     std::shared_ptr<SpriteNormalsRun> SpriteNormalsRun::start(Prepared prepared, int threads, Finished onFinished) {
         std::shared_ptr<SpriteNormalsRun> run(new SpriteNormalsRun());

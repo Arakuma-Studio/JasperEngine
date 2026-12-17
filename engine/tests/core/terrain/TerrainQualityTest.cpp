@@ -259,6 +259,7 @@ TEST(TerrainLayers, ChannelMapping) {
         EXPECT_EQ(channel.channel, 3);
         EXPECT_TRUE(channel.inverted);
     }
+    EXPECT_EQ(terrainBlendMapCount(1), 1);
     EXPECT_EQ(terrainBlendMapCount(3), 1);
     EXPECT_EQ(terrainBlendMapCount(4), 2);
     EXPECT_EQ(terrainBlendMapCount(6), 2);

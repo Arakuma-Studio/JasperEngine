@@ -12,6 +12,7 @@ use and runs the same way.
 import shutil
 
 from harness import Editor, skip
+from job_result import wait_job
 
 CI = True
 EDITOR = {"create": True, "name": "Editor Menus CI"}
@@ -211,7 +212,12 @@ async def test_cpp_menu_item(ed: Editor):
     ed.check_eq(len(found["entities"]), 0, "undo removes it")
     status = await ed.call("get_script_status")
     ed.check(status["editor_cpp"]["state"] in ("up_to_date", "none"), f"the editor scripts row: {status['editor_cpp']}")
-    # the game's build does not compile the editor script
+    # Export both kinds of source from the same script root.
+    await ed.call("write_file", path="Editor/MenuSupport.cpp", content="int menuSupport() { return 1; }\n")
+    await ed.call("set_project_settings", values={"scripting.script_dirs": ["Editor"]})
     exported = ed.scratch.root / "export-menus-cpp"
     r = await ed.call("build_project", mode="source", output_dir=str(exported), platform="linux", timeout_seconds=900, timeout=1000)
+    job = await wait_job(ed, r)
+    ed.check_eq(job["status"], "succeeded", str(job)[:350])
+    ed.check((exported / "project/scripts/Editor/MenuSupport.cpp").is_file(), "the adjacent runtime source ships")
     ed.check(not any(p.name == "Marker.cpp" for p in exported.rglob("*.cpp")), "the C++ editor script does not ship")

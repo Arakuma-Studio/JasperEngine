@@ -23,11 +23,9 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <cstring>
 #include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace SpritePpuTest_cpp {
@@ -136,14 +134,10 @@ TEST(SpritePpuTest, TilemapQuadsArePixelsOverPixelsPerUnit){
     tilemap.addRect(0, "tile", Rect(0, 0, 16, 16));
     tilemap.addTile(0, Vector2(0, 0), 16, 16);
     tilemap.addTile(0, Vector2(16, 0), 16, 16);
-    // a tilemap builds once its texture's size is known (its load may finish on a worker)
     const MeshComponent& mesh = scene.getComponent<MeshComponent>(tilemap.getEntity());
     const TilemapComponent& built = scene.getComponent<TilemapComponent>(tilemap.getEntity());
-    for (int frame = 0; frame < 500 && built.needUpdateTilemap; frame++){
-        scene.getSystem<MeshSystem>()->update(0);
-        if (built.needUpdateTilemap)
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    // The tileset was supplied in memory, so the first mesh update has its dimensions.
+    scene.getSystem<MeshSystem>()->update(0);
     ASSERT_FALSE(built.needUpdateTilemap) << "the tilemap never built";
     SCOPED_TRACE(::testing::Message() << "tiles " << built.numTiles << ", rects " << built.numTilesRect << ", rendered "
                  << built.renderedTiles << ", vertices " << mesh.buffer.getCount() << ", submeshes " << mesh.numSubmeshes

@@ -94,8 +94,16 @@ template<typename T>
 class ChunkedStack
 {
 public:
-    T& operator[](size_t index) { return m_Chunks[index >> kShift][index & kMask]; }
-    const T& operator[](size_t index) const { return m_Chunks[index >> kShift][index & kMask]; }
+    T& operator[](size_t index)
+    {
+        JASPERENGINE_MARKDOWN_VISITS(1);
+        return m_Chunks[index >> kShift][index & kMask];
+    }
+    const T& operator[](size_t index) const
+    {
+        JASPERENGINE_MARKDOWN_VISITS(1);
+        return m_Chunks[index >> kShift][index & kMask];
+    }
     size_t size() const { return m_Size; }
     bool empty() const { return m_Size == 0; }
     T& back() { return (*this)[m_Size - 1]; }
@@ -632,7 +640,10 @@ private:
     bool HasCloseAngleAfter(size_t at)
     {
         if (m_NextCloseAngle != std::string_view::npos && m_NextCloseAngle < at)
+        {
             m_NextCloseAngle = m_Text.find('>', at);
+            JASPERENGINE_MARKDOWN_VISITS(m_NextCloseAngle == std::string_view::npos ? m_Text.size() - at : m_NextCloseAngle - at + 1);
+        }
         return m_NextCloseAngle != std::string_view::npos;
     }
 
@@ -707,11 +718,15 @@ private:
         std::vector<int> depth(m_Nodes.size() + 1, 0);
         for (const EmphasisPair& pair : pairs)
         {
+            JASPERENGINE_MARKDOWN_VISITS(1);
             ++depth[pair.Opener + 1];
             --depth[pair.Closer];
         }
         for (size_t index = 1; index < depth.size(); ++index)
+        {
+            JASPERENGINE_MARKDOWN_VISITS(1);
             depth[index] += depth[index - 1];
+        }
         return depth;
     }
 

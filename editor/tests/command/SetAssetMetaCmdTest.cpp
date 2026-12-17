@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include "support/EditorTestSupport.h"
+#include "support/JobsTestUtil.h"
 #include "support/TestTempDir.h"
 
 #include "command/CommandHistory.h"
@@ -22,13 +23,11 @@
 #include "Out.h"
 #include "util/PngWriter.h"
 
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <memory>
 #include <sstream>
-#include <thread>
 
 namespace SetAssetMetaCmdTest_cpp {
 
@@ -179,12 +178,17 @@ namespace {
         project->getAssetIndex().waitUntilReady();
         TextureCookQueue& queue = TextureCookQueue::get();
         queue.attach(project.get());
-        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(240);
-        do {
+        testsupport::SingleBackgroundSlot background;
+        project->updateAssetScan();
+        queue.update();
+        // Each texture can need a plan, a cook and a swap. One receipt per FIFO
+        // before the next editor frame collects the completed jobs.
+        for (int stages = 3 * queue.getProgress().total + 1; stages > 0 && queue.isBusy(); --stages){
+            background.drain();
+            background.drain(jobs::GateClass::Heavy);
             project->updateAssetScan();
             queue.update();
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        } while (queue.isBusy() && std::chrono::steady_clock::now() < end);
+        }
         return project;
     }
 

@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include "ScriptDataTestSupport.h"
+#include "support/AudioFundamental.h"
 #include "support/EditorTestSupport.h"
 
 #include "Scene.h"
@@ -360,31 +361,11 @@ TEST_F(AudioSourceEffects, APitchShifterMovesTheSourcesPitchAndKeepsItsSpeed) {
         soloud().mix(block.data(), count);
         std::copy(block.begin(), block.begin() + count * 2, out.begin() + (std::ptrdiff_t)(done * 2));
     }
-    // the fundamental of channel 0: the first lag whose normalised autocorrelation is within 10 %
-    // of the best, refined by a parabola
-    const size_t first = (size_t)(0.3 * rate), length = (size_t)(0.4 * rate);
-    const int minLag = (int)(rate / 1000.0), maxLag = (int)(rate / 50.0);
-    std::vector<double> score((size_t)maxLag + 2, 0.0);
-    double best = 0.0;
-    for (int lag = minLag - 1; lag <= maxLag + 1; lag++) {
-        double dot = 0.0, e0 = 0.0, e1 = 0.0;
-        for (size_t i = 0; i < length; i++) {
-            const double a = out[(first + i) * 2];
-            const double b = out[(first + i + (size_t)lag) * 2];
-            dot += a * b;
-            e0 += a * a;
-            e1 += b * b;
-        }
-        score[(size_t)lag] = dot / std::sqrt(e0 * e1 + 1e-30);
-        if (lag >= minLag && lag <= maxLag) best = std::max(best, score[(size_t)lag]);
-    }
-    int lag = minLag;
-    while (lag < maxLag && score[(size_t)lag] < 0.9 * best) lag++;
-    while (lag < maxLag && score[(size_t)lag + 1] > score[(size_t)lag]) lag++;
-    const double denominator = score[(size_t)lag - 1] - 2.0 * score[(size_t)lag] + score[(size_t)lag + 1];
-    const double offset = denominator != 0.0 ? 0.5 * (score[(size_t)lag - 1] - score[(size_t)lag + 1]) / denominator : 0.0;
-    EXPECT_NEAR(rate / ((double)lag + offset), 180.0, 1.8) << "240 Hz x 0.75";
-    EXPECT_TRUE(sound.isPlaying()) << "the 1.5 s clip plays at its speed";
+    EXPECT_NEAR(jasperengine::test::fundamentalHz(out, 2, (size_t)(0.3 * rate), (size_t)(0.4 * rate), rate), 180.0, 1.8) << "240 Hz x 0.75";
+    EXPECT_TRUE(sound.isPlaying());
+    // Slowing the voice instead would still be playing, but only 0.75 s into the clip.
+    scene->getSystem<AudioSystem>()->update(0.0);
+    EXPECT_NEAR(sound.getPlayingTime(), 1.0, 1.0 / rate);
     EXPECT_TRUE(sound.getComponent<AudioSourceComponent>().effectRuntime) << "its voice plays through the effect";
 }
 

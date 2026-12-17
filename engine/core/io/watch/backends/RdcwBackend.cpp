@@ -6,6 +6,9 @@
 // FileWatcher::WatchWindows / ProcessWindowsFileChanges (MIT, NOTICE.md).
 
 #include "Backends.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../../../tests/core/support/AsyncReceipts.h"
+#endif
 
 #if defined(_WIN32)
 
@@ -172,6 +175,9 @@ void RdcwBackend::stop() {
     if (thread.joinable()) {
         running = false;
         SetEvent(stopEvent);
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        test::WatchFlush::onStop();
+#endif
         thread.join();
     }
     running = false;
@@ -367,6 +373,9 @@ bool RdcwBackend::flush(std::chrono::milliseconds timeout) {
     if (directory == INVALID_HANDLE_VALUE || !running || !readPending) return false;
     const uint64_t request = ++flushRequested;
     SetEvent(flushEvent);
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    test::WatchFlush::inFlight();
+#endif
     if (!flushedCv.wait_until(lock, deadline, [&]() { return flushServed >= request; })) return false;
     return running && readPending;
 }

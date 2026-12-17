@@ -26,6 +26,7 @@ namespace jasperengine::test {
 namespace {
     std::atomic<unsigned> tempDirCounter{0};
 
+#if !defined(_WIN32)
     // test names may carry '/' (parameterized suites) or other characters no file system likes
     std::string safeName(std::string name){
         for (char& c : name){
@@ -35,15 +36,19 @@ namespace {
         }
         return name;
     }
+#endif
 }
 
 TempDir::TempDir(){
+    std::ostringstream leaf;
+    // On Windows, leave room for generated project files and their atomic write siblings.
+#if !defined(_WIN32)
     std::string name = "no-test";
     if (const ::testing::TestInfo* info = ::testing::UnitTest::GetInstance()->current_test_info())
         name = std::string(info->test_suite_name()) + "." + info->name();
-
-    std::ostringstream leaf;
-    leaf << safeName(name) << "-" << JASPER_TEST_GETPID() << "-" << tempDirCounter++;
+    leaf << safeName(name) << "-";
+#endif
+    leaf << JASPER_TEST_GETPID() << "-" << tempDirCounter++;
 
     root = std::filesystem::path(testPaths().binaryDir) / "test-tmp" / leaf.str();
     std::error_code error;

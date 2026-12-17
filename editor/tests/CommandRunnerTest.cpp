@@ -11,20 +11,28 @@
 #include "Generator.h"
 #include "Out.h"
 #include "util/CommandRunner.h"
+#ifndef _WIN32
+#include "vcs/ProcessTestSupport.h"
+#endif
 
 #ifdef _WIN32
 #include <process.h>    // getpid
 #else
+#include <cerrno>
+#include <csignal>
 #include <fcntl.h>
+#include <poll.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <string>
 #include <thread>
 #include <vector>
@@ -91,13 +99,33 @@ TEST(CommandRunner, CaptureTimesOutAndTheCMakeVersionProbeTakesAnArgv) {
     EXPECT_FALSE(fs::exists(base / "pwned"));
     EXPECT_FALSE(fs::exists("pwned"));
 
-    // a program that never answers is stopped after the timeout, and yields ""
+    // A probe that prints a valid version and then hangs must be killed and its output discarded.
+    test::ProcessHold hold;
+    vcs::ProcessSpec helper;
+    ASSERT_TRUE(hold.prepare(helper));
     const fs::path hang = dir / "hang";
-    std::ofstream(hang, std::ios::binary) << "#!/bin/sh\necho 'cmake version 1.0'\nexec sleep 30\n";
+    std::ofstream(hang, std::ios::binary) << "#!/bin/sh\necho 'cmake version 1.0'\necho $$ > \"$0.pid\"\n"
+                                             "shift\n\"$@\" && : > \"$0.finished\"\nexit 0\n";
     fs::permissions(hang, fs::perms::owner_all, fs::perm_options::replace);
-    const auto t0 = std::chrono::steady_clock::now();
-    EXPECT_EQ(CommandRunner::capture({hang.string(), "--version"}, 300), "");
-    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(10));
+    std::vector<std::string> command{hang.string(), "--version", helper.exe.string()};
+    command.insert(command.end(), helper.args.begin(), helper.args.end());
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_EQ(CommandRunner::capture(command, 300), "");
+    test::reportProcessTime("CommandRunner::capture", start, 10000);
+    EXPECT_FALSE(fs::exists(hang.string() + ".finished")) << "the held tool ran to completion";
+
+    // The timeout can win before the shell starts. Check only a complete PID from our own child.
+    std::ifstream started(hang.string() + ".pid");
+    pid_t pid;
+    if (started >> pid && pid > 0 && started.get() == '\n') {
+        pid_t child;
+        do {
+            child = ::waitpid(pid, nullptr, WNOHANG);
+        } while (child == -1 && errno == EINTR);
+        const int waitError = errno;
+        EXPECT_EQ(child, -1);
+        EXPECT_EQ(waitError, ECHILD);
+    }
 
     std::error_code ec;
     fs::remove_all(base, ec);
@@ -222,18 +250,29 @@ TEST(CommandRunner, CancelStopsTheProgramWithoutAWarning) {
     // the program has exited by then and waits to be reaped, and macOS refuses to signal such a
     // group (EPERM). Stopping a device's log stream said "Failed to send SIGTERM" each time
     if (!Out::memorySinkId()) Out::startLogging();
-    for (int round = 0; round < 5; round++) {
-        const uint64_t before = Out::lastLogId();
-        CommandRunner runner;
-        std::thread running([&runner]() { runner.run({"/bin/sleep", "30"}, fs::path(), [](const std::string&) {}); });
-        for (int i = 0; i < 1000 && runner.processId() == 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        ASSERT_NE(runner.processId(), 0) << "sleep did not start";
-        runner.cancel();
-        running.join();
-        EXPECT_EQ(runner.processId(), 0);
-        for (const auto& entry : Out::getLogsSince(before))
-            EXPECT_EQ(entry.message.find("Failed to send SIGTERM"), std::string::npos) << "round " << round << ": " << entry.message;
-    }
+    const uint64_t before = Out::lastLogId();
+    CommandRunner runner;
+    bool started = false;
+    const bool success = runner.run({"/bin/sh", "-c", "echo ready; exec /bin/sleep 30"}, {}, [&](const std::string& line) {
+        if (line != "ready" || started) return;
+        started = true;
+        const long pid = runner.processId();
+        std::thread([&runner] { runner.cancel(); }).join();
+        ASSERT_GT(pid, 0);
+        // Keep the child waitable for the run loop's second signal, even on a loaded host.
+        siginfo_t info{};
+        int status;
+        do {
+            status = ::waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOWAIT);
+        } while (status < 0 && errno == EINTR);
+        ASSERT_EQ(status, 0);
+        EXPECT_NE(info.si_status, 0) << "the child ran to completion";
+    });
+    EXPECT_TRUE(started);
+    EXPECT_FALSE(success);
+    EXPECT_EQ(runner.processId(), 0);
+    for (const auto& entry : Out::getLogsSince(before))
+        EXPECT_EQ(entry.message.find("Failed to send SIGTERM"), std::string::npos) << entry.message;
 }
 #endif
 
@@ -291,56 +330,72 @@ TEST(CommandRunner, WindowsProgramResolutionNeverUsesTheCurrentFolderOrBatchFile
 }
 
 #ifndef _WIN32
-TEST(CommandRunner, LaunchDetachedReportsExecFailureLeavesNoChildAndInheritsNoDescriptor) {
+static void checkDetachedLaunch() {
     const fs::path base = fs::temp_directory_path() / ("jasper-detached-" + std::to_string(::getpid()));
     fs::remove_all(base);
     const fs::path dir = base / "player dir $(x) & co";
     fs::create_directories(dir);
+    const fs::path out = dir / "player.fifo";
+    ASSERT_EQ(::mkfifo(out.c_str(), 0600), 0);
     // a descriptor the editor holds open WITHOUT close-on-exec
     const fs::path probe = base / "inherited-probe";
     const int held = ::open(probe.c_str(), O_CREAT | O_RDWR, 0600);
     ASSERT_GE(held, 0);
 
-    const fs::path out = base / "fds.txt";
-    // the list goes to another name and is renamed to fds.txt once whole: a redirect creates its
-    // file before the loop writes, so fds.txt existing means it is complete (and pwd.txt, written
-    // before it, too)
-    const fs::path partial = base / "fds.partial";
+    // Report next to the executable so a wrong cwd still reaches the parent.
+    // The final line distinguishes a complete list from an early EOF.
     const fs::path player = dir / "player";
+    std::ofstream script(player, std::ios::binary);
+    script << "#!/bin/sh\nexec > \"$0.report\"\npwd\n";
 #if defined(__APPLE__)
     // no /proc, and /dev/fd's entries name no file: the descriptors looked for by their numbers
-    std::ofstream(player, std::ios::binary) << "#!/bin/sh\npwd > '" << (base / "pwd.txt").string() << "'\n"
-                                            << "for n in 0 1 2 " << held << "; do [ -e /dev/fd/$n ] && echo \"fd $n\"; done > '" << partial.string() << "'\n"
-                                            << "mv '" << partial.string() << "' '" << out.string() << "'\n";
+    script << "for n in 0 1 2 " << held << "; do [ -e /dev/fd/$n ] && echo \"fd $n\"; done\n";
 #else
-    std::ofstream(player, std::ios::binary) << "#!/bin/sh\npwd > '" << (base / "pwd.txt").string() << "'\n"
-                                            << "for f in /proc/$$/fd/*; do readlink \"$f\"; done > '" << partial.string() << "'\n"
-                                            << "mv '" << partial.string() << "' '" << out.string() << "'\n";
+    script << "for f in /proc/$$/fd/*; do readlink \"$f\"; done\n";
 #endif
+    script << "echo done\nexec 1>&-\necho ready > \"$0.fifo\"\n";
+    script.close();
+    if (!script) ::close(held);
+    ASSERT_TRUE(script);
     fs::permissions(player, fs::perms::owner_all, fs::perm_options::replace);
 
     std::string error;
-    ASSERT_TRUE(CommandRunner::launchDetached(player, dir, error)) << error;
-    // the intermediate child is reaped already: nothing to collect
-    int status = 0;
-    EXPECT_LE(::waitpid(-1, &status, WNOHANG), 0);
-    // the detached script's whole list, however loaded the machine (no fixed wait)
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (!fs::exists(out) && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    if (!fs::exists(out)) ::close(held);
-    ASSERT_TRUE(fs::exists(out)) << "the detached script did not finish its descriptor list in 30 s: " << out.string();
-    std::ifstream fds(out);
-    const std::string listed((std::istreambuf_iterator<char>(fds)), std::istreambuf_iterator<char>());
+    const bool launched = CommandRunner::launchDetached(player, dir, error);
+    ::close(held);
+    ASSERT_TRUE(launched) << error;
+    // A live child (0) and a waitable zombie (positive pid) both indicate a leak.
+    pid_t child;
+    do {
+        child = ::waitpid(-1, nullptr, WNOHANG);
+    } while (child == -1 && errno == EINTR);
+    const int waitError = errno;
+    EXPECT_EQ(child, -1);
+    EXPECT_EQ(waitError, ECHILD);
+    // The script signals only after closing the whole report. Open both ends so an
+    // exec that fails inside the script cannot leave the reader blocked in open().
+    const int gate = ::open(out.c_str(), O_RDWR | O_NONBLOCK);
+    ASSERT_GE(gate, 0);
+    pollfd channel{gate, POLLIN, 0};
+    int ready;
+    do {
+        ready = ::poll(&channel, 1, 30000);
+    } while (ready < 0 && errno == EINTR);
+    ::close(gate);
+    ASSERT_EQ(ready, 1) << "the detached script did not report its descriptors";
+    ASSERT_TRUE(channel.revents & POLLIN);
+    std::ifstream fds(dir / "player.report");
+    std::string where;
+    ASSERT_TRUE(std::getline(fds, where));
+    EXPECT_EQ(fs::path(where), fs::canonical(dir));
+    std::string listed, line;
+    while (std::getline(fds, line) && line != "done") listed += line + '\n';
+    ASSERT_EQ(line, "done") << listed;
     EXPECT_FALSE(listed.empty());
 #if defined(__APPLE__)
     EXPECT_EQ(listed.find("fd " + std::to_string(held) + "\n"), std::string::npos) << listed;
 #else
     EXPECT_EQ(listed.find("inherited-probe"), std::string::npos) << listed;
 #endif
-    std::ifstream pwd(base / "pwd.txt");
-    std::string where;
-    std::getline(pwd, where);
-    EXPECT_EQ(fs::path(where), fs::canonical(dir));
 
     // exec failures are reported, not hidden behind "Running"
     EXPECT_FALSE(CommandRunner::launchDetached(dir / "missing", dir, error));
@@ -351,9 +406,18 @@ TEST(CommandRunner, LaunchDetachedReportsExecFailureLeavesNoChildAndInheritsNoDe
     EXPECT_FALSE(CommandRunner::launchDetached(notExecutable, dir, error));
     EXPECT_NE(error.find("ermission"), std::string::npos) << error;
 
-    ::close(held);
     std::error_code ec;
     fs::remove_all(base, ec);
+}
+
+TEST(CommandRunner, LaunchDetachedReportsExecFailureLeavesNoChildAndInheritsNoDescriptor) {
+    // waitpid(-1) must only ever see our own launch. Re-exec just this test.
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT({
+        checkDetachedLaunch();
+        std::fflush(nullptr);
+        std::_Exit(::testing::Test::HasFailure() ? 1 : 0);
+    }, ::testing::ExitedWithCode(0), "");
 }
 
 TEST(CommandRunner, CloexecPipesAreNotInheritedBySpawnedPrograms) {

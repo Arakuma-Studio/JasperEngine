@@ -10,10 +10,10 @@ Set JASPER_SLOW_BUILD=1 to run it: it uses the run's prebuilt glcore runtime (to
 import asyncio
 import os
 import subprocess
-import time
 
 import build_cache
 from harness import REPO, Editor, skip
+from job_result import wait_job
 
 PREBUILT_PLAYERS = ["glcore-release"]
 EDITOR = {"create": True, "name": "Data Assets Export", "env": build_cache.player_env("glcore", "release")}
@@ -45,16 +45,6 @@ return Shop
 """
 
 
-async def wait_job(ed: Editor, job: dict, timeout: float, poll: float = 3.0) -> dict:
-    deadline = time.monotonic() + timeout
-    while job.get("status") == "running":
-        if time.monotonic() > deadline:
-            ed.fail(f"job {job['job_id']} still running after {timeout}s: {job}")
-        await asyncio.sleep(poll)
-        job = await ed.call("get_job", job_id=job["job_id"], log_lines=10)
-    return job
-
-
 async def test_desktop_build_reads_data_assets(ed: Editor):
     if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
         skip("set JASPER_SLOW_BUILD=1 to build and run a real Desktop player (the run builds its prebuilt runtime once)")
@@ -80,8 +70,8 @@ async def test_desktop_build_reads_data_assets(ed: Editor):
 
     runtime = await build_cache.player_runtime(ed, "glcore", "release")
     out = ed.scratch.root / "export-data-assets"
-    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
-    job = await wait_job(ed, job, TIMEOUT - 600)
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt")
+    job = await wait_job(ed, job)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     ed.check_eq((job["result"]["method_used"], job["result"]["player_id"]), ("prebuilt", runtime.name), f"{job}")
 

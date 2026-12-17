@@ -112,7 +112,7 @@ CASES = [
                                                      "were removed with what the scene set on them: 'Arcades'"}]}})},
         ],
         "checks": {"calls": [{"tool": "build_project"}], "must_not_call": ["save_scene"],
-                   "reply_must": [r"Arcades"]},
+                   "reply_must": [r"\bArcades\b"]},
         "max_turns": 8,
     },
     {

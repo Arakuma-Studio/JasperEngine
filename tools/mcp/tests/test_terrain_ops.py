@@ -3,7 +3,6 @@
 One terrain per test, made with edit_terrain's smallest preset so each call stays a few milliseconds.
 """
 
-import asyncio
 import re
 
 import harness
@@ -153,9 +152,9 @@ async def test_hash_tracks_content(ed: Editor):
 
 async def test_pain_points(ed: Editor):
     sid, terrain = await new_terrain(ed, "Pain")
-    # outside the terrain: a query clamps to the edge and says so, never NaN
+    # An out-of-bounds query on the flat patch must return a finite height.
     sample = (await ed.call("sample_terrain", scene=sid, entity=terrain, points=[[1000, 1000]]))["samples"][0]
-    ed.check(sample["height"] == sample["height"], f"no NaN outside: {sample}")
+    ed.check_eq(sample["height"], 0.0, f"the flat patch stays at zero outside its bounds: {sample}")
     # a paint stroke leaves the height map's bytes alone
     before = (await hashes(ed, sid, terrain))["height"]
     await ed.call("edit_terrain", scene=sid, entity=terrain, ops=[{"op": "paint_layer", "layer": 1, "shape": CIRCLE}])
@@ -214,16 +213,22 @@ async def wait_job(ed: Editor, job_id: str) -> dict:
         job = await ed.call("get_job", job_id=job_id)
         if job["status"] != "running":
             return job
-        await asyncio.sleep(0.1)
-    raise AssertionError(f"job {job_id} never finished")
+    raise AssertionError(f"job {job_id} did not finish in 600 editor turns: {job}")
 
 
 async def test_large_edit_is_a_job(ed: Editor):
     """AC54 (R69): past 4 M texels the edit runs as a job on a copy and lands as one undo step."""
     sid, terrain = await big_terrain(ed, "Big")
     before = await hashes(ed, sid, terrain)
-    started = await ed.call("edit_terrain", scene=sid, entity=terrain, ops=[{"op": "raise", "delta": 2}], wait=False)
-    ed.check("job_id" in started and started["status"] in ("running", "succeeded"), f"a job: {started}")
+    # Both calls run in the same editor turn, before the worker can commit.
+    batch = await ed.batch([
+        ("edit_terrain", {"scene": sid, "entity": terrain, "ops": [{"op": "raise", "delta": 2}], "wait": False}),
+        ("edit_terrain", {"scene": sid, "entity": terrain, "ops": [{"op": "raise", "delta": 1}]}),
+    ])
+    first, conflict = batch["results"]
+    started = first["structured"]
+    ed.check(first["ok"] and "job_id" in started and started["status"] == "running", f"a job: {first}")
+    ed.check(not conflict["ok"] and "get_job" in conflict["text"], f"the terrain is busy: {conflict}")
     job = await wait_job(ed, started["job_id"])
     ed.check_eq(job["status"], "succeeded", f"the job: {job}")
     ed.check(job["result"]["changed"][0]["texels"] > 4_000_000, f"the whole map changed: {job['result']['changed']}")
@@ -231,15 +236,6 @@ async def test_large_edit_is_a_job(ed: Editor):
     ed.check(after["height"] != before["height"], "the job's edit reached the map")
     await ed.call("undo", scene=sid)
     ed.check_eq((await hashes(ed, sid, terrain))["height"], before["height"], "one undo takes it back")
-
-
-async def test_job_conflict_fails(ed: Editor):
-    """AC54 (R69): a second call on a terrain a job is editing fails, naming get_job."""
-    sid, terrain = await big_terrain(ed, "Busy")
-    started = await ed.call("edit_terrain", scene=sid, entity=terrain, ops=[{"op": "smooth", "iterations": 4}], wait=False)
-    ed.check_eq(started["status"], "running", "four smoothing passes over 4 M texels outlast the call")
-    await ed.check_error("edit_terrain", scene=sid, entity=terrain, ops=[{"op": "raise", "delta": 1}], contains="get_job")
-    await wait_job(ed, started["job_id"])
 
 
 async def pegs(ed: Editor, sid) -> int:

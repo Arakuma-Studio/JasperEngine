@@ -62,7 +62,6 @@ import subprocess
 import sys
 import tempfile
 import textwrap
-import time
 import unittest
 from unittest import mock
 from contextlib import redirect_stdout
@@ -710,8 +709,9 @@ class CollectTest(unittest.TestCase):
 
     def test_cancelled_lane_names_what_it_was_running(self):
         shutil.copy(FIXTURES / "gtest" / "unit-cancelled.log", self.results / "unit-core.log")
-        env = self.env("cancelled", UNIT_REPRO) | {"JASPER_CI_STARTED": str(int(time.time()) - 5412)}
-        data = report.collect("unit", self.results, self.results / "ci-report" / "unit.json", env)
+        env = self.env("cancelled", UNIT_REPRO) | {"JASPER_CI_STARTED": "1000"}
+        with mock.patch.object(report.time, "time", return_value=6412):
+            data = report.collect("unit", self.results, self.results / "ci-report" / "unit.json", env)
         self.assertEqual(titles(data["failures"]), [
             "cancelled after 90 min (a job timeout, or the run was cancelled) while running: "
             "TitleArtScenesGpu.ElementVariantsDrawTheWholeProgram"])
@@ -722,8 +722,9 @@ class CollectTest(unittest.TestCase):
 
     def test_cancelled_asan_lane(self):
         shutil.copy(FIXTURES / "gtest" / "asan-cancelled.log", self.results / "asan-core.log")
-        env = self.env("cancelled", "SANITIZE=address,undefined tools/build.sh unit-tests") | {"JASPER_CI_STARTED": str(int(time.time()) - 7213)}
-        data = report.collect("asan", self.results, self.results / "ci-report" / "asan.json", env)
+        env = self.env("cancelled", "SANITIZE=address,undefined tools/build.sh unit-tests") | {"JASPER_CI_STARTED": "1000"}
+        with mock.patch.object(report.time, "time", return_value=8213):
+            data = report.collect("asan", self.results, self.results / "ci-report" / "asan.json", env)
         self.assertEqual(titles(data["failures"]), [
             "cancelled after 120 min (a job timeout, or the run was cancelled) while running: "
             "ProcMatNodeImageGpuSlow.EveryShippedNodeDrawsWhatTheInterpreterDraws"])
@@ -746,8 +747,9 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(gone["status"], "cancelled")
 
     def test_bad_lane_name_is_refused(self):
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit) as error:
             report.main(["collect", "--lane", "../x", "--results", str(self.results)])
+        self.assertEqual(error.exception.code, 2)
 
 
 def lanes_json(**run):

@@ -9,7 +9,6 @@ import static org.junit.Assert.fail;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.junit.Before;
 import org.junit.Test;
 
 import java.util.ArrayList;
@@ -59,6 +58,7 @@ public class NativeReflectionTest {
         }
         // overloads of one arity: the first (sorted by parameter types) that converts wins
         public static String over(String s) { return "string"; }
+        public static String over(long l) { return "long"; }
         public static String over(int i) { return "int"; }
         public static String over(boolean b) { return "boolean"; }
         // async
@@ -74,11 +74,6 @@ public class NativeReflectionTest {
         private KotlinObject() {}
         public static int f(int x) { return INSTANCE.fImpl(x); }
         public final int fImpl(int x) { return x * 3; }
-    }
-
-    @Before
-    public void clear() {
-        NativeReflection.clearCache();
     }
 
     private static Object sync(Class<?> cls, String method, String argsJson) throws NativeReflection.BridgeException {
@@ -188,8 +183,8 @@ public class NativeReflectionTest {
 
     @Test
     public void overloadsAndErrors() throws Exception {
-        // sorted by parameter type names: boolean, int, java.lang.String
-        assertEquals(Arrays.asList("[boolean]", "[int]", "[class java.lang.String]"), NativeReflection.describeCandidates(Plugin.class, "over", 1, false));
+        // A small number converts to both int and long. Their names break the tie.
+        assertEquals("\"long\"", syncJson("over", "[3000000000]"));
         assertEquals("\"string\"", syncJson("over", "[\"x\"]"));
         assertEquals("\"int\"", syncJson("over", "[5]"));
         assertEquals("\"boolean\"", syncJson("over", "[true]"));

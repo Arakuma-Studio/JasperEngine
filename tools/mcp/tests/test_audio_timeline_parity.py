@@ -53,11 +53,11 @@ return ActionDriver
 
 async def capture(ed: Editor, scene) -> tuple:
     before = capture_sessions(ed.project)
-    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True)
+    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True, render=False)
     try:
         await ed.call("wait", frames=75)
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", render=True)
     made = [p for p in capture_sessions(ed.project) if p not in before]
     ed.check_eq(len(made), 1, "one session")
     lines = read_jsonl(made[0] / "events.jsonl")[1:]

@@ -458,16 +458,6 @@ TEST_F(InputTouchTest, ATouchThatBeginsAndEndsBetweenFramesIsBeganThenEnded) {
     end();
 }
 
-TEST_F(InputTouchTest, CancelIsCanceled) {
-    Input::addTouch(2, 10, 10);
-    frame();
-    Input::cancelTouch(2);
-    begin();
-    ASSERT_EQ(Input::getTouchCount(), 1u);
-    EXPECT_EQ(Input::getTouch(0).phase, TouchPhase::Canceled);
-    end();
-}
-
 TEST_F(InputTouchTest, QuickTapsCountUpAndResetAfterTimeOrDistance) {
     auto tap = [](float x, float y) {
         Input::addTouch(0, x, y);

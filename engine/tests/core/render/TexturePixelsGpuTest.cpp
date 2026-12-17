@@ -30,6 +30,8 @@
 #include "LogCapture.h"
 #include "Readback.h"
 #include "TempDir.h"
+#include "TextureLoadTestAccess.h"
+#include "support/AsyncReceipts.h"
 
 #include "stb_image_write.h"
 
@@ -474,32 +476,45 @@ namespace {
         explicit CpuReaderDecodes(const std::string& name){
             Engine::setAsyncLoading(true);
             std::shared_ptr<std::atomic<int>> counter = count;
-            TextureDataPool::setDecodeHookForTesting([counter, name](const std::string& path){
+            setTextureDecodeHook([counter, name](const std::string& path){
                 if (path.find(name) != std::string::npos)
                     (*counter)++;
             });
         }
         ~CpuReaderDecodes(){
-            TextureDataPool::setDecodeHookForTesting(nullptr);
+            setTextureDecodeHook(nullptr);
             Engine::setAsyncLoading(wasAsync);
         }
         int decodes() const{ return count->load(); }
     };
 
     bool cpuReaderLoaded(Texture& texture){
-        return GpuEnvironment::runFrames([&texture](){ return texture.load().state == ResourceLoadState::Finished; }, 300);
+        // The PNG is a single file. Its first load may already be in the pool.
+        const auto state = texture.load().state;
+        if (state != ResourceLoadState::Loading)
+            return state == ResourceLoadState::Finished;
+        TextureLoadTestAccess::wait(texture.getId());
+        return texture.load().state == ResourceLoadState::Finished;
     }
 
     bool cpuReaderHasPixels(const Texture& texture){
         return texture.hasData() && (texture.getData().hasPixels() || texture.getData().hasLevels());
     }
 
-    // the reader asks for its pixels every frame, as the atlas does
-    void cpuReaderFrames(Texture& reader, int frames){
-        for (int frame = 0; frame < frames; frame++){
-            reader.load();
-            GpuEnvironment::drawFrames(1);
-        }
+    bool cpuReaderUploaded(Texture& gpu){
+        // A pending load returns an uncreated placeholder distinct from the fallback.
+        TextureRender fallback;
+        TextureRender* image = gpu.getRender(&fallback);
+        return image && image != &fallback && image->isCreated() && !image->isStale();
+    }
+
+    void expectReaderPixels(Texture& reader){
+        // Even a fast spurious decode returns Loading on the request that starts it.
+        EXPECT_EQ(reader.load().state, ResourceLoadState::Finished);
+        GpuEnvironment::drawFrames(1);
+        EXPECT_EQ(reader.load().state, ResourceLoadState::Finished);
+        EXPECT_TRUE(cpuReaderHasPixels(reader));
+        EXPECT_FALSE(TextureDataPool::isLoading(reader.getId())) << TextureDataPool::describeLoading(8, false);
     }
 
 }
@@ -515,8 +530,7 @@ TEST_F(TexturePixelsGpu, ACpuReaderKeepsThePixelsAGpuOnlyUseReleasesAfterItsUplo
     Texture gpu(path);
     ASSERT_TRUE(gpu.isReleaseDataAfterLoad()) << "a file's default";
     ASSERT_TRUE(cpuReaderLoaded(gpu));
-    TextureRender fallback;
-    ASSERT_NE(gpu.getRender(&fallback), &fallback) << "its upload, which released its pixels";
+    ASSERT_TRUE(cpuReaderUploaded(gpu)) << "its upload, which released its pixels";
     Texture reader(path);
     reader.setKeepCpuData(true);
     ASSERT_TRUE(cpuReaderLoaded(reader));
@@ -528,12 +542,12 @@ TEST_F(TexturePixelsGpu, ACpuReaderKeepsThePixelsAGpuOnlyUseReleasesAfterItsUplo
         ASSERT_TRUE(TextureDataPool::getSource(id, source));
         TextureDataPool::replace(id, TextureDataPool::shareDecoded(TextureDataPool::decode(id, source)));
         TexturePool::invalidate(id);
-        ASSERT_NE(gpu.getRender(&fallback), &fallback) << "swap " << swap << ": the GPU-only use uploads the new copy";
-        cpuReaderFrames(reader, 3);
-        EXPECT_TRUE(cpuReaderHasPixels(reader)) << "swap " << swap << ": the reader keeps the pixels";
+        SCOPED_TRACE(swap);
+        ASSERT_TRUE(gpu.isRenderOutdated());
+        ASSERT_TRUE(cpuReaderUploaded(gpu)) << "the GPU-only use uploads the new copy";
+        expectReaderPixels(reader);
     }
     EXPECT_EQ(decodes.decodes(), afterReader) << "no load of the reader per swap";
-    EXPECT_EQ(TextureDataPool::describeLoading(8, false), "");
 }
 
 TEST_F(TexturePixelsGpu, AGpuOnlyUseLoadedAfterACpuReaderLeavesItThePixels){
@@ -545,12 +559,9 @@ TEST_F(TexturePixelsGpu, AGpuOnlyUseLoadedAfterACpuReaderLeavesItThePixels){
     ASSERT_TRUE(cpuReaderLoaded(reader));
     Texture gpu(path);
     ASSERT_TRUE(cpuReaderLoaded(gpu));
-    TextureRender fallback;
-    ASSERT_NE(gpu.getRender(&fallback), &fallback);
-    cpuReaderFrames(reader, 30);
-    EXPECT_TRUE(cpuReaderHasPixels(reader));
+    ASSERT_TRUE(cpuReaderUploaded(gpu));
+    expectReaderPixels(reader);
     EXPECT_EQ(decodes.decodes(), 1);
-    EXPECT_EQ(TextureDataPool::describeLoading(8, false), "");
 }
 
 TEST_F(TexturePixelsGpu, ACpuReaderAloneKeepsItsPixels){
@@ -560,8 +571,7 @@ TEST_F(TexturePixelsGpu, ACpuReaderAloneKeepsItsPixels){
     Texture reader(path);
     reader.setKeepCpuData(true);
     ASSERT_TRUE(cpuReaderLoaded(reader));
-    cpuReaderFrames(reader, 10);
-    EXPECT_TRUE(cpuReaderHasPixels(reader));
+    expectReaderPixels(reader);
     EXPECT_EQ(decodes.decodes(), 1);
     EXPECT_TRUE(TextureDataPool::isCpuRead(reader.getId()));
 }
@@ -580,9 +590,7 @@ TEST_F(TexturePixelsGpu, AGpuOnlyUseReleasesThePixelsOnceNoCpuReaderHoldsThem){
     EXPECT_FALSE(TextureDataPool::isCpuRead(id)) << "the count goes with its reader";
     Texture gpu(path);
     ASSERT_TRUE(cpuReaderLoaded(gpu));
-    TextureRender fallback;
-    ASSERT_NE(gpu.getRender(&fallback), &fallback);
-    GpuEnvironment::drawFrames(3);
+    ASSERT_TRUE(cpuReaderUploaded(gpu));
     EXPECT_FALSE(cpuReaderHasPixels(gpu)) << "released after its upload, as without a reader";
 }
 
@@ -602,9 +610,7 @@ TEST_F(TexturePixelsGpu, AReaderGivenAnotherImageOrNoneStopsHoldingTheOldOne){
     EXPECT_TRUE(TextureDataPool::isCpuRead(reader.getId()));
     Texture gpu(first);
     ASSERT_TRUE(cpuReaderLoaded(gpu));
-    TextureRender fallback;
-    ASSERT_NE(gpu.getRender(&fallback), &fallback);
-    GpuEnvironment::drawFrames(3);
+    ASSERT_TRUE(cpuReaderUploaded(gpu));
     EXPECT_FALSE(cpuReaderHasPixels(gpu)) << "the old image's GPU-only use releases again";
     const std::string newId = reader.getId();
     reader = Texture();
@@ -625,9 +631,7 @@ TEST_F(TexturePixelsGpu, AReaderSwitchedToAFramebufferStopsHoldingItsImage){
     EXPECT_FALSE(TextureDataPool::isCpuRead(oldId)) << "a framebuffer: the image is not held";
     Texture gpu(path);
     ASSERT_TRUE(cpuReaderLoaded(gpu));
-    TextureRender fallback;
-    ASSERT_NE(gpu.getRender(&fallback), &fallback);
-    GpuEnvironment::drawFrames(3);
+    ASSERT_TRUE(cpuReaderUploaded(gpu));
     EXPECT_FALSE(cpuReaderHasPixels(gpu)) << "the image's GPU-only use releases again";
 }
 
@@ -637,9 +641,7 @@ TEST_F(TexturePixelsGpu, WithoutACpuReaderAGpuOnlyUseReleasesItsPixelsAsBefore){
     Texture gpu(path);
     ASSERT_TRUE(cpuReaderLoaded(gpu));
     EXPECT_FALSE(TextureDataPool::isCpuRead(gpu.getId()));
-    TextureRender fallback;
-    ASSERT_NE(gpu.getRender(&fallback), &fallback);
-    GpuEnvironment::drawFrames(3);
+    ASSERT_TRUE(cpuReaderUploaded(gpu));
     EXPECT_FALSE(cpuReaderHasPixels(gpu));
 }
 

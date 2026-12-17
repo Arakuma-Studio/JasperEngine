@@ -65,17 +65,6 @@ namespace testsupport {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - since).count();
     }
 
-    // Spins until `predicate` holds or `timeoutMs` passes; whether it held.
-    inline bool spinUntil(const std::function<bool()>& predicate, double timeoutMs){
-        const auto start = std::chrono::steady_clock::now();
-        while (!predicate()){
-            if (elapsedMs(start) > timeoutMs)
-                return false;
-            std::this_thread::yield();
-        }
-        return true;
-    }
-
     // The worker-count parameter of the scheduler suites.
     inline std::string workersName(const ::testing::TestParamInfo<int>& info){
         return "workers" + std::to_string(info.param);
@@ -89,15 +78,52 @@ namespace testsupport {
         return config;
     }
 
-    // Occupies the only worker of a 1-worker system until release(): what is submitted
-    // meanwhile stays queued.
+    // A receipt for jobs already in one Background FIFO. Admission happens before
+    // dequeue, so with one slot a marker cannot run beside an earlier job. Other
+    // lanes, other gate classes, pre-admitted reads and later work are independent.
+    class SingleBackgroundSlot {
+    public:
+        SingleBackgroundSlot(){ gate.setMaxOverride(1); }
+        ~SingleBackgroundSlot(){ gate.setMaxOverride(previous); }
+
+        void drain(jasperengine::jobs::GateClass kind = jasperengine::jobs::GateClass::Default){
+            bool alone = false;
+            do {
+                jasperengine::jobs::Event receipt;
+                auto mark = [&]{
+                    // A worker admitted under the old cap may still hold its slot.
+                    alone = gate.taken() <= 1;
+                    receipt.set();
+                };
+                if (kind == jasperengine::jobs::GateClass::Default){
+                    system.enqueueDetached(mark, jasperengine::jobs::Lane::Background);
+                } else {
+                    auto marker = system.submit(mark, {jasperengine::jobs::Lane::Background, kind, "background-marker"});
+                    ASSERT_NE(marker.status(), jasperengine::jobs::TaskStatus::Cancelled);
+                }
+                if (system.isSingleThreaded()){
+                    while (!receipt.isSet()) system.pump(5.0);
+                } else {
+                    receipt.wait();
+                }
+            } while (!alone);
+        }
+
+    private:
+        jasperengine::jobs::JobSystem& system = jasperengine::jobs::system();
+        jasperengine::jobs::BackgroundGate& gate = system.getGate();
+        int previous = gate.getMaxOverride();
+    };
+
+    // Occupies a worker until unblock(). On the Background lane with a SingleBackgroundSlot
+    // this keeps new reads and parses queued regardless of the worker count.
     class WorkerBlocker {
     public:
-        explicit WorkerBlocker(jasperengine::jobs::JobSystem& system){
+        explicit WorkerBlocker(jasperengine::jobs::JobSystem& system, jasperengine::jobs::Lane lane = jasperengine::jobs::Lane::High){
             task = system.submit([this](){
                 started.set();
                 release.wait();
-            }, {jasperengine::jobs::Lane::High, jasperengine::jobs::GateClass::Default, "blocker"});
+            }, {lane, jasperengine::jobs::GateClass::Default, "blocker"});
             if (system.getWorkerCount() > 0)
                 started.wait();
         }

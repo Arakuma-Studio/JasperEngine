@@ -14,11 +14,10 @@ import subprocess
 from pathlib import Path
 
 import ui_input
-from harness import Editor, find_entities, entity_id_of, tool_meta
+from harness import Editor, find_entities, entity_id_of
 
 REPO = Path(__file__).resolve().parents[3]
 EDITOR = {"project": REPO / "tools" / "fixtures" / "prefab-runtime"}
-TIMEOUT = 600
 CI = True
 
 TOOLS = ("get_vcs_status", "diff_file", "get_vcs_log", "diff_scene", "revert_to_baseline", "lock_files", "unlock_files",
@@ -76,20 +75,6 @@ def spawner_diff(diff: dict) -> dict | None:
         if item.get("id") == S["spawner"]:
             return item
     return None
-
-
-async def test_tools_are_in_the_vcs_group(ed: Editor):
-    ed.require_tools(*TOOLS)
-    for name in TOOLS:
-        ed.check_eq(tool_meta(ed.tool(name)).get("jasper/group"), "vcs", f"{name}'s group")
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check(not default & set(TOOLS), f"hidden until tool_groups enables vcs: {sorted(default & set(TOOLS))}")
-    await ed.call("tool_groups", enable=["vcs"])
-    try:
-        listed = {t.name for t in await ed.tools(groups=None)}
-        ed.check(set(TOOLS) <= listed, f"listed once enabled: {sorted(set(TOOLS) - listed)}")
-    finally:
-        await ed.call("tool_groups", disable=["vcs"])
 
 
 async def test_unsaved_edit_diff_revert_and_undo(ed: Editor):

@@ -145,11 +145,15 @@ TEST_F(EffectCompatTest, BlendModes){
 TEST_F(EffectCompatTest, GradientTextFill){
     Rewritten r = rewrite(".t { color: transparent; background-image: effect(stripes), effect(spotlight); background-clip: text; }");
     // both layers fill the text, bottom layer first; the text is drawn white for the fill
-    const size_t fill = r.rcss.find("-jfx-text-fill: jfx-spotlight(");
+    // Check the effective declaration. A later fill would override the first one.
+    const size_t fill = r.rcss.rfind("-jfx-text-fill:");
     ASSERT_NE(fill, std::string::npos) << r.rcss;
-    EXPECT_NE(r.rcss.find(" jfx-stripes(", fill), std::string::npos) << r.rcss;
-    EXPECT_EQ(r.rcss.find("-jfx-text-fill: jfx-stripes(v(#000000ff) v(#ffffffff) v(45deg) v(5) v(0.5) v(0) v(0.2) v(0) v(linear) v(1) v(1) v(0s) v(normal)) border-box"),
-              std::string::npos);
+    const size_t end = r.rcss.find(';', fill);
+    ASSERT_NE(end, std::string::npos) << r.rcss;
+    const std::string layers = r.rcss.substr(fill, end - fill);
+    EXPECT_EQ(layers.find("-jfx-text-fill: jfx-spotlight("), 0u) << layers;
+    EXPECT_NE(layers.find(" jfx-stripes("), std::string::npos) << layers;
+    EXPECT_EQ(layers.find("border-box"), std::string::npos) << layers;
     EXPECT_TRUE(r.has("color: #ffffffff;")) << r.rcss;
     EXPECT_EQ(r.rcss.find("color: #00000000"), std::string::npos) << r.rcss;
     EXPECT_TRUE(r.has("background-image: none, none;")) << r.rcss;

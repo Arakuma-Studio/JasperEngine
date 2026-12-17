@@ -67,6 +67,18 @@ async def metal_tile(ed: Editor, sid: int, name: str, position: list, size: floa
                   values={"mesh": {M + "metallicFactor": 1.0, M + "roughnessFactor": 0.05, "receiveIBL": True}})
 
 
+async def render_stats_when(ed: Editor, ready, frames=600):
+    # A probe capture can take several seconds per frame under software rendering.
+    # Sample the drawn view in short steps, keeping the 600-frame capture budget.
+    for left in range(frames, 0, -2):
+        await ed.call("wait", frames=min(2, left))
+        r = await ed.call_raw("get_render_stats", {})
+        ed.check(not r.is_error, r.text)
+        if ready(r.value):
+            return r
+    ed.fail(f"the rendered view never reached the expected state: {r.text}")
+
+
 async def prepare_scene(ed: Editor) -> int:
     if S.get("editor") is ed:
         return S["scene"]
@@ -86,14 +98,9 @@ async def prepare_scene(ed: Editor) -> int:
     await ed.call("set_main_camera", scene=sid, entity="Main Camera")
     await ed.call("set_scene_settings", scene=sid, settings={"ssr_enabled": True})
     await ed.call("configure_game_view", aspect="16:9")
-    # the probe's capture: until the G-buffer pass gives its floor a slot
-    for _ in range(60):
-        await ed.call("wait", frames=10)
-        ssr = (await ed.call("get_render_stats")).get("ssr") or {}
-        if any(p.get("name") == "Probe Right" and p.get("slot") is not None for p in ssr.get("probes", [])):
-            break
-    else:
-        ed.fail(f"the probe never took a slot: {ssr!r}")
+    # The G-buffer must give the floor's probe a slot before either screenshot.
+    await render_stats_when(ed, lambda stats: any(p["name"] == "Probe Right" and p["slot"] is not None
+                                                 for p in stats.get("ssr", {}).get("probes", [])))
     S["editor"] = ed
     return sid
 
@@ -114,7 +121,7 @@ async def test_reflection_source_view(ed: Editor):
     sid = await prepare_scene(ed)
     plain = await ed.screenshot(view="game", path=shots(ed) / "plain.png", max_width=640)
     await ed.call("set_scene_settings", scene=sid, settings={"ssr_debug_mode": 7})
-    await ed.call("wait", frames=10)
+    await ed.call("wait", frames=2)
     source = await ed.screenshot(view="game", path=shots(ed) / "reflection-source.png", max_width=640)
     await ed.call("set_scene_settings", scene=sid, settings={"ssr_debug_mode": 0})
 
@@ -143,15 +150,8 @@ async def test_render_stats_report_probe_slots(ed: Editor):
         await metal_tile(ed, sid, f"Tile {i}", [x, 0.01, -4], 3)
         await ed.call("create_entity", scene=sid, type="reflection_probe", name=f"Probe {i}", position=[x, 1, -4],
                       values={"reflectionprobe": {"boxSize": [3.2, 4, 3.2], "resolution": 32}})
-    # the new probes render their faces over frames: wait for them to light the drawn meshes, a few
-    # frames at a time (a single long wait outlasts the tool's timeout on a loaded machine)
-    for _ in range(60):
-        await ed.call("wait", frames=10)
-        r = await ed.call_raw("get_render_stats", {})
-        ssr = r.value.get("ssr")
-        if ssr is not None and ssr.get("probes_in_view") == 6:
-            break
-    ed.check(ssr is not None, f"get_render_stats has an ssr object with SSR on: {sorted(r.value)}")
+    r = await render_stats_when(ed, lambda stats: stats.get("ssr", {}).get("probes_in_view") == 6)
+    ssr = r.value["ssr"]
     ed.check_eq(ssr["probe_slots"], 4, f"four probe slots: {ssr!r}")
     ed.check_eq(ssr["probes_in_view"], 6, f"six probes light drawn meshes: {ssr!r}")
     ed.check_eq(ssr["probes_without_slot"], 2, f"two probes have no slot: {ssr!r}")
@@ -167,14 +167,10 @@ async def test_render_stats_report_probe_slots(ed: Editor):
 async def test_ssr_off_costs_no_pass(ed: Editor):
     """SSR off: no G-buffer, march or composite pass, and no ssr stats left from the frames before"""
     sid = await prepare_scene(ed)
-    await ed.call("wait", frames=5)
-    on = await ed.call("get_render_stats")
-    ed.check("ssr" in on, f"SSR on reports its pass: {sorted(on)}")
+    on = (await render_stats_when(ed, lambda stats: "ssr" in stats, frames=5)).value
     await ed.call("set_scene_settings", scene=sid, settings={"ssr_enabled": False})
-    await ed.call("wait", frames=10)
-    off = await ed.call("get_render_stats")
-    ed.check("ssr" not in off, f"SSR off reports no ssr stats: {off.get('ssr')!r}")
+    off = (await render_stats_when(ed, lambda stats: stats["drawn"] and "ssr" not in stats, frames=10)).value
     # the G-buffer, the march and the composite (no glossy blur here): three passes fewer
     ed.check(off["passes"] <= on["passes"] - 3, f"SSR off drops its passes: {on['passes']} on, {off['passes']} off")
     await ed.call("set_scene_settings", scene=sid, settings={"ssr_enabled": True})
-    await ed.call("wait", frames=10)
+    await render_stats_when(ed, lambda stats: "ssr" in stats, frames=10)

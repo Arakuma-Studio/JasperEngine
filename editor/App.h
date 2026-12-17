@@ -199,7 +199,7 @@ namespace jasperengine::editor{
         std::string loadingStatus = "Starting...";
         std::function<void(bool)> loadingPump;
         std::function<void()> pendingProjectChange;
-        std::chrono::steady_clock::time_point lastLoadingFrame{};
+        std::chrono::nanoseconds lastLoadingFrame{};
 
         // Footer stats, sampled only from consecutive drawn frames (see engineRender).
         bool renderedScenePrevFrame = false;

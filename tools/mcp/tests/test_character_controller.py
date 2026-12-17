@@ -100,7 +100,7 @@ async def test_play_climbs_the_stairs(ed: Editor):
     st = await ed.call("get_play_state")
     if st["state"] != "stopped":
         await ed.call("play", action="stop")
-    started = await ed.call("play", action="start", scene=s["scene"], auto_pause=True, fixed_fps=60)
+    started = await ed.call("play", action="start", scene=s["scene"], auto_pause=True, fixed_fps=60, render=False)
     ed.check_eq(started["state"], "playing", f"start: {started}")
     try:
         await ed.call("wait", frames=20)
@@ -128,4 +128,4 @@ async def test_play_climbs_the_stairs(ed: Editor):
         ed.check(got[0] & 4 and got[2] & 4, f"BELOW from both: {got}")
         ed.check(abs(got[1] + 1) < 0.05 and abs(got[3] + 1) < 0.05, f"the metre down blocked by the step: {got}")
     finally:
-        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0, render=True)

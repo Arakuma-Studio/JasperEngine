@@ -6,16 +6,14 @@
 
 #include <gtest/gtest.h>
 
-#include "jobs/JobSystem.h"
 #include "memory/HeapTrim.h"
+#include "support/AsyncReceipts.h"
 #include "support/JobsTestUtil.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
-#include <thread>
 #include <vector>
 
 #if defined(__linux__) && !defined(__ANDROID__)
@@ -48,16 +46,6 @@ namespace {
         return resident * static_cast<size_t>(sysconf(_SC_PAGESIZE));
     }
 #endif
-
-    // no trim queued or running (the job system pumped where it has no workers)
-    bool waitForIdle() {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        while (memory::heapTrimPending() && std::chrono::steady_clock::now() < deadline) {
-            jobs::pump(5.0);
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        }
-        return !memory::heapTrimPending();
-    }
 
 }
 
@@ -115,8 +103,10 @@ TEST(HeapTrim, NothingWhereTheAllocatorCannot) {
 
 TEST(HeapTrim, RequestsMerge) {
 #if HEAP_TRIM_TEST_SUPPORTED
-    // a trim an earlier test asked for ends first
-    ASSERT_TRUE(waitForIdle());
+    // A trim an earlier test asked for ends first.
+    testsupport::SingleBackgroundSlot background;
+    background.drain();
+    ASSERT_FALSE(memory::heapTrimPending());
     const uint64_t before = memory::heapTrimCount();
     struct Release {
         ~Release() { memory::setHeapTrimHeldForTesting(false); }
@@ -127,7 +117,8 @@ TEST(HeapTrim, RequestsMerge) {
     EXPECT_TRUE(memory::heapTrimPending());
     EXPECT_EQ(memory::heapTrimCount(), before);
     memory::setHeapTrimHeldForTesting(false);
-    ASSERT_TRUE(waitForIdle());
+    background.drain();
+    ASSERT_FALSE(memory::heapTrimPending());
     EXPECT_EQ(memory::heapTrimCount() - before, 2u) << "ten requests in a row are one trim and one rerun, not ten";
 #else
     const uint64_t before = memory::heapTrimCount();

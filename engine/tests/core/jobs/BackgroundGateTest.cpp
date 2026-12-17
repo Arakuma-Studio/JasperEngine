@@ -106,17 +106,28 @@ TEST(JobsGate, BackgroundNeverExceedsMax){
     SubmitOptions options;
     options.lane = Lane::Background;
     auto runBatch = [&](int count){
+        Event full, release, finished;
+        std::atomic<int> remaining{count};
+        const int slots = system.getGate().maxBackground();
         std::vector<Task<void>> tasks;
         for (int i = 0; i < count; i++){
             tasks.push_back(system.submit([&]{
-                raiseMax(maximum, ++running);
-                testsupport::spinFor(500.0);
+                const int now = ++running;
+                raiseMax(maximum, now);
+                if (now == slots) full.set();
+                release.wait();
                 running--;
+                if (--remaining == 0) finished.set();
             }, options));
         }
-        // polled: a wait would run them inline, outside the gate
-        for (auto& task : tasks)
-            ASSERT_TRUE(testsupport::spinUntil([&]{ return task.isReady(); }, 30000.0));
+        // A task wait could run queued work inline, outside the gate.
+        const bool filled = full.waitFor(30000.0);
+        release.set();
+        const bool complete = finished.waitFor(30000.0);
+        if (!complete) system.shutdown();
+        ASSERT_TRUE(complete);
+        for (auto& task : tasks) task.wait();
+        EXPECT_TRUE(filled);
     };
     runBatch(200);
     EXPECT_LE(maximum.load(), 6);
@@ -135,32 +146,43 @@ TEST(JobsGate, HeavyLeavesTwoSlots){
     JobSystem system(config);
     std::atomic<int> heavyRunning{0};
     std::atomic<int> heavyMaximum{0};
-    std::atomic<bool> stop{false};
+    Event full, release, decoded, finished;
+    std::atomic<int> remaining{100};
     SubmitOptions heavy;
     heavy.lane = Lane::Background;
     heavy.gate = GateClass::Heavy;
     std::vector<Task<void>> cooks;
     for (int i = 0; i < 100; i++){
         cooks.push_back(system.submit([&]{
-            raiseMax(heavyMaximum, ++heavyRunning);
-            for (int k = 0; k < 40 && !stop.load(); k++)
-                testsupport::spinFor(250.0);
+            const int now = ++heavyRunning;
+            raiseMax(heavyMaximum, now);
+            if (now == 4) full.set();
+            release.wait();
             heavyRunning--;
+            if (--remaining == 0) finished.set();
         }, heavy));
     }
-    ASSERT_TRUE(testsupport::spinUntil([&]{ return heavyRunning.load() == 4; }, 5000.0));
+    const bool filled = full.waitFor(5000.0);
 
     // with the Heavy share full, a short decode still finds a slot at once
     SubmitOptions decode;
     decode.lane = Lane::Background;
     const auto start = std::chrono::steady_clock::now();
-    Task<double> shortDecode = system.submit([start]{ return testsupport::elapsedMs(start); }, decode);
-    ASSERT_TRUE(testsupport::spinUntil([&]{ return shortDecode.isReady(); }, 5000.0));
-    EXPECT_LE(shortDecode.get(), 20.0 * testsupport::timeScale());
+    Task<double> shortDecode = system.submit([&]{
+        const double elapsed = testsupport::elapsedMs(start);
+        decoded.set();
+        return elapsed;
+    }, decode);
+    const bool ran = decoded.waitFor(5000.0);
     EXPECT_LE(heavyMaximum.load(), 4);
-    stop = true;
-    for (auto& cook : cooks)
-        ASSERT_TRUE(testsupport::spinUntil([&]{ return cook.isReady(); }, 30000.0));
+    release.set();
+    const bool complete = finished.waitFor(30000.0);
+    if (!complete || !ran) system.shutdown();
+    ASSERT_TRUE(complete);
+    for (auto& cook : cooks) cook.wait();
+    ASSERT_TRUE(filled);
+    ASSERT_TRUE(ran);
+    EXPECT_LE(shortDecode.get(), 20.0 * testsupport::timeScale());
     EXPECT_LE(heavyMaximum.load(), 4);
 }
 

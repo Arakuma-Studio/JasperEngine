@@ -8,6 +8,7 @@
 
 #include "support/TestTempDir.h"
 
+#include "HostServices.h"
 #include "Project.h"
 #include "platform/AndroidPackager.h"
 #include "platform/AndroidSdkTemplate.h"
@@ -390,6 +391,7 @@ TEST(AndroidTemplateGradle, MemoryAdviceNamesTheSettingAndTheMachine) {
 // project's own line, which wins (red before: the error was Gradle's last lines, the heap and its setting unnamed;
 // and the template's 1536 MiB, whatever the machine)
 TEST(AndroidTemplateGradle, AHeapFailureSaysWhatToChange) {
+    const int memoryMiB = HostServices::systemMemoryMiB();
     for (const bool projectLine : {false, true}) {
         TestTempDir dir("android-gradle-heap");
         GradleBuild build;
@@ -421,11 +423,14 @@ TEST(AndroidTemplateGradle, AHeapFailureSaysWhatToChange) {
             EXPECT_NE(inEffect.find(" -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"), std::string::npos) << written;
             EXPECT_EQ(written.find("-Xmx1536m"), std::string::npos) << "this machine's heap, not the template's: " << written;
             EXPECT_NE(written.find("kotlin.daemon.jvmargs=-Xmx"), std::string::npos) << written;
-            EXPECT_NE(written.find("org.gradle.workers.max="), std::string::npos) << written;
+            EXPECT_EQ(written.find("org.gradle.workers.max=") != std::string::npos, memoryMiB > 0) << written;
             EXPECT_NE(written.find("android.useAndroidX=true"), std::string::npos) << "the other lines stay: " << written;
         }
         EXPECT_NE(error.find("ran out of heap memory with " + inEffect + ":"), std::string::npos) << error;
-        EXPECT_NE(error.find("(android.gradle_properties), e.g. org.gradle.jvmargs=-Xmx"), std::string::npos) << error;
+        // The next whole GiB above the project's 1536 MiB (or our minimum 2 GiB) must fit in half of RAM.
+        const bool noRoom = memoryMiB > 0 && memoryMiB < (projectLine ? 4096 : 6144);
+        const std::string example = noRoom ? "org.gradle.workers.max=2" : "org.gradle.jvmargs=-Xmx";
+        EXPECT_NE(error.find("(android.gradle_properties), e.g. " + example), std::string::npos) << error;
         EXPECT_LT(error.find("android.gradle_properties"), error.find('\n')) << "the first line: " << error;
     }
 }
@@ -477,7 +482,11 @@ TEST(AndroidTemplateGradle, MemoryIsNoFingerprintInput) {
     build.tools.sdk = dir / "sdk";
     std::string error;
     ASSERT_TRUE(writeGradleProject(build, error)) << error;
-    const std::string before = fingerprint(build.inputs);
+    // A host default in the dependency document would contaminate both hashes on the same machine.
+    nlohmann::json deps;
+    ASSERT_TRUE(depsDocument(build.inputs, deps, error)) << error;
+    EXPECT_EQ(deps.at("android").at("gradle_properties"), nlohmann::json::array({"android.enableJetifier=true"}));
+    const std::string before = fingerprintOf(deps);
     const fs::path properties = build.workDir / "gradle" / "workspaces" / "androidstudio" / "gradle.properties";
     const std::string written = TestTempDir::read(properties);
     EXPECT_NE(written.find("org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"), std::string::npos) << "the exported project's constant: " << written;

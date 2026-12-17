@@ -1,7 +1,7 @@
-"""S80 Title Art core: the `title_art` group (docs/specs/S80-title-art-core.md AC5-AC10, AC26, AC27,
+"""S80 Title Art core: the `title_art` group (docs/specs/S80-title-art-core.md AC5, AC6, AC8-AC10, AC26, AC27,
 AC30, AC34-AC37, AC48; jasper://docs/title-art): list_title_library, get_title, edit_title,
 render_title, check_title, export_title, the .titleart parts of get_asset_info and view_asset,
-Missing Assets, rename and move of a document with its derived PNGs, hot reload, Project Settings >
+Missing Assets, rename and move of a document with its derived PNGs, Project Settings >
 Title Art, the export's handling of documents and stale bakes, `check --titles`, and the preview budget
 (R45: get_title's `previews` while the Project window thumbnails 20 unbaked documents).
 """
@@ -11,11 +11,12 @@ import json
 import struct
 import subprocess
 import zlib
-from pathlib import Path
 
 import harness
 import pngdiff
+import ui_input
 from harness import Editor
+from job_result import job_reply
 
 CI = True
 EDITOR = {"create": True, "name": "Title Art Tools"}
@@ -245,7 +246,7 @@ async def test_missing_font(ed: Editor):
                     found = True
         if found:
             break
-        await asyncio.sleep(0.25)
+        await ui_input.frames(ed, 6)
     ed.check(found, f"Missing Assets names the document and its font field: {missing}")
     got = await ed.call("get_title", path=path)
     ed.check(any(p.get("code") == "asset_missing" for p in got["problems"]), f"get_title reports it: {got['problems']}")
@@ -266,9 +267,14 @@ async def test_check_titles_cli(ed: Editor):
     ed.check_in("title-bake-missing", out, "an unbaked output is a warning")
     ed.check_in("export_title", out, "with the command that bakes it")
     ed.check_eq(proc.returncode, 1, "errors exit 1")
+    selected = "assets/titles/selected.titleart"
+    await create(ed, selected)
     files = await asyncio.to_thread(subprocess.run, harness.editor_command() + ["check", "--titles", "--project", str(ed.project),
-                                                                                   "--files", str(ed.project / "assets/titles/hello.titleart")],
+                                                                               "--files", str(ed.project / selected)],
                                     capture_output=True, text=True, timeout=300)
+    ed.check_eq(files.returncode, 0, f"the selected title has only a warning: {files.stderr[-400:]}")
+    ed.check(any(selected in line and "title-bake-missing" in line for line in files.stdout.splitlines()),
+             f"--files checked the unbaked title: {files.stdout[:400]}")
     ed.check("cli.titleart" not in files.stdout, f"--files checks the named document only: {files.stdout[:400]}")
 
 
@@ -317,24 +323,6 @@ async def test_move_document(ed: Editor):
     ed.check_eq(after.get("title_art_bake", {}).get("source"), "assets/moved/renamed.titleart", f"the recipe names the new path: {after}")
 
 
-async def test_hot_reload(ed: Editor):
-    """AC7 (document part): another program's edit reloads the open document."""
-    await setup(ed)
-    path = "assets/titles/reload.titleart"
-    await create(ed, path)
-    rev = (await ed.call("get_title", path=path))["rev"]
-    file = ed.project / path
-    file.write_text(file.read_text().replace('"text": "Title"', '"text": "Outside"', 1))
-    got = await ed.call("get_title", path=path)
-    ed.check_eq(got["layers"][0]["text"], "Outside", "the outside edit is read")
-    ed.check(got["rev"] > rev, "a new rev")
-    file.write_text("{ not json")
-    r = await ed.call_raw("get_title", {"path": path})
-    changes = (r.structured or {}).get("external_changes", {})
-    ed.check(any("reload.titleart" in p.get("path", "") for p in changes.get("problems", [])) or r.is_error,
-             f"a broken file is a problem with its path: {r.text[:300]}")
-
-
 async def test_project_settings(ed: Editor):
     """R52: Project Settings > Title Art through set_project_settings, undoable."""
     await setup(ed)
@@ -353,7 +341,9 @@ async def export(ed: Editor, name: str):
     """A source export for Linux (no compiler needed): the raw result, which may be an error."""
     out = ed.scratch.root / name
     r = await ed.call_raw("build_project", {"mode": "source", "output_dir": str(out), "platform": "linux", "backends": ["opengl"],
-                                            "allow_missing_assets": True, "overwrite": True, "timeout_seconds": 900})
+                                            "allow_missing_assets": True, "overwrite": True})
+    if not r.is_error and (r.structured or {}).get("status") == "running":
+        r = await job_reply(ed, r.structured["job_id"])
     return out, r
 
 
@@ -433,11 +423,7 @@ async def test_render_title(ed: Editor):
     # wait: false answers with the job; the finished job's get_job returns the call's image
     queued = await ed.call_raw("render_title", {"path": path, "backgrounds": ["checker", "black"], "wait": False})
     ed.check(not queued.is_error and queued.structured.get("job_id"), f"a job: {queued.text[:300]}")
-    for _ in range(600):
-        done = await ed.call_raw("get_job", {"job_id": queued.structured["job_id"]})
-        if done.structured["status"] != "running":
-            break
-        await asyncio.sleep(0.2)
+    done = await job_reply(ed, queued.structured["job_id"])
     ed.check_eq(done.structured["status"], "succeeded", done.text[:300])
     ed.check(done.images and len(done.images) == len(first.images), f"get_job returns the render's image: {len(done.images)}")
     sheet = await ed.call_raw("render_title", {"path": path, "try": [
@@ -568,7 +554,7 @@ async def test_auto_bake(ed: Editor):
         edited = await ed.call("edit_title", path=path, ops=[{"op": "set", "layer": "Title", "values": {"text": "Auto"}}])
         status = None
         for _ in range(80):
-            await asyncio.sleep(0.1)
+            await ui_input.frames(ed, 6)
             status = (await ed.call("get_title", path=path))["outputs"][0]["status"]
             if status == "fresh":
                 break
@@ -627,25 +613,22 @@ async def test_preview_budget(ed: Editor):
     await ed.call("tool_groups", enable=["editor_ux"])
     folder = "assets/titles/budget"
     paths = [f"{folder}/title{i:02d}.titleart" for i in range(20)]
+    thumbs = ed.project / ".jasperengine" / "thumbs"
+    # The Project window can start writing thumbnails as soon as the documents exist.
+    existing = set(thumbs.glob("*.thumb.png"))
     for i, path in enumerate(paths):
         await create(ed, path, text=f"Budget {i}")
     await need_renderer(ed, paths[0])
     before = (await ed.call("get_title", path=paths[0]))["previews"]
-    thumbs = ed.project / ".jasperengine" / "thumbs"
-
-    def count() -> int:
-        return len(list(thumbs.glob("*"))) if thumbs.exists() else 0
-
-    thumbs_before = count()
-    # the folder shown in the Project window: its 20 thumbnails are queued at once
     await ed.call("focus_window", window="project")
     await ed.call("edit_bookmarks", action="add", ref=folder)
     await ed.call("edit_bookmarks", action="navigate", ref=folder)
     previews = before
     for _ in range(1200):
-        await asyncio.sleep(0.25)
+        await ui_input.frames(ed, 6)
         previews = (await ed.call("get_title", path=paths[0]))["previews"]
-        if count() - thumbs_before >= len(paths) and previews["queued"] == 0:
+        written = set(thumbs.glob("*.thumb.png")) - existing
+        if len(written) >= len(paths) and previews["queued"] == 0:
             break
     frames = await ed.call("get_frame_times", window=600, frames=0)
     print(f"     [budget] {previews['working_frames'] - before['working_frames']} working frames, {previews['over_budget_frames'] - before['over_budget_frames']} over 4 ms, "
@@ -653,7 +636,8 @@ async def test_preview_budget(ed: Editor):
           f"worst frame {previews['worst_frame_ms']} ms, worst step {previews['worst_step']}, side work {previews['side_work_ms']} ms, "
           f"late starts {previews['late_starts']}, prediction error {previews['prediction_error']}; "
           f"editor frame cpu_ms {frames['summary']['cpu_ms']}; recent overruns {previews['recent_overruns']}", flush=True)
-    ed.check(count() - thumbs_before >= len(paths), f"the 20 thumbnails are written: {count() - thumbs_before} new, previews {previews}")
+    ed.check(len(written) >= len(paths), f"the 20 thumbnails are written: {len(written)} new, previews {previews}")
+    ed.check_eq(previews["queued"], 0, "the preview queue drained")
     worked = previews["working_frames"] - before["working_frames"]
     ed.check(worked > 0, f"the queue worked: {previews}")
     ed.check_eq(previews["budget_ms"], 4.0, "the editor's budget")

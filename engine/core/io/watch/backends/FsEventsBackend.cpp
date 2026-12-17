@@ -7,6 +7,9 @@
 // and the drain on stop follow OpenEngine's FileWatcher::StartChangeSignal (MIT, NOTICE.md).
 
 #include "Backends.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../../../tests/core/support/AsyncReceipts.h"
+#endif
 
 #if defined(JASPERENGINE_WATCH_FSEVENTS)
 
@@ -41,8 +44,10 @@ namespace {
     // most, over 900 streams on macOS 26), and how many streams it tries
     constexpr std::chrono::milliseconds START_LIVE_TIMEOUT{1500};
     constexpr int START_ATTEMPTS = 3;
+#ifdef JASPERENGINE_TEST_RECEIPTS
     // setFsEventsDeadStreamsForTesting: how many of the next streams report nothing
     std::atomic<int> deadStreamsForTesting{0};
+#endif
     // how often a barrier asks fseventsd again for what it holds (FSEventStreamFlushAsync, which has no
     // effect on macOS 26.2: there the marker comes at the stream's latency)
     constexpr std::chrono::milliseconds FLUSH_ASK{2};
@@ -78,7 +83,10 @@ namespace jasperengine::watch {
         WatchSink* sink = nullptr;
         FSEventStreamRef stream = nullptr;
         dispatch_queue_t queue = nullptr;
+#ifdef JASPERENGINE_TEST_RECEIPTS
         bool deadForTesting = false;
+        bool holdMarker = false;  // markerMutex
+#endif
         // held by start, flush and stop: the stream is not closed under a flush that uses it
         std::mutex flushMutex;
         // the barrier (flush, start): the markers of the barrier in progress are those numbered
@@ -136,6 +144,7 @@ bool FsEventsBackend::start(const fs::path& rootIn, WatchSink& sinkIn, std::stri
 }
 
 bool FsEventsBackend::openStream(std::string& error) {
+#ifdef JASPERENGINE_TEST_RECEIPTS
     deadForTesting = false;
     for (int dead = deadStreamsForTesting.load(); dead > 0;) {
         if (deadStreamsForTesting.compare_exchange_weak(dead, dead - 1)) {
@@ -143,6 +152,7 @@ bool FsEventsBackend::openStream(std::string& error) {
             break;
         }
     }
+#endif
     CFStringRef path = CFStringCreateWithCString(nullptr, realRoot.c_str(), kCFStringEncodingUTF8);
     if (!path) {
         error = "the project path is not valid UTF-8";
@@ -194,6 +204,9 @@ void FsEventsBackend::stop() {
         stopping = true;
     }
     markerSeenCv.notify_all();
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    test::WatchFlush::onStop();
+#endif
     std::lock_guard<std::mutex> lock(flushMutex);
     closeStream();
     std::lock_guard<std::mutex> markerLock(markerMutex);
@@ -224,7 +237,9 @@ void FsEventsBackend::callback(ConstFSEventStreamRef, void* info, size_t count, 
 }
 
 void FsEventsBackend::handle(size_t count, const char* const* paths, const FSEventStreamEventFlags* flags) {
+#ifdef JASPERENGINE_TEST_RECEIPTS
     if (deadForTesting) return;
+#endif
     std::vector<RawEvent> events;
     bool rootChanged = false;
     uint64_t marker = 0;
@@ -282,6 +297,9 @@ void FsEventsBackend::markerDelivered(uint64_t generation) {
     std::lock_guard<std::mutex> lock(markerMutex);
     // a barrier that gave up meanwhile does not count for the next one
     if (markerFloor == 0 || generation < markerFloor) return;
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    if (holdMarker) return;
+#endif
     markerSeen = true;
     markerSeenCv.notify_all();
 }
@@ -315,6 +333,9 @@ bool FsEventsBackend::barrier(std::chrono::steady_clock::time_point deadline) {
         std::lock_guard<std::mutex> lock(markerMutex);
         markerFloor = markerGeneration + 1;
         markerSeen = false;
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        holdMarker = test::watchHooks().flush != nullptr;
+#endif
     }
     std::vector<fs::path> written;
     fs::path path = writeMarker();
@@ -335,7 +356,20 @@ bool FsEventsBackend::barrier(std::chrono::steady_clock::time_point deadline) {
         const auto now = std::chrono::steady_clock::now();
         {
             std::unique_lock<std::mutex> lock(markerMutex);
-            markerSeenCv.wait_until(lock, std::min(deadline, now + FLUSH_ASK), [this]() { return markerSeen || stopping; });
+            markerSeenCv.wait_until(lock, std::min(deadline, now + FLUSH_ASK), [this]() {
+#ifdef JASPERENGINE_TEST_RECEIPTS
+                // The caller still owns markerMutex. stop() cannot set stopping until
+                // the condition variable has released that lock to wait for the marker.
+                if (auto* overlap = test::watchHooks().flush) {
+                    if (stopping) overlap->resumed.set();
+                    else if (!markerSeen) {
+                        overlap->held = true;
+                        overlap->ready.set();
+                    }
+                }
+#endif
+                return markerSeen || stopping;
+            });
             if (markerSeen || stopping || std::chrono::steady_clock::now() >= deadline) {
                 seen = markerSeen;
                 markerFloor = 0;
@@ -370,9 +404,11 @@ std::unique_ptr<FileWatcher> createFsEventsBackend() {
     return std::make_unique<FsEventsBackend>();
 }
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
 void setFsEventsDeadStreamsForTesting(int count) {
     deadStreamsForTesting = count;
 }
+#endif
 
 }  // namespace jasperengine::watch
 

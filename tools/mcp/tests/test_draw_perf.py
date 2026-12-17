@@ -39,7 +39,8 @@ async def test_directional_only_variant(ed: Editor):
 
     # the general variant stays until the scene loads again: lights coming and going reload nothing
     await ed.call("delete_entities", entities=[lamp])
-    await ed.call("wait", frames=10)
+    # Let the renderer draw without the point light before reading the variant.
+    await ed.call("wait", frames=2)
     v = await ed.call("get_material_variant", entity=box)
     ed.check(v.get("directional_only") is False, f"the point light gone: still the general Lit: {v}")
 

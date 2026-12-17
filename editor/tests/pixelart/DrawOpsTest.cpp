@@ -8,6 +8,7 @@
 
 #include "pixelart/draw/DrawPrimitives.h"
 #include "pixelart/lint/PixelLint.h"
+#include "support/EditorTestSupport.h"
 
 #include <chrono>
 
@@ -170,7 +171,9 @@ TEST(DrawOps, HugeRectsClipToTheCanvasQuickly) {
     const auto start = std::chrono::steady_clock::now();
     S47_APPLY(sprite, json::array({{{"op", "rect"}, {"rect", {0, 0, 2000000000, 2000000000}}, {"color", 1}, {"fill", true}},
                                    {{"op", "rect"}, {"rect", {-5, 2, 2000000000, 1}}, {"color", 2}, {"thickness", 16}}}));
-    EXPECT_LT(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), 2.0);
+    if (const double slack = jasperengine::editor::test::perfSlack(); slack > 0.0) {
+        EXPECT_LT(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), 2.0 * slack);
+    }
     EXPECT_EQ(s47test::canvasRows(sprite)[1], "1111");
     EXPECT_EQ(s47test::canvasRows(sprite)[2], "2222");
     // clipped, so a far-out shape neither hangs nor draws

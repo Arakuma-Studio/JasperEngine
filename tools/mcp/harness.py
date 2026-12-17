@@ -55,12 +55,14 @@ import contextlib
 import json
 import os
 import re
+import selectors
 import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -353,21 +355,15 @@ class Xvfb:
             os.close(w)
         deadline = time.monotonic() + timeout
         buf = b""
-        os.set_blocking(r, False)
         try:
-            while not buf.endswith(b"\n"):
-                if time.monotonic() > deadline or self.proc.poll() is not None:
-                    self.stop()
-                    raise HarnessError("Xvfb did not report a display number")
-                try:
-                    chunk = os.read(r, 64)
-                except BlockingIOError:
-                    time.sleep(0.02)
-                    continue
-                if not chunk:
-                    time.sleep(0.02)
-                    continue
-                buf += chunk
+            with selectors.DefaultSelector() as selector:
+                selector.register(r, selectors.EVENT_READ)
+                while not buf.endswith(b"\n"):
+                    readable = selector.select(deadline - time.monotonic())
+                    if not readable or not (chunk := os.read(r, 64)) or self.proc.poll() is not None:
+                        self.stop()
+                        raise HarnessError("Xvfb did not report a display number")
+                    buf += chunk
         finally:
             os.close(r)
         self.display = ":" + buf.decode().strip()
@@ -952,6 +948,7 @@ class Editor:
     ui_probe  the editor writes the rectangles of the widgets it names (editor/util/UIProbe.h), read
               by ui_items() / ui_rect(): UI tests click widgets wherever the layout puts them
     open_last start without --project: the editor opens the copy as settings.yaml's last project
+    stderr_events  observe lines from the local editor without waking it
     """
 
     def __init__(self, project: str | Path | None = None, *, create: bool = False, name: str = "Scratch",
@@ -960,7 +957,8 @@ class Editor:
                  extra_args: list[str] | None = None, env: dict[str, str] | None = None,
                  settings: dict[str, Any] | None = None, startup_timeout: float = 180.0,
                  call_timeout: float = 300.0, keep: bool | None = None, label: str = "",
-                 scratch_prefix: str | None = None, ui_probe: bool = False, open_last: bool = False):
+                 scratch_prefix: str | None = None, ui_probe: bool = False, open_last: bool = False,
+                 stderr_events: bool = False):
         if url is None and project is None and not create and os.environ.get("JASPER_MCP_URL"):
             url = os.environ["JASPER_MCP_URL"]
         if fake is None:
@@ -984,6 +982,7 @@ class Editor:
         self.scratch_prefix = scratch_prefix
         self.ui_probe = ui_probe
         self.open_last = open_last
+        self.stderr_events = asyncio.Event() if stderr_events else None
 
         self.scratch: Scratch | None = None
         self.session: ClientSession | None = None
@@ -1062,10 +1061,13 @@ class Editor:
             self.argv = argv
             self._stderr_file = open(self.scratch.stderr_log, "w", buffering=1)
             params = StdioServerParameters(command=argv[0], args=argv[1:], env=env, cwd=str(cwd))
+            errlog = self._stderr_file
+            if self.stderr_events is not None:
+                errlog = self._stack.enter_context(self._observe_stderr())
             spawned: list = []
             token = _spawn_sink.set(spawned)
             try:
-                streams = await self._stack.enter_async_context(stdio_client(params, errlog=self._stderr_file))
+                streams = await self._stack.enter_async_context(stdio_client(params, errlog=errlog))
             finally:
                 _spawn_sink.reset(token)
             self._process = spawned[0] if spawned else None
@@ -1308,12 +1310,20 @@ class Editor:
 
     async def ui_rect(self, name: str, timeout: float = 10.0) -> list[float] | None:
         """A widget's rectangle once the editor draws it whole (None after timeout seconds)."""
-        deadline = time.monotonic() + timeout
-        while True:
-            rect = self.ui_items().get(name)
-            if rect or time.monotonic() > deadline:
-                return rect
-            await asyncio.sleep(0.1)
+        from ui_input import frames
+
+        async def drawn():
+            while not (rect := self.ui_items().get(name)):
+                await frames(self)
+            return rect
+
+        drawing = asyncio.create_task(drawn())
+        try:
+            return await asyncio.wait_for(drawing, timeout)
+        except asyncio.TimeoutError:
+            if not drawing.cancelled():
+                raise  # a failed editor call, not the widget's deadline
+            return self.ui_items().get(name)
 
     async def console_since(self, since: Any = "last", **args: Any) -> list[dict]:
         """Console entries newer than `since` (a cursor). "last" (default) continues from the previous
@@ -1373,10 +1383,8 @@ class Editor:
         process = self._process
         if process is not None and process.returncode is None and not timed_out:
             # the closed pipe comes before the event loop reaps the process
-            for _ in range(30):
-                await asyncio.sleep(0.1)
-                if process.returncode is not None:
-                    break
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(process.wait(), 3.0)
         took = f" ({seconds:.1f} s in flight)" if seconds is not None else ""
         if timed_out:
             head = f"the editor did not answer {what} within {timeout:.0f} s"
@@ -1409,6 +1417,43 @@ class Editor:
                 self._stderr_file.flush()
         text = self.scratch.stderr_log.read_text(errors="replace")
         return "\n".join(text.splitlines()[-lines:])
+
+    @contextlib.contextmanager
+    def _observe_stderr(self):
+        # Entered before the stdio client, so the editor exits before the writer closes.
+        loop = asyncio.get_running_loop()
+        reader, writer = os.pipe()
+        end = b"\0end of editor stderr\n"
+
+        def tee():
+            with os.fdopen(reader, "rb") as stream:
+                for line in stream:
+                    if line.endswith(end):
+                        self._stderr_file.buffer.write(line[:-len(end)])
+                        return
+                    self._stderr_file.buffer.write(line)
+                    self._stderr_file.flush()
+                    loop.call_soon_threadsafe(self.stderr_events.set)
+
+        worker = threading.Thread(target=tee)
+        worker.start()
+        try:
+            with os.fdopen(writer, "wb") as target:
+                try:
+                    yield target
+                finally:
+                    # A launched child may still hold a writer after the editor exits.
+                    target.write(end)
+        finally:
+            worker.join()
+
+    async def wait_for_stderr(self, ready):
+        """Check the whole log after each change. Arm before reading to catch a concurrent write."""
+        while True:
+            self.stderr_events.clear()
+            if ready(self.stderr_text()):
+                return
+            await self.stderr_events.wait()
 
     def stderr_text(self) -> str:
         if not self.scratch or not self.scratch.stderr_log.exists():
@@ -1519,6 +1564,7 @@ class RawEditor:
             *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=self._stderr,
             env=env, cwd=str(cwd), start_new_session=True, limit=64 * 1024 * 1024)
         self._reader = asyncio.create_task(self._read())
+        self._reader.add_done_callback(lambda _: self._new.set())
         return self
 
     async def _read(self) -> None:
@@ -1537,7 +1583,6 @@ class RawEditor:
             except ValueError:
                 self.bad_lines.append(text)
             self._new.set()
-        self._new.set()
 
     def send(self, msg: dict | str) -> None:
         data = msg if isinstance(msg, str) else json.dumps(msg)
@@ -1551,7 +1596,8 @@ class RawEditor:
             for m in self.messages:
                 if m.get("id") == id and ("result" in m or "error" in m):
                     return m
-            if self.proc.stdout.at_eof() and self._reader.done():
+            if self._reader.done():
+                self._reader.result()  # propagate a read error before diagnosing a clean EOF
                 # the closed pipe comes before the exit status: give it a moment
                 with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(self.proc.wait(), 3.0)
@@ -1561,7 +1607,7 @@ class RawEditor:
                 raise HarnessError(f"no response to id {id} within {timeout}s: {self.exit_state()}\n{self.stderr_tail()}")
             self._new.clear()
             with contextlib.suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(self._new.wait(), min(left, 1.0))
+                await asyncio.wait_for(self._new.wait(), left)
 
     async def initialize(self, version: str = "2025-11-25", id: Any = 1, timeout: float = 180.0) -> dict:
         self.send({"jsonrpc": "2.0", "id": id, "method": "initialize", "params": {

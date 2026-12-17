@@ -51,8 +51,8 @@ return RecordedUiClock
 """
 
 
-def centre(png: bytes, channel: int, first_row: int) -> float:
-    width, height, rgba = pngdiff.decode(png)
+def centre(image: tuple[int, int, bytearray], channel: int, first_row: int) -> float:
+    width, height, rgba = image
     xs = []
     for y in range(first_row, min(height, first_row + 8)):
         for x in range(width):
@@ -88,12 +88,14 @@ async def test_recorded_css_and_anime_clocks_repeat_at_exact_steps(ed: Editor):
         ed.check_eq(len(files), 16)
         frames = [path.read_bytes() for path in files]
         recordings.append(frames)
+        steps = (1, 3, 9, 15)
+        decoded = {i: pngdiff.decode(frames[i]) for i in (0, *steps)}
         for channel, top in ((0, 8), (1, 40), (2, 72), (3, 104), (4, 120)):
-            first = centre(frames[0], channel, top)
+            first = centre(decoded[0], channel, top)
             ed.check(first >= 0, f"clock {channel} marker exists")
             ed.check(abs(first - 7.5) <= 0.6, f"clock {channel} starts at its initial value in frame zero: {first}")
-            for index in (1, 3, 9, 15):
-                position = centre(frames[index], channel, top)
+            for index in steps:
+                position = centre(decoded[index], channel, top)
                 ed.check(abs(position - first - index) <= 0.6,
                          f"clock {channel}, frame {index}: moved {position - first}, expected {index}")
     ed.check_eq(sum(a == b for a, b in zip(*recordings)), 16,
@@ -125,10 +127,10 @@ async def test_recorded_css_and_anime_clocks_repeat_at_exact_steps(ed: Editor):
         ed.check_eq(owned_state["status"], "succeeded", "the recorder completes under MCP auto-pause without advancing calls")
         result = owned_state["result"]
         by_frame = {int(Path(path).stem.rsplit("_", 1)[1]): Path(path).read_bytes() for path in result["files"]}
-        first = centre(by_frame[0], 2, 72)
+        first = centre(pngdiff.decode(by_frame[0]), 2, 72)
         ed.check(first >= 0, "the game-clock marker exists in the ownership take")
         for index in (3, 9, 15):
-            position = centre(by_frame[index], 2, 72)
+            position = centre(pngdiff.decode(by_frame[index]), 2, 72)
             ed.check(abs(position - first - index) <= 0.6,
                      f"recorder fps=30 owns GAME despite MCP fps=60, frame {index}: moved {position - first}")
         ed.check_eq(result["frames"], 64, "the ownership take records every requested frame")
@@ -139,16 +141,17 @@ async def test_recorded_css_and_anime_clocks_repeat_at_exact_steps(ed: Editor):
         after_capture = await ed.call("get_play_state")
         ed.check_eq(after_capture["state"], "playing", "the ownership take leaves Play running")
         ed.check(after_capture["time"]["held"], "MCP auto-pause resumes after capture releases its clock")
+
+        # Advance the running UI clock by two seconds before creating the unrelated
+        # animation. Only the epoch matters here, so use coarse fixed steps.
+        await ed.call("play", action="set", fixed_fps=4, auto_pause=False)
+        await ed.call("wait", game_seconds=2.0)
     finally:
         if owned_job and (owned_state is None or owned_state["status"] in ("running", "pending")):
             await ed.call("cancel_job", job_id=owned_job)
         await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
 
-    # Establish a nonzero UI epoch before creating an unrelated animation. A fresh take
-    # must not reset that process-wide clock and leave this context behind its old origin.
-    await ed.call("play", action="start", scene=scene, fixed_fps=30, auto_pause=False)
-    await ed.call("wait", frames=60)
-    await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+    # A fresh take must not reset the shared clock and leave this context behind its old origin.
     unrelated = (await ed.call("create_scene", name="UnrelatedUi", type="UI", path="scenes/UnrelatedUi"))["scene"]["id"]
     await ed.call("write_file", path="assets/ui/unrelated.html", content="""<html><head><style>
         #probe { position:absolute; top:0; left:100px; width:8px; height:8px;
@@ -206,7 +209,7 @@ async def test_recorded_css_and_anime_clocks_repeat_at_exact_steps(ed: Editor):
         ed.check_eq(result["frames"], 16, "a paused-Play take records every requested frame")
         ed.check_eq(len(result["files"]), 16, "a paused-Play take saves every requested frame")
         frames = [Path(path).read_bytes() for path in result["files"]]
-        ed.check(centre(frames[-1], 0, 8) - centre(frames[0], 0, 8) >= 14.0,
+        ed.check(centre(pngdiff.decode(frames[-1]), 0, 8) - centre(pngdiff.decode(frames[0]), 0, 8) >= 14.0,
                  "paused Play records a moving CSS UI rather than a frozen clock")
     finally:
         await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)

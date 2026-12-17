@@ -304,11 +304,19 @@ TEST_F(TitleArtScenesGpu, Deterministic) {
 // by up to 128/255.
 TEST_F(TitleArtScenesGpuSlow, ElementVariantsDrawTheWholeProgram) {
     for (uint32_t path : {0u, TITLE_ART_TEST_NO_FLOAT_TARGETS | TITLE_ART_TEST_NO_R16F | TITLE_ART_TEST_NO_RGBA32F}) {
+        // Keep the compiled programs, but never let a cached image answer either side.
+        auto renderer = makeRenderer();
+        RenderRequest request;
+        request.assets = &assets();
         for (const auto& [name, face] : materialCases()) {
             SCOPED_TRACE(name + (path ? " (rgba8)" : ""));
-            auto doc = materialDoc(face);
-            const Pixels variant = titleArtScenesRenderScene(doc, path);
-            const Pixels whole = titleArtScenesRenderScene(doc, path | TITLE_ART_TEST_ELEMENT_WHOLE);
+            request.doc = materialDoc(face);
+            request.testFlags = path;
+            const Pixels variant = render(*renderer, request);
+            renderer->trim();
+            request.testFlags |= TITLE_ART_TEST_ELEMENT_WHOLE;
+            const Pixels whole = render(*renderer, request);
+            renderer->trim();
             const Difference d = compare(variant, whole, 1.0);
             std::printf("[ variant ] %-28s %s max %.2f, mean %.4f\n", name.c_str(), path ? "rgba8" : "float", d.max, d.mean);
             EXPECT_LE(d.max, 1.0) << "max " << d.max << ", mean " << d.mean;

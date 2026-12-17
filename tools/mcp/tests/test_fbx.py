@@ -28,7 +28,9 @@ from pathlib import Path
 import yaml
 
 import harness
+import ui_input
 from harness import Editor, find_key, over_budget
+from job_result import wait_job
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_build_method import RUNTIME, runtime_archive  # noqa: E402
@@ -59,15 +61,15 @@ def write_png(path: Path, size: int = 4) -> None:
     path.write_bytes(png)
 
 
-async def wait_until(ed: Editor, what: str, probe, timeout: float = 30.0):
-    deadline = time.monotonic() + timeout
-    while True:
+async def wait_until(ed: Editor, what: str, probe):
+    # Reloads land on later editor frames, even after the import job finishes.
+    for update in range(601):
+        if update:
+            await ui_input.frames(ed)
         value = await probe()
         if value:
             return value
-        if time.monotonic() > deadline:
-            ed.fail(f"timed out waiting for {what}")
-        await asyncio.sleep(0.5)
+    ed.fail(f"still waiting for {what} after 600 editor updates")
 
 
 async def test_import_files_converts_the_fbx(ed: Editor):
@@ -137,7 +139,7 @@ async def test_set_model_loads_the_fbx(ed: Editor):
         return info if not info["loading"] else None
 
     r = await wait_until(ed, "the set model to finish loading", rig_loaded)
-    ed.check(not r["loading"], "loaded")
+    ed.check(r["loading"] is False, f"expected a completed load: {r!r}")
     ed.check(len(r["meshes"]) >= 1, f"{r!r}")
     ed.check_eq(r["bone_count"], 2, f"{r!r}")
     ed.check_eq(len(r["animations"]), 1, f"{r!r}")
@@ -322,7 +324,14 @@ async def test_tools_answer_during_import():
         # a model whose FBX was never imported: the call waits for the import, the others do not wait for it
         create = asyncio.ensure_future(ed.call("create_entity", scene=sid, type="model", name="D",
                                                model=f"{IMPORTS['models']}/d.fbx", select=False, timeout=300))
-        await asyncio.sleep(0.5)
+
+        async def pending():
+            status = await ed.call("editor_status")
+            ed.check(not create.done(), "create_entity must wait for D's import")
+            # The only other call is create_entity. Its wait and the import must overlap.
+            return status["waiting_calls"] and import_job(status)
+
+        await wait_until(ed, "create_entity to wait on the model import", pending)
         for tool, args in (("editor_status", {}), ("get_scene_tree", {"scene": sid}), ("read_console", {"limit": 20})):
             started = time.monotonic()
             await ed.call(tool, **args)
@@ -334,9 +343,12 @@ async def test_tools_answer_during_import():
         ed.check(job is not None and job["done"] < job["total"], f"the import job runs: {raw.value['jobs']}")
         ed.check_in("Importing models:", raw.text, "the status text names the import")
 
-        await wait_until(ed, "the scene's models to appear once imported", lambda: import_models_loaded(ed, sid), timeout=120.0)
+        # D's reply covers the slow conversion without repeatedly querying the scene.
         created = await create
         ed.check("entity" in created, f"{created!r}")
+        finished = await wait_job(ed, job)
+        ed.check_eq(finished["status"], "succeeded", str(finished))
+        await wait_until(ed, "the scene's models to appear once imported", lambda: import_models_loaded(ed, sid))
 
         # create_entity answers once D's own load is done; the reload its import queued runs on a later
         # frame, and get_model_info says loading until then
@@ -360,11 +372,16 @@ async def test_pending_import_logs_no_error():
 
         async def loaded():
             job = import_job(await ed.call("editor_status"))
+            # Read pending models too. Let the import finish before counting reload frames.
+            ready = await import_models_loaded(ed, sid)
             if job:
                 jobs.append(job)
-            return await import_models_loaded(ed, sid)
+                finished = await wait_job(ed, job)
+                ed.check_eq(finished["status"], "succeeded", str(finished))
+                return False  # Recheck on the next frame after the import lands.
+            return ready
 
-        await wait_until(ed, "the scene's models to appear once imported", loaded, timeout=120.0)
+        await wait_until(ed, "the scene's models to appear once imported", loaded)
 
         args = {"since": cursor} if cursor is not None else {}
         problems = (await ed.call("read_console", only_problems=True, limit=1000, **args))["entries"]
@@ -412,9 +429,13 @@ async def test_play_during_first_import_logs_no_error():
               f"{info.get('shader_list_ms')}, scenes read {info.get('shader_list_scenes_read')}, shaders_complete "
               f"{info.get('shaders_complete')}, pending {info.get('shaders_pending_scenes')}, scenes {info.get('scenes')}")
         sid = (await ed.call("open_scene", scene=IMPORT_SCENE))["scene"]["id"]
-        await ed.call("play", action="start", scene=sid, timeout_seconds=300)
+        startup = await ed.call("play", action="start", scene=sid, timeout_seconds=300)
         try:
-            await wait_until(ed, "the scene's models to appear while playing", lambda: import_models_loaded(ed, sid), timeout=120.0)
+            # Play drains the imports during startup and can return a job while it does.
+            if "status" in startup:
+                finished = await wait_job(ed, startup)
+                ed.check_eq(finished["status"], "succeeded", str(finished))
+            await wait_until(ed, "the scene's models to appear while playing", lambda: import_models_loaded(ed, sid))
         finally:
             await ed.call("play", action="stop")
         args = {"since": cursor} if cursor is not None else {}

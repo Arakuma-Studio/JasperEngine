@@ -4,36 +4,18 @@ the loading count during an asset storm, and the Lua Jobs table.
 Starts from a brand-new project; the textures are written by the test (PNG, stdlib only).
 """
 
-import asyncio
 import os
-import struct
-import time
-import zlib
 
+import pngdiff
 from harness import Editor, find_key
 
 CI = True
-EDITOR = {"create": True, "name": "Jobs Memory Test"}
+HOLD = ".job-hold"
+EDITOR = {"create": True, "name": "Jobs Memory Test", "env": {"JASPER_TEST_JOB_HOLD": HOLD}}
 TIMEOUT = 900
 
 TEXTURES = 40
 SIZE = 512
-
-
-def png(width: int, height: int, seed: int) -> bytes:
-    """An RGBA PNG with a pattern that does not compress to nothing (decoding takes time)."""
-    rows = bytearray()
-    for y in range(height):
-        rows.append(0)
-        for x in range(width):
-            v = (x * 31 + y * 17 + seed * 97 + ((x * y) >> 3)) & 0xFF
-            rows += bytes((v, (v * 7 + seed) & 0xFF, (x ^ y ^ seed) & 0xFF, 255))
-
-    def chunk(kind: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
-
-    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b"")
 
 
 def default_workers() -> int:
@@ -91,7 +73,8 @@ async def setup_textures(ed: Editor) -> list[str]:
     folder.mkdir(parents=True, exist_ok=True)
     paths = []
     for k in range(TEXTURES):
-        (folder / f"storm{k:02d}.png").write_bytes(png(SIZE, SIZE, k))
+        pixels = bytes((k, 2 * k, 3 * k, 255)) * (SIZE * SIZE)
+        (folder / f"storm{k:02d}.png").write_bytes(pngdiff.encode(SIZE, SIZE, pixels))
         paths.append(f"assets/storm/storm{k:02d}.png")
     await ed.call("sync_files")
     return paths
@@ -100,89 +83,79 @@ async def setup_textures(ed: Editor) -> list[str]:
 async def test_loading_count_never_idle_mid_decode(ed: Editor):
     """40 textures load asynchronously: Engine.getQueuedResourceCount() never reads 0 while a
     load is in progress, and get_memory_stats reports the GPU textures afterwards."""
+    # Let project creation finish before writing fixtures when this test runs alone.
+    made = await ed.call("create_scene", name="Storm", type="3D", path="scenes/Storm")
+    scene = made["scene"]["id"]
     paths = await setup_textures(ed)
-    # their cooks first (S14: the editor cooks new textures on the Background lane, and a raw load
-    # asks for one): during the storm every Background body is then an asset load, of the cooks.
-    # Uncompressed (RGBA8 + Zstandard): their loads decode enough for the probe to see them
+    # Cook first so an on-demand texture cook cannot block a decode behind the held atlas.
     await ed.call("set_texture_import_settings", paths=paths, settings={"format": "RGBA8"}, platform="desktop")
     cooked = await ed.call("reimport_textures", paths=paths, platforms=["desktop"], wait=True, timeout_s=600)
     ed.check(not cooked["timed_out"], "the storm textures cooked")
-    made = await ed.call("create_scene", name="Storm", type="3D", path="scenes/Storm")
-    scene = made["scene"]["id"]
     calls = []
     for k, path in enumerate(paths):
         calls.append(("create_entity", {"scene": scene, "type": "box", "name": f"Box{k}",
                                         "position": [k % 8 * 1.5, 0, k // 8 * 1.5]}))
     created = await ed.batch(calls)
     ids = [find_key(r, "entity_id", "id") for r in created["results"]]
-    ed.check(all(i is not None for i in ids), f"entity ids: {created}")
+    ed.check(len(ids) == TEXTURES and all(i is not None for i in ids), f"entity ids: {created}")
     probe = ("local before = Jobs.getRunningCount(JobLane.Background) "
              "local queued = Engine.getQueuedResourceCount() "
              "local active = ResourceProgress.getActiveBuildCount() "
              "local after = Jobs.getRunningCount(JobLane.Background) "
              "return {queued, active, before, after}")
-    # let the editor's own Background work (the Project window's thumbnails of the new files)
-    # finish first: during the storm every Background body is then an asset job
-    deadline = time.monotonic() + 120
-    quiet = 0
-    while time.monotonic() < deadline and quiet < 10:
-        queued, active, before, after = (await lua(ed, probe))[0]
-        quiet = quiet + 1 if queued == 0 and active == 0 and before == 0 and after == 0 else 0
-        await asyncio.sleep(0.05)
-    ed.check_eq(quiet, 10, "the editor went idle before the storm")
-
-    # every texture is requested at once: an asset storm on the Background lane. One asset job
-    # at a time (the gate's max): the 40 decodes take tens of probes, where 11 workers finish
-    # them within a frame of a loaded builder, before the first probe can see them. The first
-    # probe is the batch's last call, right after the requests.
+    # Finish the editor's own assets first. An empty atlas (no textures of its own) then
+    # occupies the only Background slot until we release it. Even the fastest decoder
+    # cannot finish a storm texture before the Lua probe sees its queued load.
+    await ed.screenshot("scene", max_width=64)
+    hold = ed.project / HOLD
     await lua(ed, "Engine.setMaxResourceLoadingThreads(1) return true")
     try:
+        hold.touch()
+        atlas = await ed.call("edit_sprite_atlas", path="assets/storm/hold.spriteatlas", create=True, output=True)
+        ed.check_eq(atlas["status"], "running", "the atlas holds a Background worker")
+        for _ in range(120):
+            state = await ed.call("get_job_system_stats", window_frames=1)
+            if state["asset_jobs"] == 1 and state["lanes"]["Background"]["running"] == 1:
+                break
+        else:
+            ed.fail(f"the atlas did not take the gate: {state}")
+        queued, initial, before, after = (await lua(ed, probe))[0]
+        ed.check(queued > 0 and before and after, "a running asset alone keeps the loading indicator on")
+
         storm = await ed.batch([("set_properties", {"scene": scene, "entity": eid,
                                                     "values": {"mesh": {"submeshes[0].material.baseColorTexture": path}}})
-                                for eid, path in zip(ids, paths)]
-                               + [("eval_lua", {"code": probe, "allow_edit_mode": True})])
-        ed.check_eq(storm.get("failed", 0), 0, f"the storm's calls: {str(storm)[:600]}")
-        first = find_key(storm["results"][-1], "values")
-        ed.check(first, f"the probe in the batch: {str(storm['results'][-1])[:300]}")
-        observe = await observe_storm(ed, probe, first[0])
-    finally:
-        await lua(ed, "Engine.setMaxResourceLoadingThreads(0) return true")
-    samples, busy, background, violations = observe
-    ed.check(not violations, f"getQueuedResourceCount read 0 while loads were running: {violations[:5]}")
-    ed.check(busy > 0, f"the storm was observed loading ({samples} samples)")
-    print(f"storm: {samples} samples, {busy} loading, {background} with Background bodies running")
+                                for eid, path in zip(ids, paths)])
+        ed.check_eq(storm["succeeded"], TEXTURES, f"the storm's calls: {str(storm)[:600]}")
+        for _ in range(120):
+            count, active, before, after = (await lua(ed, probe))[0]
+            if active > initial:
+                ed.check(count > queued and before and after, f"queued textures count too: {count} vs {queued}")
+                break
+        else:
+            ed.fail("no storm texture queued behind the running atlas")
 
+        hold.unlink()
+        # The held atlas proved the running case. After release the same lane also
+        # runs unrelated thumbnails, so follow the active resource builds themselves.
+        for _ in range(600):
+            count, active = await lua(ed, "return Engine.getQueuedResourceCount(), ResourceProgress.getActiveBuildCount()")
+            ed.check(count or not active, f"false idle with {active} active builds")
+            if not count:
+                break
+        else:
+            ed.fail(f"the storm never drained: {count} asset jobs, {active} active builds")
+    finally:
+        hold.unlink(missing_ok=True)
+        await lua(ed, "Engine.setMaxResourceLoadingThreads(0) return true")
+
+    # The last decode's GPU upload may not have been drawn yet.
+    await ed.screenshot("scene", max_width=64)
     stats = await ed.call("get_memory_stats", prefix="Texture")
-    gpu = [r for r in stats["records"] if r["residency"] == "Gpu"]
+    # Render targets alone can exceed the storm's entire texture budget.
+    gpu = [r for r in stats["records"] if r["residency"] == "Gpu" and r["name"] == "Texture.GPU"]
     ed.check(len(gpu) >= 1, f"a Gpu texture record: {stats['records']}")
     ed.check(sum(r["current"] for r in gpu) >= TEXTURES * SIZE * SIZE * 4 // 2, f"the textures are counted: {gpu}")
     ed.check(stats["totals"]["Gpu"] > 0, "Gpu total")
-
-
-async def observe_storm(ed: Editor, probe: str, first: list) -> tuple:
-    """Samples the loading counts until the storm is over: (samples, busy, background, violations)."""
-    deadline = time.monotonic() + 120
-    samples = 0
-    busy = 0
-    background = 0
-    violations = []
-    sample = first
-    while time.monotonic() < deadline:
-        if sample is None:
-            sample = (await lua(ed, probe))[0]
-        queued, active, before, after = sample
-        sample = None
-        samples += 1
-        busy += queued > 0
-        background += before > 0
-        # an asset load in progress (its build started and not finished, or its body running on
-        # a Background worker across the read) is counted
-        if queued == 0 and (active > 0 or (before > 0 and after > 0)):
-            violations.append((queued, active, before, after))
-        if queued == 0 and active == 0 and before == 0 and samples > 5:
-            break
-        await asyncio.sleep(0.01)
-    return samples, busy, background, violations
 
 
 async def test_lua_jobs_table(ed: Editor):
@@ -257,12 +230,12 @@ async def test_physics_runs_on_the_job_workers(ed: Editor):
     ids = [find_key(r, "entity_id", "id") for r in created["results"]]
     await ed.batch([("edit_colliders", {"scene": scene, "entity": eid, "body_type": "dynamic", "add": [{"shape": "box"}]})
                     for eid in ids])
-    await ed.call("play", action="start")
+    await ed.call("play", action="start", fixed_fps=60, auto_pause=True)
     try:
-        await ed.call("wait", seconds=2)
+        await ed.call("wait", frames=2)
         _, during = editor_threads(ed)
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
     ed.check(not any("jolt" in n.lower() for n in during), f"no Jolt-named threads: {during}")
     ed.check_eq(during.count(main), before.count(main), f"Play started threads named like the main thread: {during}")
     ed.check_eq(sum(n.startswith("je-worker-") for n in during), default_workers(), "the same workers")
@@ -280,12 +253,13 @@ async def test_pipeline_desc_record(ed: Editor):
     63 more sprites equal to a first one, drawn, add none."""
     sid = (await ed.call("create_scene", name="Descs", type="2D"))["scene"]["id"]
     await ed.call("create_entity", scene=sid, type="sprite", name="Desc0", select=False)
-    await ed.call("wait", frames=10)
+    await ed.call("screenshot", view="scene", scene=sid, max_width=64)
     one = await pipeline_descs(ed)
     ed.check(one["count"] > 0 and one["current"] > 0, f"descriptions are counted: {one}")
-    for i in range(1, 64):
-        await ed.call("create_entity", scene=sid, type="sprite", name=f"Desc{i}", position=[i * 0.1, 0, 0], select=False)
-    await ed.call("wait", frames=10)
+    sprites = await ed.batch([("create_entity", {"scene": sid, "type": "sprite", "name": f"Desc{i}",
+                                                  "position": [i * 0.1, 0, 0], "select": False}) for i in range(1, 64)])
+    ed.check_eq(sprites["succeeded"], 63, "equal sprites created")
+    await ed.call("screenshot", view="scene", scene=sid, max_width=64)
     many = await pipeline_descs(ed)
     ed.check(many["count"] <= one["count"] + 2, f"equal sprites share them: {one['count']} for one, {many['count']} for 64")
 
@@ -300,9 +274,10 @@ def type_entry(stats, name):
 async def test_mesh_component_memory(ed: Editor):
     """A sprite's MeshComponent costs what it holds (mesh-memory spec): a few KB, not 200 KB of
     fixed submesh, bone and buffer arrays."""
-    made = []
-    for i in range(64):
-        made.append((await ed.call("create_entity", type="sprite", name=f"MemorySprite{i}", select=False))["entity_id"])
+    sprites = await ed.batch([("create_entity", {"type": "sprite", "name": f"MemorySprite{i}", "select": False})
+                              for i in range(64)])
+    ed.check_eq(sprites["succeeded"], 64, "memory sprites created")
+    made = [item["structured"]["entity_id"] for item in sprites["results"]]
     try:
         stats = await ed.call("get_ecs_stats")
         mesh = type_entry(stats, "mesh")

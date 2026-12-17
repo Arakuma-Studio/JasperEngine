@@ -3,13 +3,11 @@ like the mesh's, out of date when the mesh changes, refused in Play."""
 
 from __future__ import annotations
 
-import asyncio
 import sys
-import time
 from pathlib import Path
 
-
 from harness import Editor
+from job_result import job_reply
 
 sys.path.insert(0, str(Path(__file__).parent))
 import test_foliage as common  # noqa: E402
@@ -18,22 +16,12 @@ CI = True
 EDITOR = {"create": True, "name": "Foliage Impostor"}
 
 
-async def wait_job(ed: Editor, job_id: str, timeout: float) -> dict:
-    deadline = time.monotonic() + timeout
-    while True:
-        job = await ed.call("get_job", job_id=job_id)
-        if job["status"] != "running" or time.monotonic() > deadline:
-            return job
-        await asyncio.sleep(0.25)
-
-
-async def bake(ed: Editor, sid: int, terrain: int, **extra) -> dict:
-    started = await ed.call("edit_terrain", scene=sid, entity=terrain, ops=[{"op": "bake_impostors", "views": 8, "resolution": 128, **extra}],
-                            wait=False)
-    # a loaded host's software renderer bakes slowly: the job's own state, not a wall-clock guess
-    done = await wait_job(ed, started["job_id"], 900)
+async def bake(ed: Editor, sid: int, terrain: int, views: int) -> None:
+    # These cases only use prototype zero. The job test covers a whole-Terrain bake.
+    started = await ed.call("edit_terrain", scene=sid, entity=terrain, wait=False, ops=[
+        {"op": "bake_impostors", "prototypes": [0], "views": views, "resolution": 128}])
+    done = (await job_reply(ed, started["job_id"])).structured
     ed.check_eq(done.get("status"), "succeeded", f"the bake: {done}")
-    return done
 
 
 def coverage(png: bytes) -> tuple[set, tuple[float, float, float]]:
@@ -60,7 +48,7 @@ async def test_bake_op_job_and_refuses_in_play(ed: Editor):
     # S99 R13, R14: an estimate at submit (one impostor's two 2x2 atlases), a report at the end
     estimate = started.get("estimate") or {}
     ed.check(estimate.get("seconds", 0) > 0 and estimate.get("bytes", 0) > 0, f"an estimate: {started}")
-    job = await wait_job(ed, started["job_id"], 120)
+    job = (await job_reply(ed, started["job_id"])).structured
     ed.check_eq(job["status"], "succeeded", f"{job}")
     report = job["result"].get("report") or {}
     ed.check(report.get("estimated_seconds") == estimate.get("seconds") and report.get("fallbacks") == [], f"a report: {job['result']}")
@@ -80,7 +68,7 @@ async def test_bake_op_job_and_refuses_in_play(ed: Editor):
 
 async def test_panel_state_goes_out_of_date(ed: Editor):
     sid, terrain = await common.terrain_scene(ed, "OutOfDate")
-    await bake(ed, sid, terrain)
+    await bake(ed, sid, terrain, views=4)
     got = await ed.call("sample_terrain", scene=sid, entity=terrain, foliage=True, grid=0)
     ed.check_eq(got["foliage"]["trees"][0]["impostor_state"], "baked", f"{got['foliage']}")
     (ed.project / "assets" / "tree.obj").write_text(common.CROSS + "v 0 9 0\nf 1//1 2//1 9//1\n")
@@ -90,14 +78,18 @@ async def test_panel_state_goes_out_of_date(ed: Editor):
 
 async def test_silhouette_matches_mesh(ed: Editor):
     sid, terrain = await common.terrain_scene(ed, "Silhouette")
-    await bake(ed, sid, terrain)
+    await bake(ed, sid, terrain, views=8)
     await ed.call("edit_terrain", scene=sid, entity=terrain, space="local", ops=[{"op": "place_trees", "prototype": 0, "points": [[0, 0]]}])
     await ed.call("set_properties", scene=sid, entity=terrain, values={"terrain": {"billboardStart": 5000, "fadeLength": 0.1}})
     await ed.call("set_scene_camera", scene=sid, position=[20, 15, 20], target=[0, 3, 0])
-    await ed.call("wait", seconds=60, frames=30)
+    for _ in range(30):
+        sample = await ed.call("sample_terrain", scene=sid, entity=terrain, foliage=True, grid=0)
+        if sample["foliage"]["totals"]["resident"] > 0:
+            break
+        await ed.call("wait", frames=1)
+    ed.check(sample["foliage"]["totals"]["resident"] > 0, f"the tree is resident: {sample}")
     mesh = await ed.screenshot("scene", scene=sid)
     await ed.call("set_properties", scene=sid, entity=terrain, values={"terrain": {"billboardStart": 0.5, "fadeLength": 0.1, "maxMeshTrees": 0}})
-    await ed.call("wait", seconds=60, frames=30)
     impostor = await ed.screenshot("scene", scene=sid)
     a, colour_a = coverage(mesh)
     b, colour_b = coverage(impostor)

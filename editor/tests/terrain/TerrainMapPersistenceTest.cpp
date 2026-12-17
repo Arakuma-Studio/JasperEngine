@@ -11,12 +11,12 @@
 #include "util/TerrainMapFileWriter.h"
 #include "window/TerrainEditWindow.h"
 
-#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <future>
 #include <sstream>
-#include <thread>
+#include <utility>
 
 namespace TerrainMapPersistenceTest_cpp {
 
@@ -177,7 +177,7 @@ TEST_F(TerrainMapPersistenceTest, NothingIsWrittenAfterTheEngineShutDown) {
         fs::remove_all(dir.path(), ec);
         std::exit(untouched ? 0 : 1);
     }, ::testing::ExitedWithCode(0),
-        "not written at exit: .*terrain_maps/terrain_edit_.*_height_.*\\.png.*not written at exit: .*late-write\\.png");
+        "not written at exit: .*terrain_maps.terrain_edit_.*_height_.*\\.png.*\n.*not written at exit: .*late-write\\.png");
 }
 
 // AC22 (R31): a failed write stays with the writer, keeps the scene modified, and says which file
@@ -210,18 +210,19 @@ TEST(TerrainMapFileWriter, AFlushInAnIoWriteJobWritesTheQueueItself) {
     jasperengine::test::TestTempDir dir("terrain-flush");
     const fs::path file = dir / "maps/height.png";
     fs::create_directories(file.parent_path());
-    std::atomic<bool> flushed{false};
+    std::promise<bool> receipt;
+    auto flushed = receipt.get_future();
     jobs::SubmitOptions options;
     options.name = "terrain-flush-test";
-    jobs::Task<void> task = jobs::system().ioWriteChannel().submit([&]{
+    jobs::Task<void> task = jobs::system().ioWriteChannel().submit([file, receipt = std::move(receipt)]() mutable {
         std::vector<unsigned char> pixels(4 * 4 * 4, 120);
         TerrainMapFileWriter::get().enqueue(file, 4, 4, 4, 1, pixels);
-        flushed = TerrainMapFileWriter::get().flushAll();
+        receipt.set_value(TerrainMapFileWriter::get().flushAll());
     }, options);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (!task.isReady() && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    ASSERT_TRUE(task.isReady()) << "the flush waited on its own channel";
-    EXPECT_TRUE(flushed.load());
+    if (jobs::system().isSingleThreaded()) task.wait();
+    ASSERT_EQ(flushed.wait_for(std::chrono::seconds(30)), std::future_status::ready) << "the flush waited on its own channel";
+    task.get();
+    EXPECT_TRUE(flushed.get());
     EXPECT_TRUE(fs::is_regular_file(file));
 }
 

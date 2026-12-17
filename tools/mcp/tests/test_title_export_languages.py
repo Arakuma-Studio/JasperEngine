@@ -18,6 +18,7 @@ from pathlib import Path
 import build_cache
 import pngdiff
 from harness import Editor, skip
+from job_result import wait_job
 
 REPO = Path(__file__).resolve().parents[3]
 CI = True
@@ -49,16 +50,6 @@ function Shows:onUpdate(dt)
 end
 return Shows
 """
-
-
-async def wait_job(ed: Editor, job: dict, timeout: float) -> dict:
-    deadline = asyncio.get_event_loop().time() + timeout
-    while job["status"] == "running":
-        if asyncio.get_event_loop().time() > deadline:
-            ed.fail(f"job {job['job_id']} still running: {job}")
-        await asyncio.sleep(2)
-        job = await ed.call("get_job", job_id=job["job_id"], log_lines=10)
-    return job
 
 
 async def test_languages_ship_and_the_player_shows_german(ed: Editor):
@@ -104,8 +95,8 @@ async def test_languages_ship_and_the_player_shows_german(ed: Editor):
     runtime = await build_cache.player_runtime(ed, "glcore", "release")
     out = ed.scratch.root / "export-title-languages"
     await ed.console_since(limit=500)
-    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=900)
-    job = await wait_job(ed, job, TIMEOUT - 300)
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt")
+    job = await wait_job(ed, job)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     ed.check_eq(job["result"]["player_id"], runtime.name, f"{job}")
 

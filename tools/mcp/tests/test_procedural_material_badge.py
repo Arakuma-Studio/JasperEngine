@@ -7,7 +7,6 @@ Real input (xdotool in the harness's Xvfb) opens the folder; the badges are read
 
 from __future__ import annotations
 
-import asyncio
 import json
 import struct
 import zlib
@@ -46,28 +45,26 @@ def sprite(tint: int) -> bytes:
             + chunk(b"IEND", b""))
 
 
-async def wait_for(ed: Editor, predicate, what: str, seconds: float = 60.0) -> None:
-    for _ in range(int(seconds * 4)):
-        if predicate():
-            return
-        await ed.call("wait", frames=4)
-        await asyncio.sleep(0.25)
+async def wait_for(ed: Editor, predicate, what: str) -> dict:
+    for _ in range(240):
+        items = ed.ui_items()
+        if predicate(items):
+            return items
+        await ui_input.frames(ed, 2)
     shown = sorted(k for k in ed.ui_items() if k.startswith("project."))
     files = sorted(p.name for p in (ed.project / "assets/mats/stone").glob("*")) if (ed.project / "assets/mats/stone").is_dir() else []
-    ed.fail(f"timed out waiting for {what}; the Project window shows {shown}; the folder holds {files}")
+    ed.fail(f"still waiting for {what}; the Project window shows {shown}; the folder holds {files}")
 
 
 async def open_folder(ed: Editor, ui: Ui, name: str, inside: str) -> None:
-    """double-click folder `name` until its item `inside` shows: a double click a loaded frame splits is two clicks"""
-    for _ in range(6):
-        if await ed.ui_rect(f"project.file.{inside}", timeout=1.0):
-            return
-        rect = await ed.ui_rect(f"project.file.{name}", timeout=20.0)
-        ed.check(rect is not None, f"{name} in the Project window: {sorted(ed.ui_items())[:30]}")
-        # (probe rects are window pixels of the harness's Xvfb, whose window sits at its origin: as
-        # test_sprite_normals_window.py opens its folder)
-        await ui.double_click(((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2), until=ui_input.project_folder_open(ed, name))
-    ed.check(await ed.ui_rect(f"project.file.{inside}", timeout=5.0) is not None, f"{name} opened: {sorted(ed.ui_items())[:30]}")
+    item = f"project.file.{inside}"
+    folder = f"project.file.{name}"
+    items = await wait_for(ed, lambda shown: item in shown or folder in shown, f"{name} in the Project window")
+    if item in items:
+        return
+    rect = items[folder]
+    await ui.double_click(((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2), until=ui_input.project_folder_open(ed, name))
+    await wait_for(ed, lambda shown: item in shown, f"{name} opened")
 
 
 async def test_the_badge_follows_the_graph_and_survives_the_sprite_normals_refresh(ed: Editor):
@@ -86,15 +83,15 @@ async def test_the_badge_follows_the_graph_and_survives_the_sprite_normals_refre
     ui.focus()
     for folder, inside in (("assets", "mats"), ("mats", "stone"), ("stone", "stone_base_color.png")):
         await open_folder(ed, ui, folder, inside)
-    await wait_for(ed, lambda: BADGE in ed.ui_items(), "the bake's badge")
-    ed.check(STALE not in ed.ui_items(), "fresh after the bake")
+    items = await wait_for(ed, lambda shown: BADGE in shown, "the bake's badge")
+    ed.check(STALE not in items, "fresh after the bake")
 
     # the sprite changes: its normal map turns stale, and the bake's badge must stay
     (ed.project / "assets/mats/stone/rock.png").write_bytes(sprite(200))
     await ed.call("sync_files")
-    await wait_for(ed, lambda: "project.generatedStale.rock_normal.png" in ed.ui_items(), "the sprite normal map's stale badge", 60)
-    ed.check(BADGE in ed.ui_items(), "the sprite-normals refresh keeps the bake's badge")
+    items = await wait_for(ed, lambda shown: "project.generatedStale.rock_normal.png" in shown, "the sprite normal map's stale badge")
+    ed.check(BADGE in items, "the sprite-normals refresh keeps the bake's badge")
 
     # the graph changes while the folder stays open
     await ed.call("edit_graph", path="assets/mats/stone.procmat", ops=[{"op": "setParam", "node": "n1", "name": "persistence", "value": 0.8}])
-    await wait_for(ed, lambda: STALE in ed.ui_items(), "the bake's stale badge after the graph's edit", 30)
+    await wait_for(ed, lambda shown: STALE in shown, "the bake's stale badge after the graph's edit")

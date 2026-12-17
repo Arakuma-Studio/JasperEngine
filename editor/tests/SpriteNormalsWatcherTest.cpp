@@ -17,7 +17,7 @@
 #include "Project.h"
 #include "spritenormals/SpriteNormalsRecipe.h"
 #include "spritenormals/SpriteNormalsSession.h"
-#include "spritenormals/SpriteNormalsWatcher.h"
+#include "SpriteNormalsWatcherTestAccess.h"
 #include "texsynth/SynthImage.h"
 #include "mcp/tools/McpTools.h"
 
@@ -34,6 +34,7 @@
 #include <vector>
 
 #include "SymlinkSupport.h"
+#include "SpriteNormalsRunTestAccess.h"
 #include "ScriptDataTestSupport.h"
 #include "support/EditorTestSupport.h"
 #include "util/FileUtils.h"
@@ -45,42 +46,6 @@ using namespace jasperengine::editor;
 namespace sn = jasperengine::editor::spritenormals;
 namespace ts = jasperengine::editor::texsynth;
 namespace fs = std::filesystem;
-
-}  // namespace SpriteNormalsWatcherTest_cpp
-
-namespace jasperengine::editor {
-
-    struct SpriteNormalsWatcherTestAccess {
-        using W = SpriteNormalsWatcher;
-        // a whole scan now: started, finished, collected
-        static void scan(W& w) {
-            w.lastScan = -1.0;
-            w.tick();
-            if (std::shared_ptr<W::ScanJob> job = w.scan) {
-                std::unique_lock<std::mutex> lock(job->mutex);
-                job->finished.wait(lock, [&job]() { return job->done.load(); });
-            }
-            w.tick();
-        }
-        static bool scanning(W& w) { return w.scan != nullptr; }
-        static std::shared_ptr<W::ScanJob> job(W& w) { return w.scan; }
-        static void startScan(W& w) {
-            w.lastScan = -1.0;
-            w.tick();
-        }
-        static int idleScans(W& w) { return w.idleScans; }
-        static void failNextScan(W& w) { w.failNextScan = true; }
-        static double interval(W& w) { return w.interval(); }
-        static int hashes(W& w) { return w.hashCount->load(); }
-        static void settle(W& w, double seconds) { w.settleSeconds = seconds; }
-        static std::shared_ptr<spritenormals::SpriteNormalsRun> regeneration(W& w) { return w.regen; }
-        static size_t queued(W& w) { return w.queue.size(); }
-        static const std::string& lastLog(W& w) { return w.lastLog; }
-    };
-
-}
-
-namespace SpriteNormalsWatcherTest_cpp {
 
 namespace {
 
@@ -146,13 +111,17 @@ namespace {
         return image;
     }
 
-    void spriteNormalsWatcherWritePng(const std::string& rel, const ts::Image& image) {
+    void spriteNormalsWatcherWritePng(const std::string& rel, const ts::Image& image, int copies = 1) {
         std::vector<uint8_t> png;
         ASSERT_TRUE(ts::encodePng(image, png));
         const fs::path path = spriteNormalsWatcherRoot() / jasperengine::editor::FileUtils::pathFromUtf8(rel);
         fs::create_directories(path.parent_path());
-        std::ofstream file(path, std::ios::binary | std::ios::trunc);
-        file.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+        for (int i = 0; i < copies; ++i) {
+            fs::path output = path;
+            if (copies > 1) output += std::to_string(i) + ".png";
+            std::ofstream file(output, std::ios::binary | std::ios::trunc);
+            file.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+        }
     }
 
     std::string spriteNormalsWatcherReadAll(const fs::path& path) {
@@ -289,10 +258,8 @@ TEST(SpriteNormalsWatcher, AutoRegenerateOffWritesNothing) {
     age(dir + "/hero.png", 10);
     WatcherAccess::scan(watcher);
     EXPECT_TRUE(watcher.isStale(spriteNormalsWatcherRoot() / dir / "hero_normal.png"));
-    for (int i = 0; i < 20; i++) {
-        watcher.tick();
-        usleep(5000);
-    }
+    EXPECT_EQ(WatcherAccess::queued(watcher), 0u);
+    watcher.tick();
     EXPECT_EQ(WatcherAccess::regeneration(watcher), nullptr);
     EXPECT_EQ(spriteNormalsWatcherReadAll(spriteNormalsWatcherRoot() / dir / "hero_normal.png"), before);
 }
@@ -312,8 +279,7 @@ TEST(SpriteNormalsWatcher, AutoRegenerateRewritesWithoutUndo) {
     // tick 1: the scan finds it stale and starts the regeneration; tick 2: written
     WatcherAccess::scan(watcher);
     ASSERT_NE(WatcherAccess::regeneration(watcher), nullptr) << "regenerating after the scan";
-    const std::shared_ptr<sn::SpriteNormalsRun> run = WatcherAccess::regeneration(watcher);
-    for (int i = 0; i < 4000 && !run->finished(); i++) usleep(1000);
+    sn::SpriteNormalsRunTestAccess::drain();
     watcher.tick();
     EXPECT_NE(spriteNormalsWatcherReadAll(map), before) << "rewritten";
     EXPECT_EQ(sn::checkStaleness(spriteNormalsWatcherRoot(), map).state, sn::Staleness::State::Fresh);
@@ -341,8 +307,7 @@ TEST(SpriteNormalsWatcher, RegenerationNeverWritesThroughALinkOutOfTheAssets) {
     age(dir + "/hero.png", 10);
     WatcherAccess::scan(watcher);
     ASSERT_NE(WatcherAccess::regeneration(watcher), nullptr) << "regenerating after the scan";
-    const std::shared_ptr<sn::SpriteNormalsRun> run = WatcherAccess::regeneration(watcher);
-    for (int i = 0; i < 4000 && !run->finished(); i++) usleep(1000);
+    sn::SpriteNormalsRunTestAccess::drain();
     // while it ran, the map became a (dangling) link out of the project: checked again right
     // before the write, nothing is written through it
     fs::remove(map);
@@ -377,8 +342,7 @@ TEST(SpriteNormalsWatcher, PausedWhileAScenePlays) {
     sp->playState = ScenePlayState::STOPPED;
     WatcherAccess::scan(watcher);
     EXPECT_NE(WatcherAccess::regeneration(watcher), nullptr) << "resumed once stopped";
-    const std::shared_ptr<sn::SpriteNormalsRun> run = WatcherAccess::regeneration(watcher);
-    for (int i = 0; i < 4000 && run && !run->finished(); i++) usleep(1000);
+    sn::SpriteNormalsRunTestAccess::drain();
     watcher.tick();
     spriteNormalsWatcherProject()->getSpriteNormalsSettings().autoRegenerate = false;
 }
@@ -390,18 +354,19 @@ TEST(SpriteNormalsWatcher, ARecentChangeWaits) {
     spriteNormalsWatcherProject()->getSpriteNormalsSettings().autoRegenerate = true;
     SpriteNormalsWatcher watcher(spriteNormalsWatcherProject());
     WatcherAccess::scan(watcher);
-    // changed just now: stale, but it waits (an editor writing in several steps)
+    // Scale up the rest interval and both ages so a slow scan cannot cross the boundary.
+    WatcherAccess::stretchSettleInterval(watcher, 3600.0);
     spriteNormalsWatcherWritePng(dir + "/hero.png", spriteNormalsWatcherDisk(32, 30));
+    age(dir + "/hero.png", 1800);
     WatcherAccess::scan(watcher);
     EXPECT_TRUE(watcher.isStale(spriteNormalsWatcherRoot() / dir / "hero_normal.png"));
     EXPECT_EQ(WatcherAccess::regeneration(watcher), nullptr);
     EXPECT_EQ(WatcherAccess::queued(watcher), 0u);
     // rested: regenerated
-    age(dir + "/hero.png", 5);
+    age(dir + "/hero.png", 3600);
     WatcherAccess::scan(watcher);
-    const std::shared_ptr<sn::SpriteNormalsRun> run = WatcherAccess::regeneration(watcher);
-    ASSERT_NE(run, nullptr);
-    for (int i = 0; i < 4000 && !run->finished(); i++) usleep(1000);
+    ASSERT_NE(WatcherAccess::regeneration(watcher), nullptr);
+    sn::SpriteNormalsRunTestAccess::drain();
     watcher.tick();
     EXPECT_EQ(sn::checkStaleness(spriteNormalsWatcherRoot(), spriteNormalsWatcherRoot() / dir / "hero_normal.png").state, sn::Staleness::State::Fresh);
     spriteNormalsWatcherProject()->getSpriteNormalsSettings().autoRegenerate = false;
@@ -426,7 +391,7 @@ TEST(SpriteNormalsWatcher, ResetDoesNotWaitAndIdleProjectsBackOff) {
     EXPECT_EQ(WatcherAccess::interval(watcher), first);
     EXPECT_FALSE(watcher.dormant());
     // a scan in flight is dropped, never waited for
-    for (int i = 0; i < 300; i++) spriteNormalsWatcherWritePng("assets/idle/many" + std::to_string(i) + ".png", spriteNormalsWatcherDisk(8, 10));
+    spriteNormalsWatcherWritePng("assets/idle/many", spriteNormalsWatcherDisk(8, 10), 300);
     WatcherAccess::startScan(watcher);
     EXPECT_TRUE(WatcherAccess::scanning(watcher));
     const auto start = std::chrono::steady_clock::now();
@@ -444,7 +409,7 @@ TEST(SpriteNormalsWatcher, ResetDoesNotWaitAndIdleProjectsBackOff) {
 
 TEST(SpriteNormalsWatcher, ShutdownStopsTheScanThread) {
     fresh("shutdown");
-    for (int i = 0; i < 400; i++) spriteNormalsWatcherWritePng("assets/shutdown/f" + std::to_string(i) + ".png", spriteNormalsWatcherDisk(8, 10));
+    spriteNormalsWatcherWritePng("assets/shutdown/f", spriteNormalsWatcherDisk(8, 10), 400);
     SpriteNormalsWatcher watcher(spriteNormalsWatcherProject());
     WatcherAccess::startScan(watcher);
     const auto job = WatcherAccess::job(watcher);

@@ -7,12 +7,11 @@ tools/fixtures/pixel-art-bad (one seeded failure per rule) and of tools/fixtures
   Art (n)", the re-check is clean but for the findings that need a person, and undo restores every
   file; a second option, an unknown key, output while playing, and the 1x image (AC8);
 - the group is hidden until tool_groups enables it, and callable by name before (AC8, §6.4);
-- the cost on a 12-scene, 600-texture, 6,000-sprite project: warm, cold, and a job past one second (AC14).
+- the cost on a 12-scene, 600-texture, 6,000-sprite project: cold and warm responses and the completed verdicts (AC14).
 """
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import shutil
@@ -24,6 +23,7 @@ from pathlib import Path
 
 import harness
 from harness import REPO, Editor
+from job_result import wait_job
 
 CI = True
 TIMEOUT = 1800
@@ -65,7 +65,7 @@ async def test_group_is_hidden_until_enabled(ed: Editor):
     first = await check(ed)
     ed.check(first.get("verdict") in ("fixable", "needs_person"), f"callable without enabling: {first.get('verdict')}")
     await ed.call("tool_groups", enable=["pixel_art"])
-    listed = {t.name for t in await ed.tools()}
+    listed = {t.name for t in await ed.tools(groups=None)}
     ed.check("check_pixel_art" in listed, "listed once pixel_art is enabled")
     S["first"] = first
 
@@ -225,7 +225,7 @@ def tiny_png(color: tuple[int, int, int]) -> bytes:
 
 
 async def test_cost(ed: Editor):
-    """12 scenes, 600 textures, 6,000 sprites: warm <= 1 s, cold <= 3 s; each call ends in a verdict, inline or as a job"""
+    """12 scenes, 600 textures, 6,000 sprites: warm <= 1 s, cold <= 3 s. Both checks return a verdict."""
     async with Editor(create=True, name="Pixel Art Large") as big:
         await big.call("set_project_settings", values={"pixel_art.enabled": True, "graphics.canvas_width": 320,
                                                         "graphics.canvas_height": 180, "graphics.scaling_mode": "integer",
@@ -234,9 +234,10 @@ async def test_cost(ed: Editor):
         folder.mkdir(exist_ok=True)
         for i in range(600):
             (folder / f"t{i:03d}.png").write_bytes(tiny_png((i % 256, (i * 7) % 256, (i * 13) % 256)))
-        await big.call("wait", frames=60)   # the watcher imports the new files
+        await big.call("sync_files")
         for s in range(12):
-            made = await big.call("create_scene", name=f"Level{s}", type="2D", path=f"scenes/Level{s}")
+            made = await big.call("create_scene", name=f"Level{s}", type="2D", path=f"scenes/Level{s}",
+                                  in_build=True, close_previous=True, unsaved="discard")
             sid = made["scene"]["id"]
             calls = []
             for i in range(500):
@@ -250,6 +251,8 @@ async def test_cost(ed: Editor):
                 batch = await big.call("batch", calls=calls[at:at + 200], timeout=600)
                 big.check_eq(batch.get("failed", 0), 0, f"scene {s}: the sprites were made")
             await big.call("save_scene", scene=sid)
+        # A fresh editor reads its scene list from project.yaml.
+        await big.call("save_project")
         saved = Path(tempfile.mkdtemp(prefix="je-s42-large-")) / "project"
         shutil.copytree(big.project, saved, ignore=shutil.ignore_patterns(".jasperengine"))
     # cold: a fresh editor on the saved project, its scenes closed and nothing of them kept (metas
@@ -258,29 +261,34 @@ async def test_cost(ed: Editor):
         async with Editor(project=saved, name="Pixel Art Large") as big:
             await big.call("get_project_summary")
 
-            # the tool answers inline or with a job by its own rule (PixelArtTools.cpp), not by the
-            # call's wall-clock: a project's first check by the size of its input, a later one by how
-            # long the last check's rules took. Neither is in the result, so each call is asserted to
-            # end in a verdict, inline or as its job's result; its time goes to over_budget below.
-            async def verdict_of(r, label: str) -> None:
-                data = r.structured or {}
-                big.check(not r.is_error, f"{label}: {r.text[:300]}")
-                for _ in range(2000):
-                    if data.get("status") != "running":
-                        break
-                    await big.call("wait", frames=5)
-                    job = await big.call("get_job", job_id=data["job_id"], log_lines=0)
-                    data = job.get("result") if job.get("status") == "succeeded" else job
-                big.check(data.get("verdict") is not None and "counts" in data, f"{label}: a verdict, inline or as the job's result ({list(data)[:8]})")
+            async def measured_check(cold_run: bool) -> tuple[dict, float]:
+                start = time.perf_counter()
+                reply = await big.call_raw("check_pixel_art", {}, timeout=600)
+                elapsed = time.perf_counter() - start
+                big.check(not reply.is_error, reply.text[:300])
+                data = reply.structured or {}
+                # The cold check is large enough to need a job. A warm check can
+                # run inline even if the frame carrying the reply takes a second.
+                if cold_run or "status" in data or "job_id" in data:
+                    big.check(data.get("job_id"), f"check_pixel_art job has an id: {list(data)[:8]}")
+                    job = await wait_job(big, data)
+                    big.check_eq(job["status"], "succeeded", f"check_pixel_art: {job}")
+                    # The tool replies with the verdict directly, get_job nests it.
+                    data = job.get("result", job)
+                    submitted = elapsed
+                    elapsed = time.perf_counter() - start
+                    print(f"[S42] {'cold' if cold_run else 'warm'} job submitted in {submitted:.3f} s")
+                return data, elapsed
 
-            start = time.perf_counter()
-            cold = await big.call_raw("check_pixel_art", {}, timeout=600)
-            cold_s = time.perf_counter() - start
-            await verdict_of(cold, "cold")
-            start = time.perf_counter()
-            warm = await big.call_raw("check_pixel_art", {}, timeout=600)
-            warm_s = time.perf_counter() - start
-            await verdict_of(warm, "warm")
+            cold, cold_s = await measured_check(cold_run=True)
+            warm, warm_s = await measured_check(cold_run=False)
+            for label, result in (("cold", cold), ("warm", warm)):
+                big.check(result.get("verdict") is not None and "counts" in result,
+                          f"{label} check returned a verdict and counts: {list(result)[:8]}")
+                checked = {r["id"]: r["checked"] for r in result["rules"]}
+                big.check_eq((checked["integer_scale"], checked["mipmaps_compression"], checked["off_grid"]),
+                             (12, 600, 6000), f"{label} check covered the scenes, textures and sprites")
+            big.check_eq(warm["verdict"], cold["verdict"], "the cached check agrees with the cold check")
             print(f"[S42] check_pixel_art on 12 scenes, 600 textures, 6000 sprites: cold {cold_s:.3f} s, warm {warm_s:.3f} s")
             over = harness.over_budget("check_pixel_art on 12 scenes, 600 textures, 6000 sprites", {"warm": warm_s}, 1.0)
             over.update(harness.over_budget("check_pixel_art cold", {"cold": cold_s}, 3.0))

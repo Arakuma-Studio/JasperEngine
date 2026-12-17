@@ -154,8 +154,8 @@ TEST(DynamicResolutionController, ResponseFitUsesAppliedScaleNotRequested)
     // The pipeline snaps the internal extent to even pixels and only splits
     // when TAA is active, so the applied ratio is not the requested scale. The
     // fit must model the resolution actually rendered. Here the renderer
-    // applies HALF of whatever is requested; a fit against the request would
-    // recover a wrong U, a fit against the applied ratio recovers the right one.
+    // applies half the requested scale. Fitting the request gives the same
+    // intercept, but underestimates the saving over the full range by 4x.
     const SyntheticGpu model{6.0f, 20.0f};
     DynamicResolutionConfig cfg = responseConfig();
     // The fit only conditions once the controller has had reason to visit a
@@ -177,8 +177,8 @@ TEST(DynamicResolutionController, ResponseFitUsesAppliedScaleNotRequested)
     }
     ASSERT_TRUE(c.getStats().responseFitValid);
     EXPECT_NEAR(c.getStats().estimatedUnscalableMs, model.unscalable, 1.5f)
-        << "fitted U = " << c.getStats().estimatedUnscalableMs
-        << " — the fit modelled the requested scale, not the rendered one";
+        << "fitted U = " << c.getStats().estimatedUnscalableMs;
+    EXPECT_NEAR(c.getStats().estimatedFullRangeSavingMs, model.cost(cfg.maxScale) - model.cost(cfg.minScale), 3.0f);
 }
 
 // ── Basic response ─────────────────────────────────────────────────────────

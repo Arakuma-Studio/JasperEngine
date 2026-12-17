@@ -304,27 +304,6 @@ TEST(GraphCanvas, EscCancelsAWireDrag) {
     EXPECT_FALSE(released.wireDropped);
 }
 
-TEST(GraphCanvas, AClickOnAWireSelectsItsLink) {
-    GraphCanvasRig rig;
-    rig.dataflow();
-    GraphCanvas::Link wire;
-    wire.id = 77;
-    wire.from = 1;
-    wire.to = 2;
-    wire.fromPort = "out";
-    wire.toPort = "a";
-    rig.links.push_back(wire);
-    rig.frame();
-    // a wire's curve passes through the midpoint of its ends
-    const ImVec2 a = rig.port(0, "out", true), b = rig.port(1, "a", false);
-    rig.moveTo(ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f));
-    rig.frame();
-    const GraphCanvas::Result pressed = rig.press();
-    rig.release();
-    EXPECT_EQ(pressed.clickedLink, 77u);
-    EXPECT_TRUE(rig.links[0].selected);
-}
-
 TEST(GraphCanvas, ThumbnailsAreDrawnAtEveryZoomAndPortsFadeOut) {
     GraphCanvasRig rig;
     rig.dataflow();

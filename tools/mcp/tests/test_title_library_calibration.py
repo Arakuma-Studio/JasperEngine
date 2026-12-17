@@ -49,7 +49,9 @@ PINNED = {"style_lint.contrast": "StyleLintTest.MatchesPachislop holds the lint 
 async def test_thresholds_match_the_file(ed: Editor):
     ed.check(CALIBRATION.exists(), f"{CALIBRATION} exists (title-library calibrate)")
     data = json.loads(CALIBRATION.read_text())
-    ed.check(data["checks"], "the calibration measured something")
+    # fallback_parity's tolerance follows each document's fallback class.
+    missing = set(data["checks"]) - {"fallback_parity"}
+    ed.check(missing, "the calibration measured fixed thresholds")
     await ed.call("tool_groups", enable=["title_art"])
     index = json.loads((RED / "index.json").read_text())
     (ed.project / "assets" / "red").mkdir(parents=True, exist_ok=True)
@@ -59,9 +61,13 @@ async def test_thresholds_match_the_file(ed: Editor):
         report = await ed.call("check_title", path=path, backgrounds=["black", "white", "checker"], render_scale=0.25)
         for c in report["checks"]:
             file_entry = data["checks"].get(c["id"])
-            if file_entry is None or c.get("threshold") is None or c["id"] == "fallback_parity":
-                continue     # fallback_parity's tolerance follows each document's fallback class
-            ed.check_eq(file_entry.get("threshold"), c["threshold"], f"{c['id']}: the code's threshold is the calibrated one (re-run title-library calibrate)")
+            if file_entry is None or c["id"] == "fallback_parity":
+                continue
+            if c["status"] == "SKIP" and c.get("threshold") is None:
+                continue
+            ed.check_eq(file_entry["threshold"], c.get("threshold"), f"{c['id']}: the code's threshold is the calibrated one (re-run title-library calibrate)")
+            missing.discard(c["id"])
+    ed.check(not missing, f"calibrated thresholds absent from all reports: {sorted(missing)}")
     for cid, entry in data["checks"].items():
         if "R" not in entry:
             continue

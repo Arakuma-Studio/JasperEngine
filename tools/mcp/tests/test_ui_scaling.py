@@ -157,12 +157,14 @@ async def test_ui_particles_play_while_paused(ed: Editor):
     ed.check(system is not None, f"created: {made}")
     ed.check_eq(made.get("ui"), True, f"UI particles under a UI element (drawn between siblings, clipped by panels): {made}")
     ed.check_eq(made.get("unscaled_time"), True, f"UI particles on unscaled time: {made}")
-    await ed.call("play", action="start", scene=s["scene"])
+    await ed.call("play", action="start", scene=s["scene"], fixed_fps=30, auto_pause=True)
     try:
-        unscaled = (await lua(ed, "for _, ps in ipairs({object('Particle System', 'ParticleSystem')}) do return ps.useUnscaledTime end"))[0]
+        # Starting Play can already emit particles. Start empty at scale zero.
+        unscaled, initial = await lua(ed, "local ps = object('Particle System', 'ParticleSystem'); Engine.timeScale = 0; "
+                                          "ps:stop(true); ps:play(); return ps.useUnscaledTime, ps.particleCount")
         ed.check_eq(unscaled, True, "UI particles run on unscaled time")
-        await lua(ed, "Engine.timeScale = 0")
-        await ed.call("wait", seconds=0.5)
+        ed.check_eq(initial, 0, "no particles carried over from startup")
+        await ed.call("wait", frames=15)
         count = (await lua(ed, "return object('Particle System', 'ParticleSystem').particleCount"))[0]
         ed.check(count and count > 0, f"particles spawned at time scale 0: {count}")
     finally:

@@ -274,17 +274,28 @@ class Ui:
             item = items[index]
         return item
 
-    async def wait_probe(self, name: str, frames: int = 120, notches: int = 200) -> list:
+    async def wait_probe(self, name: str, frames: int = 120, notches: int = 200, *, hover: bool = False) -> list:
         """The UIProbe rect [x0, y0, x1, y1] of `name` once the editor draws it whole (up to `frames`
         editor frames). While it is drawn but clipped at its window's edge (the probe's "clipped"),
         the wheel turns over that window toward it: waiting never unclips it. Fails saying which:
-        never drawn, or drawn but clipped."""
+        never drawn, or drawn but clipped. With hover=True, aim at the centre and confirm the
+        item stayed there across the pointer move before the caller clicks."""
         waited = turned = 0
         clipped = None
         while True:
             state = self.ed.ui_probe_state()
             if name in state.get("items", {}):
-                return state["items"][name]
+                rect = state["items"][name]
+                if not hover:
+                    return rect
+                x0, y0, x1, y1 = rect
+                await self._pointer(Ui.at(self, [(x0 + x1) / 2, (y0 + y1) / 2]), frames=2)
+                if self.ed.ui_items().get(name) == rect:
+                    return rect
+                waited += 2
+                if waited >= frames:
+                    self.ed.fail(f"the UI item {name!r} moved under the pointer for {frames} editor frames")
+                continue
             seen = state.get("clipped", {}).get(name)
             if seen and turned < notches:
                 x0, y0, x1, y1, cx0, cy0, cx1, cy1 = seen
@@ -485,6 +496,12 @@ async def frames(ed: Editor, count: int = SETTLE_FRAMES) -> None:
     dialog is open, a job runs or Play stops."""
     for _ in range((max(1, count) + 1) // 2):
         await ed.call("find_ui_item", label=FRAME_PACER)
+
+
+async def wait_for_idle(ed: Editor, after: int = 0) -> None:
+    """Wait for an idle transition without sending input to the editor."""
+    await ed.wait_for_stderr(lambda text: text.rfind("JASPER_TEST_EDITOR: idle", after) >
+                             text.rfind("JASPER_TEST_EDITOR: active", after))
 
 
 async def input_ready(ed: Editor, frames: int = LOADING_FRAMES) -> None:

@@ -10,104 +10,122 @@
 
 #include "LogCapture.h"
 #include "Out.h"
+#include "jobs/Primitives.h"
+#include "support/ManualClock.h"
+#include "VcsActivity.h"
 
 #include <gtest/gtest.h>
 
 #include <atomic>
 #include <chrono>
+#include <mutex>
 #include <stdexcept>
-#include <thread>
+#include <vector>
+
+namespace jasperengine::editor::vcs {
+
+    struct VcsStatusPollerTestAccess {
+        static bool wakePending(VcsStatusPoller& poller) {
+            std::lock_guard<std::mutex> lock(poller.mutex);
+            return poller.wakeRequested;
+        }
+
+        static bool waitForStop(VcsStatusPoller& poller, double guardMs) {
+            std::unique_lock<std::mutex> lock(poller.mutex);
+            const auto guard = std::chrono::duration<double, std::milli>(guardMs);
+            return poller.wakeCondition.wait_for(lock, guard, [&] { return poller.isStopping(); });
+        }
+    };
+
+}
 
 namespace VcsStatusPollerTest_cpp {
 
 using namespace jasperengine::editor;
 using namespace jasperengine::editor::vcs;
+using jasperengine::jobs::Semaphore;
 
 namespace {
 
     constexpr int kNeverSeconds = 3600;
-    constexpr std::chrono::seconds kPollTimeout{5};
-    constexpr std::chrono::milliseconds kSettleTime{1500};
+    constexpr double kPollTimeoutMs = 5000.0;
 
-    bool waitForPolls(const std::atomic<int>& polls, int target) {
-        const auto deadline = std::chrono::steady_clock::now() + kPollTimeout;
-        while (polls.load() < target) {
-            if (std::chrono::steady_clock::now() > deadline) return false;
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        return true;
-    }
-
-}
-
-TEST(VcsStatusPoller, PollsOnceAtStart) {
-    std::atomic<int> polls{0};
-    VcsStatusPoller poller;
-    poller.setIntervalSeconds(kNeverSeconds);
-    poller.start("je-vcs-test", [&polls] { ++polls; });
-    EXPECT_TRUE(waitForPolls(polls, 1));
-    EXPECT_FALSE(poller.isStopping());
-    poller.stop();
 }
 
 TEST(VcsStatusPoller, WakePollsBeforeTheInterval) {
     std::atomic<int> polls{0};
+    Semaphore polled;
     VcsStatusPoller poller;
     poller.setIntervalSeconds(kNeverSeconds);
-    poller.start("je-vcs-test", [&polls] { ++polls; });
-    ASSERT_TRUE(waitForPolls(polls, 1));
+    poller.start("je-vcs-test", [&] { ++polls; polled.release(); });
+    ASSERT_TRUE(polled.tryAcquireFor(kPollTimeoutMs));
     poller.wake();
-    EXPECT_TRUE(waitForPolls(polls, 2));
+    ASSERT_TRUE(polled.tryAcquireFor(kPollTimeoutMs));
     poller.stop();
+    EXPECT_EQ(polls.load(), 2);
 }
 
 TEST(VcsStatusPoller, BurstOfWakesCollapsesIntoAtMostTwoPolls) {
-    std::atomic<int> polls{0};
+    using Ms = std::chrono::milliseconds;
+    std::vector<Ms> polls;
+    int wakes = 0;
+    Semaphore drained;
     VcsStatusPoller poller;
     poller.setIntervalSeconds(kNeverSeconds);
-    poller.start("je-vcs-test", [&polls] { ++polls; });
-    ASSERT_TRUE(waitForPolls(polls, 1));
-    // AC4: 20 wakes within 100 ms (each at its own time: a host whose sleeps overrun would
-    // otherwise spread them past the cooldown)
-    const auto burst = std::chrono::steady_clock::now();
-    for (int i = 0; i < 20; ++i) {
-        poller.wake();
-        std::this_thread::sleep_until(burst + std::chrono::milliseconds(5 * (i + 1)));
-    }
-    std::this_thread::sleep_for(kSettleTime);
-    // the immediate poll, then at most one more after the cooldown
-    const int afterStart = polls.load() - 1;
-    EXPECT_GE(afterStart, 1);
-    EXPECT_LE(afterStart, 2);
+    poller.start("je-vcs-test", [&] {
+        thread_local jasperengine::test::ManualClock clock;
+        polls.push_back(clock.elapsed);
+        if (polls.size() != 1) return;
+        // AC4: run the same 20 wakes at 5..100 ms even if the cooldown is missing.
+        jasperengine::editor::test::vcsTick = [&] {
+            clock.elapsed += Ms(5);
+            if (clock.elapsed <= Ms(100)) {
+                ++wakes;
+                poller.wake();
+            }
+            if (clock.elapsed <= Ms(1100)) return true;  // past both R5 cooldowns
+            drained.release();
+            return false;
+        };
+    });
+    ASSERT_TRUE(drained.tryAcquireFor(kPollTimeoutMs));
+    EXPECT_FALSE(VcsStatusPollerTestAccess::wakePending(poller));
     poller.stop();
+    EXPECT_EQ(wakes, 20);
+    EXPECT_EQ(polls, (std::vector<Ms>{Ms(0), Ms(5), Ms(505)})) << "startup, immediate wake and one follow-up";
 }
 
 TEST(VcsStatusPoller, StopJoinsAndIgnoresLaterWakes) {
     std::atomic<int> polls{0};
+    Semaphore polled;
     VcsStatusPoller poller;
     poller.setIntervalSeconds(kNeverSeconds);
-    poller.start("je-vcs-test", [&polls] { ++polls; });
-    ASSERT_TRUE(waitForPolls(polls, 1));
+    poller.start("je-vcs-test", [&] { ++polls; polled.release(); });
+    ASSERT_TRUE(polled.tryAcquireFor(kPollTimeoutMs));
+    EXPECT_FALSE(poller.isStopping());
     poller.stop();
     EXPECT_TRUE(poller.isStopping());
     EXPECT_FALSE(poller.isRunning());
     const int pollsAtStop = polls.load();
     poller.wake();
-    std::this_thread::sleep_for(kSettleTime);
+    EXPECT_FALSE(poller.isRunning());
+    poller.stop();   // join any work a wake wrongly started
     EXPECT_EQ(polls.load(), pollsAtStop);
 }
 
 TEST(VcsStatusPoller, StopDuringAPollJoins) {
     std::atomic<int> started{0};
     std::atomic<int> finished{0};
+    Semaphore polled;
     VcsStatusPoller poller;
     poller.setIntervalSeconds(kNeverSeconds);
     poller.start("je-vcs-test", [&] {
         ++started;
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
-        ++finished;
+        polled.release();
+        // The callback stays in flight until stop() asks it to finish.
+        if (VcsStatusPollerTestAccess::waitForStop(poller, kPollTimeoutMs)) ++finished;
     });
-    ASSERT_TRUE(waitForPolls(started, 1));
+    ASSERT_TRUE(polled.tryAcquireFor(kPollTimeoutMs));
     // the poll in progress finishes before stop() returns, and none starts after it
     poller.stop();
     EXPECT_EQ(finished.load(), started.load());
@@ -118,24 +136,27 @@ TEST(VcsStatusPoller, StopDuringAPollJoins) {
 TEST(VcsStatusPoller, ThrowingPollIsLoggedAndPollingContinues) {
     jasperengine::test::LogCapture log;
     std::atomic<int> polls{0};
+    Semaphore polled;
     VcsStatusPoller poller;
     poller.setIntervalSeconds(kNeverSeconds);
-    poller.start("je-vcs-test", [&polls] {
-        if (++polls == 1) throw std::runtime_error("status command failed");
+    poller.start("je-vcs-test", [&] {
+        ++polls;
+        polled.release();
+        if (polls == 1) throw std::runtime_error("status command failed");
     });
-    ASSERT_TRUE(waitForPolls(polls, 1));
+    ASSERT_TRUE(polled.tryAcquireFor(kPollTimeoutMs));
     poller.wake();
-    EXPECT_TRUE(waitForPolls(polls, 2));
+    ASSERT_TRUE(polled.tryAcquireFor(kPollTimeoutMs));
     poller.stop();
     EXPECT_EQ(log.count(D_LOG_WARN, "je-vcs-test: status poll failed: status command failed"), 1u);
 }
 
 TEST(VcsStatusPoller, NonPositiveIntervalRestoresTheDefault) {
     VcsStatusPoller poller;
-    poller.setIntervalSeconds(0);
-    EXPECT_EQ(poller.getIntervalSeconds(), VcsStatusPoller::kDefaultIntervalSeconds);
     poller.setIntervalSeconds(30);
     EXPECT_EQ(poller.getIntervalSeconds(), 30);
+    poller.setIntervalSeconds(0);
+    EXPECT_EQ(poller.getIntervalSeconds(), VcsStatusPoller::kDefaultIntervalSeconds);
 }
 
 }  // namespace VcsStatusPollerTest_cpp
