@@ -17,7 +17,7 @@ using nlohmann::json;
 namespace {
 
     const char* const kEntryKeys[] = {"name", "stamp", "version", "file", "downloadSize", "unpackedSize", "sha256",
-                                      "contentFormat", "modules", "cppClasses", "key", "data"};
+                                      "contentFormat", "modules", "cppClasses", "textureFamilies", "key", "data"};
     const char* const kCatalogKeys[] = {"schemaMajor", "schemaMinor", "platform", "backend", "shaderLanguage", "bundles"};
 
     bool bundleCatalogKnownKey(const std::string& key, const char* const* begin, const char* const* end) {
@@ -36,6 +36,7 @@ namespace {
         out["contentFormat"] = entry.contentFormat;
         out["modules"] = entry.modules;
         out["cppClasses"] = entry.cppClasses;
+        if (!entry.textureFamilies.empty()) out["textureFamilies"] = entry.textureFamilies;
         out["key"] = entry.ownKey ? "own" : "project";
         out["data"] = entry.data;
         return out;
@@ -54,6 +55,7 @@ namespace {
         entry.contentFormat = in.at("contentFormat").get<std::string>();
         entry.modules = in.value("modules", std::vector<std::string>{});
         entry.cppClasses = in.value("cppClasses", std::vector<std::string>{});
+        entry.textureFamilies = in.value("textureFamilies", std::vector<std::string>{});
         const std::string key = in.value("key", std::string("project"));
         if (key != "project" && key != "own") throw std::runtime_error("bundle " + entry.name + " has key '" + key + "'");
         entry.ownKey = key == "own";

@@ -711,9 +711,9 @@ TEST_F(LightBakeEditorTest, BuildShipsStaleLightWithoutBakedData){
     ASSERT_TRUE(bake(LightBakeRunMode::FULL).ok);
     moveTo(*scene, moved, Vector3(-2, 1.5f, 0));
     LightBakeEditor::installBuildHook();
-    const std::map<std::string, cook::LightBakeShipment> plan =
-        cook::planLightBakes({{sceneProject->name, scene, scene->getBakedLighting().path}});
-    cook::setUnbakedLightsProvider(nullptr);
+    const std::map<std::string, jasperengine::editor::cook::LightBakeShipment> plan =
+        jasperengine::editor::cook::planLightBakes({{sceneProject->name, scene, scene->getBakedLighting().path}});
+    jasperengine::editor::cook::setUnbakedLightsProvider(nullptr);
     ASSERT_EQ(plan.size(), 1u);
     EXPECT_EQ(plan.begin()->second.baked, (std::set<Entity>{kept}));
     EXPECT_EQ(plan.begin()->second.names.count(moved), 1u) << "the build report lists it";    EXPECT_NO_ENGINE_ERRORS();

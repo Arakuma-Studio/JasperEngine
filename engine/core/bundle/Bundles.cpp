@@ -67,10 +67,10 @@ namespace {
     }
 
     // R25 for one manifest: whether this player could mount it, and why not
-    bundle::CandidateStatus bundlesCompatibility(const bundle::BundleSession& session, std::shared_ptr<const bundle::BundleManifest> manifest) {
+    bundle::CandidateStatus bundlesCompatibility(const bundle::PlayerCapabilities& capabilities, std::shared_ptr<const bundle::BundleManifest> manifest) {
         std::vector<bundle::BundleCandidate> one(1);
         one[0].manifest = std::move(manifest);
-        const bundle::BundleTable table = bundle::BundleTable::build(std::move(one), session.capabilities);
+        const bundle::BundleTable table = bundle::BundleTable::build(std::move(one), capabilities);
         return table.statuses()[0];
     }
 
@@ -298,7 +298,7 @@ BundleError Bundles::info(const std::string& path, BundleFileInfo& out) {
     out.data = manifest.data;
     for (const bundle::BundleScene& scene : manifest.scenes) out.scenes.push_back(scene.name);
     for (const auto& [key, entry] : manifest.files) out.unpackedSize += entry.size;
-    const bundle::CandidateStatus status = bundlesCompatibility(*session, check.manifest);
+    const bundle::CandidateStatus status = bundlesCompatibility(bundle::sessionCapabilities(*session), check.manifest);
     out.compatible = status.status == bundle::BundleStatus::Active;
     out.reason = out.compatible ? std::string() : status.reason;
     return {};
@@ -347,10 +347,10 @@ BundleError Bundles::compare(const std::vector<uint8_t>& catalog, std::vector<Bu
     std::vector<bundle::InstalledBundle> device;
     for (auto& [name, entry] : installed) device.push_back(std::move(entry));
 
-    const bundle::BundleSession* owner = session;
+    const bundle::PlayerCapabilities& capabilities = bundle::sessionCapabilities(*session);
     const std::string catalogPlatform = read.catalog.platform;
     const std::string catalogShaders = read.catalog.shaderLanguage;
-    const bundle::CompatibilityCheck check = [owner, catalogPlatform, catalogShaders](const bundle::CatalogEntry& entry) {
+    const bundle::CompatibilityCheck check = [&capabilities, catalogPlatform, catalogShaders](const bundle::CatalogEntry& entry) {
         auto manifest = std::make_shared<bundle::BundleManifest>();
         manifest->name = entry.name;
         manifest->buildStamp = static_cast<uint64_t>(entry.stamp);
@@ -363,7 +363,8 @@ BundleError Bundles::compare(const std::vector<uint8_t>& catalog, std::vector<Bu
         }
         manifest->modules = entry.modules;
         manifest->scriptClasses = entry.cppClasses;
-        const bundle::CandidateStatus status = bundlesCompatibility(*owner, std::move(manifest));
+        manifest->textureFamilies = entry.textureFamilies;
+        const bundle::CandidateStatus status = bundlesCompatibility(capabilities, std::move(manifest));
         bundle::Compatibility out;
         if (status.status == bundle::BundleStatus::WrongPlatform) out.code = bundle::Compatibility::Code::WrongPlatform;
         else if (status.status != bundle::BundleStatus::Active) out.code = bundle::Compatibility::Code::NeedsAppUpdate;
