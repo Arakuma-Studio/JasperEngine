@@ -1089,10 +1089,11 @@ and assert on log lines (the harness of `test_build_profiles.py::test_profile_ru
   build of that name. A build that is on the device and refused there gives the new status
   `installed_unusable` (with `code`, its status, and `reason`), and a build on the device waiting
   for its own key gives `up_to_date`: `compare` never offers a build the device already has.
-- **No shader language in compiled games' embedded manifests (R9, R25).** The embedded manifests of
-  a Compile build and of a source export name no shader language: their shaders are in the binary,
-  for whichever backend the game runs, and the player does not check an empty language. Exported
-  `.jbundle` files and prebuilt builds name their backend's.
+- **Shader language in embedded manifests (R9, R25).** When a compiled game or a source export
+  embeds shaders in the binary, the manifest leaves the language empty and the player skips the
+  language check. Android Compile builds ship `.sdat` files in the game content, inside
+  `content.jpak` when protected. Their embedded manifests name the shader language and hash the
+  shipped files, as prebuilt builds do. Exported `.jbundle` files name their backend's language.
 - **A bundle that stops being active (R19).** When a When Mounted mount makes a running bundle stop
   being active, its scenes are unregistered (a running one keeps running) but its prefabs stay
   registered. Applying a When Mounted update drops every pool entry nothing uses, not only the
