@@ -111,6 +111,16 @@ namespace {
             }
             case AudioEffectType::Flanger:
                 return attr("delay");
+            case AudioEffectType::Chorus: {
+                if (!(attr("wet1") + attr("wet2") + attr("wet3") > 0.0f)) return 0.0;
+                const double feedback = std::abs(attr("feedback"));
+                const double repeats = feedback > 0.0 ? std::ceil(3.0 / -std::log10(feedback)) : 0.0;
+                const double frames = std::ceil(EffectFilters::chorusDelay(attr("delayMs"), attr("depth")) * sampleRate);
+                // SoLoud applies the final tenth's fade using the end of each block. Keep the
+                // entire first copy ahead of it even when there are no repeats to fade.
+                const double endOfCopy = std::ceil(frames / SAMPLE_GRANULARITY) * SAMPLE_GRANULARITY;
+                return std::max((1.0 + repeats) * frames, endOfCopy / 0.9) / sampleRate;
+            }
             case AudioEffectType::PitchShift:
                 // no decay: what its delay line still holds when the sound ends (REQ-51)
                 return (double)AudioEffects::pitchShiftTail(attr("pitch"), attrs[0]);
