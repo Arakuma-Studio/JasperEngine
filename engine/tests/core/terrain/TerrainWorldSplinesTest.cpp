@@ -138,6 +138,8 @@ TEST(TerrainWorldSplines, WaterFillAcrossBorderMatchesOneMap) {
     map.heightMap.setData("terrain-world-splines-height", TextureData(129, 129, static_cast<unsigned int>(pixels.size()), ColorFormat::RED16, 1, pixels.data()));
     map.heightMap.setReleaseDataAfterLoad(false);
     const RiverFlood onMap = floodOf(mapScene, riverSpline(mapScene, terrain.getEntity()));
+    // The texture pool borrows the height map pixels from this test.
+    map.heightMap.destroy();
 
     ASSERT_FALSE(onMap.noTerrain);
     ASSERT_GT(onMap.stats.vertices, 0u);
