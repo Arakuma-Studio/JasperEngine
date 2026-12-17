@@ -61,6 +61,7 @@ namespace jasperengine::bundle {
     // null: the game has no bundles (R34)
     BundleSession* bundleSession();
 
+    const PlayerCapabilities& sessionCapabilities(BundleSession& session);
     BundleVerifyOptions sessionVerifyOptions(const BundleSession& session);
     // the data:// path of a file of the folder
     std::string sessionDataPath(const std::string& fileName);

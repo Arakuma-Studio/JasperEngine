@@ -350,6 +350,7 @@ bool editor::Exporter::exportBundle(const BundlePlan& plan, const std::string& n
     entry.contentFormat = cooked.manifest.contentFormat;
     entry.modules = manifest.modules;
     entry.cppClasses = manifest.scriptClasses;
+    entry.textureFamilies = manifest.textureFamilies;
     entry.ownKey = cooked.manifest.ownKey;
     entry.data = manifest.data;
     exported.catalog = config.destinationDir / FileUtils::pathFromUtf8(jasperengine::bundle::catalogFileName(target.platform, target.backend));
