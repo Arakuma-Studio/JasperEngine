@@ -183,30 +183,16 @@ namespace {
             return r;
         }
 
-        // A later pass of this check retries only renders that have yet to finish.
-        const TitleCheckImage* get(const std::string& key, const titleart::RenderRequest& request, std::string& error) {
-            auto it = cache.find(key);
-            if (it != cache.end()) return &it->second;
-            TitleCheckImage image;
-            ctx.renderKey = key;
-            const bool rendered = ctx.render(request, image, error);
-            ctx.renderKey.clear();
-            if (!rendered) return nullptr;
-            return &(cache[key] = std::move(image));
-        }
-        const TitleCheckImage* base(std::string& error) { return get("base", request(), error); }
+        const TitleCheckImage* base(std::string& error) { return ctx.renderOnce("base", request(), error); }
         const TitleCheckImage* isolated(const std::string& layerId, std::string& error) {
             titleart::RenderRequest r = request();
             r.isolateLayer = layerId;
-            return get("isolated:" + layerId, r, error);
+            return ctx.renderOnce("isolated:" + layerId, r, error);
         }
 
         TitleCheckContext& ctx;
         std::shared_ptr<titleart::TitleArtDoc> snapshot;
         float scale = 1.0f;
-
-    private:
-        std::map<std::string, TitleCheckImage> cache;
     };
 
     // one Renders per check run: the checks of one context share it (TitleCheckContext::renders: a
@@ -657,7 +643,7 @@ namespace {
             request.pxScale = static_cast<float>(*ctx.options.displayHeightPx) / std::max(1, ctx.doc.canvasHeight());
             key = "display:" + std::to_string(*ctx.options.displayHeightPx);
         }
-        const TitleCheckImage* image = renders.get(key, request, error);
+        const TitleCheckImage* image = ctx.renderOnce(key, request, error);
         if (!image) return renderFailed(out, error);
         // the bands of the silhouette, outer ring first: distance to the nearest transparent pixel
         // (city block), two pixels per band, down to 5 % of the image height
@@ -856,7 +842,7 @@ namespace {
             // a glass face is translucent and speckled: the mask needs the letter's silhouette
             plain.overrides.push_back({id, "style.face.glass.enabled", false});
             std::string error;
-            const TitleCheckImage* mask = renders.get("plain:" + id, plain, error);
+            const TitleCheckImage* mask = ctx.renderOnce("plain:" + id, plain, error);
             if (!mask) return renderFailed(out, error);
             const TitleCheckImage* styled = renders.isolated(id, error);
             if (!styled) return renderFailed(out, error);
@@ -941,7 +927,7 @@ namespace {
         for (const Candidate& c : candidates) {
             titleart::RenderRequest without = renders.request();
             without.overrides.push_back({c.layer, "effects[" + std::to_string(c.index) + "].enabled", false});
-            const TitleCheckImage* image = renders.get("without:" + c.effect, without, error);
+            const TitleCheckImage* image = ctx.renderOnce("without:" + c.effect, without, error);
             if (!image) return renderFailed(out, error);
             ImageDiffOptions options;
             options.tolerance = 1;
@@ -1064,9 +1050,9 @@ namespace {
         std::string error;
         // Distinct keys force two independent draws, separate from the base image. A retry
         // while a later check waits for a program keeps this pair in the same context.
-        const TitleCheckImage* a = renders.get("det:a", renders.request(), error);
+        const TitleCheckImage* a = ctx.renderOnce("det:a", renders.request(), error);
         if (!a) return renderFailed(out, error);
-        const TitleCheckImage* b = renders.get("det:b", renders.request(), error);
+        const TitleCheckImage* b = ctx.renderOnce("det:b", renders.request(), error);
         if (!b) return renderFailed(out, error);
         const bool same = a->width == b->width && a->height == b->height && a->rgba == b->rgba;
         TitleCheckResult r = result(same ? TitleCheckStatus::Pass : TitleCheckStatus::Fail, "", "two fresh renders compared byte for byte");
@@ -1079,8 +1065,8 @@ namespace {
             for (const std::string& id : visibleTopLayers(ctx.doc, 8)) {
                 titleart::RenderRequest alone = renders.request();
                 alone.isolateLayer = id;
-                const TitleCheckImage* x = renders.get("det:x:" + id, alone, error);
-                const TitleCheckImage* y = renders.get("det:y:" + id, alone, error);
+                const TitleCheckImage* x = ctx.renderOnce("det:x:" + id, alone, error);
+                const TitleCheckImage* y = ctx.renderOnce("det:y:" + id, alone, error);
                 if (x && y && x->rgba != y->rgba) culprits.push_back(layerName(ctx.doc, id));
             }
             std::string names;
@@ -1128,7 +1114,7 @@ namespace {
         if (!floatPath) return renderFailed(out, error);
         titleart::RenderRequest forced = renders.request();
         forced.testFlags = titleart::TITLE_ART_TEST_NO_FLOAT_TARGETS | titleart::TITLE_ART_TEST_NO_R16F | titleart::TITLE_ART_TEST_NO_RGBA32F;
-        const TitleCheckImage* rgba8 = renders.get("rgba8", forced, error);
+        const TitleCheckImage* rgba8 = ctx.renderOnce("rgba8", forced, error);
         if (!rgba8) return renderFailed(out, error);
         // the tolerance of the document's fallback class (S83 §6.5, what each effect's own test holds
         // it to); a 3D layer's RGBA8 path compresses its light, S86 AC9's own criteria
@@ -1180,9 +1166,9 @@ namespace {
             offFloat.doc = glintsOff;
             titleart::RenderRequest offForced = forced;
             offForced.doc = glintsOff;
-            const TitleCheckImage* floatOff = renders.get("glints off", offFloat, error);
+            const TitleCheckImage* floatOff = ctx.renderOnce("glints off", offFloat, error);
             if (!floatOff) return renderFailed(out, error);
-            const TitleCheckImage* rgba8Off = renders.get("glints off rgba8", offForced, error);
+            const TitleCheckImage* rgba8Off = ctx.renderOnce("glints off rgba8", offForced, error);
             if (!rgba8Off) return renderFailed(out, error);
             const ImageDiffResult off = diffImages(asImage(*floatOff), asImage(*rgba8Off), options);
             ImageDiffOptions onOptions = options;
