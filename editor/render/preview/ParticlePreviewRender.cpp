@@ -6,6 +6,7 @@
 
 #include "Engine.h"
 #include "component/ParticleSystemComponent.h"
+#include "object/ParticleSystem.h"
 #include "component/SkyboxComponent.h"
 #include "subsystem/ParticleSubsystem.h"
 #include "subsystem/ParticleSystemState.h"
@@ -27,6 +28,8 @@ namespace {
 bool editor::ParticlePreviewRender::StageSystem::operator==(const StageSystem& other) const{
     return name == other.name && effect == other.effect && position == other.position && rotation == other.rotation && scale == other.scale;
 }
+
+editor::ParticlePreviewRender::ParticlePreviewRender() = default;
 
 editor::ParticlePreviewRender::~ParticlePreviewRender(){
     clear();

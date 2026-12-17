@@ -751,7 +751,7 @@ void UISystem::finishTextGeometry(TextComponent& text, UIComponent& ui, RectTran
 
     ui.indices.setValues(
             0, ui.indices.getAttribute(AttributeType::INDEX),
-            indices_array.size(), (char*)&indices_array[0], sizeof(uint16_t));
+            indices_array.size(), (char*)indices_array.data(), sizeof(uint16_t));
 
     calculateUIAABB(ui);
 
