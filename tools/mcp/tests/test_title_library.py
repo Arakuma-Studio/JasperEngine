@@ -15,11 +15,12 @@ Unavailable items are counted by reason, never skipped silently. The items in GA
 parts, test_gate_<k>_of_<n> (TESTS_INDEPENDENT): the whole gate in one test took 52 to 103 min in CI,
 longer than any MCP shard should, and one test is a piece no shard plan splits."""
 
+import asyncio
 import fnmatch
 import os
 from bisect import bisect_left
 
-from harness import Editor
+from harness import CallResult, Editor, TestFailure
 from job_result import job_reply
 
 CI = True
@@ -90,13 +91,24 @@ def part_of(items: list, part: int, parts: int) -> list:
     return items[start:end]
 
 
+async def title_job(ed: Editor, path: str, operation: str, job_id: str, timeout: float) -> CallResult:
+    # A stalled render can keep answering get_job while each editor frame takes seconds.
+    # Bound the whole wait, including the frame barrier, and keep the original job's images.
+    try:
+        return await asyncio.wait_for(job_reply(ed, job_id), timeout)
+    except asyncio.TimeoutError:
+        ed.fail(f"{path}: {operation} job {job_id} still running after {timeout:g}s")
+    except TestFailure as exc:
+        raise TestFailure(f"{path}: {operation}: {exc}") from exc
+
+
 async def checked(ed: Editor, path: str, **args) -> dict:
     """check_title's report, following its job when the call hands one back: a check that meets
     Title Art programs still being built runs again as they are built (S80 Deviation 61), past the
     call's wait on a loaded host."""
     report = await ed.call("check_title", path=path, **args)
     if report.get("status") == "running":
-        report = (await job_reply(ed, report["job_id"])).structured
+        report = (await title_job(ed, path, "check_title", report["job_id"], 1800)).structured
         ed.check_eq(report["status"], "succeeded", f"{path}: check_title: {report.get('message')}")
         return report["result"]
     return report
@@ -106,7 +118,7 @@ async def render_once(ed: Editor, path: str) -> None:
     args = {"path": path, "max_width": 480, "backgrounds": ["transparent"], "options": {"keep": False}}
     r = await ed.call_raw("render_title", args)
     if not r.is_error and (r.structured or {}).get("status") == "running":
-        r = await job_reply(ed, r.structured["job_id"])
+        r = await title_job(ed, path, "render_title", r.structured["job_id"], 600)
     ed.check(not r.is_error and r.images, f"{path}: renders: {r.text[:300]}")
     metrics = r.structured.get("result", r.structured)
     ed.check(metrics.get("flat") is False, f"{path}: the render is not flat")
