@@ -265,8 +265,15 @@ TEST(BundleExportTest, ACookOfBundlesShipsTheirFilesAlone) {
     EXPECT_EQ(both.prefabFiles, (std::set<std::string>{"prefabs/Coin.prefab"}));
 
     // every stage asks the plan, which leaves out what the bundle does not hold, whatever its type
-    AssetStrippingPlan stripping;
-    stripping.restrictTo(alone.label(), alone.files);
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    settings.exclude = {"assets/bonus/blocked.png"};
+    auto files = alone.files;
+    files.insert("assets/bonus/blocked.png");
+    AssetStrippingPlan stripping = AssetStrippingPlan::forBundles(settings, alone.label(), files);
+    EXPECT_EQ(stripping.referenced(), files);
+    EXPECT_EQ(stripping.leftOutReason("assets/bonus/blocked.png"), "excluded: assets/bonus/blocked.png");
+    stripping.keep("assets/menu.png");
     EXPECT_EQ(stripping.leftOutReason("assets/bonus/sky.png"), "");
     EXPECT_EQ(stripping.leftOutReason("assets/shared.png"), "");
     EXPECT_EQ(stripping.leftOutReason("assets/menu.png"), "not in bundle 'bonus'");

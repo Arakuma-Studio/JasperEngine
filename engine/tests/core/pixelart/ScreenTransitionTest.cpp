@@ -210,6 +210,51 @@ TEST(ScreenTransitionController, OnCoveredMayStartAnother){
     ScreenTransition::reset();
 }
 
+TEST(ScreenTransitionController, OnCoveredOutlivesTheCallingCoroutine){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    // Keep the thread alive on the first pass so a wrong-thread call fails deterministically
+    // before exercising the same callback with its caller already collected.
+    for (bool collect : {false, true}){
+        ScreenTransition::reset();
+        const int base = lua_gettop(L);
+        const int rc = luaL_dostring(L, R"lua(
+            local result = setmetatable({calls = 0}, {__mode = "v"})
+            local thread = coroutine.create(function()
+                Transition.cover("fade", 0.1, {onCovered = function()
+                    result.calls = result.calls + 1
+                    result.main = select(2, coroutine.running())
+                end})
+            end)
+            assert(coroutine.resume(thread))
+            result.thread = thread
+            return result, thread
+        )lua");
+        if (rc != LUA_OK){
+            const std::string error = LuaBinding::getLuaStackErrorString(L, -1);
+            ScreenTransition::reset();
+            lua_settop(L, base);
+            FAIL() << error;
+        }
+        if (collect){
+            lua_pop(L, 1);
+            lua_gc(L, LUA_GCCOLLECT, 0);
+        }
+        lua_getfield(L, base + 1, "thread");
+        EXPECT_EQ(lua_isnil(L, -1) != 0, collect);
+        lua_pop(L, 1);
+        ScreenTransition::update(0.2);
+        ScreenTransition::update(0.2);
+        ScreenTransition::reset();
+        lua_getfield(L, base + 1, "calls");
+        EXPECT_EQ(lua_tointeger(L, -1), 1);
+        lua_getfield(L, base + 1, "main");
+        const bool onMain = lua_toboolean(L, -1) != 0;
+        lua_settop(L, base);
+        ASSERT_TRUE(onMain);
+    }
+}
+
 // #359: Lua's options carry the rim's own colours (TransitionOptions.rampColors), over the project's
 // ramp; a bad list is an error naming the field
 TEST(ScreenTransitionController, LuaOptionsTakeRampColors){

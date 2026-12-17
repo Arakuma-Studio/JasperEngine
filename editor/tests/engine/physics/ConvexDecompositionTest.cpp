@@ -425,8 +425,18 @@ TEST(ConvexDecomposition, CancelWhileFinalizingFreesTheHulls) {
     params.resolution = 20000;
     std::vector<ConvexHullPoints> hulls;
     std::string error;
-    // a whole run first: what V-HACD and its job pool set up once is not counted below
-    ASSERT_TRUE(ConvexDecompositionCache::decompose(mesh.positions, mesh.indices, params, hulls, nullptr, &error)) << error;
+    // glibc counts blocks in a live thread's cache as in use. Let the caller exit
+    // before each heap sample so its freed blocks cannot look like retained hulls.
+    auto decompose = [&](std::atomic<bool>* cancel, const DecompositionProgress& progress) {
+        bool ok = false;
+        std::thread caller([&] {
+            ok = ConvexDecompositionCache::decompose(mesh.positions, mesh.indices, params, hulls, cancel, &error, progress);
+        });
+        caller.join();
+        return ok;
+    };
+    // Warm up V-HACD and its job pool before measuring the cancellations.
+    ASSERT_TRUE(decompose(nullptr, {})) << error;
 
     const size_t before = heapBytesInUse();
     const int RUNS = 10;
@@ -444,7 +454,7 @@ TEST(ConvexDecomposition, CancelWhileFinalizingFreesTheHulls) {
             }
         };
         error.clear();
-        EXPECT_FALSE(ConvexDecompositionCache::decompose(mesh.positions, mesh.indices, params, hulls, &cancel, &error, progress));
+        EXPECT_FALSE(decompose(&cancel, progress));
         EXPECT_EQ(error, "cancelled");
         EXPECT_TRUE(hulls.empty());
         ASSERT_TRUE(cancelled) << "V-HACD did not merge these hulls (merged " << merged << ")";

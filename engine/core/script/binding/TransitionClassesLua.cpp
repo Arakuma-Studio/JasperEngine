@@ -17,7 +17,7 @@
 #include "LuaBridge.h"
 #include "LuaBridgeAddon.h"
 
-#include "Log.h"
+#include "LuaFunction.h"
 #include "Scene.h"
 #include "object/EntityHandle.h"
 #include "pixelart/Glitch.h"
@@ -249,12 +249,10 @@ namespace {
         if (onCovered){
             getField(L, index, "onCovered", "on_covered");
             if (lua_isfunction(L, -1)){
-                luabridge::LuaRef callback = luabridge::LuaRef::fromStack(L, -1);
-                *onCovered = [callback](){
-                    auto called = callback();
-                    if (!called)
-                        Log::error("Transition onCovered: %s", called.errorMessage().c_str());
-                };
+                // The caller can be a coroutine that ends before the screen is covered.
+                // LuaFunction takes the value off this stack and calls it on the main thread.
+                *onCovered = LuaFunction<void>(L);
+                return true;
             }else if (!lua_isnil(L, -1)){
                 lua_pop(L, 1);
                 return fail(error, function, "onCovered must be a function");

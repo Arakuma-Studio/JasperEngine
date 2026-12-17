@@ -9,6 +9,8 @@
 #include "asset/AssetRefSchema.h"
 #include "asset/AssetTypes.h"
 #include "asset/TextReferences.h"
+#include "bundle/BundleDefinition.h"
+#include "bundle/LuaPathPatterns.h"
 #include "cook/BuildReport.h"
 #include "media/VideoFormats.h"
 #include "pixelart/BitmapFont.h"
@@ -107,7 +109,7 @@ bool editor::AssetStrippingPlan::isStrippable(const std::string& projectRelative
 
 std::string editor::AssetStrippingPlan::leftOutReason(const std::string& projectRelative) const {
     if (const std::string* glob = excludedBy(settings, projectRelative)) return "excluded: " + *glob;
-    if (outsideRestriction(projectRelative)) return "not in " + restriction->bundles;
+    if (restricted()) return outsideRestriction(projectRelative) ? "not in " + *restriction : "";
     if (!referencedOnly() || kept.count(projectRelative) || !isStrippable(projectRelative, assetsDir)) return "";
     if (buildglob::firstMatch(settings.alwaysInclude, projectRelative)) return "";
     return "unreferenced";
@@ -118,21 +120,26 @@ const std::string* editor::AssetStrippingPlan::excludedBy(const AssetStrippingSe
 }
 
 void editor::AssetStrippingPlan::keep(const std::string& projectRelative) {
-    kept.insert(projectRelative);
+    // A linked texture cannot widen a bundle beyond the files in its manifest.
+    if (!restricted()) kept.insert(projectRelative);
 }
 
-void editor::AssetStrippingPlan::restrictTo(const std::string& bundles, std::set<std::string> files) {
-    restriction = std::make_shared<const Restriction>(Restriction{bundles, std::move(files)});
+editor::AssetStrippingPlan editor::AssetStrippingPlan::forBundles(const AssetStrippingSettings& settings, const std::string& bundles,
+                                                                std::set<std::string> files) {
+    AssetStrippingPlan plan;
+    plan.settings = settings;
+    plan.restriction = bundles;
+    plan.kept = std::move(files);
+    return plan;
 }
 
 bool editor::AssetStrippingPlan::outsideRestriction(const std::string& projectRelative) const {
     if (!restriction) return false;
-    const std::set<std::string>& files = restriction->files;
-    if (files.count(projectRelative)) return false;
+    if (kept.count(projectRelative)) return false;
     // a folder (a folder asset, a walk's directory) that holds one of the files
     const std::string folder = projectRelative + "/";
-    const auto next = files.lower_bound(folder);
-    return next == files.end() || next->compare(0, folder.size(), folder) != 0;
+    const auto next = kept.lower_bound(folder);
+    return next == kept.end() || next->compare(0, folder.size(), folder) != 0;
 }
 
 std::vector<std::string> editor::AssetStrippingPlan::broadRuntimePathWarnings() const {
@@ -161,6 +168,7 @@ struct editor::AssetStrippingPlan::Builder::State {
     std::vector<std::string> seeds;
     size_t nextSeed = 0;
     std::vector<std::string> shippedLua;
+    bool bundlePaths = false;
     bool runtimePathsDone = false;
     bool finished = false;
 
@@ -262,7 +270,15 @@ struct editor::AssetStrippingPlan::Builder::State {
         if ((known && info.type == AssetType::Script) || extension == ".json") {
             std::string text;
             if (assetio::readFile(projectPath / FileUtils::pathFromUtf8(path), text)) {
-                for (const std::string& literal : TextReferences::scanStringLiterals(text, extension == ".lua")) addLiteral(literal);
+                // Use the exporter's fixed paths for bundled Lua, including a constant
+                // joined to a suffix. The index handles runtime patterns separately.
+                const bool lua = extension == ".lua";
+                if (bundlePaths && lua && text.find("..") != std::string::npos) {
+                    const LuaPathScan scan = scanLuaPaths(text);
+                    for (const LuaPathLiteral& literal : scan.fixed) addLiteral(literal.text);
+                    if (scan.parsed) return;
+                }
+                for (const std::string& literal : TextReferences::scanStringLiterals(text, lua)) addLiteral(literal);
             }
         }
         for (const std::string& file : bitmapFontFiles(path, roots.assetsDir)) add(file);
@@ -277,6 +293,14 @@ editor::AssetStrippingPlan::Builder::Builder(Project& project) : state(std::make
     if (!s.plan.referencedOnly()) {
         s.finished = true;
         return;
+    }
+    // Play checks the project before any individual cook. Include each bundle's
+    // extra roots in this plan only, without changing the project's settings.
+    for (const BundleEntry& entry : bundles::view(project.getProjectPath())) {
+        if (!entry.readable) continue;
+        s.bundlePaths = true;
+        const auto& extra = entry.definition.extraPaths;
+        s.plan.settings.alwaysInclude.insert(s.plan.settings.alwaysInclude.end(), extra.begin(), extra.end());
     }
     s.index = &project.getAssetIndex();
     s.index->waitUntilReady();
