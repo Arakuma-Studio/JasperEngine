@@ -108,6 +108,10 @@ namespace jasperengine::editor {
         bool stripEngineCode = true;            // Project Settings > Player > Strip Engine Code
         bool bundleSigningKey = false;          // a bundle signing key: the build has bundles (content-bundles R7)
         bool protectContent = false;            // Protect Content: the content pack only the bundles module reads
+        // Project Settings > Player > Always Include Modules, of them those the project's switches allow
+        // (alwaysIncluded); what of the list cannot be kept, one line each (the build warns)
+        std::vector<std::string> alwaysIncludeModules;
+        std::vector<std::string> alwaysIncludeProblems;
         // what this scan made to read prefabs (their files' registries, instance previews)
         std::vector<std::shared_ptr<void>> owned;
     };
@@ -120,6 +124,9 @@ namespace jasperengine::editor {
         // Documents that can run Lua in script tags or event attributes. The shader
         // collector and the module scan must both see their switches.
         static bool isScriptDocument(const std::string& path);
+        // Always Include Modules into the scan: the ids of player::allModules() whose project switch
+        // allows them (Exporter::settingsModules), and a line for each unknown id or switched-off module
+        static void alwaysIncluded(ModuleScan& scan, const Project& settings, const Project& project);
         static ModuleUsage analyze(const ModuleScan& scan);
         // the same with another Lua API description (tests)
         static ModuleUsage analyze(const ModuleScan& scan, const mcp::Json& luaApi);

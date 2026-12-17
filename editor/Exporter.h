@@ -494,8 +494,6 @@ namespace jasperengine::editor {
         // the modules the game itself needs (Strip Engine Code: what Project Settings allow and the content
         // reaches), whatever a prebuilt engine library's variant holds
         std::vector<std::string> neededModules() const;
-        // those Project Settings allow (`settings`: the build's settings, a Build Profile's snapshot or the project)
-        static std::vector<std::string> settingsModules(const Project& settings, const Project& project);
         void reportModules(const std::vector<std::string>& shipped);
         // the staging directory the build is written to, and its content root inside it
         fs::path stagingDir;
@@ -672,6 +670,9 @@ namespace jasperengine::editor {
         // Exclude From Build, nothing of plugins/native in the assets tree. What the module scan reads
         // (ModuleUsageDetector::collect); a Build Profile and bundles filter on top of it
         static bool shipsProjectFile(const Project& project, const fs::path& projectRelative);
+        // the modules Project Settings allow (`settings`: the build's settings, a Build Profile's snapshot or
+        // the project); Always Include Modules keeps no other (ModuleUsageDetector::alwaysIncluded)
+        static std::vector<std::string> settingsModules(const Project& settings, const Project& project);
     private:
         // the per-file rules of the lua tree's walk (shipsProjectFile asks them too)
         static bool luaTreeTakes(const fs::path& absolute, const fs::path& relPath, const fs::path& projectRoot,

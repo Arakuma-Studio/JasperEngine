@@ -16,6 +16,12 @@
 #include "TempDir.h"
 #include "Project.h"
 #include "command/CommandHandle.h"
+#include "command/CommandHistory.h"
+#include "command/type/ProjectSettingsValuesCmd.h"
+#include "settings/SettingsRegistry.h"
+#include "Stream.h"
+#include "Workspace.h"
+#include "yaml-cpp/yaml.h"
 #include "player/PlayerModules.h"
 
 #include "Scene.h"
@@ -566,6 +572,87 @@ TEST(ModuleUsage, TheScanReadsWhatTheExportShips) {
         for (SceneProject& scene : project.getScenes()) CommandHandle::remove(scene.id);
         project.releaseScenes();
     }
+}
+
+// Project Settings > Player > Always Include Modules (S34 Deviation (o)): a listed module is kept with
+// nothing reaching it, and says why; video brings the HTML UI that plays it
+TEST(ModuleUsage, AlwaysIncludedModulesAreKept) {
+    ModuleScan scan = empty();
+    EXPECT_EQ(modules(ModuleUsageDetector::analyze(scan)), "");
+    scan.alwaysIncludeModules = {"physics2d", "video"};
+    const ModuleUsage usage = ModuleUsageDetector::analyze(scan);
+    EXPECT_EQ(modules(usage), "htmlui video physics2d");
+    EXPECT_EQ(usage.firstEvidence("physics2d"), "Project Settings > Player: always included by the project's settings");
+    EXPECT_EQ(usage.firstEvidence("video"), "Project Settings > Player: always included by the project's settings");
+}
+
+// the list as a build reads it: an id that names no module, and one its project switch turns off, are
+// not kept and each says why (the build warns W-ALWAYS-INCLUDE-MODULE)
+TEST(ModuleUsage, AlwaysIncludeSaysWhatItCannotKeep) {
+    Project project;
+    project.setPhysics3DEnabled(false);
+    project.setAlwaysIncludeModules({"video", "warp", "physics3d", "video"});
+    ModuleScan scan;
+    ModuleUsageDetector::alwaysIncluded(scan, project, project);
+    EXPECT_EQ(scan.alwaysIncludeModules, std::vector<std::string>({"video"}));
+    ASSERT_EQ(scan.alwaysIncludeProblems.size(), 2u);
+    EXPECT_NE(scan.alwaysIncludeProblems[0].find("\"warp\" is no engine module (htmlui, video,"), std::string::npos) << scan.alwaysIncludeProblems[0];
+    EXPECT_EQ(scan.alwaysIncludeProblems[1], "Always Include Modules: physics3d is not kept: Project Settings > Physics > 3D Physics is off");
+}
+
+// export.alwaysIncludeModules: an old project.yaml has none and saves as it was; an unknown id is kept as
+// written; player.always_include_modules refuses a new unknown id and is one step of the project history
+TEST(ModuleUsage, AlwaysIncludeModulesSettingAndFile) {
+    jasperengine::test::TempDir dir;
+    Project project;
+    project.setSkipProjectLock(true);
+    std::string error;
+    ASSERT_TRUE(project.createProjectAt(dir.path() / "Game", "Game", &error)) << error;
+    const std::string before = YAML::Dump(Stream::encodeProject(&project));
+    EXPECT_EQ(before.find("alwaysIncludeModules"), std::string::npos) << before;
+    {
+        Project old;
+        Stream::decodeProject(&old, YAML::Load(before), Workspace());
+        EXPECT_TRUE(old.getAlwaysIncludeModules().empty()) << "a project.yaml without the key lists none";
+    }
+    // the file with an unknown id (a newer editor's module, a typo): kept, said by the build
+    YAML::Node withUnknown = YAML::Load(before);
+    withUnknown["export"]["alwaysIncludeModules"] = std::vector<std::string>{"video", "warp"};
+    {
+        Project loaded;
+        Stream::decodeProject(&loaded, withUnknown, Workspace());
+        EXPECT_EQ(loaded.getAlwaysIncludeModules(), std::vector<std::string>({"video", "warp"}));
+        EXPECT_NE(YAML::Dump(Stream::encodeProject(&loaded)).find("warp"), std::string::npos) << "written back as read";
+    }
+
+    SettingsContext ctx;
+    ctx.projectPtr = &project;
+    const SettingRow* row = SettingsRegistry::get().find("player.always_include_modules");
+    ASSERT_NE(row, nullptr);
+    EXPECT_FALSE(row->set(ctx, mcp::Json::array({"video", "warp"}), true, error));
+    EXPECT_NE(error.find("\"warp\" is no engine module; the ids: htmlui, video,"), std::string::npos) << error;
+    EXPECT_TRUE(project.getAlwaysIncludeModules().empty()) << "nothing applied";
+    ASSERT_TRUE(row->set(ctx, mcp::Json::array({"video", "video", "physics2d"}), true, error)) << error;
+    EXPECT_EQ(project.getAlwaysIncludeModules(), std::vector<std::string>({"video", "physics2d"}));
+    EXPECT_EQ(row->get(ctx), mcp::Json::array({"video", "physics2d"}));
+    EXPECT_NE(YAML::Dump(Stream::encodeProject(&project)).find("alwaysIncludeModules"), std::string::npos);
+
+    // the Project Settings checklist: one undoable step per toggle
+    auto* command = new ProjectSettingsValuesCmd(&project, {{"player.always_include_modules", mcp::Json::array({"video", "physics2d", "htmlui"})}},
+                                                 "Always Include HTML UI");
+    command->setNoMerge();
+    ASSERT_TRUE(project.getProjectCommandHistory()->addCommand(command));
+    EXPECT_EQ(project.getAlwaysIncludeModules(), std::vector<std::string>({"video", "physics2d", "htmlui"}));
+    ASSERT_TRUE(project.getProjectCommandHistory()->undo());
+    EXPECT_EQ(project.getAlwaysIncludeModules(), std::vector<std::string>({"video", "physics2d"}));
+    ASSERT_TRUE(project.getProjectCommandHistory()->redo());
+    EXPECT_EQ(project.getAlwaysIncludeModules(), std::vector<std::string>({"video", "physics2d", "htmlui"}));
+
+    // emptied, the file is byte for byte what it was
+    ASSERT_TRUE(row->set(ctx, mcp::Json::array(), true, error)) << error;
+    EXPECT_EQ(YAML::Dump(Stream::encodeProject(&project)), before);
+    for (SceneProject& scene : project.getScenes()) CommandHandle::remove(scene.id);
+    project.releaseScenes();
 }
 
 TEST(ModuleUsage, DynamicAccessNeedsEveryModule) {

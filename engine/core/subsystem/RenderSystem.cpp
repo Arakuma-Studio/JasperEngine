@@ -5534,7 +5534,7 @@ TextureRender* RenderSystem::getDefaultShaderTexture(int fallback, bool cube){
 
 bool RenderSystem::loadShaderLibraryBindings(ShaderLibraryBindings& bindings, ShaderData& shaderData, ObjectRender& render,
                                              std::vector<std::pair<std::string, Texture>>& textures, const ShaderManifest* manifest,
-                                             const std::vector<std::string>& enabledFeatures, const pixelart::ShaderPalettes* palettes){
+                                             const std::vector<std::string>& enabledFeatures, const pixelart::ShaderPalettes* palettes, bool deferAstc){
     bindings.clear();
 
     // the frame block, by name; both stages declare the same layout but for the post colour's
@@ -5693,7 +5693,7 @@ bool RenderSystem::loadShaderLibraryBindings(ShaderLibraryBindings& bindings, Sh
     // (the blocks are pushed per draw, inside its pass)
     applyGlobalTextures(render, bindings);
 
-    return bindShaderTextures(bindings, render, textures);
+    return bindShaderTextures(bindings, render, textures, deferAstc);
 }
 
 void RenderSystem::bindShaderPalettes(ShaderLibraryBindings& bindings, ObjectRender& render, const pixelart::ShaderPalettes* palettes){
@@ -5736,7 +5736,8 @@ void RenderSystem::updateShaderPalettes(ShaderLibraryBindings& bindings, ObjectR
     }
 }
 
-bool RenderSystem::bindShaderTextures(const ShaderLibraryBindings& bindings, ObjectRender& render, std::vector<std::pair<std::string, Texture>>& textures){
+bool RenderSystem::bindShaderTextures(const ShaderLibraryBindings& bindings, ObjectRender& render,
+                                      std::vector<std::pair<std::string, Texture>>& textures, bool deferAstc){
     for (const ShaderTextureSlot& textureSlot : bindings.textures){
         TextureRender* fallback = getDefaultShaderTexture(textureSlot.fallback, textureSlot.cube);
         TextureRender* textureRender = fallback;
@@ -5745,7 +5746,7 @@ bool RenderSystem::bindShaderTextures(const ShaderLibraryBindings& bindings, Obj
             // (one naming a file that failed too: another load of it may have made its GPU
             // texture, or a stand-in is noted for a later binding)
             if (!texture.empty() || !texture.getId().empty()){
-                textureRender = texture.getRender(fallback);
+                textureRender = texture.getRenderForBinding(fallback, deferAstc);
                 if (!textureRender){
                     textureRender = fallback;
                 }else if (!textureRender->isCreated()){
@@ -8116,10 +8117,11 @@ bool RenderSystem::bindSubmeshTextures(MeshComponent& mesh, Submesh& submesh, Sh
     if (!loadPbrExtTextures(submesh, pbrMaps, shaderData, render)){
         return false;
     }
-    // shader library: the frame block, the material's custom textures and palettes
+    // This load retries on the next frame. It can leave a CPU ASTC decode to the loader
+    // even in a synchronous game, unlike a draw that rebinds a slot and needs its image now.
     if (!loadShaderLibraryBindings(libraryBindings, shaderData, render, drawnShaderTextures(submesh), submesh.manifest.get(),
                                    ShaderReference::getEnabledFeatures(submesh.material.shader, submesh.material.shaderFeatures),
-                                   &submesh.material.shaderPalettes.get())){
+                                   &submesh.material.shaderPalettes.get(), true)){
         return false;
     }
     loadShadowTextures(shaderData, render, mesh.receiveLights, receiveShadows);

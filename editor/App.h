@@ -642,6 +642,7 @@ namespace jasperengine::editor{
         int getExitCode() const { return startupExitCode != 0 ? startupExitCode : (benchmarkFailed ? 1 : 0); }
 
         bool isProjectLoading() const { return projectLoading; }
+        bool hasPendingProjectChange() const { return static_cast<bool>(pendingProjectChange); }
         // S27: the Recorder (its window, F10, the toolbar's record button, MCP record_game)
         bool isRecording() const;
         void toggleRecording();
