@@ -521,6 +521,10 @@ void Texture::refreshFromPool() const {
 }
 
 TextureLoadResult Texture::load() {
+    return loadPixels(false);
+}
+
+TextureLoadResult Texture::loadPixels(bool deferAstc) {
     TextureLoadResult result;
     result.id = id;
 
@@ -580,7 +584,7 @@ TextureLoadResult Texture::load() {
                 ? TextureData::buildSvgScalePath(paths[f], svgScale)
                 : paths[f];
         }
-        result = TextureDataPool::loadFromFile(id, aPaths, numFaces, isAlphaBorderFixed());
+        result = TextureDataPool::loadFromFile(id, aPaths, numFaces, isAlphaBorderFixed(), deferAstc);
         if (result && result.data) {
             adoptPoolData(result.data);
             needLoad = false;
@@ -694,7 +698,11 @@ bool Texture::isReady() const{
 }
 
 TextureRender* Texture::getRender(TextureRender* fallBackTexture){
-    TextureRender* answer = findRender(fallBackTexture);
+    return getRenderForBinding(fallBackTexture, false);
+}
+
+TextureRender* Texture::getRenderForBinding(TextureRender* fallBackTexture, bool deferAstc){
+    TextureRender* answer = findRender(fallBackTexture, deferAstc);
     // what the caller binds now replaces the image kept from before a reload (an image still
     // loading is not created: the bindings keep showing the kept one)
     if (shown && (!answer || answer->isCreated()))
@@ -708,7 +716,7 @@ const TextureRender* Texture::peekRender() const{
     return render.get();
 }
 
-TextureRender* Texture::findRender(TextureRender* fallBackTexture){
+TextureRender* Texture::findRender(TextureRender* fallBackTexture, bool deferAstc){
     if (framebuffer){
         lastFramebufferVersion = framebuffer->getVersion();
         // a framebuffer that was made and is gone (its owner freed it: a removed fluid, a
@@ -730,7 +738,7 @@ TextureRender* Texture::findRender(TextureRender* fallBackTexture){
         return render.get();
     }
 
-    TextureLoadResult texResult = load();
+    TextureLoadResult texResult = loadPixels(deferAstc);
     if (texResult.state == ResourceLoadState::Loading){
         loadingAnswerCount++;
         render = std::make_shared<TextureRender>();
