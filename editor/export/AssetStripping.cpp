@@ -9,7 +9,8 @@
 #include "asset/AssetRefSchema.h"
 #include "asset/AssetTypes.h"
 #include "asset/TextReferences.h"
-#include "bundle/BundleClosure.h"
+#include "bundle/BundleDefinition.h"
+#include "bundle/LuaPathPatterns.h"
 #include "cook/BuildReport.h"
 #include "media/VideoFormats.h"
 #include "pixelart/BitmapFont.h"
@@ -167,6 +168,7 @@ struct editor::AssetStrippingPlan::Builder::State {
     std::vector<std::string> seeds;
     size_t nextSeed = 0;
     std::vector<std::string> shippedLua;
+    bool bundlePaths = false;
     bool runtimePathsDone = false;
     bool finished = false;
 
@@ -268,12 +270,15 @@ struct editor::AssetStrippingPlan::Builder::State {
         if ((known && info.type == AssetType::Script) || extension == ".json") {
             std::string text;
             if (assetio::readFile(projectPath / FileUtils::pathFromUtf8(path), text)) {
-                // Check Build Content in Play and a plain build must see the same fixed Lua
-                // paths as a bundle. The index handles paths with a runtime part separately.
+                // Use the exporter's fixed paths for bundled Lua, including a constant
+                // joined to a suffix. The index handles runtime patterns separately.
                 const bool lua = extension == ".lua";
-                const auto literals = lua && text.find("..") != std::string::npos
-                    ? defaultLuaPaths(text).literals : TextReferences::scanStringLiterals(text, lua);
-                for (const std::string& literal : literals) addLiteral(literal);
+                if (bundlePaths && lua && text.find("..") != std::string::npos) {
+                    const LuaPathScan scan = scanLuaPaths(text);
+                    for (const LuaPathLiteral& literal : scan.fixed) addLiteral(literal.text);
+                    if (scan.parsed) return;
+                }
+                for (const std::string& literal : TextReferences::scanStringLiterals(text, lua)) addLiteral(literal);
             }
         }
         for (const std::string& file : bitmapFontFiles(path, roots.assetsDir)) add(file);
@@ -288,6 +293,14 @@ editor::AssetStrippingPlan::Builder::Builder(Project& project) : state(std::make
     if (!s.plan.referencedOnly()) {
         s.finished = true;
         return;
+    }
+    // Play checks the project before any individual cook. Include each bundle's
+    // extra roots in this plan only, without changing the project's settings.
+    for (const BundleEntry& entry : bundles::view(project.getProjectPath())) {
+        if (!entry.readable) continue;
+        s.bundlePaths = true;
+        const auto& extra = entry.definition.extraPaths;
+        s.plan.settings.alwaysInclude.insert(s.plan.settings.alwaysInclude.end(), extra.begin(), extra.end());
     }
     s.index = &project.getAssetIndex();
     s.index->waitUntilReady();

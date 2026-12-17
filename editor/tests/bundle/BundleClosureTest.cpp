@@ -378,6 +378,7 @@ TEST_F(BundleMusicTest, ReferencedOnlyCopiesTheMusicEachBundleReachesWithoutRepl
     settings.mode = AssetStrippingMode::ReferencedOnly;
     project->setAssetStripping(settings);
     BundleClosureInput in = input();
+    in.luaPaths = &bundles::luaPathsOf;
     in.bundles.front().extraPaths = {"assets/Audio/Music/Bonus.ogg"};
     BundlePlan plan;
     plan.closure = computeBundleClosure(*project, in);
