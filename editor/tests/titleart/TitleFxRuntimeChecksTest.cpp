@@ -163,6 +163,39 @@ TEST(TitleFxRuntimeChecks, HdrOn8BitNeedsARender) {
     EXPECT_EQ(r.kind, TitleCheckKind::Pixels);
 }
 
+TEST(TitleFxRuntimeChecks, TheGlowRenderResumesOnceAndSurvivesALaterRetry) {
+    registerBuiltinTitleChecks();
+    const CheckDef* check = TitleArtChecks::find("fx_hdr_on_8bit");
+    ASSERT_TRUE(check);
+    const TitleArtDoc doc = titleFxRuntimeChecksDocumentOf(TitleFxRuntimeChecksJson::array());
+    TitleCheckContext context(doc, "assets/titles/test.titleart");
+    int calls = 0;
+    context.render = [&](const titleart::RenderRequest& request, TitleCheckImage& out, std::string& error) {
+        EXPECT_EQ(request.content, titleart::OutputContent::Glow);
+        EXPECT_EQ(context.renderKey, "fx:glow");
+        if (++calls == 1) {
+            error = "not_ready: the glow render is still running";
+            return false;
+        }
+        out.width = out.height = 1;
+        out.rgba = {255, 255, 255, 255};
+        return true;
+    };
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        std::vector<TitleCheckResult> results;
+        check->run(context, results);
+        ASSERT_EQ(results.size(), 1u);
+        EXPECT_TRUE(context.renderKey.empty());
+        if (attempt == 0) {
+            EXPECT_EQ(results[0].status, TitleCheckStatus::Skip);
+        } else {
+            EXPECT_EQ(results[0].status, TitleCheckStatus::Pass);
+            EXPECT_EQ(results[0].measured["over_4_fraction"], 1.0);
+        }
+    }
+    EXPECT_EQ(calls, 2);
+}
+
 TEST(TitleFxRuntimeChecks, HdrOn8BitReportsLightAboveFourAsInfo) {
     // the check renders the document's light at 1/4: a pixel at the full code is light above 4.0
     registerBuiltinTitleChecks();

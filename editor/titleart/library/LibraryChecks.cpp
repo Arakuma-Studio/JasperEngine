@@ -4,7 +4,6 @@
 #include "LibraryChecks.h"
 
 #include "TitleLibrary.h"
-#include "../TitleArtBake.h"
 #include "titleart/ColorScheme.h"
 #include "titleart/effects/TitleFx.h"
 #include "titleart/render/TitleArtRenderer.h"
@@ -190,14 +189,24 @@ namespace {
             coverage.overrides = bare;
             coverage.overrides.push_back({id, "effects", Json::array()});
             coverage.overrides.push_back({id, "part_effects", Json::object()});
-            TitleCheckImage mask, tinted;
-            if (!ctx.render(coverage, mask, error) || !ctx.render(colour, tinted, error)) return nullptr;
+            const std::string maskKey = "face:mask:" + id;
+            const std::string colourKey = "face:colour:" + id;
+            TitleCheckImage* maskImage = ctx.renderOnce(maskKey, coverage, error);
+            if (!maskImage) return nullptr;
+            const TitleCheckImage* colourImage = ctx.renderOnce(colourKey, colour, error);
+            if (!colourImage) return nullptr;
+            TitleCheckImage& mask = *maskImage;
+            const TitleCheckImage& tinted = *colourImage;
             if (tinted.width == mask.width && tinted.height == mask.height && tinted.frame == mask.frame) {
                 for (size_t i = 0; i + 3 < mask.rgba.size(); i += 4) {
                     for (size_t k = 0; k < 3; k++) mask.rgba[i + k] = tinted.rgba[i + k];
                 }
             }
-            return &(cache[id] = std::move(mask));
+            // Only the combined face is needed after both renders have completed.
+            TitleCheckImage& combined = cache.emplace(id, std::move(mask)).first->second;
+            ctx.images.erase(maskKey);
+            ctx.images.erase(colourKey);
+            return &combined;
         }
 
     private:
@@ -218,16 +227,8 @@ namespace {
 
     // one FaceRenders per check run: color_scheme_match and metal_range share the face renders
     FaceRenders& facesOf(TitleCheckContext& context) {
-        static const TitleCheckContext* owner = nullptr;
-        static std::string ownerHash;
-        static std::unique_ptr<FaceRenders> renders;
-        const std::string hash = titleArtSourceHash(context.doc);
-        if (!renders || owner != &context || ownerHash != hash) {
-            renders = std::make_unique<FaceRenders>(context);
-            owner = &context;
-            ownerHash = hash;
-        }
-        return *renders;
+        if (!context.faceRenders) context.faceRenders = std::make_shared<FaceRenders>(context);
+        return *static_cast<FaceRenders*>(context.faceRenders.get());
     }
 
     // the visible styled layers outside guides, in document order
