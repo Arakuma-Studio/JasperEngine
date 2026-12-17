@@ -230,7 +230,7 @@ namespace {
 
     constexpr FieldDesc kAudioSourceEffectFields[] = {
         JE_FIELD(AudioSourceEffectDef, type, .updateFlags = kAudio,
-                 .tooltip = "A mixer effect: lowpass, highpass, bandpass, echo, reverb, equalizer, distortion, flanger, lofi, bassboost or pitchshift."),
+                 .tooltip = "A mixer effect: lowpass, highpass, bandpass, echo, reverb, equalizer, distortion, flanger, lofi, bassboost, pitchshift or chorus."),
         JE_FIELD(AudioSourceEffectDef, bypass, .flags = OmitIfDefault, .updateFlags = kAudio),
         JE_FIELD(AudioSourceEffectDef, wet, .ops = &ops::FiniteFloat, .flags = OmitIfDefault | OmitIfNonFinite,
                  .updateFlags = kAudio, .min = 0.0f, .max = 1.0f, .step = 0.01f, .format = "%.2f"),
