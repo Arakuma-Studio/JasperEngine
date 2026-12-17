@@ -255,8 +255,8 @@ namespace {
     protected:
         void prepare() override {
             dir.write("scripts/shared/save.lua",
-                      "local MUSIC = 'Audio/Music/'\\n"
-                      "return { MUSIC .. 'Menu/Main.ogg', MUSIC .. 'Menu/Main2.ogg' }\\n");
+                      "local MUSIC = 'Audio/Music/'\n"
+                      "return { MUSIC .. 'Menu/Main.ogg', MUSIC .. 'Menu/Main2.ogg' }\n");
             dir.write("assets/Audio/Music/Menu/Main.ogg", "main");
             dir.write("assets/Audio/Music/Menu/Main2.ogg", "second");
             dir.write("assets/Audio/Music/Bonus.ogg", "bonus");
