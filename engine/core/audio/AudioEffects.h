@@ -27,7 +27,8 @@ namespace jasperengine {
         BassBoost,
         Duck,
         Limiter,
-        PitchShift
+        PitchShift,
+        Chorus
     };
 
     // How a parameter moves in a transition (spec A7): dB and plain values linearly, frequencies
