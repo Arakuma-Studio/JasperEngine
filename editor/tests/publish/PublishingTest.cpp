@@ -9,6 +9,10 @@
 #include "support/TestTempDir.h"
 
 #include "AppSettings.h"
+#include "bundle/BundleContentCipher.h"
+#include "bundle/BundlePackWriter.h"
+#include "bundle/BundleSigning.h"
+#include "bundle/ContentProtection.h"
 #include "player/ContentManifest.h"
 #include "publish/BinaryInfo.h"
 #include "publish/Notices.h"
@@ -244,6 +248,119 @@ TEST(PayloadValidator, AndroidLibrariesAreStoredAnd16KAligned) {
 // game does; the check looks there (red before: "missing assets/game/content-manifest.json"). Its
 // shaders are files there too, in shaders/, where shader:// reads them (red before: the check looked
 // for assets/shaders/ below the assets root)
+TEST(PayloadValidator, AndroidChecksTheManifestInsideProtectedPlayerAndCompilePackages) {
+    TestTempDir scratch("protected-payload");
+    BuildProtection protection;
+    protection.stamp = 42;
+    protection.keys.emplace_back();
+    auto& key = protection.keys.front().key;
+    ASSERT_TRUE(bundle::randomBytes(key));
+    BundlePackOptions options;
+    options.envelope.platform = "android";
+    options.envelope.shaderLanguage = "glsl300es";
+    options.envelope.buildStamp = protection.stamp;
+    options.envelope.keyId = bundle::ownKeyId(key);
+    options.cipher = bundle::makeContentCipher(key);
+    options.nonces = [&](std::string_view path, std::span<const uint8_t, 32> sha) { return bundle::contentNonce(key, path, sha); };
+    struct Layout {
+        const char* package;
+        const char* root;
+        bool prebuilt;
+    };
+    for (const Layout& layout : {Layout{"game.apk", "assets/game/", true}, Layout{"game.apk", "assets/", false},
+                                 Layout{"game.aab", "base/assets/game/", true}, Layout{"game.aab", "base/assets/", false},
+                                 Layout{"game.aab", "game_content/assets/game/", true}, Layout{"game.aab", "game_content/assets/", false}}) {
+        const std::string root = layout.root;
+        SCOPED_TRACE(std::string(layout.package) + "!" + root);
+        TestTempDir payload("android-payload");
+        const bool apk = fs::path(layout.package).extension() == ".apk";
+        player::ContentManifest manifest;
+        manifest.engineVersion = "v1.0.0";
+        manifest.contentFormatVersion = jasperengine::cook::contentFormatVersion();
+        manifest.method = layout.prebuilt ? "prebuilt" : "compile";
+        manifest.backend = "gles3";
+        manifest.startScene = 1;
+        manifest.scenes = {"scenes/1.jscn"};
+        manifest.shaders = {"mesh_glsl300es.sdat"};
+        manifest.notices = {"lua"};
+        const std::string text = manifest.toJson().dump();
+        ValidationTarget target;
+        target.platform = BuildPlatform::Android;
+        target.flavour = "release";
+        target.verifyApk = [](const fs::path&, std::string&) { return true; };
+        target.dumpBadging = [](const fs::path&, std::string&) { return true; };
+        target.protection = &protection;
+        for (bool complete : {true, false}) {
+            BundlePackWriter writer(options);
+            BundlePackStats stats;
+            std::string error;
+            std::vector<BundlePackInput> inputs;
+            inputs.push_back({"content-manifest.json", {}, {text.begin(), text.end()}});
+            if (layout.prebuilt) inputs.push_back({"game.json", {}, {'{', '}'}});
+            if (complete) {
+                inputs.push_back({"scenes/1.jscn", {}, {'s'}});
+                inputs.push_back({"assets/shaders/mesh_glsl300es.sdat", {}, {'s'}});
+            }
+            ASSERT_TRUE(writer.add(std::move(inputs), error)) << error;
+            const fs::path pack = scratch / "content.jpak";
+            ASSERT_TRUE(writer.write(pack, stats, error)) << error;
+            ZipWriter zip;
+            ASSERT_TRUE(zip.open(payload / layout.package, error)) << error;
+            if (root.rfind("game_content/", 0) == 0) {
+                ASSERT_TRUE(zip.add("game_content/manifest/AndroidManifest.xml", "m", 1, true, error)) << error;
+            }
+            if (!apk && complete) {
+                ASSERT_TRUE(zip.add("META-INF/GAME.RSA", "s", 1, true, error)) << error;
+            }
+            if (complete) {
+                ASSERT_TRUE(zip.add(root + "licenses/lua-LICENSE", "MIT", 3, true, error)) << error;
+            }
+            ASSERT_TRUE(zip.addFile(root + "content.jpak", pack, apk, error)) << error;
+            ASSERT_TRUE(zip.finish(error)) << error;
+
+            std::vector<std::string> findings;
+            if (complete) {
+                EXPECT_TRUE(validatePayload(payload.path(), target, findings)) << join(findings);
+                ValidationTarget publishTarget = target;
+                publishTarget.protection = nullptr;
+                findings.clear();
+                EXPECT_TRUE(validatePayload(payload.path(), publishTarget, findings)) << join(findings);
+                ++protection.stamp;
+                findings.clear();
+                EXPECT_FALSE(validatePayload(payload.path(), target, findings));
+                EXPECT_TRUE(hasFinding(findings, "does not belong to this build")) << join(findings);
+                --protection.stamp;
+            } else {
+                target.verifyApk = [](const fs::path&, std::string&) { return false; };
+                target.dumpBadging = [](const fs::path&, std::string& out) { out = "application-debuggable"; return true; };
+                EXPECT_FALSE(validatePayload(payload.path(), target, findings));
+                EXPECT_TRUE(hasFinding(findings, "missing scene")) << join(findings);
+                EXPECT_TRUE(hasFinding(findings, "missing shader")) << join(findings);
+                EXPECT_TRUE(hasFinding(findings, "missing notice")) << join(findings);
+                EXPECT_TRUE(hasFinding(findings, apk ? "apksigner verify failed" : "bundle is not signed")) << join(findings);
+                if (apk) {
+                    EXPECT_TRUE(hasFinding(findings, "is debuggable")) << join(findings);
+                }
+            }
+        }
+    }
+}
+
+TEST(PayloadValidator, AnUnreadableAndroidPackDoesNotStandInForAManifest) {
+    TestTempDir payload("android-payload");
+    std::string error;
+    ZipWriter zip;
+    ASSERT_TRUE(zip.open(payload / "game.apk", error)) << error;
+    ASSERT_TRUE(zip.add("assets/content.jpak", "JPAK", 4, true, error)) << error;
+    ASSERT_TRUE(zip.finish(error)) << error;
+    ValidationTarget target;
+    target.platform = BuildPlatform::Android;
+    target.verifyApk = [](const fs::path&, std::string&) { return true; };
+    std::vector<std::string> findings;
+    EXPECT_FALSE(validatePayload(payload.path(), target, findings));
+    EXPECT_TRUE(hasFinding(findings, "game.apk!assets/content.jpak:")) << join(findings);
+}
+
 TEST(PayloadValidator, AndroidCompileBuildsHoldTheirContentAtTheAssetsRoot) {
     TestTempDir dir("payload");
     player::ContentManifest manifest;

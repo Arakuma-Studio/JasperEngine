@@ -6,7 +6,10 @@
 
 #include "PayloadValidator.h"
 
+#include "bundle/BundleContentCipher.h"
 #include "bundle/BundlePack.h"
+#include "bundle/ContentProtection.h"
+#include "io/AtomicFile.h"
 #include "io/JPak.h"
 #include "platform/AndroidPackager.h"
 #include "platform/AndroidTools.h"
@@ -167,6 +170,71 @@ namespace {
         return elf || macho;
     }
 
+    void checkAndroidPack(ZipReader& zip, const std::string& root, const std::string& relative, const Content& loose,
+                          const BuildProtection* protection, std::vector<std::string>& findings) {
+        const std::string name = root + "content.jpak";
+        const std::string where = relative + "!" + name;
+        const auto& entries = zip.entries();
+        const auto entry = std::find_if(entries.begin(), entries.end(), [&](const ZipEntryInfo& item) { return item.name == name; });
+        if (entry == entries.end()) {
+            findings.push_back("missing " + where);
+            return;
+        }
+        // The encrypted pack can be as large as the game. Stream the ZIP entry to a private
+        // directory and let BundlePack read the index and manifest by offset.
+        std::error_code ec;
+        const fs::path temp = fs::temp_directory_path(ec);
+        const fs::path dir = io::makeTemporarySiblingPath(temp / "android-payload");
+        if (ec || !fs::create_directory(dir, ec)) {
+            findings.push_back(where + ": cannot create a temporary directory to check the pack");
+            return;
+        }
+        struct Cleanup {
+            fs::path directory;
+            ~Cleanup() {
+                std::error_code ignored;
+                fs::remove(directory / "content.jpak", ignored);
+                fs::remove(directory, ignored);
+            }
+        } cleanup{dir};
+        const fs::path file = dir / "content.jpak";
+        std::string error;
+        bundle::BundlePack pack;
+        if (!zip.extractEntry(static_cast<size_t>(entry - entries.begin()), file, error) ||
+            pack.openFile(file, &error) != bundle::PackStatus::Ok) {
+            findings.push_back(where + ": " + error);
+            return;
+        }
+        if (!pack.isEncrypted() || pack.isSigned() || !pack.envelope().name.empty() || pack.envelope().platform != "android") {
+            findings.push_back(where + ": expected a protected Android content pack");
+            return;
+        }
+        // publish prepare/verify can check the container without access to the build's keys.
+        if (!protection) return;
+        if (protection->keys.empty() || pack.envelope().keyId != bundle::ownKeyId(protection->keys.front().key) ||
+            pack.envelope().buildStamp != protection->stamp) {
+            findings.push_back(where + ": the content pack does not belong to this build");
+            return;
+        }
+        if (pack.unlock(bundle::makeContentCipher(protection->keys.front().key), &error) != bundle::PackStatus::Ok) {
+            findings.push_back(where + ": " + error);
+            return;
+        }
+        // R50: the notices must remain readable outside the pack. Protected Compile builds
+        // use the same internal assets/shaders layout as prebuilt players.
+        Content content{
+            [&](const std::string& path) {
+                return path.rfind("licenses/", 0) == 0 ? loose.exists(path) : pack.find(path) != nullptr;
+            },
+            [&](const std::string& path, std::string& out) {
+                std::vector<uint8_t> bytes;
+                if (!pack.read(path, bytes)) return false;
+                out.assign(bytes.begin(), bytes.end());
+                return true;
+            }};
+        checkContent(content, where + "!", findings);
+    }
+
     void checkAndroid(const fs::path& apk, const std::string& relative, const ValidationTarget& target, std::vector<std::string>& findings) {
         ZipReader zip;
         std::string error;
@@ -185,7 +253,10 @@ namespace {
         // an Android Compile build's library reads the assets root, as a Gradle-built game does
         // (docs/specs/S103-android-compile-in-editor.md R6)
         const std::string assetsRoot = assets.substr(0, assets.size() - std::string("game/").size());
-        if (!names.count(assets + "content-manifest.json") && names.count(assetsRoot + "content-manifest.json")) assets = assetsRoot;
+        const auto hasContent = [&](const std::string& root) {
+            return names.count(root + "content-manifest.json") || names.count(root + "content.jpak");
+        };
+        if (!hasContent(assets) && hasContent(assetsRoot)) assets = assetsRoot;
         size_t storedLibraries = 0, compressedLibraries = 0;
         for (const ZipEntryInfo& entry : zip.entries()) {
             if (entry.name.rfind(libs, 0) != 0 || fs::path(entry.name).extension() != ".so") continue;
@@ -224,7 +295,12 @@ namespace {
                 out.assign(bytes.begin(), bytes.end());
                 return true;
             }};
-        checkContent(content, relative + "!" + assets, findings, assets == assetsRoot ? "shaders/" : "assets/shaders/");
+        if (target.protection || (!content.exists("content-manifest.json") && content.exists("content.jpak"))) {
+            if (content.exists("content-manifest.json")) findings.push_back(relative + "!" + assets + "content-manifest.json must be protected");
+            checkAndroidPack(zip, assets, relative, content, target.protection, findings);
+        } else {
+            checkContent(content, relative + "!" + assets, findings, assets == assetsRoot ? "shaders/" : "assets/shaders/");
+        }
         if (bundle) {
             // bundles have no apksigner: jarsigner's signature block is what Google Play looks for
             const bool isSigned = std::any_of(names.begin(), names.end(), [](const std::string& name) {
