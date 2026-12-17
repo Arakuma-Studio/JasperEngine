@@ -296,12 +296,15 @@ TEST(ProjectFileWritesIdentity, ANewFileIsAnAssetWhenTheWriteReturnsAndRedoKeeps
     ASSERT_TRUE(fs::is_regular_file(meta, ec)) << "its meta is on disk";
     const std::string metaBytes = projectAssetFilesReadBytes(meta);
     const auto metaTime = fs::last_write_time(meta, ec);
+    ASSERT_FALSE(ec) << ec.message();
 
     // the walk lands: the same asset, its meta not written again
     h.project->refreshAssetDatabase(true);
     EXPECT_EQ(database.lookupPath(relative).guid, written.guid);
     EXPECT_EQ(projectAssetFilesReadBytes(meta), metaBytes);
-    EXPECT_EQ(fs::last_write_time(meta, ec), metaTime);
+    const auto refreshedTime = fs::last_write_time(meta, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    EXPECT_EQ(refreshedTime.time_since_epoch().count(), metaTime.time_since_epoch().count());
 
     ASSERT_TRUE(h.project->getProjectCommandHistory()->undo());
     EXPECT_FALSE(fs::exists(file, ec));
