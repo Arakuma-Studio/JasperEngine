@@ -106,6 +106,7 @@ namespace jasperengine {
         size_t m_maxBody = 0;
         bool m_keepPartial = false;
         bool m_resume = false;
+        std::string m_expectedSha256;
         std::string m_partPath;        // File: <system path>.part
         std::string m_finalPath;       // File: the system path
         std::string m_givenPath;       // File: as given
