@@ -548,13 +548,16 @@ local function read(n)
     if n > 0 then return read(n-1) end
     return M.ui, other.ui
 end
-local function clear() M.ui = nil end
+local held = M
+local function clear() held.ui = nil end
 function M.read() return read(1) end
 function M.clear() clear() end
+function M.self() return M end
 return M
 )";
         const auto report = lua_reload::reloadModule(L, "popup", "popup.lua", bytecode ? reloadBytecode(source, "popup.lua", true) : source);
         ASSERT_FALSE(report.keptOld) << report.error;
+        EXPECT_TRUE(truth("reloadHolder.self() == reloadHolder"));
         EXPECT_TRUE(truth("reloadHolder.read() == 123 and select(2, reloadHolder.read()) == 456"));
         ASSERT_EQ(lua("reloadHolder.clear()"), "");
         EXPECT_TRUE(truth("reloadHolder.ui == nil and require('popup').ui == nil"));
