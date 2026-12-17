@@ -15,7 +15,6 @@ import ui_input
 
 CI = True
 EDITOR = {"xvfb": "harness", "create": True, "name": "Physics World Inspector"}
-TIMEOUT = 600
 INSPECTOR = "Inspector"
 
 

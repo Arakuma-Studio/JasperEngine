@@ -16,11 +16,9 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <string>
-#include <thread>
 
 namespace SaveGameLuaTest_cpp {
 
@@ -72,24 +70,6 @@ namespace {
             lua_pushnil(L);
             lua_setfield(L, LUA_REGISTRYINDEX, "jasperengine.savegame.migrations");
             runSaveLua("SaveGame.version = 1");
-        }
-
-        void drainFor(std::chrono::milliseconds time){
-            const auto end = std::chrono::steady_clock::now() + time;
-            while (std::chrono::steady_clock::now() < end){
-                jobs::drainMainQueue();
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
-        }
-
-        bool drainUntilTrue(const char* global){
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-            while (!saveLuaGlobalTrue(global)){
-                if (std::chrono::steady_clock::now() > deadline) return false;
-                jobs::drainMainQueue();
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
-            return true;
         }
     };
 
@@ -193,8 +173,9 @@ TEST_F(SaveGameLua, CallbackDroppedWhenOwnerGone){
         __saveScene = nil
     )"), "");
     scene.reset();
-    ASSERT_TRUE(drainUntilTrue("__freeCalled"));
-    drainFor(std::chrono::milliseconds(50));
+    ASSERT_TRUE(savegame::SaveGameStore::instance().flush().ok());
+    jobs::drainMainQueue();
+    ASSERT_TRUE(saveLuaGlobalTrue("__freeCalled"));
     EXPECT_FALSE(saveLuaGlobalTrue("__ownedCalled")) << "the scene went: its callback is dropped";
     EXPECT_TRUE(fs::exists(dir.path() / "saves" / "slot1.g1.jsave")) << "the write still happens";
 }
@@ -211,7 +192,10 @@ TEST_F(SaveGameLua, CallbackRunsOnTheMainThread){
         end}))
         assert(__done == false, "not inside write")
     )"), "");
-    ASSERT_TRUE(drainUntilTrue("__done"));
+    ASSERT_TRUE(savegame::SaveGameStore::instance().flush().ok());
+    EXPECT_FALSE(saveLuaGlobalTrue("__done"));
+    jobs::drainMainQueue();
+    ASSERT_TRUE(saveLuaGlobalTrue("__done"));
     EXPECT_TRUE(saveLuaGlobalTrue("__onMain"));
     EXPECT_TRUE(saveLuaGlobalTrue("__okArg"));
 }

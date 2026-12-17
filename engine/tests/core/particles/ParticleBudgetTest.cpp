@@ -142,24 +142,19 @@ TEST(ParticleBudget, CatchUpRunsTheMissedTicks){
     EmitterRuntime runtime;
     runtime.bind(effect);
     runtime.play();
-    EmitterInput input;
+    ParticleWorld world;
+    std::vector<EmitterTask> tasks(1);
+    tasks[0].runtime = &runtime;
     CullState state;
-    uint32_t maxTicks = 0;
-    for (int f = 0; f < 30; f++){
-        const double dt = cullingStep(particles::CullingMode::PauseAndCatchUp, true, false, 1.0 / 30.0, 30, state, maxTicks);
-        runtime.planFrame(input, dt, maxTicks);
-    }
+    const auto frame = [&](bool visible){
+        tasks[0].dt = cullingStep(particles::CullingMode::PauseAndCatchUp, true, visible, 1.0 / 30.0, 30, state, tasks[0].maxTicks);
+        world.simulate(tasks);
+    };
+    for (int f = 0; f < 30; f++) frame(false);
     EXPECT_EQ(runtime.tickCount(), 0u);
-    const double dt = cullingStep(particles::CullingMode::PauseAndCatchUp, true, true, 1.0 / 30.0, 30, state, maxTicks);
-    const uint32_t ticks = runtime.planFrame(input, dt, maxTicks);
-    for (uint32_t k = 0; k < ticks; k++){
-        runtime.beginTick(input, k);
-        for (uint32_t c = 0; c < runtime.chunkCount(); c++) runtime.updateChunk(c);
-        runtime.finishTick(input);
-    }
-    runtime.endFrame();
+    frame(true);
     // the frame's tick and 0.5 s of the missed second
-    EXPECT_EQ(ticks, 16u);
+    EXPECT_EQ(runtime.tickCount(), 16u);
 }
 
 TEST(ParticleBudget, TheProjectBudgetIsForWorldsWithoutTheirOwn){

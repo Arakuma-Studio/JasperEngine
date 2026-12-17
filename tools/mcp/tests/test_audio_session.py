@@ -32,21 +32,16 @@ return Steps
 """
 
 
-async def test_hidden_until_enabled(ed: Editor):
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("audio_session" not in default, "hidden until audio is enabled")
-    await ed.call("tool_groups", enable=["audio"])
-    ed.check("audio_session" in {t.name for t in await ed.tools(groups=None)}, "listed once enabled")
-
-
 async def test_status_without_sessions(ed: Editor):
+    tool = ed.tool("audio_session")
+    ed.check(tool.input_schema["properties"]["expect"]["items"]["additionalProperties"] is False, "expect items are closed")
     status = await ed.call("audio_session", action="status")
     ed.check_eq(status["sessions"], [], "no sessions yet")
     ed.check_eq(status["capturing"], False, f"{status}")
     ed.check_eq(status["armed"], None, f"{status}")
 
 
-async def test_setup(ed: Editor):
+async def test_arm_false_then_no_session(ed: Editor):
     write_tone(ed.project / "sounds/tone.wav", seconds=0.6, frequency=1000.0, amplitude=0.5, rate=48000)
     await ed.call("sync_files")
     await ed.call("audio_mixer", action="edit", ops=[{"op": "add_group", "name": "Music"}])
@@ -55,8 +50,6 @@ async def test_setup(ed: Editor):
     await ed.call("create_script", kind="lua", name="Steps", content=STEPS, entity="Stepper", scene=STATE["scene"])
     await ed.call("save_scene", scene=STATE["scene"])
 
-
-async def test_arm_false_then_no_session(ed: Editor):
     armed = await ed.call("audio_session", action="arm", capture=False)
     ed.check_eq(armed["armed"]["capture"], False, f"{armed}")
     ed.check_eq((await ed.call("audio_session", action="status"))["armed"]["capture"], False, "status says so")
@@ -69,7 +62,7 @@ async def test_arm_false_then_no_session(ed: Editor):
 
 
 async def test_no_device_captures_and_stop_says_so(ed: Editor):
-    started = await ed.call("play", action="start", scene=STATE["scene"], fixed_fps=60)
+    started = await ed.call("play", action="start", scene=STATE["scene"], fixed_fps=60, auto_pause=True, render=False)
     ed.check("audio_session" in started["audio_capture"]["next"], f"play start says where the numbers are: {started}")
     await ed.call("wait", frames=5)
     live = await ed.call("audio_session", action="status")
@@ -80,7 +73,7 @@ async def test_no_device_captures_and_stop_says_so(ed: Editor):
     current = await ed.call("audio_session", action="report", session="current", image=False)
     ed.check_eq(current["capture"]["state"], "capturing", "a live session reads")
     ed.check(current["voices"]["started"] >= 1, f"{current['voices']}")
-    r = await ed.call_raw("play", {"action": "stop"})
+    r = await ed.call_raw("play", {"action": "stop", "auto_pause": False, "render": True})
     audio = r.structured["audio"]
     for key in ("session", "duration_s", "integrated_lufs", "momentary_max", "true_peak_dbtp", "voices_started", "voices_peak", "markers", "warnings", "next"):
         ed.check(key in audio, f"{key} in {audio}")
@@ -148,11 +141,6 @@ async def test_image_lanes(ed: Editor):
     drawn = meta["event_labels"] + meta["marker_labels"] + meta["hidden_labels"]
     voice_lines = sum(1 for e in report["events"] if e["kind"] in ("voice_start", "voice_stop"))
     ed.check_eq(drawn, voice_lines + len(report["markers"]), "every numbered moment is on a lane or counted as hidden")
-
-
-async def test_report_is_read_only(ed: Editor):
-    tool = ed.tool("audio_session")
-    ed.check(tool.input_schema["properties"]["expect"]["items"]["additionalProperties"] is False, "expect items are closed")
 
 
 # the microphone (docs/specs/microphone-capture.md R21, AC11): the voice repeater of #968 on a headless

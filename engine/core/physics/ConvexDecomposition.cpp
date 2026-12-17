@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "ConvexDecomposition.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/core/support/DecompositionReceipts.h"
+#endif
 #include "thread/ThreadUtil.h"
 #include "io/AtomicFile.h"
 
@@ -721,6 +724,9 @@ struct ConvexDecompositionCache::Impl {
     };
 
     std::string directory;
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    DecompositionReceipts* receipts = nullptr;
+#endif
 
     // state: everything below, except the disk and the worker thread object
     mutable std::mutex mutex;
@@ -830,6 +836,9 @@ struct ConvexDecompositionCache::Impl {
         if (directory.empty()){
             return;
         }
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        if (receipts && receipts->hold == DecompositionReceipts::Publish) receipts->pause();
+#endif
         const std::vector<uint8_t> bytes = encodeHulls(key, hulls);
         std::lock_guard<std::mutex> lock(disk);
         const std::string path = entryPath(key);
@@ -918,7 +927,16 @@ struct ConvexDecompositionCache::Impl {
             slot.mutex = &mutex;
             slot.instance = &runningInstance;
 #endif
+#ifdef JASPERENGINE_TEST_RECEIPTS
+            const DecompositionProgress progress = [this](const char*, double percent){
+                if (receipts && receipts->hold == DecompositionReceipts::Progress && !receipts->paused && percent > 0){
+                    receipts->pause();
+                }
+            };
+            bool ok = decomposeWelded(job.mesh, job.params, hulls, &runningCancel, &error, slot, &progress);
+#else
             bool ok = decomposeWelded(job.mesh, job.params, hulls, &runningCancel, &error, slot);
+#endif
             if (runningCancel.load()){
                 ok = false;
                 error = CANCELLED;
@@ -937,9 +955,18 @@ struct ConvexDecompositionCache::Impl {
                 failures[job.key] = error;
             }
             completions++;
+#ifdef JASPERENGINE_TEST_RECEIPTS
+            if (receipts) receipts->complete();
+#endif
         }
     }
 };
+
+#ifdef JASPERENGINE_TEST_RECEIPTS
+void jasperengine::DecompositionReceipts::attach(){
+    cache.impl->receipts = this;
+}
+#endif
 
 ConvexDecompositionCache::ConvexDecompositionCache(std::string directory): impl(new Impl){
     impl->directory = std::move(directory);
@@ -1109,6 +1136,9 @@ void ConvexDecompositionCache::cancelAll(){
         impl->queued.clear();
         if (impl->running){
             impl->stopRunningLocked();
+#ifdef JASPERENGINE_TEST_RECEIPTS
+            if (impl->receipts) impl->receipts->permit.release();  // also on destruction after a failed assertion
+#endif
         }
         impl->stopping = true;
         worker = std::move(impl->worker);

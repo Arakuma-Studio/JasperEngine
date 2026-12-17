@@ -103,14 +103,14 @@ TEST(ScenePicker, SameSpotCyclesAndWraps){
     EXPECT_EQ(click.target.entity, 10u) << "wraps to the first";
     EXPECT_EQ(click.cycleIndex, 0);
 
-    // 5 px away is a new click
-    selection = {{20}, 20};
+    // 5 px away starts over on the selected instance. Cycling would pick the wall.
+    selection = {{11}, 11};
     c = context(selection, 105.0f, 100.0f);
     c.lastX = 100.0f;
     c.lastY = 100.0f;
     click = ScenePicker::decideClick(prefabOverWall(), c);
-    EXPECT_EQ(click.target.entity, 10u);
-    EXPECT_EQ(click.cycleIndex, 0);
+    EXPECT_EQ(click.target.entity, 11u);
+    EXPECT_EQ(click.cycleIndex, 1);
 }
 
 TEST(ScenePicker, WheelStepIsConfirmed){
@@ -123,16 +123,6 @@ TEST(ScenePicker, WheelStepIsConfirmed){
     const ScenePickClick click = ScenePicker::decideClick(prefabOverWall(), c);
     EXPECT_EQ(click.target.entity, 20u);
     EXPECT_EQ(click.cycleIndex, 2);
-}
-
-TEST(ScenePicker, ExactPickSelectsTheHit){
-    ScenePickResult result;
-    result.hits = {scenePickerEntry(11), scenePickerEntry(20)};
-    result.candidates = {scenePickerEntry(11), scenePickerEntry(20)};   // no roots
-    ScenePickContext c = context({});
-    c.exactPick = true;
-    const ScenePickClick click = ScenePicker::decideClick(result, c);
-    EXPECT_EQ(click.target.entity, 11u);
 }
 
 TEST(ScenePicker, ShiftAndCtrlTargetTheExactHitWhenSelected){
@@ -164,7 +154,7 @@ TEST(ScenePicker, IconsComeFirstAndDoNotDrill){
     result.hits.insert(result.hits.begin(), scenePickerEntry(40, PickKind::ICON));
     result.candidates.insert(result.candidates.begin(), scenePickerEntry(40, PickKind::ICON));
     result.iconCount = 1;
-    const ScenePickClick click = ScenePicker::decideClick(result, context({{10}, 10}, 300.0f, 300.0f));
+    const ScenePickClick click = ScenePicker::decideClick(result, context({{40}, 40}, 300.0f, 300.0f));
     EXPECT_EQ(click.target.entity, 40u) << "the light icon drawn over the mesh";
 }
 

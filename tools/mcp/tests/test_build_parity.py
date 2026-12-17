@@ -14,15 +14,14 @@ and both print the values the editor set.
 
 from __future__ import annotations
 
-import asyncio
 import os
-import time
 from pathlib import Path
 
 import build_cache
 import harness
 import pngdiff
 from harness import Editor, build_jobs, skip
+from job_result import wait_build, wait_job
 
 PREBUILT_PLAYERS = ["glcore-release"]
 CI_EXCLUDED = ("long-running (it compiles a real Desktop player); in the full suite (MCP_SUITE=all) on the build servers")
@@ -46,16 +45,6 @@ end
 return Probe
 """
 EXPECTED_PROBE = "PARITY canvas=800x450 ppu=32 frameRate=50 vsync=0 foliage=0.500 subSteps=9"
-
-
-async def wait_job(ed: Editor, job: dict) -> dict:
-    deadline = time.monotonic() + TIMEOUT
-    while job.get("status") == "running":
-        await asyncio.sleep(10)
-        job = await ed.call("get_job", job_id=job["job_id"], log_lines=10)
-        if time.monotonic() > deadline:
-            ed.fail(f"build still running: {job}")
-    return job
 
 
 async def frame(ed: Editor, label: str) -> tuple:
@@ -109,8 +98,10 @@ async def test_compile_and_prebuilt_match(ed: Editor):
     prebuilt, prebuilt_probe = await frame(ed, "prebuilt")
 
     out = ed.scratch.root / "parity-compile"
-    job = await wait_job(ed, await ed.call("build_project", mode="desktop", output_dir=str(out), method="compile", build_jobs=build_jobs(),
-                                           timeout_seconds=30))
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="compile", build_jobs=build_jobs(),
+                        timeout_seconds=30)
+    job = await wait_build(ed, job, cursor)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     ed.check_eq(job["result"]["method_used"], "compile", f"{job}")
     compiled, compiled_probe = await frame(ed, "compile")

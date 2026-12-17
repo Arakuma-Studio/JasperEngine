@@ -31,7 +31,6 @@
 #include <memory>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <vector>
 
 namespace jasperengine::jobs { class SerialQueue; }
@@ -147,15 +146,6 @@ namespace jasperengine::savegame {
     // leaving the migrated sections in data.sections (the Lua binding registers SaveGame.addMigration's)
     using Migrator = std::function<SaveError(const std::string& slot, SlotData& data, uint32_t version)>;
     JASPERENGINE_API void setMigrator(Migrator migrator);
-
-    // Test seam: called before the store reads ("read") or deletes ("remove") a file of the saves
-    // folder; a non-empty error code makes that step fail with it. Empty function: no-op
-    using FileFaultInjector = std::function<std::error_code(std::string_view step, const std::filesystem::path& path)>;
-    JASPERENGINE_API void setFileFaultInjector(FileFaultInjector injector);
-    // Test seam: called on the worker that ran a queued write, once its file is written and before
-    // the write's landing is queued for the main thread (both before a flush waiting for it returns).
-    // Empty function: no-op
-    JASPERENGINE_API void setAfterWorkerWriteForTesting(std::function<void()> hook);
 
     class JASPERENGINE_API SaveGameStore {
     public:

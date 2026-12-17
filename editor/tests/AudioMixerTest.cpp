@@ -12,6 +12,7 @@
 #include "camera/CameraType.h"
 
 #include "ScriptDataTestSupport.h"
+#include "support/AudioFundamental.h"
 
 #include "Generator.h"
 #include "PlatformConfig.h"
@@ -45,14 +46,11 @@
 #include "soloud.h"
 #include "audio/AudioTap.h"
 #include "soloud_wav.h"
-#include "support/AllocationCounter.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <fstream>
 #include <functional>
 #include <memory>
@@ -571,6 +569,7 @@ TEST_F(AudioMixerRuntimeTest, MetersVolumesMuteAndLowPass) {
 TEST_F(AudioMixerRuntimeTest, RememberedParametersComeBackWhenTheMixerLoads) {
     loadMusicMixer(22000.0f, true);
     ASSERT_TRUE(AudioMixer::setFloat("MusicVolume", -80.0f));
+    ASSERT_TRUE(AudioMixer::setFloat("lowPassCutoff", 525.0f));
     EXPECT_FALSE(UserSettings::hasKey("audio.mixer.MusicVolume")) << "written at the end of the frame";
     AudioMixer::update(0.0, 0.0);
     ASSERT_TRUE(UserSettings::hasKey("audio.mixer.MusicVolume"));
@@ -1525,7 +1524,7 @@ TEST_F(AudioSourceTest, A2DSceneMovingInPixelsHasNoDoppler) {
         camera(view, type, Vector3(0, 0, 1), Vector3(0, 0, 0), 0, 800, 0, 600);
         for (double fps : {30.0, 60.0}) {
             SCOPED_TRACE(fps);
-            // a sprite crossing the screen at 600 px/s
+            // Below the teleport threshold so the 2D guard alone suppresses Doppler.
             AudioSource sound = source3d();
             Vector3 at(100, 300, 0);
             place(sound, at);
@@ -1535,7 +1534,7 @@ TEST_F(AudioSourceTest, A2DSceneMovingInPixelsHasNoDoppler) {
             const unsigned int handle = sound.getComponent<AudioSourceComponent>().handle;
             ASSERT_NE(handle, 0u);
             for (int i = 0; i < 5; i++) {
-                at.x += (float)(600.0 / fps);
+                at.x += (float)(120.0 / fps);
                 place(sound, at);
                 step(1.0 / fps);
             }
@@ -2077,7 +2076,6 @@ TEST_F(AudioSourceTest, ASilentOrDisabledSourceIsNotPlacedNorRouted) {
     audioMixerWriteTone(root / "assets" / "short.wav", 0.1);
     AudioConfig config;
     config.maxVoices = 1000;
-    // (all of them mixed, as the bench's table was measured)
     config.maxRealVoices = 255;
     AudioSystem::configure(config);
     loadMusicMixer();
@@ -2120,7 +2118,6 @@ TEST_F(AudioSourceTest, ASilentOrDisabledSourceCastsNoOcclusionRay) {
     audioMixerWriteTone(root / "assets" / "short.wav", 0.1);
     AudioConfig config;
     config.maxVoices = 1000;
-    // (all of them mixed, as the bench's table was measured)
     config.maxRealVoices = 255;
     AudioSystem::configure(config);
     camera(scene, CameraType::CAMERA_PERSPECTIVE, Vector3(0, 0, 0), Vector3(0, 0, -1));
@@ -2197,13 +2194,13 @@ TEST_F(AudioSourceTest, AnOccludedSourceIsMuffledFromItsFirstFrame) {
 TEST_F(AudioSourceTest, ASoundAfterASilenceStartsWithoutADopplerJump) {
     camera(scene, CameraType::CAMERA_PERSPECTIVE, Vector3(0, 0, 0), Vector3(0, 0, -1));
     AudioSource sound = source3d();
-    place(sound, Vector3(0, 0, -100));
+    place(sound, Vector3(0, 0, -12));
     sound.setLooping(true);
     sound.play();
     step(kFrame60);
     sound.stop();
     run(1.0, kFrame60);
-    // it went far while silent, and plays the frame it arrives
+    // A two-metre move while silent would be audible without resetting the previous position.
     place(sound, Vector3(0, 0, -10));
     sound.play();
     step(kFrame60);
@@ -2264,164 +2261,6 @@ TEST_F(AudioSourceTest, AMixerGroupChangedWhileSilentAppliesAtPlay) {
     EXPECT_TRUE(AudioSystem::getGroupVoices("5fx00001").empty());
 }
 
-// ================================================================== AudioIdleSourcesBench
-
-namespace {
-
-    // What sources that do not play cost a frame (a Unity report: 500 ended sources on a mixer
-    // group kept costing until disabled): the scene's audio update, its late pass, the mixer's
-    // frame (the null driver mixes it here) and one 512-frame block of SoLoud's mix, the device
-    // callback's work. Medians over the frames; printed, never asserted.
-    class AudioIdleSourcesBench : public AudioFixture {
-    protected:
-        enum class Idle { NeverPlayed, Ended, Stopped, Disabled, Inactive, Playing };
-
-        struct Cost {
-            double update = 0.0;
-            double late = 0.0;
-            double mix = 0.0;
-            double block = 0.0;
-            double allocations = 0.0;
-            unsigned int voices = 0;
-            unsigned int soloudActive = 0;
-        };
-
-        static double median(std::vector<double> values) {
-            if (values.empty()) return 0.0;
-            std::sort(values.begin(), values.end());
-            return values[values.size() / 2];
-        }
-
-        Cost measure(int count, Idle idle, bool is3D, const std::string& group, bool moving, bool occlusion = false) {
-            Engine::removeScene(scene);
-            delete scene;
-            AudioSystem::stopAll();
-            scene = new Scene();
-            Engine::setScene(scene);
-            // (a scene without sources does not open the output; the block below mixes it)
-            EXPECT_TRUE(AudioSystem::init());
-            if (is3D) camera(scene, CameraType::CAMERA_PERSPECTIVE, Vector3(0, 0, 0), Vector3(0, 0, -1));
-
-            std::vector<AudioSource> sources;
-            sources.reserve((size_t)count);
-            for (int i = 0; i < count; i++) {
-                AudioSource sound = is3D ? AudioSource(scene, true) : AudioSource(scene);
-                sound.loadSound("short.wav");
-                if (!group.empty()) sound.setOutputGroup(group);
-                if (is3D) place(sound, Vector3((float)(i % 20), 0.0f, -5.0f - (float)(i / 20)));
-                sound.setLooping(idle == Idle::Playing);
-                sound.getComponent<AudioSourceComponent>().occlusion = occlusion;
-                sources.push_back(std::move(sound));
-            }
-#ifdef JASPERENGINE_PHYSICS_3D
-            // a wall between the listener and every source: their rays hit it
-            if (occlusion) idleSourcesWall(scene, -3.0f);
-#endif
-            if (idle == Idle::Ended || idle == Idle::Stopped || idle == Idle::Playing) {
-                for (AudioSource& sound : sources) sound.play();
-            }
-            step(0.02);
-            if (idle == Idle::Stopped) {
-                for (AudioSource& sound : sources) sound.stop();
-            }
-            if (idle == Idle::Disabled) {
-                for (AudioSource& sound : sources) sound.setEnabled(false);
-            }
-            if (idle == Idle::Inactive) {
-                for (AudioSource& sound : sources) sound.setActive(false);
-            }
-            // the 0.1 s clip ends by itself well within this
-            run(1.0);
-            if (idle != Idle::Playing) {
-                int playing = 0;
-                for (AudioSource& sound : sources) playing += sound.isPlaying() ? 1 : 0;
-                EXPECT_EQ(playing, 0);
-            }
-
-            using Clock = std::chrono::steady_clock;
-            auto micros = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::micro>(b - a).count(); };
-            std::shared_ptr<AudioSystem> system = scene->getSystem<AudioSystem>();
-            std::vector<double> update, late, mix, allocations;
-            const double dt = 1.0 / 60.0;
-            for (int frame = 0; frame < 300; frame++) {
-                if (moving) {
-                    for (AudioSource& sound : sources) sound.getComponent<Transform>().worldPosition.x += 0.01f;
-                }
-                const auto t0 = Clock::now();
-                AudioMixer::update(dt, dt);
-                const auto t1 = Clock::now();
-                testsupport::ThreadAllocationCount counted;
-                system->update(dt);
-                const uint64_t allocated = counted.count();
-                const auto t2 = Clock::now();
-                system->updateLate(false);
-                const auto t3 = Clock::now();
-                mix.push_back(micros(t0, t1));
-                update.push_back(micros(t1, t2));
-                late.push_back(micros(t2, t3));
-                allocations.push_back((double)allocated);
-            }
-            std::vector<float> buffer(512 * 2);
-            std::vector<double> blocks;
-            for (int i = 0; i < 300; i++) {
-                const auto t0 = Clock::now();
-                soloud().mix(buffer.data(), 512);
-                blocks.push_back(micros(t0, Clock::now()));
-            }
-            Cost cost;
-            cost.update = median(update);
-            cost.late = median(late);
-            cost.mix = median(mix);
-            cost.block = median(blocks);
-            cost.allocations = median(allocations);
-            cost.voices = AudioSystem::getVoiceCount();
-            cost.soloudActive = soloud().getActiveVoiceCount();
-            return cost;
-        }
-
-        void report(const char* name, const Cost& cost) {
-            std::printf("[bench] idle sources %-44s update %8.1f us  late %6.1f us  mixer frame %7.1f us  block %6.1f us  allocs %5.0f  voices %u  soloud active %u\n",
-                        name, cost.update, cost.late, cost.mix, cost.block, cost.allocations, cost.voices, cost.soloudActive);
-            std::fflush(stdout);
-        }
-    };
-
-}
-
-TEST_F(AudioIdleSourcesBench, IdleSourcesTable) {
-    audioMixerWriteTone(root / "assets" / "short.wav", 0.1);
-    AudioConfig config;
-    config.maxVoices = 1000;
-    // (all of them mixed, as the bench's table was measured)
-    config.maxRealVoices = 255;
-    AudioSystem::configure(config);
-    loadMusicMixer();
-    const int n = 500;
-    report("0 sources", measure(0, Idle::NeverPlayed, false, "SFX", false));
-    report("500 2D SFX never played", measure(n, Idle::NeverPlayed, false, "SFX", false));
-    report("500 2D SFX ended", measure(n, Idle::Ended, false, "SFX", false));
-    report("500 2D SFX stopped", measure(n, Idle::Stopped, false, "SFX", false));
-    report("500 2D SFX disabled", measure(n, Idle::Disabled, false, "SFX", false));
-    report("500 2D SFX inactive object", measure(n, Idle::Inactive, false, "SFX", false));
-    report("500 2D Master ended", measure(n, Idle::Ended, false, "", false));
-    report("500 2D Music (2 effects) ended", measure(n, Idle::Ended, false, "Music", false));
-    report("500 3D SFX never played", measure(n, Idle::NeverPlayed, true, "SFX", false));
-    report("500 3D SFX ended", measure(n, Idle::Ended, true, "SFX", false));
-    report("500 3D SFX stopped", measure(n, Idle::Stopped, true, "SFX", false));
-    report("500 3D SFX disabled", measure(n, Idle::Disabled, true, "SFX", false));
-    report("500 3D SFX ended, moving", measure(n, Idle::Ended, true, "SFX", true));
-    report("500 3D SFX disabled, moving", measure(n, Idle::Disabled, true, "SFX", true));
-    report("500 3D Music (2 effects) ended", measure(n, Idle::Ended, true, "Music", false));
-#ifdef JASPERENGINE_PHYSICS_3D
-    report("500 3D SFX occlusion never played", measure(n, Idle::NeverPlayed, true, "SFX", false, true));
-    report("500 3D SFX occlusion ended", measure(n, Idle::Ended, true, "SFX", false, true));
-    report("500 3D SFX occlusion disabled", measure(n, Idle::Disabled, true, "SFX", false, true));
-#endif
-    report("500 2D SFX looping (reference)", measure(n, Idle::Playing, false, "SFX", false));
-    report("500 3D SFX looping (reference)", measure(n, Idle::Playing, true, "SFX", false));
-    AudioSystem::configure(AudioConfig());
-}
-
 // ---- virtual voices: a voice SoLoud does not mix keeps its time ----------------------------------
 // (the guide's and Project Settings' "virtualised": past Max Real Voices, or 3D-inaudible)
 
@@ -2479,33 +2318,6 @@ TEST_F(AudioSourceTest, AFarAway3DOneShotEndsOnTime) {
 
 namespace {
 
-    // the fundamental of channel 0 of interleaved stereo, Hz: the first lag whose normalised
-    // autocorrelation is within 10 % of the best, refined by a parabola
-    double pitchShiftHeardHz(const std::vector<float>& stereo, size_t first, size_t frames, double rate) {
-        const int minLag = (int)(rate / 1000.0);
-        const int maxLag = (int)(rate / 50.0);
-        std::vector<double> score((size_t)maxLag + 2, 0.0);
-        double best = 0.0;
-        for (int lag = minLag - 1; lag <= maxLag + 1; lag++) {
-            double dot = 0.0, e0 = 0.0, e1 = 0.0;
-            for (size_t i = 0; i < frames; i++) {
-                const double a = stereo[(first + i) * 2];
-                const double b = stereo[(first + i + (size_t)lag) * 2];
-                dot += a * b;
-                e0 += a * a;
-                e1 += b * b;
-            }
-            score[(size_t)lag] = dot / std::sqrt(e0 * e1 + 1e-30);
-            if (lag >= minLag && lag <= maxLag) best = std::max(best, score[(size_t)lag]);
-        }
-        int lag = minLag;
-        while (lag < maxLag && score[(size_t)lag] < 0.9 * best) lag++;
-        while (lag < maxLag && score[(size_t)lag + 1] > score[(size_t)lag]) lag++;
-        const double left = score[(size_t)lag - 1], middle = score[(size_t)lag], right = score[(size_t)lag + 1];
-        const double denominator = left - 2.0 * middle + right;
-        return rate / ((double)lag + (denominator != 0.0 ? 0.5 * (left - right) / denominator : 0.0));
-    }
-
     const char* pitchShiftMixer = R"({"format": "jasperengine.mixer", "groups": [
         {"id": "00000001", "name": "Master"},
         {"id": "00000002", "name": "Voice", "parent": "00000001",
@@ -2548,8 +2360,11 @@ TEST_F(AudioMixerRuntimeTest, APitchShifterGroupKeepsTheSpeedAndReportsItsDelay)
         std::copy(block.begin(), block.begin() + count * 2, out.begin() + (std::ptrdiff_t)(done * 2));
     }
     // an octave down, and the clip still plays at its speed: it has not ended after 1 s of 1.5 s
-    EXPECT_NEAR(pitchShiftHeardHz(out, (size_t)(0.3 * rate), (size_t)(0.4 * rate), rate), 110.0, 1.1);
+    EXPECT_NEAR(jasperengine::test::fundamentalHz(out, 2, (size_t)(0.3 * rate), (size_t)(0.4 * rate), rate), 110.0, 1.1);
     EXPECT_TRUE(voice.isPlaying());
+    // Playing more slowly would also leave the clip active.
+    scene->getSystem<AudioSystem>()->update(0.0);
+    EXPECT_NEAR(voice.getPlayingTime(), 1.0, 1.0 / rate);
 
     // its average delay counts in the group's latency (audio_mixer get latency_ms, getOutputLatency)
     const unsigned int delay = AudioMixer::getGroupLatencyFrames("Voice");
@@ -2577,6 +2392,82 @@ TEST_F(AudioLuaTest, LuaMovesAPitchShiftersPitchOverTime) {
     float pitch = 0.0f;
     ASSERT_TRUE(shifter.getParameter("pitch", pitch));
     EXPECT_NEAR(pitch, 1.0f, 1e-4f) << "linearly, as Unity moves it";
+}
+
+namespace {
+
+    const char* chorusMixer = R"({"format": "jasperengine.mixer", "groups": [
+        {"id": "00000001", "name": "Master"},
+        {"id": "00000002", "name": "RAD_VOICE", "parent": "00000001", "effects": [
+            {"id": "0000000e", "type": "pitchshift", "params": {"pitch": 0.5}},
+            {"id": "0000000f", "type": "chorus", "params": {"dry": 0, "wet1": 1, "wet2": 0.708, "wet3": 1,
+                "delayMs": 54.2, "rate": 7.4, "depth": 0.39, "feedback": 0.09}}]}],
+        "snapshots": [{"name": "Slower", "values": {"0000000f/rate": 1.85}}]})";
+
+}
+
+TEST(AudioMixerIOTest, ChorusRoundTripsAfterPitchShiftWithoutChangingMixerVersion) {
+    AudioMixerDef def;
+    std::string error;
+    std::vector<std::string> warnings;
+    ASSERT_TRUE(AudioMixerIO::parse(chorusMixer, def, &error, &warnings)) << error;
+    ASSERT_TRUE(warnings.empty()) << warnings.front();
+    const std::string written = AudioMixerIO::write(def);
+    EXPECT_NE(written.find("\"version\": 1"), std::string::npos);
+    AudioMixerDef loaded;
+    ASSERT_TRUE(AudioMixerIO::parse(written, loaded, &error)) << error;
+    ASSERT_EQ(loaded.groups[1].effects.size(), 2u);
+    const auto& chain = loaded.groups[1].effects;
+    EXPECT_EQ(AudioEffects::typeName(chain[0].type), "pitchshift");
+    EXPECT_EQ(AudioEffects::typeName(chain[1].type), "chorus");
+    EXPECT_FLOAT_EQ(chain[1].params.at("wet2"), 0.708f);
+    EXPECT_FLOAT_EQ(chain[1].params.at("delayMs"), 54.2f);
+    EXPECT_EQ(AudioMixerIO::write(loaded), written);
+}
+
+TEST_F(AudioMixerRuntimeTest, ChorusDelaysItsTapsButAddsNoGroupLatency) {
+    loadMixer(chorusMixer);
+    AudioMixerEffect chorus(AudioMixer::findEffectId("RAD_VOICE", "chorus"));
+    ASSERT_TRUE(chorus.isValid());
+    AudioSource voice = source("tone.wav", "RAD_VOICE");
+    voice.play();
+    scene->getSystem<AudioSystem>()->update(0.0);
+    const unsigned int delay = AudioMixer::getGroupLatencyFrames("RAD_VOICE");
+    ASSERT_GT(delay, 0u);
+    const unsigned int rate = soloud().getBackendSamplerate();
+    std::vector<float> block(512 * 2);
+    float latePeak = 0.0f;
+    for (unsigned int i = 0; i < rate / 4; i += 512) {
+        soloud().mix(block.data(), 512);
+        const float peak = *std::max_element(block.begin(), block.end());
+        if (i + 512 < rate / 20) {
+            EXPECT_EQ(peak, 0.0f) << "dry 0 and no tap before 52.25 ms";
+        }
+        if (i > rate / 8) latePeak = std::max(latePeak, peak);
+    }
+    EXPECT_GT(latePeak, 0.05f);
+    chorus.setBypass(true);
+    EXPECT_EQ(AudioMixer::getGroupLatencyFrames("RAD_VOICE"), delay);
+}
+
+TEST_F(AudioLuaTest, ChorusUsesTheMixerCurvesAndControls) {
+    loadMixer(chorusMixer);
+    ASSERT_EQ(luaL_dostring(L,
+        "local fx = AudioMixer.getGroup('RAD_VOICE'):getEffect('chorus')\n"
+        "assert(fx.type == 'chorus' and fx:hasParameter('wet3'))\n"
+        "assert(fx:setParameter('depth', 0.79, 1))\n"
+        "assert(fx:setParameter('feedback', -2))\n"), LUA_OK) << lua_tostring(L, -1);
+    AudioMixer::update(0.5, 0.5);
+    AudioMixerEffect chorus(AudioMixer::findEffectId("RAD_VOICE", "chorus"));
+    float value = 0.0f;
+    ASSERT_TRUE(chorus.getParameter("depth", value));
+    EXPECT_NEAR(value, 0.59f, 1e-4f);
+    ASSERT_TRUE(chorus.getParameter("feedback", value));
+    EXPECT_FLOAT_EQ(value, -0.95f);
+    ASSERT_TRUE(AudioMixer::transitionTo("Slower", 1.0f));
+    AudioMixer::update(0.5, 0.5);
+    ASSERT_TRUE(chorus.getParameter("rate", value));
+    EXPECT_NEAR(value, 3.7f, 1e-4f) << "frequency moves logarithmically";
 }
 
 }  // namespace AudioMixerTest_cpp

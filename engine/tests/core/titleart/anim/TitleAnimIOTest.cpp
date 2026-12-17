@@ -232,7 +232,7 @@ TEST(TitleAnimIOTest, FuzzNoCrash){
         TitleArtDoc doc = base;
         doc.root["animation"] = member;
         TitleArtParseResult r = parseTitleArtJson(doc.root);
-        if (!r.ok) continue;
+        ASSERT_TRUE(r.ok) << i << " " << r.error.toString();
         const ta::TitleAnimationSet set = readAnimationSet(r.doc);
         for (const ta::TitleAnimation& a : set.animations){
             const ta::CompiledTitleAnimation c = compileAnimation(r.doc, a, nullptr, nullptr);
@@ -242,7 +242,10 @@ TEST(TitleAnimIOTest, FuzzNoCrash){
             std::vector<ta::CrossedMarker> markers;
             ta::collectCrossedMarkers(c, 0.0, 5.0, true, markers);
         }
-        EXPECT_EQ(writeTitleArt(parseTitleArt(writeTitleArt(r.doc)).doc), writeTitleArt(r.doc));
+        const std::string saved = writeTitleArt(r.doc);
+        const TitleArtParseResult again = parseTitleArt(saved);
+        ASSERT_TRUE(again.ok) << i << " " << again.error.toString();
+        EXPECT_EQ(writeTitleArt(again.doc), saved) << i;
     }
 }
 

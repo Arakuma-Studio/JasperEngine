@@ -167,9 +167,11 @@ TEST(Physics3DReview, TriggerCompanionMovesAndGoesWithItsBody) {
     // removed with the body
     world.rb(e).setColliderTrigger(0, false);
     world.step();
-    EXPECT_FALSE(world.component(e).triggerBody.IsInvalid());
+    const auto replacement = world.component(e).triggerBody;
+    ASSERT_FALSE(replacement.IsInvalid());
+    EXPECT_TRUE(world.physics()->isTriggerCompanion3D(replacement));
     world.physics()->removeRigidbody(e);
-    EXPECT_FALSE(world.physics()->isTriggerCompanion3D(companion));
+    EXPECT_FALSE(world.physics()->isTriggerCompanion3D(replacement));
 }
 
 // ---- MEDIUM 5: a slider with equal limits becomes one again -------------------------------------
@@ -307,14 +309,18 @@ TEST(Physics3DReview, LocalSixDOFConeSwingIsSymmetric) {
     sixDOF.axisY = Vector3(0, 1, 0);
     sixDOF.swingType = JointSwingType::CONE;
     sixDOF.angularYMotion = JointMotion::LIMITED;
-    sixDOF.angularLimitMin = Vector3(0, Angle::degToDefault(-30.0f), 0);
-    sixDOF.angularLimitMax = Vector3(0, Angle::degToDefault(10.0f), 0);
+    // Local axes reverse before Jolt uses the positive half of each cone. Exercise both wider halves.
+    sixDOF.angularZMotion = JointMotion::LIMITED;
+    sixDOF.angularLimitMin = Vector3(0, Angle::degToDefault(-30.0f), Angle::degToDefault(-10.0f));
+    sixDOF.angularLimitMax = Vector3(0, Angle::degToDefault(10.0f), Angle::degToDefault(20.0f));
     const Entity joint = world.joint(sixDOF);
     world.load();
     const JPH::SixDOFConstraint* made = static_cast<const JPH::SixDOFConstraint*>(world.jointComponent(joint).joint);
     ASSERT_NE(made, nullptr);
-    EXPECT_NEAR(Angle::radToDeg(made->GetRotationLimitsMax().GetY()), 30.0f, 1e-3f) << "the larger half, not Jolt's max only";
+    EXPECT_NEAR(Angle::radToDeg(made->GetRotationLimitsMax().GetY()), 30.0f, 1e-3f);
     EXPECT_NEAR(Angle::radToDeg(made->GetRotationLimitsMin().GetY()), -30.0f, 1e-3f);
+    EXPECT_NEAR(Angle::radToDeg(made->GetRotationLimitsMax().GetZ()), 20.0f, 1e-3f);
+    EXPECT_NEAR(Angle::radToDeg(made->GetRotationLimitsMin().GetZ()), -20.0f, 1e-3f);
 }
 
 TEST(Physics3DReview, LocalPulleyKeepsItsAnchorBAndSliderUsesIt) {

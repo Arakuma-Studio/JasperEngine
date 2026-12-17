@@ -3,6 +3,7 @@ evaluation (platform branches, includes, globs, filters, flags after add_library
 and commands), the project.pbxproj parser and its structure check, the comparison, and a sync of a
 small project that a second run leaves alone. The last case evaluates the repository's own CMake."""
 
+import hashlib
 import os
 import subprocess
 import sys
@@ -398,29 +399,22 @@ class CompareAndSync(Fixture):
             self.assertIn("BEEF0000000000000000001%d" % n, objects["D00000000000000000000001"]["files"])
 
     def test_an_entry_goes_after_the_greatest_key_below_its_own_even_among_unsorted_ones(self):
-        # keys are the sha1 of the entry's text; the place depends on the text and the new entry only
-        entries = [(xs.sort_key("B%d /* F%d.cpp in Sources */," % (i, i)), 100 * (i + 1)) for i in range(40)]
-        self.assertNotEqual([k for k, _ in entries], sorted(k for k, _ in entries))   # unsorted, as Xcode leaves them
+        # SHA-1 without the comma begins with 32 for C, 50 for D, 6d for A and ae for B.
+        # In d497, B follows 9 even though 4 and 7 are the first and last smaller keys.
+        lines = ["A,", "D,", "B,", "C,"]
+        for keys, expected in (
+                ("d497", [(100, 100, "\n\tC,"), (200, 200, "\n\tD,\n\tA,"), (300, 300, "\n\tB,")]),
+                ("479d", [(5, 5, "\n\tC,"), (100, 100, "\n\tD,\n\tA,"), (300, 300, "\n\tB,")])):
+            entries = [(key * 40, i * 100) for i, key in enumerate(keys, 1)]
+            self.assertCountEqual(xs.sorted_inserts(entries, 5, "\t", lines), expected)
+
+        # A few insertion points for a whole list still give frequent merge conflicts.
+        labels = ["B%d /* F%d.cpp in Sources */" % (i, i) for i in range(40)]
+        entries = [(hashlib.sha1(label.encode()).hexdigest(), i * 100) for i, label in enumerate(labels, 1)]
         lines = ["N%d /* G%d.cpp in Sources */," % (i, i) for i in range(30)]
         edits = xs.sorted_inserts(entries, 5, "\t", lines)
-        expected = {}
-        for line in lines:
-            below = [(k, end) for k, end in entries if k <= xs.sort_key(line)]
-            if below:
-                offset = max(below)[1]
-            else:
-                least = min(range(len(entries)), key=lambda i: entries[i][0])
-                offset = entries[least - 1][1] if least else 5
-            expected.setdefault(offset, []).append(line)
-        self.assertEqual(sorted(edits), sorted((o, o, "".join("\n\t" + line for line in sorted(group, key=xs.sort_key)))
-                                               for o, group in expected.items()))
-        self.assertEqual(sorted(xs.sorted_inserts(entries, 5, "\t", lines[::-1])), sorted(edits))
-        self.assertGreater(len(edits), 15, "new entries spread over the list")
-        # among sorted entries the place is where the key sorts
-        ordered = [(key, 100 * (i + 1)) for i, (key, _) in enumerate(sorted(entries))]
-        for line in lines:
-            rank = sum(1 for k, _ in ordered if k <= xs.sort_key(line))
-            self.assertEqual(xs.sorted_inserts(ordered, 5, "\t", [line])[0][0], 100 * rank if rank else 5)
+        self.assertCountEqual(xs.sorted_inserts(entries, 5, "\t", lines[::-1]), edits)
+        self.assertGreater(len({start for start, _, _ in edits}), 15, "new entries spread over the list")
 
     def test_header_paths_join_each_configuration_lacking_them_once(self):
         text = PBXPROJ.replace('\t\t\tname = "jasperengine-macos";',
@@ -480,12 +474,14 @@ class PrebuiltMode(unittest.TestCase):
     def setUpClass(cls):
         with open(xs.PROJECT, encoding="utf-8") as f:
             cls.text = f.read()
+        cls.template = xs.parse_pbxproj(cls.text)
         cls.project_dir = os.path.dirname(os.path.dirname(xs.PROJECT))
         ios = dict(xs.TARGETS)["jasperengine-ios"]
         cls.ios_sources, _ = xs.apple_sources(xs.ENGINE, dict(xs.APPLE, **xs.MODULES, **ios), xs.ENGINE_LIBRARIES)
 
     def errors(self, text=None, ios_sources=None):
-        return xs.prebuilt_mode_errors(xs.parse_pbxproj(text or self.text), self.project_dir, xs.ENGINE,
+        root = self.template if text is None else xs.parse_pbxproj(text)
+        return xs.prebuilt_mode_errors(root, self.project_dir, xs.ENGINE,
                                        self.ios_sources if ios_sources is None else ios_sources)
 
     def test_the_repository_template_holds(self):

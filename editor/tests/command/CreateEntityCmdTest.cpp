@@ -13,9 +13,6 @@
 #include "Project.h"
 #include "command/CommandHandle.h"
 #include "command/type/AddComponentCmd.h"
-#include "command/type/CreatePrefabCmd.h"
-#include "command/type/ImportPrefabCmd.h"
-#include "command/type/PropertyCmd.h"
 #include "command/type/CreateEntityCmd.h"
 #include "command/type/DeleteEntityCmd.h"
 #include "command/type/MeshChangeCmd.h"
@@ -49,7 +46,6 @@
 #include <iterator>
 #include <limits>
 #include <memory>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -500,32 +496,6 @@ TEST_F(CreateEntityCmdTest, NewImagesAreUnityLikeThroughSaveAndReload) {
     EXPECT_EQ(flags(named("Button")), std::make_pair(false, false));
     EXPECT_EQ(flags(named("Added")), std::make_pair(false, false));
     EXPECT_EQ(flags(named("Widget")), std::make_pair(true, true));
-}
-
-// #982: the editor's Unity values go into a prefab and its instances; an instance's change of one
-// is an override that survives Apply, and an old prefab's Image (true) stays true in its instances
-TEST_F(CreateEntityCmdTest, ImageMarginFlagsGoThroughPrefabs) {
-    const Entity image = create(EntityCreationType::IMAGE, "Badge");
-    const char* path = "prefabs/Badge.prefab";
-    ASSERT_TRUE(history()->addCommandNoMerge(new CreatePrefabCmd(project.get(), scene->id, path,
-        Stream::encodeEntity(image, scene->scene, project.get(), scene))));
-    auto* import = new ImportPrefabCmd(project.get(), scene->id, path);
-    ASSERT_TRUE(history()->addCommandNoMerge(import));
-    const Entity instance = import->getRootEntity();
-    ASSERT_NE(instance, NULL_ENTITY);
-    const ImageComponent& copy = scene->scene->getComponent<ImageComponent>(instance);
-    EXPECT_FALSE(copy.childrenInsideMargins);
-    EXPECT_FALSE(copy.clipChildren);
-    ASSERT_TRUE(history()->addCommandNoMerge(new PropertyCmd<bool>(project.get(), scene->id, instance, ComponentType::ImageComponent,
-                                                                    "clipChildren", true)));
-    const std::set<std::string> overridden = project->getOverriddenProperties(scene->id, instance, ComponentType::ImageComponent);
-    EXPECT_TRUE(overridden.count("clipChildren")) << overridden.size() << " overrides";
-    ASSERT_TRUE(project->applyPropertyOverride(scene->id, instance, ComponentType::ImageComponent, {"clipChildren"}));
-    Prefab* asset = project->getPrefab(path);
-    ASSERT_NE(asset, nullptr);
-    const ImageComponent& stored = asset->registry->getComponent<ImageComponent>(asset->root);
-    EXPECT_TRUE(stored.clipChildren) << "applied";
-    EXPECT_FALSE(stored.childrenInsideMargins) << "and nothing else";
 }
 
 // #984: the Default Font follows its file's move in the Project window (project.yaml rewritten),

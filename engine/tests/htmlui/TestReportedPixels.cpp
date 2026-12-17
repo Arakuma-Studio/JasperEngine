@@ -21,9 +21,7 @@
 #include "LuaBridge.h"
 
 #include <cctype>
-#include <chrono>
 #include <filesystem>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -72,17 +70,6 @@ namespace {
             if (!screen.read())
                 return ::testing::AssertionFailure() << "readback of the target failed";
             return ::testing::AssertionSuccess();
-        }
-
-        // frames until `done` holds on the read-back target (an image decodes asynchronously)
-        static bool captureUntil(Screen& screen, const std::function<bool(const Screen&)>& done, double seconds = 10.0){
-            const auto start = std::chrono::steady_clock::now();
-            while (std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < seconds){
-                GpuEnvironment::drawFrames(1);
-                if (screen.read() && done(screen))
-                    return true;
-            }
-            return false;
         }
 
         static std::string runLua(const std::string& code){
@@ -267,12 +254,14 @@ TEST_F(ReportedPixelsTest, ImageSourceChangedFromLua){
          "<img id=\"marker\" src=\"tile.png\"><img id=\"late\">");
     Screen screen;
     // tile.png's top-left quadrant is red (204, 51, 51)
-    ASSERT_TRUE(captureUntil(screen, [](const Screen& s){ return s.is(30, 30, 204, 51, 51, 12); })) << "the first picture is drawn";
+    ASSERT_TRUE(capture(screen));
+    ASSERT_TRUE(screen.is(30, 30, 204, 51, 51, 12)) << "the first picture is drawn";
     documentToLua();
     ASSERT_EQ(runLua("doc:getElementById('marker'):setAttribute('src', 'nine-slice.png')\n"
                      "doc:getElementById('late'):setAttribute('src', 'nine-slice.png')"), "");
     // nine-slice.png's centre is white
-    const bool drawn = captureUntil(screen, [](const Screen& s){ return s.is(37, 37, 255, 255, 255, 12) && s.is(97, 37, 255, 255, 255, 12); });
+    ASSERT_TRUE(capture(screen));
+    const bool drawn = screen.is(37, 37, 255, 255, 255, 12) && screen.is(97, 37, 255, 255, 255, 12);
     EXPECT_TRUE(drawn) << "the changed pictures are drawn: marker (" << int(screen.at(37, 37)[0]) << ", " << int(screen.at(37, 37)[1]) << ", "
                        << int(screen.at(37, 37)[2]) << "), late (" << int(screen.at(97, 37)[0]) << ", " << int(screen.at(97, 37)[1]) << ", "
                        << int(screen.at(97, 37)[2]) << ")";

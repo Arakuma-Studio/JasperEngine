@@ -8,6 +8,8 @@
 // the stage's blocks up against. Its nine layers' block takes 45 vectors, so its lights read their
 // records from u_lightRecords (includes/lights.glsl) as library:water's do.
 
+#include "UniformBudgetTestSupport.h"
+
 #include "shader/ShaderLibraryMatrix.h"
 
 #include "pool/ShaderPool.h"
@@ -18,6 +20,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdio>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -25,26 +28,6 @@ namespace terrain_uniform_budget_test {
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
-
-
-    size_t terrainStageVectors(const ShaderData& data, ShaderStageType type, std::string& blocks){
-        size_t vectors = 0;
-        for (const ShaderStage& stage : data.stages){
-            if (stage.type != type)
-                continue;
-            for (const ShaderUniformBlock& block : stage.uniformblocks){
-                vectors += (block.sizeBytes + 15) / 16;
-                blocks += (blocks.empty() ? "" : ", ") + block.name + " " + std::to_string((block.sizeBytes + 15) / 16);
-            }
-        }
-        return vectors;
-    }
-
-}
-
-namespace terrain_uniform_budget_test {
-
-using namespace terrain_uniform_budget_test;
 
 // the Lit matrix's painted terrains, and the painted terrain at each light capacity in the scene
 // with everything that adds to its fragment uniforms: shadows with the High filters, the sky's and
@@ -122,25 +105,9 @@ TEST(TerrainUniformBudgetSlow, PaintedTerrainFitsAtEveryLightCapacity){
         }
     }
 
-    size_t worst = 0;
-    std::string worstName;
+    editor::test::Gles3Budget budget;
     size_t shadows2DLeftOut = 0;
-    for (const ShaderLibraryMatrix::Variant& variant : variants){
-        const bool custom = !variant.reference.empty();
-        const uint16_t customId = custom ? ShaderPool::registerCustomShader(variant.reference) : 0;
-        CustomShaderSources sources;
-        if (custom)
-            sources = ShaderVariantCompiler::resolveCustomShaderSources(variant.reference, nullptr, ShaderType::MESH);
-        const std::string name = variant.label + " (" + ShaderPool::getShaderStr(ShaderType::MESH, variant.properties, customId) + ")";
-        ShaderData data;
-        std::string error, log;
-        ASSERT_TRUE(ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::MESH, variant.properties, customId), ShaderBackend::GLES3,
-                                                   custom ? &sources : nullptr, data, &error, &log)) << name << ": " << error << "\n" << log;
-        std::string fragmentBlocks, vertexBlocks;
-        const size_t fragment = terrainStageVectors(data, ShaderStageType::FRAGMENT, fragmentBlocks);
-        const size_t vertex = terrainStageVectors(data, ShaderStageType::VERTEX, vertexBlocks);
-        // (16 samplers across the stages, 16 fragment textures: checkResourceBudget)
-        EXPECT_EQ(ShaderVariantCompiler::checkResourceBudget(data), "") << name;
+    budget.check(variants, [&](const ShaderLibraryMatrix::Variant& variant, const std::string& name, ShaderData& data, const std::string& log){
         // the spot lights' masks left out only where the records would not fit otherwise, and the
         // log says so
         // the 2D lights' shadows left out (the last fallback), said by the build and at runtime
@@ -155,17 +122,11 @@ TEST(TerrainUniformBudgetSlow, PaintedTerrainFitsAtEveryLightCapacity){
                 !(variant.properties & ShaderPool::getDirectionalOnlyProperty())){
             EXPECT_NE(log.find(ShaderVariantCompiler::SPOT_MASKS_LEFT_OUT), std::string::npos) << name << ": " << log;
         }
-        EXPECT_LE(fragment, 224u) << name << "; fragment blocks: " << fragmentBlocks;
-        EXPECT_LE(vertex, 256u) << name << "; vertex blocks: " << vertexBlocks;
-        if (fragment > worst){
-            worst = fragment;
-            worstName = name;
-        }
-    }
+    });
     // the normal-mapped painted terrain lit by shadowed 2D lights reaches the 2D shadows' fallback
     EXPECT_GT(shadows2DLeftOut, 0u) << "no variant left the 2D shadows out: the fallback has no case";
     std::printf("[terrain] %zu painted terrain variants; the most fragment uniform vectors: %zu of 224, %s\n",
-                variants.size(), worst, worstName.c_str());
+                budget.compiled, budget.worstFragment, budget.worstName.c_str());
 }
 
 // T3's painted terrain variants (12 layers, holes, the macro maps, distance resampling, cliffs,
@@ -184,9 +145,9 @@ TEST(TerrainUniformBudgetSlow, TerrainProgrammeVariantsFitGles3){
     terrain.baseColorTexture = true;
     terrain.terrainVariant.layerCount = 12;
 
-    size_t compiled = 0;
-    size_t worst = 0;
-    std::string worstName;
+    std::vector<ShaderLibraryMatrix::Variant> variants;
+    std::set<uint64_t> depthPrograms;
+    size_t reusedDepth = 0;
     for (jasperengine::terraincore::TerrainQuality tier : {jasperengine::terraincore::TerrainQuality::HIGH, jasperengine::terraincore::TerrainQuality::MEDIUM,
                                                       jasperengine::terraincore::TerrainQuality::LOW}){
         for (bool holes : {false, true}){
@@ -226,49 +187,29 @@ TEST(TerrainUniformBudgetSlow, TerrainProgrammeVariantsFitGles3){
                     const SubmeshShaderVariant variant = RenderSystem::getSubmeshShaderVariant(environment, inputs);
                     const bool custom = !variant.litDefines.empty();
                     const std::string reference = custom ? ShaderReference::withFeatures(ShaderReference::BUILTIN_LIT, variant.litDefines) : std::string();
-                    const uint16_t customId = custom ? ShaderPool::registerCustomShader(reference) : 0;
-                    CustomShaderSources sources;
-                    if (custom)
-                        sources = ShaderVariantCompiler::resolveCustomShaderSources(reference, nullptr, ShaderType::MESH);
                     const std::string name = std::string(jasperengine::terraincore::terrainQualityName(tier)) + (holes ? ", holes" : "") +
                                              (features ? ", every feature" : "") + (heavy ? ", capsule shadows, 2d lights and shadows" : "") +
-                                             (world ? ", Terrain World" : "") + " (" + ShaderPool::getShaderStr(ShaderType::MESH, variant.properties, customId) + ")";
-                    ShaderData data;
-                    std::string error, log;
-                    ASSERT_TRUE(ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::MESH, variant.properties, customId), ShaderBackend::GLES3,
-                                                               custom ? &sources : nullptr, data, &error, &log)) << name << ": " << error << "\n" << log;
-                    compiled++;
-                    std::string fragmentBlocks, vertexBlocks;
-                    const size_t fragment = terrainStageVectors(data, ShaderStageType::FRAGMENT, fragmentBlocks);
-                    const size_t vertex = terrainStageVectors(data, ShaderStageType::VERTEX, vertexBlocks);
-                    EXPECT_EQ(ShaderVariantCompiler::checkResourceBudget(data), "") << name;
-                    EXPECT_LE(fragment, 224u) << name << "; fragment blocks: " << fragmentBlocks;
-                    EXPECT_LE(vertex, 256u) << name << "; vertex blocks: " << vertexBlocks;
-                    if (fragment > worst){
-                        worst = fragment;
-                        worstName = name;
-                    }
+                                             (world ? ", Terrain World" : "");
+                    variants.push_back({name, reference, ShaderType::MESH, variant.properties});
                     if (world){
                         ASSERT_NE(variant.properties & ShaderPool::getTerrainWorldProperty(ShaderType::MESH), 0u) << name;
                         ASSERT_NE(variant.depthProperties & ShaderPool::getTerrainWorldProperty(ShaderType::DEPTH), 0u) << name;
-                        const std::string depthName = name + ", depth (" + ShaderPool::getShaderStr(ShaderType::DEPTH, variant.depthProperties) + ")";
-                        ShaderData depth;
-                        ASSERT_TRUE(ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::DEPTH, variant.depthProperties), ShaderBackend::GLES3,
-                                                                   nullptr, depth, &error, &log)) << depthName << ": " << error << "\n" << log;
-                        compiled++;
-                        std::string depthFragmentBlocks, depthVertexBlocks;
-                        EXPECT_EQ(ShaderVariantCompiler::checkResourceBudget(depth), "") << depthName;
-                        EXPECT_LE(terrainStageVectors(depth, ShaderStageType::FRAGMENT, depthFragmentBlocks), 224u) << depthName << "; fragment blocks: " << depthFragmentBlocks;
-                        EXPECT_LE(terrainStageVectors(depth, ShaderStageType::VERTEX, depthVertexBlocks), 256u) << depthName << "; vertex blocks: " << depthVertexBlocks;
+                        // Different light and terrain settings can select the same depth program.
+                        if (depthPrograms.insert(variant.depthProperties).second)
+                            variants.push_back({name + ", depth", {}, ShaderType::DEPTH, variant.depthProperties});
+                        else
+                            reusedDepth++;
                     }
                 }
             }
         }
     }
+    editor::test::Gles3Budget budget;
+    budget.check(variants);
     // 24 terrain variants, each a World too, with its depth program
-    EXPECT_EQ(compiled, 72u);
+    EXPECT_EQ(budget.compiled + reusedDepth, 72u);
     std::printf("[terrain] %zu terrain programme variants; the most fragment uniform vectors: %zu of 224, %s\n",
-                compiled, worst, worstName.c_str());
+                budget.compiled, budget.worstFragment, budget.worstName.c_str());
 }
 
 // the packed layer block (includes/terrain_fs.glsl: 12-bit pairs, the layer codes read by a mask)

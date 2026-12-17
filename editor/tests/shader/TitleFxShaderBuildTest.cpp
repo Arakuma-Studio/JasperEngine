@@ -13,6 +13,7 @@
 // - TitleFxShaderBuild.NoClock: no effect shader or definition reads time (R16): no time or clock
 //   uniform in titleart/fx, no clock call in the definitions.
 
+#include "jobs/JobSystem.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "titleart/effects/TfxPrograms.h"
@@ -95,12 +96,23 @@ TEST(TitleFxShaderBuild, EveryProgramEveryBackend) {
         for (uint64_t variant : variants) {
             const ShaderKey key = tfx::programKey(program, variant);
             EXPECT_EQ(ShaderPool::getShaderTypeFromKey(key), ShaderType::TITLE_ART);
-            for (ShaderBackend backend : backends) {
-                SCOPED_TRACE(std::string(tfx::programName(program)) + " " + ShaderPool::getShaderStr(ShaderType::TITLE_ART, key.properties) + " " +
-                             ShaderPool::getShaderLangStr(backend));
+            struct Build {
                 ShaderData data;
                 std::string error, log;
-                ASSERT_TRUE(ShaderVariantCompiler::compile(key, backend, nullptr, data, &error, &log)) << error << "\n" << log;
+                bool ok = false;
+            };
+            // The compiler is thread-safe. Keep reports and the order of failures on the test thread.
+            std::vector<Build> builds(backends.size());
+            jobs::parallelFor(backends.size(), [&](size_t i) {
+                Build& build = builds[i];
+                build.ok = ShaderVariantCompiler::compile(key, backends[i], nullptr, build.data, &build.error, &build.log);
+            });
+            for (size_t i = 0; i < backends.size(); ++i) {
+                const ShaderBackend backend = backends[i];
+                SCOPED_TRACE(std::string(tfx::programName(program)) + " " + ShaderPool::getShaderStr(ShaderType::TITLE_ART, key.properties) + " " +
+                             ShaderPool::getShaderLangStr(backend));
+                const auto& [data, error, log, ok] = builds[i];
+                ASSERT_TRUE(ok) << error << "\n" << log;
                 EXPECT_EQ(ShaderVariantCompiler::checkResourceBudget(data), "");
                 for (const ShaderStage& stage : data.stages) {
                     EXPECT_LE(stage.samplers.size(), 12u);

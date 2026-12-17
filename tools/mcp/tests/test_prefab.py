@@ -1,8 +1,5 @@
 """Prefab MCP transactions on authored two-object assets, independent of sample games."""
 
-import asyncio
-import time
-
 from harness import Editor
 
 EDITOR = {"create": True, "name": "Prefab contracts"}
@@ -201,10 +198,11 @@ async def test_prefab_mode(ed: Editor):
     ed.check_eq(await value(ed, sid, child, "position"), [0, 7, 0], "saving preserves an instance override")
     await ed.call("prefab_mode", action="status", auto_save=True)
     await edit(ed, stage, "Root/Child", "position", [0, 5, 0])
-    deadline = time.monotonic() + 10
-    while await value(ed, sid, "Other/Child", "position") != [0, 5, 0]:
-        ed.check(time.monotonic() < deadline, "auto save did not update the instance")
-        await asyncio.sleep(0.1)
+    for _ in range(240):
+        if not (await ed.call("prefab_mode", action="status"))["stages"][-1]["modified"]:
+            break
+        await ed.call("wait", frames=2)
+    ed.check_eq(await value(ed, sid, "Other/Child", "position"), [0, 5, 0], "auto save updated the instance")
     await ed.call("prefab_mode", action="status", auto_save=False)
     await edit(ed, stage, "Root/Child", "position", [0, 9, 0])
     await ed.check_error("prefab_mode", action="close", unsaved="cancel", contains="unsaved")

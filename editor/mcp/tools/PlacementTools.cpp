@@ -27,6 +27,7 @@
 #include "registry/TagManager.h"
 #include "render/SceneRender.h"
 #include "texsynth/SynthesisSession.h"
+#include "util/TestJobHold.h"
 #include "window/SceneWindow.h"
 
 #include <algorithm>
@@ -802,7 +803,7 @@ void captureAndFinish(const PlacementCallPtr& state, Json data) {
     }
     watchCapture(capture);
     // a frame first, so the meshes' bounds follow the preview poses before framing on them
-    call->afterFrames(1, [capture, call, movers]() {
+    auto take = [capture, call, movers]() {
         PlacementCall& s = *capture->state;
         Project* p = s.ctx->project();
         SceneProject* scene = p && s.generation == texsynth::projectGeneration() ? p->getScene(s.sceneId) : nullptr;
@@ -820,7 +821,14 @@ void captureAndFinish(const PlacementCallPtr& state, Json data) {
         w3::captureView(call, request, [capture](w3::CaptureResult result) {
             capture->complete(result.ok, std::move(result.image), result.ok ? result.note : result.error);
         });
-    });
+    };
+    // JASPER_TEST_JOB_HOLD keeps the preview or commit live until the client saves or cancels.
+    if (testJobHeld(state->ctx->project()->getProjectPath())) {
+        call->waitUntil([root = state->ctx->project()->getProjectPath()]() { return !testJobHeld(root); }, 0,
+                        [call, take](bool) { call->afterFrames(1, take); });
+    } else {
+        call->afterFrames(1, std::move(take));
+    }
 }
 
 // A result over MAX_RESULT_BYTES keeps its first entities (and refusals) only, saying so: the
@@ -991,7 +999,10 @@ void tick(const PlacementCallPtr& state) {
             break;
         }
         case PlacementCall::Phase::Simulating: {
-            const bool done = state->run->advance(SLICE_MS);
+            // The test can hold a live placement world for cancellation or an invalidating edit.
+            // Screenshot jobs hold later, after the commit or preview.
+            const bool held = state->apply && !state->screenshot.wanted && testJobHeld(project->getProjectPath());
+            const bool done = !held && state->run->advance(SLICE_MS);
             const std::string text = state->run->progressText();
             if (!done && !state->decomposing.empty() && text.rfind("waiting for colliders", 0) == 0) {
                 const PlacementWorldSettings settings = makePlacementWorldSettings(state->spec.settings, placementDecompositionCache(project));

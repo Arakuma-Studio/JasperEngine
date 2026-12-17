@@ -67,24 +67,6 @@ namespace jasperengine{
         return (eyeAbove == below) ? 1 : -1;
     }
 
-    // The rank of a draw's world box among the pass's waters, seen from the eye: +1 for every
-    // water whose surface lies between it and the eye over the water's area (it is under the
-    // surface the camera looks down through, or above the one it looks up through), -1 for every
-    // water it lies on the eye's side of over its area. A box crossing a water's band, outside
-    // its area, null or not finite counts 0 for that water; a water does not count itself.
-    // Higher ranks draw first (RenderSystem's transparent queue), so what a water covers is drawn
-    // before it, and what is in front of it after. Clamped to [-8, 8].
-    inline int waterRank(const AABB& box, const Vector3& eye, const std::vector<WaterLayer>& waters, Entity self){
-        if (waters.empty() || box.isNull() || !box.isFinite())
-            return 0;
-        int rank = 0;
-        for (const WaterLayer& water : waters){
-            if (water.entity != self)
-                rank += waterLayerTerm(box, eye, water);
-        }
-        return std::clamp(rank, -8, 8);
-    }
-
     // The distance each water's group sorts at: the farthest of the waters whose areas overlap,
     // directly or through others (a pool over a lake, the lake's other pools)
     inline std::vector<float> waterGroupDistances(const std::vector<WaterLayer>& waters){
@@ -114,10 +96,11 @@ namespace jasperengine{
         return distances;
     }
 
-    // Where a draw sorts among the pass's waters: its rank (waterRank), and the distance it sorts
-    // at: its own, unless the waters layer it (or it is one of them), then the farthest group
-    // distance (waterGroupDistances) of those waters, so a water and what it layers sort
-    // together where the farthest of them is, and the rest by their own distances
+    // Higher ranks draw first. Each water between the eye and the box adds one, each water
+    // behind it subtracts one. A water ignores itself and boxes outside its area or crossing
+    // its wave band. Ranks are clamped to [-8, 8].
+    // Each draw sorts at its own distance, unless a water layers it (or it is a water),
+    // in which case it sorts at the farthest group distance of those waters.
     struct WaterPlace{
         int rank = 0;
         float sortDistance = 0.0f;

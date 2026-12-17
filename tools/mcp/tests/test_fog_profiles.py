@@ -58,13 +58,6 @@ def near(a: float, b: float, tolerance: float = 1e-3) -> bool:
     return abs(a - b) <= tolerance * max(1.0, abs(b))
 
 
-async def test_group_lists_edit_fog_profile(ed: Editor):
-    default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("edit_fog_profile" not in default, "hidden until rendering_fx is enabled")
-    await ed.call("tool_groups", enable=["rendering_fx"])
-    ed.check("edit_fog_profile" in {t.name for t in await ed.tools(groups=None)}, "listed once enabled")
-
-
 async def test_list_fog_profiles(ed: Editor):
     ed.require_tools("list_atmosphere_presets")
     await setup(ed)

@@ -15,7 +15,6 @@ built with the prebuilt Development runtime of the run's shared build cache (too
 docs/testing.md "Compiled and prebuilt game builds").
 """
 
-import asyncio
 import json
 import os
 import re
@@ -33,6 +32,7 @@ import pbxproj
 import pngdiff
 from harness import (Editor, build_jobs, make_native_player as make_player, project_player_name as player_name, record_built_player,
                      skip, symlinks_permitted)
+from job_result import wait_build, wait_job
 
 CI = True
 # its compiles: a fixed compile-tree path and ccache (harness.compile_env); a shipped game's release
@@ -81,17 +81,6 @@ end
 
 return clipLength
 """
-
-
-async def wait_job(ed: Editor, job_id: str, timeout: float, poll: float = 3.0) -> dict:
-    deadline = time.monotonic() + timeout
-    while True:
-        job = await ed.call("get_job", job_id=job_id, log_lines=10)
-        if job["status"] != "running":
-            return job
-        if time.monotonic() > deadline:
-            ed.fail(f"job {job_id} still running after {timeout}s: {job}")
-        await asyncio.sleep(poll)
 
 
 def make_script(path: Path, body: str) -> Path:
@@ -620,21 +609,24 @@ async def test_cancel_desktop_build(ed: Editor):
     # the compile step's own line (Exporter::runBuild: the cmake --build it runs), until it shows or the job ends
     building = []
     try:
-        deadline = time.monotonic() + 600
-        while not building and time.monotonic() < deadline:
-            entries = (await ed.call("read_console", since=cursor, contains="Building export with", limit=5))["entries"]
-            building = [e.get("message", "") for e in entries]
-            if not building:
-                if (await ed.call("get_job", job_id=job_id))["status"] != "running":
-                    break
-                await asyncio.sleep(1.0)
+        for _ in range(20):
+            event = await ed.call("wait_for_log", since=cursor, regex="Building export with", timeout_ms=30000)
+            if not event["timed_out"]:
+                building = [e.get("message", "") for e in event["entries"]]
+                break
+            cursor = event["next_cursor"]
+            if (await ed.call("get_job", job_id=job_id))["status"] != "running":
+                break
         ed.check(building, f"the compile step started: {await ed.call('get_job', job_id=job_id)}")
         ed.check(building[0].startswith(f"Building export with {jobs} parallel job"), f"--parallel {jobs}, the argument: {building}")
     finally:
         # (a failed check must not leave the compile running for the next tests)
+        start = time.monotonic()
         await ed.call_raw("cancel_job", {"job_id": job_id})
 
-    job = await wait_job(ed, job_id, 180, poll=1.0)
+    job = await wait_job(ed, r)
+    slow = harness.over_budget("Desktop build cancellation", {"cancel": time.monotonic() - start}, 180)
+    ed.check(not slow, f"slow cancellation: {slow}")
     ed.check_eq(job["status"], "cancelled", f"{job}")
     # the editor is still responsive and free to build again
     await ed.call("editor_status")
@@ -667,14 +659,18 @@ async def test_run_build_process_handling(ed: Editor):
     ed.check(Path(r["log_file"]).read_text().count("starting") == 1, "log file")
 
     sleep_dir = ed.scratch.root / "fake-players" / "sleep"
-    sleeper = make_player(sleep_dir / name, 'int main(void){ char d[4096]; if (getcwd(d, sizeof d)) printf("pwd=%s\\n", d);'
-                                            ' for (;;) { printf("tick\\n"); fflush(stdout); usleep(500000); } }\n')
+    sleeper = make_player(sleep_dir / name, '#include <signal.h>\n'
+                                            'static void stopped(int sig){ write(STDOUT_FILENO, "stopped\\n", 8); _exit(0); }\n'
+                                            'int main(void){ signal(SIGTERM, stopped); char d[4096];'
+                                            ' if (getcwd(d, sizeof d)) printf("pwd=%s\\n", d); fflush(stdout); for (;;) pause(); }\n')
     record_built_player(ed.project, sleeper)
-    t0 = time.monotonic()
+    start = time.monotonic()
     raw = await ed.call_raw("run_build", {"path": str(sleeper), "seconds": 2, "screenshot_after_seconds": 1})
     ed.check(not raw.is_error, raw.text)
     r = raw.value
-    ed.check(time.monotonic() - t0 < 15, "stopped in time")
+    ed.check_in("stopped", r["log"], "the player received termination before the forced kill")
+    slow = harness.over_budget("Stopping the test player", {"run_build": time.monotonic() - start}, 15)
+    ed.check(not slow, f"slow player stop: {slow}")
     ed.check(r["stopped_by_run_build"], "stopped by run_build")
     ed.check(not r["crashed"], "a stopped player is not a crash")
     ed.check_in(f"pwd={sleep_dir.resolve()}", r["log"], "runs in its own directory")
@@ -701,10 +697,9 @@ int main(int argc, char** argv) {
         if (!strcmp(argv[i], "--screenshot-at")) times = argv[i + 1];
         if (!strcmp(argv[i], "--screenshot-dir")) dir = argv[i + 1];
     }
-    if (!times || !dir) { printf("no --screenshot-at\n"); fflush(stdout); for (;;) sleep(1); }
+    if (!times || !dir) { printf("no --screenshot-at\n"); return 1; }
     int count = 1;
     for (const char* c = times; *c; c++) count += *c == ',';
-    usleep(300000);
     for (int i = 0; i < count; i++) {
         char path[4096]; snprintf(path, sizeof path, "%s/at-%d.png", dir, i);
         FILE* in = fopen(FRAME, "rb"); FILE* out = fopen(path, "wb");
@@ -713,7 +708,7 @@ int main(int argc, char** argv) {
         fclose(in); fclose(out);
         printf("Screenshot: %s (8x4, at 0.30 s for 0.30 s, frame 1)\n", path); fflush(stdout);
     }
-    for (;;) sleep(1);
+    return 0;
 }
 """
 
@@ -755,7 +750,7 @@ async def test_run_build_screenshots_are_the_players_frames(ed: Editor):
     ed.check(not raw.value["crashed"], "a refused option is not a crash")
 
     # this computer as a device: no window of the player (it opens none) is an error, not the editor's window
-    quiet = make_player(root / "quiet" / name, 'int main(void){ printf("running\\n"); fflush(stdout); for (;;) sleep(1); }\n')
+    quiet = make_player(root / "quiet" / name, 'int main(void){ printf("running\\n"); fflush(stdout); for (;;) pause(); }\n')
     record_built_player(ed.project, quiet)
     raw = await ed.call_raw("run_build", {"device": "host", "screenshots_at": [0.5], "seconds": 2})
     print("[test] host:", raw.text[:600])
@@ -906,8 +901,8 @@ async def test_development_build_crash_report():
             "player.development_build": True,
         })
         out = ed.scratch.root / "export-desktop-dev"
-        r = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
-        job = r if r["status"] != "running" else await wait_job(ed, r["job_id"], TIMEOUT - 300, poll=5.0)
+        r = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt")
+        job = await wait_job(ed, r)
         ed.check_eq(job["status"], "succeeded", f"{job}")
         ed.check_eq(job["result"]["method_used"], "prebuilt", f"{job}")
         ed.check_eq(job["result"]["player_id"], runtime.name, "the Development Build's runtime")
@@ -929,9 +924,9 @@ async def test_desktop_build_and_run(ed: Editor):
     out = ed.scratch.root / "export-desktop"
     t0 = time.monotonic()
     # the suite's compile path check (docs/testing.md): compiled from source, whatever runtimes exist
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
     r = await ed.call("build_project", mode="desktop", output_dir=str(out), build_jobs=JOBS, timeout_seconds=30, method="compile")
-    job_id = r["job_id"]
-    job = r if r["status"] != "running" else await wait_job(ed, job_id, TIMEOUT - 300, poll=15.0)
+    job = await wait_build(ed, r, cursor)
     print(f"[test] desktop build: {job['status']} in {time.monotonic() - t0:.0f}s")
     ed.check_eq(job["status"], "succeeded", f"{job}")
     ed.check_eq(job["result"]["method_used"], "compile", f"{job}")
@@ -1005,11 +1000,12 @@ async def test_desktop_build_and_run(ed: Editor):
     (ed.project / "cpp").mkdir(exist_ok=True)
     (ed.project / "cpp" / "Broken.cpp").write_text("int broken() {\n    return undefined_symbol_xyz;\n}\n")
     await ed.call("set_project_settings", values={"scripting.script_dirs": ["cpp"]})
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
     raw = await ed.call_raw("build_project", {"mode": "desktop", "output_dir": str(out), "build_jobs": JOBS,
                                               "timeout_seconds": 30, "method": "compile"})
     r = raw.value
     ed.check(raw.is_error == (r["status"] == "failed"), "a failed build is a tool error")
-    job = r if r["status"] != "running" else await wait_job(ed, r["job_id"], 3600, poll=10.0)
+    job = await wait_build(ed, r, cursor)
     ed.check_eq(job["status"], "failed", f"{job}")
     print("[test] broken build:", job["message"])
     errors = job["result"]["errors"]
@@ -1040,8 +1036,9 @@ async def test_compile_build_removes_stale_files(ed: Editor):
     out = ed.scratch.root / "export-desktop"
     (out / "assets").mkdir(parents=True, exist_ok=True)
     (out / "assets" / "old.png").write_bytes(b"an earlier build's")
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
     r = await ed.call("build_project", mode="desktop", output_dir=str(out), build_jobs=JOBS, timeout_seconds=30, method="compile")
-    job = r if r["status"] != "running" else await wait_job(ed, r["job_id"], TIMEOUT - 300, poll=15.0)
+    job = await wait_build(ed, r, cursor)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     ed.check_eq(job["result"]["method_used"], "compile", f"{job}")
     ed.check(not (out / "assets" / "old.png").exists(), "the file the build no longer writes is gone")
@@ -1075,9 +1072,8 @@ async def test_prebuilt_player_timed_screenshots():
         await ed.call("edit_build_scenes", action="set_start", scene=sid)
         await ed.call("set_project_settings", values={"graphics.runtime_shaders": False, "preferences.build_jobs": JOBS,
                                                       "player.development_build": True})
-        r = await ed.call("build_project", mode="desktop", output_dir=str(ed.scratch.root / "timed-shots"), method="prebuilt",
-                          timeout_seconds=600)
-        job = r if r["status"] != "running" else await wait_job(ed, r["job_id"], TIMEOUT - 300, poll=5.0)
+        r = await ed.call("build_project", mode="desktop", output_dir=str(ed.scratch.root / "timed-shots"), method="prebuilt")
+        job = await wait_job(ed, r)
         ed.check_eq(job["status"], "succeeded", f"{job}")
         raw = await ed.call_raw("run_build", {"headless": True, "screenshots_at": [2, 5], "seconds": 7})
         ed.check(not raw.is_error, raw.text)
@@ -1116,8 +1112,8 @@ async def test_audio_import_table():
 
         async def build(name: str) -> tuple[Path, dict]:
             out = ed.scratch.root / name
-            r = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
-            job = r if r["status"] != "running" else await wait_job(ed, r["job_id"], TIMEOUT - 300, poll=5.0)
+            r = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt")
+            job = await wait_job(ed, r)
             ed.check_eq(job["status"], "succeeded", f"{job}")
             return out, job
 

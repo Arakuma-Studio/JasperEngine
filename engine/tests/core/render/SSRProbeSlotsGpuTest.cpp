@@ -80,17 +80,19 @@ namespace {
             return probe;
         }
 
-        // frames until every probe captured (its stats list `expected` probes) or the budget ends
-        const SSRViewStats& renderUntil(size_t expected){
-            Scene* current = &scene;
-            EXPECT_TRUE(GpuEnvironment::runFrames([current](){
-                return current->getSystem<RenderSystem>()->isAllLoaded();
+        // Wait for every probe, including those the drawn meshes must leave out.
+        const SSRViewStats& renderUntilCaptured(){
+            auto system = scene.getSystem<RenderSystem>();
+            EXPECT_TRUE(GpuEnvironment::runFrames([this, &system](){
+                if (!system->isAllLoaded())
+                    return false;
+                for (const auto& probe : probes){
+                    if (!system->isReflectionProbeReady(probe->getEntity()))
+                        return false;
+                }
+                return true;
             }));
-            const SSRViewStats& stats = scene.getSystem<RenderSystem>()->getSSRStats();
-            for (int frame = 0; frame < 240 && stats.probes.size() < expected; frame++)
-                GpuEnvironment::drawFrames(1);
-            GpuEnvironment::drawFrames(2);
-            return stats;
+            return system->getSSRStats();
         }
     };
 
@@ -105,7 +107,7 @@ TEST_F(SSRProbeSlotsGpu, ProbesBeyondTheSlotsKeepTheirReflection){
     // farther and small: the least screen, well inside the view
     const Entity far = addTile(Vector3(0.0f, 0.0f, -30.0f), 1.0f).getEntity();
 
-    const SSRViewStats& stats = renderUntil(5);
+    const SSRViewStats& stats = renderUntilCaptured();
     ASSERT_TRUE(stats.valid);
     std::string listed;
     for (const SSRViewStats::Probe& probe : stats.probes)
@@ -136,10 +138,7 @@ TEST_F(SSRProbeSlotsGpu, CulledAndNonIBLMeshesTakeNoSlot){
     // in view and lit: the only one with a slot
     const Entity lit = addTile(Vector3(4.0f, 0.0f, -2.0f), 4.0f).getEntity();
 
-    renderUntil(1);
-    // more frames: every probe has captured by now, still only the drawn lit tile's counts
-    GpuEnvironment::drawFrames(60);
-    const SSRViewStats& stats = scene.getSystem<RenderSystem>()->getSSRStats();
+    const SSRViewStats& stats = renderUntilCaptured();
     ASSERT_TRUE(stats.valid);
     ASSERT_EQ(stats.probes.size(), 1u);
     EXPECT_EQ(stats.probes[0].entity, lit);

@@ -12,7 +12,6 @@ tick of the tool's write) is set with os.utime.
 
 from __future__ import annotations
 
-import asyncio
 import os
 import shutil
 import subprocess
@@ -23,13 +22,13 @@ from pathlib import Path
 from harness import Editor, RawEditor, find_key, over_budget, skip, symlinks_permitted
 from pngdiff import encode as encode_png
 
-EDITOR = {"create": True, "name": "AutoSyncRace", "env": {"JASPER_TEST_SETTLE_DELAY_MS": "300"}}
+HOLD = ".job-hold"
+EDITOR = {"create": True, "name": "AutoSyncRace", "env": {"JASPER_TEST_SETTLE_DELAY_MS": "300", "JASPER_TEST_JOB_HOLD": HOLD}}
 TIMEOUT = 1200
 CI = True
 
 SCAN_ENV = {"JASPER_TEST_SETTLE_DELAY_MS": "300", "JASPER_FILE_WATCHER": "off"}
 SETTLE_DELAY_S = 0.3
-BUSY_LUA = "local t = os.clock() while os.clock() - t < 0.8 do end return true"
 # how long past a stamp's mtime a racy stamp ends (RACY_NS), less a margin
 RACY_S = 1.8
 
@@ -316,9 +315,14 @@ async def test_editor_closes_with_a_writing_call_waiting():
         example = raw.scratch.project / "assets/stop_example.png"
         example.parent.mkdir(parents=True, exist_ok=True)
         example.write_bytes(encode_png(64, 64, os.urandom(64 * 64 * 4)))
-        call(22, "synthesize_texture", examples=["assets/stop_example.png"], size=1024, quality="high", seed=4,
+        # Hold the job until shutdown. Its receipt proves the editor started the writing call.
+        (raw.scratch.project / HOLD).touch()
+        call(22, "synthesize_texture", examples=["assets/stop_example.png"], size=64, quality="draft", seed=4,
              companions="none", output="assets/stop_out.png", timeout_seconds=600)
-        await asyncio.sleep(0.5)
+        call(23, "get_job")
+        jobs = (await raw.response(23))["result"]["structuredContent"]["jobs"]
+        if not any(j["kind"] == "synthesize_texture" and j["status"] == "running" for j in jobs):
+            raw.fail(f"the writing call is not waiting on a running job: {jobs}")
         if any(m.get("id") == 22 for m in raw.messages):
             raw.fail(f"the call ended by itself: {raw.messages[-1]}")
         code = await raw.close_stdin_and_wait(120)
@@ -383,15 +387,31 @@ async def test_a_writing_call_that_opens_a_file_picker_answers_at_once(ed: Edito
 async def test_change_stamped_before_the_call_stays_external(ed: Editor):
     """Found by the settle but stamped before the call started (`cp -p`, a checkout that keeps times,
     landing while the call ran): not the tool's. Reported once, by this call or the next."""
-    await quiet(ed)
+    example = ed.project / "assets/stamp_example.png"
+    example.parent.mkdir(parents=True, exist_ok=True)
+    example.write_bytes(encode_png(64, 64, os.urandom(64 * 64 * 4)))
     rel = "scripts/OldStamp.lua"
-    running = asyncio.create_task(ed.call_raw("eval_lua", {"code": BUSY_LUA, "allow_edit_mode": True}))
-    await asyncio.sleep(0.2)
     path = ed.project / rel
-    path.write_text("return {}\n")
-    stamp(path, time.time_ns() - 3_600_000_000_000)
-    r = await running
-    ed.check(not r.is_error, f"eval_lua: {r.text[:300]}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    await quiet(ed)
+    hold = ed.project / HOLD
+
+    async def write_during_job(*_):
+        if hold.exists():
+            path.write_text("return {}\n")
+            stamp(path, time.time_ns() - 3_600_000_000_000)
+            hold.unlink()
+
+    # The first progress receipt follows the call's initial scan. Release the job only after
+    # the external write, so the settle at completion must account for its earlier stamp.
+    hold.touch()
+    try:
+        r = await ed.call_raw("synthesize_texture", {"examples": ["assets/stamp_example.png"], "size": 64,
+                              "quality": "draft", "seed": 4, "companions": "none", "output": "assets/stamp_out.png"},
+                              progress=write_during_job)
+        ed.check(not r.is_error and not hold.exists(), f"the job took the external write: {r.text[:300]}")
+    finally:
+        hold.unlink(missing_ok=True)
     seen = changed(r) + changed(await status_call(ed)) + changed(await status_call(ed))
     ed.check_eq(seen, [rel], "reported exactly once")
 

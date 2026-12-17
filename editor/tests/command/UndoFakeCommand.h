@@ -63,7 +63,8 @@ namespace jasperengine::editor::test {
 
     // Resets the histories' static settings for a test (other tests and a Project install hooks)
     // and puts back what was there when it ends: a Project another suite keeps open, and the
-    // Animation window's history timeline chained into onSceneModified, find their hooks again
+    // Animation window's history timeline, find their hooks again. An undo with beforeStep
+    // but no onSceneModified would leave the next project's edit marked as an undo.
     class UndoStatics {
     public:
         UndoStatics()
@@ -71,6 +72,7 @@ namespace jasperengine::editor::test {
               offThreadRelease(CommandHistory::offThreadRelease), beforeMutation(CommandHistory::beforeMutation),
               beforeRecord(CommandHistory::beforeRecord), deferReleases(CommandHistory::deferReleases),
               selectionHooks(CommandHistory::selectionHooks), onSceneModified(CommandHistory::onSceneModified),
+              beforeStep(CommandHistory::beforeStep),
               onUndoPastSave(CommandHistory::onUndoPastSave), projectHistory(UndoTimeline::getProjectHistory()),
               selectedScene(UndoTimeline::selectedScene), historyName(UndoTimeline::historyName), warn(UndoTimeline::warn) {
             reset();
@@ -84,6 +86,7 @@ namespace jasperengine::editor::test {
             CommandHistory::deferReleases = deferReleases;
             CommandHistory::selectionHooks = selectionHooks;
             CommandHistory::onSceneModified = onSceneModified;
+            CommandHistory::beforeStep = beforeStep;
             CommandHistory::onUndoPastSave = onUndoPastSave;
             UndoTimeline::setProjectHistory(projectHistory);
             UndoTimeline::selectedScene = selectedScene;
@@ -100,6 +103,7 @@ namespace jasperengine::editor::test {
             CommandHistory::deferReleases = false;
             CommandHistory::selectionHooks = CommandHistory::SelectionHooks();
             CommandHistory::onSceneModified = nullptr;
+            CommandHistory::beforeStep = nullptr;
             CommandHistory::onUndoPastSave = nullptr;
             UndoTimeline::setProjectHistory(nullptr);
             UndoTimeline::selectedScene = nullptr;
@@ -116,6 +120,7 @@ namespace jasperengine::editor::test {
         decltype(CommandHistory::deferReleases) deferReleases;
         decltype(CommandHistory::selectionHooks) selectionHooks;
         decltype(CommandHistory::onSceneModified) onSceneModified;
+        decltype(CommandHistory::beforeStep) beforeStep;
         decltype(CommandHistory::onUndoPastSave) onUndoPastSave;
         CommandHistory* projectHistory;
         decltype(UndoTimeline::selectedScene) selectedScene;

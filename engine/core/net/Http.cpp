@@ -3,6 +3,9 @@
 
 #include "net/Http.h"
 #include "net/HttpBackend.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/core/support/AsyncReceipts.h"
+#endif
 #include "net/HttpJson.h"
 
 #include "Engine.h"
@@ -13,10 +16,12 @@
 #include "script/LuaJson.h"
 #include "texture/TextureData.h"
 #include "thread/MainThreadQueue.h"
+#include "util/Sha256.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -321,6 +326,7 @@ HttpTransfer::HttpTransfer(uint64_t id, HttpRequestDesc desc, const std::string&
     m_maxBody = desc.maxBodySize;
     m_keepPartial = desc.keepPartial;
     m_resume = desc.resume;
+    if (desc.expectedSha256) m_expectedSha256 = std::move(*desc.expectedSha256);
     m_partPath = std::move(partPath);
     m_finalPath = std::move(finalPath);
     m_givenPath = desc.filePath;
@@ -681,6 +687,22 @@ void HttpTransfer::finish(const std::string& errorCode, const std::string& detai
         response.error = describeFailure(code, reason, elapsed);
     }
 
+    // Check the closed file in chunks, including the prefix of a resumed response.
+    // Keep cancellation available during the read and leave the old destination untouched.
+    if (response.ok && m_toFile && !m_expectedSha256.empty() && !isCancelled()){
+        std::string digest;
+        if (!sha256File(pathOf(m_partPath), digest)){
+            response.ok = false;
+            code = "file";
+            response.error = "cannot read " + m_givenPath + ".part to check SHA-256: " + response.url;
+        } else if (digest != m_expectedSha256){
+            response.ok = false;
+            code = "checksum";
+            response.error = "SHA-256 mismatch for " + m_givenPath + ": " + response.url;
+            m_keepPartial = false; // a retry must start over, even with keepPartial
+        }
+    }
+
     // a cancel that came first wins; once committed, a cancel is too late
     {
         std::lock_guard<std::mutex> lock(m_commitMutex);
@@ -753,6 +775,9 @@ namespace jasperengine {
         std::deque<uint64_t> completed;       // results to deliver, in arrival order
         std::vector<uint64_t> toCancel;       // running ones to cancel in the backend (owner gone off the main thread)
         int running = 0;                      // started in the backend, not finished there
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        std::unique_ptr<std::condition_variable> transferChanged;   // only allocated for a test waiter
+#endif
         bool pumpPosted = false;
         uint64_t pumpEpoch = 0;
         bool ownerHooked = false;
@@ -787,6 +812,9 @@ namespace jasperengine {
 
         // with the lock held
         void requestPump(){
+#ifdef JASPERENGINE_TEST_RECEIPTS
+            if (transferChanged) transferChanged->notify_all();
+#endif
             const uint64_t epoch = MainThreadQueue::epoch();
             if (pumpPosted && pumpEpoch == epoch) return;
             pumpPosted = true;
@@ -1179,6 +1207,17 @@ namespace jasperengine {
                 code = "offline";
                 error = "offline (simulated: the Game view's Network is set to Offline): " + url;
             }
+            if (code.empty() && desc.expectedSha256){
+                if (!entry->isFile || method == "HEAD"){
+                    code = "file";
+                    error = "expectedSha256 needs a file download: " + url;
+                } else if (desc.expectedSha256->size() != 64 || desc.expectedSha256->find_first_not_of("0123456789abcdefABCDEF") != std::string::npos){
+                    code = "file";
+                    error = "expectedSha256 must have 64 hexadecimal digits: " + url;
+                } else {
+                    *desc.expectedSha256 = HttpUtil::lower(*desc.expectedSha256);
+                }
+            }
             if (code.empty() && desc.responseType == HttpResponseType::File){
                 std::string systemPath;
                 if (!resolveDownloadPath(desc.filePath, systemPath, error)){
@@ -1470,17 +1509,19 @@ std::string Http::decodeUrl(const std::string& text){
 }
 
 // =============================================================================================
-// test seams
-
-void HttpTesting::deliver(){
-    HttpCore::instance().pump();
-}
-
-int HttpTesting::runningTransfers(){
+#ifdef JASPERENGINE_TEST_RECEIPTS
+int HttpTesting::runningTransfers(Wait wait){
     HttpCore& core = HttpCore::instance();
-    std::lock_guard<std::mutex> lock(core.mutex);
+    std::unique_lock<std::mutex> lock(core.mutex);
+    if (wait != Wait::NoWait && core.running > 0){
+        if (!core.transferChanged) core.transferChanged = std::make_unique<std::condition_variable>();
+        core.transferChanged->wait(lock, [&core, wait]() {
+            return core.running == 0 || (wait == Wait::Delivery && core.pumpPosted && core.pumpEpoch == MainThreadQueue::epoch());
+        });
+    }
     return core.running;
 }
+#endif
 
 void jasperengineHttpResetBackend(){
     HttpCore& core = HttpCore::instance();

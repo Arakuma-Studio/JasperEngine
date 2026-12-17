@@ -115,8 +115,8 @@ TEST(PortablePaths, MaterialFileStoresPicksWithSlashes) {
     TestTempDir dir("portable-material");
     Project project;
     project.setSkipProjectLock(true);
-    std::string error;
-    ASSERT_TRUE(project.createProjectAt(dir.path() / "Game", "Game", &error)) << error;
+    TestTempDir::write(dir.path() / "Game" / "project.yaml", "name: Game\nassetsDir: assets\nluaDir: scripts\n");
+    ASSERT_TRUE(project.loadProject(dir.path() / "Game", false));
     const fs::path assets = project.getAssetsPath();
     fs::create_directories(assets / "textures");
     std::ofstream(assets / "textures" / "wood.png", std::ios::binary) << "not decoded here";
@@ -149,8 +149,7 @@ TEST(PortablePaths, SceneListAndTabsUseForwardSlashes) {
     fs::create_directories(root / "assets");
     std::ofstream(root / "project.yaml") << "name: Game\nassetsDir: assets\n";
 
-    static std::unique_ptr<Project> authoring, older, reopened;
-    authoring = std::make_unique<Project>();
+    static auto authoring = std::make_unique<Project>();
     authoring->setSkipProjectLock(true);
     editor::test::useProjectPaths(authoring.get());
     ASSERT_TRUE(authoring->loadProject(root, false));
@@ -158,6 +157,8 @@ TEST(PortablePaths, SceneListAndTabsUseForwardSlashes) {
     std::string error;
     // made with the system's separator, as a Windows picker gives it
     ASSERT_TRUE(authoring->saveSceneNow(authoring->getScenes().front().id, root / "scenes" / "Level.scene", &error)) << error;
+    // Feed the writer a Windows separator even on POSIX. The file on disk uses the native path.
+    authoring->getScenes().front().filepath = "scenes\\Level.scene";
     ASSERT_TRUE(authoring->saveProjectFile());
     editor::test::closeProject(*authoring);
     const std::string saved = portablePathsReadText(root / "project.yaml");
@@ -179,7 +180,7 @@ TEST(PortablePaths, SceneListAndTabsUseForwardSlashes) {
         std::ofstream(Workspace::getUserDirectory(root) / "workspace.yaml", std::ios::binary | std::ios::trunc)
             << "tabs:\n  - type: scene\n    filepath: scenes\\Level.scene\n";
     }
-    older = std::make_unique<Project>();
+    static auto older = std::make_unique<Project>();
     older->setSkipProjectLock(true);
     editor::test::useProjectPaths(older.get());
     ASSERT_TRUE(older->loadProject(root, false));
@@ -193,7 +194,7 @@ TEST(PortablePaths, SceneListAndTabsUseForwardSlashes) {
     editor::test::closeProject(*older);
     EXPECT_EQ(portablePathsReadText(root / "project.yaml"), saved) << "the first save rewrites it with '/'";
 
-    reopened = std::make_unique<Project>();
+    static auto reopened = std::make_unique<Project>();
     reopened->setSkipProjectLock(true);
     editor::test::useProjectPaths(reopened.get());
     ASSERT_TRUE(reopened->loadProject(root, false));

@@ -9,6 +9,7 @@ held by the editor's Pause, cleared by Stop and none in edit mode, and the scene
 from __future__ import annotations
 
 from harness import Editor, find_key
+import ui_input
 
 EDITOR = {"create": True, "name": "WaterBoatsTest"}
 CI = True
@@ -49,7 +50,7 @@ async def sample(ed: Editor, *points, report: bool = False) -> dict:
 
 async def frame(ed: Editor):
     """One editor frame of the stopped scene (a headless editor draws one per screenshot)."""
-    await ed.call_raw("screenshot", {"view": "game"})
+    await ed.call_raw("screenshot", {"view": "game", "max_width": 64})
 
 
 async def setup(ed: Editor) -> dict:
@@ -136,7 +137,9 @@ async def test_report_variants(ed: Editor):
     await ed.call("remove_component", entity=s["boat"], component="WaterExcluder")
     for _ in range(3):
         await frame(ed)
-    lake = [w for w in (await sample(ed, report=True))["waters"] if w["entity"]["id"] == s["lake"]]
+        lake = [w for w in (await sample(ed, report=True))["waters"] if w["entity"]["id"] == s["lake"]]
+        if lake and not lake[0]["exclusion"] and not lake[0]["wake"]:
+            break
     ed.check(lake and not lake[0]["exclusion"] and not lake[0]["wake"], f"no excluder, no wake: no bits {lake}")
     await ed.call("undo")
     await ed.call("undo")
@@ -181,7 +184,7 @@ async def test_cargo_dry_boat_floats(ed: Editor):
     await ed.call("edit_colliders", entity=free, body_type="dynamic", add=[{"shape": "box", "density": 300}])
     await ed.call("add_component", entity=free, component="Buoyancy")
 
-    started = await ed.call("play", action="start", fixed_fps=60)
+    started = await ed.call("play", action="start", fixed_fps=60, auto_pause=True, render=False)
     ed.check_eq(started["state"], "playing", f"{started}")
     try:
         await ed.call("wait", game_seconds=4)
@@ -193,7 +196,7 @@ async def test_cargo_dry_boat_floats(ed: Editor):
         # it falls through the room until its bottom leaves it, a metre under, where the water takes it again
         ed.check(y["Crate"] < -0.5 and y["Crate"] < y["Free"] - 0.4, f"the crate in the dry room sinks through it: {y}")
     finally:
-        await ed.call("play", action="stop", fixed_fps=0)
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
 
 
 async def test_camera_in_room_sees_no_fade(ed: Editor):
@@ -202,12 +205,12 @@ async def test_camera_in_room_sees_no_fade(ed: Editor):
     try:
         # under the surface outside the room: the underwater pass switches on
         await lua(ed, "local cam = object('Top'); cam.position = Vector3(6, -0.8, 6); cam:setRotation(0, 0, 0); return true")
-        await ed.call("wait", frames=5)
+        await ed.call("wait", frames=5, until="scene:isPostProcessPassEnabled(0)")
         on = await lua(ed, "return scene:isPostProcessPassEnabled(0), Water.isUnderwater(scene, Vector3(6, -0.8, 6))")
         ed.check_eq(on, [True, True], "under the water outside the room")
         # inside the dry room, as deep: off
         await lua(ed, "object('Top').position = Vector3(0, -0.8, 0); return true")
-        await ed.call("wait", frames=5)
+        await ed.call("wait", frames=5, until="not scene:isPostProcessPassEnabled(0)")
         off = await lua(ed, "return scene:isPostProcessPassEnabled(0), Water.isUnderwater(scene, Vector3(0, -0.8, 0))")
         ed.check_eq(off, [False, False], "inside the dry room: no fade, not underwater")
     finally:
@@ -220,7 +223,7 @@ async def test_wake_behind_moving_hull(ed: Editor):
     skiff = entity_id(await ed.call("create_entity", type="cube", name="Skiff", position=[7, 0, -8], scale=[1, 0.6, 3]))
     await ed.call("add_component", entity=skiff, component="WaterWake")
     await ed.call("create_script", kind="lua", name="Run", content=RUN, entity=skiff)
-    await ed.call("play", action="start", fixed_fps=60)
+    await ed.call("play", action="start", fixed_fps=60, auto_pause=True, render=False)
     try:
         await ed.call("wait", game_seconds=2)
         got = await sample(ed, (7, 0, -4.5), (7, 0, 8), report=True)
@@ -233,7 +236,7 @@ async def test_wake_behind_moving_hull(ed: Editor):
         live = await lua(ed, "local w = object('Skiff'):getWaterWake(); return w.emitting, w.speed > 4")
         ed.check_eq(live, [True, True], "Lua WaterWake.emitting and speed")
     finally:
-        await ed.call("play", action="stop", fixed_fps=0)
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
 
 
 async def test_wake_holds_while_paused(ed: Editor):
@@ -243,17 +246,19 @@ async def test_wake_holds_while_paused(ed: Editor):
     drifter = entity_id(await ed.call("create_entity", type="cube", name="Drifter", position=[-7, 0, -8], scale=[1, 0.6, 3]))
     await ed.call("add_component", entity=drifter, component="WaterWake")
     await ed.call("create_script", kind="lua", name="Drift", content=RUN.replace("Run", "Drift"), entity=drifter)
-    await ed.call("play", action="start", fixed_fps=60)
+    await ed.call("play", action="start", fixed_fps=60, auto_pause=True, render=False)
     try:
         await ed.call("wait", game_seconds=1.5)
-        await ed.call("play", action="pause")
+        # Once the wake exists, only a real Pause should hold it.
+        await ed.call("play", action="pause", auto_pause=False, render=True)
         before = (await sample(ed, (-7, 0, -4)))["samples"][0]["wake"]
         ed.check(before and before["foam"] > 0.05, f"foam behind the drifter: {before}")
-        await ed.call("wait", seconds=1.5)
+        # A wait for game frames would step the paused simulation.
+        await ui_input.frames(ed, 8)
         after = (await sample(ed, (-7, 0, -4)))["samples"][0]["wake"]
         ed.check_eq(after, before, "the paused wake holds")
     finally:
-        await ed.call("play", action="stop", fixed_fps=0)
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False, render=True)
     await frame(ed)
     ed.check_eq((await sample(ed, report=True))["wake_map"]["active"], False, "Stop clears the wakes")
 

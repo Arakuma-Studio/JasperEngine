@@ -87,8 +87,5 @@ namespace jasperengine::titleart::tfx {
     // the light headroom of D14: 1 on the float path; 4 where the light targets are SRGB8A8 (they
     // hold light / 4, so values up to 4 survive to the final compose)
     JASPERENGINE_API float lightHeadroom(const TitleArtCaps& caps);
-    // tests: the headroom every render takes (> 0), or the caps' again (0): D14's red control
-    // renders the RGBA8 path without it
-    JASPERENGINE_API void setLightHeadroomForTesting(float headroom);
 
 }

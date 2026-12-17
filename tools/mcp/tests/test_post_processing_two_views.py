@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import os
 import re
-import time
 
 import harness
 from harness import Editor, Scratch
@@ -95,12 +94,10 @@ LINE = re.compile(r"Frame stats \(frame (\d+)(?:, view (\d+))?\): .*?images (\d+
                   r"pass list: (.*)$")
 
 
-def stats_lines(ed: Editor, start: int) -> list[dict]:
-    log = ed.scratch.root / "editor.log"
-    lines = log.read_text(errors="replace").splitlines()[start:] if log.exists() else []
+def stats_lines(entries: list[dict]) -> list[dict]:
     out = []
-    for line in lines:
-        m = LINE.search(line)
+    for entry in entries:
+        m = LINE.search(entry["message"])
         if m:
             uber = re.search(r"uber (\d+x\d+)", m.group(6))
             bloom = re.search(r"bloom prefilter (\d+x\d+)", m.group(6))
@@ -110,28 +107,21 @@ def stats_lines(ed: Editor, start: int) -> list[dict]:
     return out
 
 
-def log_length(ed: Editor) -> int:
-    log = ed.scratch.root / "editor.log"
-    return len(log.read_text(errors="replace").splitlines()) if log.exists() else 0
-
-
 async def measure(ed: Editor, what: str, ball: int, moves: int = 30) -> None:
     """Both views draw the uber pass and the bloom chain at their own sizes, and nothing is made."""
     # an idle editor draws nothing: moving the ball redraws both views (the playing game every frame)
     for i in range(6):
         await ed.call("set_transform", entity=ball, position=[0.1 * (i % 2), 0, 0])
-        await ed.call("wait", frames=5)  # settle: targets made once per view
-    start = log_length(ed)
+        warm = stats_lines((await ed.call("wait", frames=5))["console"])
+        views = {line["view"] for line in warm}
+        if (len(warm) >= 4 and 0 in views and len(views) >= 2 and len({line["made"] for line in warm}) == 1
+                and all(line["uber"] and line["bloom"] and not line["made_last"] for line in warm)):
+            break
+    await ed.console_since(None, limit=1)
     for i in range(moves):
         await ed.call("set_transform", entity=ball, position=[0.2 * (i % 3), 0, 0])
         await ed.call("wait", frames=2)
-    lines: list[dict] = []
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        lines = stats_lines(ed, start)
-        if len([x for x in lines if x["view"] == 0]) >= 20 and len([x for x in lines if x["view"] != 0]) >= 20:
-            break
-        await ed.call("wait", frames=1)
+    lines = stats_lines(await ed.console_since(contains="Frame stats (frame", limit=1000))
     frame_lines = [x for x in lines if x["view"] == 0 and x["uber"]]
     view_lines = [x for x in lines if x["view"] != 0 and x["uber"]]
     ed.check(len(frame_lines) >= 20 and len(view_lines) >= 20,

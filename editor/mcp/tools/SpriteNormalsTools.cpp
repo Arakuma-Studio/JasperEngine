@@ -34,6 +34,7 @@
 #include "util/Base64.h"
 #include "util/EntityPath.h"
 #include "util/FileUtils.h"
+#include "util/TestJobHold.h"
 #include "util/Util.h"
 
 #include <algorithm>
@@ -1062,6 +1063,11 @@ void tick(const NormalsCallPtr& state) {
             for (const NormalsTarget& t : state->targets) t.run->cancel();
         }
         state->job->setProgress(fraction / static_cast<double>(std::max<size_t>(1, state->targets.size())), "generating");
+        scheduleTick(state);
+        return;
+    }
+    // JASPER_TEST_JOB_HOLD keeps a completed run pending until Cancel or release.
+    if (testJobHeld(state->root) && !state->job->cancelRequested() && state->generation == texsynth::projectGeneration()) {
         scheduleTick(state);
         return;
     }

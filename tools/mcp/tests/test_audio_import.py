@@ -8,23 +8,21 @@ the WAV header gives, read with `wave`."""
 from __future__ import annotations
 
 import json
-import math
 import shutil
 import sys
-import time
 import wave
 from pathlib import Path
 
 import yaml
 
 from harness import Editor
+from job_result import wait_job
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import audio_refs as ar  # noqa: E402
 
 CI = True
 EDITOR = {"create": True}
-TIMEOUT = 600
 RATE = 44100
 CLIP = "assets/sfx/tone.wav"
 REPO = Path(__file__).resolve().parents[3]
@@ -192,13 +190,6 @@ async def test_settings_that_stop_fitting_show_as_a_note(ed: Editor):
     ed.check(note and "gain_db" in note[0]["text"], f"a section that does not read: {item['notes']}")
 
 
-async def test_group_is_hidden_until_enabled(ed: Editor):
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check("set_audio_import_settings" not in listed and "analyze_audio" not in listed, "group audio is not in a new session's list")
-    every = {t.name for t in await ed.tools()}
-    ed.check({"set_audio_import_settings", "analyze_audio"} <= every, "listed once group audio is on")
-
-
 # -- Force To Mono (build-size-tools R15-R20, R34, R36)
 
 
@@ -216,10 +207,8 @@ async def source_export(ed: Editor, name: str) -> Path:
         saved = await ed.call("save_project", untitled_scene_dir="scenes")
         await ed.call("edit_build_scenes", action="set_start", scene=saved["scenes_in_build"][0]["id"])
     out = ed.scratch.root / name
-    r = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", timeout_seconds=900)
-    deadline = time.monotonic() + TIMEOUT
-    while r.get("status") == "running" and time.monotonic() < deadline:
-        r = await ed.call("get_job", job_id=r.get("job_id") or r["id"])
+    r = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", backends=["opengl"])
+    r = await wait_job(ed, r)
     ed.check_eq(r["status"], "succeeded", f"{r}")
     return out
 
@@ -346,10 +335,8 @@ async def test_vorbis_cook_export(ed: Editor):
         ed.check_eq((r["items"][0]["resolved"]["cook"]["mobile"], r["items"][0]["resolved"]["cook"]["desktop"]),
                     ("vorbis q40 preserve", "original"), "the project's mobile default, the built-in elsewhere")
         out = ed.scratch.root / "cook-d"
-        job = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", timeout_seconds=900)
-        deadline = time.monotonic() + TIMEOUT
-        while job.get("status") == "running" and time.monotonic() < deadline:
-            job = await ed.call("get_job", job_id=job.get("job_id") or job["id"])
+        job = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", backends=["opengl"])
+        job = await wait_job(ed, job)
         ed.check_eq(job["status"], "succeeded", f"{job}")
         warnings = {w["code"]: w["message"] for w in job["result"].get("warnings", [])}
         ed.check(plain in warnings.get("W-AUDIO-COOK-SOURCE", ""), f"W-AUDIO-COOK-SOURCE names the clip: {warnings}")
@@ -390,14 +377,10 @@ async def test_force_to_mono_plays_mono(ed: Editor):
     await ed.call("save_scene", scene=sid, path="Mono.scene")
     await ed.call("play", action="start", scene="Mono")
     try:
-        deadline = time.monotonic() + 60
-        values = None
-        while time.monotonic() < deadline:
-            values = (await ed.call("eval_lua", code="local s = object('S', 'AudioSource'); local w = object('W', 'AudioSource'); "
-                                                      "return s:isPlaying(), s.channels, w.channels"))["values"]
-            if values[1] != 0 and values[2] != 0:
-                break
-            await ed.call("wait", frames=10)
+        await ed.call("wait", until="object('S', 'AudioSource').channels ~= 0 and object('W', 'AudioSource').channels ~= 0",
+                      frames=600)
+        values = (await ed.call("eval_lua", code="local s = object('S', 'AudioSource'); local w = object('W', 'AudioSource'); "
+                                                  "return s:isPlaying(), s.channels, w.channels"))["values"]
         ed.check_eq(values, [True, 1, 2], "AudioSource.channels as it plays: 1 under Force To Mono, 2 for the wide clip")
     finally:
         await ed.call("play", action="stop")

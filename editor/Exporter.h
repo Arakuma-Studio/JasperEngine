@@ -427,7 +427,7 @@ namespace jasperengine::editor {
         std::vector<SceneScriptSource> buildCppScripts;
         // content-bundles: what this cook ships when bundles are made (a bundle export, the files of
         // a bundle a player build embeds, the bundles a player build ships): every stage honours it
-        // (strippingPlan.restrictTo, shippedScenes, the cooked prefabs, the String Tables, the
+        // (strippingPlan, shippedScenes, the cooked prefabs, the String Tables, the
         // shader keys). Null for every other build, which cooks as before (R7)
         std::shared_ptr<const BundleCook> bundleCook;
         // taken while the scenes are loaded: the C++ script classes the cook's scenes use, and the

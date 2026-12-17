@@ -26,11 +26,8 @@ the editor go to $JASPER_SHOTS_DIR when set (else the scratch directory's shots/
 
 from __future__ import annotations
 
-import asyncio
 import os
 import shutil
-import subprocess
-import time
 from pathlib import Path
 
 import pngdiff
@@ -55,45 +52,21 @@ def center(rect):
 class Ui:
     def __init__(self, ed: Editor):
         self.ed = ed
-        self.env = dict(os.environ, DISPLAY=ed._xvfb.display)
-
-    def xdo(self, *args: str) -> str:
-        return subprocess.run(["xdotool", *args], env=self.env, capture_output=True, text=True, timeout=20).stdout
+        self.input = ui_input.for_editor(ed)
 
     async def frames(self, n: int = 3):
         await self.ed.call("wait", frames=n)
 
     async def click(self, rect):
-        x, y = center(rect)
-        self.xdo("mousemove", str(int(x)), str(int(y)))
-        await asyncio.sleep(0.3)
-        self.xdo("click", "1")
-        await asyncio.sleep(0.4)
-        await self.frames(4)
-
-    async def key(self, name: str):
-        # the keys go to the editor's X window (the Sprite Preview has them once a click focused it)
-        ids = self.xdo("search", "--onlyvisible", "--name", "JasperEngine").split()
-        if ids:
-            self.xdo("windowfocus", "--sync", ids[-1])
-        self.xdo("key", name)
-        await asyncio.sleep(0.3)
-        await self.frames(4)
-
-    async def wheel(self, at, down: bool):
-        self.xdo("mousemove", str(int(at[0])), str(int(at[1])))
-        await asyncio.sleep(0.1)
-        self.xdo("click", "5" if down else "4")
-        await asyncio.sleep(0.2)
+        await self.input.click(center(rect))
 
     def items(self) -> dict:
         return self.ed.ui_items()
 
-    async def item(self, name: str, what: str, seconds: float = 30.0) -> list[float]:
+    async def item(self, name: str, what: str) -> list[float]:
         """`name`'s rectangle once drawn and still for two polls (the layout settled)"""
-        deadline = time.monotonic() + seconds
         last = None
-        while time.monotonic() < deadline:
+        for _ in range(120):
             await self.frames(2)
             rect = self.items().get(name)
             if rect and rect == last:
@@ -101,9 +74,8 @@ class Ui:
             last = rect
         self.ed.fail(f"{what} ({name}) is never drawn: {sorted(self.items())}")
 
-    async def gone(self, name: str, what: str, seconds: float = 30.0):
-        deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
+    async def gone(self, name: str, what: str):
+        for _ in range(120):
             await self.frames(2)
             if name not in self.items():
                 return
@@ -131,7 +103,7 @@ class Ui:
                 y, max_y = probe.get("scroll", {}).get(scroll, [0.0, 0.0])
                 if (y <= 0.0 and not down) or (y >= max_y and down):
                     break
-                await self.wheel(at, down)
+                await self.input.wheel(at, 1 if down else -1)
         self.ed.fail(f"{what} ({name}) is never drawn in {panel}: {sorted(self.items())}")
 
     async def project_file(self, name: str, folders=("assets", "sprites")) -> list[float]:
@@ -145,8 +117,8 @@ class Ui:
                 return rect
             for folder in reversed(folders):
                 if "project.file." + folder in items:
-                    await ui_input.for_editor(self.ed).double_click(center(items["project.file." + folder]),
-                                                                     until=ui_input.project_folder_open(self.ed, folder))
+                    await self.input.double_click(center(items["project.file." + folder]),
+                                                  until=ui_input.project_folder_open(self.ed, folder))
                     break
         self.ed.fail(f"the Project window never lists {name}: {sorted(self.items())}")
 
@@ -177,7 +149,7 @@ async def imported(ed: Editor, path: str, until=None, what: str = "") -> dict:
         if info.get("import_state") in ("imported", "failed") and (until is None or until(info)):
             ed.check(info["import_state"] == "imported", f"{path} imports: {info}")
             return info
-        await ed.call("wait", seconds=0.1)
+        await ed.call("wait", frames=2)
     ed.fail(f"{path} never imported{' with ' + what if what else ''}: {info}")
 
 
@@ -261,7 +233,8 @@ async def test_frame_stepping_and_onion_skin(ed: Editor):
     ui = Ui(ed)
     await ui.click(await ui.item("spritePreview.frame.1", "frame 1's cell"))
     await ui.item("spritePreview.frameCurrent.1", "a click on frame 1 shows it")
-    await ui.key("period")
+    ui.input.focus()
+    await ui.input.key("period")
     await ui.item("spritePreview.frameCurrent.2", "`.` steps to frame 2")
     ed.check("spritePreview.onionDrawn.previous.1" not in ui.items(), "no onion skin while it is off")
 
@@ -272,7 +245,8 @@ async def test_frame_stepping_and_onion_skin(ed: Editor):
     await ui.item("spritePreview.onionDrawn.next.1", "frame 3 drawn as the next onion skin")
     await shot(ed, "04-onion-skin")
 
-    await ui.key("Home")
+    ui.input.focus()
+    await ui.input.key("Home")
     await ui.item("spritePreview.frameCurrent.0", "Home goes to the first frame")
     await ui.gone("spritePreview.onionDrawn.previous.1", "frame 0 has no previous frame to skin")
     await ui.item("spritePreview.onionDrawn.next.1", "frame 1 is still the next onion skin")

@@ -25,6 +25,7 @@
 #include "Workspace.h"
 #include "input/InputScheme.h"
 #include "Engine.h"
+#include "EngineTestAccess.h"
 #include "EngineTime.h"
 #include "manager/SceneManager.h"
 #include "manager/ObjectManager.h"
@@ -66,7 +67,6 @@
 #include <memory>
 #include <set>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace PlayStartupScenesTest_cpp {
@@ -960,45 +960,38 @@ TEST(PlayPause, HeldFramesKeepTheSmoothStartAndTheFrameAfterIsCapped) {
     played.scene = new Scene();
     played.playState = ScenePlayState::PLAYING;
     PlaySessionTestAccess::beginSession(project, 533);
-    const double step = Engine::getUpdateTime();
+    // After warmup stm_diff returns at least one nanosecond. Cap every raw frame
+    // below that tick so it lasts four steps unless pause or smooth start caps it at one.
+    constexpr float step = 0.2e-9f;
+    constexpr float slow = step * 4;
     const int savedFrames = Time::getSmoothStartFrames();
     std::vector<double> deltas;
     {
         PlayPauseFrames frames(*played.scene);
-        // measured deltas, each frame held well over the fixed step
+        // A fraction of a normal frame carried in here would be millions of these steps.
+        const auto savedTiming = EngineTestAccess::setFrameTiming({step, slow, 0.0, 1.0});
         Engine::setFixedDeltatime(0.0);
         Engine::onUpdate.add("playpause-smooth-start", std::function<void()>([&deltas](){
             deltas.push_back(Engine::getDeltatime());
         }));
-        const auto slowFrames = [&frames](int count){
-            for (int i = 0; i < count; i++){
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
-                frames.run(1);
-            }
-        };
         const auto loadPauseResume = [&](int smoothStartFrames){
             Time::setSmoothStartFrames(smoothStartFrames);
             frames.run(1);
             Engine::markLevelLoad();
             project.pause(533);
-            slowFrames(3);
+            frames.run(3);
             project.resume(533);
             deltas.clear();
-            slowFrames(smoothStartFrames + 2);
+            frames.run(smoothStartFrames + 2);
             return deltas;
         };
         const std::vector<double> plain = loadPauseResume(0);
         const std::vector<double> smooth = loadPauseResume(2);
         Engine::onUpdate.remove("playpause-smooth-start");
         Time::setSmoothStartFrames(savedFrames);
-
-        ASSERT_EQ(plain.size(), 2u);
-        EXPECT_LE(plain[0], step + 1e-9) << "the frame after the pause measured it: " << plain[0] << " s";
-        EXPECT_GT(plain[1], step * 2.0) << "then the frames are measured again";
-        ASSERT_EQ(smooth.size(), 4u);
-        EXPECT_LE(smooth[0], step + 1e-9) << smooth[0];
-        EXPECT_LE(smooth[1], step + 1e-9) << "the paused frames took no smooth-start frame: " << smooth[1];
-        EXPECT_GT(smooth[2], step * 2.0) << "two smooth-start frames, then measured: " << smooth[2];
+        EngineTestAccess::setFrameTiming(savedTiming);
+        EXPECT_EQ(plain, (std::vector<double>{step, slow})) << "only the first frame after a pause is capped";
+        EXPECT_EQ(smooth, (std::vector<double>{step, step, slow, slow})) << "paused frames consume no smooth-start frame";
     }
     PlaySessionTestAccess::endSession(project);
     Engine::pauseGameEvents(false);

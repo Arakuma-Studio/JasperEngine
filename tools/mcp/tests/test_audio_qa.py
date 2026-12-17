@@ -59,13 +59,13 @@ async def scene_with(ed: Editor, name: str, sources: list[dict], body: str | Non
 
 async def capture(ed: Editor, scene, frames: int, during=None) -> Path:
     before = capture_sessions(ed.project)
-    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True)
+    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True, render=during is not None)
     try:
         if during:
             await during()
         await ed.call("wait", frames=frames)
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", render=True)
     made = [p for p in capture_sessions(ed.project) if p not in before]
     ed.check_eq(len(made), 1, "one session")
     return made[0]
@@ -80,7 +80,7 @@ def peaks(session: Path) -> list[float]:
     return ref.peaks_per_ms(samples, channels, RATE)
 
 
-async def test_setup(ed: Editor):
+async def test_sync_late_clip_and_its_fix(ed: Editor):
     sounds = ed.project / "sounds"
     tone = sine(1000.0, 1.0, RATE, -6.0)
     write_wav(sounds / "on_time.wav", [tone], RATE)
@@ -89,7 +89,6 @@ async def test_setup(ed: Editor):
     write_wav(sounds / "quiet_music.wav", [sine(1000.0, 2.0, RATE, -24.0)], RATE)
     write_wav(sounds / "sfx.wav", [sine(1000.0, 0.8, RATE, -6.0)], RATE)
     write_wav(sounds / "hot.wav", [sine(1000.0, 1.0, RATE, 0.0)], RATE)
-    write_wav(sounds / "soft.wav", [sine(1000.0, 1.0, RATE, -20.0)], RATE)
     write_tone(sounds / "step_a.wav", seconds=0.1, frequency=500.0, rate=RATE)
     write_tone(sounds / "step_b.wav", seconds=0.1, frequency=700.0, rate=RATE)
     write_wav(sounds / "shifted.wav", [tone], RATE)
@@ -97,8 +96,6 @@ async def test_setup(ed: Editor):
     await ed.call("tool_groups", enable=["audio"])
     await ed.call("audio_mixer", action="edit", ops=[{"op": "add_group", "name": "Music"}, {"op": "add_group", "name": "SFX"}])
 
-
-async def test_sync_late_clip_and_its_fix(ed: Editor):
     late = await capture(ed, await scene_with(ed, "Late", [{"filename": "sounds/late.wav", "state": "playing"}]), 40)
     result = await check(ed, late, "sync")
     sync = of(result, "sync")

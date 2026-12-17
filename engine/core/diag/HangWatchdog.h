@@ -20,7 +20,6 @@
 
 #include "Export.h"
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -173,11 +172,6 @@ namespace jasperengine::diag {
         // The calling thread's CPU clock, read from any thread by mainThreadCpuNs (~0: unknown)
         JASPERENGINE_INTERNAL void initializeMainThreadCpuClock();
         JASPERENGINE_INTERNAL uint64_t mainThreadCpuNs();
-        // Windows deadline regression: delay the helper beyond the capture budget.
-        JASPERENGINE_API void forceWalkerStallForTest(bool enabled);
-        // Windows: the symbols the capture names frames with load beside the watchdog after its
-        // first start (a report before that names modules and offsets); true once they have.
-        JASPERENGINE_API bool waitForSymbolsForTest(std::chrono::milliseconds timeout);
         // Writes #N module+offset [symbol] lines; returns 0 with a reason on timeout/failure.
         JASPERENGINE_API size_t captureMainThreadStack(char* out, size_t capacity, const char** why);
 

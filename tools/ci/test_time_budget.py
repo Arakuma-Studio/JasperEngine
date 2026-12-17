@@ -9,6 +9,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import shutil
 import tempfile
 import textwrap
 import unittest
@@ -66,6 +67,7 @@ def mcp_json(path: Path, results: dict[str, tuple[str, float]]) -> Path:
 class Measure(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
 
     def test_suite_follows_the_lane(self):
         self.assertEqual(ttb.suite_of("unit-core"), "core")
@@ -124,7 +126,10 @@ class Check(unittest.TestCase):
         self.assertEqual(ttb.check(BUDGET, "mcp", {"test_a.py::test_long": 140.0, "test_a.py::test_x": 50.0}), [])
 
     def test_totals_count_only_complete_runs(self):
-        lanes = [{"suite": "core", "seconds": 160, "complete": True}, {"suite": "editor", "seconds": 40, "complete": False}]
+        # A partial editor run invalidates its suite total even when the complete part alone exceeded the cap.
+        lanes = [{"suite": "core", "seconds": 160, "complete": True},
+                 {"suite": "editor", "seconds": 80, "complete": True},
+                 {"suite": "editor", "seconds": 40, "complete": False}]
         over = ttb.check_totals(BUDGET, lanes)
         self.assertEqual([(f["kind"], f["name"], f["seconds"], f["budget"]) for f in over], [("total", "core", 160, 100)])
 
@@ -171,6 +176,7 @@ class NotJudged(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.tests = test_files(self.tmp / "tests", {
             "test_long.py": """\
                 CI_EXCLUDED = "long-running (about an hour); in the nightly"
@@ -271,7 +277,9 @@ class Nightly1208(unittest.TestCase):
 
     def setUp(self):
         self.fixture = json.loads(NIGHTLY.read_text())
-        self.tests = nightly_tests(self.fixture, Path(tempfile.mkdtemp()) / "tests")
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tests = nightly_tests(self.fixture, self.tmp / "tests")
 
     def test_without_the_rule_the_fixture_is_the_reports_section(self):
         found = sorted((f["kind"], f["name"]) for lane in self.fixture["lanes"].values()
@@ -308,7 +316,7 @@ class Nightly1208(unittest.TestCase):
     def test_only_the_ci_suite_test_over_twice_its_budget_is_left(self):
         found, not_judged = [], {}
         for lane, tests in self.fixture["lanes"].items():
-            path = Path(tempfile.mkdtemp()) / "mcp.json"
+            path = self.tmp / "mcp.json"
             mcp_json(path, {n: ("pass", s) for n, s in tests.items()})
             summary = ttb.lane_summary(lane, [path], f"tools/ci/mcp_shard.sh {lane[4:]} build/ci-plan", self.fixture["budget"], self.tests)
             found += [(lane, f["kind"], f["name"], f["seconds"], f["budget"]) for f in summary["over"]]
@@ -322,6 +330,7 @@ class Nightly1208(unittest.TestCase):
 class Edit(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.path = self.tmp / "budget.json"
         self.path.write_text(json.dumps(BUDGET))
 
@@ -379,6 +388,7 @@ class CommittedBudget(unittest.TestCase):
 class ReportIntegration(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.results = self.tmp / "results"
         self.results.mkdir()
 

@@ -172,7 +172,7 @@ namespace {
 }
 
 
-TEST(CompatUaSheet, RewritesWithoutDiagnosticsInEveryForkState){
+TEST(CompatUaSheet, RmlUiAcceptsItWithoutWarnings){
     for (const ForkFeatures& fork : forkStates()){
         const std::shared_ptr<const UserAgentStyle::Sheet> sheet = UserAgentStyle::get(fork);
         ASSERT_NE(sheet, nullptr);
@@ -180,10 +180,7 @@ TEST(CompatUaSheet, RewritesWithoutDiagnosticsInEveryForkState){
         EXPECT_TRUE(sheet->diagnostics.empty()) << describe(fork) << ": " << sheet->diagnostics.size() << " diagnostics, first: "
                                                 << (sheet->diagnostics.empty() ? "" : toText(sheet->diagnostics[0]));
     }
-    UserAgentStyle::clearCache();
-}
 
-TEST(CompatUaSheet, RmlUiAcceptsItWithoutWarnings){
     RmlUiSession rml;
     ASSERT_TRUE(rml.ok);
     // the states this RmlUi build can parse: with a feature the fork lacks, compat passes the

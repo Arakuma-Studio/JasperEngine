@@ -8,13 +8,12 @@
 #include "jobs/JobSystem.h"
 #include "pool/ShaderPool.h"
 #include "shader/RuntimeShaderCompiler.h"
+#include "support/JobsTestUtil.h"
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <filesystem>
 #include <string>
-#include <thread>
 
 namespace RuntimeShaderCompilerTest_cpp {
 
@@ -60,16 +59,12 @@ TEST(RuntimeShaderCompiler, AVariantAskedForAfterAJobSystemRestartCompiles){
     std::error_code ec;
     std::filesystem::remove(RuntimeShaderCompiler::getCacheDirectory() + "/" + ShaderPool::getShaderStr(type, 0, 0) + "_" +
                             ShaderPool::getShaderLangStr() + ".sdat", ec);
+    testsupport::SingleBackgroundSlot slot;
     ASSERT_EQ(RuntimeShaderCompiler::request(key).state, ResourceLoadState::Loading) << "queued, not settled where it was asked for";
 
-    // (the deadline is a hang guard: the compile takes a fraction of a second)
-    const auto start = std::chrono::steady_clock::now();
-    ResourceLoadState state = ResourceLoadState::Loading;
-    while (state == ResourceLoadState::Loading && std::chrono::steady_clock::now() - start < std::chrono::seconds(60)){
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        state = RuntimeShaderCompiler::request(key).state;
-    }
-    EXPECT_EQ(state, ResourceLoadState::Finished) << RuntimeShaderCompiler::getError(key);
+    // A stale queue on the old pool leaves the variant Loading even after this pool drained.
+    slot.drain(jobs::GateClass::Heavy);
+    EXPECT_EQ(RuntimeShaderCompiler::request(key).state, ResourceLoadState::Finished) << RuntimeShaderCompiler::getError(key);
 }
 
 }  // namespace RuntimeShaderCompilerTest_cpp

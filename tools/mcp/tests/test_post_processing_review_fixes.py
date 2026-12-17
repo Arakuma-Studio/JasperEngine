@@ -26,7 +26,6 @@ from htmlui_pixels import decode_png
 
 CI = True
 EDITOR = {"create": True, "name": "Post Processing Review Fixes"}
-TIMEOUT = 600
 
 STATE: dict = {}
 
@@ -61,7 +60,7 @@ def mean_rgb(png: bytes) -> tuple:
 
 
 async def shot(ed: Editor) -> bytes:
-    await ed.call("wait", frames=20)
+    # The screenshot waits for the refreshed assets and a current Game view.
     r = await ed.call_raw("screenshot", {"view": "game", "scene": STATE["sid"]}, timeout=300)
     ed.check(not r.is_error and r.images, f"no game screenshot: {r.text[:300]}")
     return r.images[0][0]

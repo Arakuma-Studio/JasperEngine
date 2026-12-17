@@ -6,6 +6,7 @@
 #include "Out.h"
 #include "Project.h"
 #include "asset/AssetIndex.h"
+#include "bundle/BundleDefinition.h"
 #include "command/CommandHistory.h"
 #include "command/type/AssetStrippingSettingsCmd.h"
 #include "EditorHost.h"
@@ -187,6 +188,9 @@ std::string PlayContentCheck::fastKeyOf(Project& project) {
     }
     hash.add(buildprofiles::activeName(project.getProjectPath()));
     hash.add(buildprofiles::revision());
+    // Refresh external changes before keying the bundle definitions and their Extra Paths.
+    bundles::view(project.getProjectPath());
+    hash.add(bundles::revision());
     // the documents' unsaved edits
     std::unordered_map<Guid, std::vector<DepEdge>> edges;
     project.collectMemoryEdges(edges);

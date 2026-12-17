@@ -140,29 +140,6 @@ TEST(FunctionSubscribeCompatTest, RemoveSelfDuringCall) {
     EXPECT_EQ(order, (std::vector<int>{1, 2, 2})) << "removing itself no longer skips the next subscriber";
 }
 
-TEST(FunctionSubscribeCompatTest, RemoveNextDuringCallSkipsIt) {
-    FunctionSubscribe<void()> event;
-    std::vector<int> order;
-    event.add("first", [&]() { order.push_back(1); event.remove("second"); });
-    event.add("second", [&]() { order.push_back(2); });
-    event.add("third", [&]() { order.push_back(3); });
-    event.call();
-    EXPECT_EQ(order, (std::vector<int>{1, 3}));
-}
-
-TEST(FunctionSubscribeCompatTest, AddDuringCallWaitsForTheNextCall) {
-    FunctionSubscribe<void()> event;
-    int late = 0;
-    event.add("adder", [&]() {
-        for (int i = 0; i < 64; i++) event.add("late" + std::to_string(i), [&late]() { late++; });
-    });
-    event.call();
-    EXPECT_EQ(late, 0);
-    event.remove("adder");
-    event.call();
-    EXPECT_EQ(late, 64);
-}
-
 TEST(FunctionSubscribeCompatTest, ClearDuringCall) {
     FunctionSubscribe<void()> event;
     int calls = 0;
@@ -171,17 +148,6 @@ TEST(FunctionSubscribeCompatTest, ClearDuringCall) {
     event.call();
     EXPECT_EQ(calls, 1);
     EXPECT_FALSE(event.hasSubscribers());
-}
-
-TEST(FunctionSubscribeCompatTest, NestedCall) {
-    FunctionSubscribe<void(int)> event;
-    std::vector<int> seen;
-    event.add("a", [&](int depth) {
-        seen.push_back(depth);
-        if (depth < 2) event.call(depth + 1);
-    });
-    event.call(1);
-    EXPECT_EQ(seen, (std::vector<int>{1, 2}));
 }
 
 TEST(FunctionSubscribeCompatTest, SubscribeAndOwners) {

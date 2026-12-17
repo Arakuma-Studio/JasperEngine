@@ -91,6 +91,9 @@ namespace {
 
 TEST(RenderBatch, EquivalenceAllGoldenScenes){
     JASPER_REQUIRE_GPU();
+    // Keep shader references alive across captures. Each scene still gets a fresh renderer.
+    RmlRenderer programs;
+    programs.loadPipelines();
     const std::vector<BrowserFixture> fixtures = listBrowserFixtures();
     ASSERT_GT(fixtures.size(), 200u);
     size_t compared = 0;

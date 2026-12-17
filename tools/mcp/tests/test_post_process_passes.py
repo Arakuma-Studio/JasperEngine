@@ -16,7 +16,6 @@ from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Post Process Passes"}
-TIMEOUT = 600
 
 SCENE = "scenes/PostPasses.scene"
 LIBRARY_POST = {"library:blur", "library:crt", "library:duotone", "library:edge_neon", "library:gameboy", "library:halftone",

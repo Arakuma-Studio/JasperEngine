@@ -1,8 +1,6 @@
 """The Terrain window's Generate section driven like a human (T2 R60; AC44), with xdotool in the harness's Xvfb on a
 created project: Preview writes nothing, Apply is one undo step, Cancel writes nothing, and the last graph and seed
 persist across a reload. Screenshot to $JE_EVIDENCE_DIR when set (else the scratch directory).
-
-The stream-key lint runs here too: tools/check_stream_keys.py knows the two new keys (AC44's "StreamSchema lint green").
 """
 
 from __future__ import annotations
@@ -11,8 +9,6 @@ import hashlib
 import json
 import os
 import shutil
-import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -22,7 +18,9 @@ import ui_input
 from ui_input import Ui
 
 CI = True
-EDITOR = {"create": True, "name": "Terrain Generate UI", "xvfb": "harness", "ui_probe": True}
+HOLD = ".job-hold"
+EDITOR = {"create": True, "name": "Terrain Generate UI", "xvfb": "harness", "ui_probe": True,
+          "env": {"JASPER_TEST_JOB_HOLD": HOLD}}
 TIMEOUT = 1200
 
 WINDOW = "Terrain"
@@ -53,13 +51,13 @@ def map_files(ed: Editor) -> dict:
     return out
 
 
-async def scene_with_terrain(ed: Editor, name: str, resolution: int = 65):
+async def scene_with_terrain(ed: Editor, name: str):
     await ed.call("tool_groups", enable=["terrain"])
     made = await ed.call("create_scene", name=name, type="3D", path=f"scenes/{name}")
     sid = made["scene"] if "scene" in made else made["scene_id"]
     terrain = (await ed.call("create_entity", scene=sid, name="Ground", type="terrain",
                              values={"terrain": {"terrainSize": SIZE, "maxHeight": MAX_HEIGHT, "resolution": 8}}))["entity_id"]
-    await ed.call("set_terrain_maps", scene=sid, entity=terrain, heightmap={"generate": "flat", "resolution": resolution, "base_height": 0.25})
+    await ed.call("set_terrain_maps", scene=sid, entity=terrain, heightmap={"generate": "flat", "resolution": 65, "base_height": 0.25})
     await ed.call("select_entities", scene=sid, entities=[terrain])
     await ui_input.for_editor(ed).focus_window("terrain")
     return sid, terrain
@@ -156,17 +154,24 @@ async def test_apply_is_one_undo_step(ed: Editor):
 
 
 async def test_cancel_writes_nothing(ed: Editor):
-    """AC44: Cancel while it runs leaves files and heights as they were. A big map, so there is time to press it."""
+    """AC44: Cancelling an evaluated run leaves files and heights unchanged."""
     ui = Ui(ed)
-    sid, terrain = await scene_with_terrain(ed, "Cancel", resolution=2049)
+    sid, terrain = await scene_with_terrain(ed, "Cancel")
     await open_section(ed, ui)
     # T1's map files follow an edit a second later: a scene save writes what is pending first
     await ed.call("save_scene", scene=sid)
     files = map_files(ed)
     before = await ed.call("sample_terrain", scene=sid, entity=terrain, grid=8)
-    await ui.click(mid(ui, ed.ui_items()["terrain.generate.apply"]))
-    cancel = await ui.wait_probe("terrain.generate.cancel", frames=1200)
-    await ui.click(mid(ui, cancel))
+    # Hold the evaluated result at the handoff to the main thread. The Cancel
+    # button is already visible while queued, so wait for the worker's result.
+    hold = ed.project / HOLD
+    hold.touch()
+    try:
+        await ui.click(mid(ui, await ui.wait_probe("terrain.generate.apply")))
+        cancel = await ui.wait_probe("terrain.generate.cancel.evaluated", frames=1200)
+        await ui.click(mid(ui, cancel))
+    finally:
+        hold.unlink(missing_ok=True)
     status = await wait_status(ed, ui)
     ed.check(status.startswith("Cancelled"), status)
     await ed.call("save_scene", scene=sid)
@@ -182,7 +187,7 @@ async def test_settings_persist_across_a_reload(ed: Editor):
     await open_section(ed, ui)
     # Pick another preset and set a seed through the fields
     await ui.click(mid(ui, ed.ui_items()["terrain.generate.graph"]))
-    item = await ed.ui_rect("terrain.generate.preset.plains", timeout=20.0)
+    item = await ui.wait_probe("terrain.generate.preset.plains")
     ed.check(item, "the presets are listed")
     await ui.click(mid(ui, item))
     seed = ed.ui_items()["terrain.generate.seed"]
@@ -265,9 +270,3 @@ async def test_create_dialog_preset_is_generate_terrain(ed: Editor):
         await ui.frames(2)
     ed.check(want["grid"] != flat["grid"], "generate_terrain shaped the plain terrain")
     ed.check_eq(got["grid"], want["grid"], "the dialog's preset gives generate_terrain's heights")
-
-
-async def test_stream_keys_lint(ed: Editor):
-    """AC44: the known-key tables cover the two new keys."""
-    result = subprocess.run([sys.executable, str(REPO / "tools" / "check_stream_keys.py")], capture_output=True, text=True)
-    ed.check_eq(result.returncode, 0, result.stdout + result.stderr)

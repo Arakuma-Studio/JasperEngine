@@ -13,8 +13,7 @@
   external buffers the load gives its meshes);
 - a Missing Prefab instance's data re-saves in the style the file had (an added GameObject's
   empty sequences);
-- the generated code of a scene's Default Camera (the editor's, sized to the editor's view) does
-  not depend on the editor window.
+- a 3D scene without a Camera exports the same with a single or split Scene view.
 
 Oracles: the files on disk (bytes, PyYAML) and the exported sources.
 """
@@ -79,14 +78,14 @@ async def source_export(ed: Editor, name: str) -> Path:
     return out
 
 
-def generated_sources(root: Path) -> dict:
+def generated_sources(root: Path, sid: int) -> dict:
     """{relative path: bytes} of what a source export generates: its C++ and its cooked content
     (game.json, the scenes and prefabs every build loads: S98 D1)"""
     project = root / "project"
     sources = {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(project.rglob("*"))
                if p.is_file() and (p.suffix in (".cpp", ".h") or (project / "content") in p.parents)}
     assert any(rel.endswith("/main.cpp") for rel in sources), f"no generated main.cpp under {project}"
-    assert any(rel.endswith(".jscn") for rel in sources), f"no cooked scene under {project}"
+    assert f"project/content/scenes/{sid}.jscn" in sources, f"scene {sid} was not cooked under {project}"
     return sources
 
 
@@ -120,9 +119,9 @@ async def test_text_atlas_is_not_saved(ed: Editor):
     """A UI scene with a Text, drawn once (its geometry is then computed and saved, as in every scene a
     user saved), re-saved with and without its atlas built: the same bytes, the texture `~`. A file an
     older editor saved after drawing (an atlas id of its run) loads, draws and re-saves as the scene
-    without it; an authored sampler setting of the atlas is kept; the generated code names no atlas"""
+    without it. The scene keeps the authored sampler settings and the build omits the atlas id."""
     path = ed.project / TEXT_PATH
-    sid = (await ed.call("create_scene", name="Atlas Text", type="UI", path=TEXT_PATH))["scene"]["id"]
+    sid = (await ed.call("create_scene", name="Atlas Text", type="UI", path=TEXT_PATH, in_build=True))["scene"]["id"]
     await ed.call("create_ui", scene=sid, root={"type": "text", "name": "Hint", "text": "Atlas", "font_size": 30})
     await draw(ed, sid, "game")
     await ed.call("save_scene", scene=sid)
@@ -173,7 +172,7 @@ async def test_text_atlas_is_not_saved(ed: Editor):
     await ed.call("open_scene", scene=TEXT_PATH)
     await ed.call("save_scene", scene=sid)
     ed.check(path.read_bytes() == sampler_save, f"the sampler-only texture re-saves byte for byte: {first_difference(sampler_save, path.read_bytes())}")
-    sources = generated_sources(await source_export(ed, "export-text"))
+    sources = generated_sources(await source_export(ed, "export-text"), sid)
     ed.check(not any(b"font|" in data for data in sources.values()), "the build names no font atlas")
 
 
@@ -368,29 +367,28 @@ async def test_added_gameobject_of_a_missing_prefab_resaves_alike(ed: Editor):
     ed.check(missing == before, f"the Missing Prefab's scene as before:\n{first_difference(before, missing)}")
 
 
-# -- the Default Camera in a build ---------------------------------------------------------------------
+# -- a build without a Camera -------------------------------------------------------------------------
 
 
 async def test_default_camera_code_does_not_follow_the_editor_view(ed: Editor):
-    """A 3D scene without a camera of its own (the editor's Default Camera, which follows the Scene
-    view's size): two source exports with the Scene view split between them generate the same
-    sources (the game sizes that camera to its own canvas)"""
+    """A 3D scene with no Camera must not acquire the Scene view's camera when the view is split."""
     rel = "No Camera.scene"
-    sid = (await ed.call("create_scene", name="No Camera", type="3D", path=rel))["scene"]["id"]
+    sid = (await ed.call("create_scene", name="No Camera", type="3D", path=rel, in_build=True))["scene"]["id"]
     await ed.call("create_entity", scene=sid, type="cube", name="Box", select=False)
     await ed.call("select_scene", scene=sid)
     await draw(ed, sid)
-    first = generated_sources(await source_export(ed, "camera-1"))
-    await ed.call("set_scene_view_layout", scene=sid, layout="split")
+    first = generated_sources(await source_export(ed, "camera-1"), sid)
+    split = await ed.call("set_scene_view_layout", scene=sid, layout="split")
+    ed.check_eq(split["layout"], "split", "the second export uses a split Scene view")
     await draw(ed, sid)
-    second = generated_sources(await source_export(ed, "camera-2"))
+    second = generated_sources(await source_export(ed, "camera-2"), sid)
     await ed.call("set_scene_view_layout", scene=sid, layout="single")
     differ = {}
     for name, data in first.items():
         if second.get(name) != data:
             differ[name] = first_difference(data, second.get(name) or b"")
     ed.check_eq(sorted(first), sorted(second), "the same generated files")
-    ed.check_eq(differ, {}, "two exports with another editor view size generate the same sources")
+    ed.check_eq(differ, {}, "splitting the Scene view changes neither the exported sources nor the cooked content")
 
 
 async def test_a_created_script_is_saved_with_its_guid(ed: Editor):
@@ -409,6 +407,6 @@ async def test_a_created_script_is_saved_with_its_guid(ed: Editor):
     first = (ed.project / rel).read_text()
     entry = first[first.find("FreshScript.lua"):][:200]
     ed.check("pathGuid:" in entry, f"the first save names the script with its GUID:\n{entry}")
-    await ed.call("wait", frames=30)
+    await ed.call("resolve_asset", asset=r["results"][0]["structured"]["path"])
     await ed.call("save_scene", scene=sid)
     ed.check_eq((ed.project / rel).read_text(), first, "a later save writes the same")

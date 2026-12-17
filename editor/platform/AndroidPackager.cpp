@@ -178,17 +178,47 @@ namespace {
 
 }
 
-bool androidSigningCertificate(const AndroidPackage& package, CommandRunner& runner, std::vector<BuildWarning>& warnings,
+bool androidSigningCertificate(const AndroidPackage& input, CommandRunner& runner, std::vector<BuildWarning>& warnings,
                                std::array<uint8_t, 32>& digest, bool& bound, std::string& error) {
     bound = false;
-    if (package.keystore.empty()) return true;
-    const AndroidToolchain tools = AndroidTools::discover(package.settings.targetSdk);
+    if (input.keystore.empty()) return true;
+    const AndroidToolchain tools = AndroidTools::discover(input.settings.targetSdk);
     if (tools.keytool.path.empty()) {
         error = "keytool is needed to read the keystore's certificate (Protect Content binds the build to it): install a JDK";
         return false;
     }
+    // This runs before the export has a target directory. keytool resolves its files
+    // from its working directory, and simultaneous builds must never share them.
     std::error_code ec;
-    fs::create_directories(package.workDir, ec);
+    AndroidPackage package = input;
+    package.keystore = fs::absolute(input.keystore, ec);
+    if (ec) {
+        error = "cannot resolve the Android keystore: " + ec.message();
+        return false;
+    }
+    fs::path temp = fs::temp_directory_path(ec);
+    if (!ec) temp = fs::absolute(temp, ec);
+    if (ec) {
+        error = "cannot locate the temporary directory for Android signing: " + ec.message();
+        return false;
+    }
+    package.workDir = io::makeTemporarySiblingPath(temp / "jasper-android-signing");
+    if (!fs::create_directory(package.workDir, ec)) {
+        error = "cannot create a temporary directory for Android signing";
+        return false;
+    }
+    struct Cleanup {
+        fs::path dir;
+        ~Cleanup() {
+            std::error_code ignored;
+            fs::remove(dir, ignored);
+        }
+    } cleanup{package.workDir};
+    fs::permissions(package.workDir, fs::perms::owner_all, fs::perm_options::replace, ec);
+    if (ec) {
+        error = "cannot make the temporary Android signing directory private: " + ec.message();
+        return false;
+    }
     SigningKey key;
     if (!prepareSigningKey(package, tools, runner, warnings, key, error)) return false;
     const fs::path certificate = package.workDir / ".signing-certificate.der";

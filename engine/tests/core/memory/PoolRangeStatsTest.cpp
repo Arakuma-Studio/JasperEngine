@@ -5,6 +5,7 @@
 // OpenEngine's Modules/Memory/Tests/{ObjectPoolTests,RangeAllocatorTests,TrackedBytesTests}.cpp,
 // Copyright (c) 2026 Gamecrafters Guild Limited and contributors, MIT License. See NOTICE.md.
 
+#include "jobs/Primitives.h"
 #include "memory/MemoryStats.h"
 #include "memory/ObjectPool.h"
 #include "memory/RangeAllocator.h"
@@ -414,9 +415,13 @@ TEST(StatsRegistryTests, ANameFromATemporaryStringSurvivesInTheSnapshot){
 TEST(StatsRegistryTests, ConcurrentRegistrationNeverHidesALiveRecord){
     TrackedBytes keeper("Tests.Tracked.Keeper", Residency::Cpu);
     std::atomic<bool> stop{false};
+    constexpr int writers = 4;
+    jobs::Semaphore registered;
+    jobs::Event sampled;
     std::vector<std::thread> churn;
     auto stopAndJoin = [&](std::atomic<bool>* flag){
         *flag = true;
+        sampled.set();
         for (auto& thread : churn){
             if (thread.joinable())
                 thread.join();
@@ -424,14 +429,29 @@ TEST(StatsRegistryTests, ConcurrentRegistrationNeverHidesALiveRecord){
     };
     // A fatal assertion must join the writers before their thread objects die.
     std::unique_ptr<std::atomic<bool>, decltype(stopAndJoin)> cleanup(&stop, stopAndJoin);
-    for (int t = 0; t < 4; t++){
+    for (int t = 0; t < writers; t++){
         churn.emplace_back([&, t]{
-            while (!stop.load()){
+            bool first = true;
+            do {
                 TrackedBytes temporary("Tests.Tracked.Churn" + std::to_string(t), Residency::Cpu);
                 temporary.add(1);
-            }
+                if (first){
+                    first = false;
+                    registered.release();
+                    sampled.wait();
+                }
+            } while (!stop.load());
         });
     }
+    for (int t = 0; t < writers; t++) registered.acquire();
+    StatsEntry keeperEntry;
+    EXPECT_TRUE(findStatsEntry("Tests.Tracked.Keeper", keeperEntry));
+    for (int t = 0; t < writers; t++){
+        StatsEntry entry;
+        EXPECT_TRUE(findStatsEntry("Tests.Tracked.Churn" + std::to_string(t), entry));
+        EXPECT_EQ(entry.current, 1u);
+    }
+    sampled.set();
     for (int i = 0; i < testsupport::scaled(500, 50); i++){
         StatsEntry entry;
         ASSERT_TRUE(findStatsEntry("Tests.Tracked.Keeper", entry));
@@ -446,8 +466,12 @@ TEST(MemoryStats, SnapshotConsistentUnderWriters){
     // capacity == count * 128, peak >= current
     RangeAllocator ranges("Tests.Stats.Seqlock", Residency::Cpu, 64, 1u << 20, 1024);
     std::atomic<bool> stop{false};
+    jobs::Semaphore changed;
+    jobs::Event sampled;
     std::thread writer([&]{
-        std::vector<RangeAllocator::Allocation> live;
+        std::vector<RangeAllocator::Allocation> live{ranges.allocate(1)};
+        changed.release();
+        sampled.wait();
         std::mt19937 random(5);
         while (!stop.load()){
             if (live.size() < 512 && (live.empty() || random() % 2))
@@ -462,6 +486,7 @@ TEST(MemoryStats, SnapshotConsistentUnderWriters){
     });
     auto stopAndJoin = [&](std::thread* thread){
         stop = true;
+        sampled.set();
         if (thread->joinable())
             thread->join();
     };
@@ -469,12 +494,25 @@ TEST(MemoryStats, SnapshotConsistentUnderWriters){
     std::unique_ptr<std::thread, decltype(stopAndJoin)> writerCleanup(&writer, stopAndJoin);
     TrackedBytes tracked("Tests.Stats.Tracked", Residency::Cpu);
     std::thread trackedWriter([&]{
+        tracked.add(64);
+        changed.release();
+        sampled.wait();
+        tracked.subtract(64);
         while (!stop.load()){
             tracked.add(64);
             tracked.subtract(64);
         }
     });
     std::unique_ptr<std::thread, decltype(stopAndJoin)> trackedCleanup(&trackedWriter, stopAndJoin);
+    changed.acquire();
+    changed.acquire();
+    StatsEntry allocated, added;
+    EXPECT_TRUE(findStatsEntry("Tests.Stats.Seqlock", allocated));
+    EXPECT_TRUE(findStatsEntry("Tests.Stats.Tracked", added));
+    sampled.set();
+    EXPECT_EQ(allocated.current, 64u);
+    EXPECT_EQ(allocated.count, 1u);
+    EXPECT_EQ(added.current, 64u);
     int checked = 0;
     for (int i = 0; i < testsupport::scaled(20000, 2000); i++){
         for (const StatsEntry& entry : snapshot()){

@@ -15,7 +15,6 @@ import harness
 from harness import Editor
 
 CI = True
-TIMEOUT = 600
 EDITOR = {"create": True, "name": "Localization"}
 
 TABLE = "assets/l10n/ui.stringtable"

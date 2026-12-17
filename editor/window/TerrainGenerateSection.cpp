@@ -343,6 +343,7 @@ namespace {
             ImGui::SameLine();
             if (ImGui::Button("Cancel##generate")) run->cancel();
             UIProbe::item("terrain.generate.cancel");
+            if (UIProbe::enabled() && run->progress() >= 0.9f) UIProbe::item("terrain.generate.cancel.evaluated");
         }
         if (!loadError.empty()) {
             ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s", loadError.c_str());

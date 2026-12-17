@@ -28,6 +28,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <sstream>
 #include <string>
@@ -339,19 +340,36 @@ TEST(FbxImport, ConcurrentImportsNeverShowAHalfWrittenFile) {
     // thumbnail worker; readers load the .glb meanwhile
     FbxProject project("concurrent");
     ASSERT_TRUE(FbxImporter::import(project.fbx, project.glb, project.assets).success);
+    // Keep an engine reader open across the replacement. Its remaining bytes must still
+    // belong to the old model, even if the writers finish before the reader thread runs.
+    const std::string original = readText(project.glb);
+    ASSERT_GT(original.size(), 1u);
+    std::string snapshot(original.size(), '\0');
+    jasperengine::SharedFileReader openModel(project.glb);
+    ASSERT_EQ(openModel.read(snapshot.data(), 1), 1);
+    writeText(project.fbx, replaced(readText(project.fbx), "0.8,0.2,0.2", "0.20,0.8,0.2"));
+
     std::atomic<bool> done{false};
+    std::atomic<bool> published{false};
+    std::promise<void> observed;
     std::atomic<int> failures{0};
     std::atomic<int> badReads{0};
     std::vector<std::thread> writers;
     for (int w = 0; w < 4; w++) {
-        writers.emplace_back([&]() {
+        writers.emplace_back([&, w]() {
             for (int i = 0; i < 5; i++) {
                 if (!FbxImporter::import(project.fbx, project.glb, project.assets, true).success) failures++;
+                if (w == 0 && i == 0) {
+                    // A complete read between two publishes, with the other writers still free.
+                    published = true;
+                    observed.get_future().wait();
+                }
             }
         });
     }
     std::thread reader([&]() {
         while (!done) {
+            const bool acknowledge = published.exchange(false);
             // read as the engine reads the import (MeshSystem::readWholeFile through File): shared for
             // deletion on Windows, so the publish replaces the file while it is read. std::ifstream never
             // shares it: a reader reopening it back to back would hold every replace off, past the retries
@@ -365,11 +383,16 @@ TEST(FbxImport, ConcurrentImportsNeverShowAHalfWrittenFile) {
                     static_cast<unsigned int>(bytes.size()), project.fbx.parent_path().string())) {
                 badReads++;
             }
+            if (acknowledge) observed.set_value();
         }
     });
     for (std::thread& writer : writers) writer.join();
     done = true;
     reader.join();
+    EXPECT_EQ(openModel.read(snapshot.data() + 1, snapshot.size() - 1), static_cast<int64_t>(snapshot.size() - 1));
+    openModel.close();
+    EXPECT_EQ(snapshot, original);
+    EXPECT_NE(readText(project.glb), original);
     EXPECT_EQ(failures.load(), 0);
     EXPECT_EQ(badReads.load(), 0);
     EXPECT_EQ(FbxImporter::getState(project.fbx, project.glb, project.assets), FbxImporter::State::UpToDate);

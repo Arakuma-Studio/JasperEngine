@@ -13,7 +13,6 @@ from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Time Settings"}
-TIMEOUT = 600
 
 
 async def step(ed: Editor, edit_mode: bool = False) -> float:
@@ -109,12 +108,17 @@ return GameTimeMover
 
 async def test_takes_of_a_game_time_scene_are_identical(ed: Editor):
     await ed.call("tool_groups", enable=["editor_tools"])
+    await ed.call("set_project_settings", values={"graphics.canvas_width": 160, "graphics.canvas_height": 90,
+                                                   "graphics.scaling_mode": "letterbox"})
     made = await ed.call("create_scene", name="TakesCI", type="2D", path="scenes/TakesCI")
     sid = made["scene"]["id"]
+    await ed.call("create_entity", scene=sid, type="camera", name="Main Camera")
     square = (await ed.call("create_entity", scene=sid, type="sprite", name="Square", position=[20, 45, 0],
-                            values={"sprite": {"width": 12, "height": 12}}))["entity_id"]
+                            values={"sprite": {"width": 12, "height": 12},
+                                    "mesh": {"submeshes[0].material.baseColorFactor": [1, 0, 0, 1]}}))["entity_id"]
     await ed.call("create_script", kind="lua", name="GameTimeMover", content=GAME_TIME_MOVER, scene=sid, entity=square)
     await ed.call("save_scene", scene=sid)
+    await ed.call("select_scene", scene=sid)
     takes = []
     for take in range(2):
         out = ed.scratch.root / f"takes-{take}"
@@ -124,7 +128,8 @@ async def test_takes_of_a_game_time_scene_are_identical(ed: Editor):
         takes.append([f.read_bytes() for f in sorted(out.rglob("*.png"))])
         # edit time between the takes
         await ed.call("eval_lua", code="return 1", allow_edit_mode=True)
-    ed.check_eq(len(takes[0]), 12, "12 frames")
+    ed.check_eq([len(take) for take in takes], [12, 12], "12 frames per take")
+    ed.check(takes[0][5] != takes[0][6], "the square moves across the requested start frame")
     differing = [k for k, (a, b) in enumerate(zip(takes[0], takes[1])) if a != b]
     ed.check_eq(differing, [], "two takes of a scene moved by Engine.gameTime are byte-identical")
     out = ed.scratch.root / "takes-late"

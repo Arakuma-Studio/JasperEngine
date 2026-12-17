@@ -25,7 +25,6 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -315,7 +314,6 @@ namespace {
             runner.frameAt(clock, true);
             return runner.renderer()->getStats();
         }
-        bool kept() const{ return runner.renderer()->getStats().framesKept == 1; }
         // frames until one is kept (nothing changed since the last drawn one)
         bool settle(int maxFrames = 60){
             for (int i = 0; i < maxFrames; i++){
@@ -447,18 +445,13 @@ TEST(RenderFrameReuse, EveryChangeRedraws){
         EXPECT_EQ(frames.next().framesKept, 0u) << "transform animation, frame " << i;
     EXPECT_TRUE(frames.settle(60)) << "transform animation: never settled";
 
-    // the focus caret blinks on the wall clock: drawn, then kept, then drawn again at the blink
+    // Cross the 0.7 s blink interval on the fixture clock after reusing a frame.
     document->GetElementById("field")->Focus();
     expectRedrawn(frames, "focus");
-    bool blinked = false;
-    const auto start = std::chrono::steady_clock::now();
-    while (!blinked && std::chrono::steady_clock::now() - start < std::chrono::seconds(5)){
-        const bool wasKept = frames.kept();
-        blinked = wasKept && frames.next().framesKept == 0;
-        if (!wasKept)
-            frames.next();
-    }
-    EXPECT_TRUE(blinked) << "the caret's blink drew no frame";
+    ASSERT_TRUE(frames.settle());
+    const auto visible = frames.layer();
+    EXPECT_EQ(frames.next(0.75).framesKept, 0u) << "the caret's blink drew no frame";
+    EXPECT_NE(firstDifference(visible, frames.layer()), -1);
     document->GetElementById("field")->Blur();
     EXPECT_TRUE(frames.settle()) << "blur: never settled";
 

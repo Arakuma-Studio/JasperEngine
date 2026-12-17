@@ -1,6 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "jobs/Primitives.h"
 #include "util/Signal.h"
 #include "support/AllocationCounter.h"
 
@@ -200,13 +201,25 @@ TEST(ThreadSafeSignalTest, SubscribeAndInvokeFromThreads) {
     std::atomic<int> sum{0};
     std::vector<std::thread> threads;
     std::atomic<bool> stop{false};
+    constexpr int subscribers = 4;
+    jobs::Semaphore subscribed;
+    jobs::Event invoked;
+    int firstSum = 0;
     std::thread invoker([&]() {
+        for (int t = 0; t < subscribers; t++) subscribed.acquire();
+        signal.invoke(1);
+        firstSum = sum.load();
+        invoked.set();
         while (!stop.load()) signal.invoke(1);
     });
-    for (int t = 0; t < 4; t++) {
+    for (int t = 0; t < subscribers; t++) {
         threads.emplace_back([&]() {
             for (int i = 0; i < 200; i++) {
                 Subscription subscription = signal.subscribe([&sum](int v) { sum.fetch_add(v); });
+                if (i == 0) {
+                    subscribed.release();
+                    invoked.wait();
+                }
                 std::this_thread::yield();
             }
         });
@@ -214,6 +227,7 @@ TEST(ThreadSafeSignalTest, SubscribeAndInvokeFromThreads) {
     for (std::thread& thread : threads) thread.join();
     stop = true;
     invoker.join();
+    EXPECT_EQ(firstSum, subscribers);
     EXPECT_TRUE(signal.empty());
     // unsubscribed before its turn: not called
     int calls = 0;

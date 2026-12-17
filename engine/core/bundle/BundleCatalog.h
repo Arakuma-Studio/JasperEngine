@@ -32,6 +32,7 @@ namespace jasperengine::bundle {
         std::string contentFormat;              // "<major>.<minor>", as a content manifest's
         std::vector<std::string> modules;       // player modules its content needs
         std::vector<std::string> cppClasses;    // C++ script classes its scenes use
+        std::vector<std::string> textureFamilies;  // absent in older catalogs
         bool ownKey = false;                    // R54: opened by a key of its own, not the project's
         std::map<std::string, std::string> data;
         nlohmann::json extra = nlohmann::json::object();   // keys of a newer minor, kept

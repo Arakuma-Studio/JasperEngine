@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include "jobs/Primitives.h"
 #include "util/EngineRunGuard.h"
 
 #include <atomic>
@@ -30,16 +31,19 @@ TEST(EngineRunGuard, ASecondRunIsRefusedWhileOneIsLive) {
 
 TEST(EngineRunGuard, ThreadsStartingTogetherGetOneRun) {
     ASSERT_EQ(EngineRunGuard::liveRuns(), 0);
-    std::atomic<bool> go{false};
+    jobs::Semaphore ready;
+    jobs::Event go;
     std::atomic<int> started{0};
     std::vector<std::thread> threads;
     for (int i = 0; i < 8; i++) {
         threads.emplace_back([&]() {
-            while (!go.load()) std::this_thread::yield();
+            ready.release();
+            go.wait();
             if (EngineRunGuard::tryEnter()) started++;
         });
     }
-    go = true;
+    for (size_t i = 0; i < threads.size(); i++) ready.acquire();
+    go.set();
     for (std::thread& thread : threads) thread.join();
     EXPECT_EQ(started.load(), 1);
     EXPECT_EQ(EngineRunGuard::liveRuns(), 1);

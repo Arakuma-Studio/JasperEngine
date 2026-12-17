@@ -534,6 +534,7 @@ bool editor::Exporter::packageAndroidCompile() {
     target.executable = fs::relative(getResult().executable, stagingDir, ec).generic_string();
     target.flavour = config.developmentBuild ? "development" : "release";
     std::vector<std::string> findings;
+    target.protection = protection.get();
     publish::validatePayload(stagingDir, target, findings);
     if (!findings.empty()) {
         setError("The built package does not pass the payload check: " + findings.front());

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pngdiff
 import ui_input
-from harness import REPO, Editor, TestFailure
+from harness import Editor, TestFailure
 
 CI = True
 EDITOR = {"create": True, "name": "SpriteAtlasEditor", "xvfb": "harness", "ui_probe": True}
@@ -57,17 +57,13 @@ async def wait_packed(ed: Editor, member: str, atlas: str) -> None:
         got = await ed.call("get_sprite_atlas", path=member)
         if got.get("packed_in") == atlas:
             return
-        await ed.call("wait", seconds=0.2)
+        await ed.call("wait", frames=4)
     ed.fail(f"{member} is never packed in {atlas}: {got}")
 
 
 async def shot(ed: Editor, name: str) -> None:
     png = await ed.screenshot("editor", path=ed.scratch.root / f"{name}.png", max_width=0)
     check(png and not pngdiff.flat(pngdiff.decode(png)), f"{name}: the editor window draws")
-    # also beside the build (not committed), for the review's evidence
-    evidence = REPO / "build" / "s45-evidence"
-    evidence.mkdir(parents=True, exist_ok=True)
-    (evidence / f"{name}.png").write_bytes(png)
 
 
 async def test_atlas_inspector(ed: Editor):
@@ -85,7 +81,7 @@ async def test_atlas_inspector(ed: Editor):
         got = await ed.call("get_sprite_atlas", path="icons.spriteatlas")
         if got.get("build_state") == "built":
             break
-        await ed.call("wait", seconds=0.2)
+        await ed.call("wait", frames=4)
     check(got.get("build_state") == "built", f"built: {got}")
     await select_entry(ed, helper, "icons.spriteatlas")
     await helper.reveal("Objects for Packing", "Inspector")

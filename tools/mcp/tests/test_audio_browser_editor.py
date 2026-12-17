@@ -4,11 +4,12 @@ clip with its .meta, a drag onto a Button adds a ui_click source in one undo ste
 renditions, Match Levels brings the clips within 1 LU. Real X input in the harness's Xvfb.
 """
 
-import asyncio
 import json
+import os
 import shutil
+from pathlib import Path
 
-import harness
+import ui_input
 from audio_refs import TRACE_ENV, voice_lines, write_tone
 from harness import Editor
 from ui_input import Ui
@@ -26,25 +27,15 @@ def middle(ui: Ui, rect: list) -> tuple[int, int]:
     return ui.at(rect, ((rect[2] - rect[0]) / 2, (rect[3] - rect[1]) / 2))
 
 
-async def rect_of(ed: Editor, name: str, seconds: float = 40.0):
-    deadline = asyncio.get_running_loop().time() + seconds
-    while asyncio.get_running_loop().time() < deadline:
-        rect = ed.ui_items().get(name)
-        if rect:
-            return rect
-        await ed.call("wait", frames=3)
-    await keep_shot(ed, "not-drawn-" + name.replace(".", "-"))
-    ed.fail(f"{name} is not drawn: {sorted(k for k in ed.ui_items() if k.startswith('soundBrowser'))}\n{(await ed.call('read_console', limit=30))}")
-
-
 async def keep_shot(ed: Editor, name: str) -> None:
-    """the editor window, where a run on a build server can fetch it (build/ is not synced back by itself)"""
-    folder = harness.REPO / "build" / "s37-browser-shots"
+    if not os.environ.get("JASPER_SHOTS_DIR"):
+        return
+    folder = Path(os.environ["JASPER_SHOTS_DIR"]) / "s37-browser-shots"
     folder.mkdir(parents=True, exist_ok=True)
     await ed.screenshot(view="editor", path=folder / f"{name}.png", max_width=0)
 
 
-async def test_setup(ed: Editor):
+async def test_search_arrow_and_space_audition(ed: Editor):
     if not shutil.which("xdotool"):
         ed.fail("xdotool is needed for this real-input UI test (the linux image has it)")
     write_tone(ed.project / "sounds/step_a.wav", seconds=0.6, amplitude=0.8, frequency=800)
@@ -59,50 +50,47 @@ async def test_setup(ed: Editor):
                                                            "layout": {"anchor": "top_left", "position": [100, 100], "size": [200, 100]}})
     await ed.call("save_scene", scene=STATE["scene"])
     await ed.call("run_command", id="window.soundBrowser")
-    await rect_of(ed, "soundBrowser.card.step_a")
-
-
-async def test_search_arrow_and_space_audition(ed: Editor):
-    ui = Ui(ed)
+    ui = ui_input.for_editor(ed)
+    await ui.wait_probe("soundBrowser.card.step_a", notches=0)
     ui.focus()
     await ed.console_since(limit=500)
-    search = await rect_of(ed, "soundBrowser.search")
+    search = await ui.wait_probe("soundBrowser.search", notches=0)
     await ui.click(middle(ui, search))
     await ui.type("step")
-    await ui.frames(20)
+    await ui.frames()
     items = ed.ui_items()
     ed.check("soundBrowser.card.step_a" in items, f"found: {sorted(items)}")
-    ed.check("soundBrowser.card.click" not in items, f"the search leaves it out: {sorted(items)}")
+    ed.check(not ui_input.probe_drawn(ed, "soundBrowser.card.click"), f"the search leaves it out: {sorted(items)}")
 
     # out of the search field, then the keys of the window
-    await ui.click(middle(ui, await rect_of(ed, "soundBrowser.card.step_a")))
+    await ui.click(middle(ui, await ui.wait_probe("soundBrowser.card.step_a", notches=0)))
     await ui.key("Down")
-    await ui.frames(6)
+    await ui.frames()
     await ui.key("space")
-    await rect_of(ed, "soundBrowser.previewPlaying", 20.0)
+    await ui.wait_probe("soundBrowser.previewPlaying", frames=600, notches=0)
     await keep_shot(ed, "audition")
     # a preview voice is not a voice of the game
     lines = voice_lines(await ed.console_since(limit=500))
     ed.check_eq(lines, [], "no voice line for an audition")
     await ui.key("space")
-    await ui.frames(10)
-    ed.check("soundBrowser.previewPlaying" not in ed.ui_items(), "Space again stops it")
+    await ui.frames()
+    ed.check(not ui_input.probe_drawn(ed, "soundBrowser.previewPlaying"), "Space again stops it")
     # Escape clears the search
     await ui.key("Escape")
-    await rect_of(ed, "soundBrowser.card.click")
+    await ui.wait_probe("soundBrowser.card.click", notches=0)
 
 
 async def test_enter_imports_a_built_in_clip_with_its_meta(ed: Editor):
-    ui = Ui(ed)
+    ui = ui_input.for_editor(ed)
     ui.focus()
-    await ui.click(middle(ui, await rect_of(ed, "soundBrowser.source.Essentials")))
-    await ui.frames(20)
+    await ui.click(middle(ui, await ui.wait_probe("soundBrowser.source.Essentials", notches=0)))
+    await ui.frames()
     cards = []
     for _ in range(60):
         cards = [name for name in ed.ui_items() if name.startswith("soundBrowser.card.")]
         if cards:
             break
-        await ed.call("wait", frames=5)
+        await ui.frames()
     ed.check(cards, "the essentials are listed")
     name = sorted(cards)[0]
     STATE["builtin"] = name[len("soundBrowser.card."):]
@@ -112,20 +100,17 @@ async def test_enter_imports_a_built_in_clip_with_its_meta(ed: Editor):
     imported = list((ed.project / "sounds/essentials").rglob(STATE["builtin"] + ".ogg"))
     ed.check(imported, f"imported under sounds/essentials: {list((ed.project / 'sounds').rglob('*'))[:20]}")
     ed.check(imported[0].with_name(imported[0].name + ".meta").is_file(), "with its .meta")
-    await ui.click(middle(ui, await rect_of(ed, "soundBrowser.source.Project")))
-    await rect_of(ed, "soundBrowser.card.click")
+    await ui.click(middle(ui, await ui.wait_probe("soundBrowser.source.Project", notches=0)))
+    await ui.wait_probe("soundBrowser.card.click", notches=0)
 
 
 async def test_a_drag_onto_a_button_adds_a_ui_click_source_in_one_undo_step(ed: Editor):
-    ui = Ui(ed)
+    ui = ui_input.for_editor(ed)
     ui.focus()
-    start = middle(ui, await rect_of(ed, "soundBrowser.card.click"))
-    target = middle(ui, await rect_of(ed, "hierarchy.node.Go"))
-    await ui.press(start)
-    for i in range(1, 13):
-        await ui.move((start[0] + (target[0] - start[0]) * i // 12, start[1] + (target[1] - start[1]) * i // 12), frames=2)
-    await ui.release()
-    await ui.frames(10)
+    start = middle(ui, await ui.wait_probe("soundBrowser.card.click", notches=0))
+    target = middle(ui, await ui.wait_probe("hierarchy.node.Go", notches=0))
+    await ui.drag(start, target)
+    await ui.frames()
     got = await ed.call("get_entity", scene=STATE["scene"], entity="Go", components=["audiosource"])
     audio = got["components"]["audiosource"]
     ed.check_eq(audio["playOn"], ["ui_click"], f"{audio}")
@@ -136,20 +121,20 @@ async def test_a_drag_onto_a_button_adds_a_ui_click_source_in_one_undo_step(ed: 
 
 
 async def test_the_event_view_audition_and_match_levels(ed: Editor):
-    ui = Ui(ed)
+    ui = ui_input.for_editor(ed)
     ui.focus()
-    await ui.click(middle(ui, await rect_of(ed, "soundBrowser.card.steps")))
-    await ui.click(middle(ui, await rect_of(ed, "soundEvent.audition")))
+    await ui.click(middle(ui, await ui.wait_probe("soundBrowser.card.steps", notches=0)))
+    await ui.click(middle(ui, await ui.wait_probe("soundEvent.audition", notches=0)))
     for i in range(8):
-        await rect_of(ed, f"soundEvent.rendition.{i}", 60.0)
+        await ui.wait_probe(f"soundEvent.rendition.{i}", frames=600, notches=0)
     await keep_shot(ed, "event-view")
 
     before = (ed.project / EVENT).read_text()
-    await ui.click(middle(ui, await rect_of(ed, "soundEvent.matchLevels")))
+    await ui.click(middle(ui, await ui.wait_probe("soundEvent.matchLevels", notches=0)))
     for _ in range(60):
         if (ed.project / EVENT).read_text() != before:
             break
-        await ed.call("wait", frames=5)
+        await ui.frames()
     body = json.loads((ed.project / EVENT).read_text())
     ed.check("volume_db" in body["clips"][1], f"the quiet clip is raised: {body}")
     result = await ed.call("edit_sound_event", path=EVENT, audition=8)

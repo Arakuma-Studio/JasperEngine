@@ -12,6 +12,7 @@ toolchain. Standard library only:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -130,10 +131,7 @@ def fat(slices: list[tuple[int, bytes]]) -> bytes:
 # ---- the stand-in archivers (this file run as a tool) ---------------------------------------------------
 
 def tool_main(argv: list[str]) -> int:
-    """lib.exe /REMOVE:<m>... /OUT:<lib> <lib>; ar d <lib> <m>...; ar s / ranlib <lib>; objcopy and
-    strip: no change. Each call is logged to $FAKE_TOOL_LOG."""
-    with open(os.environ["FAKE_TOOL_LOG"], "a", encoding="utf-8") as log:
-        log.write(json.dumps(argv) + "\n")
+    """lib.exe and ar remove members. objcopy strips a marker from each synthetic object."""
     tool, args = Path(argv[0]).name, argv[1:]
     if tool == "lib":
         remove = [a[len("/REMOVE:"):] for a in args if a.startswith("/REMOVE:")]
@@ -141,6 +139,11 @@ def tool_main(argv: list[str]) -> int:
         style = "msvc"
     elif tool == "ar" and args and args[0] == "d":
         library, remove, style = Path(args[1]), args[2:], "gnu"
+    elif tool == "objcopy" and args and args[0] == "--strip-debug":
+        library = Path(args[1])
+        members = pe.ar_members(library.read_bytes())
+        library.write_bytes(write_ar([(n, b.removesuffix(b".debug_info")) for n, b in members]))
+        return 0
     else:
         return 0
     members = [(n, b) for n, b in pe.ar_members(library.read_bytes()) if n not in remove]
@@ -235,8 +238,7 @@ class ArchiveReaders(unittest.TestCase):
     def test_gnu_bsd_and_msvc_member_names(self):
         members = [("Engine.cpp.o", b"\x7fELF1"), ("ShaderVariantCompiler.cpp.o", b"\x7fELF22"), ("a.o", b"x")]
         for style in ("gnu", "bsd"):
-            self.assertEqual([n for n, _ in pe.ar_members(write_ar(members, style))], [n for n, _ in members], style)
-        self.assertEqual([b for _, b in pe.ar_members(write_ar(members, "gnu"))], [b for _, b in members])
+            self.assertEqual(pe.ar_members(write_ar(members, style)), members, style)
         msvc = [(r"CMakeFiles\jasperengine.dir\core\pool\ShaderPool.cpp.obj", b"o1"), ("short.obj", b"o2")]
         self.assertEqual(pe.ar_members(write_ar(msvc, "msvc")), msvc)
 
@@ -360,13 +362,8 @@ class Packaging(unittest.TestCase):
     def setUp(self):
         self.temp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.temp, ignore_errors=True)
-        self.log = self.temp / "tools.log"
-        os.environ["FAKE_TOOL_LOG"] = str(self.log)
         self.bin = self.temp / "bin"
         self.bin.mkdir()
-
-    def calls(self) -> list[list[str]]:
-        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
     def package(self, *extra: str) -> Path:
         out = self.temp / "out"
@@ -396,9 +393,8 @@ class Packaging(unittest.TestCase):
         out = self.package("--platform", "windows", "--arch", "x64", "--backend", "d3d11", "--flavour", "release",
                            "--build", str(tree), "--tool", f"ar={lib}", "--zip", str(self.temp / "zips"))
         runtime = out / "windows-x64-d3d11-release"
-        removes = [arg for call in self.calls() for arg in call if arg.startswith("/REMOVE:")]
-        self.assertEqual(removes, [rf"/REMOVE:CMakeFiles\jasperengine.dir\{s.replace('/', chr(92))}.obj" for s in PER_GAME])
-        self.assertEqual(pe.per_game_left(runtime / "lib/jasperengine.lib", PER_GAME), [])
+        library = (runtime / "lib/jasperengine.lib").read_bytes()
+        self.assertEqual(pe.ar_members(library), [(r"CMakeFiles\jasperengine.dir\core\Engine.cpp.obj", clean_object())])
         self.assertTrue((runtime / "lib/lua.lib").is_file())
         self.assertTrue((runtime / "lib/fingerprint.txt").is_file())
         info = json.loads((runtime / "enginelib-info.json").read_text())
@@ -409,7 +405,7 @@ class Packaging(unittest.TestCase):
         self.assertEqual(info["toolchain"]["linkerMin"], "14.44")
         # the library's per-game units, then the game executable's own (R6: the platform main)
         self.assertEqual(info["perGameUnits"], PER_GAME + ["platform/win/main.cpp"])
-        self.assertEqual(info["files"]["lib/jasperengine.lib"]["sha256"], pe.sha256(runtime / "lib/jasperengine.lib"))
+        self.assertEqual(info["files"]["lib/jasperengine.lib"]["sha256"], hashlib.sha256(library).hexdigest())
         # no symbols archive on Windows (R1)
         zips = sorted(p.name for p in (self.temp / "zips").iterdir())
         self.assertEqual(zips, ["jasperengine-enginelib-windows-x64-d3d11-release-v9.9.9.zip"])
@@ -432,7 +428,9 @@ class Packaging(unittest.TestCase):
     def test_linux_archive_strips_and_keeps_symbols(self):
         ar = install_tool(self.bin, "ar")
         objcopy = install_tool(self.bin, "objcopy")
-        members = [("Engine.cpp.o", b"\x7fELF"), ("ShaderPool.cpp.o", b"\x7fELF"), ("ShaderVariantCompiler.cpp.o", b"\x7fELF"),
+        # Reproducible, incompressible data for the zipped size check.
+        engine = b"\x7fELF" + hashlib.shake_256(b"Engine.cpp").digest(4096)
+        members = [("Engine.cpp.o", engine + b".debug_info"), ("ShaderPool.cpp.o", b"\x7fELF"), ("ShaderVariantCompiler.cpp.o", b"\x7fELF"),
                    ("ContentManifest.cpp.o", b"\x7fELF")]
         tree = make_tree(self.temp, "linux", {"jasperengine": write_ar(members)},
                          build={"compilerId": "Clang", "compilerVersion": "23.1.6", "linuxToolchain": "linux-x64-clang-23.1.6-r1",
@@ -440,41 +438,19 @@ class Packaging(unittest.TestCase):
         out = self.package("--platform", "linux", "--arch", "x64", "--backend", "glcore", "--flavour", "release", "--build", str(tree),
                            "--tool", f"ar={ar}", "--tool", f"ranlib={ar}", "--tool", f"objcopy={objcopy}", "--zip", str(self.temp / "zips"))
         runtime = out / "linux-x64-glcore-release"
-        self.assertEqual([n for n, _ in pe.ar_members((runtime / "lib/libjasperengine.a").read_bytes())], ["Engine.cpp.o"])
-        self.assertIn(["objcopy", "--strip-debug", str(runtime.parent / ".linux-x64-glcore-release.packaging/lib/libjasperengine.a")],
-                      [[Path(c[0]).name] + c[1:] for c in self.calls()])
+        self.assertEqual(pe.ar_members((runtime / "lib/libjasperengine.a").read_bytes()), [("Engine.cpp.o", engine)])
         info = json.loads((runtime / "enginelib-info.json").read_text())
         self.assertEqual(info["lto"], {"kind": "thin", "fat": True})
         self.assertEqual(info["toolchain"]["glibcFloor"], "2.35")
         self.assertNotIn("symbols/lib/libjasperengine.a", info["files"])
-        self.assertTrue((self.temp / "zips/jasperengine-enginelib-linux-x64-glcore-release-v9.9.9-symbols.zip").is_file())
+        with zipfile.ZipFile(self.temp / "zips/jasperengine-enginelib-linux-x64-glcore-release-v9.9.9-symbols.zip") as symbols:
+            self.assertEqual(pe.ar_members(symbols.read("lib/libjasperengine.a")), members[:1])
         name = "licenses/CORTAO-LICENSE.txt"
         source = pe.REPO / "engine/shaderlib/LICENSE.CORTAO.txt"
-        self.assertEqual(info["files"][name]["sha256"], pe.sha256(source))
+        self.assertEqual(info["files"][name]["sha256"], hashlib.sha256(source.read_bytes()).hexdigest())
         for suffix in ("", "-symbols"):
             with zipfile.ZipFile(self.temp / f"zips/jasperengine-enginelib-linux-x64-glcore-release-v9.9.9{suffix}.zip") as archive:
                 self.assertEqual(archive.read(name), source.read_bytes())
-
-    def test_a_missing_or_ambiguous_per_game_object_fails(self):
-        ar = install_tool(self.bin, "ar")
-        for members, message in (([("Engine.cpp.o", b"x")], "has no object of the per-game units"),
-                                 ([("ShaderPool.cpp.o", b"x"), ("ShaderPool.cpp.o", b"y"), ("ShaderVariantCompiler.cpp.o", b"z"),
-                                   ("ContentManifest.cpp.o", b"w")], "more than one member")):
-            with self.subTest(message=message):
-                shutil.rmtree(self.temp / "tree", ignore_errors=True)
-                tree = make_tree(self.temp, "linux", {"jasperengine": write_ar(members)})
-                with self.assertRaises(SystemExit) as raised:
-                    self.package("--platform", "linux", "--arch", "x64", "--backend", "glcore", "--flavour", "release",
-                                 "--build", str(tree), "--tool", f"ar={ar}")
-                self.assertIn(message, str(raised.exception))
-
-    def test_check_finds_a_per_game_unit_and_the_size_budget(self):
-        ar = install_tool(self.bin, "ar")
-        objcopy = install_tool(self.bin, "objcopy")
-        tree = make_tree(self.temp, "linux", {"jasperengine": write_ar(
-            [("Engine.cpp.o", os.urandom(4096)), ("ShaderPool.cpp.o", b"1"), ("ShaderVariantCompiler.cpp.o", b"2"), ("ContentManifest.cpp.o", b"3")])})
-        self.package("--platform", "linux", "--arch", "x64", "--backend", "glcore", "--flavour", "release", "--build", str(tree),
-                     "--tool", f"ar={ar}", "--tool", f"ranlib={ar}", "--tool", f"objcopy={objcopy}", "--zip", str(self.temp / "zips"))
         made = self.temp / "zips/jasperengine-enginelib-linux-x64-glcore-release-v9.9.9.zip"
         self.assertEqual(run_quiet(pe.check_archive, made, 150)[0], 0)
         self.assertEqual(pe.check_sizes([made], 0.001), [f"{made.name} is {made.stat().st_size / 1048576:.1f} MB zipped, over R14's 0.001 MB"])
@@ -489,6 +465,19 @@ class Packaging(unittest.TestCase):
         status, output = run_quiet(pe.check_archive, tampered, 150)
         self.assertEqual(status, 1)
         self.assertIn("holds per-game units (R6): core/pool/ShaderPool.cpp", output)
+
+    def test_a_missing_or_ambiguous_per_game_object_fails(self):
+        ar = install_tool(self.bin, "ar")
+        for members, message in (([("Engine.cpp.o", b"x")], "has no object of the per-game units"),
+                                 ([("ShaderPool.cpp.o", b"x"), ("ShaderPool.cpp.o", b"y"), ("ShaderVariantCompiler.cpp.o", b"z"),
+                                   ("ContentManifest.cpp.o", b"w")], "more than one member")):
+            with self.subTest(message=message):
+                shutil.rmtree(self.temp / "tree", ignore_errors=True)
+                tree = make_tree(self.temp, "linux", {"jasperengine": write_ar(members)})
+                with self.assertRaises(SystemExit) as raised:
+                    self.package("--platform", "linux", "--arch", "x64", "--backend", "glcore", "--flavour", "release",
+                                 "--build", str(tree), "--tool", f"ar={ar}")
+                self.assertIn(message, str(raised.exception))
 
     def test_macos_dry_run_thins_each_slice(self):
         tree = make_tree(self.temp, "macos", {"jasperengine": b"", "lua": b""},

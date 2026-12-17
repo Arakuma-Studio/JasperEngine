@@ -3906,6 +3906,10 @@ void Engine::systemVisibilityChanged(bool isVisible){
 }
 
 void Engine::systemOrientationChanged(){
+    refreshOrientation(getSystemTime);
+}
+
+void Engine::refreshOrientation(double (*clockNow)()){
     if (!System::hasInstance()) return;
     const int orientation = (int)Screen::getOrientation();
     if (orientation == lastOrientation){
@@ -3930,7 +3934,7 @@ void Engine::systemOrientationChanged(){
         const int width = System::instance().getScreenWidth();
         const int height = System::instance().getScreenHeight();
         const bool sizeFlipped = width == height || landscape(orientation) == (width > height);
-        const double now = getSystemTime();
+        const double now = clockNow();
         if (!sizeFlipped){
             if (orientationPendingSince <= 0.0) orientationPendingSince = now;
             if (now - orientationPendingSince < ORIENTATION_SIZE_TIMEOUT) return;

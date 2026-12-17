@@ -25,6 +25,8 @@
 #include "terrain/FoliageScatter.h"
 #include "terrainworld/TerrainWorldTrees.h"
 #include "util/Fnv.h"
+#include "util/Scheduler.h"
+#include "util/TestJobHold.h"
 
 #include <optional>
 #include <algorithm>
@@ -404,10 +406,23 @@ std::shared_ptr<editor::FoliageOpRunner> editor::FoliageOpRunner::start(Project*
     work->host->shouldStop = [raw]() { return raw->stop.load(); };
     runner->work = work;
 
-    if (jobs::hasSystem() && !jobs::system().isSingleThreaded()) {
-        work->task = jobs::submit([work]() { work->run(); }, {jobs::Lane::Background, jobs::GateClass::Default, "foliage-ops"});
+    const auto submit = [work]() {
+        if (jobs::hasSystem() && !jobs::system().isSingleThreaded()) {
+            work->task = jobs::submit([work]() { work->run(); }, {jobs::Lane::Background, jobs::GateClass::Default, "foliage-ops"});
+        } else {
+            work->run();
+        }
+    };
+    if (testJobHeld(project->getProjectPath())) {
+        // Keep the worker free until a UI test has pressed Cancel or released the job.
+        editor::scheduler().every(1.0, [root = project->getProjectPath(), runner, submit]() {
+            if (!runner->stop.load() && testJobHeld(root)) return;
+            auto& timers = editor::scheduler();
+            timers.cancel(timers.current());
+            submit();
+        }, TimeDomain::Frames);
     } else {
-        work->run();
+        submit();
     }
     runningOps().push_back(runner);
     return runner;

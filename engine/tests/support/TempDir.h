@@ -9,9 +9,9 @@
 
 namespace jasperengine { namespace test {
 
-    // A fresh directory for one test, removed again when it goes out of scope:
-    // <binary>/test-tmp/<Suite>.<Test>-<pid>-<n>, so tests running in parallel processes
-    // (ctest -j, gtest sharding) never share one. JASPER_TEST_KEEP_TEMP=1 keeps them all.
+    // A fresh directory under <binary>/test-tmp, removed when it goes out of scope.
+    // The pid and counter keep parallel tests apart. Outside Windows the name also
+    // starts with <Suite>.<Test>-. JASPER_TEST_KEEP_TEMP=1 keeps them all.
     class TempDir {
     public:
         TempDir();

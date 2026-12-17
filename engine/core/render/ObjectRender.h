@@ -188,10 +188,6 @@ namespace jasperengine {
         // bindings go to the same names' slots of the new one; predicted: an object the load's
         // own binding (RenderSystem::bindSubmeshTextures) filled for the new shader, over those
         bool prewarmWith(ShaderRender* shader, ShaderData* current = nullptr, const ObjectRender* predicted = nullptr);
-        // first draws after a variant switch that did not wait for their GL warm draw (its
-        // bindings could not be known ahead): drawn, at the cost of the driver's compile (spec
-        // S32, deviation 9); counted for the tests
-        static uint32_t getWarmBackstopDrawCount();
         // the backend handle id of a pipeline type (0: none), for diagnostics and tests
         uint32_t getPipelineId(PipelineType pipType) const;
         // the pipeline by content, the same in every run (SokolObject::getPipelineSortKey): what a

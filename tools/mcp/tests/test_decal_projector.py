@@ -11,7 +11,6 @@ from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Decal Projector"}
-TIMEOUT = 600
 
 SCENE = "scenes/Decals.scene"
 

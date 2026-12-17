@@ -12,6 +12,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <system_error>
@@ -100,7 +101,8 @@ namespace jasperengine::editor {
         // (androidCompile), else a Desktop Compile build's, with `backends`, `keys` and the export's
         // default shader format; the export's error on failure
         static bool buildShaders(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, const std::set<ShaderBackend>& backends,
-                                 const std::set<ShaderKey>& keys, bool androidCompile, std::string& error) {
+                                 const std::set<ShaderKey>& keys, bool androidCompile, std::string& error,
+                                 const std::shared_ptr<const BundleCook>& cook = {}, const std::vector<CookedBundle>* embedded = nullptr) {
             exporter.project = project;
             exporter.settings = project;
             exporter.config.mode = androidCompile ? ExportMode::Player : ExportMode::Desktop;
@@ -109,7 +111,12 @@ namespace jasperengine::editor {
             exporter.config.selectedShaderKeys = keys;
             exporter.config.shaderOutputFormat = ExportConfig().shaderOutputFormat;
             exporter.androidCompile = androidCompile;
-            const bool ok = exporter.buildAndSaveShaders();
+            exporter.bundleCook = cook;
+            bool ok = exporter.buildAndSaveShaders();
+            if (ok && embedded) {
+                exporter.contentDir = exporter.getExportProjectRoot() / "content";
+                ok = exporter.writeEmbeddedBundles(*embedded, 1);
+            }
             exporter.androidCompile = false;
             error = exporter.getProgress().errorMessage;
             return ok;
@@ -135,13 +142,15 @@ namespace jasperengine::editor {
         }
 
         // a Desktop export's asset copy into targetDir/project/assets; the export's error on failure
-        static bool copyAssets(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error) {
+        static bool copyAssets(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error,
+                               const std::shared_ptr<const BundleCook>& cook = {}) {
             exporter.project = project;
             exporter.settings = project;
             exporter.config.mode = ExportMode::Desktop;
             exporter.config.assetsDir = project->getAssetsPath();
             exporter.config.targetDir = targetDir;
-            const bool ok = exporter.copyAssets();
+            exporter.bundleCook = cook;
+            const bool ok = (!cook || exporter.planAssetStripping()) && exporter.copyAssets();
             error = exporter.getProgress().errorMessage;
             return ok;
         }

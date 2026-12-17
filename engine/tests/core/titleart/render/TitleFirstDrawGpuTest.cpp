@@ -17,6 +17,8 @@
 
 #include "diag/HangWatchdog.h"
 
+#include <chrono>
+
 namespace TitleFirstDrawGpuTest_cpp {
 
 using namespace jasperengine;
@@ -52,9 +54,8 @@ namespace {
             ADD_FAILURE() << "no job";
             return out;
         }
-        const auto start = std::chrono::steady_clock::now();
         bool done = false;
-        while (!done && !job->failed() && std::chrono::steady_clock::now() - start < std::chrono::minutes(3)) {
+        while (!done && !job->failed()) {
             SystemRender::updateGpuCreation();
             RuntimeShaderCompiler::beginFrame();
             const auto frame = std::chrono::steady_clock::now();

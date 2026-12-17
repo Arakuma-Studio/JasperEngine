@@ -20,7 +20,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import fcntl
 import json
 import os
@@ -28,7 +27,6 @@ import shutil
 import signal
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
 import harness
@@ -55,15 +53,6 @@ def lock_owner(project: Path) -> dict:
 
 def backup_of(project: Path, scene: str) -> Path:
     return project / ".jasperengine" / "backup" / "scenes" / scene
-
-
-async def wait_for(cond, seconds: float, what: str) -> None:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if cond():
-            return
-        await asyncio.sleep(0.5)
-    fail(f"timed out waiting for {what}")
 
 
 def second_instance(project: Path, extra: list[str], stdin: str = "",
@@ -177,8 +166,13 @@ async def test_no_project_open_keeps_drawing():
             refused = await ed.call("wait", frames=2, expect_error=True)
             check("No project is open" in refused, f"no project, no scene: {refused}")
             log = ed.scratch.root / "editor.log"
-            await wait_for(lambda: log.exists() and "did not load" in log.read_text(errors="replace"), 30,
-                           "editor.log saying the last project did not load")
+            # With no project, editor_status remains available while the file sink drains.
+            for _ in range(120):
+                if log.exists() and "did not load" in log.read_text(errors="replace"):
+                    break
+                await ed.call("editor_status")
+            else:
+                fail("editor.log did not say the last project failed to load")
             await ed.call("editor_status")
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -195,11 +189,18 @@ async def crash(ed: Editor) -> None:
 async def make_backup(ed: Editor, scene: str, entity: str) -> None:
     await ed.call("open_scene", scene=scene)
     await ed.call("create_entity", name=entity, type="empty")
-    await wait_for(lambda: backup_of(ed.project, scene).exists() and (backup_of(ed.project, scene).parent / (scene + ".json")).exists(),
-                   60, f"the Auto Save backup of {scene}")
-    sidecar = json.loads((backup_of(ed.project, scene).parent / (scene + ".json")).read_text())
+    backup = backup_of(ed.project, scene)
+    metadata = backup.with_name(backup.name + ".json")
+    # Auto Save publishes the sidecar atomically once the backup is complete.
+    for _ in range(0, 4800, 4):
+        if metadata.is_file() and backup.is_file():
+            break
+        await ed.call("wait", frames=4, console_limit=0)
+    else:
+        fail(f"no Auto Save backup of {scene}")
+    sidecar = json.loads(metadata.read_text())
     check(sidecar["source"] == scene and sidecar["base_sha1"] and sidecar["pid"] == lock_owner(ed.project)["pid"], f"sidecar: {sidecar}")
-    check(entity in backup_of(ed.project, scene).read_text(), "the backup holds the edit")
+    check(entity in backup.read_text(), "the backup holds the edit")
     # never the scene file itself
     check(entity not in (ed.project / scene).read_text(), "Auto Save does not write the scene")
 
@@ -267,13 +268,8 @@ async def test_mcp_degraded_save(ed: Editor):
     shutil.copy(FIXTURES / "dropped.scene", ed.project / "dropped2.scene")
 
     opened = await ed.call("open_scene", scene="dropped.scene")
-    # the asset database gives the copied file its identity (S04: a guid line, nothing else),
-    # when it imports the file the watcher reported
-    deadline = time.monotonic() + 60
-    while not (ed.project / "dropped.scene").read_bytes().startswith(b"guid: "):
-        check(time.monotonic() < deadline, "the asset database gave the copied scene no identity within 60 s")
-        await ed.call("editor_status")
-        await asyncio.sleep(0.2)
+    # Resolve imports the copied scene now if the file watcher has not reached it yet.
+    await ed.call("resolve_asset", asset="dropped.scene")
     original = (ed.project / "dropped.scene").read_bytes()
     lines = original.decode().splitlines(True)
     check(lines[0].startswith("guid: ") and "".join(lines[1:]).encode() == (FIXTURES / "dropped.scene").read_bytes(),

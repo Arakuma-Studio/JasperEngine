@@ -12,6 +12,7 @@
 #include "asset/AssetTypes.h"
 #include "command/type/VoxelEditCmd.h"
 #include "io/AtomicFile.h"
+#include "jobs/JobSystem.h"
 #include "reload/HotReloadService.h"
 #include "reload/handlers/ReloadHandlers.h"
 #include "texture/TerrainDetailBuilder.h"
@@ -21,9 +22,7 @@
 
 #include "json.hpp"
 
-#include <chrono>
 #include <fstream>
-#include <thread>
 
 #if !defined(_WIN32)
     #include <sys/wait.h>
@@ -263,10 +262,8 @@ TEST_F(VoxelAssetTest, AutoSaveRecovery) {
     AppSettings::setAutosaveEnabled(autosave);
     const fs::path sceneBackup = SceneBackups::backupPath(project->getProjectPath(), BackupKind::Scene, scenePath);
     const fs::path volumeBackup = SceneBackups::backupPath(project->getProjectPath(), BackupKind::Voxel, volumeSource);
-    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-    while (!fs::exists(SceneBackups::sidecarPath(sceneBackup)) && std::chrono::steady_clock::now() < limit) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    }
+    // Auto Save writes the volume and the scene in order on the serial io-write channel.
+    jobs::system().ioWriteChannel().submit([] {}).wait();
     ASSERT_TRUE(fs::exists(SceneBackups::sidecarPath(sceneBackup)));
     ASSERT_TRUE(fs::exists(SceneBackups::sidecarPath(volumeBackup)));
     // nothing of it reached the user's files, and no listing offers the volume on its own

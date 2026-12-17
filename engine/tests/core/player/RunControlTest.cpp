@@ -4,7 +4,6 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
-#include <thread>
 
 #include "player/RunControl.h"
 #include "player/InputScriptRun.h"
@@ -19,6 +18,7 @@
 #include "Scene.h"
 #include "TestRunnerConfig.h"
 #include "GpuEnvironment.h"
+#include "support/ManualClock.h"
 #include "TempDir.h"
 
 #include "stb_image.h"
@@ -102,13 +102,15 @@ TEST_F(RunControlFixture, AfterReadyCountsFromTheReadyFrame) {
 }
 
 TEST_F(RunControlFixture, ReadyTimeoutExitsSix) {
+    test::ManualClock clock;
     LaunchOptions options;
     options.afterReady = true;
     options.readyTimeout = 0.001;
     configureIdle(options);
     RunControl::engineStarted();
-    // (two clock reads a few hundred ns apart are under any timeout: the wait has to pass)
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    RunControl::frameDrawn(false, {});
+    EXPECT_FALSE(RunControl::quitRequested());
+    clock.elapsed += std::chrono::milliseconds(5);
     RunControl::frameDrawn(false, {});
     EXPECT_TRUE(RunControl::quitRequested());
     EXPECT_EQ(RunControl::finish(), EXIT_NOT_READY);
@@ -156,6 +158,7 @@ TEST_F(RunControlFixture, ScreenshotDefaultsToTheLastFrame) {
 // window (none headless): every time passed is written from the next offscreen frame, a later one
 // waits for its time, and the run draws offscreen while one is pending
 TEST_F(RunControlFixture, TimedScreenshotsAreThePlayersFramesAtTheirTimes) {
+    test::ManualClock clock;
     test::TempDir dir;
     LaunchOptions options;
     options.headless = true;
@@ -173,7 +176,8 @@ TEST_F(RunControlFixture, TimedScreenshotsAreThePlayersFramesAtTheirTimes) {
     EXPECT_EQ(reads, 1) << "one read for every shot due";
     EXPECT_TRUE(dir.exists("at-0.png"));
     EXPECT_TRUE(dir.exists("at-1.png"));
-    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    EXPECT_FALSE(dir.exists("at-2.png"));
+    clock.elapsed += std::chrono::milliseconds(80);
     ASSERT_TRUE(RunControl::wantsOffscreenFrame());
     RunControl::frameDrawn(false, fakeFrame(&reads));
     const std::string png = dir.read("at-2.png");
@@ -502,8 +506,8 @@ TEST(RunControlGpu, AnInputShotHasEveryScene) {
     Engine::addSceneLayer(&layer.scene);
 
     bool shotSeen = false, loadedAtShot = false;
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    while (!RunControl::quitRequested() && std::chrono::steady_clock::now() < until) {
+    // Loading can hold the script. Observe each draw up to the one that ends it.
+    for (int frame = 0; frame < 7200 && !RunControl::quitRequested(); ++frame) {
         if (!shotSeen && RunControl::wantsOffscreenFrame()) {
             shotSeen = true;
             loadedAtShot = base.loaded() && layer.loaded();
@@ -549,9 +553,8 @@ TEST(RunControlGpu, ACaptureMissingObjectsFails) {
     options.screenshotFrame = 1;
     RunControl::configure(options);
     const uint64_t logged = Log::getLastId();
-    // the capture waits for what is being made (on the wall clock): until it fails or is written
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    while (!RunControl::quitRequested() && !dir.exists("held.png") && std::chrono::steady_clock::now() < until)
+    // Stop at the first result. Extra draws could hide a dropped frame.
+    for (int frame = 0; frame < 3600 && !RunControl::quitRequested() && !dir.exists("held.png"); ++frame)
         Engine::systemDraw();
     ASSERT_TRUE(RunControl::quitRequested() || dir.exists("held.png")) << "the capture never came";
     EXPECT_FALSE(dir.exists("held.png")) << "the screenshot was written without the plane";

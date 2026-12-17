@@ -107,16 +107,21 @@ TEST(TransvoxelMesher, UniformBlockHasNoMesh) {
 }
 
 TEST(TransvoxelMesher, ZeroGradientIsUp) {
-    // A vertex whose corners' gradients cancel: two flat plateaus either side of one sample
+    // At x = 8 and 9 both central differences are zero. The surface crosses at 8.5.
     Store store(desc(32, 32, 32));
     store.setBase(std::make_shared<FunctionBase>([](double x, double y, double z) {
-        return (x == 8 && y == 8 && z == 8) ? -1.0 : 1.0;
+        return ((x == 8 || x == 10) && y == 8 && z == 8) ? -1.0 : 1.0;
     }));
     const auto mesh = meshOf(store, BlockKey{0, 0, 0, 0});
-    ASSERT_FALSE(mesh->empty());
+    bool sawMidpoint = false;
     for (const MeshVertex& v : mesh->vertices) {
         EXPECT_NEAR(v.normal[0] * v.normal[0] + v.normal[1] * v.normal[1] + v.normal[2] * v.normal[2], 1.0f, 1e-4f);
+        if (v.position[0] == 8 * 256 + 128 && v.position[1] == 8 * 256 && v.position[2] == 8 * 256) {
+            sawMidpoint = true;
+            EXPECT_FLOAT_EQ(v.normal[1], 1.0f);
+        }
     }
+    EXPECT_TRUE(sawMidpoint);
 }
 
 TEST(VoxelMesher, MaterialSetsPerCell) {

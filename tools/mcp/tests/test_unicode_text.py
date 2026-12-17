@@ -6,7 +6,6 @@ with '/'; editor_status reports the editor's fallback fonts and the CJK font pre
 A UI scene over black (canvas 1280 x 720) on an owned empty project.
 """
 
-import asyncio
 import json
 
 from harness import Editor
@@ -14,7 +13,6 @@ from harness import Editor
 EDITOR = {"create": True, "name": "Unicode Text"}
 CI = True
 
-TIMEOUT = 600
 
 EMOJI = "\U0001F600"
 P_FIELD = (200, 120)   # canvas pixels inside the field
@@ -89,7 +87,7 @@ async def test_editor_fonts_status_and_preference(ed: Editor):
         fonts = (await ed.call("editor_status"))["editor_fonts"]
         if fonts["state"] in ("ready", "none"):
             break
-        await asyncio.sleep(0.1)
+        await ed.call("wait", frames=4)
     ed.check(fonts["state"] in ("ready", "none"), f"the font search ended: {json.dumps(fonts)}")
     ed.check(fonts["state"] != "ready" or fonts["fallbacks"], f"ready means a fallback: {json.dumps(fonts)}")
     ed.check(fonts["effective_language"] in ("ja", "ko", "zh-Hans", "zh-Hant"), f"effective_language: {fonts}")

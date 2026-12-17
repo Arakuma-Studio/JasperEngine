@@ -11,7 +11,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import unittest
 import urllib.request
 from pathlib import Path
@@ -59,7 +58,7 @@ class CcacheRemoteProxyTest(unittest.TestCase):
         _FakeWebDAV.auth_seen.clear()
         self.upstream = _Threaded(("127.0.0.1", 0), _FakeWebDAV)
         self.up_port = self.upstream.server_address[1]
-        threading.Thread(target=self.upstream.serve_forever, daemon=True).start()
+        threading.Thread(target=self.upstream.serve_forever, args=(0.01,), daemon=True).start()
         self.tmp = tempfile.TemporaryDirectory()
 
     def tearDown(self) -> None:
@@ -69,8 +68,19 @@ class CcacheRemoteProxyTest(unittest.TestCase):
 
     def _start_proxy(self, read_only: bool = False):
         ready = Path(self.tmp.name) / "ready.json"
+        # Notify the parent at the server's event loop, after the CLI has published its file and installed its
+        # signal handlers. Keep the actual CLI and sockets in a child so teardown exercises SIGTERM too.
+        launch = """import runpy, socketserver, sys
+serve = socketserver.BaseServer.serve_forever
+def ready(server, *args, **kwargs):
+    print("ready", flush=True)
+    return serve(server, *args, **kwargs)
+socketserver.BaseServer.serve_forever = ready
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
         cmd = [
-            sys.executable, "-I", str(SCRIPT),
+            sys.executable, "-I", "-c", launch, str(SCRIPT),
             "--endpoint", f"http://127.0.0.1:{self.up_port}",
             "--prefix", "jasperengine-ci",
             "--token-env", "TEST_NSC_TOKEN",
@@ -80,11 +90,13 @@ class CcacheRemoteProxyTest(unittest.TestCase):
             cmd.append("--read-only")
         env = dict(os.environ, TEST_NSC_TOKEN="secret-bearer-123")
         proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        deadline = time.time() + 10
-        while not ready.exists() and time.time() < deadline:
-            time.sleep(0.05)
-        self.assertTrue(ready.exists(), f"proxy did not become ready (rc={proc.poll()})")
-        return proc, json.loads(ready.read_text())
+        try:
+            self.assertEqual(proc.stdout.readline().strip(), "ready", f"proxy did not start (rc={proc.poll()})")
+            return proc, json.loads(ready.read_text())
+        except BaseException:
+            proc.terminate()
+            proc.communicate()
+            raise
 
     def test_put_get_delete_and_bearer_forwarding(self) -> None:
         proc, info = self._start_proxy()

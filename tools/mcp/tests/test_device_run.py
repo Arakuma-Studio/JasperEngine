@@ -11,7 +11,6 @@ The Android player runtime is a fake development runtime (the real manifest temp
 """
 
 import asyncio
-import hashlib
 import io
 import json
 import os
@@ -29,6 +28,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import ui_input  # noqa: E402
 from harness import Editor  # noqa: E402
 from test_build_method import content_format, png_bytes, FEATURES  # noqa: E402
 
@@ -45,7 +45,7 @@ ADB_DIR = ROOT / "adb"
 HOME = ROOT / "home"
 
 FAKE_ADB = r'''#!/usr/bin/env python3
-import json, os, shutil, sys, time
+import json, os, shutil, signal, sys
 state = os.environ["FAKE_ADB_DIR"]
 args = sys.argv[1:]
 with open(os.path.join(state, "calls.jsonl"), "a") as log:
@@ -78,6 +78,9 @@ if args[:1] == ["push"]:
     sys.exit(0)
 if args[:1] == ["pull"]:
     shutil.copy(os.path.join(state, "screen.png"), args[2])
+    if flag("crash"):
+        with open(os.path.join(state, "crash"), "wb") as pulled:
+            pulled.write(b".")
     sys.exit(0)
 if args[:2] == ["forward", "--remove"]:
     sys.exit(0)
@@ -93,12 +96,13 @@ if args[:1] == ["logcat"]:
     print("11-20 10:00:00.100  4242  4250 I JasperEngine: Engine ready: every scene loaded and no shader build pending (frame 3)", flush=True)
     print("11-20 10:00:00.200  4242  4250 W JasperEngine: a warning of the game", flush=True)
     if flag("crash"):
-        time.sleep(2.0)
+        with open(os.path.join(state, "crash"), "rb") as pulled:
+            if not pulled.read(1):
+                sys.exit(0)
         print("11-20 10:00:02.000  4242  4250 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0 in tid 4250", flush=True)
         open(os.path.join(state, "crashed"), "w").close()
         sys.exit(0)
-    while True:
-        time.sleep(1)
+    signal.pause()
 if args[:1] == ["shell"]:
     command = " ".join(args[1:])
     if command.startswith("run-as ") and ".je-remote-console" in command:
@@ -286,6 +290,7 @@ async def test_build_and_run_android_installs_and_launches(ed: Editor):
     clear_calls()
     shutil.rmtree(ADB_DIR / "pushed", ignore_errors=True)
     (ADB_DIR / "installed.apk").unlink(missing_ok=True)
+    since = (await ed.call("read_console", limit=1))["next_cursor"]
     r = await build_and_run(ed)
     device = r["result"]["device"]
     ed.check_eq(device["installed"], "full")
@@ -310,11 +315,7 @@ async def test_build_and_run_android_installs_and_launches(ed: Editor):
     ed.check_in(DEVICE, records(ed))
     ed.check_in("patch: 0", records(ed))
     # its log reaches the Console, category device
-    for _ in range(50):
-        entries = await ed.call("read_console", categories=["device"], limit=200)
-        if any("Engine ready:" in e["message"] for e in entries.get("entries", [])):
-            break
-        await asyncio.sleep(0.2)
+    entries = await ed.call("wait_for_log", since=since, categories=["device"], contains="Engine ready:", timeout_ms=10000)
     ed.check(any(e["message"].startswith(f"[{MODEL}] ") for e in entries.get("entries", [])), f"{entries}")
 
 
@@ -458,11 +459,15 @@ async def test_run_build_device_reports_crash(ed: Editor):
     await setup_android(ed)
     if "installed.apk" not in os.listdir(ADB_DIR):
         await build_and_run(ed)
-    (ADB_DIR / "crash").touch()
+    # A simulated crash follows the screenshot. Keep the FIFO open even if the pull starts first.
+    trigger = ADB_DIR / "crash"
+    os.mkfifo(trigger)
+    channel = os.open(trigger, os.O_RDWR | os.O_NONBLOCK)
     try:
         r = await ed.call_raw("run_build", {"device": DEVICE, "seconds": 8, "screenshot_after_seconds": 0.5})
     finally:
-        (ADB_DIR / "crash").unlink(missing_ok=True)
+        trigger.unlink(missing_ok=True)
+        os.close(channel)
     ed.check(not r.is_error, r.text)
     data = r.value
     ed.check_eq(data["crashed"], True, f"{data}")
@@ -567,13 +572,11 @@ async def test_web_build_and_run_serves_with_isolation(ed: Editor):
         ed.fail("a post without the run's token is taken")
     except urllib.error.HTTPError as e:
         ed.check_eq(e.code, 403)
+    since = (await ed.call("read_console", limit=1))["next_cursor"]
     with page_post(base, "/__jasper/log", body, token) as answer:
         ed.check_in("commands", json.loads(answer.read()))
-    for _ in range(50):
-        entries = (await ed.call("read_console", categories=["device"], limit=200))["entries"]
-        if any(e["message"].endswith("page line two") for e in entries):
-            break
-        await asyncio.sleep(0.1)
+    await ed.call("wait_for_log", since=since, categories=["device"], contains="page line two")
+    entries = (await ed.call("read_console", since=since, categories=["device"], limit=200))["entries"]
     ed.check(any(e["message"] == "[Default browser] page line one" for e in entries), f"{[e['message'] for e in entries][-10:]}")
     ed.check(any(e["message"] == "[Default browser] page line two" for e in entries), "both lines")
     # a release page has no reporter
@@ -693,9 +696,9 @@ async def test_remote_console_web(ed: Editor):
             for command in json.loads(answer.read())["commands"]:
                 if isinstance(command, dict) and command.get("kind") == "console":
                     request = command
-        if request:
+        if request or asked.done():
             break
-        await asyncio.sleep(0.1)
+        await ui_input.frames(ed, 2)
     ed.check(request is not None and request["request"]["command"] == "differences", f"the request reaches the page: {request}")
     result = {"name": "differences", "status": "ok", "ok": True, "lines": ["player.jump = 9 (default 4)"], "log": [], "cheat": False,
               "value": [{"name": "player.jump", "value": 9, "default": 4, "cheat": False}]}
@@ -706,7 +709,7 @@ async def test_remote_console_web(ed: Editor):
         ed.check_eq(e.code, 403)
     with page_post(base, "/__jasper/console", json.dumps({"id": request["id"], "result": result}).encode(), token):
         pass
-    r = await asyncio.wait_for(asked, 20)
+    r = await asked
     ed.check(not r.is_error, r.text)
     ed.check_eq((r.value["mode"], r.value["device"]["id"], r.value["command"]["lines"]), ("device", "web", ["player.jump = 9 (default 4)"]),
                 f"{r.value}")
@@ -717,6 +720,7 @@ async def test_remote_console_web(ed: Editor):
     r = await ed.call("build_project", mode="web", development=True, run_device="web", output_dir=str(ed.scratch.root / "game-web-console"),
                       timeout_seconds=600)
     url = r["result"]["device"]["url"]
+    since = (await ed.call("read_console", limit=1))["next_cursor"]
     status, stolen = claim(base, url)
     ed.check_eq(status, 200, "the first claimer gets it")
     status, _ = claim(base, url)
@@ -726,11 +730,8 @@ async def test_remote_console_web(ed: Editor):
         ed.fail("a revoked token is still taken")
     except urllib.error.HTTPError as e:
         ed.check_eq(e.code, 403)
-    for _ in range(50):
-        entries = (await ed.call("read_console", categories=["device"], limit=100))["entries"]
-        if any("another process claimed this page's token" in e["message"] for e in entries):
-            break
-        await asyncio.sleep(0.1)
+    reported = await ed.call("wait_for_log", since=since, categories=["device"], contains="another process claimed this page's token")
+    entries = reported.get("entries", [])
     ed.check(any("another process claimed this page's token" in e["message"] for e in entries), "the run's log says why")
 
 
@@ -742,7 +743,7 @@ async def test_build_settings_run_device_row(ed: Editor):
         dialog = (await ed.call("editor_status")).get("dialog")
         if dialog and dialog.get("title") == "Build Settings":
             break
-        await asyncio.sleep(0.25)
+        await ui_input.frames(ed, 2)
     ed.check(dialog and dialog.get("title") == "Build Settings", f"Build Settings opens: {dialog}")
     try:
         await ed.call("respond_dialog", values={"platform": "Android"})
@@ -753,7 +754,7 @@ async def test_build_settings_run_device_row(ed: Editor):
             field = next((f for f in dialog.get("fields", []) if f["name"] == "run_device"), None)
             if field and any(DEVICE in option for option in field.get("options", [])):
                 break
-            await asyncio.sleep(0.25)
+            await ui_input.frames(ed, 2)
         ed.check(field and any(f"{MODEL} ({DEVICE})" in option for option in field["options"]), f"the Run Device combo lists the device: {field}")
         choices = dialog.get("choices", []) + dialog.get("disabled_choices", [])
         ed.check_in("build_and_run", choices)

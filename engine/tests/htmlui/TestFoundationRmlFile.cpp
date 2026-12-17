@@ -22,7 +22,8 @@ namespace {
         std::string result;
         char buffer[64];
         size_t count;
-        while ((count = files.Read(buffer, chunk, handle)) > 0)
+        // An EOF regression must fail the content comparison instead of appending forever.
+        while (result.size() <= fixtureContent.size() && (count = files.Read(buffer, chunk, handle)) > 0)
             result.append(buffer, count);
         return result;
     }

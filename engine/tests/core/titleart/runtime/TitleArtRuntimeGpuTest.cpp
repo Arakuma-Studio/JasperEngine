@@ -15,9 +15,6 @@
 #include "titleart/runtime/TitleArtLive.h"
 #include "titleart/runtime/TitleArtScheduler.h"
 
-#include <limits>
-#include <chrono>
-
 namespace TitleArtRuntimeGpuTest_cpp {
 
 using namespace jasperengine;
@@ -47,28 +44,6 @@ namespace {
         readTargetPixels(target->texture(), out);
         return out;
     }
-
-    // frames of the scheduler over one live until it has no work; the frames it took
-    int runtimeRunFrames(TitleArtLive& live, const TitleJobFactory& factory, uint32_t budgetUs, int maxFrames = std::numeric_limits<int>::max()){
-        TitleLiveLimits limits;
-        double clock = 0.0;
-        const auto start = std::chrono::steady_clock::now();
-        int frames = 0;
-        while (live.hasWork() && frames < maxFrames && std::chrono::steady_clock::now() - start < std::chrono::minutes(3)){
-            SystemRender::updateGpuCreation();
-            RuntimeShaderCompiler::beginFrame();
-            TitleArtScheduler::schedule({&live}, factory, budgetUs, 1.0);
-            SystemRender::commit();
-            size_t cache = 0;
-            clock += 1.0 / 60.0;
-            live.endFrame(clock, 1.0 / 60.0, limits, cache);
-            frames++;
-        }
-        return frames;
-    }
-
-    // a budget no step reaches: each job runs to its end in a frame (once its programs are built)
-    constexpr uint32_t RUNTIME_UNLIMITED = 1000000000u;
 
     TitleArtLiveState runtimeState(){
         TitleArtLiveState s;
@@ -100,11 +75,34 @@ TEST_F(TitleArtRuntimeGpu, RealtimeMatchesBake) {
     auto fresh = makeRenderer();
     TitleArtLive live("assets/test.titleart", TitleArtRenderMode::REALTIME, doc, 1);
     live.setState(runtimeState(), 1, {});
-    const int frames = runtimeRunFrames(live, makeRendererJobFactory(*fresh, &assets), 300);
+    const int frames = runLiveFrames(live, makeRendererJobFactory(*fresh, &assets), 300);
     ASSERT_TRUE(live.front().valid()) << live.status().error;
     EXPECT_GT(frames, 1) << "the render was spread over frames";
     EXPECT_TRUE(identical(runtimeFrontPixels(live), baked)) << "R10: a Realtime title shows what its bake shows";
     EXPECT_EQ(live.status().pixelPath, std::string(SystemRender::getFeatures().renderRGBA16F && SystemRender::getFeatures().filterRGBA16F ? "float" : "rgba8"));
+}
+
+TEST_F(TitleArtRuntimeGpu, ReleaseDelayAppliesAfterTheLastTitleGoes) {
+    TitleArtScheduler& scheduler = TitleArtScheduler::get();
+    ASSERT_TRUE(scheduler.entries().empty());
+    const double delay = scheduler.settings().releaseDelaySeconds[(size_t)scheduler.platformGroup()];
+    ASSERT_GT(delay, 0.0);
+    TestAssets assets;
+    {
+        TitleArtLive live("assets/test.titleart", TitleArtRenderMode::REALTIME, twoShapes("#2040ff"), 1);
+        scheduler.add(&live);
+        live.setState(runtimeState(), 1, {});
+        runLiveFrames(live, makeRendererJobFactory(scheduler.renderer(), &assets));
+        ASSERT_TRUE(live.front().valid()) << live.status().error;
+        // The idle trim cannot free the displayed image while the title still holds it.
+        scheduler.runFrame(delay, false);
+        ASSERT_GT(scheduler.poolBytes(), 0u);
+    }
+    ASSERT_TRUE(scheduler.entries().empty());
+    scheduler.runFrame(delay / 2, false);
+    EXPECT_GT(scheduler.poolBytes(), 0u);
+    scheduler.runFrame(delay / 2, false);
+    EXPECT_EQ(scheduler.poolBytes(), 0u);
 }
 
 TEST_F(TitleArtRuntimeGpu, DoubleBuffer) {
@@ -114,7 +112,7 @@ TEST_F(TitleArtRuntimeGpu, DoubleBuffer) {
     const TitleJobFactory factory = makeRendererJobFactory(*renderer, &assets);
     TitleArtLive live("assets/test.titleart", TitleArtRenderMode::REALTIME, doc, 1);
     live.setState(runtimeState(), 1, {});
-    runtimeRunFrames(live, factory, RUNTIME_UNLIMITED);
+    runLiveFrames(live, factory);
     ASSERT_TRUE(live.front().valid());
     const Pixels first = runtimeFrontPixels(live);
 
@@ -161,13 +159,13 @@ TEST_F(TitleArtRuntimeGpu, FailedTargetsKeepThePreviousImage) {
     const TitleJobFactory factory = makeRendererJobFactory(*renderer, &assets);
     TitleArtLive live("assets/test.titleart", TitleArtRenderMode::REALTIME, doc, 1);
     live.setState(runtimeState(), 1, {});
-    runtimeRunFrames(live, factory, RUNTIME_UNLIMITED);
+    runLiveFrames(live, factory);
     ASSERT_TRUE(live.front().valid());
     const Pixels first = runtimeFrontPixels(live);
     TitleArtLiveState failing = runtimeState();
     failing.testFlags = TITLE_ART_TEST_FAIL_TARGETS;
     live.setState(failing, 2, {});
-    runtimeRunFrames(live, factory, RUNTIME_UNLIMITED, 5);
+    runLiveFrames(live, factory, TITLE_UNLIMITED_BUDGET_US, 5);
     const TitleArtLiveStatus s = live.status();
     EXPECT_TRUE(s.failed);
     EXPECT_NE(s.error.find("out_of_target_memory"), std::string::npos) << s.error;
@@ -182,12 +180,12 @@ TEST_F(TitleArtRuntimeGpu, ForcedRgba8) {
     const TitleJobFactory factory = makeRendererJobFactory(*renderer, &assets);
     TitleArtLive floatLive("assets/test.titleart", TitleArtRenderMode::REALTIME, doc, 1);
     floatLive.setState(runtimeState(), 1, {});
-    runtimeRunFrames(floatLive, factory, RUNTIME_UNLIMITED);
+    runLiveFrames(floatLive, factory);
     TitleArtLive rgba8("assets/test.titleart", TitleArtRenderMode::REALTIME, doc, 1);
     TitleArtLiveState forced = runtimeState();
     forced.testFlags = TITLE_ART_TEST_NO_FLOAT_TARGETS;
     rgba8.setState(forced, 2, {});
-    runtimeRunFrames(rgba8, factory, RUNTIME_UNLIMITED);
+    runLiveFrames(rgba8, factory);
     ASSERT_TRUE(floatLive.front().valid() && rgba8.front().valid());
     EXPECT_EQ(rgba8.status().pixelPath, "rgba8") << "R21: the path is readable";
     // S80 §6.3's tolerance of the RGBA8 path against the float one

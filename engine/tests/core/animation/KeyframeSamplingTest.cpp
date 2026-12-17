@@ -708,6 +708,10 @@ TEST(KeyframeSampling, TieredSlerpMatchesSlerp){
 
 TEST(KeyframeSampling, NaNTimesAndBinarySearch){
     float times[] = {0, 1, 2, 3};
+    const auto middle = anim::locateKey(times, 4, nullptr, 0, 1.5f);
+    EXPECT_TRUE(anim::keyIndexValid(middle, 3));
+    EXPECT_FALSE(anim::keyIndexValid(middle, 2));
+    EXPECT_FALSE(anim::keyIndexValid(middle, 0));
     anim::KeyCursor cursor;
     cursor.index = 2;
     EXPECT_EQ(anim::locateKey(times, 4, nullptr, 0, NAN, &cursor).index, anim::locateKey(times, 4, nullptr, 0, NAN).index);

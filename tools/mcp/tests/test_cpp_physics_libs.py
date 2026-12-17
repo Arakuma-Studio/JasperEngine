@@ -114,7 +114,7 @@ async def test_scripts_call_box2d_and_jolt(ed: Editor):
     await ed.console_since(None, limit=1)
     r = await ed.call_raw("play", {"action": "start", "scene": scene, "timeout_seconds": 1100}, timeout=1200)
     ed.check(not r.is_error, f"play starts: {r.text[:800]}")
-    await ed.call("wait", frames=30)
+    # PhysicsLibs logs from its constructor, before Play reports it is running.
     messages = [e.get("message", "") for e in await ed.console_since(None, limit=2000)]
     lines = [m for m in messages if "PhysicsLibs hit=" in m]
     ed.check(lines, "the script ran; the Console: " + "\n".join(m[:300] for m in messages[-40:]))

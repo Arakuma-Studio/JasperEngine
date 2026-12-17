@@ -15,10 +15,12 @@
 #include "manager/ObjectManager.h"
 #include "net/Http.h"
 #include "net/HttpBackend.h"
+#include "support/AsyncReceipts.h"
 #include "net/HttpJson.h"
 #include "script/AsyncOwner.h"
 #include "texture/TextureData.h"
 #include "thread/MainThreadQueue.h"
+#include "util/Sha256.h"
 #include "log/Logger.h"
 
 #include <gtest/gtest.h>
@@ -27,7 +29,6 @@
 #include <csignal>
 #include <cstdarg>
 #include <cstdio>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -36,7 +37,6 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#include <thread>
 #include <vector>
 
 namespace HttpTest_cpp {
@@ -107,7 +107,12 @@ namespace {
         void TearDown() override {
             reset();
             // the transfers of this test end before the next one starts
-            waitFor([] { return HttpTesting::runningTransfers() == 0; }, 5.0);
+            if (server) {
+                server->releaseHeld();
+                server->releaseTail();
+            }
+            HttpTesting::runningTransfers(HttpTesting::Wait::Idle);
+            MainThreadQueue::drain();
             server.reset();
             ::jasperengine::Logger::flush();   // nothing is delivered to the capture after it goes
             SystemTestAccess::swap(previous);
@@ -127,17 +132,6 @@ namespace {
             Http::setDefaultTimeout(30.0);
         }
 
-        // runs frames' worth of deliveries until `done` (false on timeout)
-        bool waitFor(const std::function<bool()>& done, double seconds = 10.0) {
-            const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
-            while (std::chrono::steady_clock::now() < end) {
-                MainThreadQueue::drain();
-                if (done()) return true;
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
-            }
-            return false;
-        }
-
         std::shared_ptr<Result> start(HttpRequestDesc desc, std::shared_ptr<HttpRequestHandle>* handle = nullptr, AsyncOwner owner = {}) {
             auto result = std::make_shared<Result>();
             auto h = Http::send(std::move(desc), [result](const HttpResponse& r) {
@@ -152,7 +146,7 @@ namespace {
 
         HttpResponse run(HttpRequestDesc desc) {
             auto result = start(std::move(desc));
-            EXPECT_TRUE(waitFor([&] { return result->calls > 0; })) << "no response";
+            EXPECT_TRUE(jaspertest::waitForHttp([&] { return result->calls > 0; })) << "no response";
             return result->response;
         }
 
@@ -426,7 +420,7 @@ TEST_F(HttpTest, RedirectsChangeMethodsLikeBrowsers) {
 TEST_F(HttpTest, CancelQueuedRunningAndDone) {
     Http::setMaxConcurrentRequests(1);
     std::shared_ptr<HttpRequestHandle> first, second;
-    auto running = start(get("/slow/3000"), &first);
+    auto running = start(get("/held"), &first);
     auto queued = start(get("/count/0"), &second);
     EXPECT_EQ(first->state(), HttpState::Running);
     EXPECT_EQ(second->state(), HttpState::Queued);
@@ -438,25 +432,23 @@ TEST_F(HttpTest, CancelQueuedRunningAndDone) {
     ASSERT_NE(second->response(), nullptr);
     EXPECT_EQ(second->response()->errorCode, "cancelled");
     EXPECT_EQ(queued->calls, 0) << "a callback never runs inside cancel()";
-    ASSERT_TRUE(waitFor([&] { return queued->calls > 0; }));
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return queued->calls > 0; }));
     EXPECT_EQ(queued->response.errorCode, "cancelled");
 
     // the server saw the slow one start
-    ASSERT_TRUE(waitFor([&] { return server->requests("/slow/3000") == 1; }));
-    const auto begin = std::chrono::steady_clock::now();
+    server->waitForHeld();
     first->cancel();
     EXPECT_EQ(first->state(), HttpState::Cancelled);
-    ASSERT_TRUE(waitFor([&] { return running->calls > 0; }, 2.0));
-    EXPECT_LT(std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count(), 1.0);
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return running->calls > 0; }));
     EXPECT_EQ(running->response.errorCode, "cancelled");
     EXPECT_FALSE(running->response.ok);
 
     std::shared_ptr<HttpRequestHandle> third;
     auto done = start(get("/text"), &third);
-    ASSERT_TRUE(waitFor([&] { return done->calls > 0; }));
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return done->calls > 0; }));
     third->cancel();
     EXPECT_EQ(third->state(), HttpState::Done);
-    waitFor([] { return false; }, 0.2);
+    MainThreadQueue::drain();
     EXPECT_EQ(done->calls, 1);
     EXPECT_EQ(running->calls, 1);
     EXPECT_EQ(queued->calls, 1);
@@ -464,10 +456,10 @@ TEST_F(HttpTest, CancelQueuedRunningAndDone) {
 }
 
 TEST_F(HttpTest, CancelAllRunsTheCallbacksWithCancelled) {
-    auto a = start(get("/slow/3000"));
-    auto b = start(get("/slow/3000"));
+    auto a = start(get("/held"));
+    auto b = start(get("/held"));
     Http::cancelAll();
-    ASSERT_TRUE(waitFor([&] { return a->calls == 1 && b->calls == 1; }, 3.0));
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return a->calls == 1 && b->calls == 1; }));
     EXPECT_EQ(a->response.errorCode, "cancelled");
     EXPECT_EQ(b->response.errorCode, "cancelled");
     EXPECT_EQ(Http::getStats().cancelled, 2u);
@@ -479,13 +471,16 @@ TEST_F(HttpTest, ConcurrencyLimitQueuesInOrder) {
     Http::setMaxConcurrentRequests(4);
     std::vector<std::shared_ptr<Result>> results;
     std::vector<std::shared_ptr<HttpRequestHandle>> handles(20);
-    for (int i = 0; i < 20; i++) results.push_back(start(get("/count/100"), &handles[i]));
+    for (int i = 0; i < 20; i++) results.push_back(start(get("/held"), &handles[i]));
+    server->waitForHeld();
+    server->waitForHeld();
     EXPECT_EQ(Http::getStats().queued, 16u);
     EXPECT_EQ(handles[4]->state(), HttpState::Queued);
-    ASSERT_TRUE(waitFor([&] {
+    server->releaseHeld();
+    ASSERT_TRUE(jaspertest::waitForHttp([&] {
         for (auto& r : results) if (r->calls == 0) return false;
         return true;
-    }, 20.0));
+    }));
     EXPECT_LE(server->maxConcurrent(), 4);
     EXPECT_GE(server->maxConcurrent(), 2);
     for (auto& r : results) EXPECT_TRUE(r->response.ok);
@@ -541,16 +536,17 @@ TEST_F(HttpTest, DownloadToAFileWithPartAndRename) {
 }
 
 TEST_F(HttpTest, CancelledDownloadLeavesNoFile) {
-    HttpRequestDesc desc = get("/trickle/2000000/20");
+    HttpRequestDesc desc = get("/trickle/2000000/0?stages=1");
     desc.responseType = HttpResponseType::File;
     desc.filePath = "data://c/y.bin";
     std::shared_ptr<HttpRequestHandle> handle;
     auto result = start(desc, &handle);
-    ASSERT_TRUE(waitFor([&] { return handle->bytesReceived() > 0; }));
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return handle->bytesReceived() > 0; }));
     handle->cancel();
-    ASSERT_TRUE(waitFor([&] { return result->calls > 0; }));
+    server->releaseHeld();
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return result->calls > 0; }));
     EXPECT_EQ(result->response.errorCode, "cancelled");
-    waitFor([] { return HttpTesting::runningTransfers() == 0; }, 3.0);
+    jaspertest::waitForHttp([] { return HttpTesting::runningTransfers() == 0; });
     EXPECT_FALSE(fs::exists(root / "data" / "c" / "y.bin"));
     EXPECT_FALSE(fs::exists(root / "data" / "c" / "y.bin.part"));
 }
@@ -566,7 +562,7 @@ TEST_F(HttpTest, DownloadResumesAndKeepsPartials) {
     desc.resume = true;
     std::shared_ptr<HttpRequestHandle> handle;
     auto result = start(desc, &handle);
-    ASSERT_TRUE(waitFor([&] { return result->calls > 0; }));
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return result->calls > 0; }));
     ASSERT_TRUE(result->response.ok) << result->response.error;
     EXPECT_EQ(result->response.status, 206);
     EXPECT_EQ(server->lastHeader("/bytes/300000", "range"), "bytes=1000-");
@@ -605,30 +601,72 @@ TEST_F(HttpTest, DownloadResumesAndKeepsPartials) {
     EXPECT_FALSE(fs::exists(meta));
 
     // keepPartial: a cancelled download leaves its part, with the validator a resume sends
-    desc = get("/trickle/2000000/20");
+    desc = get("/trickle/2000000/0?stages=1");
     desc.responseType = HttpResponseType::File;
     desc.filePath = "data://r/k.bin";
     desc.keepPartial = true;
     result = start(desc, &handle);
-    ASSERT_TRUE(waitFor([&] { return handle->bytesReceived() > 0; }));
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return handle->bytesReceived() > 0; }));
     handle->cancel();
-    ASSERT_TRUE(waitFor([&] { return result->calls > 0; }));
-    waitFor([] { return HttpTesting::runningTransfers() == 0; }, 3.0);
+    server->releaseHeld();
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return result->calls > 0; }));
+    jaspertest::waitForHttp([] { return HttpTesting::runningTransfers() == 0; });
     EXPECT_TRUE(fs::exists(root / "data" / "r" / "k.bin.part"));
     EXPECT_GT(fs::file_size(root / "data" / "r" / "k.bin.part"), 0u);
     EXPECT_EQ(scriptdata::readFile(root / "data" / "r" / "k.bin.part.meta"), "\"t1\"\n");
     EXPECT_FALSE(fs::exists(root / "data" / "r" / "k.bin"));
 }
 
+TEST_F(HttpTest, LuaChecksTheWholeDownloadBeforeReplacingTheFile) {
+    const fs::path file = root / "data" / "bundles" / "bonus.jbundle";
+    const fs::path part = file.string() + ".part";
+    const fs::path meta = part.string() + ".meta";
+    const std::string bytes = TestHttpServer::pattern(300000);
+    const std::string sha = sha256Hex(bytes);
+    scriptdata::writeFile(file, "installed");
+    auto download = [&](const std::string& path, const std::string& digest) {
+        ASSERT_EQ(lua("received = nil; Http.download('" + server->url(path) + "', 'data://bundles/bonus.jbundle', "
+                      "{resume=true, keepPartial=true, expectedSha256='" + digest + "'}, function(r) received = r end)"), "");
+        ASSERT_TRUE(jaspertest::waitForHttp([&] { return luaTrue("received ~= nil"); }));
+    };
+
+    // HTTP success can still deliver a shorter file than the catalog describes.
+    ASSERT_NO_FATAL_FAILURE(download("/bytes/1000", sha));
+    EXPECT_EQ(luaValue("received.status"), "200");
+    EXPECT_EQ(luaValue("received.ok"), "false");
+    EXPECT_EQ(luaValue("received.errorCode"), "checksum");
+    EXPECT_EQ(scriptdata::readFile(file), "installed");
+    EXPECT_FALSE(fs::exists(part));
+    EXPECT_FALSE(fs::exists(meta));
+
+    // The suffix is right in both responses. Only the second prefix belongs to the file.
+    for (bool valid : {false, true}) {
+        scriptdata::writeFile(part, valid ? bytes.substr(0, 1000) : std::string(1000, 'x'));
+        scriptdata::writeFile(meta, "\"v1\"\n");
+        ASSERT_NO_FATAL_FAILURE(download("/bytes/300000", sha));
+        EXPECT_EQ(luaValue("received.status"), "206");
+        EXPECT_EQ(luaValue("received.ok"), valid ? "true" : "false");
+        EXPECT_EQ(luaValue("received.errorCode"), valid ? "" : "checksum");
+        EXPECT_EQ(scriptdata::readFile(file), valid ? bytes : "installed");
+        EXPECT_FALSE(fs::exists(part));
+        EXPECT_FALSE(fs::exists(meta));
+    }
+
+    ASSERT_NO_FATAL_FAILURE(download("/bytes/1000", ""));
+    EXPECT_EQ(luaValue("received.errorCode"), "file");
+    EXPECT_EQ(scriptdata::readFile(file), bytes);
+}
+
 TEST_F(HttpTest, OneDownloadPerFile) {
-    HttpRequestDesc desc = get("/trickle/400000/10");
+    HttpRequestDesc desc = get("/trickle/400000/0?stages=1");
     desc.responseType = HttpResponseType::File;
     desc.filePath = "data://same/x.bin";
     std::shared_ptr<HttpRequestHandle> first;
     auto a = start(desc, &first);
     desc.filePath = (root / "data" / "same" / "x.bin").string();   // the same file by another name
     auto b = start(desc);
-    ASSERT_TRUE(waitFor([&] { return a->calls == 1 && b->calls == 1; }, 10.0));
+    server->releaseHeld();
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return a->calls == 1 && b->calls == 1; }));
     EXPECT_TRUE(a->response.ok) << a->response.error;
     EXPECT_EQ(b->response.errorCode, "file");
     EXPECT_NE(b->response.error.find("is being downloaded already (request " + std::to_string(first->id()) + ")"), std::string::npos)
@@ -693,10 +731,15 @@ TEST_F(HttpTest, ShutdownResetsWhatScriptsSet) {
 }
 
 TEST_F(HttpTest, TerminateStopsTheWorkerAndTheNextRequestStartsIt) {
-    EXPECT_TRUE(run(get("/text")).ok);
+    std::shared_ptr<HttpRequestHandle> handle;
+    auto pending = start(get("/held"), &handle);
+    server->waitForHeld();
+    ASSERT_EQ(handle->state(), HttpState::Running);
     Http::terminate();
     EXPECT_EQ(HttpTesting::runningTransfers(), 0);
+    EXPECT_EQ(handle->state(), HttpState::Cancelled);
     EXPECT_TRUE(run(get("/text")).ok);
+    EXPECT_EQ(pending->calls, 0);
 }
 
 // 10
@@ -813,49 +856,51 @@ TEST_F(HttpTest, OwnerDestroyedEndsTheRequestSilently) {
     Scene scene;
     const Entity entity = scene.createUserEntity();
     std::shared_ptr<HttpRequestHandle> handle;
-    auto result = start(get("/slow/3000"), &handle, AsyncOwners::fromEntity(&scene, entity));
-    ASSERT_TRUE(waitFor([&] { return server->requests("/slow/3000") == 1; }));
+    auto result = start(get("/held"), &handle, AsyncOwners::fromEntity(&scene, entity));
+    server->waitForHeld();
     scene.destroyEntity(entity);
     EXPECT_EQ(handle->state(), HttpState::Cancelled);
-    ASSERT_TRUE(waitFor([] { return HttpTesting::runningTransfers() == 0; }, 2.0)) << "the transfer is cancelled";
-    waitFor([] { return false; }, 0.2);
+    ASSERT_TRUE(jaspertest::waitForHttp([] { return HttpTesting::runningTransfers() == 0; })) << "the transfer is cancelled";
+    MainThreadQueue::drain();
     EXPECT_EQ(result->calls, 0);
 
     // a queued one never starts
     Http::setMaxConcurrentRequests(1);
     const Entity other = scene.createUserEntity();
-    auto blocker = start(get("/slow/300"));
+    auto blocker = start(get("/held"));
+    server->waitForHeld();
     auto queued = start(get("/count/0"), &handle, AsyncOwners::fromEntity(&scene, other));
     scene.destroyEntity(other);
-    ASSERT_TRUE(waitFor([&] { return blocker->calls == 1; }));
-    waitFor([] { return false; }, 0.2);
+    server->releaseHeld();
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return blocker->calls == 1; }));
+    MainThreadQueue::drain();
     EXPECT_EQ(queued->calls, 0);
     EXPECT_EQ(server->requests("/count/0"), 0);
 
     // an entity that is gone already: nothing is sent
     auto gone = start(get("/count/0"), &handle, AsyncOwners::fromEntity(&scene, other));
     EXPECT_EQ(handle->state(), HttpState::Cancelled);
-    waitFor([] { return false; }, 0.1);
+    MainThreadQueue::drain();
     EXPECT_EQ(gone->calls, 0);
 }
 
 TEST_F(HttpTest, SceneAndScriptOwners) {
     auto scene = std::make_unique<Scene>();
     const Entity entity = scene->createUserEntity();
-    auto bySceneResult = start(get("/slow/3000"), nullptr, AsyncOwners::fromScene(scene.get()));
-    auto byEntityResult = start(get("/slow/3000"), nullptr, AsyncOwners::fromEntity(scene.get(), entity));
+    auto bySceneResult = start(get("/held"), nullptr, AsyncOwners::fromScene(scene.get()));
+    auto byEntityResult = start(get("/held"), nullptr, AsyncOwners::fromEntity(scene.get(), entity));
     int instanceKey = 0;
-    auto byScriptResult = start(get("/slow/3000"), nullptr, AsyncOwners::fromScriptInstance(&instanceKey, scene.get(), entity));
+    auto byScriptResult = start(get("/held"), nullptr, AsyncOwners::fromScriptInstance(&instanceKey, scene.get(), entity));
     int otherKey = 0;
     std::shared_ptr<HttpRequestHandle> scriptHandle;
-    auto byOtherScript = start(get("/slow/3000"), &scriptHandle, AsyncOwners::fromScriptInstance(&otherKey));
+    auto byOtherScript = start(get("/held"), &scriptHandle, AsyncOwners::fromScriptInstance(&otherKey));
     EXPECT_GE(AsyncOwners::count(), 4u);
 
     AsyncOwners::scriptInstanceReleased(&otherKey);
     EXPECT_EQ(scriptHandle->state(), HttpState::Cancelled);
     scene.reset();
-    ASSERT_TRUE(waitFor([] { return HttpTesting::runningTransfers() == 0; }, 2.0));
-    waitFor([] { return false; }, 0.2);
+    ASSERT_TRUE(jaspertest::waitForHttp([] { return HttpTesting::runningTransfers() == 0; }));
+    MainThreadQueue::drain();
     EXPECT_EQ(bySceneResult->calls, 0);
     EXPECT_EQ(byEntityResult->calls, 0);
     EXPECT_EQ(byScriptResult->calls, 0);
@@ -864,7 +909,7 @@ TEST_F(HttpTest, SceneAndScriptOwners) {
     // without an owner a request survives scene deletes
     auto global = start(get("/text"));
     Scene().createUserEntity();
-    ASSERT_TRUE(waitFor([&] { return global->calls == 1; }));
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return global->calls == 1; }));
 }
 
 // persistence: a GameObject moved to another scene (DontDestroyOnLoad) keeps the requests it
@@ -881,17 +926,18 @@ TEST_F(HttpTest, OwnersFollowGameObjectsMovedToAnotherScene) {
     level->addComponent<Transform>(stays, Transform());
 
     int scriptKey = 0;
-    auto byManager = start(get("/slow/400"), nullptr, AsyncOwners::fromEntity(level.get(), manager));
-    auto byChild = start(get("/slow/400"), nullptr, AsyncOwners::fromEntity(level.get(), child));
-    auto byScript = start(get("/slow/400"), nullptr, AsyncOwners::fromScriptInstance(&scriptKey, level.get(), manager));
-    auto byScene = start(get("/slow/3000"), nullptr, AsyncOwners::fromScene(level.get()));
-    auto byStays = start(get("/slow/3000"), nullptr, AsyncOwners::fromEntity(level.get(), stays));
+    auto byManager = start(get("/held"), nullptr, AsyncOwners::fromEntity(level.get(), manager));
+    auto byChild = start(get("/held"), nullptr, AsyncOwners::fromEntity(level.get(), child));
+    auto byScript = start(get("/held"), nullptr, AsyncOwners::fromScriptInstance(&scriptKey, level.get(), manager));
+    auto byScene = start(get("/held"), nullptr, AsyncOwners::fromScene(level.get()));
+    auto byStays = start(get("/held"), nullptr, AsyncOwners::fromEntity(level.get(), stays));
 
     const std::vector<Entity> copies = ObjectManager::moveToScene(level.get(), manager, persistent.get());
     ASSERT_EQ(copies.size(), 2u);
     EXPECT_FALSE(level->isEntityCreated(manager));
     level.reset();
-    ASSERT_TRUE(waitFor([&] { return byManager->calls == 1 && byChild->calls == 1 && byScript->calls == 1; }))
+    server->releaseHeld();
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return byManager->calls == 1 && byChild->calls == 1 && byScript->calls == 1; }))
         << "the moved GameObjects' requests still call back";
     EXPECT_TRUE(byManager->response.ok);
     EXPECT_EQ(text(byScript->response.body), "slow");
@@ -899,11 +945,12 @@ TEST_F(HttpTest, OwnersFollowGameObjectsMovedToAnotherScene) {
     EXPECT_EQ(byStays->calls, 0);
 
     // the owners now are the copies: destroying one ends its requests
-    auto byCopy = start(get("/slow/3000"), nullptr, AsyncOwners::fromEntity(persistent.get(), copies[0]));
-    auto byMovedScript = start(get("/slow/3000"), nullptr, AsyncOwners::fromScriptInstance(&scriptKey, persistent.get(), copies[0]));
+    server->holdNext();
+    auto byCopy = start(get("/held"), nullptr, AsyncOwners::fromEntity(persistent.get(), copies[0]));
+    auto byMovedScript = start(get("/held"), nullptr, AsyncOwners::fromScriptInstance(&scriptKey, persistent.get(), copies[0]));
     persistent->destroyEntity(copies[0]);
-    ASSERT_TRUE(waitFor([] { return HttpTesting::runningTransfers() == 0; }, 2.0));
-    waitFor([] { return false; }, 0.2);
+    ASSERT_TRUE(jaspertest::waitForHttp([] { return HttpTesting::runningTransfers() == 0; }));
+    MainThreadQueue::drain();
     EXPECT_EQ(byCopy->calls, 0);
     EXPECT_EQ(byMovedScript->calls, 0);
     EXPECT_EQ(byScene->calls, 0);
@@ -911,13 +958,13 @@ TEST_F(HttpTest, OwnersFollowGameObjectsMovedToAnotherScene) {
 }
 
 TEST_F(HttpTest, ShutdownDropsEverythingWithoutCallbacks) {
-    auto a = start(get("/slow/3000"));
+    auto a = start(get("/held"));
     Http::setMaxConcurrentRequests(1);
-    auto b = start(get("/slow/3000"));
+    auto b = start(get("/held"));
     Http::shutdown();
     MainThreadQueue::clear();
-    ASSERT_TRUE(waitFor([] { return HttpTesting::runningTransfers() == 0; }, 2.0));
-    waitFor([] { return false; }, 0.2);
+    ASSERT_TRUE(jaspertest::waitForHttp([] { return HttpTesting::runningTransfers() == 0; }));
+    MainThreadQueue::drain();
     EXPECT_EQ(a->calls, 0);
     EXPECT_EQ(b->calls, 0);
     EXPECT_EQ(Http::getStats().active, 0u);
@@ -937,10 +984,7 @@ TEST_F(HttpTest, DeliveryIsInRunFrameBeforeOnUpdate) {
         result->response = r;
     });
     // the response arrives between frames (nothing drains the queue here)
-    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while ((MainThreadQueue::pending() == 0 || HttpTesting::runningTransfers() > 0) && std::chrono::steady_clock::now() < end) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
+    HttpTesting::runningTransfers(HttpTesting::Wait::Idle);
     ASSERT_GT(MainThreadQueue::pending(), 0u);
     {
         EXPECT_TRUE(order.empty());
@@ -961,7 +1005,7 @@ TEST_F(HttpTest, DeliveryIsInRunFrameBeforeOnUpdate) {
 
 // 15
 TEST_F(HttpTest, ProgressIsCoalescedMonotonicAndBeforeCompletion) {
-    HttpRequestDesc desc = get("/trickle/1048576/3");
+    HttpRequestDesc desc = get("/trickle/1048576/0?stages=2");
     desc.reportProgress = true;
     auto result = std::make_shared<Result>();
     bool progressAfterCompletion = false;
@@ -973,12 +1017,14 @@ TEST_F(HttpTest, ProgressIsCoalescedMonotonicAndBeforeCompletion) {
         if (result->calls > 0) progressAfterCompletion = true;
         result->progress.emplace_back(received, total);
     });
-    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-    while (result->calls == 0 && std::chrono::steady_clock::now() < end) {
-        MainThreadQueue::drain();
-        frames++;
-        std::this_thread::sleep_for(std::chrono::milliseconds(16));
-    }
+    // Two full chunks arrive in separate frames. The remaining chunks coalesce in the last one.
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return !result->progress.empty() && result->progress.back().first >= 16384; }, &frames));
+    server->releaseHeld();
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return result->progress.back().first >= 32768; }, &frames));
+    server->releaseTail();
+    HttpTesting::runningTransfers(HttpTesting::Wait::Idle);
+    MainThreadQueue::drain();
+    ++frames;
     ASSERT_EQ(result->calls, 1);
     ASSERT_TRUE(result->response.ok);
     ASSERT_FALSE(result->progress.empty());
@@ -1169,7 +1215,7 @@ TEST_F(HttpTest, LuaGetAndResponseObject) {
     EXPECT_EQ(luaValue("req.state == HttpState.Running"), "true");
     EXPECT_EQ(luaValue("req:isDone()"), "false");
     EXPECT_EQ(luaValue("req.response"), "nil");
-    ASSERT_TRUE(waitFor([&] { return luaTrue("calls == 1"); }));
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return luaTrue("calls == 1"); }));
     EXPECT_EQ(luaValue("res.ok"), "true");
     EXPECT_EQ(luaValue("res.status"), "200");
     EXPECT_EQ(luaValue("res.body"), "hello http");
@@ -1201,7 +1247,7 @@ TEST_F(HttpTest, LuaJsonPostQueryFormAndHeaders) {
                   "Http.request{url = '" + echo + "', method = 'POST', body = 'raw\\0bytes', headers = {{'Content-Type', 'application/x-raw'}, {'X-A', 'b'}}, onComplete = function(r) raw = r:json(); done = done + 1 end}\n"
                   "Http.get('" + server->url("/json") + "', {responseType = 'json'}, function(r) data = r.data; done = done + 1 end)\n"
                   "Http.get('" + server->url("/badjson") + "', {responseType = 'json'}, function(r) bad = r; done = done + 1 end)\n"), "");
-    ASSERT_TRUE(waitFor([&] { return luaTrue("done == 6"); }));
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return luaTrue("done == 6"); }));
     EXPECT_EQ(luaValue("post.method"), "POST");
     EXPECT_EQ(luaValue("post.headers['content-type']"), "application/json");
     EXPECT_EQ(luaValue("post.body_hex"), "7b2261223a312c226c697374223a5b312c325d7d");   // {"a":1,"list":[1,2]}
@@ -1238,28 +1284,29 @@ TEST_F(HttpTest, LuaArgumentErrorsRaiseAndOptionTyposWarnOnce) {
     EXPECT_LE(system.count("unknown option \"timout\""), 1) << "once per key (and process)";
     // errors are values, not Lua errors
     ASSERT_EQ(lua("r404 = nil; Http.get('" + server->url("/status/404") + "', function(r) r404 = r end)"), "");
-    ASSERT_TRUE(waitFor([&] { return luaTrue("r404 ~= nil"); }));
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return luaTrue("r404 ~= nil"); }));
     EXPECT_EQ(luaValue("r404.ok == false and r404.errorCode == 'http' and r404.status == 404 and r404.body"), "status 404");
     EXPECT_EQ(luaValue("Http.encodeUrl('a b&c')"), "a%20b%26c");
     EXPECT_EQ(luaValue("Http.decodeUrl('a+b%21')"), "a b!");
 }
 
 TEST_F(HttpTest, LuaCallbackErrorsAreLoggedAndOthersStillRun) {
+    Http::setMaxConcurrentRequests(1);   // The failing callback has to run first.
     const std::string url = server->url("/text");
-    ASSERT_EQ(lua("second = false\n"
-                  "Http.get('" + url + "', function(r) error('boom in callback') end)\n"
+    ASSERT_EQ(lua("first, second = false, false\n"
+                  "Http.get('" + url + "', function(r) first = true; error('boom in callback') end)\n"
                   "Http.get('" + url + "', function(r) second = true end)"), "");
-    ASSERT_TRUE(waitFor([&] { return luaTrue("second"); }));
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return luaTrue("first and second"); }));
     EXPECT_EQ(system.count("boom in callback"), 1);
     EXPECT_EQ(system.count("stack traceback"), 1);
 }
 
 TEST_F(HttpTest, LuaProgressDownloadTextureAndProperties) {
     ASSERT_EQ(lua("steps = {}; downloaded = nil; tex = nil\n"
-                  "dl = Http.download('" + server->url("/trickle/200000/2") + "', 'data://lua/d.bin', {onProgress = function(req, got, total)\n"
+                  "dl = Http.download('" + server->url("/bytes/200000") + "', 'data://lua/d.bin', {onProgress = function(req, got, total)\n"
                   "  steps[#steps + 1] = got; sameReq = (req == dl); lastTotal = total end}, function(r) downloaded = r; stepsAtEnd = #steps end)\n"
                   "Http.getTexture('" + server->url("/png") + "', function(r) tex = r end)"), "");
-    ASSERT_TRUE(waitFor([&] { return luaTrue("downloaded ~= nil and tex ~= nil"); }));
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return luaTrue("downloaded ~= nil and tex ~= nil"); }));
     EXPECT_EQ(luaValue("downloaded.ok"), "true");
     EXPECT_EQ(luaValue("downloaded.file"), "data://lua/d.bin");
     EXPECT_EQ(luaValue("downloaded.body"), "");
@@ -1289,14 +1336,14 @@ TEST_F(HttpTest, LuaProgressDownloadTextureAndProperties) {
 TEST_F(HttpTest, LuaCancelAndOwnerNil) {
     Http::setMaxConcurrentRequests(1);
     ASSERT_EQ(lua("got = {}\n"
-                  "a = Http.get('" + server->url("/slow/2000") + "', {owner = nil}, function(r) got[#got + 1] = 'a:' .. r.errorCode end)\n"
+                  "a = Http.get('" + server->url("/held") + "', {owner = nil}, function(r) got[#got + 1] = 'a:' .. r.errorCode end)\n"
                   "b = Http.get('" + server->url("/count/0") + "', function(r) got[#got + 1] = 'b:' .. r.errorCode end)\n"
                   "bState = b.state == HttpState.Queued\n"
                   "b:cancel(); a:cancel(); a:cancel()\n"
                   "cancelledNow = a.state == HttpState.Cancelled and a:isDone() and a.response.errorCode == 'cancelled'"), "");
     EXPECT_EQ(luaValue("bState"), "true");
     EXPECT_EQ(luaValue("cancelledNow"), "true");
-    ASSERT_TRUE(waitFor([&] { return luaTrue("#got == 2"); }));
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return luaTrue("#got == 2"); }));
     EXPECT_EQ(luaValue("table.concat(got, ',')"), "b:cancelled,a:cancelled");
     EXPECT_EQ(luaValue("a.response == a.response"), "true");
 }
@@ -1307,7 +1354,7 @@ TEST_F(HttpTest, LuaRequestsFromCoroutinesCallBackOnTheMainState) {
                   "  Http.get('" + server->url("/text") + "', function(r) viaCoroutine = select(2, coroutine.running()) and r.body end)\n"
                   "end)\n"
                   "assert(coroutine.resume(co))"), "");
-    ASSERT_TRUE(waitFor([&] { return luaValue("viaCoroutine") != "nil"; }));
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return luaValue("viaCoroutine") != "nil"; }));
     EXPECT_EQ(luaValue("viaCoroutine"), "hello http");
     EXPECT_EQ(LuaBinding::getOffThreadUseCount(), 0u);
 }

@@ -208,10 +208,16 @@ async def test_an_error_shows_on_its_node_and_not_in_the_console(ed: Editor):
     await open_in_project_window(ed, ui, "Broken.noisegraph", "noisegraph.error.n2", prefix=True)
     key, _ = await wait_probe(ed, ui, "noisegraph.error.n2", prefix=True)
     ed.check(": " in key and len(key.split(": ", 1)[1]) > 3, f"the probe carries the message: {key}")
-    await ui.frames(10)
-    await save_shot(ed, "noise-graph-error.png")
-    apply = await ui.find("Apply", WINDOW)
-    ed.check(apply is not None and apply.get("enabled") is False, f"Apply is disabled: {apply}")
+    # Without a selected terrain even a valid graph would have Apply disabled.
+    terrain = (await ed.call("create_entity", type="terrain", select=False, values={"terrain": {"resolution": 8}}))["entity_id"]
+    try:
+        selected = await ed.call("select_entities", entities=[terrain])
+        ed.check_eq([e["id"] for e in selected["entities"]], [terrain], "the graph has a terrain to apply to")
+        await save_shot(ed, "noise-graph-error.png")
+        apply = await ui.find("Apply", WINDOW)
+        ed.check(apply is not None and apply.get("enabled") is False, f"Apply is disabled: {apply}")
+    finally:
+        await ed.call("delete_entities", entities=[terrain])
     console = await ed.call("read_console", levels=["error"])
     entries = console.get("entries", console.get("lines", []))
     noisy = [e for e in entries if "graph" in json.dumps(e).lower() or "required" in json.dumps(e).lower()]

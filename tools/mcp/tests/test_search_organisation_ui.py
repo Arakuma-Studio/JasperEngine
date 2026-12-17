@@ -23,7 +23,6 @@ import ui_input
 
 EDITOR = {"xvfb": "harness", "create": True, "name": "Search UI"}
 CI = True
-TIMEOUT = 600
 
 
 # frame-paced real input (tools/mcp/ui_input.py): clicks where find_ui_item says a control is

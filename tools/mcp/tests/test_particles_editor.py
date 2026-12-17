@@ -9,9 +9,8 @@ Runs in one new empty project; tests run in order and share the editor.
 
 from __future__ import annotations
 
-import asyncio
 import json
-import time
+import os
 
 from harness import Editor, find_key
 
@@ -85,10 +84,17 @@ async def test_preview_plays_selected(ed: Editor):
     s = await setup(ed)
     await ed.call("select_entities", scene=s["scene"], entity=s["system"])
     await ed.call("control_particles", scene=s["scene"], entity=s["system"], action="restart")
-    await ed.call("wait", frames=20)
-    first = await stats(ed)
-    await ed.call("wait", frames=20)
-    second = await stats(ed)
+
+    async def advanced(since: float):
+        for _ in range(10):
+            await ed.call("wait", frames=2)
+            current = await stats(ed)
+            if current["time"] > since and current["particle_count"] > 0:
+                break
+        return current
+
+    first = await advanced(0)
+    second = await advanced(first["time"])
     ed.check(second["time"] > first["time"] > 0, f"the preview advances: {first['time']} -> {second['time']}")
     ed.check(second["particle_count"] > 0, f"particles: {second}")
 
@@ -159,8 +165,7 @@ async def test_misspelled_patch_field_is_refused(ed: Editor):
 
 
 async def external(ed: Editor) -> dict:
-    r = await ed.call_raw("editor_status")
-    return (r.structured if isinstance(r.structured, dict) else {}).get("external_changes") or {}
+    return (await ed.call("editor_status")).get("external_changes") or {}
 
 
 async def test_particles_file_is_text_and_tracked(ed: Editor):
@@ -189,26 +194,30 @@ async def test_particles_file_is_text_and_tracked(ed: Editor):
     await ed.call("write_file", path=path, content=good)
     await external(ed)
 
-    time.sleep(0.05)
-    target.write_text(with_field("duratoin", 2))
+    def edit_on_disk(content):
+        # Publish one complete revision, distinct even on a coarse-mtime filesystem.
+        staging = ed.scratch.root / "direct.particles"
+        staging.write_text(content)
+        stamp = target.stat().st_mtime - 10
+        os.utime(staging, (stamp, stamp))
+        staging.replace(target)
+
+    edit_on_disk(with_field("duratoin", 2))
     ext = await external(ed)
     found = [p for p in ext.get("problems", []) if p.get("path") == path]
     ed.check(found and "did you mean 'duration'" in found[0]["message"], f"the bad field is reported: {ext}")
-    time.sleep(0.05)
-    target.write_text("{not json")
+    edit_on_disk("{not json")
     ext = await external(ed)
     found = [p for p in ext.get("problems", []) if p.get("path") == path]
     ed.check(found and "JSON" in found[0]["message"], f"a broken file is reported: {ext}")
-    time.sleep(0.05)
-    target.write_text(good)
+    edit_on_disk(good)
     await external(ed)
 
-    # the tool's own write is not another program's
+    # Each editor_status drains the watcher journal before reporting external changes.
     await ed.call("edit_particle_effect", path=path, patch={"duration": 4})
     for _ in range(3):
         ext = await external(ed)
         ed.check(path not in ext.get("changed", []), f"edit_particle_effect's own write: {ext}")
-        await asyncio.sleep(0.25)
 
 
 async def test_reports_reproduce_a_run(ed: Editor):
@@ -258,15 +267,23 @@ async def test_state_hash_tells_empty_runs_apart(ed: Editor):
         ed.check(not r.is_error, f"capture: {r.text[:300]}")
         return r.value["stats"]
 
-    await ed.call("edit_particle_effect", scene=s["scene"], entity=s["system"], patch={"seed": 3})
-    first = await capture(0)
-    again = await capture(0)
-    ed.check_eq(again["state_hash"], first["state_hash"], "the same seed and time")
-    await ed.call("edit_particle_effect", scene=s["scene"], entity=s["system"], patch={"seed": 4})
-    other = await capture(0)
-    ed.check_eq(other["particle_count"], first["particle_count"], "both as empty")
-    ed.check(other["state_hash"] != first["state_hash"], f"another seed, another run: {first} {other}")
-    await ed.call("edit_particle_effect", scene=s["scene"], entity=s["system"], patch={"seed": 3})
+    # Delay the first spawn so a tick changes the run without changing its particles.
+    await ed.call("edit_particle_effect", scene=s["scene"], entity=s["system"], patch={"seed": 3, "startDelay": 1})
+    try:
+        first = await capture(0)
+        again = await capture(0)
+        ed.check_eq(again["state_hash"], first["state_hash"], "the same seed and time")
+        later = (await ed.call("control_particles", scene=s["scene"], entity=s["system"], action="step", ticks=1))["stats"]
+        ed.check_eq((first["particle_count"], later["particle_count"]), (0, 0), "before the first spawn")
+        ed.check_eq((later["seed"], later["tick_count"]), (first["seed"], first["tick_count"] + 1), "one tick of the same run")
+        ed.check(later["state_hash"] != first["state_hash"], f"the next empty tick: {first} {later}")
+        await ed.call("edit_particle_effect", scene=s["scene"], entity=s["system"], patch={"seed": 4})
+        other = await capture(0)
+        ed.check_eq(other["particle_count"], first["particle_count"], "both as empty")
+        ed.check(other["state_hash"] != first["state_hash"], f"another seed, another run: {first} {other}")
+    finally:
+        await ed.call("edit_particle_effect", scene=s["scene"], entity=s["system"], patch={"seed": 3, "startDelay": 0})
+
 
 async def test_world_budget_setting(ed: Editor):
     """BF23 F3: the project setting reaches the running world's stats, and 0 gives the default back."""

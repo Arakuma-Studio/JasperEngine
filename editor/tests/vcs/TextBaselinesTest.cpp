@@ -11,9 +11,11 @@
 #include "vcs/TextBaselines.h"
 
 #include "jobs/JobSystem.h"
+#include "jobs/Primitives.h"
 
 #include <algorithm>
 #include <atomic>
+#include <vector>
 
 namespace TextBaselinesTest_cpp {
 
@@ -22,13 +24,30 @@ using namespace jasperengine::editor::test;
 
 namespace {
 
-    // Updates the cache until `file` leaves Pending (and None), pumping the service
+    // A channel runs its jobs in submission order, dropping their captures before admitting
+    // the next one. When all slots are ours, earlier baseline jobs have released their reads.
+    struct HeldProcessSlots {
+        jobs::Event release;
+        jobs::Semaphore entered;
+        std::vector<jobs::Task<void>> slots;
+
+        HeldProcessSlots() {
+            jobs::JobChannel& channel = jobs::system().processChannel();
+            for (uint32_t i = 0; i < channel.getCap(); ++i)
+                slots.push_back(channel.submit([this] { entered.release(); release.wait(); }));
+            for (size_t i = 0; i < slots.size(); ++i) entered.acquire();
+        }
+
+        ~HeldProcessSlots() {
+            release.set();
+            for (const auto& task : slots) task.wait();
+        }
+    };
+
     const TextBaseline& textBaselinesSettle(VcsService& service, TextBaselines& baselines, const std::vector<fs::path>& files, const fs::path& file) {
-        pumpUntil(service, [&]() {
-            baselines.update(service, files);
-            const BaselineState state = baselines.get(file).state;
-            return state != BaselineState::Pending && state != BaselineState::None;
-        });
+        baselines.update(service, files);
+        { HeldProcessSlots drained; }
+        baselines.update(service, files);
         return baselines.get(file);
     }
 
@@ -97,17 +116,12 @@ TEST(TextBaselines, GitStates) {
     box.gitOk(repo, {"commit", "-q", "-m", "rename", "--", "old.lua", "renamed.lua"});
     ASSERT_TRUE(refreshed(service));
     textBaselinesSettle(service, baselines, files, files[0]);
-    pumpUntil(service, [&]() { baselines.update(service, files); return false; }, std::chrono::milliseconds(500));
     EXPECT_EQ(baselines.get(files[0]).version, version);
 
     // committing a.lua changes its baseline
     box.gitOk(repo, {"commit", "-q", "-m", "a", "--", "a.lua"});
     ASSERT_TRUE(refreshed(service));
-    pumpUntil(service, [&]() {
-        baselines.update(service, files);
-        const TextBaseline& now = baselines.get(files[0]);
-        return now.lines && (*now.lines)[0] == "local a = 2";
-    });
+    ASSERT_EQ(textBaselinesSettle(service, baselines, files, files[0]).state, BaselineState::Ready);
     EXPECT_EQ((*baselines.get(files[0]).lines)[0], "local a = 2");
     EXPECT_NE(baselines.get(files[0]).version, version);
 
@@ -146,11 +160,12 @@ TEST(TextBaselines, ProviderCallsCounted) {
     ASSERT_EQ(textBaselinesSettle(service, baselines, files, files[1]).state, BaselineState::Ready);
     EXPECT_EQ(blobReads(), 2);
     ASSERT_TRUE(refreshed(service));
-    pumpUntil(service, [&]() { baselines.update(service, files); return false; }, std::chrono::milliseconds(300));
+    textBaselinesSettle(service, baselines, files, files[0]);
     EXPECT_EQ(blobReads(), 2);
 
     service.close();
     for (int i = 0; i < 10; i++) baselines.update(service, files);
+    { HeldProcessSlots drained; }
     EXPECT_EQ(blobReads(), 2);
     EXPECT_EQ(baselines.get(files[0]).state, BaselineState::None);
 }
@@ -169,16 +184,13 @@ TEST(TextBaselines, AdoptsAReadItsJobHasReleased) {
     TextBaselines baselines;
     const std::vector<fs::path> files = {repo / "a.lua"};
     std::atomic<bool> read{false};
-    baselines.update(service, files, [&]() { read = true; });
-    ASSERT_EQ(baselines.get(files[0]).state, BaselineState::Pending);
-    // the job's closure, and its reference to the read, are destroyed before the channel counts it done
-    jobs::JobChannel& channel = jobs::system().processChannel();
-    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (!(read && channel.getRunning() == 0 && channel.getQueued() == 0) && std::chrono::steady_clock::now() < end) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    {
+        HeldProcessSlots occupied;
+        baselines.update(service, files, [&]() { read = true; });
+        EXPECT_EQ(baselines.get(files[0]).state, BaselineState::Pending);
     }
+    { HeldProcessSlots drained; }
     ASSERT_TRUE(read);
-    ASSERT_EQ(channel.getRunning(), 0u);
     baselines.update(service, files);
     const TextBaseline& adopted = baselines.get(files[0]);
     ASSERT_EQ(adopted.state, BaselineState::Ready) << adopted.error;

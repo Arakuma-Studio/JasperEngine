@@ -14,8 +14,8 @@ import json
 import shutil
 import sys
 import tempfile
-import time
 import unittest
+from unittest.mock import patch
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -172,9 +172,10 @@ class Files(unittest.TestCase):
 
     def test_since(self):
         history = self.tmp / "shadow.jsonl"
-        code, out = self.run_main("since", "--history", str(history), "--days", "3")
+        with patch.object(sh.time, "time", return_value=4 * 86400 + 3661):
+            code, out = self.run_main("since", "--history", str(history), "--days", "3")
         self.assertEqual(code, 0)
-        self.assertLess(abs(time.time() - 3 * 86400 - time.mktime(time.strptime(out.strip(), "%Y-%m-%dT%H:%M:%SZ")) + time.timezone), 120)
+        self.assertEqual(out.strip(), "1970-01-02T01:01:01Z")
         history.write_text(json.dumps({"run": "1", "time": 86400.0 * 365}) + "\n")
         code, out = self.run_main("since", "--history", str(history))
         # (a day before the newest record: a run that ended after it started earlier; merge drops repeats)

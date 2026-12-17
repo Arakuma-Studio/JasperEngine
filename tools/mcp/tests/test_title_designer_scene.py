@@ -4,7 +4,6 @@ Renderer showing the file (one step "Create Title Art (<name>)"), and a Title Ar
 Title Designer opens the title In Context, its scene behind it and its screen rectangle found.
 """
 
-import asyncio
 from pathlib import Path
 
 import harness
@@ -13,7 +12,6 @@ from ui_input import Ui
 
 CI = True
 EDITOR = {"create": True, "name": "Title Designer Scene", "xvfb": "harness"}
-TIMEOUT = 600
 
 S: dict = {}
 
@@ -107,7 +105,6 @@ async def test_open_in_context(ed: Editor):
         state = (await focus(ed))["state"]
         if state.get("in_context", {}).get("snapshot"):
             break
-        await asyncio.sleep(0.5)
     ed.check_eq(state.get("path"), path, "the renderer's document is open")
     ed.check_eq(state.get("background"), "in_context", "In Context")
     context = state.get("in_context", {})

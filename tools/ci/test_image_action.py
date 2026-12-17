@@ -9,6 +9,7 @@ is logged, so nothing is pulled or built.
 
 from __future__ import annotations
 
+import functools
 import os
 import subprocess
 import tempfile
@@ -41,6 +42,7 @@ esac
 '''
 
 
+@functools.cache
 def tag(target: str) -> str:
     return subprocess.run(["tools/build.sh", "image-tag", target], cwd=ROOT, capture_output=True, text=True,
                           check=True).stdout.strip()
@@ -125,6 +127,7 @@ class ImageAction(unittest.TestCase):
         result, calls = self.run_script("web", registry=[])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("is not in the registry; building it", result.stderr)
+        self.assertEqual(len([c for c in calls if c.startswith("docker pull")]), 1, calls)
         builds = self.builds(calls)
         self.assertEqual(len(builds), 1, calls)
         self.assertIn(f"--cache-from type=registry,ref={REGISTRY}/jasperengine-web-build:buildcache", builds[0])
@@ -148,10 +151,6 @@ class ImageAction(unittest.TestCase):
             self.assertEqual(any(c.startswith("docker buildx create") for c in calls), own, (driver, calls))
             # the registry's layer cache either way: images.yml builds on GitHub's runners
             self.assertIn(f"--cache-from type=registry,ref={REGISTRY}/jasperengine-web-build:buildcache", builds[0])
-
-    def test_a_missing_tag_is_asked_for_once(self) -> None:
-        _, calls = self.run_script("web", registry=[])
-        self.assertEqual(len([c for c in calls if c.startswith("docker pull")]), 1, calls)
 
     def test_a_network_error_is_tried_again(self) -> None:
         result, calls = self.run_script("linux", registry=[], flaky=True)

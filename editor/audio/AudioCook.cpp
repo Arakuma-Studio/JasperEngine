@@ -285,17 +285,6 @@ unsigned int AudioCook::OptimizeMeter::pick(bool music) {
     return rate;
 }
 
-double AudioCook::OptimizeMeter::strongestDb() const {
-    return strongest > 0.0 ? 10.0 * std::log10(strongest) : -400.0;
-}
-
-double AudioCook::OptimizeMeter::aboveDb(unsigned int at) const {
-    for (size_t r = 0; r < candidates.size(); r++) {
-        if (candidates[r] == at) return above[r] > 0.0 ? 10.0 * std::log10(above[r]) : -400.0;
-    }
-    return -400.0;
-}
-
 // ---- one clip
 
 AudioCook::Result AudioCook::cook(const std::string& source, const Options& options, const std::function<bool()>& cancelled) {

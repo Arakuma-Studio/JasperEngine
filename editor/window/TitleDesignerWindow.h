@@ -513,7 +513,6 @@ namespace jasperengine::editor {
         // test hooks
         std::function<double()> clockOverride;
         std::function<int()> systemCjkOverride;     // -1 unknown, 0 none, 1 found
-        bool commitPerFrameForTesting = false;
 
         double now() const;
         void openFirstTime();

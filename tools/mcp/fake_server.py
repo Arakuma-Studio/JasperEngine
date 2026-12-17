@@ -24,7 +24,7 @@ import signal
 import struct
 import subprocess
 import sys
-import time
+import threading
 import zlib
 from pathlib import Path
 
@@ -217,9 +217,11 @@ def build(args: argparse.Namespace) -> MCPServer:
             os.kill(os.getpid(), signal.SIGSEGV)
         if how == "close_stdout" and PROTO_FD is not None:
             os.close(PROTO_FD)
-            time.sleep(3600)
+            threading.Event().wait()
         if how == "hang":
-            time.sleep(3600)
+            if started := os.environ.get("FAKE_HANG_STARTED"):
+                Path(started).write_text("ready")
+            threading.Event().wait()
         raise ToolError(f"unknown how {how!r}: exit, signal, crash, close_stdout or hang")
 
     @server.tool(description="Always fails, with a message that says how to fix the call.")
@@ -279,16 +281,41 @@ def main() -> None:
             os.environ["DISPLAY"] = disp
             log(f"started Xvfb on {disp}")
 
-    # FAKE_SLOW_EXIT=<seconds> (harness self-test): like an editor busy in a long draw as its client closes,
-    # it ends <seconds> after its stdin does, a SIGTERM meanwhile only asking it to stop; its display (a
-    # stand-in child in its process group, as the editor's Xvfb is) must outlive it: editor.log says
-    slow_exit = float(os.environ.get("FAKE_SLOW_EXIT") or 0)
+    # FAKE_SLOW_EXIT: a busy editor stays alive until the harness asks it to stop. Its
+    # display (a child in its process group, like Xvfb) has to outlive it.
+    slow_exit = os.environ.get("FAKE_SLOW_EXIT")
     if slow_exit:
-        display = subprocess.Popen(["sleep", "600"], preexec_fn=die_with_parent)
-        signal.signal(signal.SIGTERM, lambda *_: log("SIGTERM: stopping after the draw"))
+        display = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, preexec_fn=die_with_parent)
+        stopped = threading.Event()
+
+        def request_stop(*_):
+            log("SIGTERM: stopping after the draw")
+            stopped.set()
+
+        signal.signal(signal.SIGTERM, request_stop)
 
     server = build(args)
-    port = args.http_port or args.mcp_port
+    port = args.http_port if args.http_port is not None else args.mcp_port
+    if port == 0:
+        # Tell the client the chosen port only once connections can queue, even on a busy runner.
+        import asyncio
+        import socket
+        from unittest.mock import patch
+
+        async def serve():
+            loop = asyncio.get_running_loop()
+            create_server = loop.create_server
+
+            async def announce(*args, **kwargs):
+                listener = await create_server(*args, **kwargs)
+                print(next(s.getsockname()[1] for s in listener.sockets if s.family == socket.AF_INET), flush=True)
+                return listener
+
+            with patch.object(loop, "create_server", announce):
+                await server.run_streamable_http_async(port=0)
+
+        asyncio.run(serve())
+        return
     log(f"serving {'http :' + str(port) if port else 'stdio'}; project={args.project or args.create}")
     if port:
         import anyio
@@ -332,7 +359,7 @@ def main() -> None:
         signal.signal(signal.SIGSEGV, signal.SIG_DFL)
         os.kill(os.getpid(), signal.SIGABRT if exit_crash == "display" else signal.SIGSEGV)
     if slow_exit:
-        time.sleep(slow_exit)
+        stopped.wait()
         with open("editor.log", "a") as editor_log:
             editor_log.write(f"fake editor log: display alive at exit: {display.poll() is None}\n")
 

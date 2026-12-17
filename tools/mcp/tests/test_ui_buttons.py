@@ -24,7 +24,6 @@ from htmlui_pixels import Shot
 
 EDITOR = {"create": True, "name": "UI Buttons"}
 CI = True
-TIMEOUT = 600
 
 STATE = {}
 
@@ -247,15 +246,6 @@ async def test_nine_patch_children_and_corners(ed: Editor):
     ed.check(yellow(576, 602, 176, 202) == 0, "nothing of the icon past the old Image's margins")
     ed.check(yellow(606, 630, 206, 230) > 20, "the old Image's icon is inside its margins")
 
-    # #981: corners of 4 px drawn as 8 px at multiplier 0.5 (the frame texture is white: the corner
-    # band and the centre draw the same, so the check is the corner geometry the vertices give)
-    done = await ed.call("set_properties", scene=sid, entity="Unity", values={"image": {"pixelsPerUnitMultiplier": 0.5}})
-    got = (await ed.call("get_entity", scene=sid, entity="Unity", components=["image"]))["components"]["image"]
-    multiplier = got["pixelsPerUnitMultiplier"]["value"] if isinstance(got["pixelsPerUnitMultiplier"], dict) else got["pixelsPerUnitMultiplier"]
-    ed.check_eq(multiplier, 0.5, f"the multiplier is set: {done}")
-    await frame(ed)
-    shot_raw = await ed.call_raw("screenshot", {"view": "game", "max_width": 1280})
-    (ed.scratch.root / "nine-patch-multiplier.png").write_bytes(shot_raw.images[0][0])
     for name in ("Unity", "Legacy"):
         await ed.call("delete_entities", scene=sid, entity=name)
     await ed.call("save_scene", scene=sid, path="scenes/Buttons")

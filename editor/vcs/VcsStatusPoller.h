@@ -48,10 +48,9 @@ namespace jasperengine::editor::vcs {
         // Seconds between polls; a non-positive value restores the default. From the next wait.
         void setIntervalSeconds(int seconds);
         int getIntervalSeconds() const { return intervalSeconds.load(); }
-        // Tests: the interval in milliseconds (below a second)
-        void setIntervalMilliseconds(int milliseconds);
 
     private:
+        friend struct VcsStatusPollerTestAccess;
         void run();
         void pollOnce();
         // Blocks until the interval elapses, wake() is called or stop() begins; true when a
@@ -63,7 +62,6 @@ namespace jasperengine::editor::vcs {
         PollFunction poll;
         std::atomic<bool> stopping{false};
         std::atomic<int> intervalSeconds{kDefaultIntervalSeconds};
-        std::atomic<int> intervalMilliseconds{0};
         std::mutex mutex;
         std::condition_variable wakeCondition;
         bool wakeRequested = false;   // guarded by mutex

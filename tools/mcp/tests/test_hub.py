@@ -20,13 +20,13 @@ import json
 import os
 import subprocess
 import tempfile
-import time
 import zipfile
 from pathlib import Path
 
 import harness
 import yaml
 from harness import Editor, free_port, wait_for_port
+from job_result import wait_build, wait_job
 
 CI = True
 # the 3D template's Desktop compile: a fixed compile-tree path and ccache (harness.compile_env)
@@ -121,31 +121,24 @@ async def test_create_from_templates(ed: Editor):
                 values = (await ed.call("eval_lua", code=SCRIPT_PROBES[template]))["values"]
                 ed.check(values == [True], f"{template}: {values}")
             if template == "3d":
+                await ed.call("play", action="set", render=False)
                 a = (await ed.call("get_runtime_entity", entity="Cube"))
                 await ed.call("wait", frames=30)
                 b = (await ed.call("get_runtime_entity", entity="Cube"))
                 ed.check(harness.find_key(a, "rotation") != harness.find_key(b, "rotation"), "the Rotator turns the cube")
         finally:
-            await ed.call("play", action="stop")
+            await ed.call("play", action="stop", render=True)
         if template == "3d" and os.environ.get("JASPER_SLOW_BUILD") == "1":
-            # a job (the first build compiles the engine): polled until it ends
-            r = await ed.call("build_project", mode="desktop", output_dir=str(ed.scratch.root / "export-3d-desktop"),
-                              build_jobs=3, wait=False)
-            job = r
-            deadline = time.monotonic() + 3600
+            cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+            job = await ed.call("build_project", mode="desktop", output_dir=str(ed.scratch.root / "export-3d-desktop"),
+                                build_jobs=3, timeout_seconds=30)
             try:
-                while job.get("status") == "running" and time.monotonic() < deadline:
-                    await asyncio.sleep(5)
-                    job = await ed.call("get_job", job_id=r["job_id"])
+                job = await wait_build(ed, job, cursor)
             finally:
-                # a build past the deadline (or a poll that failed) is stopped: the file's later tests
-                # switch projects, which the editor refuses while a build runs
-                if job.get("status") == "running":
-                    await ed.call("cancel_job", job_id=r["job_id"])
-                    stop = time.monotonic() + 300
-                    while job.get("status") == "running" and time.monotonic() < stop:
-                        await asyncio.sleep(2)
-                        job = await ed.call("get_job", job_id=r["job_id"])
+                # The editor refuses the next project switch while a build is still running.
+                if job.get("status") in ("running", "pending"):
+                    cancelled = await ed.call("cancel_job", job_id=job["job_id"])
+                    await wait_job(ed, cancelled)
             ed.check(job.get("status") == "succeeded" and not job.get("result", {}).get("errors"),
                      f"3d desktop build: {json.dumps(job)[:600]}")
     await ed.check_error("create_project", {"path": str(root / "Bad"), "template": "nope"}, contains="list_project_templates")
@@ -249,14 +242,10 @@ class GuiEditor:
 
 async def hub_showing(ed: Editor) -> bool:
     """The project tools refuse while the hub shows over no project."""
-    for _ in range(100):
-        r = await ed.call_raw("get_scene_tree", {})
-        if not r.is_error:
-            return False
-        if "No project is open" in r.text:
-            return True
-        await asyncio.sleep(0.3)   # the editor still starting
-    raise harness.TestFailure(f"neither the hub nor a project: {r.text}")
+    # Tool calls queued during startup run once the project or hub is ready.
+    r = await ed.call_raw("get_scene_tree", {})
+    ed.check(not r.is_error or "No project is open" in r.text, f"neither the hub nor a project: {r.text}")
+    return r.is_error
 
 
 async def test_hub_conditions(ed: Editor):

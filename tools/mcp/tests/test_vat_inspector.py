@@ -22,12 +22,9 @@ when set (else the scratch directory).
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import shutil
-import subprocess
-import time
 from pathlib import Path
 
 import ui_input
@@ -44,62 +41,32 @@ S: dict = {}
 class Ui:
     def __init__(self, ed: Editor):
         self.ed = ed
-        self.env = dict(os.environ, DISPLAY=ed._xvfb.display)
-
-    def xdo(self, *args: str) -> str:
-        return subprocess.run(["xdotool", *args], env=self.env, capture_output=True, text=True, timeout=20).stdout
+        self.input = ui_input.for_editor(ed)
 
     async def click(self, x: float, y: float):
-        self.xdo("mousemove", str(int(x)), str(int(y)))
-        await asyncio.sleep(0.3)
-        self.xdo("click", "1")
-        await asyncio.sleep(0.6)
+        await self.input.click(self.input.at((x, y)))
 
     async def drag(self, start, end, steps: int = 12):
-        self.xdo("mousemove", str(int(start[0])), str(int(start[1])))
-        await asyncio.sleep(0.3)
-        self.xdo("mousedown", "1")
-        await asyncio.sleep(0.2)
-        for i in range(1, steps + 1):
-            x = start[0] + (end[0] - start[0]) * i / steps
-            y = start[1] + (end[1] - start[1]) * i / steps
-            self.xdo("mousemove", str(int(x)), str(int(y)))
-            await asyncio.sleep(0.08)
-        await asyncio.sleep(0.3)
-        self.xdo("mouseup", "1")
-        await asyncio.sleep(0.6)
+        await self.input.drag(self.input.at(start), self.input.at(end), steps=steps)
 
     async def type_text(self, text: str):
-        self.xdo("key", "ctrl+a")
-        await asyncio.sleep(0.1)
-        self.xdo("type", "--delay", "40", text)
-        await asyncio.sleep(0.2)
-        self.xdo("key", "Return")
-        await asyncio.sleep(0.5)
-
-    async def wheel(self, at, down: bool, notches: int):
-        self.xdo("mousemove", str(int(at[0])), str(int(at[1])))
-        await asyncio.sleep(0.2)
-        for _ in range(notches):
-            self.xdo("click", "5" if down else "4")
-        await asyncio.sleep(0.3)
+        await self.input.key("ctrl+a")
+        await self.input.type(text)
+        await self.input.key("Return")
 
     async def frames(self, n: int = 3):
-        # find_ui_item answers two frames later; wait is refused under Create Crowd, a modal (S69)
-        for _ in range((n + 1) // 2):
-            await self.ed.call("find_ui_item", label="##frame pacer")
+        await self.input.frames(n)
 
     def state(self) -> tuple[dict, list[float]]:
         """The UI probe's widgets and the Inspector's scroll [y, max_y] of the last frame"""
         probe = self.ed.ui_probe_state()
         return probe.get("items", {}), probe.get("scroll", {}).get("inspector", [0.0, 0.0])
 
-    async def settled(self, limit: float = 30.0) -> tuple[dict, list[float]]:
+    async def settled(self) -> tuple[dict, list[float]]:
         """The widgets and scroll once three polls in a row (2 frames apart) agree: the layout is done
         and the last wheel notch applied"""
         last, same = None, 0
-        deadline = time.monotonic() + limit
-        while time.monotonic() < deadline:
+        for _ in range(60):
             await self.frames(2)
             now = self.state()
             same = same + 1 if now == last else 0
@@ -108,27 +75,20 @@ class Ui:
             last = now
         self.ed.fail(f"the Inspector never settles: {last}")
 
-    async def notch(self, at, down: bool, scroll: list[float], notches: int = 1, until=None,
-                    limit: float = 30.0, tries: int = 3, effect_frames: int = 40) -> tuple[dict, list[float]]:
-        """Wheel notches, then the state once the Inspector's scroll has moved (or until(scroll) holds).
+    async def notch(self, at, down: bool, scroll: list[float], notches: int = 1,
+                    tries: int = 3, effect_frames: int = 40) -> tuple[dict, list[float]]:
+        """Wheel notches, then the state once the Inspector's scroll has moved.
         xdotool's notches reach the editor some frames later (more under load): waited for, never
         assumed applied. A loaded host can also lose them (merge group 3f7fe13): they are sent again,
         `tries` sends at most, each only after `effect_frames` editor frames without the scroll moving,
         so a late notch is waited for rather than doubled. A late one landing with its resend moves the
         scroll one step further; the state returned is the real one, which reveal() goes on from."""
-        moved = until if until else (lambda now: now[0] != scroll[0])
-        deadline = time.monotonic() + limit
-        sent = 0
-        while sent < tries and time.monotonic() < deadline:
-            # (wheel() moves the pointer onto `at` first)
-            await self.wheel(at, down, notches)
-            sent += 1
+        for sent in range(1, tries + 1):
+            await self.input.wheel(self.input.at(at), notches if down else -notches)
             for _ in range(max(1, effect_frames // 2)):
                 await self.frames(2)
-                if moved(self.state()[1]):
+                if self.state()[1][0] != scroll[0]:
                     return await self.settled()
-                if time.monotonic() >= deadline:
-                    break
             if sent < tries:
                 print(f"test_vat_inspector: {notches} wheel notch(es) not taken (a loaded host?), sent again", flush=True)
         self.ed.fail(f"{notches} wheel notch(es) {'down' if down else 'up'} never scrolled the Inspector from {scroll} "
@@ -139,12 +99,15 @@ class Ui:
         near as the Inspector scrolls (its scroll at the end), once the layout has settled. top: from
         the Inspector's top when `name` is not drawn."""
         await self.frames()
-        panel = await self.ed.ui_rect("inspector")
-        self.ed.check(panel, "the inspector is drawn")
+        panel = await self.input.wait_probe("inspector")
         at = ((panel[0] + panel[2]) / 2, (panel[1] + panel[3]) / 2)
         items, scroll = await self.settled()
-        if top and name not in items and scroll[0] > 0:
-            items, scroll = await self.notch(at, False, scroll, notches=80, until=lambda s: s[0] <= 0)
+        if top and name not in items:
+            for _ in range(20):
+                if scroll[0] <= 0:
+                    break
+                items, scroll = await self.notch(at, False, scroll, notches=4)
+            self.ed.check(scroll[0] <= 0, f"the Inspector reaches the top: {scroll}")
         seen = False
         for _ in range(200):
             rect = items.get(name)
@@ -166,7 +129,7 @@ class Ui:
 
     async def project_file(self, name: str, folders=("assets", "vat")) -> list[float]:
         """The Project window's entry `name` of assets/vat (opening the folders by double-click)"""
-        await ui_input.for_editor(self.ed).focus_window("project")
+        await self.input.focus_window("project")
         for _ in range(12):
             await self.frames(4)
             items = self.ed.ui_items()
@@ -175,8 +138,8 @@ class Ui:
                 return rect
             for folder in reversed(folders):
                 if "project.file." + folder in items:
-                    await ui_input.for_editor(self.ed).double_click(center(items["project.file." + folder]),
-                                                                     until=ui_input.project_folder_open(self.ed, folder))
+                    await self.input.double_click(self.input.at(center(items["project.file." + folder])),
+                                                  until=ui_input.project_folder_open(self.ed, folder))
                     break
         self.ed.fail(f"the Project window never lists {name}: {sorted(self.ed.ui_items())}")
 
@@ -188,9 +151,7 @@ def center(rect):
 async def shot(ed: Editor, name: str):
     shots = Path(os.environ["JASPER_SHOTS_DIR"]) if os.environ.get("JASPER_SHOTS_DIR") else ed.scratch.root / "shots"
     shots.mkdir(parents=True, exist_ok=True)
-    # find_ui_item answers two frames later; wait is refused under Create Crowd, a modal (S69)
-    for _ in range(2):
-        await ed.call("find_ui_item", label="##frame pacer")
+    await ui_input.frames(ed, 4)
     await ed.screenshot("editor", path=str(shots / f"{name}.png"), max_width=1600)
 
 
@@ -207,7 +168,7 @@ def vat_text(ed: Editor, name: str = "quad.vat") -> dict:
     return json.loads((ed.project / "assets" / "vat" / name).read_text())
 
 
-async def test_setup(ed: Editor):
+async def test_generated_badge_and_drop_into_the_scene(ed: Editor):
     if not shutil.which("xdotool"):
         ed.fail("xdotool is needed for the real-input UI tests (apt install xdotool)")
     # the project is made after initialize: a folder written into it first races its creation
@@ -220,23 +181,20 @@ async def test_setup(ed: Editor):
     shutil.copyfile(FIXTURE / "quad.vat.glb", vat / "plain.glb")
     await ed.call("sync_files")
     await ed.call("create_scene", name="Crowds", type="3d")
-    await ed.call("wait", frames=10)
 
-
-async def test_generated_badge_and_drop_into_the_scene(ed: Editor):
     ui = Ui(ed)
     await ui.project_file("quad.vat.glb")
-    badge = await ed.ui_rect("project.generated.quad.vat.glb")
+    badge = await ui.input.wait_probe("project.generated.quad.vat.glb")
     ed.check(badge, f"the .vat.glb shows the generated badge: {sorted(ed.ui_items())}")
-    ed.check("project.generated.plain.glb" not in ed.ui_items(), "a plain model has no badge")
-    ed.check("project.generated.quad.vat" not in ed.ui_items(), "the .vat itself is not generated")
+    ed.check(not ui_input.probe_drawn(ed, "project.generated.plain.glb"), "a plain model has no badge")
+    ed.check(not ui_input.probe_drawn(ed, "project.generated.quad.vat"), "the .vat itself is not generated")
     await shot(ed, "01-project-badge")
 
     # drag the .vat into the Scene view: one GameObject, one scene step
     source = await ui.project_file("quad.vat")
     await ed.call("focus_window", window="scene")
     await ui.frames(5)
-    view = await ed.ui_rect("scene.view")
+    view = await ui.input.wait_probe("scene.view")
     ed.check(view, f"the Scene view is drawn: {sorted(ed.ui_items())}")
     source = await ui.project_file("quad.vat")
     await ui.drag(center(source), center(view))
@@ -282,7 +240,6 @@ async def test_animator_section_preview_and_scrub(ed: Editor):
     await ui.frames(10)
     first = await lua(ed, 'local va = object("quad"):getVertexAnimator(); return va.preview, va.time')
     ed.check_eq(first[0], True, "Preview on")
-    await asyncio.sleep(0.5)
     await ui.frames(10)
     second = await lua(ed, 'return object("quad"):getVertexAnimator().time')
     ed.check(second[0] != first[1], f"the preview plays: {first} then {second}")
@@ -318,7 +275,7 @@ async def test_animator_section_preview_and_scrub(ed: Editor):
     # the clip dropdown: Idle as the default clip, one scene step
     rect = await ui.reveal("vat.clip")
     await ui.click(*center(rect))
-    option = await ed.ui_rect("vat.clip.option.Idle")
+    option = await ui.input.wait_probe("vat.clip.option.Idle")
     ed.check(option, f"the dropdown lists Idle: {sorted(ed.ui_items())}")
     await ui.click(*center(option))
     await ui.frames(5)
@@ -384,7 +341,7 @@ async def test_vat_asset_view(ed: Editor):
 
     # a clip renamed by typing
     rect = await ui.reveal("vatAsset.clip.1.name")
-    ed.check(await ui_input.for_editor(ed).double_click(center(rect), until=lambda: ui_input.text_input_active(ed)),
+    ed.check(await ui.input.double_click(ui.input.at(center(rect)), until=lambda: ui_input.text_input_active(ed)),
              "the double click opens the name's text input")
     await ui.type_text("Rest")
     await ui.frames(5)
@@ -410,7 +367,7 @@ async def test_vat_asset_view(ed: Editor):
     rect = await ui.reveal("vatAsset.rebake")
     await ui.click(*center(rect))
     await ui.frames(10)
-    ed.check(await ed.ui_rect("vatbaker.source"), f"Rebake opened the baker: {sorted(ed.ui_items())[:60]}")
+    ed.check(await ui.input.wait_probe("vatbaker.source"), f"Rebake opened the baker: {sorted(ed.ui_items())[:60]}")
     ed.check_eq((ed.project / "assets" / "vat" / "quad.vat").read_text(), before, "a Rebake whose source is missing writes nothing")
     # Open in Baker opens it too (the recipe loaded)
     rect = await ui.project_file("quad.vat")
@@ -418,7 +375,7 @@ async def test_vat_asset_view(ed: Editor):
     rect = await ui.reveal("vatAsset.openBaker")
     await ui.click(*center(rect))
     await ui.frames(10)
-    ed.check(await ed.ui_rect("vatbaker.source"), f"Open in Baker opened the baker: {sorted(ed.ui_items())[:60]}")
+    ed.check(await ui.input.wait_probe("vatbaker.source"), f"Open in Baker opened the baker: {sorted(ed.ui_items())[:60]}")
 
 
 async def test_create_crowd(ed: Editor):
@@ -427,7 +384,7 @@ async def test_create_crowd(ed: Editor):
     await ui.click(*center(rect))
     rect = await ui.reveal("vatAsset.createCrowd")
     await ui.click(*center(rect))
-    create = await ed.ui_rect("crowd.create")
+    create = await ui.input.wait_probe("crowd.create")
     ed.check(create, f"the Create Crowd dialog: {sorted(ed.ui_items())}")
     await shot(ed, "08-create-crowd")
     await ui.click(*center(create))
@@ -451,7 +408,7 @@ async def test_create_crowd_short_of_its_count_asks_first(ed: Editor):
     await ui.click(*center(rect))
     rect = await ui.reveal("vatAsset.createCrowd")
     await ui.click(*center(rect))
-    ed.check(await ed.ui_rect("crowd.create"), f"the Create Crowd dialog: {sorted(ed.ui_items())}")
+    ed.check(await ui.input.wait_probe("crowd.create"), f"the Create Crowd dialog: {sorted(ed.ui_items())}")
     short = "of 500 fit: the minimum spacing 1.3 m leaves no room for"
     try:
         await ed.call("respond_dialog", values={"count": 500, "width": 36, "depth": 36, "min_spacing": 1.3})
@@ -504,7 +461,6 @@ async def test_move_and_delete_keep_the_pair(ed: Editor):
 async def test_outside_edit_is_reported(ed: Editor):
     path = ed.project / "assets" / "vat" / "quad.vat"
     good = path.read_text()
-    time.sleep(0.05)
     path.write_text('{\n  "format": "jasperengine.vat",\n  oops\n}\n')
     r = await ed.call_raw("editor_status")
     ext = (r.structured if isinstance(r.structured, dict) else {}).get("external_changes") or {}
@@ -512,7 +468,6 @@ async def test_outside_edit_is_reported(ed: Editor):
     ed.check(found, f"the broken .vat is reported: {ext}")
     ed.check("Not a valid Vertex Animation" in found[0].get("message", ""), f"message: {found[0]}")
     ed.check_eq(found[0].get("line"), 3, f"line: {found[0]}")
-    time.sleep(0.05)
     path.write_text(good)
     # the watcher's batch of the broken write may still be on its way (read before the fix was
     # written): the next reports, as soon as they have the fixed file, have no problem for it
@@ -523,7 +478,6 @@ async def test_outside_edit_is_reported(ed: Editor):
         reports.append(ext)
         if not [p for p in ext.get("problems", []) if p.get("path") == "assets/vat/quad.vat"]:
             break
-        await asyncio.sleep(0.25)
     ed.check(not [p for p in reports[-1].get("problems", []) if p.get("path") == "assets/vat/quad.vat"], f"fixed: {reports}")
     error = await lua(ed, 'return object("quad"):getVertexAnimator():getLoadError()')
     ed.check_eq(error[0], "", "the animator plays the fixed file")

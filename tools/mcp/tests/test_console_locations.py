@@ -7,7 +7,6 @@ target "preferred" runs the command with {file}:{line} as ONE argument even when
 spaces. (The C++ compile-error location is checked in test_script_status.py.)
 """
 
-import asyncio
 import os
 import stat
 
@@ -16,7 +15,6 @@ from harness import Editor
 CI = True
 EDITOR = {"create": True, "name": "Console Locations CI"}
 
-TIMEOUT = 600
 
 FAULTY = """local Faulty = {}
 
@@ -92,9 +90,9 @@ async def test_custom_external_editor_gets_whole_paths(ed: Editor):
         opened = await ed.call("code_editor", action="open", path=target, line=1, target="preferred")
         ed.check_eq(opened["opened_in"], "custom", "the external editor")
         for _ in range(50):
-            if out.exists() and out.read_text().strip():
+            if out.exists() and len(out.read_text().splitlines()) >= 2:
                 break
-            await asyncio.sleep(0.1)
+            await ed.call("wait", frames=2)
         ed.check(out.exists(), "the custom command ran")
         args = out.read_text().splitlines()
         ed.check_eq(len(args), 2, f"two arguments: {args}")

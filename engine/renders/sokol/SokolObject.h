@@ -466,7 +466,6 @@ namespace jasperengine{
     private:
         sg_bindings bindingsFor(ShaderData& target, ShaderData* current, const SokolObject* predicted) const;
     public:
-        static uint32_t getWarmBackstopDrawCount();
         bool isDrawWaiting() const;
         bool isViewDrawn() const;
         static uint32_t getWaitingDrawCount();

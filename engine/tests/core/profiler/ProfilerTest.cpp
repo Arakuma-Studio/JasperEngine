@@ -179,13 +179,12 @@ TEST_F(Profiler, WorkerThreadsAppear){
         GTEST_SKIP() << "single-thread mode: no workers";
     // The caller runs units too and closes the run once it has claimed the last one, so which
     // workers get a unit is up to how fast they wake: the caller and one worker could run them all.
-    // Each unit holds until that many workers have one; the deadline only guards against a hang.
+    // Each unit holds until that many workers have one.
     const size_t wanted = std::min<size_t>(2, (size_t)system.getWorkerCount());
     const std::thread::id caller = std::this_thread::get_id();
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     std::mutex mutex;
     std::set<std::thread::id> workers;
-    std::atomic<bool> enoughWorkers{false};
+    jobs::Event enoughWorkers;
     std::atomic<int> done{0};
     system.parallelFor(8, [&](size_t){
         JE_PROFILE_SCOPE("TestJobWork");
@@ -193,14 +192,16 @@ TEST_F(Profiler, WorkerThreadsAppear){
             std::lock_guard<std::mutex> lock(mutex);
             workers.insert(std::this_thread::get_id());
             if (workers.size() >= wanted)
-                enoughWorkers = true;
+                enoughWorkers.set();
         }
-        while (!enoughWorkers && std::chrono::steady_clock::now() < deadline)
-            std::this_thread::yield();
+        if (!enoughWorkers.waitFor(30000.0)){
+            enoughWorkers.set();
+            ADD_FAILURE() << "fewer than " << wanted << " workers ran a unit in 30 s";
+        }
         done++;
     });
     nextFrame();
-    ASSERT_TRUE(enoughWorkers) << "fewer than " << wanted << " workers ran a unit in 30 s";
+    ASSERT_GE(workers.size(), wanted);
     EXPECT_EQ(done.load(), 8);
     const profiler::Frame* frame = lastFrame();
     ASSERT_TRUE(frame);
@@ -374,8 +375,10 @@ TEST_F(Profiler, GcAllocSplitsWithItsScope){
 // AC2: what was allocated while the profiler was off goes nowhere
 TEST_F(Profiler, GcAllocNotRecordedWhileOff){
     profiler::setEnabled(false);
+    const auto count = profiler::frameCount();
     profiler::noteAlloc(1000, true);            // a caller that raced the flag
     nextFrame();
+    EXPECT_EQ(profiler::frameCount(), count);
     profiler::setEnabled(true);
     nextFrame();
     {
@@ -550,6 +553,7 @@ TEST_F(Profiler, CommandLineCaptureWritesItsFile){
         nextFrame();
         profiler::engineFrameEnd(false);   // loading: nothing yet
     }
+    EXPECT_EQ(profiler::activeCapture(), 0u) << "loading frames must stay out of the capture";
     EXPECT_FALSE(std::filesystem::exists(path));
     for (int frame = 0; frame < 20 && !std::filesystem::exists(path); frame++){
         {

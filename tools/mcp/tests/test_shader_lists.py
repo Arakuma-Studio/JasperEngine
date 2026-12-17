@@ -6,17 +6,16 @@ scene does (S103 AC12's export parity), and one with its scenes closed ships the
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import re
 import shutil
 import tempfile
-import time
 from pathlib import Path
 
 from harness import REPO, Editor, over_budget
-from shader_lists import build_info, check_lists_match, exported, finish_job, generated, listed
+from job_result import job_reply, wait_job
+from shader_lists import build_info, check_lists_match, exported, generated, listed
 
 CI = True
 TIMEOUT = 2400
@@ -88,13 +87,13 @@ async def stale_project() -> Path:
     return _stale
 
 
-async def cache_written(ed: Editor, deadline: float = 60.0) -> None:
-    """The write is off the main thread: until the file holds the closed scenes; the deadline only guards a hang."""
+async def cache_written(ed: Editor) -> None:
     file = ed.project / CACHE
-    end = time.monotonic() + deadline
-    while not (file.exists() and "scenes/Flat.scene" in file.read_text()):
-        ed.check(time.monotonic() < end, f"{file} was not written")
-        await asyncio.sleep(0.05)
+    for _ in range(300):
+        if file.exists() and "scenes/Flat.scene" in file.read_text():
+            return
+        await ed.call("wait", frames=2)
+    ed.fail(f"{file} was not written")
 
 
 async def test_stale_closed_scenes_match_an_export():
@@ -129,9 +128,8 @@ async def test_overrides_and_warmup_are_in_every_list():
         excluded = next(s for s in info["shaders"] if s["shader"].startswith("mesh_"))
         out = ed.scratch.root / "excluded"
         r = await ed.call("build_project", mode="source", output_dir=str(out), backends=["opengl"], overwrite=True,
-                          shaders={"exclude": [excluded["key"]]}, timeout_seconds=1800)
-        if r["status"] == "running":
-            r = await finish_job(ed, r["job_id"])
+                          shaders={"exclude": [excluded["key"]]})
+        r = await wait_job(ed, r)
         ed.check_eq(r["status"], "succeeded", f"{r}")
         info = await build_info(ed)
         ed.check_eq(sorted(listed(info) ^ ((names | added) - {excluded["shader"]})), [], "the exclusion left the list")
@@ -201,17 +199,20 @@ async def test_unchanged_project_answers_from_the_cache():
 async def test_the_reply_does_not_wait_for_the_cache_write():
     """R3: writing the cache ends in an fsync, which a slow disk makes hundreds of milliseconds: the
     reply comes first. The hold keeps the write pending, so this needs no timing."""
-    hold = Path(tempfile.mkdtemp(prefix="jasper-shader-lists-hold-")) / "hold"
-    hold.write_text("")
-    async with Editor(project=await stale_project(), label="hold",
-                      env={"JASPER_SHADER_LIST_WRITE_HOLD_FILE": str(hold)}) as ed:
-        info = await build_info(ed)
-        ed.check_eq(info["shaders_complete"], True)
-        ed.check(not (ed.project / CACHE).exists(), "the reply waited for the cache file")
-        again = await ed.call("get_build_info")
-        ed.check_eq(again["shaders_complete"], True, "and the next call answers while it is written")
-        hold.unlink()
-        await cache_written(ed)
+    with tempfile.TemporaryDirectory(prefix="jasper-shader-lists-hold-") as root:
+        hold = Path(root) / "hold"
+        hold.write_text("")
+        async with Editor(project=await stale_project(), label="hold",
+                          env={"JASPER_SHADER_LIST_WRITE_HOLD_FILE": str(hold)}) as ed:
+            try:
+                info = await build_info(ed)
+                ed.check_eq(info["shaders_complete"], True)
+                ed.check(not (ed.project / CACHE).exists(), "the reply waited for the cache file")
+                again = await ed.call("get_build_info")
+                ed.check_eq(again["shaders_complete"], True, "and the next call answers while it is written")
+            finally:
+                hold.unlink(missing_ok=True)
+            await cache_written(ed)
 
 
 async def test_past_the_budget_is_a_job():
@@ -235,7 +236,7 @@ async def test_past_the_budget_is_a_job():
         ed.check(f"get_job {info['shaders_job_id']}" in said, f"how to finish: {said}")
         again = replies[2]["structured"]
         ed.check_eq(again["shaders_job_id"], info["shaders_job_id"], "one job at a time")
-        job = await finish_job(ed, info["shaders_job_id"])
+        job = (await job_reply(ed, info["shaders_job_id"])).structured
         ed.check_eq(job["status"], "succeeded", f"{job}")
         info = await ed.call("get_build_info", include_shaders=True)
         ed.check_eq(info["shaders_complete"], True)
@@ -296,20 +297,20 @@ async def test_reading_closed_scenes_makes_no_gpu_resources():
                 if idle and stats["alive"] == last:
                     return last
                 last = stats["alive"] if idle else None
-            return last
+            ed.fail(f"the render device never settled: {creation}, live resources {last}")
 
         before = await alive()
         for name in ("Spawned", "Lit", "Foggy", "Flat"):
             scene = ed.project / "scenes" / f"{name}.scene"
             scene.write_text(scene.read_text() + "\n# touched\n")
-        read = 0
-        while True:
+        info = await ed.call("get_build_info")
+        read = info["shader_list_scenes_read"]
+        if not info["shaders_complete"]:
+            job = (await job_reply(ed, info["shaders_job_id"])).structured
+            ed.check_eq(job["status"], "succeeded", f"{job}")
+            read += len(info["shaders_pending_scenes"])
             info = await ed.call("get_build_info")
-            read += info["shader_list_scenes_read"]
-            if info["shaders_complete"]:
-                break
-            await finish_job(ed, info["shaders_job_id"])
-            read += 1
+            ed.check_eq(info["shaders_complete"], True, "the finished job completed the shader list")
         ed.check(read >= 1, "the closed scenes were read again")
         ed.check_eq(await alive(), before, "reading them made or dropped GPU resources")
 
@@ -325,6 +326,7 @@ async def test_play_startup_builds_what_closed_scenes_need():
         # against what an export really ships: the list alone would only agree with itself
         built = {p.name[:-len("_glsl410.sdat")] for p in ed.scratch.root.rglob("*_glsl410.sdat")}
         from_export, _ = await exported(ed, ed.scratch.root / "export")
+        ed.check(from_export, "the export declared shaders to compare")
         ed.check_eq(sorted(from_export - built), [], f"Play's startup did not build them ({len(built)} built)")
 
 

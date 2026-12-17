@@ -116,8 +116,8 @@ CASES = [
         "prompt": "assets/textures/SpacePlatformsNormal.png shows warnings in the texture check. Fix what they ask for; "
                   "keep its mobile size limit, which we set on purpose.",
         "mocks": [
-            {"tool": "get_texture_import_settings", "result": ok(
-                "assets/textures/SpacePlatformsNormal.png: default (stored), inferred normal. 1 warning.",
+            {"tool": "get_texture_import_settings", "result": real(
+                "assets/textures/SpacePlatformsNormal.png: default",
                 {"path": "assets/textures/SpacePlatformsNormal.png",
                  "stored": {"version": 1, "type": "default", "platforms": {"mobile": {"override": True, "max_size": 512}}},
                  "inferred": {"type": "normal", "reason": "normal slot: shaderTextures.u_normalTexture of assets/materials/Platform.material"},

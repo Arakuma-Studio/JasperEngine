@@ -22,6 +22,7 @@
 #include "yaml-cpp/yaml.h"
 
 #include <filesystem>
+#include <fstream>
 #include <string>
 
 namespace ProjectPhysicsSettingsTest_cpp {
@@ -220,9 +221,8 @@ TEST(ProjectPhysicsSettings, OldProjectScenesStayOff) {
     Project project;
     project.setSkipProjectLock(true);
     std::string error;
-    ASSERT_TRUE(project.createProjectAt(dir.path() / "Old", "Old", &error)) << error;
-    // what decoding an old project.yaml gives (above)
-    project.setPhysics2DNewSceneSettings(Physics2DNewSceneSettings());
+    std::ofstream(dir.path() / "project.yaml") << "name: Old\n";
+    ASSERT_TRUE(project.loadProject(dir.path(), false));
     bool chains = true, pairs = true;
     const uint32_t made = project.createSceneNow("New Level", SceneType::SCENE_2D);
     ASSERT_TRUE(sweepsOn(project.getScene(made), chains, pairs));

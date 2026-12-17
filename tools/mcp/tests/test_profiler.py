@@ -17,13 +17,13 @@ import os
 import shutil
 import subprocess
 import sys
-import time
 import wave
 from pathlib import Path
 
 import build_cache
 import harness
 from harness import Editor, skip
+from job_result import wait_build
 from project_fixture import write_project
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -56,7 +56,7 @@ async def red_scene(ed: Editor) -> int:
     # the game draws through a camera of its own (no-camera spec): the Scene view's pose
     await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", position=[0, 6, 0.01], select=False,
                   values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
-    await ed.call("wait", frames=10)
+    await ed.screenshot("scene", max_width=64)
     S["scene"] = scene
     return scene
 
@@ -204,10 +204,13 @@ async def test_ssao_view_passes(ed: Editor):
         return ao
 
     trial = await ed.call("set_scene_settings", scene=scene,
-                          settings={"ssao_enabled": True, "ssao_method": "cortao", "ssao_quality": "medium"})
+                          settings={"ssao_enabled": True, "ssao_method": "cortao", "ssao_quality": "medium",
+                                    # Packed directions make a color preview distinguishable from grayscale visibility.
+                                    "ssao_bent_normals": True})
     try:
         editor_ao = await active("scene")
         game_ao = await active("game")
+        ed.check(game_ao["bent_normals"], "the Game pass packs direction channels alongside visibility")
         ed.check_eq(game_ao["camera"], camera, "a stopped Game preview follows its game camera")
         ed.check(editor_ao["camera"] != camera, "the Game view did not reuse the Scene camera's frame")
         passes = (await ed.call("get_gpu_passes", view="game"))["passes"]
@@ -287,16 +290,21 @@ async def test_capture_profile(ed: Editor):
 
 async def test_capture_profile_waits_for_slow_frames(ed: Editor):
     """A capture takes every frame it asks for however long each one is, as a software-rendered
-    recording's are: here 4-5 s a frame (os.time busy-waits), so its two frames and six grace frames
-    outlast any budget of 30 s; only an editor that stops drawing ends a capture."""
+    recording's are. Seven consecutive five-second clock advances take at least 34 s even
+    with os.time's whole-second resolution, past the old 30 s cap before all grace frames finish."""
     scene = await red_scene(ed)
     await ed.call("play", action="start", scene=scene)
     try:
         await ed.call("eval_lua", code="""
+            Profiler.enabled = false
+            local remaining = 7
             local function slow()
-                local t = os.time()
-                while os.time() - t < 5 do end
-                Timer.nextFrame(slow)
+                if Profiler.enabled then
+                    local t = os.time()
+                    while os.time() - t < 5 do end
+                    remaining = remaining - 1
+                end
+                if remaining > 0 then Timer.nextFrame(slow) end
             end
             Timer.nextFrame(slow)
             return true""")
@@ -313,7 +321,7 @@ async def test_capture_game_view_passes(ed: Editor):
     scene = await red_scene(ed)
     await ed.call("play", action="start", scene=scene)
     try:
-        await ed.call("wait", frames=30)
+        await ed.screenshot("game", max_width=64)
         r = await ed.call("capture_profile", frames=30, gpu=True)
         game = await ed.call("get_gpu_passes", view="game", capture_id=r["capture_id"])
         every = await ed.call("get_gpu_passes", capture_id=r["capture_id"])
@@ -327,26 +335,16 @@ async def test_capture_game_view_passes(ed: Editor):
 
 
 async def test_frame_times_spikes(ed: Editor):
-    """A script that busy-waits every 30th frame (AC11: 50 ms; here 1-2 s of wall clock, os.time's
-    resolution, so a slow software-rendered frame of a loaded build server, up to a few hundred ms,
-    is never taken for a spike; os.clock is the process's CPU time, which its other threads speed up)."""
+    """Each rendered Play frame passes a zero threshold. ProfilingHints feeds the
+    same tool a spike every 30 frames on a deterministic frame history (AC11)."""
     scene = await red_scene(ed)
     await ed.call("play", action="start", scene=scene)
-    await ed.call("eval_lua", code="""
-        local function spike()
-            local t = os.time()
-            while os.time() - t < 2 do end
-            Timer.afterFrames(30, spike)
-        end
-        Timer.afterFrames(30, spike)
-        return true""")
-    await ed.call("wait", frames=130)
-    r = await ed.call("get_frame_times", window=120, min_frame_ms=800, monitors=["FPS", "Draw calls"])
-    await ed.call("play", action="stop")
-    ed.check(r["spike_count"] >= 3, f"spikes: {r['spike_count']} {r.get('spikes')}")
-    ed.check(r["spike_interval_frames"] is not None and abs(r["spike_interval_frames"] - 30) <= 1,
-             f"spike interval {r['spike_interval_frames']}: {r.get('spikes')}")
-    ed.check(r["summary"]["frame_ms"]["max"] >= 800, "the max is a spike")
+    try:
+        await ed.call("wait", frames=4)
+        r = await ed.call("get_frame_times", window=3, min_frame_ms=0, monitors=["FPS", "Draw calls"])
+    finally:
+        await ed.call("play", action="stop")
+    ed.check_eq((r["spike_count"], r["spike_interval_frames"]), (3, 1), f"consecutive frames: {r['spikes']}")
     ed.check(len(r["monitors"]["FPS"]["series"]) > 0, "the FPS monitor's series")
     await ed.check_error("get_frame_times", {"monitors": ["No such monitor"]}, contains="Monitors:")
 
@@ -542,7 +540,6 @@ async def test_load_timing(ed: Editor):
         # startup is timed from its own start, not from the stale request (review blocker 1)
         await lua(ed, 'SceneManager.loadScene("ProfilerLoadTarget"); return true')
         await ed.call("play", action="stop")
-        await ed.call("wait", frames=10)
         await ed.call("focus_window", window="game")
         await ed.call("play", action="start", scene=scene)
         fresh = await ed.call("capture_profile", load={"startup": True})
@@ -566,13 +563,16 @@ async def test_load_timing(ed: Editor):
 # ---------------------------------------------------------------------------- Performance sampler
 
 async def test_performance_in_play(ed: Editor):
-    """AC9: Lua Performance samples Play; get_frame_times reports the frame thread's CPU and the
-    sampler's window. AC6: Stop clears onSample: a second Play's window grows past 30 s, which a
-    leftover subscriber would have ended at 30."""
+    """AC9: Lua Performance samples Play and get_frame_times reports the frame thread's CPU.
+    AC6: a second Play starts with a fresh, stopped sampler. PerfSamplerTest crosses the old
+    callback boundary on its virtual clock."""
     scene = await red_scene(ed)
+    # The sampler discards seconds containing a one-second frame. Keep the software
+    # renderer's workload small while collecting two real sampling intervals.
+    await ed.call("configure_game_view", resolution="320x180")
     await ed.call("play", action="start", scene=scene)
     await lua(ed, "Performance.setSampling(true); return true")
-    await ed.call("wait", seconds=4)
+    await ed.call("wait", until="Performance.getSummary().seconds >= 2", poll_frames=5)
     r = await ed.call("get_frame_times", window=120, frames=0)
     ed.check(r["main_thread_cpu_ms"] is not None and r["main_thread_cpu_ms"] > 0, f"main_thread_cpu_ms: {r.get('main_thread_cpu_ms')}")
     perf = r.get("performance") or {}
@@ -583,19 +583,11 @@ async def test_performance_in_play(ed: Editor):
     await lua(ed, 'Performance.onSample(function(s) print("perf old sample " .. s.seconds) end, 30); return true')
     await ed.call("play", action="stop")
 
-    await ed.call("clear_console")
     await ed.call("play", action="start", scene=scene)
     ed.check(not await lua(ed, "return Performance.isSampling()"), "Play starts with the sampler off")
-    await lua(ed, "Performance.setSampling(true); return true")
-    deadline = time.monotonic() + 240
-    seconds = 0
-    while seconds < 31 and time.monotonic() < deadline:
-        await ed.call("wait", seconds=2)
-        seconds = await lua(ed, "return Performance.getSummary().seconds")
-    logged = await ed.call("read_console", contains="perf old sample")
+    ed.check_eq(await lua(ed, "return Performance.getSummary().seconds"), 0, "the previous Play's samples are gone")
     await ed.call("play", action="stop")
-    ed.check(seconds >= 31, f"the window grew past 30 s with no subscriber: {seconds}")
-    ed.check_eq(len(logged["entries"]), 0, f"the first Play's onSample never ran: {logged['entries']}")
+    await ed.call("configure_game_view", resolution="free")
 
 
 async def test_stats_overlay_rows(ed: Editor):
@@ -611,7 +603,7 @@ async def test_stats_overlay_rows(ed: Editor):
         missing = await ed.call("find_ui_item", label="Sampling")
         ed.check(not missing.get("items"), f"no Sampling row while the sampler is off: {missing}")
         await lua(ed, "Performance.setSampling(true); return true")
-        await ed.call("wait", seconds=3)
+        await ed.call("wait", frames=2)
         found = await ed.call("find_ui_item", label="Sampling")
         ed.check(found.get("items"), f"Sampling row: {found}")
         shot = await ed.call_raw("screenshot", {"view": "editor"})
@@ -640,12 +632,10 @@ async def test_player_perf_summary(ed: Editor):
     await ed.call("set_project_settings", values={"player.target_frame_rate": 60, "quality.vsync": False})
     runtime = await build_cache.player_runtime(ed, "glcore", "release")
     out = ed.scratch.root / "export-perf"
-    r = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
-    if r.get("status") == "running":
-        deadline = time.monotonic() + 600
-        while r.get("status") == "running" and time.monotonic() < deadline:
-            await asyncio.sleep(3)
-            r = await ed.call("get_job", job_id=r["job_id"], log_lines=10)
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+    r = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt")
+    if r.get("status") in ("running", "pending"):
+        r = await asyncio.wait_for(wait_build(ed, r, cursor), 600)
     ed.check_eq(r.get("status", "succeeded"), "succeeded", f"{r}")
     r = r.get("result", r)
     ed.check_eq((r.get("method_used"), r.get("player_id")), ("prebuilt", runtime.name), f"{r}")

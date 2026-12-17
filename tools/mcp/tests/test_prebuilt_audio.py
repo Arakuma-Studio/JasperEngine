@@ -24,6 +24,7 @@ from pathlib import Path
 
 import build_cache
 from harness import Editor, skip
+from job_result import wait_build
 
 REPO = Path(__file__).resolve().parents[3]
 CI = True
@@ -98,14 +99,11 @@ async def test_a_prebuilt_headless_player_hears_as_play_does(ed: Editor):
     await ed.console_since(None)
     await ed.call("play", action="start", auto_pause=False, fixed_fps=60)
     try:
-        heard = None
-        console: list[str] = []
-        for _ in range(40):
-            await ed.call("wait", seconds=0.25)
-            console += [e["message"] for e in await ed.console_since()]
-            heard = probe_of(console)
-            if heard:
-                break
+        # The same script reports on update 60 in both runs. Follow that
+        # counter, even when the editor draws fewer than six frames a second.
+        await ed.call("wait", until="script('Probe').frames >= 60", frames=120)
+        console = [e["message"] for e in await ed.console_since(contains="audioprobe groups=")]
+        heard = probe_of(console)
     finally:
         await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
     print(f"[audio] Play: {heard}")
@@ -118,10 +116,9 @@ async def test_a_prebuilt_headless_player_hears_as_play_does(ed: Editor):
 
     runtime = await build_cache.player_runtime(ed, "glcore", "release")
     out = ed.scratch.root / "export-prebuilt-audio"
-    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
-    while job["status"] == "running":
-        await asyncio.sleep(2)
-        job = await ed.call("get_job", job_id=job["job_id"])
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt")
+    job = await wait_build(ed, job, cursor)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     ed.check_eq((job["result"]["method_used"], job["result"]["player_id"]), ("prebuilt", runtime.name), f"{job}")
     audio = json.loads((out / "game.json").read_text())["audio"]

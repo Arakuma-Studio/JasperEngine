@@ -8,6 +8,9 @@
 // polling diff).
 
 #include "Backends.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../../../tests/core/support/AsyncReceipts.h"
+#endif
 #include "jobs/detail/TimedWait.h"
 #include "LinkedFolders.h"
 #include "ProjectFileIndex.h"
@@ -55,28 +58,32 @@ namespace {
         return key.size() > dir.size() && key.compare(0, dir.size(), dir) == 0 && key[dir.size()] == '/';
     }
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
     // setPollingScanHookForTesting
     std::atomic<bool> pollingScanHooked{false};
     std::mutex pollingScanHookMutex;
-    std::function<void()> pollingScanHook;
+    PollingScanHook pollingScanHook;
 
-    void runPollingScanHook() {
+    void runPollingScanHook(const fs::path* baseline) {
         if (!pollingScanHooked.load()) return;
-        std::function<void()> hook;
+        PollingScanHook hook;
         {
             std::lock_guard<std::mutex> lock(pollingScanHookMutex);
             hook = pollingScanHook;
         }
-        if (hook) hook();
+        if (hook) hook(baseline);
     }
+#endif
 
 }
 
-void setPollingScanHookForTesting(std::function<void()> hook) {
+#ifdef JASPERENGINE_TEST_RECEIPTS
+void setPollingScanHookForTesting(PollingScanHook hook) {
     std::lock_guard<std::mutex> lock(pollingScanHookMutex);
     pollingScanHooked = static_cast<bool>(hook);
     pollingScanHook = std::move(hook);
 }
+#endif
 
 }  // namespace jasperengine::watch
 
@@ -152,7 +159,6 @@ bool PollingBackend::start(const fs::path& rootIn, WatchSink& sinkIn, std::strin
     // now and then, and an edit made in between was in it, never reported
     // (FsEventsStart.WithNoStreamServedTheServicePolls on macOS, a preempted poll thread). The service
     // gives its index instead (one walk of the tree, not two in a row).
-    runPollingScanHook();
     {
         std::lock_guard<std::mutex> lock(scanMutex);
         // the root's stamp before the walk: an entry the root gains during it moves the stamp on
@@ -174,6 +180,9 @@ bool PollingBackend::start(const fs::path& rootIn, WatchSink& sinkIn, std::strin
         }
         built = true;
     }
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    runPollingScanHook(&root);
+#endif
     running = true;
     thread = std::thread([this]() { run(); });
     return true;
@@ -186,6 +195,9 @@ void PollingBackend::stop() {
             stopRequested = true;
         }
         wakeCv.notify_all();
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        test::WatchFlush::onStop();
+#endif
         thread.join();
     }
     running = false;
@@ -205,7 +217,9 @@ void PollingBackend::run() {
             jobs::detail::timedWait(wakeCv, lock, interval, [this]() { return stopRequested; });
             if (stopRequested) break;
         }
-        runPollingScanHook();
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        runPollingScanHook(nullptr);
+#endif
         std::lock_guard<std::mutex> lock(scanMutex);
         scanLocked(false);
     }
@@ -459,6 +473,9 @@ bool PollingBackend::flush(std::chrono::milliseconds timeout) {
     if (!lockWithin(scanMutex, timeout)) return false;
     std::unique_lock<std::mutex> lock(scanMutex, std::adopt_lock);
     if (!built) return false;
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    test::WatchFlush::inFlight();
+#endif
     scanLocked(true);
     return true;
 }

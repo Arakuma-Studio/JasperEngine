@@ -4,6 +4,7 @@
 // T6 R2-R8 (AC2-AC7): encoding, uniform collapse, the pyramid, copy-on-write, budgets, bounds
 
 #include "VoxelTestSupport.h"
+#include "jobs/Primitives.h"
 
 #include <gtest/gtest.h>
 
@@ -126,6 +127,8 @@ TEST(VoxelStore, JobReadsOneVersion) {
     int16_t before[19 * 19 * 19];
     heldView->fetchSdf(0, Int3{15, 15, 15}, Int3{19, 19, 19}, before);
 
+    jasperengine::jobs::Semaphore ready;
+    jasperengine::jobs::Event start;
     std::atomic<bool> stop{false};
     std::vector<std::thread> readers;
     std::vector<std::shared_ptr<const ReadView>> views;
@@ -135,12 +138,17 @@ TEST(VoxelStore, JobReadsOneVersion) {
             int16_t window[19 * 19 * 19];
             int16_t first[19 * 19 * 19];
             views[static_cast<size_t>(i)]->fetchSdf(0, Int3{15, 15, 15}, Int3{19, 19, 19}, first);
-            while (!stop.load()) {
+            ready.release();
+            start.wait();
+            do {
                 views[static_cast<size_t>(i)]->fetchSdf(0, Int3{15, 15, 15}, Int3{19, 19, 19}, window);
                 EXPECT_EQ(std::memcmp(window, first, sizeof(window)), 0);
-            }
+            } while (!stop.load());
         });
     }
+    // Every reader holds the original bytes before the first edit and compares at least once.
+    for (size_t i = 0; i < readers.size(); i++) ready.acquire();
+    start.set();
     for (int i = 0; i < 200; i++) {
         const EditOp op = digOp(sphereShape(16.0 + i % 32, 16.0, 20.0, 5.0));
         applyEdit(store, std::span<const EditOp>(&op, 1));

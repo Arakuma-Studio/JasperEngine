@@ -9,6 +9,7 @@
 #include "diag/HangWatchdog.h"
 #include "diag/detail/CrashState.h"
 #include "diag/UserReport.h"
+#include "support/AsyncReceipts.h"
 #include "jobs/JobSystem.h"
 #include "AllocationCounter.h"
 #include "TempDir.h"
@@ -30,7 +31,9 @@
     #endif
     #include <windows.h>
 #else
+    #include <cerrno>
     #include <csignal>
+    #include <future>
     #include <spawn.h>
     #include <sys/wait.h>
     #include <unistd.h>
@@ -70,15 +73,28 @@ namespace {
         argv.push_back(nullptr);
         pid_t pid = 0;
         if (posix_spawn(&pid, binary.c_str(), nullptr, nullptr, argv.data(), environ) != 0) return -1;
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        // Keep the child waitable until the watchdog no longer needs its PID.
+        std::promise<bool> exited;
+        auto event = exited.get_future();
+        std::thread waiter([pid, &exited]() {
+            siginfo_t info{};
+            int result;
+            do {
+                result = ::waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOWAIT);
+            } while (result < 0 && errno == EINTR);
+            exited.set_value(result == 0);
+        });
+        const bool ended = event.wait_for(std::chrono::seconds(10)) == std::future_status::ready;
+        if (!ended) ::kill(pid, SIGKILL);
+        waiter.join();
+        if (!event.get()) return -1;
         int status = 0;
-        while (std::chrono::steady_clock::now() < deadline) {
-            if (waitpid(pid, &status, WNOHANG) == pid) return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        }
-        kill(pid, SIGKILL);
-        waitpid(pid, &status, 0);
-        return -1;
+        pid_t reaped;
+        do {
+            reaped = ::waitpid(pid, &status, 0);
+        } while (reaped < 0 && errno == EINTR);
+        if (!ended || reaped != pid) return -1;
+        return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 #endif
     }
 
@@ -327,14 +343,13 @@ namespace {
         ~StandInFrameIsIdle() { diag::userreport::setCreationIdleProbeForTesting(nullptr); }
     };
 
-    // frames of the engine as far as a user report's capture goes: the main queue, then update
-    bool pumpUntil(const bool& done) {
-        for (int i = 0; i < 2000 && !done; i++) {
-            jobs::drainMainQueue();
-            diag::userreport::update();
-            if (!done) std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        }
-        return done;
+    // A worker posts the result before the next update. Without a worker the first
+    // update encodes the frame and the second delivers the callback.
+    void finishCapture(ReportEncode& encode) {
+        ASSERT_TRUE(encode.wait());
+        jobs::drainMainQueue();
+        diag::userreport::update();
+        if (!encode.queued()) diag::userreport::update();
     }
 
 }
@@ -376,9 +391,11 @@ TEST(CrashUser, EncodeLadderFitsTheCap) {
         error = why;
     }, 1280, 1024);
     ASSERT_TRUE(diag::userreport::wantsCapture());
+    ReportEncode encode;
     diag::userreport::beforeCaptureFrame();
     diag::userreport::frameDrawn(&readCaptured);
-    ASSERT_TRUE(pumpUntil(called)) << "the callback never ran";
+    finishCapture(encode);
+    ASSERT_TRUE(called) << "the callback never ran";
     EXPECT_FALSE(ok);
     EXPECT_EQ(error, "screenshot_too_large");
     EXPECT_TRUE(diag::userreport::hasDraft());
@@ -462,13 +479,15 @@ TEST(CrashUserBench, CreateReportWrites) {
     const StandInFrameIsIdle idle;
     bool called = false;
     diag::userreport::begin([&](bool, const std::string&) { called = true; });
+    ReportEncode encode;
     diag::userreport::beforeCaptureFrame();
     const auto captureStart = std::chrono::steady_clock::now();
     diag::userreport::frameDrawn(&readCaptured);
     // R31: the main thread's share beyond the readback's wait (here a copy of the frame), which
     // the capture's log line reports on its own
     const double captureMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - captureStart).count() - readbackMs;
-    ASSERT_TRUE(pumpUntil(called));
+    finishCapture(encode);
+    ASSERT_TRUE(called);
     diag::userreport::reset();
     const auto encodeStart = std::chrono::steady_clock::now();
     const diag::userreport::Encoded encoded = diag::userreport::encode(captured, 1920, 1080, 1280, 600u << 10);

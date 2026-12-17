@@ -11,7 +11,6 @@ Tests run in order and share one editor.
 - An idle headless editor idles (the resting pointer over the Scene view kept it drawing).
 """
 
-import asyncio
 import os
 import sys
 import time
@@ -20,7 +19,7 @@ import wave
 from harness import Editor, skip
 from htmlui_pixels import decode_png
 
-EDITOR = {"create": True, "name": "Runtime Regressions"}
+EDITOR = {"create": True, "name": "Runtime Regressions", "env": {"JASPER_TEST_REPORT_IDLE": "1"}, "stderr_events": True}
 CI = True
 TIMEOUT = 900
 
@@ -253,18 +252,18 @@ def _editor_cpu_ticks(root) -> tuple:
     return None, 0
 
 
-async def wait_for_quiet_jobs(ed: Editor, timeout: float = 600.0) -> None:
+async def wait_for_quiet_jobs(ed: Editor) -> None:
     """Until the job system has nothing queued or running on any lane and no asset job, three
     reads in a row (a cook batch queues its next texture as one ends)."""
-    deadline = time.monotonic() + timeout
     quiet = 0
-    stats = {}
-    while quiet < 3:
+    for _ in range(1200):
         stats = await ed.call("get_job_system_stats", window_frames=1)
         busy = stats["asset_jobs"] or any(lane["queued"] or lane["running"] for lane in stats["lanes"].values())
         quiet = 0 if busy else quiet + 1
-        ed.check(time.monotonic() < deadline, f"the editor's jobs never went quiet: {stats['lanes']}, {stats['asset_jobs']} asset job(s)")
-        await asyncio.sleep(0.5)
+        if quiet == 3:
+            return
+        await ed.call("wait", frames=4)
+    ed.fail(f"the editor's jobs never went quiet: {stats['lanes']}, {stats['asset_jobs']} asset job(s)")
 
 
 async def test_idle_editor_does_not_spin(ed: Editor):
@@ -276,11 +275,19 @@ async def test_idle_editor_does_not_spin(ed: Editor):
         skip("needs /proc and a stdio editor")
     await ed.call("editor_status")
     await wait_for_quiet_jobs(ed)
-    await asyncio.sleep(3)  # past the idle delay and the settle frames
+    # The first active sample can include the last MCP call. Allow a full interval
+    # to settle if redraws keep the editor from ever reporting idle.
+    since = len(ed.stderr_text())
+    await ed.wait_for_stderr(lambda text: "JASPER_TEST_EDITOR: idle sample" in text[since:] or
+                             text.count("JASPER_TEST_EDITOR: active sample", since) >= 2)
+    since = len(ed.stderr_text())
     pid, before = _editor_cpu_ticks(ed.scratch.root)
     ed.check(pid is not None, "the owned local editor process is measurable")
     start = time.monotonic()
-    await asyncio.sleep(6)
-    _, after = _editor_cpu_ticks(ed.scratch.root)
+    # Measure the next interval passively, including every redraw.
+    await ed.wait_for_stderr(lambda text: any(f"JASPER_TEST_EDITOR: {state} sample" in text[since:]
+                                             for state in ("idle", "active")))
+    after_pid, after = _editor_cpu_ticks(ed.scratch.root)
+    ed.check_eq(after_pid, pid, "the CPU samples belong to the same live editor")
     cores = (after - before) / os.sysconf("SC_CLK_TCK") / (time.monotonic() - start)
     ed.check(cores < 0.8, f"an idle editor uses {cores:.2f} cores")

@@ -14,7 +14,8 @@ import test_foliage as common  # noqa: E402
 import ui_input
 
 CI = True
-EDITOR = {"xvfb": "harness", "create": True, "name": "Foliage UI"}
+HOLD = ".job-hold"
+EDITOR = {"xvfb": "harness", "create": True, "name": "Foliage UI", "env": {"JASPER_TEST_JOB_HOLD": HOLD}}
 
 WINDOW = "Terrain"
 
@@ -24,9 +25,8 @@ async def open_paint_trees(ed: Editor, name: str) -> tuple[int, int, ui_input.Ui
     await ed.call("select_entities", scene=sid, entities=[terrain])
     await ed.call("focus_window", window="terrain")
     ui = ui_input.for_editor(ed)
-    await ui.frames(5)
+    # click_item waits for a drawn, visible control and drains the release.
     await ui.click_item("##terrain_tool_Paint Trees", WINDOW)
-    await ui.frames(5)
     # nearly straight down at the Terrain, so a point off the middle is on its ground
     await ed.call("set_scene_camera", scene=sid, position=[0, 80, 12], target=[0, 0, 0])
     await ed.call("focus_window", window="scene", scene=sid)
@@ -43,7 +43,6 @@ async def test_panel_rows_and_stamp_erase(ed: Editor):
         await ui.reveal(label, WINDOW)
 
     await ui.click(centre)
-    await ui.frames(10)
     painted = await common.tree_count(ed, sid, terrain)
     ed.check(painted > 0, "a click stamps")
     history = await ed.call("get_undo_history", scene=sid)
@@ -55,7 +54,6 @@ async def test_panel_rows_and_stamp_erase(ed: Editor):
     ed.check(more >= painted, "a second stamp adds")
 
     await ui.click(centre, modifier="shift")
-    await ui.frames(10)
     ed.check_eq(await common.tree_count(ed, sid, terrain), 0, "Shift erases every prototype")
     await ed.call("undo", scene=sid)
     ed.check_eq(await common.tree_count(ed, sid, terrain), more, "one undo brings them back")
@@ -64,47 +62,55 @@ async def test_panel_rows_and_stamp_erase(ed: Editor):
 async def test_alt_click_picks_and_alt_drag_places_nothing(ed: Editor):
     sid, terrain, ui, centre = await open_paint_trees(ed, "AltClick")
     await ui.click(centre)
-    await ui.frames(10)
     count = await common.tree_count(ed, sid, terrain)
     ed.check(count > 0, "planted")
 
-    await ui.drag(centre, (centre[0] + 80, centre[1]), modifier="alt")
-    await ui.frames(10)
+    # Keep the painted trees' IDs but swap the brush slots. A pick must change the selection.
+    await ed.call("set_properties", scene=sid, entity=terrain, values={"terrain": {
+        "treePrototypes": [{"id": 2, "meshPath": "assets/tree.obj"}, {"id": 1, "meshPath": "assets/tree.obj"}]}})
+    await ui.click(centre, modifier="alt")
+    ed.check_eq(await common.tree_count(ed, sid, terrain), count, "Alt+click places nothing")
+    await ui.click(centre, modifier="ctrl+shift")
+    ed.check(await common.tree_count(ed, sid, terrain) < count, "Ctrl+Shift erases the prototype Alt+click picked")
+    await ed.call("undo", scene=sid)
+
+    await ui.drag(centre, (centre[0] + 80, centre[1]), steps=3, modifier="alt")
     ed.check_eq(await common.tree_count(ed, sid, terrain), count, "Alt+drag orbits and places nothing")
 
-    await ui.click(centre, modifier="alt")
-    await ui.frames(10)
-    ed.check_eq(await common.tree_count(ed, sid, terrain), count, "Alt+click with no drag picks and places nothing")
+
+async def mass_result(ed: Editor, ui: ui_input.Ui) -> str:
+    # Place stays disabled until the worker has landed its result on the editor thread.
+    for _ in range(600):
+        dialog = (await ed.call("editor_status")).get("dialog") or {}
+        if "ok" in dialog.get("choices", []):
+            return dialog["message"]
+        await ui.frames(2)
+    ed.fail(f"Mass Place did not finish: {dialog}")
 
 
 async def test_mass_place_job_and_cancel(ed: Editor):
     sid, terrain, ui, _ = await open_paint_trees(ed, "MassPlace")
     await ui.click_revealed("Mass Place Trees...", WINDOW)
-    await ui.frames(5)
     await ui.click_item("Preview Count")
-    await ui.frames(60)
+    preview = await mass_result(ed, ui)
+    ed.check(preview[:1].isdigit(), f"preview reported a count: {preview}")
     ed.check_eq(await common.tree_count(ed, sid, terrain), 0, "a preview writes nothing")
 
-    await ui.click_item("Place")
-    await ui.frames(2)
-    cancel = await ui.find("Cancel##mass", frames=2)
-    cancelled = False
-    if cancel:
-        await ui.click(ui.centre(cancel.get("rect", cancel)))
-        await ui.frames(30)
-        cancelled = await ui.find("Cancel##mass", frames=2) is None
-    count = await common.tree_count(ed, sid, terrain)
-    if cancelled:
-        ed.check_eq(count, 0, "a cancelled run changes nothing")
+    hold = ed.project / HOLD
+    hold.touch()
+    try:
         await ui.click_item("Place")
-    # to its end: one undo step
-    for _ in range(600):
-        await ui.frames(2)
-        count = await common.tree_count(ed, sid, terrain)
-        if count > 0:
-            break
+        await ui.click_item("Cancel##mass")
+    finally:
+        hold.unlink(missing_ok=True)
+    result = await mass_result(ed, ui)
+    ed.check("cancelled" in result.lower(), f"Cancel stops the job: {result}")
+    ed.check_eq(await common.tree_count(ed, sid, terrain), 0, "a cancelled run changes nothing")
+
+    await ui.click_item("Place")
+    await mass_result(ed, ui)
+    count = await common.tree_count(ed, sid, terrain)
     ed.check(count > 0, "the job planted")
     await ui.click_item("Close##mass")
-    await ui.frames(5)
     await ed.call("undo", scene=sid)
     ed.check_eq(await common.tree_count(ed, sid, terrain), 0, "one undo step")

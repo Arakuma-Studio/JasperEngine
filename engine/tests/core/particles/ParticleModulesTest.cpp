@@ -107,13 +107,14 @@ TEST(ParticleModules, OrbitRadialPullStopsAtTheAxis){
     d.shape.enabled = true;
     d.shape.shape = ShapeType::Sphere;
     d.shape.radius = 0.0f;
-    d.shape.position = Vector3(1.0f, 0.0f, 0.0f);
+    // Leave less than a tick of distance on the last approach to the axis.
+    d.shape.position = Vector3(1.01f, 0.0f, 0.0f);
     d.orbit.present = true;
     d.orbit.angularSpeed = MinMaxCurve(0.0f);
     d.orbit.radialPull = MinMaxCurve(1.0f);
     Sim sim(d);
     sim.ticks(31);
-    EXPECT_NEAR(sim.ch(ChPosX), 0.5f, 1e-4f);
+    EXPECT_NEAR(sim.ch(ChPosX), 0.51f, 1e-4f);
     sim.ticks(60);
     EXPECT_NEAR(sim.ch(ChPosX), 0.0f, 1e-4f);
 }

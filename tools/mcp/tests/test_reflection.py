@@ -1,8 +1,8 @@
 """S08 reflection tables (docs/specs/S08-reflection.md), driven through a running editor.
 
 - test_golden_resave_<project> (AC5, AC6), a test for each tools/fixtures project and each prefab
-  project tools/prefab-fixtures.py writes from the TappyPlane fixture: it opens every scene, saves
-  it and the project; the scene files, project.yaml and prefab files, and the C++ the editor
+  project tools/prefab-fixtures.py writes. It opens every scene and saves it and the project.
+  The scene files, project.yaml and prefab files, and the C++ the editor
   generates when it saves those scenes (.jasperengine/generated), must equal the goldens in
   tools/fixtures/reflection-parity/golden/, captured with the editor before S08.
 - test_inspector_layout_parity (AC7): get_inspector_layout of a GameObject of each kind, in each
@@ -376,16 +376,10 @@ PREFAB_KINDS = ("legacy", "nested", "variant")
 
 
 def prefab_project(kind: str, root: Path) -> Path:
-    """The project tools/prefab-fixtures.py writes from the TappyPlane fixture, found where the
-    harness looks for it; without one the test skips, as every test that needs the fixture does"""
-    candidates = [Path(p) for p in (os.environ.get("JASPER_FIXTURE"), os.environ.get("FIXTURE")) if p]
-    fixture = next((c for c in candidates + harness.fixture_candidates() if (c / "project.yaml").exists()), None)
-    if fixture is None:
-        raise harness.FixtureMissing("the prefab projects are written from the TappyPlane fixture, found nowhere: set "
-                                     "JASPER_FIXTURE, or put it at " + ", ".join(str(c) for c in harness.fixture_candidates()))
+    """The generator owns all three projects, including their scenes and assets."""
     out = root / f"prefab-{kind}"
     run = subprocess.run([sys.executable, str(harness.REPO / "tools" / "prefab-fixtures.py"), kind, str(out)],
-                         env=dict(os.environ, FIXTURE=str(fixture)), capture_output=True, text=True, timeout=300)
+                         capture_output=True, text=True)
     check(run.returncode == 0, f"prefab-fixtures.py {kind}: {run.stderr[-2000:]}")
     return out
 
@@ -493,19 +487,22 @@ async def test_inspector_layout_parity(ed: Editor):
         if scene_type not in scenes:
             made = await ed.call("create_scene", name=f"Layout{scene_type}", type=scene_type, path=f"scenes/Layout{scene_type}")
             scenes[scene_type] = made["scene"]["id"]
+            await ed.call("select_scene", scene=scenes[scene_type])
         scene = scenes[scene_type]
-        await ed.call("select_scene", scene=scene)
-        made = await ed.call_raw("create_entity", {"scene": scene, "type": entity_type, "name": case})
+        # get_inspector_layout verifies this selection and waits for the Inspector to draw it.
+        made = await ed.call_raw("create_entity", {"scene": scene, "type": entity_type, "name": case, "select": True})
         if made.is_error:
             problems.append(f"{case}: create_entity {entity_type}: {made.text[:200]}")
             continue
         entity = made.value["entity_id"]
-        await ed.call("select_entities", scene=scene, entities=[entity])
         for index, values in enumerate(states):
             if values:
                 await ed.call("set_properties", scene=scene, entity=entity, values=values)
             layout = await ed.call("get_inspector_layout", scene=scene, entities=[entity])
             captured[f"{case}#{index}"] = layout_rows(layout)
+        # Keep the volumetric effects and dynamic probe out of later cases' frames.
+        if entity_type in ("fog", "local_volumetric_fog", "volumetric_clouds", "mirror", "reflection_probe", "terrain"):
+            await ed.call("delete_entities", scene=scene, entities=[entity])
     check(not problems, "\n".join(problems))
     golden = GOLDEN / "inspector_layouts.json"
     if UPDATE:
@@ -667,7 +664,9 @@ async def test_inspector_frame_cost(ed: Editor):
     component), median ms per frame of its profiler scope over 60 frames. Logged; held to 3 ms
     only in the benchmark run (JASPER_TEST_PERF_SLACK, docs/testing.md), times that factor."""
     scene = (await ed.call("create_scene", name="InspectorCost", type="2D", path="scenes/InspectorCost"))["scene"]["id"]
-    entities = [(await ed.call("create_entity", scene=scene, type="light_2d"))["entity_id"] for _ in range(200)]
+    lights = await ed.batch([("create_entity", {"scene": scene, "type": "light_2d"}) for _ in range(200)])
+    check(lights["succeeded"] == 200, "the Inspector benchmark needs 200 lights")
+    entities = [row["structured"]["entity_id"] for row in lights["results"]]
     await ed.call("select_scene", scene=scene)
     await ed.call("focus_window", window="inspector")
     await ed.call("select_entities", scene=scene, entities=entities)

@@ -7,7 +7,6 @@ writes into its own project.
 from __future__ import annotations
 
 import json
-import asyncio
 import hashlib
 from pathlib import Path
 
@@ -40,12 +39,18 @@ SHAPE = {"type": "rect", "min": [-40, -40], "max": [40, 40]}
 
 
 async def terrain_scene(ed: Editor, name: str, in_build: bool = False) -> tuple[int, int]:
-    await ed.call("tool_groups", enable=["terrain"])
-    (ed.project / "assets").mkdir(exist_ok=True)
-    (ed.project / "assets" / "tree.obj").write_text(CROSS)
-    (ed.project / "assets" / "blade.obj").write_text(CROSS)
-    sid = (await ed.call("create_scene", name=name, type="3d", path=f"scenes/{name}", in_build=in_build))["scene"]["id"]
-    terrain = (await ed.call("create_entity", scene=sid, name="Land", type="terrain"))["entity_id"]
+    # The first editor call waits for project creation before we write its meshes.
+    sid = (await ed.call("create_scene", name=name, type="3d", path=f"scenes/{name}", in_build=in_build,
+                         close_previous=True, unsaved="discard"))["scene"]["id"]
+    assets = ed.project / "assets"
+    assets.mkdir(exist_ok=True)
+    for filename in ("tree.obj", "blade.obj"):
+        mesh = assets / filename
+        if not mesh.exists() or mesh.read_text() != CROSS:
+            mesh.write_text(CROSS)
+    # Foliage samples the height map. Draw the ground as one patch in the software renderer.
+    terrain = (await ed.call("create_entity", scene=sid, name="Land", type="terrain",
+                             values={"terrain": {"rootGridSize": 1, "levels": 1}}))["entity_id"]
     await ed.call("set_terrain_maps", scene=sid, entity=terrain,
                   heightmap={"generate": "fractal_noise", "resolution": 129, "seed": 3, "amplitude": 0.2,
                              "base_height": 0.3, "frequency": 3.0, "octaves": 3})
@@ -69,13 +74,6 @@ async def tree_data_path(ed: Editor, sid: int, terrain: int) -> Path:
     relative = fields["components"]["terrain"]["treeData"]
     ed.check(relative, f"{fields}")
     return ed.project / relative
-
-
-async def test_group_hidden_until_enabled(ed: Editor):
-    default = {tool.name for tool in await ed.tools(groups=None)}
-    ed.check("edit_terrain" not in default and "visualize_terrain" not in default, "the terrain group is hidden")
-    chosen = {tool.name for tool in await ed.tools(groups=["terrain"])}
-    ed.check("edit_terrain" in chosen and "visualize_terrain" in chosen, "tool_groups lists it")
 
 
 async def test_scatter_by_rules_is_deterministic(ed: Editor):
@@ -120,7 +118,17 @@ async def test_sculpt_resnaps_trees(ed: Editor):
     ed.check_eq(len(placed["ops"][0]["ids"]), 3, f"{placed}")
     await ed.call("sculpt_terrain", scene=sid, entity=terrain, space="local", strokes=[
         {"mode": "raise", "points": [[0, 0], [10, 5], [-8, 12]], "size": 12.0, "strength": 1.0, "seconds_per_point": 0.2}])
-    await ed.call("wait", seconds=30, frames=30)
+    # A sculpt debounces height updates before the foliage cells resnap.
+    for _ in range(30):
+        ready = await ed.call("eval_lua", allow_edit_mode=True, code=(
+            "local t = Terrain(scene, entity('Land')) "
+            "local trees = t:getFoliageInstancesInRadius(Vector3(0, 0, 0), 500) "
+            "for _, tree in ipairs(trees) do local p = tree.position "
+            "if math.abs(t:getHeightAt(p.x, p.z) - p.y) > 1e-3 then return false end end "
+            "return #trees == 3"))
+        if ready["values"] == [True]:
+            break
+        await ed.call("wait", frames=1)
     got = await ed.call("eval_lua", allow_edit_mode=True, code=(
         "local terrain = Terrain(scene, entity('Land')) "
         "local list = terrain:getFoliageInstancesInRadius(Vector3(0, 0, 0), 500) "
@@ -138,9 +146,8 @@ async def test_sculpt_resnaps_trees(ed: Editor):
 async def test_mass_place_does_not_stall(ed: Editor):
     sid, terrain = await terrain_scene(ed, "Mass")
     started = await ed.call("edit_terrain", scene=sid, entity=terrain, ops=[scatter(density=2.0)], wait=False)
-    ed.check("job_id" in started, f"a big run is a job: {started}")
+    ed.check_eq(started["status"], "running", f"wait=False returns while the job runs: {started}")
     for _ in range(600):
-        await asyncio.sleep(0.05)
         status = await ed.call("editor_status")
         ed.check(status is not None, "the editor answers while it runs")
         job = await ed.call("get_job", job_id=started["job_id"])
@@ -166,10 +173,13 @@ async def test_drawn_reads_foliage_stats(ed: Editor):
     await ed.call("set_properties", scene=sid, entity=terrain, values={"terrain": {
         "foliageLayers": [{"density": 0.5, "meshPath": "assets/blade.obj"}]}})
     await ed.call("edit_terrain", scene=sid, entity=terrain, ops=[
-        {"op": "scatter_by_rules", "target": {"detail_layer": 0}, "density": 0.5, "seed": 1}])
-    await ed.call("wait", seconds=60, frames=30)
-    got = await ed.call("sample_terrain", scene=sid, entity=terrain, foliage=True, grid=0)
-    details = got["foliage"]["details"][0]
+        {"op": "scatter_by_rules", "shape": SHAPE, "target": {"detail_layer": 0}, "density": 0.5, "seed": 1}])
+    for _ in range(30):
+        got = await ed.call("sample_terrain", scene=sid, entity=terrain, foliage=True, grid=0)
+        details = got["foliage"]["details"][0]
+        if details["instances"] > 0:
+            break
+        await ed.call("wait", frames=1)
     ed.check(details["instances"] > 0, f"{details}")
     ed.check("drawn" in details, f"{details}")
 
@@ -180,12 +190,12 @@ async def test_density_overlay_changes_the_capture(ed: Editor):
     before = (await ed.call_raw("visualize_terrain", {"scene": sid, "entity": terrain, "overlay": "none"})).images
     shown = await ed.call_raw("visualize_terrain", {"scene": sid, "entity": terrain, "overlay": "tree_density"})
     ed.check(shown.images and before and shown.images[0][0] != before[0][0], "the heat map appears")
-    ed.check("legend" in shown.value, f"{shown.value}")
+    ed.check(shown.value["legend"], f"the heat map has a legend: {shown.value}")
     hidden = await ed.call("visualize_terrain", scene=sid, entity=terrain, overlay="none")
-    passes = await ed.call("get_gpu_passes")
-    ed.check(not any("overlay" in str(item.get("name", "")).lower() and "terrain" in str(item.get("name", "")).lower()
-                     for item in passes.get("passes", [])), "off leaves no pass")
-    ed.check(hidden is not None, "none hides it")
+    ed.check_eq(hidden["legend"], [], "off clears the drawn heat map")
+    passes = await ed.call("get_gpu_passes", view="scene")
+    labels = [item["label"].lower() for item in passes["passes"]]
+    ed.check(not any("overlay" in label and "terrain" in label for label in labels), f"off leaves no terrain overlay pass: {labels}")
 
 
 async def test_pick_at_reports_tree(ed: Editor):
@@ -194,11 +204,14 @@ async def test_pick_at_reports_tree(ed: Editor):
         {"op": "place_trees", "prototype": 0, "points": [[0, 0]]}], space="local")
     surface = await ed.call("sample_terrain", scene=sid, entity=terrain, space="local", points=[[0, 0]])
     y = surface["samples"][0]["height"]
-    await ed.call("wait", seconds=60, frames=30)
     await ed.call("set_scene_camera", scene=sid, position=[0, y + 3, 20], target=[0, y + 3, 0])
-    await ed.call("wait", seconds=30, frames=5)
-    got = await ed.call("pick_at", scene=sid, u=0.5, v=0.5)
-    trees = [hit for hit in got["hits"] if hit["kind"] == "tree"]
+    # The mesh and the foliage cells load asynchronously.
+    for _ in range(30):
+        got = await ed.call("pick_at", scene=sid, u=0.5, v=0.5)
+        trees = [hit for hit in got["hits"] if hit["kind"] == "tree"]
+        if trees:
+            break
+        await ed.call("wait", frames=1)
     ed.check(trees, f"{got['hits']}")
     ed.check_eq(trees[0]["tree_id"], placed["ops"][0]["ids"][0], f"{trees[0]}")
     ed.check_eq(trees[0]["prototype"], 0, f"{trees[0]}")
@@ -214,13 +227,13 @@ async def test_query_physics_drawn_reports_tree(ed: Editor):
     surface = await ed.call("sample_terrain", scene=sid, entity=terrain, space="local", points=[[0, 0]])
     y = surface["samples"][0]["height"]
     trees: list = []
-    for _ in range(60):
+    for _ in range(0, 300, 2):
         got = await ed.call("query_physics", scene=sid, dimension="drawn", mode="overlap", shape="sphere", radius=1,
                             origin=[0, y + 3, 0])
         trees = [hit for hit in got["hits"] if hit["kind"] == "tree"]
         if trees:
             break
-        await ed.call("wait", seconds=10, frames=5)
+        await ed.call("wait", frames=2)
     ed.check(trees, f"the tree is found once its cells and mesh are loaded: {got}")
     ed.check_eq(trees[0]["tree_id"], placed["ops"][0]["ids"][0], f"{trees[0]}")
     ed.check_eq(trees[0]["prototype"], 0, f"{trees[0]}")
@@ -247,7 +260,6 @@ async def test_set_properties_reaches_prototypes(ed: Editor):
 
 
 async def test_docs_exist(ed: Editor):
-    await ed.call("tool_groups", enable=["terrain"])
     root = Path(__file__).resolve().parents[3]
     text = (root / "docs" / "mcp" / "guide" / "terrain.md").read_text()
     for word in ("scatter_by_rules", "place_trees", "bake_impostors", "sample_terrain"):
@@ -290,7 +302,7 @@ async def test_force_field_overrides_wind(ed: Editor):
 
 
 async def test_distance_scale_from_lua(ed: Editor):
-    sid, _ = await terrain_scene(ed, "Scale")
+    sid = (await ed.call("create_scene", name="Scale", type="3d", path="scenes/Scale"))["scene"]["id"]
     await ed.call("play", action="start", scene=sid, fixed_fps=60)
     try:
         got = await ed.call("eval_lua", code=(
@@ -327,7 +339,7 @@ async def test_foliage_quality_reaches_the_game(ed: Editor):
     """A project made now declares its Foliage Quality (High, Low, Low, capped), which differs from the engine's
     default and so reaches the game's game.json (the project's own build reads <internal>/cooked/game.json); a
     change of it follows. (A project from before T5 writes none.)"""
-    sid, _ = await terrain_scene(ed, "Quality")
+    sid = (await ed.call("create_scene", name="Quality", type="3d", path="scenes/Quality"))["scene"]["id"]
     game = ed.project / ".jasperengine" / "cooked" / "game.json"
     await ed.call("save_scene", scene=sid)
     ed.check_eq(json.loads(game.read_text(encoding="utf-8")).get("foliageQuality"), ["high", "low", "low"],

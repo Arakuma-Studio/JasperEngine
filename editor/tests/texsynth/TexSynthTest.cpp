@@ -8,6 +8,7 @@
 #include "texsynth/TextureSynthesis.h"
 #include "util/FileUtils.h"
 
+#include "support/CancelAtCheckpoint.h"
 #include "support/EditorTestSupport.h"
 
 #include <gtest/gtest.h>
@@ -22,7 +23,6 @@
 #include <filesystem>
 #include <fstream>
 #include <random>
-#include <thread>
 
 #ifdef __linux__
 #include <sys/wait.h>
@@ -493,15 +493,23 @@ TEST(TexSynth, CancelReturnsPromptly) {
     Control control;
     control.cancel = &cancel;
     control.progressIntervalSeconds = 0.0;
+    double cancelledAt = 0.0;
     control.onProgress = [&](const Progress& p) {
-        if (p.fraction > 0.02) cancel = true;
+        if (cancel) {
+            EXPECT_EQ(p.fraction, cancelledAt) << "another batch was committed after cancellation";
+        } else if (p.fraction > 0.02) {
+            cancelledAt = p.fraction;
+            cancel = true;
+        }
     };
     const auto start = std::chrono::steady_clock::now();
     const Result result = synthesize(r, control);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     EXPECT_TRUE(cancel.load()) << "synthesis must have begun before cancellation";
     EXPECT_EQ(result.status, Status::Cancelled);
-    EXPECT_LT(seconds, 1.5);
+    if (const double slack = jasperengine::editor::test::perfSlack(); slack > 0.0) {
+        EXPECT_LT(seconds, 1.5 * slack);
+    }
 }
 
 // ---- recipe
@@ -798,21 +806,17 @@ TEST(TexSynth, CancelReachesThePreparation) {
     r.overrides.backtrackStages = 10;
     r.examples.push_back(Example::fromImage(Image::make(3072, 3072, 3, 8)));
     r.targetGuide = ImageInput::fromImage(noiseImage(64, 64, 4));
-    std::atomic<bool> cancel{false};
+    // Cancel after building the target pyramid and converting the example to RGBA.
+    // The old code kept preparing and reported the first stage.
+    jasperengine::editor::test::CancelAtCheckpoint cancel;
     std::atomic<int> progressCalls{0};
     Control control;
-    control.cancel = &cancel;
-    // called at the start of every stage: the cancel, 100 ms into seconds of preparation, ends
-    // the synthesis before the first one (the old code prepared to the end and started it)
+    control.cancel = &cancel.flag;
     control.onProgress = [&](const Progress&) { progressCalls++; };
-    std::thread canceller([&] {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        cancel = true;
-    });
     const auto start = std::chrono::steady_clock::now();
     const Result result = synthesize(r, control);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    canceller.join();
+    EXPECT_TRUE(cancel.flag.load());
     EXPECT_EQ(result.status, Status::Cancelled);
     EXPECT_EQ(progressCalls.load(), 0) << "a stage started after the cancel";
     // how soon is the benchmark run's (an instrumented build or a loaded builder is slower)

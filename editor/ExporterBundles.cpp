@@ -350,6 +350,7 @@ bool editor::Exporter::exportBundle(const BundlePlan& plan, const std::string& n
     entry.contentFormat = cooked.manifest.contentFormat;
     entry.modules = manifest.modules;
     entry.cppClasses = manifest.scriptClasses;
+    entry.textureFamilies = manifest.textureFamilies;
     entry.ownKey = cooked.manifest.ownKey;
     entry.data = manifest.data;
     exported.catalog = config.destinationDir / FileUtils::pathFromUtf8(jasperengine::bundle::catalogFileName(target.platform, target.backend));
@@ -555,18 +556,18 @@ bool editor::Exporter::writeEmbeddedBundles(const std::vector<CookedBundle>& emb
     setProgressRaw("Writing the bundles' manifests...", 0.79f);
     const fs::path dir = contentDir / "bundles";
     std::vector<std::string> names;
-    // a compiled game (and a source export, compiled for any backend) carries its shaders in its
-    // binary: its manifests name no shader language, which the player then does not check (R25)
+    // Only file-backed shaders have a language for the player to check (R25).
+    const bool shaderFiles = config.shaderOutputFormat == ShaderOutputFormat::Binary;
     const bool compiled = androidCompile || config.mode != ExportMode::Player;
     for (const CookedBundle& cooked : embedded) {
         BundleManifestSource source = cooked.manifest;
         source.files.clear();
-        if (compiled) source.shaderLanguage.clear();
+        if (!shaderFiles) source.shaderLanguage.clear();
         size_t missing = 0;
         for (const BundlePackInput& input : bundles::packInputs(cooked.contentDir, {})) {
             // the build's copy, stored once (R11): what the player reads of it. A compiled game's
-            // assets and Lua sit beside its content folder, and its shaders are in its binary
-            if (config.shaderOutputFormat != ShaderOutputFormat::Binary && input.path.rfind("assets/shaders/", 0) == 0) continue;
+            // assets and Lua sit beside its content folder.
+            if (!shaderFiles && input.path.rfind("assets/shaders/", 0) == 0) continue;
             fs::path shipped = contentDir / FileUtils::pathFromUtf8(input.path);
             std::error_code ec;
             if (compiled && !fs::is_regular_file(shipped, ec)) shipped = getExportProjectRoot() / FileUtils::pathFromUtf8(input.path);
@@ -642,7 +643,6 @@ bool editor::Exporter::prepareProtection(BuildMethod method) {
         package.keystoreAlias = android.keystoreAlias;
         package.keystorePassword = config.keystorePassword;
         package.keyPassword = config.keyPassword;
-        package.workDir = config.targetDir / "android-signing";
         std::vector<BuildWarning> warnings;
         jasperengine::bundle::CertificateDigest own{};
         bool bound = false;

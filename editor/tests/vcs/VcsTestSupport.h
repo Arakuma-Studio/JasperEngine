@@ -12,6 +12,7 @@
 #include "vcs/VcsService.h"
 
 #include "TempDir.h"
+#include "VcsActivity.h"
 
 #include <gtest/gtest.h>
 
@@ -23,6 +24,32 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+namespace jasperengine::editor::vcs {
+
+    struct VcsPollTestAccess {
+        using Clock = std::chrono::steady_clock;
+
+        static uint64_t pollCount(const VcsService& service) { return service.polls.load(); }
+        static uint64_t lockPollCount(const VcsService& service) { return service.lockPolls.load(); }
+
+        static void startIdle(VcsService& service) {
+            // Join the real poller before taking over its clock. A lock read at time zero
+            // sets the next deadline through the same path as an explicit refresh.
+            service.poller.stop();
+            service.lockRefreshRequested = true;
+            std::thread([&] { service.pollOnce(Clock::time_point{}); }).join();
+        }
+
+        static std::thread idlePolls(VcsService& service) {
+            return std::thread([&] {
+                for (int tick = 1; tick <= 30; ++tick)
+                    service.pollOnce(Clock::time_point{} + std::chrono::seconds(tick));
+            });
+        }
+    };
+
+}
 
 namespace jasperengine::editor::test {
 
@@ -133,28 +160,36 @@ namespace jasperengine::editor::test {
         }
     };
 
-    // Pumps service.update() on this (the main) thread until pred() holds or the time is up
+    // Clear the receipt before draining. A concurrent post is either drained now or wakes the next update.
     inline bool pumpUntil(VcsService& service, const std::function<bool()>& pred, std::chrono::milliseconds timeout = std::chrono::seconds(30)) {
         const auto end = std::chrono::steady_clock::now() + timeout;
-        while (std::chrono::steady_clock::now() < end) {
+        for (;;) {
+            vcsPosted.reset();
             service.update();
             if (pred()) return true;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            // An inactive provider has no poller. Its refusal is posted synchronously.
+            if (!service.active() && service.state() != VcsState::Detecting && !service.busy()) break;
+            const double left = std::chrono::duration<double, std::milli>(end - std::chrono::steady_clock::now()).count();
+            if (left <= 0 || !vcsPosted.waitFor(left)) break;
         }
         service.update();
-        return pred();
+        if (pred()) return true;
+        ADD_FAILURE() << "VCS did not deliver the expected result: " << service.stateMessage();
+        service.close();   // finish callbacks while their captured locals are still alive
+        return false;
     }
 
     // Runs an asynchronous service operation and waits for its callback
     inline VcsResult await(VcsService& service, const std::function<void(VcsService::Done)>& start,
                            std::chrono::milliseconds timeout = std::chrono::seconds(60)) {
         bool finished = false;
-        VcsResult result = VcsResult::failure("timed out waiting for the operation");
+        VcsResult result;
         start([&](const VcsResult& r) {
             result = r;
             finished = true;
         });
-        pumpUntil(service, [&]() { return finished; }, timeout);
+        if (!pumpUntil(service, [&]() { return finished; }, timeout))
+            return VcsResult::failure("timed out waiting for the operation");
         return result;
     }
 

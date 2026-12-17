@@ -7,6 +7,7 @@
 
 #include "VcsTestSupport.h"
 
+#include "jobs/Primitives.h"
 #include "vcs/GitProvider.h"
 
 #include <fstream>
@@ -31,17 +32,27 @@ namespace {
             spec.exe = python;
             spec.args = {(fs::path(JASPER_TEST_REPO_DIR) / "tools" / "vcs-tests" / "fake_lfs_lock_server.py").string(),
                          "--port-file", portFile.string(), "--log", logFile.string(), "--users", "alice,bob"};
-            spec.timeoutMs = 0;
-            spec.cancel = &stop;
-            thread = std::thread([spec]() { runProcess(spec); });
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-            while (!fs::exists(portFile) && std::chrono::steady_clock::now() < deadline) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            }
+            thread = std::thread([this, spec] {
+                ProcessStream server;
+                ProcessStream::Callbacks callbacks;
+                callbacks.stdoutLine = [this, &server](const std::string& line) {
+                    if (line != "ready") return;
+                    ready.set();
+                    // The server's only output. wait() joins this reader before
+                    // releasing the process handles, including on an early exit.
+                    stop.wait();
+                    server.kill();
+                };
+                std::string error;
+                int status = 0;
+                if (server.start(spec, std::move(callbacks), error)) server.wait(-1, status);
+                ready.set();   // spawn or startup failed
+            });
+            ready.wait();
             port = readFile(portFile);
         }
         ~FakeLockServer() {
-            stop.cancel();
+            stop.set();
             thread.join();
         }
         std::string url(const std::string& user) const { return "http://127.0.0.1:" + port + "/" + user + "/repo.git/info/lfs"; }
@@ -58,7 +69,8 @@ namespace {
     private:
         fs::path portFile;
         fs::path logFile;
-        jobs::CancelToken stop;
+        jobs::Event ready;
+        jobs::Event stop;
         std::thread thread;
     };
 
@@ -89,7 +101,6 @@ TEST(GitLfsLocks, TwoUsers) {
     box.gitOk(bob, {"config", "lfs.url", server.url("bob")});
 
     VcsSettings settings = box.settings();
-    settings.pollMilliseconds = 1000;
     settings.lockPollSeconds = 60;
     VcsService serviceA;
     serviceA.open(alice, alice / ".jasperengine", settings, false);
@@ -122,18 +133,20 @@ TEST(GitLfsLocks, TwoUsers) {
     EXPECT_EQ(lockOf(refreshed(serviceA, true), "hero.fbx"), LockState::Unlocked);
 
     // 30 s of idle fast polls ask the lock server nothing
+    VcsPollTestAccess::startIdle(serviceA);
+    VcsPollTestAccess::startIdle(serviceB);
     const size_t requestsBefore = server.requests();
-    const uint64_t pollsBefore = serviceB.pollCount();
-    const uint64_t lockPollsBefore = serviceB.lockPollCount();
-    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (std::chrono::steady_clock::now() < end) {
-        serviceA.update();
-        serviceB.update();
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    }
+    const uint64_t pollsBefore = VcsPollTestAccess::pollCount(serviceB);
+    const uint64_t lockPollsBefore = VcsPollTestAccess::lockPollCount(serviceB);
+    std::thread alicePolls = VcsPollTestAccess::idlePolls(serviceA);
+    std::thread bobPolls = VcsPollTestAccess::idlePolls(serviceB);
+    alicePolls.join();
+    bobPolls.join();
+    serviceA.update();
+    serviceB.update();
     EXPECT_EQ(server.requests(), requestsBefore);
-    EXPECT_EQ(serviceB.lockPollCount(), lockPollsBefore);
-    EXPECT_GE(serviceB.pollCount() - pollsBefore, 20u);
+    EXPECT_EQ(VcsPollTestAccess::lockPollCount(serviceB), lockPollsBefore);
+    EXPECT_EQ(VcsPollTestAccess::pollCount(serviceB) - pollsBefore, 30u);
     serviceA.close();
     serviceB.close();
 }

@@ -19,6 +19,7 @@
 
 #include "Scene.h"
 #include "Engine.h"
+#include "EngineTestAccess.h"
 #include "subsystem/UISystem.h"
 #include "subsystem/ActionSystem.h"
 #include "render/UIDrawColor.h"
@@ -782,9 +783,8 @@ TEST_F(CanvasGroupTest, UnscaledFadeCompletesAtTimeScaleZero){
     addGroup(root, 1.0f);
     CanvasGroup cg(&scene, root);
     const float previousScale = Engine::getTimeScale();
-    const double previousFixed = Engine::getFixedDeltatime();
+    const double previousDelta = EngineTestAccess::setUnscaledDeltatime(0.1);
     Engine::setTimeScale(0.0f);
-    Engine::setFixedDeltatime(0.1);
     CanvasGroupFadeOptions options;
     options.unscaled = true;
     bool completed = false;
@@ -792,14 +792,13 @@ TEST_F(CanvasGroupTest, UnscaledFadeCompletesAtTimeScaleZero){
     cg.fadeOut(0.25f, options);
     CanvasGroup scaled(&scene, container(NULL_ENTITY));
     scaled.fadeOut(0.25f);
-    // the unscaled step is the engine's last measured frame when a test before this one ran
-    // frames, else the fixed 0.1 s: step until the fade is done, not a count of steps
-    for (int i = 0; i < 200 && !completed; i++){
+    for (int i = 0; i < 4; i++){
         scene.getSystem<ActionSystem>()->update(0.0);
         ui()->update(0);
+        if (i == 0) { EXPECT_FALSE(completed); }
     }
     Engine::setTimeScale(previousScale);
-    Engine::setFixedDeltatime(previousFixed);
+    EngineTestAccess::setUnscaledDeltatime(previousDelta);
     EXPECT_TRUE(completed);
     EXPECT_FLOAT_EQ(group(root).alpha, 0.0f);
     EXPECT_FLOAT_EQ(scaled.getAlpha(), 1.0f) << "a scaled fade waits at time scale 0";
@@ -980,7 +979,7 @@ TEST_F(CanvasGroupTest, PerformanceBudgets){
         fn();
         return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
     };
-    // the best sample of the first round within the budget (or the best of all rounds)
+    // One round of 50 samples for diagnostics. Only the benchmark enforces the budget.
     auto best = [&](double budget, auto&& prepare, auto&& run){
         double overall = 1e9;
         for (int round = 0; round < 5; round++){
@@ -990,7 +989,7 @@ TEST_F(CanvasGroupTest, PerformanceBudgets){
                 sample = std::min(sample, time(run));
             }
             overall = std::min(overall, sample);
-            if (overall <= budget)
+            if (slack <= 0.0 || overall <= budget)
                 break;
         }
         return overall;

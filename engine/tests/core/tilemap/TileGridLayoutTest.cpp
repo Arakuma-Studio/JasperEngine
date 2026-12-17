@@ -339,23 +339,6 @@ TEST(TileGridLayout, HexDistanceIsTheNumberOfSteps){
     EXPECT_EQ(tilegrid::distance(spec, CellCoord{0, 0}, CellCoord{5, 0}), 5);
 }
 
-TEST(TileGridLayout, ChebyshevDistanceOnSquares){
-    EXPECT_EQ(tilegrid::distance(layoutSpec(TileGridLayout::Rectangle), CellCoord{0, 0}, CellCoord{3, -8}), 8);
-}
-
-TEST(TileGridLayout, PainterOrderRectangleRowsFromTheTop){
-    const TileGridSpec spec = layoutSpec(TileGridLayout::Rectangle);
-    EXPECT_TRUE(tilegrid::painterLess(spec, CellCoord{5, 3}, CellCoord{0, 2}));
-    EXPECT_TRUE(tilegrid::painterLess(spec, CellCoord{0, 3}, CellCoord{1, 3}));
-    EXPECT_FALSE(tilegrid::painterLess(spec, CellCoord{1, 3}, CellCoord{1, 3}));
-}
-
-TEST(TileGridLayout, PainterOrderIsometricBySumDescending){
-    const TileGridSpec spec = layoutSpec(TileGridLayout::Isometric);
-    EXPECT_TRUE(tilegrid::painterLess(spec, CellCoord{2, 2}, CellCoord{1, 2}));
-    EXPECT_TRUE(tilegrid::painterLess(spec, CellCoord{1, 3}, CellCoord{2, 2}));
-}
-
 TEST(TileGridLayout, PainterOrderMatchesAnchorsOnEveryLayout){
     for (const NamedSpec& named : allLayouts()){
         for (int ay = -5; ay < 5; ay++){

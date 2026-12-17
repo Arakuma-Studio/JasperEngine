@@ -16,8 +16,6 @@ from harness import Editor
 CI = True
 EDITOR = {"create": True, "name": "Logging UI CI"}
 
-TIMEOUT = 600
-
 
 async def console(ed: Editor, **options) -> dict:
     r = await ed.call("focus_window", window="console", **({"console": options} if options else {}))

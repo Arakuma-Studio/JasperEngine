@@ -483,8 +483,8 @@ TEST_F(LightingGpu, OrderIndependentWaitsForItsPrograms){
     struct BuilderReset{ ~BuilderReset(){ ShaderPool::setShaderBuilder(nullptr); } } reset;
 
     scene.getComponent<CameraComponent>(camera.getEntity()).transparencyMode = TransparencyMode::ORDER_INDEPENDENT;
-    GpuEnvironment::drawFrames(30);
-    EXPECT_GT(heldAsks.load(), 0) << "the Order Independent programs were never asked for";
+    ASSERT_TRUE(GpuEnvironment::runFrames([&heldAsks](){ return heldAsks.load() > 0; }))
+        << "the Order Independent programs were never asked for";
     EXPECT_TRUE(renderSystem().getLightingStats().oit);
     EXPECT_FALSE(renderSystem().isAllLoaded()) << "the scene counted as loaded with its OIT programs building";
     EXPECT_FALSE(hasPass(passLabels(), "oit accumulation"));

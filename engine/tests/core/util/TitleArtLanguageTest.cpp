@@ -9,7 +9,6 @@
 
 #include "util/TitleArtLanguage.h"
 
-#include <cctype>
 #include <string>
 #include <vector>
 
@@ -63,27 +62,6 @@ namespace {
         return rows;
     }
 
-    std::string lower(std::string s) {
-        for (char& c : s) c = (char)std::tolower((unsigned char)c);
-        return s;
-    }
-
-    // RFC 4647 basic lookup without the script rule or legacy codes: drop subtags from the end
-    // until one equals an available tag (the red control of AC1)
-    std::string prefixMatch(const std::string& candidate, const std::vector<std::string>& available) {
-        std::string tag = lower(candidate);
-        for (char& c : tag) if (c == '_') c = '-';
-        while (!tag.empty()) {
-            for (const std::string& a : available) {
-                if (lower(a) == tag) return a;
-            }
-            const size_t dash = tag.rfind('-');
-            if (dash == std::string::npos) break;
-            tag = tag.substr(0, dash);
-        }
-        return "";
-    }
-
     class TitleArtLanguageTest : public ::testing::Test {
     protected:
         void SetUp() override { TitleArtLanguage::resetForTesting(); }
@@ -97,15 +75,6 @@ TEST_F(TitleArtLanguageTest, MatchTable) {
     for (const MatchRow& row : matchTable()) {
         EXPECT_EQ(TitleArtLanguage::match(row.candidate, row.available), row.expected) << "candidate '" << row.candidate << "'";
     }
-}
-
-// AC1's red control: plain prefix matching gives Hong Kong users nothing and Portuguese users
-// nothing; recorded: 17 of the 32 rows fail
-TEST_F(TitleArtLanguageTest, PrefixMatcherFailsTheTable) {
-    int failures = 0;
-    for (const MatchRow& row : matchTable()) failures += prefixMatch(row.candidate, row.available) != row.expected ? 1 : 0;
-    EXPECT_GE(failures, 6);
-    EXPECT_EQ(failures, 17);
 }
 
 TEST_F(TitleArtLanguageTest, CanonicalAndValid) {

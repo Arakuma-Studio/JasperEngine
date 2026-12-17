@@ -30,7 +30,8 @@ import time
 from pathlib import Path
 
 import harness
-from harness import Editor, RawEditor, TestFailure, free_port, wait_for_port
+import ui_input
+from harness import Editor, RawEditor, TestFailure, free_port
 
 CI = True
 TIMEOUT = 1200
@@ -63,27 +64,21 @@ async def test_discovery():
     for d in (config, home, cwd):
         d.mkdir()
     instances = config / "jasperengine" / "mcp" / "instances"
-    port_a, port_b = free_port(), free_port()
     env = {"XDG_CONFIG_HOME": str(config)}
-    a = Editor(create=True, name="DiscoveryA", extra_args=["--http-port", str(port_a)], env=env)
-    b = Editor(create=True, name="DiscoveryB", extra_args=["--http-port", str(port_b)], env=env)
     try:
-        async with a, b:
-            await wait_for_port(port_a)
-            await wait_for_port(port_b)
-            # both have their projects open (initialize is answered before the project loads),
-            # and the next frame rewrites the instance files with them
-            await a.call("editor_status")
-            await b.call("editor_status")
-            deadline = time.monotonic() + 30
-            while True:
-                p = await asyncio.to_thread(run_cli, ["editors", "--json"], config, home, cwd)
-                listed = json.loads(p.stdout)
-                if (len(listed) == 2 and all(e["project"] for e in listed)) or time.monotonic() > deadline:
-                    break
-                await asyncio.sleep(0.5)
+        async with contextlib.AsyncExitStack() as stack:
+            port_a = free_port()
+            a = await stack.enter_async_context(Editor(create=True, name="DiscoveryA", extra_args=["--http-port", str(port_a)], env=env))
+            # The next server tick publishes the open project. Let A bind before picking B's port.
+            await ui_input.frames(a)
+            port_b = free_port()
+            b = await stack.enter_async_context(Editor(create=True, name="DiscoveryB", extra_args=["--http-port", str(port_b)], env=env))
+            await ui_input.frames(b)
+            p = await asyncio.to_thread(run_cli, ["editors", "--json"], config, home, cwd)
+            listed = json.loads(p.stdout)
             by_port = {e["url"]: e for e in listed}
-            a.check(len(listed) == 2 and f"http://127.0.0.1:{port_a}/mcp" in by_port, f"editors lists both: {listed}")
+            a.check(len(listed) == 2 and all(e["project"] for e in listed) and f"http://127.0.0.1:{port_a}/mcp" in by_port,
+                    f"editors lists both: {listed}")
             entry_a = by_port[f"http://127.0.0.1:{port_a}/mcp"]
             a.check(Path(entry_a["project"]).resolve() == a.project.resolve(), f"A's project: {entry_a}")
             keys = {"pid", "url", "port", "project", "cwd", "settings_path", "token_required", "version", "started"}
@@ -111,9 +106,7 @@ async def test_discovery():
             a.check(status == 403, f"Origin: http://evil gets 403, not {status}")
 
             os.kill(entry_a["pid"], signal.SIGKILL)
-            deadline = time.monotonic() + 30
-            while pid_alive(entry_a["pid"]) and time.monotonic() < deadline:
-                await asyncio.sleep(0.2)
+            await asyncio.wait_for(a._process.wait(), 30)
             a.check((instances / f"{entry_a['pid']}.json").exists(), "a killed editor leaves its file")
             p = await asyncio.to_thread(run_cli, ["editors", "--json"], config, home, cwd)
             listed = json.loads(p.stdout)
@@ -133,12 +126,13 @@ async def test_instance_file_removed_on_quit():
     try:
         async with RawEditor(create=True, extra_args=["--http-port", str(port)], env={"XDG_CONFIG_HOME": str(config)}) as raw:
             await raw.initialize()
-            await wait_for_port(port)
-            deadline = time.monotonic() + 30
-            files: list[Path] = []
-            while not files and time.monotonic() < deadline:
-                files = list((config / "jasperengine" / "mcp" / "instances").glob("*.json"))
-                await asyncio.sleep(0.2)
+            # A main-thread answer comes after HTTP startup writes the instance file.
+            raw.send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "editor_status", "arguments": {}}})
+            await raw.response(2)
+            _, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.close()
+            await writer.wait_closed()
+            files = list((config / "jasperengine" / "mcp" / "instances").glob("*.json"))
             if len(files) != 1:
                 raw.fail(f"one instance file while HTTP serves: {files}")
             code = await raw.close_stdin_and_wait(60)

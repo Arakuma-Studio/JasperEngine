@@ -703,6 +703,10 @@ TEST(SplineFillFieldTests, EveryBoundaryEdgeBracketsTheIso){
 TEST(SplineFillFieldTests, WaterThatEnclosesDryGroundBelowItsOwnSurfaceLeavesNoPocket){
     FieldTestGround ground(81u, 101u, 0.5f, -20.0f, -20.0f, [](float x, float z){
         const float bed = -4.0f;
+        // A low corner inside a raised rim in the left leg. Water surrounds the rim,
+        // but the initial flood from the spline cannot reach the corner.
+        const float rim = std::max(std::abs(x + 7.5f), std::abs(z + 6.0f));
+        if (rim > 0.0f && rim <= 0.5f) return 12.0f;
         if (x <= -3.0f && x >= -9.0f && z <= 1.0f){
             return bed; // left leg
         }

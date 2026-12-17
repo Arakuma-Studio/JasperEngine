@@ -4,12 +4,13 @@
 
 Argument specs match partially: dict keys recursively, "re:<regex>" for a string, "*" for any
 value of a present key. A sample's trace is what the agent did, in order: every MCP call of the editor server (name
-without the client's prefix, its arguments), every shell command, and the final reply. A
-case's `checks` (cases.py) are:
+without the client's prefix, its arguments), every shell command, and the final reply.
+A call spec may include defaults for omitted arguments. A case's `checks` (cases.py) are:
 
     calls           [{tool, args?}]   each appears at least once (args: partial match)
     must_not_call   [{tool, args?}]   none appears
     order           [[a, b], ...]     a's first call comes before b's first call (both appear)
+    sequence        [a, b, ...]       successful calls in this order, with other calls allowed anywhere
     max_calls       {tool|"*": n}     at most n calls of that tool ("*": every editor call)
     min_calls       {tool: n}         at least n calls of that tool
     last_call       {tool, args?}     the last editor call matches (the turn ends after it)
@@ -114,6 +115,8 @@ def args_match(expected, actual) -> bool:
 def call_matches(spec, call: dict) -> bool:
     if isinstance(spec, str):
         spec = {"tool": spec}
+    if "defaults" in spec and isinstance(call.get("args"), dict):
+        call = {**call, "args": spec["defaults"] | call["args"]}
     return spec["tool"] == call["tool"] and args_match(spec.get("args") or {}, call["args"])
 
 
@@ -143,6 +146,12 @@ def check(checks: dict, trace: Trace) -> list[str]:
         ia, ib = first_index(a, calls), first_index(b, calls)
         if ia < 0 or ib < 0 or ia > ib:
             fails.append(f"order {describe(a)} before {describe(b)} (got {ia}, {ib})")
+    if sequence := checks.get("sequence"):
+        remaining = (c for c in calls if not c.get("is_error"))
+        for spec in sequence:
+            if not any(call_matches(spec, c) for c in remaining):
+                fails.append(f"missing successful call in sequence: {describe(spec)}")
+                break
     for tool, limit in (checks.get("max_calls") or {}).items():
         n = len(calls) if tool == "*" else sum(1 for c in calls if c["tool"] == tool)
         if n > limit:

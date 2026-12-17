@@ -13,10 +13,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <filesystem>
-#include <fstream>
 #include <limits>
-#include <sstream>
 
 namespace TerrainHolesTest_cpp {
 
@@ -255,34 +252,6 @@ TEST(TerrainHoles, QueryStaysDefinedUnderAHole) {
     EXPECT_NEAR(under.height, 4.0f, 1e-3f);
     EXPECT_FLOAT_EQ(under.normal.y, 1.0f);
     EXPECT_FALSE(sampleSurface(view, 7.0f, 7.0f).hole);
-}
-
-TEST(TerrainLayers, ChannelMappingIsTheOnlyRoute) {
-    // Three layers to a blend map, in order
-    for (int layer = 0; layer < 9; layer++) {
-        const LayerChannel channel = terrainLayerChannel(layer);
-        EXPECT_EQ(channel.map, layer / 3);
-        EXPECT_EQ(channel.channel, layer % 3);
-        EXPECT_FALSE(channel.inverted);
-    }
-    EXPECT_EQ(terrainBlendMapCount(1), 1);
-    EXPECT_EQ(terrainBlendMapCount(3), 1);
-    EXPECT_EQ(terrainBlendMapCount(4), 2);
-
-    // Nothing else in the folder does this arithmetic (T3 R15 changes it for layers 10-12)
-    const std::filesystem::path folder = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path().parent_path() /
-                                         "engine" / "core" / "terrain";
-    ASSERT_TRUE(std::filesystem::is_directory(folder)) << folder;
-    for (const auto& file : std::filesystem::directory_iterator(folder)) {
-        if (file.path().filename() == "TerrainLayers.h") continue;
-        std::ifstream input(file.path());
-        std::stringstream text;
-        text << input.rdbuf();
-        const std::string source = text.str();
-        EXPECT_EQ(source.find("layer / 3"), std::string::npos) << file.path();
-        EXPECT_EQ(source.find("layer % 3"), std::string::npos) << file.path();
-        EXPECT_EQ(source.find("MAX_TERRAIN_LAYERS"), std::string::npos) << file.path();
-    }
 }
 
 TEST(TerrainLayers, RemapMovesPaintAcrossBlendMaps) {

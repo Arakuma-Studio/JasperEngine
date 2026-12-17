@@ -15,7 +15,6 @@ import shutil
 from harness import Editor, REPO
 
 CI = True
-TIMEOUT = 600
 EDITOR = {"create": True, "name": "Animation Entities"}
 
 HERO = REPO / "tools" / "fixtures" / "pose-animation" / "assets" / "models" / "hero_animated.gltf"    # 5 clips

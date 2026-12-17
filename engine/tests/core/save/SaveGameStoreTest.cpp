@@ -9,26 +9,28 @@
 #include "io/AssetIOService.h"
 #include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
+#include "jobs/Primitives.h"
 #include "save/SaveGameStore.h"
+#include "support/AsyncReceipts.h"
 #include "util/ContentHash.h"
 
 #include "LogCapture.h"
 #include "TestSystem.h"
 #include "support/AllocationCounter.h"
+#include "support/JobsTestUtil.h"
 #include "support/TestTempDir.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <mutex>
+#include <memory>
+#include <optional>
 #include <string>
-#include <thread>
+#include <utility>
 #include <vector>
 
 
@@ -55,16 +57,16 @@ namespace {
         return json.dump();
     }
 
-    template<class F>
-    bool drainUntil(F condition, std::chrono::milliseconds limit = std::chrono::seconds(10)){
-        const auto deadline = std::chrono::steady_clock::now() + limit;
-        while (!condition()){
-            if (std::chrono::steady_clock::now() > deadline) return false;
-            jobs::drainMainQueue();
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    // A worker can still own the copied hook on a failed assertion. Unblock it before
+    // removing the hook, and keep both events alive until that copy is gone.
+    struct WritePause {
+        jobs::Event reached;
+        jobs::Event resume;
+        void stop(){
+            reached.set();
+            resume.wait();
         }
-        return true;
-    }
+    };
 
     // The footer checksum of patched save bytes made to match again (a newer engine's file)
     void resealStoreBytes(std::string& bytes){
@@ -86,6 +88,7 @@ namespace {
     protected:
         TestTempDir dir{"savegame"};
         savegame::SaveGameStore& store = savegame::SaveGameStore::instance();
+        std::shared_ptr<WritePause> pause = std::make_shared<WritePause>();
 
         void SetUp() override {
             // a Lua test of the same process registered SaveGame's migrator
@@ -101,6 +104,8 @@ namespace {
             Engine::systemFocusChanged(true);
             Engine::systemFocus(true);
             store.setHold(false);
+            pause->resume.set();
+            savegame::setAfterWorkerWriteForTesting(nullptr);
             io::setAtomicFileFaultInjector(nullptr);
             savegame::setFileFaultInjector(nullptr);
             savegame::setMigrator(nullptr);
@@ -221,21 +226,30 @@ TEST_F(SaveGameStoreTest, CrashAtEveryWriteStepLeavesAReadableSlot){
 }
 
 TEST_F(SaveGameStoreTest, CoalescesWrites){
+    testsupport::SingleBackgroundSlot background;
     store.setHold(true);
     const size_t writesBefore = store.fileWrites();
-    std::vector<int> order;
-    std::vector<bool> results;
+    auto order = std::make_shared<std::vector<std::pair<int, bool>>>();
     for (int i = 0; i < 100; i++){
         savegame::WriteOptions options;
         const savegame::SaveError error = store.write("slot1", "main", storePayload("{\"i\":" + std::to_string(i) + "}"), options,
-            [&order, &results, i](const savegame::SaveError& result){ order.push_back(i); results.push_back(result.ok()); });
+            [order, i](const savegame::SaveError& result){ order->emplace_back(i, result.ok()); });
         ASSERT_TRUE(error.ok()) << error.message;
     }
     store.setHold(false);
-    ASSERT_TRUE(drainUntil([&]{ return order.size() == 100; }));
+    // Land the first snapshot, then the coalesced one it dispatches. A flush
+    // could run both inline and hide a stalled worker.
+    background.drain();
+    jobs::drainMainQueue();
+    background.drain();
+    jobs::drainMainQueue();
+    jobs::drainMainQueue();
+    ASSERT_EQ(order->size(), 100u);
     EXPECT_EQ(store.fileWrites() - writesBefore, 2u) << "the first snapshot and the last";
-    for (int i = 0; i < 100; i++) { EXPECT_EQ(order[i], i); }
-    for (bool ok : results) { EXPECT_TRUE(ok); }
+    for (int i = 0; i < 100; i++){
+        EXPECT_EQ((*order)[i].first, i);
+        EXPECT_TRUE((*order)[i].second);
+    }
     store.unload();
     EXPECT_EQ(readJson("slot1"), R"({"i":99})");
     EXPECT_EQ(storeFileNames(dir.path() / "saves"), (std::vector<std::string>{"slot1.g1.jsave", "slot1.g2.jsave"}));
@@ -269,14 +283,16 @@ TEST_F(SaveGameStoreTest, NamespaceWriteKeepsOtherNamespaces){
 
 TEST_F(SaveGameStoreTest, ReadSeesPendingWrite){
     store.setHold(true);
-    bool landed = false;
+    auto landed = std::make_shared<bool>(false);
     ASSERT_TRUE(store.write("slot1", "main", storePayload(R"({"gold":5})"), savegame::WriteOptions(),
-                            [&landed](const savegame::SaveError&){ landed = true; }).ok());
+                            [landed](const savegame::SaveError&){ *landed = true; }).ok());
     EXPECT_EQ(readJson("slot1"), R"({"gold":5})");
     EXPECT_FALSE(fs::exists(dir.path() / "saves" / "slot1.g1.jsave"));
     EXPECT_TRUE(store.exists("slot1"));
     store.setHold(false);
-    ASSERT_TRUE(drainUntil([&]{ return landed; }));
+    EXPECT_TRUE(store.flush("slot1").ok());
+    jobs::drainMainQueue();
+    ASSERT_TRUE(*landed);
     EXPECT_TRUE(fs::exists(dir.path() / "saves" / "slot1.g1.jsave"));
 }
 
@@ -342,10 +358,17 @@ TEST_F(SaveGameStoreTest, WritesLandAfterTheJobSystemRestarts){
     jobs::shutdown();
     jobs::initialize(jobs::Config{});
     AssetIOService::instance().start();
-    bool landed = false;
-    ASSERT_TRUE(store.write("slot1", "main", storePayload(R"({"a":2})"), savegame::WriteOptions(),
-                            [&](const savegame::SaveError& error){ landed = error.ok(); }).ok());
-    EXPECT_TRUE(drainUntil([&]{ return landed; })) << "the write ran on a worker of the new job system";
+    ASSERT_FALSE(jobs::system().isSingleThreaded());
+    // The restarted queue has just one write. A flush could do its work inline.
+    testsupport::SingleBackgroundSlot background;
+    auto landed = std::make_shared<bool>(false);
+    const auto error = store.write("slot1", "main", storePayload(R"({"a":2})"), savegame::WriteOptions(),
+                                   [landed](const savegame::SaveError& result){ *landed = result.ok(); });
+    background.drain();
+    ASSERT_TRUE(error.ok()) << error.message;
+    jobs::drainMainQueue(); // land the worker's write
+    jobs::drainMainQueue(); // run its completion
+    EXPECT_TRUE(*landed) << "the write ran on a worker of the new job system";
     EXPECT_TRUE(fs::exists(dir.path() / "saves" / "slot1.g2.jsave"));
 }
 
@@ -354,36 +377,18 @@ TEST_F(SaveGameStoreTest, WritesLandAfterTheJobSystemRestarts){
 // test, ran it (JobsMain.PostToMainRunsOnDrain counted 2 on Windows CI, run 48004382656, after
 // DialogueVariablesTest's flush-then-drain). The worker here waits between its write and its landing
 TEST_F(SaveGameStoreTest, AFlushLeavesNoLandingForALaterDrain){
-    std::atomic<bool> wrote{false};
-    std::atomic<bool> released{false};
-    savegame::setAfterWorkerWriteForTesting([&]{
-        wrote = true;
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (!released && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    });
+    ASSERT_FALSE(jobs::system().isSingleThreaded());
+    testsupport::SingleBackgroundSlot background;
+    savegame::setAfterWorkerWriteForTesting([hold = pause]{ hold->stop(); });
     jobs::drainMainQueue();
     ASSERT_TRUE(store.write("slot1", "main", storePayload(R"({"a":1})"), savegame::WriteOptions(), nullptr).ok());
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (!wrote && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    ASSERT_TRUE(wrote) << "a worker ran the write";
-    // the flush waits for the worker's write; the worker is between its write and its landing
-    std::thread release([&]{
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        released = true;
-    });
+    ASSERT_TRUE(pause->reached.waitFor(10000.0)) << "a worker ran the write";
+    // Probe the exact gap. Reporting done before posting the landing makes this succeed.
+    EXPECT_EQ(store.flush("slot1", std::chrono::milliseconds(0)).code, savegame::SaveErrorCode::Io);
+    pause->resume.set();
     EXPECT_TRUE(store.flush("slot1").ok());
     jobs::drainMainQueue();
-    release.join();
-    // what the worker still does once released: nothing may be queued after the drain
-    const auto idle = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (jobs::hasSystem() && std::chrono::steady_clock::now() < idle) {
-        uint32_t running = 0;
-        for (const auto& lane : jobs::stats().lanes) running += lane.queued + lane.running;
-        for (const auto& channel : jobs::stats().channels) running += channel.queued + channel.running;
-        if (running == 0) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    savegame::setAfterWorkerWriteForTesting(nullptr);
+    background.drain();
     EXPECT_EQ(jobs::mainQueueSize(), 0u) << "the worker queued the landing after the flush and its drain";
     jobs::drainMainQueue();
 }
@@ -523,17 +528,19 @@ TEST_F(SaveGameStoreTest, DeleteDuringAnAsyncReadStaysDeleted){
     ASSERT_TRUE(writeAndFlush("slot1", R"({"i":1})").ok());
     store.unload();
     const size_t reads = savegame::SaveGameStore::fileReads();
-    bool done = false;
-    savegame::SaveError result;
-    store.readSlotAsync("slot1", [&](const savegame::SaveError& error, const savegame::SlotData&){ done = true; result = error; });
-    // the job read the file; what it read waits for the main thread
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (savegame::SaveGameStore::fileReads() == reads && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    auto result = std::make_shared<std::optional<savegame::SaveError>>();
+    store.readSlotAsync("slot1", [result](const savegame::SaveError& error, const savegame::SlotData&){ *result = error; });
+    // The queue is serial. A later write reaching the worker means the read is closed
+    // and its result is waiting on the main queue, even on a platform locking open files.
+    savegame::setAfterWorkerWriteForTesting([hold = pause]{ hold->reached.set(); });
+    ASSERT_TRUE(store.write("marker", "main", storePayload("{}"), savegame::WriteOptions(), nullptr).ok());
+    ASSERT_TRUE(pause->reached.waitFor(10000.0));
+    ASSERT_TRUE(store.remove("marker").ok());
     ASSERT_GT(savegame::SaveGameStore::fileReads(), reads);
     ASSERT_TRUE(store.remove("slot1").ok());
-    ASSERT_TRUE(drainUntil([&]{ return done; }));
-    EXPECT_EQ(result.code, savegame::SaveErrorCode::NotFound) << result.message;
+    jobs::drainMainQueue();
+    ASSERT_TRUE(result->has_value());
+    EXPECT_EQ(result->value().code, savegame::SaveErrorCode::NotFound) << result->value().message;
     EXPECT_FALSE(store.exists("slot1"));
     EXPECT_TRUE(storeFileNames(dir.path() / "saves").empty());
 }
@@ -542,31 +549,19 @@ TEST_F(SaveGameStoreTest, DeleteDuringAnAsyncReadStaysDeleted){
 // generation after the files went, and the slot would come back
 TEST_F(SaveGameStoreTest, DeleteWhileAWriteRunsIsRefused){
     ASSERT_TRUE(writeAndFlush("slot1", R"({"i":1})").ok());
-    std::mutex mutex;
-    std::condition_variable changed;
-    bool entered = false, release = false;
-    io::setAtomicFileFaultInjector([&](std::string_view step, const fs::path& path) -> std::error_code {
-        if (step != "write" || path.filename().string().find("slot1.g2") == std::string::npos) return {};
-        std::unique_lock<std::mutex> lock(mutex);
-        entered = true;
-        changed.notify_all();
-        changed.wait_for(lock, std::chrono::seconds(30), [&]{ return release; });
+    io::setAtomicFileFaultInjector([hold = pause](std::string_view step, const fs::path& path) -> std::error_code {
+        if (step == "write" && path.filename().string().find("slot1.g2") != std::string::npos) hold->stop();
         return {};
     });
-    bool landed = false;
+    auto landed = std::make_shared<bool>(false);
     ASSERT_TRUE(store.write("slot1", "main", storePayload(R"({"i":2})"), savegame::WriteOptions(),
-                            [&landed](const savegame::SaveError&){ landed = true; }).ok());
-    {
-        std::unique_lock<std::mutex> lock(mutex);
-        ASSERT_TRUE(changed.wait_for(lock, std::chrono::seconds(10), [&]{ return entered; }));
-    }
-    const savegame::SaveError removed = store.remove("slot1", std::chrono::milliseconds(50));
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        release = true;
-    }
-    changed.notify_all();
-    ASSERT_TRUE(drainUntil([&]{ return landed; }));
+                            [landed](const savegame::SaveError&){ *landed = true; }).ok());
+    ASSERT_TRUE(pause->reached.waitFor(10000.0)) << "the worker started writing slot1";
+    const savegame::SaveError removed = store.remove("slot1", std::chrono::milliseconds(0));
+    pause->resume.set();
+    EXPECT_TRUE(store.flush("slot1").ok());
+    jobs::drainMainQueue();
+    ASSERT_TRUE(*landed);
     io::setAtomicFileFaultInjector(nullptr);
     EXPECT_FALSE(removed.ok());
     EXPECT_NE(removed.message.find("still being written"), std::string::npos) << removed.message;

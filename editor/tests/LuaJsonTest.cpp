@@ -382,7 +382,7 @@ TEST_F(LuaJsonTest, DecodesAMegabyteQuickly) {
     if (const double slack = jasperengine::editor::test::perfSlack(); slack > 0.0) {
         EXPECT_LT(ms, 300.0 * slack);
     }
-    EXPECT_EQ(eval("return tostring(Json.encode(Json.decode(bigText)) == Json.encode(Json.decode(Json.encode(Json.decode(bigText)))))"), "true");
+    EXPECT_EQ(eval("local encoded = Json.encode(Json.decode(bigText)) return tostring(encoded == Json.encode(Json.decode(encoded)))"), "true");
     lua_pushnil(L);
     lua_setglobal(L, "bigText");
 }

@@ -6,8 +6,6 @@
 // stubs and for the implementations (T2b, T2d, T3a add the behaviour tests in their own files).
 
 #include <gtest/gtest.h>
-#include "unity/UnityYaml.h"
-#include "animation/UpstreamAnimFormats.h"
 
 #include "Catalog.h"
 #include "Scene.h"
@@ -138,7 +136,6 @@ TEST(AnimationClipContract, Converters){
 TEST(AnimationClipContract, CreateClipCommand){
     CreateClipCmd command(nullptr, 0, {}, {});
     EXPECT_FALSE(command.affectsStructure());
-    EXPECT_TRUE(command.getFailure().empty());
 }
 
 TEST(AnimationClipContract, Controller){

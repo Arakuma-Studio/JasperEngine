@@ -7,11 +7,13 @@
 // A Terrain with foliage in memory (T5's tests). Its meshes are one small OBJ in the temporary
 // directory: a path that does not load would log its error during whichever test runs next.
 
+#include "TempDir.h"
+#include "TerrainTestJobs.h"
+
 #include "Engine.h"
 #include "Scene.h"
 #include "component/TerrainComponent.h"
 #include "component/Transform.h"
-#include "jobs/JobSystem.h"
 #include "object/Camera.h"
 #include "object/TerrainEdit.h"
 #include "subsystem/FoliageSystem.h"
@@ -20,16 +22,12 @@
 #include "texture/Texture.h"
 #include "texture/TextureData.h"
 
-#include <chrono>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <functional>
 #include <gtest/gtest.h>
 #include <memory>
 #include <string>
-#include <thread>
 
 namespace foliagetest {
 
@@ -37,13 +35,11 @@ namespace foliagetest {
     using namespace jasperengine::terraincore;
 
     inline std::string crossMesh() {
-        const std::filesystem::path path = std::filesystem::temp_directory_path() / "je-foliage-test-cross.obj";
-        if (!std::filesystem::exists(path)) {
-            std::ofstream out(path);
-            out << "v -1 0 0\nv 1 0 0\nv 1 4 0\nv -1 4 0\nv 0 0 -1\nv 0 0 1\nv 0 4 1\nv 0 4 -1\nvn 0 0 1\nvn 1 0 0\n"
-                   "f 1//1 2//1 3//1\nf 1//1 3//1 4//1\nf 5//2 6//2 7//2\nf 5//2 7//2 8//2\n";
-        }
-        return path.string();
+        static const jasperengine::test::TempDir files;
+        static const std::string path = files.write("cross.obj",
+            "v -1 0 0\nv 1 0 0\nv 1 4 0\nv -1 4 0\nv 0 0 -1\nv 0 0 1\nv 0 4 1\nv 0 4 -1\nvn 0 0 1\nvn 1 0 0\n"
+            "f 1//1 2//1 3//1\nf 1//1 3//1 4//1\nf 5//2 6//2 7//2\nf 5//2 7//2 8//2\n").generic_string();
+        return path;
     }
 
     constexpr int MAP = 64;
@@ -131,16 +127,14 @@ namespace foliagetest {
             foliage->update(dt);
         }
 
-        // A missing mesh fails on the IO thread: its answer takes as long as it takes. Without
-        // workers the jobs run only in the pump, as the Engine's frame runs them.
+        static constexpr int SETTLE_FRAMES = 120000 / 16; // 120 seconds of 16 ms frames
+
         void settle() {
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-            while (std::chrono::steady_clock::now() < deadline) {
+            for (int i = 0; i < SETTLE_FRAMES; i++) {
                 frame();
-                jobs::pump(4.0);
                 if (!foliage->hasPendingUpdates()) return;
                 foliage->waitForJobs();
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                terrainworldtest::drainTerrainJobs();
             }
             FAIL() << "foliage did not settle";
         }

@@ -25,6 +25,7 @@ from pathlib import Path
 
 import harness
 from harness import Editor, REPO, TestFailure
+from job_result import wait_job
 from project_fixture import write_project
 
 CI = True
@@ -637,8 +638,6 @@ async def test_layer_blend_twist_then_fixed(ed: Editor):
     await ed.call("sync_files", paths=[PROXY_MODEL], wait=False)
     job = await ed.call("get_job", job_id=started["job_id"])
     ed.check(job["status"] != "succeeded", "the reload lands while the check samples (it had finished)")
-    while job["status"] == "running":
-        await ed.call("wait", frames=10)
-        job = await ed.call("get_job", job_id=started["job_id"])
+    job = await wait_job(ed, job)
     ed.check(job["status"] == "succeeded" and len(job["result"]["layer_blend"]["samples"]) == 100,
              f"checked through the reload: {job['status']} {job.get('message')}")

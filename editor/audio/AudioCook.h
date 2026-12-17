@@ -74,9 +74,6 @@ namespace jasperengine::editor {
             void add(const float* planar, size_t frames, size_t stride);
             // the rate to take: the clip's own when no lower one keeps it
             unsigned int pick(bool music);
-            // the strongest band and the loudest content above 0.45 x `rate`, dB (after pick's flush)
-            double strongestDb() const;
-            double aboveDb(unsigned int rate) const;
 
         private:
             unsigned int rate = 0, channels = 0;

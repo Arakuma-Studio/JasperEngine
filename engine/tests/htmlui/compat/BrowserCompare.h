@@ -115,7 +115,7 @@ namespace jasperengine::test::compat {
         std::string text() const;
     };
 
-    StrictMetrics compareStrict(const Image& actual, const Image& expected, const StrictGate& gate = kStrictGate);
+    StrictMetrics compareStrict(const Image& actual, const Image& expected, const StrictGate& gate = kStrictGate, Image* diff = nullptr);
     // `expected` at 30 % gray, the strict metric's bad pixels red, the largest cluster's bounds
     // outlined in yellow; opaque
     Image strictHeatMap(const Image& actual, const Image& expected, const StrictGate& gate = kStrictGate);

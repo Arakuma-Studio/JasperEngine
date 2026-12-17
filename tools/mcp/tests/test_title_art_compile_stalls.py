@@ -15,10 +15,11 @@ with every element on the whole ELEMENT program logged stalls of 10.5, 6.5 and 6
 """
 
 import re
-import time
 from pathlib import Path
 
+import ui_input
 from harness import Editor, over_budget
+from job_result import wait_job
 
 CI = True
 # cold compiles: Mesa's disk cache would serve programs an earlier run compiled
@@ -54,15 +55,9 @@ def stalls(text: str) -> list[float]:
 
 async def render(ed: Editor, args: dict) -> None:
     r = await ed.call_raw("render_title", args)
-    job = (r.structured or {}).get("job_id") if not r.is_error else None
     ed.check(not r.is_error, f"render_title: {r.text[:300]}")
-    if not job:
-        return
-    deadline = time.monotonic() + TIMEOUT
-    state = await ed.call("get_job", job_id=job)
-    while state.get("status") == "running" and time.monotonic() < deadline:
-        state = await ed.call("get_job", job_id=job)
-    ed.check_eq(state.get("status"), "succeeded", f"the render job: {state}")
+    state = await wait_job(ed, r.structured)
+    ed.check_eq(state["status"], "succeeded", f"the render job: {state}")
 
 
 async def test_new_titles_compile_without_a_hang(ed: Editor):
@@ -95,8 +90,10 @@ async def test_new_titles_compile_without_a_hang(ed: Editor):
         "style.face.pattern.kind": "tiger", "style.face.pattern.relief": 0.4, "style.face.texture.kind": "flakes",
         "style.face.texture.amount": 0.4, "style.face.sheen.enabled": True, "style.face.satin.enabled": True}}])
     state = (await ed.call("focus_window", window="title_designer", title_designer={"path": designed, "zoom": "fit"})).get("state", {})
-    deadline = time.monotonic() + TIMEOUT
-    while (state.get("busy") or not state.get("last_render_ms")) and time.monotonic() < deadline:
+    for _ in range(600):
+        if not state.get("busy") and state.get("last_render_ms"):
+            break
+        await ui_input.frames(ed, 4)
         state = (await ed.call("focus_window", window="title_designer", title_designer={})).get("state", {})
     ed.check(not state.get("busy") and state.get("last_render_ms"), f"the Designer's canvas rendered: {state}")
 

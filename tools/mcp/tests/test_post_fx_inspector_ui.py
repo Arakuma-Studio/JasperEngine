@@ -13,7 +13,6 @@ the editor's state back, screenshots of each step go to build/test-results/post-
 
 from __future__ import annotations
 
-import asyncio
 import os
 import shutil
 import subprocess
@@ -24,7 +23,6 @@ import ui_input
 
 REPO = Path(__file__).resolve().parents[3]
 EDITOR = {"project": REPO / "tools" / "fixtures" / "post-processing", "xvfb": "harness"}
-TIMEOUT = 600
 CI = True
 
 SHOTS = REPO / "build" / "test-results" / "post-fx-inspector"
@@ -148,7 +146,7 @@ async def test_cube_assigns_the_lut(ed: Editor):
     for _ in range(40):
         if (await lut(ed, sid))["lut_texture"]:
             break
-        await asyncio.sleep(0.25)
+        await frames(ed)
     ed.check_eq(await lut(ed, sid), {"lut_texture": "assets/luts/look_display.cube", "color_grading_enabled": True},
                 "the menu assigns the LUT")
     status = await ed.call("editor_status")

@@ -333,15 +333,18 @@ TEST_F(UndoProjectTest, SelectionSteps) {
     EXPECT_TRUE(project->getSelectedEntities(sceneId).empty());
     history()->undo();
     EXPECT_EQ(project->getSelectedEntities(sceneId), (std::vector<Entity>{GAME, SPAWNER}));
-    history()->redo();
-    history()->undo();
+    // A redo tail would suppress the next selection even with the setting on.
+    ASSERT_TRUE(history()->redo());
 
     // the setting off: no standalone steps; the commands still keep their selections
     Project::recordSelectionInUndo = false;
     project->nextSelectionFrame();
     const size_t off = history()->entries().size();
     project->setSelectedEntity(sceneId, ENEMY);
+    EXPECT_EQ(project->getSelectedEntities(sceneId), std::vector<Entity>{ENEMY});
     EXPECT_EQ(history()->entries().size(), off);
+    EXPECT_TRUE(history()->undo());
+    EXPECT_EQ(project->getSelectedEntities(sceneId), (std::vector<Entity>{GAME, SPAWNER}));
     Project::recordSelectionInUndo = true;
 }
 

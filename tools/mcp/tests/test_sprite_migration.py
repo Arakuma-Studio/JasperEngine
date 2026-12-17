@@ -59,7 +59,7 @@ async def legacy(ed: Editor, scene, name: str) -> dict:
     return (await ed.call("set_sprite_frames", scene=scene, create={"name": name}, texture=WALK, frames=FRAMES, frame=0, inline=True))
 
 
-async def test_setup(ed: Editor):
+async def test_check_lists_legacy_sprites(ed: Editor):
     for path, width in ((WALK, 48), (OTHER, 32)):
         (ed.project / path).parent.mkdir(parents=True, exist_ok=True)
         (ed.project / path).write_bytes(png(width, 16))
@@ -90,8 +90,6 @@ async def test_setup(ed: Editor):
                   values={"animationplayer": {"clips": [{"clip": clip}], "playAutomatically": True}})
     await ed.call("save_scene", scene=S["main"], path="scenes/Main.scene")
 
-
-async def test_check_lists_legacy_sprites(ed: Editor):
     code, findings = check_sprites(ed)
     legacy_found = [f for f in findings if f.get("code") == "sprite-inline-frames"]
     check(code == 0, f"legacy sprites are not errors: exit {code}")

@@ -15,6 +15,7 @@ from pathlib import Path
 
 import build_cache
 from harness import Editor, skip
+from job_result import wait_job
 
 REPO = Path(__file__).resolve().parents[3]
 CI = True
@@ -35,10 +36,8 @@ return Sampler
 
 async def export(ed: Editor, name: str):
     out = ed.scratch.root / name
-    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=600)
-    while job["status"] == "running":
-        await asyncio.sleep(2)
-        job = await ed.call("get_job", job_id=job["job_id"])
+    job = await ed.call("build_project", mode="desktop", output_dir=str(out), method="prebuilt", timeout_seconds=30)
+    job = await wait_job(ed, job)
     ed.check_eq(job["status"], "succeeded", f"{job}")
     return out, job
 

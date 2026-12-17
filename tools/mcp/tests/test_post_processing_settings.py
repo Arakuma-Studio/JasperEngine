@@ -10,7 +10,6 @@ from harness import Editor
 
 CI = True
 EDITOR = {"create": True, "name": "Post Processing Settings"}
-TIMEOUT = 600
 
 SCENE = "scenes/PostProcessing.scene"
 

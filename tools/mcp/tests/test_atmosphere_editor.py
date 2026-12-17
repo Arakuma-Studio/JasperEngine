@@ -35,6 +35,8 @@ async def setup(ed: Editor) -> dict:
     made = await ed.call("create_scene", name="AtmosphereEdit", type="3D", path="scenes/AtmosphereEdit")
     S["scene"] = made["scene"]["id"]
     await ed.call("select_scene", scene=S["scene"])
+    # Only the Scene view is compared pixel by pixel.
+    await ed.call("configure_game_view", resolution="320x180")
     # a camera of its own, at the Scene view's start pose (no-camera spec)
     await ed.call("create_entity", scene=S["scene"], type="camera", name="Main Camera", position=[10, 4, 10], select=False,
                   values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
@@ -144,67 +146,51 @@ async def test_scene_view_toggles(ed: Editor):
                   values={"fog": {"type": "height", "volumetric": True, "attenuationDistance": 60.0}})
     await ed.call("set_scene_camera", scene=s["scene"], display={"disable_fog": False, "disable_clouds": False})
 
-    async def info(view: str) -> dict:
-        await ed.screenshot(view)
-        await ed.call("wait", frames=4)
-        await ed.screenshot(view)
-        return await ed.call("get_atmosphere_info", scene=s["scene"], view=view)
-
-    # (the clouds need their noise: give it time)
+    # Each Scene capture draws fresh frames while the clouds prepare their noise.
     for _ in range(30):
-        got = await info("scene")
+        with_fog = await ed.screenshot("scene")
+        got = await ed.call("get_atmosphere_info", scene=s["scene"], view="scene")
         if got["clouds"]["active"]:
             break
-        await ed.call("wait", frames=10)
     ed.check(got["clouds"]["active"], f"the Scene view draws the clouds: {got['clouds']}")
-    with_fog = await ed.screenshot("scene")
 
     await ed.call("set_scene_camera", scene=s["scene"], display={"disable_fog": True, "disable_clouds": True})
-    scene_off = await info("scene")
+    without_fog = await ed.screenshot("scene")
+    scene_off = await ed.call("get_atmosphere_info", scene=s["scene"], view="scene")
     ed.check(not scene_off["clouds"]["active"], "the Clouds toggle removes the clouds")
     ed.check(not scene_off["fog"]["volumetric"]["active"], "the Fog toggle removes the volumetric fog")
-    ed.check(image_difference(with_fog, await ed.screenshot("scene")) > 0.5, "the Scene view lost its fog")
-    game = await info("game")
+    ed.check(image_difference(with_fog, without_fog) > 0.5, "the Scene view lost its fog")
+    await ed.screenshot("game", max_width=64)
+    game = await ed.call("get_atmosphere_info", scene=s["scene"], view="game")
     ed.check(game["clouds"]["active"], "the Game view keeps the clouds")
     ed.check(game["fog"]["volumetric"]["active"], "the Game view keeps the fog")
     await ed.call("set_scene_camera", scene=s["scene"], display={"disable_fog": False, "disable_clouds": False})
 
 
 async def test_inspector_shows_the_height_fog_foldouts(ed: Editor):
-    """Type Height adds the Height Fog, Directional Inscattering, Sky and Volumetric Fog foldouts."""
-    ed.require_tools("select_entities", "screenshot", "focus_window")
-    s = await setup(ed)
-    await ed.call("set_properties", scene=s["scene"], entity=s["fog"], values={"fog": {"type": "linear"}})
-    await ed.call("select_entities", scene=s["scene"], entities=[s["fog"]])
-    await ed.call("focus_window", window="inspector")
-    await ed.call("wait", frames=5)
-    linear = await ed.screenshot("editor")
-    await ed.call("set_properties", scene=s["scene"], entity=s["fog"], values={"fog": {"type": "height"}})
-    await ed.call("wait", frames=5)
-    height = await ed.screenshot("editor")
-    ed.check(image_difference(linear, height) > 0.2, "the Inspector shows other rows for a height fog")
-
-
-async def test_inspector_lit_rows(ed: Editor):
-    """Lit shows Albedo, Ambient Multiplier and Emissive and hides Color; the other modes the reverse."""
+    """Height exposes four groups of controls. Only Lit replaces Color with the lighting rows."""
     ed.require_tools("select_entities", "get_inspector_layout", "focus_window")
     s = await setup(ed)
     await ed.call("select_entities", scene=s["scene"], entities=[s["fog"]])
     await ed.call("focus_window", window="inspector")
-    lit_rows = {"albedo": "Albedo", "ambientMultiplier": "Ambient Multiplier", "emissive": "Emissive"}
-    for mode in ("lit", "color", "sky"):
-        await ed.call("set_properties", scene=s["scene"], entity=s["fog"], values={"fog": {"type": "height", "colorMode": mode}})
-        await ed.call("wait", frames=3)
+
+    async def rows(**values):
+        await ed.call("set_properties", scene=s["scene"], entity=s["fog"], values={"fog": values})
         layout = await ed.call("get_inspector_layout", scene=s["scene"], entities=[s["fog"]])
-        shown = {row["path"]: row["label"] for row in layout["rows"]
-                 if row.get("visible", True) and row.get("component", "").lower() == "fog"}
-        for path, label in lit_rows.items():
-            if mode == "lit":
-                ed.check_eq(shown.get(path), label, f"{mode}: the {label} row")
-            else:
-                ed.check(path not in shown, f"{mode}: no {label} row ({sorted(shown)})")
-        ed.check(("color" in shown) == (mode != "lit"), f"{mode}: the Color row shows only outside Lit ({sorted(shown)})")
-    await ed.call("set_properties", scene=s["scene"], entity=s["fog"], values={"fog": {"colorMode": "color"}})
+        return {r["path"]: r for r in layout["rows"] if r["visible"] and r["component"].lower() == "fog"}
+
+    # Check a working control per foldout. A change anywhere in the frame used to satisfy a pixel diff.
+    groups = {"attenuationDistance": "Height Fog", "directionalInscattering": "Directional Inscattering",
+              "skyFill": "Sky", "volumetricDistance": "Volumetric Fog"}
+    linear = await rows(type="linear")
+    ed.check("linearStart" in linear and groups.keys().isdisjoint(linear), f"linear fog controls: {sorted(linear)}")
+    lit_rows = {"albedo": "Albedo", "ambientMultiplier": "Ambient Multiplier", "emissive": "Emissive"}
+    for mode in ("lit", "sky", "color"):
+        shown = await rows(type="height", colorMode=mode)
+        ed.check_eq({p: shown[p]["group"] for p in groups if p in shown}, groups, f"{mode}: the height fog foldouts")
+        ed.check_eq({p: shown[p]["label"] for p in lit_rows if p in shown}, lit_rows if mode == "lit" else {},
+                    f"{mode}: the lighting rows")
+        ed.check(("color" in shown) == (mode != "lit"), f"{mode}: Color shows only outside Lit ({sorted(shown)})")
 
 
 async def test_project_atmosphere_quality(ed: Editor):

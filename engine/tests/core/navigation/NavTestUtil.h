@@ -14,12 +14,12 @@
 #include "component/NavMeshObstacleComponent.h"
 #include "navigation/NavTypes.h"
 #include "subsystem/NavigationSystem.h"
+#include "support/JobsTestUtil.h"
 #include "../ecs/EcsTestUtil.h"
 #include "NavFixtures.h"
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <functional>
 #include <memory>
 
@@ -86,11 +86,42 @@ namespace jasperengine::navtest {
                 step(scripts);
         }
 
-        // A bake's tiles build on the job system, in wall-clock time, while a test steps as fast as
-        // it can: wait for the bake to land (within a generous minute), not for a tick count
-        bool bakeRunning(Entity surface, std::chrono::steady_clock::time_point since) {
-            return nav->isBaking(surface) && std::chrono::steady_clock::now() - since < std::chrono::seconds(60);
-        }
+        // Give the crowd one tick on the old mesh while the new tiles are queued.
+        // The Heavy lane lets us release and drain them before the next fixed step,
+        // which still owns the swap and any budgeted carving work.
+        class BakeSteps {
+        public:
+            explicit BakeSteps(NavigationSystem* system): navigation(system) {
+                navigation->setBakeInBackground(true);
+                if (jobs::system().isSingleThreaded()) return;
+                held = jobs::submit([this] {
+                    entered.set();
+                    release.wait();
+                }, {jobs::Lane::Background, jobs::GateClass::Heavy, "hold-nav-tiles"});
+                entered.wait();
+            }
+
+            ~BakeSteps() {
+                release.set();
+                held.wait();
+                navigation->setBakeInBackground(false);
+            }
+
+            bool running(Entity surface) {
+                if (ticks == 1) {
+                    release.set();
+                    background.drain(jobs::GateClass::Heavy);
+                }
+                return ticks++ < 60 * 60 && navigation->isBaking(surface);
+            }
+
+        private:
+            NavigationSystem* navigation;
+            testsupport::SingleBackgroundSlot background;
+            jobs::Event entered, release;
+            jobs::Task<void> held;
+            int ticks = 0;
+        };
 
         Vector3 position(Entity entity) {
             return scene->getComponent<Transform>(entity).worldPosition;

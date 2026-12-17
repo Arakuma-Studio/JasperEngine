@@ -400,7 +400,11 @@ nothing ops, did-you-mean errors); `synthesize_texture` (preview, then the same 
 - **R48.** Shaping and outlines of 64 CJK glyphs with two fallback fonts ≤ 6 ms CPU, cached per
   (font set, text, layout members).
 - **R49.** With no title previewed or baking, the renderer does no work and holds no targets
-  (0 passes, 0 bytes, checked by the module's counters).
+  (0 passes, 0 bytes, checked by the module's counters). Starting a render arms a single editor
+  timer. Every two seconds of real time it checks whether another render has started or a job is
+  still alive. After a quiet interval it calls `trimIfIdle()` and stops. This also works while the
+  editor draws no frames. The S81 player scheduler uses its configured Release Delay, including
+  after the last live title returns its displayed image to the pool.
 
 ### Editor UX (human)
 
@@ -1021,6 +1025,18 @@ request depth (and MSAA where its tier says) through the same pool and hand plai
 back to the compositor. S81's Realtime intermediates and S86's bake targets come from this pool. A target unused for 3 complete renders is freed; the pool never exceeds
 `RendererLimits::poolBytes` (an acquire beyond it frees idle targets first, then fails the render
 with problem `out_of_target_memory`, never an exhaustion of the engine's GPU pools).
+
+**Shared GPU budget** (R44, R49). The renderer uses `RendererLimits::poolBytes` as its budget
+for retained GPU resources. `TitleGpuBudget` in `TitleTargetPool.h` counts pooled targets, node
+cache uploads, 3D environment cubes of all face sizes, meshes, pictures, gem copies and the glyph
+atlases of live titles. `TitleArtRenderer::keptGpuBytes()` reports this total.
+
+The caches share a clock so the renderer can evict the least recently used resources across all
+of them. It makes room on allocation and checks the total again at the end of each render. A live
+job can keep a target on loan, and a 3D call can pin the resources it uses. If nothing else can be
+evicted, the active working set can exceed the budget. The temporary cubes used to build an
+environment also consume memory until that build finishes. The separate limits of the target
+pool, node cache, 3D caches and glyph atlas still apply.
 
 **Regions of interest** (R13). For each node, bounds = content bounds (glyph and shape outline
 bounds after transform, image and SVG quads, generator `bounds(params)`; a group the union of its

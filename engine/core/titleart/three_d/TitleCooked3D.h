@@ -54,7 +54,5 @@ namespace jasperengine::titleart {
     // the project's Realtime 3D Quality for `platform` (Engine::Platform as an int) as the export
     // wrote it; false without an index
     JASPERENGINE_API bool titleCookedProjectTier(int platform, TitleTier& out);
-    // tests: read the index again at the next use, from `root`/je-titleart ("" : the assets')
-    JASPERENGINE_API void resetTitleCookedIndexForTesting(const std::string& root = std::string());
 
 }

@@ -2423,6 +2423,8 @@ if(JASPERENGINE_SPRITENORMALS_TESTS)
 endif()
 
 if(JASPERENGINE_TESTS)
+    set_property(SOURCE ${EDITOR_DIR}/reload/HotReloadService.cpp
+        APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_TEST_CLOCKS)
     include(${EDITOR_DIR}/tests/EditorTests.cmake)
 endif()
 

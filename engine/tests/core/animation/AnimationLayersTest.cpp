@@ -1302,8 +1302,12 @@ TEST_F(Layers, MeshSpaceRotationKeepsTheBaseLegsUnderABodyMask){
     const Humanoid human = humanoid("Granjero");
     const ClipData run = humanoidPose(human, {{"mixamorig:Hips", yaw(90)}, {"mixamorig:LeftUpLeg", tilt(-30)}, {"mixamorig:RightUpLeg", tilt(25)},
                                               {"mixamorig:Spine", tilt(10)}});
-    const ClipData attack = humanoidPose(human, {{"mixamorig:Hips", yaw(-20)}, {"mixamorig:Spine", tilt(40)}, {"mixamorig:LeftUpLeg", tilt(50)},
-                                                 {"mixamorig:RightArm", roll(60)}});
+    ClipData attack = humanoidPose(human, {{"mixamorig:Hips", yaw(-20)}, {"mixamorig:Spine", tilt(40)}, {"mixamorig:LeftUpLeg", tilt(50)},
+                                           {"mixamorig:RightArm", roll(60)}});
+    // Make a leak through the leg mask visible in the translation and scale comparisons below.
+    const std::string legPath = human.path("mixamorig:LeftUpLeg");
+    attack.tracks.push_back(track(legPath, ClipChannel::Position, {key(0, {0.25f, -0.375f, 0.125f})}));
+    attack.tracks.push_back(track(legPath, ClipChannel::Scale, {key(0, {1.125f, 1.125f, 1.125f})}));
     anim::AvatarMaskDef noLegs;
     noLegs.bodyParts[(int)AvatarBodyPart::LeftLeg] = 0.0f;
     noLegs.bodyParts[(int)AvatarBodyPart::RightLeg] = 0.0f;

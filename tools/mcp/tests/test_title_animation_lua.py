@@ -2,7 +2,6 @@
 (onAnimationEvent, the script method, sounds), the next chain, unknown names and time scales.
 """
 
-import harness
 from harness import Editor
 
 CI = True
@@ -47,7 +46,8 @@ async def lua(ed: Editor, code: str):
 
 async def play_session(ed: Editor):
     s = await setup(ed)
-    await ed.call("play", action="start", scene=s["scene"])
+    # Hold the game between Lua reads so the short overlay cannot finish on its own.
+    await ed.call("play", action="start", scene=s["scene"], fixed_fps=60, auto_pause=True)
     await ed.call("wait", frames=3)
     return s
 
@@ -70,7 +70,7 @@ async def test_play_events_and_next_chain(ed: Editor):
         ed.check_in("hit", values[0], "the marker fired")
         ed.check_eq(values[1], "Idle", "next chains into Idle")
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
 
 
 async def test_overlay_stop_reset_and_unknown_warns(ed: Editor):
@@ -91,7 +91,7 @@ async def test_overlay_stop_reset_and_unknown_warns(ed: Editor):
         count = sum(1 for e in console["entries"] if "has no animation 'Nope'" in e["message"])
         ed.check_eq(count, 1, "the unknown name warned once")
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
 
 
 async def test_unscaled_and_speed(ed: Editor):
@@ -106,4 +106,4 @@ async def test_unscaled_and_speed(ed: Editor):
         ed.check(after != before, f"an unscaled animation runs while the scene's time is stopped ({before} -> {after})")
     finally:
         await lua(ed, "Engine.timeScale = 1")
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)

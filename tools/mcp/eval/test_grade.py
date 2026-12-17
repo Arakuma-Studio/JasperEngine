@@ -79,6 +79,16 @@ class GradeTest(unittest.TestCase):
         self.assertEqual(grade.check({"last_call": {"tool": "read_console"}}, self.trace), [])
         self.assertTrue(grade.check({"last_call": {"tool": "play"}}, self.trace))
 
+        # The first image gave the hint. A later Game image must count even if another tool follows.
+        game = {"tool": "screenshot", "args": {"view": "game"}, "defaults": {"view": "game"}}
+        after = {"sequence": ["send_input", game]}
+        early = [mcp("screenshot"), mcp("send_input"), mcp("screenshot", view="scene")]
+        self.assertTrue(grade.check(after, grade.parse_stream(stream(*early))))
+        trace = grade.parse_stream(stream(*early, mcp("screenshot"), mcp("editor_status")))
+        self.assertEqual(grade.check(after, trace), [])
+        trace.calls[-2]["is_error"] = True
+        self.assertTrue(grade.check(after, trace))
+
     def test_shell_reply_edits(self):
         self.assertEqual(grade.check({"shell_must": [r"grep"]}, self.trace), [])
         self.assertTrue(grade.check({"shell_must_not": [r"grep -r"]}, self.trace))
@@ -275,7 +285,7 @@ class CasesTest(unittest.TestCase):
             self.assertIn(c["kind"], {"bad", "guard", "control"}, c["id"])
             for key in ("prompt", "what_happened", "text_at_issue", "source", "checks"):
                 self.assertIn(key, c, f"{c['id']} lacks {key}")
-            known = {"calls", "must_not_call", "order", "max_calls", "last_call", "shell_must", "shell_must_not",
+            known = {"calls", "must_not_call", "order", "sequence", "max_calls", "last_call", "shell_must", "shell_must_not",
                      "reply_must", "reply_must_not", "edits_must_not", "any_of", "max_errors", "file_must", "min_calls",
                      "file_must_not"}
             self.assertLessEqual(set(c["checks"]), known, c["id"])

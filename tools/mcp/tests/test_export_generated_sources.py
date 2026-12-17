@@ -17,7 +17,6 @@ glcore runtime too (tools/mcp/build_cache.py; docs/testing.md "Compiled and preb
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import os
@@ -25,7 +24,9 @@ import tempfile
 from pathlib import Path
 
 import build_cache
+import ui_input
 from harness import Editor
+from job_result import job_reply
 from scene_history import SCENE_INPUTS, History, two_level_prefab
 
 TIMEOUT = 1800
@@ -48,14 +49,6 @@ def cooked_scene(project: Path, scene_id: int) -> Path:
 async def source_export(ed: Editor, out: Path, **args):
     return await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", backends=["opengl"], allow_missing_assets=True,
                          overwrite=True, timeout_seconds=900, **args)
-
-
-async def wait_file(path: Path, seconds: float) -> bool:
-    for _ in range(int(seconds / 0.05)):
-        if path.exists():
-            return True
-        await asyncio.sleep(0.05)
-    return path.exists()
 
 
 async def test_no_regeneration_while_an_export_runs():
@@ -85,31 +78,37 @@ async def test_no_regeneration_while_an_export_runs():
             job = await source_export(ed, out, wait=False)
             job_id = job.get("job_id") or job.get("id")
             ed.check(job_id, f"build_project with wait false gives a job: {job}")
-            ed.check(await wait_file(held, 300), "the export reached the hold")
+            try:
+                for _ in range(600):
+                    if held.exists():
+                        break
+                    status = await ed.call("get_job", job_id=job_id)
+                    ed.check_eq(status["status"], "running", f"export ended before its hold: {status}")
+                    await ui_input.frames(ed)
+                ed.check(held.exists(), "the export reached the hold")
 
-            # another program edits the prefab: the watcher's batch, the database's walk and the
-            # closed scene's cooked copy invalidated land in the frames the read-only calls run
-            prefab_file = ed.project / pa
-            prefab_file.write_bytes(prefab_file.read_bytes().replace(b"Pa Child", b"Pa Kid"))
-            for _ in range(20):
-                await asyncio.sleep(0.2)
-                status = await ed.call_raw("editor_status")
-                ed.check(not status.is_error, status.text[:300])
-
-            hold.unlink()
-            done = None
-            for _ in range(1800):
-                done = await ed.call("get_job", job_id=job_id)
-                if done.get("status") not in ("running", "queued", "pending"):
-                    break
-                await asyncio.sleep(0.25)
+                # A changed prefab invalidates its closed scene. Wait for that removal while
+                # the export still holds regeneration, so the old copy cannot pass as a new one.
+                prefab_file = ed.project / pa
+                prefab_file.write_bytes(prefab_file.read_bytes().replace(b"Pa Child", b"Pa Kid"))
+                cached = cooked_scene(ed.project, h.sid)
+                for _ in range(120):
+                    status = await ed.call_raw("editor_status")
+                    ed.check(not status.is_error, status.text[:300])
+                    if not cached.exists():
+                        break
+                await ui_input.frames(ed)
+                ed.check(not cached.exists(), "the closed scene is invalidated and stays uncooked during the export")
+            finally:
+                hold.unlink(missing_ok=True)
+            done = (await job_reply(ed, job_id)).structured
             ed.check_eq(done.get("status"), "succeeded", f"the held export finishes: {done}")
-            ed.check_eq(sorted(generated_files(ed.project)), sorted(generated), "the export writes nothing into the generated folder")
-            for _ in range(30):
-                await ed.call("wait", frames=5)
-                if cooked_scene(ed.project, h.sid).is_file():
+            ed.check(generated_files(ed.project) == generated, "the export leaves generated filenames and contents unchanged")
+            for _ in range(0, 150, 2):
+                if cached.is_file():
                     break
-            ed.check(cooked_scene(ed.project, h.sid).is_file(), "after the export the closed scene is cooked again")
+                await ui_input.frames(ed)
+            ed.check(cached.is_file(), "after the export the closed scene is cooked again")
             console = await ed.call("read_console", contains="cooked", limit=50)
             problems = [e["message"] for e in console.get("entries", []) if "Failed" in e.get("message", "")]
             ed.check_eq(problems, [], "no failure around the cooked cache")

@@ -106,6 +106,7 @@ namespace jasperengine {
         size_t m_maxBody = 0;
         bool m_keepPartial = false;
         bool m_resume = false;
+        std::string m_expectedSha256;
         std::string m_partPath;        // File: <system path>.part
         std::string m_finalPath;       // File: the system path
         std::string m_givenPath;       // File: as given
@@ -192,19 +193,6 @@ namespace jasperengine {
         // parses "Name: value" header lines of a raw block (CRLF or LF; continuation lines joined)
         JASPERENGINE_API HttpHeaders parseHeaderBlock(const std::string& raw, int* status = nullptr);
     }
-
-    // Test seams (editor unit tests): the client keeps its backend for the process
-    struct JASPERENGINE_API HttpTesting {
-        // Linux: the libraries the curl backend tries ({} = the default list); recreates the
-        // backend (joining its worker). Not while requests run.
-        static void setCurlLibraryNames(const std::vector<std::string>& names);
-        // the curl backend's library list (the default one when not set)
-        static std::vector<std::string> curlLibraryNames();
-        // Delivers what is due now (MainThreadQueue::drain does the same in a frame)
-        static void deliver();
-        // Transfers started and not finished by the backend
-        static int runningTransfers();
-    };
 
 }
 

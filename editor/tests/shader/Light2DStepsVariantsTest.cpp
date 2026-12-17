@@ -133,6 +133,9 @@ TEST_F(Light2DStepsVariantKeys, StepsOffShipNoLst){
 TEST_F(Light2DStepsVariantKeys, StepsOnShipLstWithL2dOnly){
     Scene scene;
     scene.setLight2DSteps(6);
+    Sprite unlit(&scene);
+    unlit.setSize(16, 16);
+    unlit.setReceiveLights(false);  // exercise a mesh key without L2d in the same scene
     Sprite sprite(&scene);
     sprite.setSize(16, 16);
     sprite.setReceiveLights(true);   // a 2D-lit sprite (new ones are unlit, #364)

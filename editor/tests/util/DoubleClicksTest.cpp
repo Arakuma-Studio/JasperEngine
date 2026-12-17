@@ -43,10 +43,10 @@ namespace {
 
         // one editor frame of `seconds`, as EditorFrame runs it: NewFrame, then the OS's count.
         // Returns the left button's count this frame (0: no press taken)
-        int frame(float seconds, bool withOsCount = true) {
+        int frame(float seconds) {
             ImGui::GetIO().DeltaTime = seconds;
             ImGui::NewFrame();
-            if (withOsCount) DoubleClicks::apply(ImGui::GetIO());
+            DoubleClicks::apply(ImGui::GetIO());
             const int count = ImGui::GetIO().MouseClickedCount[0];
             ImGui::EndFrame();
             return count;
@@ -61,10 +61,10 @@ namespace {
         }
 
         // the counts of the frames until the queue is empty
-        std::vector<int> run(float frameSeconds, int frames, bool withOsCount = true) {
+        std::vector<int> run(float frameSeconds, int frames) {
             std::vector<int> counts;
             for (int i = 0; i < frames; i++) {
-                const int count = frame(frameSeconds, withOsCount);
+                const int count = frame(frameSeconds);
                 if (count > 0) counts.push_back(count);
             }
             return counts;
@@ -81,15 +81,6 @@ TEST(DoubleClicks, AQuickDoubleClickAcrossSlowFramesIsOne) {
     c.click(10.0);
     c.click(10.1);
     EXPECT_EQ(c.run(0.25f, 6), (std::vector<int>{1, 2}));
-}
-
-TEST(DoubleClicks, ImGuiAloneLosesIt) {
-    // the cause, pinned: without the OS's times ImGui counts the second press as a first click
-    ClickContext c;
-    c.frame(1.0f / 60.0f, false);
-    c.click(10.0);
-    c.click(10.1);
-    EXPECT_EQ(c.run(0.25f, 6, false), (std::vector<int>{1, 1}));
 }
 
 TEST(DoubleClicks, TwoSlowClicksOnFastFramesAreTwoClicks) {
@@ -133,8 +124,9 @@ TEST(DoubleClicks, TheOsClickCountWins) {
     ClickContext c;
     c.frame(1.0f / 60.0f);
     c.click(10.0, 100.0f, 100.0f, 1);
-    c.click(10.1, 100.0f, 100.0f, 2);
-    c.click(10.2, 100.0f, 100.0f, 3);
+    // These are farther apart than the fallback interval.
+    c.click(10.6, 100.0f, 100.0f, 2);
+    c.click(11.2, 100.0f, 100.0f, 3);
     EXPECT_EQ(c.run(0.25f, 8), (std::vector<int>{1, 2, 3}));
 }
 

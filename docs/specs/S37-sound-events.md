@@ -549,7 +549,7 @@ Bound in `AudioClassesLua.cpp` and `GameObjectClassesLua.cpp` under `#if JASPERE
 - **R16's labels row is read-only:** labels are edited in the Project window's bar, S25's one place for them.
 - **AC12's bench is in `editor/tests/audio/SoundEventBenchTest.cpp`** (suite `SoundEventBench`), not `engine/tests/core/bench`: it plays through the same
   `AudioSystem` as the other runtime tests, with the fixtures the editor's test target already has. Server F no longer exists; it ran on the server named in the report.
-- **AC11's tests are `test_audio_events_prebuilt.py` and `test_audio_module_compile.py`**, not `test_build.py::test_sound_events_prebuilt`: each needs its own project,
+- **AC11's tests are `test_audio_events_prebuilt.py` and `test_compile_without_modules.py`**, not `test_build.py::test_sound_events_prebuilt`: each needs its own project,
   and the second a project that never held an event. Picks are read from the voice lines until S35's player capture lands.
 - **`editor/audio/SoundDrop` adds the drops** of M6 (a sound onto a Button, an entity or empty scene space); a built-in sound is imported first, on one undo step with the assignment.
 - **The module's size is measured on Linux only** (S34's last M entry): the Android and wasm players were not built for it.

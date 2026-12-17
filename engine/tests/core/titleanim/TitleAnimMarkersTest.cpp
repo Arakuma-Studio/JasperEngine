@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include "support/TitleTestHooks.h"
 #include "titleanim/TitleAnimPlayer.h"
 #include "titleanim/TitleAnimSampling.h"
 

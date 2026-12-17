@@ -134,7 +134,8 @@ TEST_F(LineClampInspectorTest, AHiddenInlineBlockIsNotHit){
                ".desc { position: absolute; left: 0; top: 0; width: 100px; display: -webkit-box; -webkit-box-orient: vertical;\n"
                "        -webkit-line-clamp: 1; overflow: hidden; margin: 0; white-space: nowrap; }\n"
                ".gem { display: inline-block; width: 30px; height: 14px; background: #4f8cff; }\n",
-         "<p class=\"desc\" id=\"desc\">WWWWWWWWW<span class=\"gem\" id=\"gem\"></span><br>more</p>");
+         "<p class=\"desc\" id=\"desc\"><span style=\"display: inline-block; width: 70px;\">Text</span>"
+         "<span class=\"gem\" id=\"gem\"></span><br>more</p>");
     SceneFixture fixture;
     UIDocument document = fixture.addDocument("ui/ib.html");
     ASSERT_TRUE(fixture.waitUntilLoaded());
@@ -145,12 +146,14 @@ TEST_F(LineClampInspectorTest, AHiddenInlineBlockIsNotHit){
     std::string error;
     ASSERT_TRUE(HtmlUIInspector::elementRect(scene, entity, "#gem", gem, error)) << error;
     std::vector<InspectElement> stack;
-    const float x = std::min(gem.x + gem.width * 0.5f, 99.0f), y = gem.y + gem.height * 0.5f;
+    // The target fits inside the clip. Only the ellipsis hides it.
+    const float x = gem.x + gem.width * 0.5f, y = gem.y + gem.height * 0.5f;
+    ASSERT_LT(x, 100.0f);
     ASSERT_TRUE(HtmlUIInspector::hitTest(scene, entity, x, y, stack, error)) << error;
     ASSERT_FALSE(stack.empty());
     EXPECT_EQ(stack[0].ref, "#desc") << "the hidden inline-block is hit";
 
-    // no clamp: drawn and hit again
+    // Without the clamp the legacy box becomes flex, so the gem can move.
     Rml::Element* desc = rmlContext(*scene)->GetDocument(0)->GetElementById("desc");
     ASSERT_NE(desc, nullptr);
     desc->SetProperty("-webkit-line-clamp", "none");

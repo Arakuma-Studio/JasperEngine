@@ -61,28 +61,24 @@ def focus_editor(ed: Editor):
     run_x(ed, "xdotool", "windowfocus", "--sync", ids[-1].decode())
 
 
-async def settle(ed: Editor, frames: int = 6):
-    await ed.call("wait", frames=frames)
-
-
 async def key(ed: Editor, combo: str):
     # modifiers held across frames around the key (ui_input.Ui.key): when Ctrl's release lands
     # in the key's frame, the chord reads as a plain key
     run_x(ed, "true")     # skips without the harness' Xvfb
     await ui_input.for_editor(ed).key(combo)
-    await settle(ed)
+    await ui_input.frames(ed, 6)
 
 
 async def click(ed: Editor, x: int, y: int, button: int = 1, modifier: str | None = None):
     run_x(ed, "true")
     await ui_input.for_editor(ed).click((x, y), str(button), modifier)
-    await settle(ed)
+    await ui_input.frames(ed, 6)
 
 
 async def drag(ed: Editor, start: tuple[int, int], end: tuple[int, int], steps: int = 8, modifier: str | None = None):
     run_x(ed, "true")
     await ui_input.for_editor(ed).drag(start, end, steps=steps, modifier=modifier)
-    await settle(ed)
+    await ui_input.frames(ed, 6)
 
 
 def screen(ed: Editor):
@@ -136,7 +132,7 @@ def blobs(img, color=ORANGE, tol: int = 24, min_pixels: int = 6) -> list[tuple[f
 
 
 async def orange_points(ed: Editor) -> list[tuple[float, float, int]]:
-    await settle(ed)
+    await ui_input.frames(ed, 6)
     return blobs(screen(ed))
 
 
@@ -190,7 +186,7 @@ async def setup(ed):
                   camera_settings={"fov": math.degrees(0.75)})
     await ed.call("select_entities", scene=S["scene"], entities=[lattice])
     focus_editor(ed)
-    await settle(ed, 10)
+    await ui_input.frames(ed, 10)
     ed.check_eq(await selected_count(ed), 0, "no point is selected yet")
 
 
@@ -273,7 +269,8 @@ async def test_falloff_drag(ed):
     ed.check(S["dragged"] in changed, "the picked point moves")
     ed.check(len(changed) > 1, f"with the falloff on its neighbours move too: {changed}")
     main = length(after[S["dragged"]])
-    ed.check(all(length(after[i]) <= main + 1e-6 for i in changed), "the neighbours move less than the picked point")
+    ed.check(all(length(after[i]) + 1e-6 < main for i in changed if i != S["dragged"]),
+             "the neighbours move less than the picked point")
     await ed.call("undo", scene=S["scene"])
     ed.check_eq(moved(await offsets(ed)), [], "the whole falloff drag is one undo step")
     await key(ed, "o")  # off again
@@ -293,7 +290,7 @@ async def test_prefab_instance_point_override(ed):
     ed.check_eq(lattice_overrides(info), [], "no point override yet")
     await ed.call("select_entities", scene=S["scene"], entities=[S["lattice"]])
     focus_editor(ed)
-    await settle(ed, 8)
+    await ui_input.frames(ed, 8)
     x, y = max(S["screen_points"], key=lambda p: p[0])
     await click(ed, x, y)
     await drag(ed, (x, y), (x - 70, y))
@@ -322,7 +319,7 @@ async def test_2d_stacked_points(ed):
     await ed.call("set_scene_camera", scene=S["scene"], center=[50, 50], zoom=0.5)
     await ed.call("select_entities", scene=S["scene"], entities=[lattice])
     focus_editor(ed)
-    await settle(ed, 10)
+    await ui_input.frames(ed, 10)
 
     await key(ed, "ctrl+a")
     spots = [(round(x), round(y)) for x, y, _ in await orange_points(ed)]

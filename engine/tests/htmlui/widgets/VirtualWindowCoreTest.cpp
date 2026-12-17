@@ -211,6 +211,9 @@ TEST(VirtualWindowCore, ShiftBeyondWindowFallsBackToFullRebind)
     FakeHost host;
     Guard g = MakeGuard(0, 8, 100);
     core.Update(g, Reason::DataChanged, 1, kNoChanges, host);
+    g.First = 1;
+    core.Update(g, Reason::ScrollChanged, 1, kNoChanges, host);
+    ASSERT_NE(core.RingOffset(), 0);
     host.ResetCounters();
 
     g.First = 50; // jump > Desired

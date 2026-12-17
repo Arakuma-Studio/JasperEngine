@@ -91,9 +91,6 @@ class EditorInstall(unittest.TestCase):
         for gone in ("titleart/hdri/sky.hdr", "titleart/fonts/a/A.ttf", "titleart/thumbnails/looks/x.png",
                      "sound-library/chime/c.ogg"):
             self.assertNotIn(f"editor-install/bin/{gone}", names)
-
-    def test_unpacking_restores_the_install_exactly(self) -> None:
-        self.pack_and_unpack()
         self.assertEqual(same_tree(self.install, self.unpacked / "editor-install"), [])
 
     def test_a_folder_the_build_changed_travels_in_the_archive(self) -> None:

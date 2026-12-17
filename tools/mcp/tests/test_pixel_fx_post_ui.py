@@ -5,8 +5,6 @@ the edit-mode Game view."""
 
 from __future__ import annotations
 
-import asyncio
-
 import pngdiff
 import harness
 from harness import Editor
@@ -76,49 +74,37 @@ async def test_game_view_transition_button(ed: Editor):
     sid = (await ed.call("create_scene", name="TransitionButton", type="3d"))["scene"]["id"]
     await ed.call("select_scene", scene=sid)
     await ed.call("set_project_settings", values={"graphics.screen_transitions.color": "#ff00ff",
-                                                  "graphics.screen_transitions.duration": 20.0})
+                                                  "graphics.screen_transitions.duration": 10.0})
     ui = ui_input.Ui(ed)
     await ed.call("focus_window", window="game")
     await ui.frames(10)
     ui.focus()
     await ui.click_item("##GameTransition", GAME)
     await ui.frames()
+    keep("transition-menu.png", await ed.screenshot("editor", path=ed.scratch.root / "transition-menu.png", max_width=1600))
     await ui.click_item("Fade")
-    await ui.frames(10)
-    await ed.screenshot("editor", path=str(ed.scratch.root / "transition-menu.png"), max_width=1600)
-    keep("transition-menu.png", (ed.scratch.root / "transition-menu.png").read_bytes())
 
     def ink_pixels(png: bytes) -> tuple[int, int]:
         width, height, rgba = pngdiff.decode(png)
         ink = sum(1 for i in range(0, width * height * 4, 4) if rgba[i] > 240 and rgba[i + 1] < 15 and rgba[i + 2] > 240)
         return ink, width * height
 
-    async def shot() -> bytes:
-        await ui.frames(20)
-        taken = await ed.call_raw("screenshot", {"view": "game", "max_width": 0})
-        ed.check(not taken.is_error and taken.images, f"a Game view screenshot: {taken.text[:200]}")
-        return taken.images[0][0]
+    # In edit mode the preview runs on the editor clock. Read its phase on
+    # editor frames, then verify both states on the actual Game view.
+    async def shot(when: str, step: int) -> bytes:
+        for _ in range(ui_input.LOADING_FRAMES // step):
+            state = await ed.call("eval_lua", allow_edit_mode=True, scene=sid, code=f"return {when}")
+            if state["values"][0]:
+                return await ed.screenshot("game", max_width=0)
+            await ui.frames(step)
+        ed.fail(f"the transition never reached {when}")
 
-    # the editor's clock: polled until the cover holds (the duration is long: 45 % covering), then
-    # until the view is revealed again
-    covered = None
-    for _ in range(60):
-        png = await shot()
-        ink, total = ink_pixels(png)
-        if ink > total * 0.9:
-            covered = png
-            break
-        await asyncio.sleep(0.5)
-    ed.check(covered is not None, f"the edit-mode Game view shows the transition covering it (last: {ink} of {total} ink pixels)")
+    covered = await shot("Transition.covered", 2)
+    ink, total = ink_pixels(covered)
+    ed.check(ink > total * 0.9, f"the edit-mode Game view shows the transition covering it ({ink} of {total} ink pixels)")
     (ed.scratch.root / "transition-preview.png").write_bytes(covered)
     keep("transition-preview.png", covered)
-    revealed = False
-    for _ in range(120):
-        ink, total = ink_pixels(await shot())
-        if ink == 0:
-            revealed = True
-            break
-        await asyncio.sleep(0.5)
-    ed.check(revealed, f"revealed again: {ink} ink pixels")
+    ink, total = ink_pixels(await shot("not Transition.active", 20))
+    ed.check(ink == 0, f"revealed again: {ink} ink pixels")
     await ed.call("set_project_settings", values={"graphics.screen_transitions.color": "#0b0a10",
                                                   "graphics.screen_transitions.duration": 0.6})

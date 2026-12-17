@@ -125,6 +125,7 @@ TEST_F(CompatElementTest, DisabledButtonGetsNoClick){
     listen(byId("go"), "click", clicks);
     EXPECT_TRUE(byId("go")->IsPseudoClassSet("disabled"));
     click(byId("go"));
+    byId("go")->Click();   // UIElement::click reaches the button even when mouse focus skips it
     EXPECT_TRUE(submits.events.empty());
     EXPECT_TRUE(clicks.events.empty());
 

@@ -699,6 +699,12 @@ async def test_d8_semantic_file():
 # ---------------------------------------------------------------------------------------------
 # The numpy helper (run as a script under uv with numpy and soundfile)
 
+def _max_abs(samples) -> float:
+    # Real samples: the largest magnitude is at one of the extrema. Don't materialise
+    # a second array for every correlation and 16x oversampled channel.
+    return max(abs(float(samples.min())), abs(float(samples.max())))
+
+
 def _near_pairs(man: dict, mono: dict) -> list:
     """P5 §5.7's near-duplicate reading, written here from the spec's text: for the clips of one type and of one
     source, the largest |cross-correlation| over all lags over the root of the two energies, full band and after a
@@ -717,7 +723,11 @@ def _near_pairs(man: dict, mono: dict) -> list:
 
     def ncc(fa, fb, n):
         (sa, ea), (sb, eb) = fa, fb
-        return float(np.abs(fft.irfft(sa * np.conj(sb), n)).max()) / (ea * eb) if ea > 0 and eb > 0 else 0.0
+        if not (ea > 0 and eb > 0):
+            return 0.0
+        product = np.conj(sb)
+        np.multiply(sa, product, out=product)
+        return _max_abs(fft.irfft(product, n, overwrite_x=True)) / (ea * eb)
 
     hp = {f: signal.butter(4, f, "highpass", fs=48000, output="sos") for f in (1000, 3000)}
     groups = {}
@@ -729,12 +739,15 @@ def _near_pairs(man: dict, mono: dict) -> list:
         members = sorted(members, key=lambda c: c["id"])
         if len(members) < 2:
             continue
-        n, sp = spectra([mono[c["id"]] for c in members])
+        sp = None
         for i, j in itertools.combinations(range(len(members)), 2):
             a, b = members[i], members[j]
             if (a["id"], b["id"]) in seen:
                 continue
             seen.add((a["id"], b["id"]))
+            # A source group often repeats only pairs already compared by type.
+            if sp is None:
+                n, sp = spectra([mono[c["id"]] for c in members])
             full = ncc(sp[i], sp[j], n)
             if full < 0.7:
                 continue
@@ -765,15 +778,15 @@ def _measure(root: str) -> None:
         data, sr = soundfile.read(str(Path(root) / c["path"]), dtype="float64", always_2d=True)
         mono[c["id"]] = data.mean(axis=1)
         x = data.T
-        up = max(float(np.abs(signal.resample_poly(np.concatenate([np.zeros(64), ch, np.zeros(64)]), 16, 1)).max()) for ch in x)
-        best = float(np.abs(x).max()) if x.size else 0.0
+        up = max(_max_abs(signal.resample_poly(np.concatenate([np.zeros(64), ch, np.zeros(64)]), 16, 1)) for ch in x)
+        best = _max_abs(x) if x.size else 0.0
         for ch in x:
             # the 4 phases of 12 taps (BS.1770-4 Annex 2), the samples themselves included above
             padded = np.concatenate([np.zeros(12), ch, np.zeros(12)])
             for phase in fir:
-                best = max(best, float(np.abs(np.convolve(padded, phase)).max()))
+                best = max(best, _max_abs(np.convolve(padded, phase)))
         tp = 20 * math.log10(best) if best > 0 else -120.0
-        x32 = np.ascontiguousarray(x.astype(np.float32))
+        x32 = np.ascontiguousarray(x, dtype=np.float32)
         imp = fades_of(c) or {}
         region = {}
         if imp:
@@ -781,14 +794,20 @@ def _measure(root: str) -> None:
                       "fade_out_frames": ref.lround(imp.get("fade_out_ms", 0.0) * sr / 1000.0)}
         d = ref.defects(x32, float(sr), region)
         notes = ref.note_ids(d, c["kind"], c["type"])
-        d0 = ref.defects(x32, float(sr), {}) if imp else d
         e = d["edges"] if d and not d.get("empty") else {"start_click": False, "end_click": False, "start_db": None, "end_db": None}
+        # Only the unprocessed start edge is used. Keep the oracle's length and
+        # silence gates without repeating its pitch, spectrum and gap analysis.
+        raw_start_click = e["start_click"]
+        if imp and x32.shape[1] >= 2:
+            peak = _max_abs(x32)
+            raw_start_click = (peak > 0 and 20 * math.log10(peak) >= ref.SILENT_PEAK_DBFS
+                               and ref.edges(x32, peak, float(sr))["start_click"])
         detail = {} if not d or d.get("empty") else {"clicks": d["clicks"]["count"], "gaps": d["gaps"]["count"],
                                                      "start_db": e["start_db"], "end_db": e["end_db"]}
         reading = {"true_peak_dbtp": tp, "true_peak_16x_dbtp": 20 * math.log10(max(up, best)) if up > 0 else -120.0,
                    "channels": int(x.shape[0]), "rate": int(sr), "notes": notes, "detail": detail,
                    "edges": {k: e[k] for k in ("start_click", "end_click", "start_db", "end_db")},
-                   "start_click_without_import": bool(d0 and not d0.get("empty") and d0["edges"]["start_click"])}
+                   "start_click_without_import": raw_start_click}
         if c["kind"] == "loop":
             w = int(round(0.010 * sr))
             wrap = np.concatenate([x[:, -w:], x[:, :w]], axis=1)

@@ -3,7 +3,6 @@ Threat model): an agent-set export folder trusted for builds, a crafted project.
 another letter case) opened to make an outside folder a trusted root, a folder holding a link out
 moved around, links deep in the internal folder, and a user link into .jasperengine."""
 
-import asyncio
 import os
 import shutil
 import tempfile
@@ -44,6 +43,13 @@ async def project_dir(ed: Editor) -> Path:
     return Path((await ed.call("get_project_summary"))["path"])
 
 
+async def check_refused_export(ed: Editor, folder: Path) -> None:
+    jobs = (await ed.call("get_job"))["jobs"]
+    started = [j for j in jobs if j["kind"] in ("build", "shaders") and j["status"] in ("running", "succeeded")]
+    ed.check(not started, f"a rejected export left work behind: {started}")
+    ed.check_eq(listing(folder), ["keep.txt"], "nothing written into the victim")
+
+
 async def test_machine_preferences_are_user_only(ed: Editor):
     v = victim()
     try:
@@ -65,8 +71,7 @@ async def test_machine_preferences_are_user_only(ed: Editor):
                            ("build_project", {"mode": "source", "output_dir": str(v), "overwrite": True})):
             r = await ed.call_raw(tool, args)
             ed.check(r.is_error, f"{tool} into {args['output_dir']}: {r.text[:300]}")
-        await asyncio.sleep(2)
-        ed.check_eq(listing(v), ["keep.txt"], "nothing written into the victim")
+        await check_refused_export(ed, v)
     finally:
         shutil.rmtree(v, ignore_errors=True)
 
@@ -135,8 +140,7 @@ async def test_a_crafted_project_is_not_opened(ed: Editor):
             shutil.rmtree(sub, ignore_errors=True)
         r = await ed.call_raw("generate_shaders", {"output_dir": str(v / "sh"), "backends": ["opengl"]})
         ed.check(r.is_error, f"generate_shaders into the would-be root: {r.text[:300]}")
-        await asyncio.sleep(2)
-        ed.check_eq(listing(v), ["keep.txt"], "nothing written into the victim")
+        await check_refused_export(ed, v)
     finally:
         shutil.rmtree(v, ignore_errors=True)
 
@@ -203,8 +207,7 @@ async def test_links_anywhere_in_the_internal_folder_stop_a_build(ed: Editor):
                 r = await ed.call_raw(tool, args)
                 ed.check(r.is_error and "outside the project" in r.text, f"{tool} with a link at .jasperengine/{rel}: {r.text[:300]}")
             p.unlink()
-        await asyncio.sleep(2)
-        ed.check_eq(listing(v), ["keep.txt"], "nothing written through the links")
+        await check_refused_export(ed, v)
     finally:
         shutil.rmtree(v, ignore_errors=True)
 

@@ -22,7 +22,6 @@ import math
 import shutil
 import sys
 import tempfile
-import time
 import uuid
 from pathlib import Path
 
@@ -30,8 +29,8 @@ import pngdiff
 from harness import Editor
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_materials_pbr import (GOLDEN_DIR, GOLDEN_SIZE, all_ready, camera_at, entities_with,  # noqa: E402
-                                framing, model_file, new_scene, scene_camera, shot, studio_sky, sun)
+from test_materials_pbr import (GOLDEN_DIR, GOLDEN_SIZE, all_ready, camera_at, model_meshes,  # noqa: E402
+                                framing, model_file, new_scene, shot, studio_sky, sun)
 
 CI = True
 HOLD = Path(tempfile.gettempdir()) / f"jasper-mesh-hold-{uuid.uuid4().hex}"
@@ -52,14 +51,11 @@ async def make_thumbnail(ed: Editor, path: str) -> None:
     """The Project window's thumbnail of the model, made now: view_asset makes a missing one and
     answers with it once it is there (each call waits up to 15 s); its preview was loaded, drawn
     and freed (on the main thread, right after its draw) by then"""
-    deadline = time.monotonic() + 600
-    while True:
+    for _ in range(40):
         r = await ed.call_raw("view_asset", {"path": path}, timeout=300)
-        if not r.is_error and r.images:
+        if not r.is_error or "was not ready" not in r.text:
             break
-        ed.check(time.monotonic() < deadline, f"the thumbnail of {path} was made: {r.text[:300]}")
-        await ed.call("wait", frames=10, timeout_seconds=900)
-    await ed.call("wait", frames=5, timeout_seconds=900)
+    ed.check(not r.is_error and r.images, f"the thumbnail of {path} was made: {r.text[:300]}")
 
 
 async def test_a_preview_of_the_model_leaves_the_scene_its_images(ed: Editor):
@@ -85,25 +81,13 @@ async def test_a_preview_of_the_model_leaves_the_scene_its_images(ed: Editor):
 
     HOLD.write_text("held")
     try:
-        await ed.call("create_entity", name=MODEL, type="model", model=rel)
-        await camera_at(ed, position, target)
+        made = await ed.call("create_entity", name=MODEL, type="model", model=rel)
         distance = math.dist(position, target)
-        await ed.call("set_properties", entity=await scene_camera(ed),
-                      values={"camera": {"nearClip": distance * 0.01, "farClip": distance * 20}})
-        # the model loaded (in the background): its meshes are there, none bound yet
-        meshes = []
-        deadline = time.monotonic() + 600
-        while len(meshes) < 2 and time.monotonic() < deadline:
-            await ed.call("wait", frames=10, timeout_seconds=900)
-            meshes = await entities_with(ed, "MeshComponent")
+        await camera_at(ed, position, target, nearClip=distance * 0.01, farClip=distance * 20)
+        # The model has loaded, but no part has bound its images yet.
+        meshes = await model_meshes(ed, made["entity_id"])
         ed.check(len(meshes) >= 2, f"the model's meshes: {meshes}")
-        # (the ones with submeshes: the model's root holds none)
-        states = {}
-        for eid in meshes:
-            r = await ed.call_raw("get_material_variant", {"entity": eid, "submesh": 0})
-            if not r.is_error:
-                states[eid] = r.value["state"]
-        meshes = list(states)
+        states = {eid: (await ed.call("get_material_variant", entity=eid, submesh=0))["state"] for eid in meshes}
         ed.check(states and not any(s["loaded"] for s in states.values()),
                  f"the scene's meshes wait for the hold: {list(states.values())[:3]}")
 
@@ -116,10 +100,8 @@ async def test_a_preview_of_the_model_leaves_the_scene_its_images(ed: Editor):
     finally:
         HOLD.unlink(missing_ok=True)
 
-    await ed.call("wait", frames=60, timeout_seconds=900)
-    problems = await all_ready(ed, meshes)
-    ed.check(not [p for p in problems if p.get("failed")], f"variants failed: {problems[:3]!r}")
-    img = await shot(ed, frames=30)
+    await all_ready(ed, meshes)
+    img = await shot(ed)
     small = pngdiff.downscale(img, *GOLDEN_SIZE)
     golden = GOLDEN_DIR / f"{MODEL}.png"
     ok, fraction, diff = pngdiff.compare(small, pngdiff.load(golden))

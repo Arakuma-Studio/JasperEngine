@@ -369,20 +369,8 @@ TEST_F(InstancedFadeGpu, AnAdditiveBatchIsNotSorted){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
-// an alpha-blended batch is still sorted back to front (the near red quad over the green one),
-// and so is an additive one once its material turns to alpha at run time
-TEST_F(InstancedFadeGpu, AnAlphaBatchIsSortedBackToFront){
-    JASPER_REQUIRE_GPU();
-    stackedQuads(MaterialBlendMode::ALPHA, true);
-    settleAndMoveCamera();
-    EXPECT_FALSE(scene.getComponent<MeshComponent>(batch.getEntity()).orderFreeBlend);
-    ASSERT_EQ(instances().renderInstances.size(), 2u);
-    EXPECT_FLOAT_EQ(renderInstanceHeight(instances(), 0), 0.0f) << "the alpha batch was not sorted back to front";
-    const std::vector<int> pixel = centrePixel();
-    EXPECT_GT(pixel[0], pixel[1]) << "the near quad does not draw over the far one";
-    EXPECT_NO_ENGINE_ERRORS();
-}
-
+// an additive batch whose material turns to alpha at run time is sorted back to front again (the
+// near red quad over the green one)
 TEST_F(InstancedFadeGpu, AnAdditiveBatchTurnedAlphaIsSortedAgain){
     JASPER_REQUIRE_GPU();
     stackedQuads(MaterialBlendMode::ADDITIVE, true);
@@ -499,12 +487,9 @@ TEST(InstancedModelReloadGpu, AReloadKeepsTheInstanceLayout){
         ~SceneRemover(){ Engine::removeScene(scene); }
     } remover{&scene};
     auto settleScene = [&scene](){
-        Scene* current = &scene;
-        const bool loaded = GpuEnvironment::runFrames([current](){
-            return current->getSystem<RenderSystem>()->isAllLoaded();
+        return GpuEnvironment::runFrames([&scene](){
+            return scene.getSystem<RenderSystem>()->isAllLoaded();
         });
-        GpuEnvironment::drawFrames(3);
-        return loaded;
     };
 
     Model model(&scene);
@@ -514,8 +499,7 @@ TEST(InstancedModelReloadGpu, AReloadKeepsTheInstanceLayout){
     model.addInstance(Vector3(-1.2f, 0.0f, 0.0f), Quaternion(), Vector3(1.0f, 1.0f, 1.0f), Vector4(1.0f, 0.0f, 0.0f, 1.0f));
     model.addInstance(Vector3(1.2f, 0.0f, 0.0f), Quaternion(), Vector3(1.0f, 1.0f, 1.0f), Vector4(0.0f, 1.0f, 0.0f, 1.0f));
     ASSERT_TRUE(settleScene());
-    const InstancedMeshComponent& instmesh = scene.getComponent<InstancedMeshComponent>(model.getEntity());
-    const size_t layout = instmesh.buffer.getAttributes().size();
+    const size_t layout = scene.getComponent<InstancedMeshComponent>(model.getEntity()).buffer.getAttributes().size();
     ASSERT_GT(layout, 0u);
     const HalvesInk before = halvesInk();
     ASSERT_GT(before.covered[0], 50) << "the left instance does not draw";
@@ -528,6 +512,7 @@ TEST(InstancedModelReloadGpu, AReloadKeepsTheInstanceLayout){
     ASSERT_TRUE(settleScene());
 
     EXPECT_EQ(ObjectRender::getUnfedVertexInputLoads(), unfed) << "a pipeline left the instance inputs without a buffer";
+    const InstancedMeshComponent& instmesh = scene.getComponent<InstancedMeshComponent>(model.getEntity());
     EXPECT_EQ(instmesh.buffer.getAttributes().size(), layout) << "the instance layout is gone";
     EXPECT_EQ(instmesh.instances.size(), 2u);
     EXPECT_EQ(instmesh.numVisible, 2u);

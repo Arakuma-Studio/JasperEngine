@@ -16,11 +16,9 @@ No network: the importers read JASPERENGINE_IMPORT_MIRROR, built here before the
 Runs on a scratch copy of the fixture project (canvas 1280 x 720).
 """
 
-import asyncio
 import json
 import os
 import tempfile
-import time
 import urllib.parse
 import struct
 import zlib
@@ -194,16 +192,17 @@ async def messages(ed: Editor) -> list:
     return [e.get("message", "") for e in await ed.console_since(None, limit=5000)]
 
 
-async def wait_messages(ed: Editor, needle: str, seconds: float = 30.0, count: int = 1) -> list:
-    deadline = time.monotonic() + seconds
-    while True:
-        found = [m for m in await messages(ed) if needle in m]
-        if len(found) >= count:
-            return found
-        if time.monotonic() > deadline:
-            ed.fail(f"{len(found)} Console line(s) with {needle!r} after {seconds} s, expected {count}; "
+async def wait_messages(ed: Editor, needle: str, count: int = 1) -> list:
+    found = []
+    cursor = 0
+    while len(found) < count:
+        event = await ed.call("wait_for_log", since=cursor, contains=needle, timeout_ms=30000)
+        if event["timed_out"]:
+            ed.fail(f"{len(found)} Console line(s) with {needle!r}, expected {count}; "
                     "[HTML UI] lines:\n" + "\n".join(m for m in await messages(ed) if "[HTML UI]" in m)[-3000:])
-        await asyncio.sleep(0.25)
+        cursor = event["next_cursor"]
+        found.extend(e["message"] for e in event["entries"] if needle in e["message"])
+    return found
 
 
 async def game_shot(ed: Editor, label: str, scene=None) -> Shot:
@@ -243,13 +242,12 @@ async def _setup_menu(ed: Editor):
     await ed.call("set_properties", scene=S["scene"], entity=S["menu"], values={"uidocument": {"filename": MENU}})
     await ed.call("save_scene", scene=S["scene"], path="scenes/P2Menu")
 
-    await wait_messages(ed, "[HTMLUI-IMP-0002]", 60.0, count=2)
+    await wait_messages(ed, "[HTMLUI-IMP-0002]", count=2)
 
 
 async def test_mistakes_are_reported(ed: Editor):
     await _setup_menu(ed)
     # the editor tried to import the two remote files and could not (the mirror has neither)
-    await wait_messages(ed, "[HTMLUI-IMP-0002]", 60.0, count=2)
     lines = await messages(ed)
 
     for file, line, column, severity, code in EXPECTED:
@@ -302,7 +300,8 @@ async def test_fixed_file_loads_clean(ed: Editor):
     await ed.call("write_file", path=MENU, content=GOOD_HTML)
 
     # the editor imports the Google Font and the image, then the document reloads clean
-    await wait_messages(ed, "imported 2 remote resources", 60.0)
+    await wait_messages(ed, "[HTML UI] importing ")
+    await wait_messages(ed, "imported 2 remote resources")
     lines = await messages(ed)
     for url in (FONT_URL, LOGO_URL):
         ed.check(any(f"[HTML UI] importing {url}" in m for m in lines), f"no 'importing {url}' line")
@@ -315,7 +314,7 @@ async def test_fixed_file_loads_clean(ed: Editor):
     ed.check(len(ttf) == 1 and (ed.project / "assets" / ttf[0]).is_file(), f"one static TTF: {entries[FONT_URL]}")
     ed.check((ed.project / "assets" / entries[LOGO_URL]["path"]).is_file(), "the image file")
 
-    clean = await wait_messages(ed, "[HTML UI] ui/p2/menu.html: 0 errors, 0 warnings", 30.0)
+    clean = await wait_messages(ed, "[HTML UI] ui/p2/menu.html: 0 errors, 0 warnings")
     lines = await messages(ed)
     after = lines[len(lines) - 1 - lines[::-1].index(clean[-1]):]
     ed.check(not [m for m in after if "[HTML UI]" in m and ("error:" in m or "warning:" in m)], f"lines after the clean load: {after}")
@@ -371,7 +370,7 @@ async def test_verbose_setting_reaches_the_compat_layer():
             made = await ed.call("create_scene", name="P2Verbose", type="UI")
             ent = await ed.call("create_entity", scene=made["scene"]["id"], type="ui_document", name="Menu")
             await ed.call("set_properties", scene=made["scene"]["id"], entity=ent["entity_id"], values={"uidocument": {"filename": MENU}})
-            await wait_messages(ed, "[HTML UI] ui/p2/menu.html: 4 errors", 30.0)
+            await wait_messages(ed, "[HTML UI] ui/p2/menu.html: 4 errors")
             lines = await messages(ed)
             notes = [m for m in lines if m.startswith("[HTML UI] ui/p2/menu.") and ": info: " in m]
             ed.check(notes, "no info lines with Verbose Diagnostics on; [HTML UI] lines:\n" +

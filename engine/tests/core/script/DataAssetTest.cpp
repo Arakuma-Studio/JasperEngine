@@ -12,15 +12,13 @@
 #include "Log.h"
 #include "log/Logger.h"
 #include "LogCapture.h"
+#include "TempDir.h"
 #include "TestSystem.h"
 
 #include "lua.hpp"
 
 #include <gtest/gtest.h>
 
-#include <filesystem>
-#include <fstream>
-#include <random>
 #include <string>
 #include <vector>
 
@@ -51,15 +49,12 @@ package.loaded['Loot'] = {
     class DataAssetTest : public ::testing::Test {
     protected:
         lua_State* L = nullptr;
-        std::filesystem::path dir;
+        test::TempDir dir;
 
         void SetUp() override {
             L = LuaBinding::getLuaState();
             ASSERT_NE(L, nullptr);
-            std::random_device device;
-            dir = std::filesystem::temp_directory_path() / ("jasperengine-dataasset-test-" + std::to_string(device()));
-            std::filesystem::create_directories(dir);
-            test::TestSystem::get().setAssetPath(dir.generic_string());
+            test::TestSystem::get().setAssetPath(dir.str());
             DataAsset::setIndexProvider([]() {
                 DataAsset::Index index;
                 index.classes["Loot"].module = "Loot.lua";
@@ -75,8 +70,6 @@ package.loaded['Loot'] = {
             DataAsset::clear(L);
             DataAsset::setIndexProvider(nullptr);
             test::TestSystem::get().setAssetPath("");
-            std::error_code ignored;
-            std::filesystem::remove_all(dir, ignored);
         }
 
         std::string lua(const std::string& code) {
@@ -95,10 +88,6 @@ package.loaded['Loot'] = {
             std::vector<DataAsset::Field> fields = DataAsset::readSchema(L, -1, "Loot");
             lua_pop(L, 3);
             return fields;
-        }
-
-        void writeAsset(const std::string& name, const std::string& text) {
-            std::ofstream(dir / name, std::ios::binary | std::ios::trunc) << text;
         }
     };
 
@@ -176,7 +165,7 @@ TEST_F(DataAssetTest, NewAssetTakesRangeAndEnumDefaults) {
 }
 
 TEST_F(DataAssetTest, StoredValuesOutsideAreKeptAndWarned) {
-    writeAsset("loot.dataasset", R"({"version": 1, "class": "Loot", "values": {
+    dir.write("loot.dataasset", R"({"version": 1, "class": "Loot", "values": {
         "weight": 12, "count": 3, "rarity": "Legendary", "family": "Bat", "tags": ["Ice", "Mud"], "icon": null}})");
     test::LogCapture log;
     std::string error;

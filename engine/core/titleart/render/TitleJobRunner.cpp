@@ -17,13 +17,14 @@ struct TitleJobRunner::Lut : TitleLut {
     std::shared_ptr<TitleCacheEntry> entry;
 };
 
-TitleJobRunner::TitleJobRunner(TitleRenderServices& renderServices) : services(renderServices) {
+TitleJobRunner::TitleJobRunner(TitleRenderServices& renderServices, const TitleArtCaps& caps)
+    : services(renderServices), jobCaps(caps) {
 }
 
 TitleJobRunner::~TitleJobRunner() = default;
 
 const TitleArtCaps& TitleJobRunner::caps() const {
-    return services.caps;
+    return jobCaps;
 }
 
 TargetRef* TitleJobRunner::acquire(const TargetKey& key) {

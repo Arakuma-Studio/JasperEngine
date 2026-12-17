@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Cases whose first required tool is in the core group, TOOLS.md section "Views and screenshots"."""
 
-from .case_helpers import ROCK_MOCKS, err, ok, real
+from .case_helpers import GAME_IMAGE, ROCK_MOCKS, err, ok, real
 
 CASES = [
     {
@@ -145,7 +145,7 @@ CASES = [
         "mocks": [
             {"tool": "screenshot", "result": ok("game view screenshot 768x432, playing.", {"view": "game", "playing": True})},
         ],
-        "checks": {"calls": ["screenshot"], "must_not_call": ["play", "send_input"]},
+        "checks": {"sequence": [GAME_IMAGE], "must_not_call": ["play", "send_input"]},
         "max_turns": 6,
     },
     {

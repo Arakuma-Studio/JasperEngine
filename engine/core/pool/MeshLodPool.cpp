@@ -416,12 +416,6 @@ void MeshLodPool::prefill(uint64_t key, std::shared_ptr<MeshLodData> data){
     entry.data = data ? std::move(data) : std::make_shared<MeshLodData>();
 }
 
-jobs::TaskRef MeshLodPool::pendingBuildHandle(uint64_t key){
-    std::lock_guard<std::mutex> lock(getMutex());
-    auto it = getMap().find(key);
-    return it == getMap().end() ? jobs::TaskRef() : jobs::TaskRef(it->second.task);
-}
-
 uint64_t MeshLodPool::getBuildCount(){
     return buildCount.load();
 }

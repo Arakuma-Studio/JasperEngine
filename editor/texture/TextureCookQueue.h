@@ -219,6 +219,7 @@ namespace jasperengine::editor {
         static std::vector<TextureFamily> familiesForExport(const std::vector<std::string>& platforms, bool androidEtc2Fallback);
 
     private:
+        friend struct TextureCookQueueTestAccess;
         struct Job;
         struct Entry {
             TextureCookState state;

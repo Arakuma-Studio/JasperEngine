@@ -281,15 +281,6 @@ namespace {
         }
     };
 
-    // the process job system's clip jobs run to their end (pumped in single-thread mode)
-    bool waitForClips(){
-        return testsupport::spinUntil([](){
-            if (jobs::system().isSingleThreaded())
-                jobs::pump(1.0);
-            return RuntimeDecals::clipsInFlight() == 0;
-        }, 10000.0 * testsupport::timeScale());
-    }
-
     // every worker of the process job system held, so a clip submitted meanwhile waits for release
     // (in single-thread mode it waits for a pump anyway)
     struct HeldWorkers{
@@ -300,8 +291,18 @@ namespace {
             for (int w = 0; w < system.getWorkerCount(); w++)
                 blockers.push_back(std::make_unique<testsupport::WorkerBlocker>(system));
         }
-        void release(){
-            blockers.clear();
+        void drainClips(){
+            // All the jobs were submitted on this thread. Release one worker to reach
+            // the Normal queue marker after the clip results, including their task status.
+            if (blockers.empty()){
+                jobs::pump(0.0);
+            }else{
+                jobs::Event drained;
+                jobs::enqueueDetached([&drained](){ drained.set(); });
+                blockers.pop_back();
+                drained.wait();
+                blockers.clear();
+            }
         }
     };
 
@@ -716,11 +717,13 @@ TEST(RuntimeDecals, ClipIsTakenTheFrameAfter){
     options.normal = Vector3(0.0f, 0.0f, 1.0f);
     options.size = Vector3(0.5f, 0.5f, 0.5f);
     world.resolve();
+    HeldWorkers held;
     const uint32_t handle = RuntimeDecals::spawn(&world.scene, options);
     ASSERT_NE(handle, 0u);
     EXPECT_TRUE(world.info(handle).pending);
     EXPECT_EQ(RuntimeDecals::count(&world.scene), 1u) << "counted while it clips";
-    ASSERT_TRUE(waitForClips());
+    held.drainClips();
+    ASSERT_EQ(RuntimeDecals::clipsInFlight(), 0u);
 
     world.frame();
     EXPECT_TRUE(world.info(handle).pending) << "the spawn's own frame does not take it, done or not";
@@ -761,8 +764,8 @@ TEST(RuntimeDecals, RemovedOrSceneGoneWhileTheClipRuns){
     doomed.reset();
     EXPECT_FALSE(RuntimeDecals::isAlive(removed));
     EXPECT_FALSE(RuntimeDecals::isAlive(orphan)) << "its scene was deleted";
-    held.release();
-    ASSERT_TRUE(waitForClips());
+    held.drainClips();
+    ASSERT_EQ(RuntimeDecals::clipsInFlight(), 0u);
 
     world.frame();
     world.frame();

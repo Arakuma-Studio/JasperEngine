@@ -10,14 +10,13 @@
 
 #pragma once
 
+#include "../render/TitleRenderTestSupport.h"
 #include "TitleStandardTitle.h"
 
 #include "ImageCompare.h"
 #include "Readback.h"
 
-#include "render/SystemRender.h"
 #include "render/TextureRender.h"
-#include "shader/RuntimeShaderCompiler.h"
 #include "texture/TexturePrepare.h"
 #include "titleart/TitleArtDoc.h"
 #include "titleart/render/TitleArtRenderer.h"
@@ -25,7 +24,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -180,24 +178,6 @@ namespace jasperengine::titleart::test::parity {
     }
 
     // ---- rendering ----
-
-    // a job run to the end, frame by frame (its programs compile on the way)
-    inline bool runJob(TitleRenderJob& job, std::string& error) {
-        const auto start = std::chrono::steady_clock::now();
-        while (std::chrono::steady_clock::now() - start < std::chrono::minutes(3)) {
-            SystemRender::updateGpuCreation();
-            RuntimeShaderCompiler::beginFrame();
-            const bool done = job.step(StepBudget{});
-            SystemRender::commit();
-            if (done) return true;
-            if (job.failed()) {
-                error = "the render failed: " + job.error();
-                return false;
-            }
-        }
-        error = "the render did not finish";
-        return false;
-    }
 
     // a document rendered whole at `scale` with the module's own text and geometry and the test
     // fonts: `format` Linear gives linear premultiplied floats, Srgb8 straight sRGB bytes

@@ -455,8 +455,12 @@ async def model_file(ed, entity) -> str:
     return (await props(ed, entity, "model", "filename"))["filename"]
 
 
-async def frames(ed, n=20):
-    await ed.call("wait", frames=n)
+async def model_loaded(ed, entity, frames=10):
+    for _ in range(frames):
+        await ed.call("wait", frames=1)
+        if not (await ed.call("get_model_info", scene=S["scene"], entity=entity))["loading"]:
+            return
+    ed.fail(f"model {entity} is still loading")
 
 
 async def shot(ed, name):
@@ -492,7 +496,7 @@ async def setup_scene(ed: Editor):
 async def test_ball_bake(ed: Editor):
     sid = await setup_scene(ed)
     ball = await create(ed, "model", name="Ball", model=f"{MODELS}/ball.gltf", position=list(BALL_AT))
-    await frames(ed, 30)
+    await model_loaded(ed, ball, 30)
     squash = await make_lattice(ed, "Squash", SQUASH["position"], SQUASH["scale"], SQUASH["offsets"])
     shear = await make_lattice(ed, "Shear", SHEAR["position"], SHEAR["scale"], SHEAR["offsets"], interpolation="sharp")
     await ed.call("add_component", scene=sid, entity=ball, component="latticemodifier")
@@ -500,18 +504,16 @@ async def test_ball_bake(ed: Editor):
     await set_props(ed, ball, {"latticemodifier": {"bindings": [{"lattice": squash},
                                                                {"lattice": shear, "submesh": 1, "mask": "red"}]}})
     S.update(ball=ball, squash=squash, shear=shear)
-    await frames(ed, 30)
 
     live = await shot(ed, "ball-live.png")
     ed.check(not pngdiff.flat(pngdiff.decode(live)), "the live view shows something")
     # the comparison below means something: the same view without the lattices differs
     await set_props(ed, ball, {"latticemodifier": {"enabled": False}})
-    await frames(ed, 20)
     rest = await shot(ed, "ball-rest.png")
     ok, fraction, _ = pngdiff.compare(pngdiff.decode(live), pngdiff.decode(rest), channel_tolerance=16, max_fraction=0.003)
     ed.check(not ok, f"the lattices visibly deform the ball ({fraction:.4%} of the pixels change)")
     await ed.call("undo")
-    await frames(ed, 20)
+    await model_loaded(ed, ball, 20)
 
     await ed.call("edit_lattice", scene=sid, lattice=squash, ops=[{"op": "bake", "target": ball}])
     filename = await model_file(ed, ball)
@@ -591,7 +593,6 @@ async def test_ball_bake(ed: Editor):
         ed.check_eq(deltas[2], (0.0, 0.0, 0.0), "a vertex the target does not move stays at 0")
 
     # ---- the render: the baked model without bindings draws what the live deformation drew
-    await frames(ed, 30)
     baked = await shot(ed, "ball-baked.png")
     ok, fraction, diff = pngdiff.compare(pngdiff.decode(live), pngdiff.decode(baked), channel_tolerance=16, max_fraction=0.003)
     (ed.scratch.root / "ball-diff.png").write_bytes(diff)
@@ -599,7 +600,7 @@ async def test_ball_bake(ed: Editor):
 
     # ---- undo: model and bindings back, the file stays; redo bakes again
     await ed.call("undo")
-    await frames(ed, 20)
+    await model_loaded(ed, ball, 20)
     ed.check_eq(await model_file(ed, ball), f"{MODELS}/ball.gltf", "undo restores the model file")
     ed.check_eq(await bindings_of(ed, ball), [(squash, "after_skinning", -1), (shear, "after_skinning", 1)], "undo restores the bindings")
     ed.check(baked_path.is_file(), "the baked file stays after undo")
@@ -607,11 +608,11 @@ async def test_ball_bake(ed: Editor):
     ok, fraction, _ = pngdiff.compare(pngdiff.decode(live), pngdiff.decode(undone), channel_tolerance=4, max_fraction=0.0005)
     ed.check(ok, f"after undo the live deformation draws again ({fraction:.4%} differ)")
     await ed.call("redo")
-    await frames(ed, 10)
+    await model_loaded(ed, ball)
     ed.check_eq(await model_file(ed, ball), f"{MODELS}/ball_lattice.glb", "redo")
     ed.check_eq(await bindings_of(ed, ball), [], "redo removes the bindings")
     await ed.call("undo")
-    await frames(ed, 10)
+    await model_loaded(ed, ball)
 
     # ---- a new bake never overwrites
     await ed.call("edit_lattice", scene=sid, lattice=squash, ops=[{"op": "bake", "target": ball}])
@@ -634,21 +635,19 @@ HEAD = {16: (0.0, 0.3, 0.0), 15: (-0.45, 0.0, 0.0), 17: (0.45, 0.0, 0.0), 24: (-
 async def test_skinned_bake(ed: Editor):
     sid = await scene(ed)
     column = await create(ed, "model", name="Column", model=f"{MODELS}/column.gltf", position=[0.9, -1.0, 0.0])
-    await frames(ed, 30)
+    await model_loaded(ed, column, 30)
     head = await make_lattice(ed, "Head", (0.9, 0.5, 0.0), (0.8, 1.2, 0.8), HEAD)
     feet = await make_lattice(ed, "Feet", (0.9, -0.6, 0.0), (0.8, 0.6, 0.8), {10: (0.3, 0.0, 0.0)})
     await ed.call("add_component", scene=sid, entity=column, component="latticemodifier")
     await set_props(ed, column, {"latticemodifier": {"bindings": [{"lattice": head, "stage": "before_skinning"},
                                                                  {"lattice": feet, "stage": "after_skinning"}]}})
-    await frames(ed, 30)
     live = await shot(ed, "column-live.png")
     await set_props(ed, column, {"latticemodifier": {"enabled": False}})
-    await frames(ed, 20)
     rest = await shot(ed, "column-rest.png")
     ok, fraction, _ = pngdiff.compare(pngdiff.decode(live), pngdiff.decode(rest), channel_tolerance=16, max_fraction=0.003)
     ed.check(not ok, f"the lattices visibly deform the column ({fraction:.4%} of the pixels change)")
     await ed.call("undo")
-    await frames(ed, 20)
+    await model_loaded(ed, column, 20)
 
     await ed.call("edit_lattice", scene=sid, lattice=head, ops=[{"op": "bake", "target": column}])
     filename = await model_file(ed, column)
@@ -673,18 +672,17 @@ async def test_skinned_bake(ed: Editor):
     pos = doc["accessors"][0]
     ed.check(near(pos["max"], [max(p[i] for p in after) for i in range(3)], 1e-6), "POSITION max updated")
 
-    await frames(ed, 30)
     baked = await shot(ed, "column-baked.png")
     ok, fraction, diff = pngdiff.compare(pngdiff.decode(live), pngdiff.decode(baked), channel_tolerance=16, max_fraction=0.003)
     (ed.scratch.root / "column-diff.png").write_bytes(diff)
     ed.check(ok, f"the baked column renders as the live one ({fraction:.4%} differ, column-diff.png)")
 
     await ed.call("undo")
-    await frames(ed, 10)
+    await model_loaded(ed, column)
     ed.check_eq(await model_file(ed, column), f"{MODELS}/column.gltf", "undo")
     ed.check_eq(await bindings_of(ed, column), [(head, "before_skinning", -1), (feet, "after_skinning", -1)], "undo restores both")
     await ed.call("redo")
-    await frames(ed, 10)
+    await model_loaded(ed, column)
     ed.check_eq(await model_file(ed, column), f"{MODELS}/column_lattice.glb", "redo")
     await ed.check_alive()
 
@@ -692,7 +690,7 @@ async def test_skinned_bake(ed: Editor):
 async def test_shared_mesh_nodes(ed: Editor):
     sid = await scene(ed)
     pair = await create(ed, "model", name="Pair", model=f"{MODELS}/pair.gltf", position=[0.0, 1.1, 0.0])
-    await frames(ed, 30)
+    await model_loaded(ed, pair, 30)
     tree = await ed.call("get_scene_tree", scene=sid, root=pair, format="json")
     parts = {}
 
@@ -710,7 +708,7 @@ async def test_shared_mesh_nodes(ed: Editor):
     cage = await make_lattice(ed, "Dent", (-0.6, 1.1, 0.0), (0.9, 0.9, 0.9), {26: (0.3, 0.3, 0.3)})
     await ed.call("add_component", scene=sid, entity=parts["A"], component="latticemodifier")
     await set_props(ed, parts["A"], {"latticemodifier": {"bindings": [{"lattice": cage}]}})
-    await frames(ed, 20)
+    await model_loaded(ed, pair, 20)
 
     await ed.call("edit_lattice", scene=sid, lattice=cage, ops=[{"op": "bake", "target": parts["A"]}])
     ed.check_eq(await model_file(ed, pair), f"{MODELS}/pair_lattice.glb", "the Model switched")
@@ -739,7 +737,7 @@ async def test_shared_mesh_nodes(ed: Editor):
     ed.check(max(abs(a - b) for a, b in zip(a_pos[corner], original[corner])) > 0.05, "A's corner moved")
 
     await ed.call("undo")
-    await frames(ed, 10)
+    await model_loaded(ed, pair)
     ed.check_eq(await model_file(ed, pair), f"{MODELS}/pair.gltf", "undo")
     ed.check_eq(await bindings_of(ed, parts["A"]), [(cage, "after_skinning", -1)], "undo restores A's binding")
     await ed.check_alive()
@@ -759,7 +757,7 @@ async def test_mcp_bake(ed: Editor):
     ed.check_eq([t["entity"]["id"] for t in made["targets"]], [ball], "bound by create")
     verts = [v[0] for v in ball_vertices()]
     probes = [0, 30, 120, 200, len(verts) - 1]
-    await frames(ed, 10)
+    await model_loaded(ed, ball)
 
     before = sorted(p.name for p in (ed.project / MODELS).iterdir())
     got = await ed.call("edit_lattice", scene=sid, lattice=cage, ops=[{"op": "bake"}])
@@ -780,7 +778,7 @@ async def test_mcp_bake(ed: Editor):
         ed.check(near(positions[v], expected, 2e-4), f"baked vertex {v}: {positions[v]} vs translated {expected}")
 
     await ed.call("undo", scene=sid)
-    await frames(ed, 10)
+    await model_loaded(ed, ball)
     ed.check_eq(await model_file(ed, ball), f"{MODELS}/ball.gltf", "undo restores the model")
     ed.check_eq(await bindings_of(ed, ball), [(cage, "after_skinning", -1)], "undo restores the binding")
     ed.check((ed.project / filename).is_file(), "the file stays after undo")
@@ -817,7 +815,8 @@ async def test_bake_during_a_clip_preview(ed: Editor):
                   values={"animationplayer": {"clips": [{"clip": clip}]}})
     r = await ed.call_raw("preview_animation", {"animation": cage, "action": "seek", "time": 1.0})
     ed.check(not r.is_error and r.structured["previewing"], r.text[:600])
-    await frames(ed, 5)
+    offsets = (await props(ed, cage, "lattice", "offsets"))["offsets"]
+    ed.check(offsets and all(near(v, [0, 0, 0], 1e-6) for v in offsets), f"the preview shows the cage at rest: {offsets}")
 
     before = sorted(p.name for p in (ed.project / MODELS).iterdir())
     r = await ed.call_raw("edit_lattice", {"scene": sid, "lattice": cage, "ops": [{"op": "bake", "target": ball}]})
@@ -834,6 +833,6 @@ async def test_bake_during_a_clip_preview(ed: Editor):
         expected = [p + delta for p, delta in zip(verts[v], (0.2, 0.1, 0.0))]
         ed.check(near(positions[v], expected, 2e-4), f"baked vertex {v}: {positions[v]} vs the scene's deformation {expected}")
     await ed.call("undo", scene=sid)
-    await frames(ed, 10)
+    await model_loaded(ed, ball)
     await ed.call("delete_entities", scene=sid, entities=[ball, cage])
     await ed.check_alive()

@@ -160,7 +160,6 @@ namespace jasperengine::editor {
         void setMovingEmitter(bool on);
         bool isMovingEmitter() const { return moving; }
         void setOverdraw(bool on);
-        bool isOverdraw() const { return overdraw; }
         ParticlePreviewRender::StageStats stageStats() { return stage.stats(); }
         ParticlePreviewRender& getStage() { return stage; }
 

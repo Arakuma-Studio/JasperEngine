@@ -166,5 +166,7 @@ return {ok, tostring(message), made.size.x, made.depth, made.rect.width}
         ed.check(got.get("active", True) is True, f"{name} is active again after Stop, as authored: {got.get('active')}")
     # R60: activations are runtime state, never a Play Mode Change (no review waits, or none of a Level)
     changes = await ed.call_raw("get_play_changes", {"scene": sid})
-    rows = [] if changes.is_error else [row for row in (changes.value or {}).get("rows", []) if str(row.get("game_object", "")).startswith("Level")]
+    if changes.is_error:
+        ed.check(changes.text.startswith("No play-mode changes are waiting for scene "), changes.text)
+    rows = [row for row in changes.structured["rows"] if (row["game_object"] or {}).get("name", "").startswith("Level")]
     ed.check_eq(rows, [], "streaming lists no Play Mode Change")

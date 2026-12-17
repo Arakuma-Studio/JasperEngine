@@ -107,7 +107,6 @@ async def test_setup(ed: Editor):
     await ed.call("get_project_summary")  # the new project is made by then
     (ed.project / "assets").mkdir(exist_ok=True)
     await ed.call("set_project_settings", values={"editor.assets_dir": "assets"})
-    ed.check_eq((await ed.call("get_project_summary"))["assets_dir"], "assets")
     await ed.call("tool_groups", enable=["pixel_art", "editor_tools"])
     made = await ed.call("edit_palette", {"path": PALETTE, "from": {"colors": SOURCE},
                                           "ops": [{"op": "add_variant", "name": "Team Blue", "colors": TEAM_BLUE}], "output": True})

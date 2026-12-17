@@ -8,6 +8,7 @@ import's check logs one Console warning naming a finding, and Play start logs on
 
 from __future__ import annotations
 
+import ui_input
 from harness import Editor
 import pngdiff
 
@@ -25,7 +26,7 @@ async def meta_text(ed: Editor, path: str) -> str:
         meta = ed.project / f"{path}.meta"
         if meta.exists() and "textureImporter" in meta.read_text():
             return meta.read_text()
-        await ed.call("wait", frames=10)
+        await ui_input.frames(ed, 10)
     return (ed.project / f"{path}.meta").read_text() if (ed.project / f"{path}.meta").exists() else ""
 
 
@@ -36,19 +37,14 @@ async def settled_meta(ed: Editor, path: str) -> str:
     return meta.read_text() if meta.exists() else ""
 
 
-async def summaries(ed: Editor, since: int) -> list[str]:
-    got = await ed.call("read_console", since=since, limit=0, contains="Pixel Art Check:")
+async def summaries(ed: Editor, since: int, *, wait: bool = True) -> list[str]:
+    # Fetch two so the one-summary checks see a duplicate.
+    got = await ed.call("wait_for_log" if wait else "read_console", since=since, limit=2, contains="Pixel Art Check:")
     return [e["message"] for e in got.get("entries", []) if e["message"].startswith("Pixel Art Check:")]
 
 
 async def cursor(ed: Editor) -> int:
-    """the console's newest entry: read on until nothing more"""
-    since = 0
-    while True:
-        got = await ed.call("read_console", since=since, limit=1000)
-        since = got.get("next_cursor", since)
-        if not got.get("more"):
-            return since
+    return (await ed.call("read_console", limit=1))["next_cursor"]
 
 
 async def import_png(ed: Editor, path: str, data: bytes | None = None) -> None:
@@ -77,8 +73,8 @@ async def test_mode_off_does_nothing(ed: Editor):
     made = await ed.call("create_scene", name="Off", type="2D")
     tree = await ed.call("get_scene_tree", scene=made["scene"]["id"], format="json")
     ed.check("Main Camera" not in str(tree), "no camera added with the mode off")
-    await ed.call("wait", frames=120)
-    ed.check_eq(await summaries(ed, since), [], "nothing logged with the mode off")
+    await ui_input.frames(ed, 120)
+    ed.check_eq(await summaries(ed, since, wait=False), [], "nothing logged with the mode off")
 
 
 async def test_mode_on(ed: Editor):
@@ -96,24 +92,14 @@ async def test_mode_on(ed: Editor):
     camera = await ed.call("get_entity", scene=scene, entity="Main Camera")
     ed.check("pixelperfectcamera" in camera["components"], f"a new 2D scene has a Pixel Perfect Camera: {list(camera['components'])}")
     await ed.call("save_scene", scene=scene)
-    lines = []
-    for _ in range(100):
-        lines = await summaries(ed, since)
-        if lines:
-            break
-        await ed.call("wait", frames=10)
+    lines = await summaries(ed, since)
     ed.check_eq(len(lines), 1, f"one Console line for the import batch: {lines}")
     ed.check(lines and ("FAIL" in lines[0] or "WARN" in lines[0]) and " - " in lines[0], f"it names a finding: {lines}")
 
     since = await cursor(ed)
     await ed.call("play", action="start", scene=scene)
     try:
-        lines = []
-        for _ in range(100):
-            lines = await summaries(ed, since)
-            if lines:
-                break
-            await ed.call("wait", frames=10)
+        lines = await summaries(ed, since)
         ed.check_eq(len(lines), 1, f"Play start logs one summary line: {lines}")
     finally:
         await ed.call("play", action="stop")

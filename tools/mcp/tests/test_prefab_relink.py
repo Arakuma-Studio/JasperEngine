@@ -19,6 +19,7 @@ import os
 import tempfile
 from pathlib import Path
 
+import ui_input
 from harness import Editor
 from scene_history import SCENE_INPUTS, History, first_difference, two_level_prefab
 
@@ -39,7 +40,7 @@ async def relinked(ed: Editor, sid, frames: int = 300) -> bool:
     for _ in range(frames // 10):
         if await present(ed, sid):
             return True
-        await ed.call("wait", frames=10)
+        await ui_input.frames(ed, 10)
     return await present(ed, sid)
 
 

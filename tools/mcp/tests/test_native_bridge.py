@@ -569,8 +569,11 @@ async def test_source_export(ed: Editor):
 async def test_plugin_folders(ed: Editor):
     """S103 AC8, AC9, AC11, AC13: tools/fixtures/native-plugin-folders/TestAds dropped into plugins/native."""
     import shutil
-    native = ed.project / "plugins" / "native"
-    shutil.rmtree(ed.project / "plugins", ignore_errors=True)
+    plugins = ed.project / "plugins"
+    native = plugins / "native"
+    # Remove watched trees in one rename. A new .meta can race rmtree in mocks.
+    if plugins.exists():
+        plugins.rename(ed.scratch.root / "previous-plugins")
     # the earlier tests' project-wide settings would be sources of the merged entries too
     await ed.call("set_project_settings", values={"android.extra_permissions": [], "android.manifest_xml": "", "android.manifest_application_xml": "",
                                                   "android.gradle_dependencies": [], "android.gradle_repositories": [], "android.gradle_properties": [],
@@ -623,7 +626,7 @@ async def test_plugin_folders(ed: Editor):
     # (merged in name order: Mediation first)
     ed.check_eq([c["plugins"] for c in conflicted["conflicts"]], [["Mediation", "TestAds"]])
     ed.check_in("Mediation wants com.google.code.gson:gson:2.10.0, TestAds wants 2.11.0", conflicted["conflicts"][0]["message"])
-    shutil.rmtree(other)
+    other.rename(ed.scratch.root / "discarded-mediation")
 
     # AC8: the export takes all of it
     r = await ed.call("build_project", mode="source", output_dir=str(out), overwrite=True, timeout_seconds=900)
@@ -650,7 +653,7 @@ async def test_plugin_folders(ed: Editor):
     ed.check(project_yaml.read_text() == with_value, "the build writes nothing into project.yaml")
 
     # AC9: deleted, and it is gone; the value stays, unused
-    shutil.rmtree(native / "TestAds")
+    (native / "TestAds").rename(ed.scratch.root / "discarded-testads")
     r = await ed.call("build_project", mode="source", output_dir=str(out), overwrite=True, timeout_seconds=900)
     ed.check_eq(r["status"], "succeeded", f"{r}")
     ed.check("np-TestAds" not in (studio / "settings.gradle").read_text(), "no plugin module")
@@ -670,6 +673,6 @@ async def test_plugin_folders(ed: Editor):
     listed = await ed.call("native_plugins", action="list")
     ed.check_eq({p["name"]: p["layout"] for p in listed["plugins"]}, {"project": "flat", "Wallet": "folder"})
     ed.check_eq([c["name"] for c in listed["classes"]], ["Wallet"])
-    shutil.rmtree(ed.project / "plugins")
+    plugins.rename(ed.scratch.root / "discarded-plugins")
     await ed.call("set_project_settings", values={"native_plugins.TestAds.TEST_APP_ID": None})
     ed.check_eq(project_yaml.read_text(), before, "removing the value restores project.yaml")

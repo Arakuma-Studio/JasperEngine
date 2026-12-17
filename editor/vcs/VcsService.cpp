@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "vcs/VcsService.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../tests/vcs/VcsActivity.h"
+#endif
 
 #include "vcs/GitProvider.h"
 #include "vcs/ProcessExec.h"
@@ -235,7 +238,7 @@ void VcsService::installProvider(std::shared_ptr<IVcsProvider> newProvider, VcsC
     root = std::move(repoRoot);
     repoRelative(project, root, projectKeyValue);
     Out::info("Version control: %s at %s", versionText.c_str(), root.string().c_str());
-    lockPollMs = settings.lockPollMilliseconds > 0 ? settings.lockPollMilliseconds : settings.lockPollSeconds * 1000;
+    lockPollMs = settings.lockPollSeconds * 1000;
     autoFetchMs = settings.autoFetchMinutes * 60 * 1000;
     ignoredRefreshRequested = true;
     // the first poll reads the locks too, so they show from the start
@@ -243,8 +246,7 @@ void VcsService::installProvider(std::shared_ptr<IVcsProvider> newProvider, VcsC
     const Clock::time_point now = Clock::now();
     nextLockPoll = now + std::chrono::milliseconds(lockPollMs.load());
     nextFetch = now + std::chrono::milliseconds(autoFetchMs.load());
-    if (settings.pollMilliseconds > 0) poller.setIntervalMilliseconds(settings.pollMilliseconds);
-    else poller.setIntervalSeconds(settings.pollSeconds);
+    poller.setIntervalSeconds(settings.pollSeconds);
     poller.start("je-vcs", [this]() { pollOnce(); });
     if (watch) {
         WatchFilter filter;
@@ -321,22 +323,24 @@ void VcsService::applySettings(VcsSettings newSettings) {
         return;
     }
     settings = std::move(newSettings);
-    if (settings.pollMilliseconds > 0) poller.setIntervalMilliseconds(settings.pollMilliseconds);
-    else poller.setIntervalSeconds(settings.pollSeconds);
-    lockPollMs = settings.lockPollMilliseconds > 0 ? settings.lockPollMilliseconds : settings.lockPollSeconds * 1000;
+    poller.setIntervalSeconds(settings.pollSeconds);
+    lockPollMs = settings.lockPollSeconds * 1000;
     autoFetchMs = settings.autoFetchMinutes * 60 * 1000;
 }
 
 void VcsService::post(std::function<void()> fn) {
     std::lock_guard<std::mutex> lock(queueMutex);
     mainQueue.push_back(std::move(fn));
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    test::vcsPosted.set();
+#endif
 }
 
-void VcsService::pollOnce() {
+void VcsService::pollOnce(std::optional<Clock::time_point> pollTime) {
     const std::shared_ptr<IVcsProvider> reader = providerForReads();
     if (!reader) return;
     const uint64_t serial = ++pollsStarted;
-    const Clock::time_point now = Clock::now();
+    const Clock::time_point now = pollTime ? *pollTime : Clock::now();
     uint32_t depth = StatusDepth::Fast;
     const int lockMs = lockPollMs.load();
     const bool locksDue = lockMs > 0 && now >= nextLockPoll;
@@ -356,14 +360,19 @@ void VcsService::pollOnce() {
 
     VcsSnapshot snapshot;
     const VcsResult result = reader->status(snapshot, depth);
+#ifdef JASPERENGINE_TEST_RECEIPTS
     polls++;
     if (depth & StatusDepth::WithLocksAndRemote) lockPolls++;
+#endif
     if (!result.ok) {
         // the requests this poll carried come back for the next one
         if (depth & StatusDepth::WithIgnored) ignoredRefreshRequested = true;
         std::lock_guard<std::mutex> lock(snapshotMutex);
         publishedError = result.message.empty() ? std::string("status failed") : result.message;
         failedPoll = serial;
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        test::vcsPosted.set();
+#endif
         return;
     }
     // a detached HEAD's tag: asked once per HEAD (a process), carried over while HEAD stays
@@ -382,6 +391,9 @@ void VcsService::pollOnce() {
     std::lock_guard<std::mutex> lock(snapshotMutex);
     published = std::move(fresh);
     publishedError.clear();
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    test::vcsPosted.set();
+#endif
 }
 
 bool VcsService::update() {

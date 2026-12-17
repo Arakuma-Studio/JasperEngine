@@ -143,8 +143,7 @@ TEST_F(TitleArtRendererGpu, JobMembers) {
     }
     // progress rises monotonically to 1; every GPU step has a cost
     float last = 0.0f;
-    const auto start = std::chrono::steady_clock::now();
-    while (!job->done() && std::chrono::steady_clock::now() - start < std::chrono::minutes(3)) {
+    while (!job->done()) {
         SystemRender::updateGpuCreation();
         RuntimeShaderCompiler::beginFrame();
         if (!job->waiting()) {
@@ -196,6 +195,26 @@ TEST_F(TitleArtRendererGpu, SlicedEqualsOneShot) {
     ASSERT_TRUE(runJob(*undone, {0, 1}));
     Pixels sliced = readImage(undone->image());
     EXPECT_TRUE(identical(oneShot, sliced));
+}
+
+TEST_F(TitleArtRendererGpu, AFallbackJobKeepsItsFormatsWhenAPreviewStarts) {
+    Json layer = shapeLayer("00000001", "rect", 48, solidFace("#ffcc44"));
+    layer["effects"] = Json::array({effect("00000002", "outer_glow", {{"size", 8}}),
+                                     effect("00000003", "light_glow", {{"radius", 32}, {"intensity", 2}})});
+    const auto doc = makeDoc({{"canvas", canvas(160, 96)}, {"layers", Json::array({layer})}});
+    RenderRequest fallback = titleArtRendererRequestOf(doc);
+    fallback.testFlags = TITLE_ART_TEST_NO_FLOAT_TARGETS | TITLE_ART_TEST_NO_R16F | TITLE_ART_TEST_NO_RGBA32F;
+    auto reference = makeRenderer();
+    const Pixels alone = render(*reference, fallback);
+
+    // A thumbnail can start between planning the RGBA8 check and running its glow passes.
+    auto shared = makeRenderer();
+    auto check = shared->begin(fallback);
+    auto preview = shared->begin(titleArtRendererRequestOf(doc));
+    ASSERT_TRUE(preview);
+    ASSERT_TRUE(check);
+    ASSERT_TRUE(runJob(*check));
+    EXPECT_TRUE(identical(alone, readImage(check->image())));
 }
 
 // The pools cleared under a live renderer (Engine::clearPools: its shaders destroyed): its programs are
@@ -423,6 +442,22 @@ TEST_F(TitleArtRendererGpu, IdleIsFree) {
     EXPECT_EQ(renderer->poolStats().bytesIdle, 0u);
     EXPECT_EQ(renderer->poolStats().targets, 0u);
     EXPECT_EQ(renderer->cacheEntries(), 0u);
+}
+
+TEST_F(TitleArtRendererGpu, TrimIfIdleWaitsForALiveJob) {
+    // R49 through the owner's idle clock: nothing is freed under a live job (its 3D steps read what
+    // the renderer keeps), everything once none is
+    auto renderer = makeRenderer();
+    std::unique_ptr<TitleRenderJob> job = renderer->begin(titleArtRendererRequestOf(classicDoc(320, 180)));
+    ASSERT_TRUE(job);
+    EXPECT_EQ(renderer->rendersBegun(), 1u);
+    EXPECT_FALSE(renderer->trimIfIdle()) << "a job is alive";
+    ASSERT_TRUE(runJob(*job));
+    job.reset();
+    EXPECT_TRUE(renderer->trimIfIdle());
+    EXPECT_EQ(renderer->poolStats().targets, 0u);
+    EXPECT_EQ(renderer->cacheEntries(), 0u);
+    EXPECT_EQ(renderer->keptGpuBytes(), 0u);
 }
 
 TEST_F(TitleArtRendererGpu, ClassicFixtureBudget) {

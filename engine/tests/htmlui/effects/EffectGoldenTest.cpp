@@ -229,25 +229,27 @@ TEST_P(EffectGoldenTest, GoldensAndInvariants){
     }
 
     if (m->stateful()){
+        // I9: the pinned clock's state depends on the time only: t1 reached from t2 in the same
+        // document (a replay) is t1's render byte for byte
+        TestImage back;
+        EffectClock::setFixedTime(kT1);
+        ASSERT_TRUE(scene.capture(back));
+        EXPECT_EQ(maxDifference(t1, back), 0) << m->name << ": t1 replayed after t2 differs from t1 (I9)";
+
         // I8: a stateful effect's early state (t0) has a golden and differs from t1: it evolves
         TestImage t0;
         ASSERT_TRUE(render(scene, *m, fixture, declaration, kT0, t0, &error)) << error;
         const CompareResult early = compareWithGolden("effects/" + m->name + ".t0", t0.rgba, t0.width, t0.height, tolerance.early);
         EXPECT_TRUE(early.passed) << early.message;
         EXPECT_GT(maxDifference(t0, t1), 1) << m->name << ": its simulation draws the same at t0 and t1 (I8)";
-        // I9: the pinned clock's state depends on the time only: t1 reached from t2 in the same
-        // document (a replay) is t1's render byte for byte
-        TestImage back;
-        ASSERT_TRUE(render(scene, *m, fixture, declaration, kT2, back, &error)) << error;
-        EffectClock::setFixedTime(kT1);
-        ASSERT_TRUE(scene.capture(back));
-        EXPECT_EQ(maxDifference(t1, back), 0) << m->name << ": t1 replayed after t2 differs from t1 (I9)";
     }
 
     // I1: opacity 0 is the render without the effect
     TestImage transparent, without;
-    ASSERT_TRUE(render(scene, *m, fixture, declarationOf(*m, "opacity 0"), kT1, transparent, &error)) << error;
-    ASSERT_TRUE(render(scene, *m, fixture, noEffectDeclaration(*m), kT1, without, &error)) << error;
+    // Glitch is calm at both golden times. Probe the burst from EffectFilterTest.GlitchBursts.
+    const double opacityTime = m->name == "glitch" ? 2.3 : kT1;
+    ASSERT_TRUE(render(scene, *m, fixture, declarationOf(*m, "opacity 0"), opacityTime, transparent, &error)) << error;
+    ASSERT_TRUE(render(scene, *m, fixture, noEffectDeclaration(*m), opacityTime, without, &error)) << error;
     EXPECT_LE(maxDifference(transparent, without), 1) << m->name << ": opacity 0 differs from no effect (I1)";
 
     // I4 (transitions): progress 0% is no effect, 100% removes the area, invert swaps them
@@ -286,11 +288,14 @@ TEST_P(EffectGoldenTest, GoldensAndInvariants){
     // I5: 0x0, 1x1, 1x400 and 400x1 elements render without a renderer error (the log is checked in TearDown)
     {
         EffectScene sizes(420, 420);
+        // Exercise the full pointer trail. I5 checks the dimensions, while the
+        // main fixture above covers the long simulation and its replay.
+        const double drawTime = m->stateful() ? 0.5 : kT1;
         TestImage image;
-        ASSERT_TRUE(render(sizes, *m, "sizes", declaration, kT1, image, &error)) << error;
+        ASSERT_TRUE(render(sizes, *m, "sizes", declaration, drawTime, image, &error)) << error;
         if (m->kind == EffectKind::Paint){
             // and in filter form
-            ASSERT_TRUE(render(sizes, *m, "sizes", "filter: effect(" + m->name + ")", kT1, image, &error)) << error;
+            ASSERT_TRUE(render(sizes, *m, "sizes", "filter: effect(" + m->name + ")", drawTime, image, &error)) << error;
         }
     }
 

@@ -23,7 +23,6 @@ import json
 import os
 import re
 import sys
-import time
 from pathlib import Path
 
 import pngdiff
@@ -95,29 +94,24 @@ def drawn_share(a: tuple, b: tuple) -> tuple[int, float]:
     return drawn, over / drawn if drawn else 0.0
 
 
-async def wait_for_line(ed: Editor, line: str, seconds: float = 120.0) -> None:
-    deadline = time.monotonic() + seconds
-    seen: list[str] = []
-    while time.monotonic() < deadline:
-        entries = await ed.console_since()
-        seen += [e.get("message", "") for e in entries]
-        if any(line in m for m in seen):
-            return
-        await ed.call("wait", frames=10)
-    ed.fail(f"the script did not log {line!r} in {seconds:.0f} s; the console's last lines: {seen[-10:]}")
-
-
 async def editor_frame(stage: str, tier: str, width: int, height: int) -> tuple:
-    env = {} if stage == "flow" else {"PFX_STAGE": stage}
+    env = {"PFX_STAGE": "" if stage == "flow" else stage}
     async with Editor(project=FIXTURE, env=env, label=f"pixel-fx-export-{stage}") as ed:
         await ed.call("configure_game_view", resolution=f"{width}x{height}")
         await ed.call("set_device_simulation", tier=tier, platform="desktop" if tier != "auto" else "auto")
         main = next(s["id"] for s in (await ed.call("list_scenes"))["scenes"] if s["name"] == "Main")
         await ed.call("open_scene", scene=main)
-        await ed.console_since(None)
+        cursor = (await ed.call("read_console", limit=1))["next_cursor"]
         await ed.call("play", action="start", scene=main)
         try:
-            await wait_for_line(ed, STAGES[stage][1])
+            line = STAGES[stage][1]
+            # One subscription lasts up to 30 s. Keep the pre-Play cursor between them.
+            for _ in range(4):
+                event = await ed.call("wait_for_log", since=cursor, contains=line, timeout_ms=30000)
+                if any(line in e["message"] for e in event.get("entries", [])):
+                    break
+            else:
+                ed.fail(f"the script did not log {line!r}: {await ed.call('read_console', limit=10)}")
             # the state holds; a few frames more so the frame drawn is the held one
             await ed.call("wait", frames=30)
             png = await ed.screenshot(view="game", max_width=0)

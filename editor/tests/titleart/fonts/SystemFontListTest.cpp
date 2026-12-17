@@ -8,11 +8,12 @@
 
 #include <gtest/gtest.h>
 
+#include "jobs/JobSystem.h"
+#include "jobs/Primitives.h"
 #include "titleart/fonts/SystemFontList.h"
 
 #include <atomic>
-#include <chrono>
-#include <thread>
+#include <memory>
 
 namespace SystemFontListTest_cpp {
 
@@ -77,20 +78,25 @@ TEST(SystemFontListTest, ParsesFcList) {
 TEST(SystemFontListTest, ListsOnceInTheBackground) {
     SystemFontList list;
     std::atomic<int> runs{0};
-    list.setLister([&runs]() {
-        runs++;
-        return parseFcList(CAPTURED_FC_LIST);
-    });
+    auto requestAndWait = [&](int requests) {
+        // Each job owns a copy of the lister until it publishes the faces. Dropping our copy
+        // signals immediately if nothing was scheduled, otherwise the last worker signals.
+        jasperengine::jobs::Event released;
+        list.setLister([count = std::shared_ptr<std::atomic<int>>(&runs, [&](auto*) { released.set(); })]() {
+            ++*count;
+            return parseFcList(CAPTURED_FC_LIST);
+        });
+        for (int i = 0; i < requests; ++i) list.request();
+        list.setLister({});
+        jasperengine::jobs::pump(10000.0); // no workers in single-thread mode
+        released.wait();
+    };
     EXPECT_EQ(list.state(), SystemFontList::State::Idle);
     EXPECT_TRUE(list.faces().empty());
-    list.request();
-    list.request();
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (list.state() != SystemFontList::State::Ready && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    requestAndWait(2);
     ASSERT_EQ(list.state(), SystemFontList::State::Ready);
     EXPECT_EQ(list.faces().size(), 7u);
-    list.request();
+    requestAndWait(1);
     EXPECT_EQ(runs.load(), 1);
     list.reset();
     EXPECT_EQ(list.state(), SystemFontList::State::Idle);

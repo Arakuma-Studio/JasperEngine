@@ -34,14 +34,14 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <memory>
 #include <string>
-#include <thread>
+#include <utility>
 #include <vector>
 
 namespace TextureSynthesisTest_cpp {
@@ -329,62 +329,65 @@ TEST(TextureSynthesisWrite, AFailedMultiFileWriteChangesNothing) {
 
 namespace {
 
-    ts::Request heavyRequest() {
-        // seconds of preparation (blur, pyramids of a 3072 x 3072 example) before the first stage
+    ts::Request runRequest() {
         ts::Request r;
-        r.mode = ts::Mode::Guided;
-        r.quality = ts::Quality::High;
-        r.overrides.backtrackStages = 10;
-        r.examples.push_back(ts::Example::fromImage(smallImage(3072, 5)));
-        r.targetGuide = ts::ImageInput::fromImage(smallImage(64, 6));
+        r.mode = ts::Mode::Tileable;
+        r.width = r.height = 48;
+        r.quality = ts::Quality::Draft;
+        r.threads = 1;
+        r.examples.push_back(ts::Example::fromImage(smallImage(32, 7)));
         return r;
     }
 
-    // In a child process (shutdown is for good): runs being prepared are cancelled and waited
-    // for, and no callback runs once the editor shuts down
+    // In a child process (shutdown is for good): no run can get past its first progress
+    // report until shutdown has cancelled all of them. Preparation itself has its own guard
+    // in TexSynth.CancelReachesThePreparation.
     void textureSynthesisShutdownWhileRunning() {
+        std::promise<void> resume;
+        ts::SynthesisRun::Options options;
+        options.onProgress = [ready = resume.get_future().share()](const ts::Progress&) { ready.wait(); };
         std::atomic<int> finished{0};
         std::vector<std::shared_ptr<ts::SynthesisRun>> runs;
         for (int i = 0; i < 3; i++) {
-            runs.push_back(ts::SynthesisRun::start(heavyRequest(), {}, [&finished](ts::SynthesisRun&) { finished++; }));
+            runs.push_back(ts::SynthesisRun::start(runRequest(), options, [&finished](ts::SynthesisRun&) { finished++; }));
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        const auto start = std::chrono::steady_clock::now();
-        const bool stopped = ts::SynthesisRun::cancelAll(10.0);
-        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        // Request shutdown without waiting for workers held at the progress callback.
+        ts::SynthesisRun::cancelAll(0.0);
+        for (const auto& run : runs) {
+            if (!run->cancelRequested()) std::_Exit(1);
+        }
+        resume.set_value();
+        const bool stopped = ts::SynthesisRun::cancelAll(2.0);
         bool cancelled = true;
         for (const auto& run : runs) cancelled = cancelled && run->finished() && run->result().status == ts::Status::Cancelled;
         // _Exit: the answer is the exit code; the engine S02's TestMain runs (and the editor's
         // static App) are not torn down, which LeakSanitizer at exit() would report as leaks
-        std::_Exit(stopped && seconds < 2.0 && cancelled && finished == 0 ? 0 : 1);
+        std::_Exit(stopped && cancelled && finished == 0 ? 0 : 1);
     }
 
 }
 
 TEST(TextureSynthesisRun, FinishesCallsBackAndCancels) {
-    ts::Request r;
-    r.mode = ts::Mode::Tileable;
-    r.width = r.height = 48;
-    r.quality = ts::Quality::Draft;
-    r.examples.push_back(ts::Example::fromImage(smallImage(32, 7)));
     std::atomic<int> calls{0};
-    std::shared_ptr<ts::SynthesisRun> run = ts::SynthesisRun::start(r, {}, [&calls](ts::SynthesisRun& done) {
-        EXPECT_TRUE(done.finished());
-        calls++;
-    });
-    for (int i = 0; i < 500 && calls == 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    EXPECT_EQ(calls, 1);
-    EXPECT_EQ(run->result().status, ts::Status::Ok);
-
-    // cancelRunning (a project switch): the run ends cancelled, still calling back
-    std::shared_ptr<ts::SynthesisRun> heavy = ts::SynthesisRun::start(heavyRequest(), {}, [&calls](ts::SynthesisRun&) { calls++; });
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    ts::SynthesisRun::cancelRunning();
-    for (int i = 0; i < 300 && !heavy->finished(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    EXPECT_TRUE(heavy->finished()) << "a cancel reaches the preparation";
-    EXPECT_EQ(heavy->result().status, ts::Status::Cancelled);
-    for (int i = 0; i < 100 && calls < 2; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    EXPECT_EQ(calls, 2);
+    for (bool cancel : {false, true}) {
+        std::promise<void> resume;
+        ts::SynthesisRun::Options options;
+        if (cancel) options.onProgress = [ready = resume.get_future().share()](const ts::Progress&) { ready.wait(); };
+        auto completion = std::make_shared<std::promise<bool>>();
+        auto finished = completion->get_future();
+        auto run = ts::SynthesisRun::start(runRequest(), options, [signal = std::move(completion), &calls](ts::SynthesisRun& done) {
+            calls++;
+            signal->set_value(done.finished());
+        });
+        if (cancel) {
+            // A project switch cancels registered work and still delivers its callback.
+            ts::SynthesisRun::cancelRunning();
+            resume.set_value();
+        }
+        ASSERT_TRUE(finished.get()) << "the callback ran before the result was ready";
+        EXPECT_EQ(calls, cancel ? 2 : 1);
+        EXPECT_EQ(run->result().status, cancel ? ts::Status::Cancelled : ts::Status::Ok);
+    }
 }
 
 TEST(TextureSynthesisRunDeathTest, ShutdownCancelsWaitsAndCallsNothingBack) {
@@ -448,11 +451,13 @@ namespace {
         spec.output = "assets/rock_tile.png";
         window.setSpec(spec);
         std::string error;
-        if (!window.generate(error)) {
+        auto completion = std::make_shared<std::promise<void>>();
+        auto finished = completion->get_future();
+        if (!window.generate(error, {}, [signal = std::move(completion)](ts::SynthesisRun&) { signal->set_value(); })) {
             std::fprintf(stderr, "generate: %s\n", error.c_str());
             endChild(5);
         }
-        for (int i = 0; i < 2000 && !(window.currentRun() && window.currentRun()->finished()); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        finished.get();
         if (!window.hasResult()) endChild(6);
         CommandHistory* history = p->getProjectCommandHistory();
         const size_t before = history->position();

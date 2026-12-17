@@ -153,7 +153,7 @@ TEST(VoxelFile, ModifiedOnly) {
     EditOptions plain;
     ASSERT_TRUE(applyEdit(store, std::span<const EditOp>(&op, 1), plain).ok);
     for (const SlotChange& change : result.delta) {
-        store.applySlot(change.key, change.before);
+        store.writeBlock(change.key, store.evaluateBase(change.key));
     }
     EXPECT_EQ(saveVolumeFile(store, options), empty);
 }

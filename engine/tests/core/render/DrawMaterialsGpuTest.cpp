@@ -52,6 +52,8 @@
 #include "LogCapture.h"
 #include "Readback.h"
 #include "TempDir.h"
+#include "TextureLoadTestAccess.h"
+#include "support/AsyncReceipts.h"
 
 #include <gtest/gtest.h>
 
@@ -863,7 +865,7 @@ namespace {
             SystemRender::setTextureFormatSupportOverride(&support);
             Engine::setAsyncLoading(false);
             const auto frame = std::this_thread::get_id();
-            TextureDataPool::setDecodeHookForTesting([path, frame, count = decodes, gate = release.get_future().share()](const std::string& image){
+            jasperengine::test::setTextureDecodeHook([path, frame, count = decodes, gate = release.get_future().share()](const std::string& image){
                 if (image != path)
                     return;
                 if (std::this_thread::get_id() == frame){
@@ -878,7 +880,7 @@ namespace {
         ~HeldAstcDecode(){
             // A broken promise opens the gate too, including on an assertion failure.
             release = std::promise<void>();
-            TextureDataPool::setDecodeHookForTesting(nullptr);
+            jasperengine::test::setTextureDecodeHook(nullptr);
             Engine::setAsyncLoading(async);
             SystemRender::setTextureFormatSupportOverride(hadOverride ? &original : nullptr);
             CookedTextures::setProvider(nullptr, "");
@@ -915,11 +917,11 @@ TEST_F(ShaderVariantGpu, AShaderAstcFallbackLetsTheFrameAndPauseFinish){
     TextureDataPool::markSceneSwitch();
     EXPECT_EQ(TextureDataPool::cancelUnaskedLoads(), 1u);
     EXPECT_FALSE(TextureDataPool::isLoading(held.source));
-    EXPECT_GT(TextureDataPool::getStoppingCount(), 0u);
+    EXPECT_GT(TextureLoadTestAccess::stoppingCount(), 0u);
     // A view loss can follow a pause. The pool must cancel the pending join without
     // waiting for this worker to finish decoding or for a frame to take the result.
     TextureDataPool::requestShutdown();
-    EXPECT_EQ(TextureDataPool::getStoppingCount(), 0u);
+    EXPECT_EQ(TextureLoadTestAccess::stoppingCount(), 0u);
     TextureDataPool::cancelShutdown();
     Engine::systemResume();
     Engine::systemFocusChanged(true);

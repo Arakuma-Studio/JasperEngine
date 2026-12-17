@@ -10,6 +10,7 @@
 #if JASPERENGINE_TERRAIN_WORLD
 
 #include "NavTestUtil.h"
+#include "../terrain/TerrainTestJobs.h"
 #include "../terrain/TerrainWorldTestSupport.h"
 
 #include "component/MeshComponent.h"
@@ -30,13 +31,11 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <set>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace terrain_world_nav_test {
@@ -93,8 +92,11 @@ using namespace jasperengine;
     protected:
         test::TempDir files;
         Entity world = NULL_ENTITY;
+        double now = 0.0;
 
         void addWorld(int side, const std::function<void(tw::WorldTile&)>& edit = nullptr) {
+            // Use the nav system's Heavy lane so each step can wait for its tile jobs.
+            nav->setBakeInBackground(true);
             writeWorld(files.path() / "World.terrainworld", side, edit);
             world = scene->createEntity();
             scene->addComponent<Transform>(world, {});
@@ -113,17 +115,18 @@ using namespace jasperengine;
             return made;
         }
 
-        // the world's pump, with the jobs' pump when they have no worker
         void pumpWorld() {
-            if (jobs::hasSystem() && jobs::system().isSingleThreaded()) jobs::system().pump(4.0);
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-            scene->getSystem<TerrainWorldSystem>()->pump(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+            terrainworldtest::drainTerrainJobs();
+            if (nav->isAnyBaking() && !jobs::system().isSingleThreaded()) {
+                testsupport::SingleBackgroundSlot().drain(jobs::GateClass::Heavy);
+            }
+            now += navtest::DT;
+            scene->getSystem<TerrainWorldSystem>()->pump(now);
         }
 
         template<typename F>
-        bool pumpUntil(F&& condition, double seconds = 30.0) {
-            const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
-            while (std::chrono::steady_clock::now() < until) {
+        bool pumpUntil(F&& condition) {
+            for (int tick = 0; tick < 30 * 60; tick++) {
                 pumpWorld();
                 if (condition()) return true;
             }

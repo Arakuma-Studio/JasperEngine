@@ -29,6 +29,7 @@
 #include "titleart/TitleArtIO.h"
 #include "titleart/TitleArtOps.h"
 #include "titleart/render/TitleArtCaps.h"
+#include "titleart/render/TitleRenderJob.h"
 #include "command/UndoOrigin.h"
 #include "util/Base64.h"
 #include "util/FileUtils.h"
@@ -980,6 +981,19 @@ void checkTitleTool(const CallPtr& call) {
         TitleCheckContext context;
         texsynth::Image lastRender;
         std::shared_ptr<void> animationRenderer;
+        // A 3D render can wait for a later pass after drawing dozens of earlier ones.
+        // Keep one unfinished job across ticks, just as render_title does.
+        std::unique_ptr<titleart::TitleRenderJob> pending;
+        std::string pendingKey;
+        bool yielded = false;
+
+        bool advanceRender() {
+            if (pending && !pending->done() && !pending->failed())
+                pending->step(titleart::StepBudget{12000, 0});
+            yielded = pending && !pending->done() && !pending->failed();
+            return !yielded;
+        }
+
         uint64_t passWaits = 0;             // the host's notReadyCount() as this pass began
     };
     auto runs = std::make_shared<std::unique_ptr<CheckRun>>();
@@ -1038,12 +1052,33 @@ void checkTitleTool(const CallPtr& call) {
                     TitleArtRenderHost& host = TitleArtRenderHost::editor();
                     // once a render of this pass met a program still being built, the pass runs
                     // again anyway: the renders after it wait for that pass instead of repeating
-                    if (host.notReadyCount() != run->passWaits) {
+                    if (run->yielded || host.notReadyCount() != run->passWaits) {
                         error = "not_ready: an earlier render of this check waits for a title art program";
                         return false;
                     }
                     TitleRenderedImage image;
-                    if (!host.render(project, request, image, error)) return false;
+                    const std::string& key = run->context.renderKey;
+                    if (key.empty()) {
+                        if (!host.render(project, request, image, error)) return false;
+                    } else {
+                        if (!run->pending || run->pendingKey != key) {
+                            run->pendingKey = key;
+                            run->pending = host.begin(project, request, error);
+                            if (!run->pending) return false;
+                            if (!run->advanceRender()) {
+                                error = "not_ready: the render continues on the next frame";
+                                return false;
+                            }
+                        }
+                        auto finished = std::move(run->pending);
+                        if (finished->failed()) {
+                            error = finished->error();
+                            return false;
+                        }
+                        if (!TitleArtRenderHost::readBack(*finished, 8, image, error)) return false;
+                        if (image.frame.empty()) image.frame = request.region.empty()
+                            ? TitleRectI{0, 0, request.doc->canvasWidth(), request.doc->canvasHeight()} : request.region;
+                    }
                     out.width = image.image.width;
                     out.height = image.image.height;
                     out.rgba = image.image.data;
@@ -1056,11 +1091,13 @@ void checkTitleTool(const CallPtr& call) {
         }
         TitleCheckContext& context = (*runs)->context;
         const texsynth::Image& lastRender = (*runs)->lastRender;
-        (*runs)->passWaits = TitleArtRenderHost::editor().notReadyCount();
+        CheckRun& run = **runs;
+        if (!run.advanceRender()) return false;
+        run.passWaits = TitleArtRenderHost::editor().notReadyCount();
         const TitleCheckReport report = TitleArtChecks::run(selected, context);
         // a render met a program still being built: the checks run again on a later frame, as the
         // frames build it
-        if (TitleArtRenderHost::editor().notReadyCount() != (*runs)->passWaits) {
+        if (run.yielded || TitleArtRenderHost::editor().notReadyCount() != run.passWaits) {
             job.setProgress(-1.0, "waiting for title art programs to be built");
             return false;
         }

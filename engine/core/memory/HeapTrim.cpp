@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "memory/HeapTrim.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/core/support/AsyncReceipts.h"
+#endif
 
 #include "Log.h"
 #include "jobs/JobSystem.h"
@@ -28,6 +31,7 @@ namespace {
     // 0 idle, 1 a trim queued or running, 2 one more after it
     std::atomic<int> trimState(0);
     std::atomic<uint64_t> trims(0);
+#ifdef JASPERENGINE_TEST_RECEIPTS
     // setHeapTrimHeldForTesting
     std::atomic<bool> trimHeld(false);
     std::mutex trimHeldMutex;
@@ -38,6 +42,7 @@ namespace {
         std::unique_lock<std::mutex> lock(trimHeldMutex);
         trimHeldChanged.wait(lock, [](){ return !trimHeld.load(); });
     }
+#endif
 
     bool trimSupported(){
 #if defined(__ANDROID__)
@@ -55,7 +60,9 @@ namespace {
 
     void runTrims(){
         do {
+#ifdef JASPERENGINE_TEST_RECEIPTS
             waitWhileTrimHeld();
+#endif
             const auto start = std::chrono::steady_clock::now();
             memory::releaseFreeHeap();
             trims++;
@@ -114,6 +121,7 @@ uint64_t memory::heapTrimCount(){
     return trims.load();
 }
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
 bool memory::heapTrimPending(){
     return trimState.load() != 0;
 }
@@ -125,3 +133,4 @@ void memory::setHeapTrimHeldForTesting(bool hold){
     }
     trimHeldChanged.notify_all();
 }
+#endif

@@ -32,6 +32,7 @@
 #include "titleart/runtime/TitleArtLive.h"
 #include "titleart/runtime/TitleArtScheduler.h"
 
+#include "../render/TitleRenderTestSupport.h"
 #include "../support/TitleGenTestSupport.h"
 
 #include "GpuEnvironment.h"
@@ -239,6 +240,8 @@ TEST_F(TitleGenGpu, ARealtimeTitleReadsItsAnalysisGridInTheFrame) {
     auto doc = std::make_shared<const TitleArtDoc>(generatorPresetDocument("ink_splatter", preset));
     static TestAssetResolver assets;
     TitleArtRenderer renderer;
+    // A prior render of this preset can otherwise satisfy the read from the cache.
+    analysis::clearGridCache();
     TitleArtLive live("assets/ink.titleart", TitleArtRenderMode::REALTIME, doc, 1);
     TitleArtLiveState state;
     state.label = "TitleArt/Ink";
@@ -246,18 +249,7 @@ TEST_F(TitleGenGpu, ARealtimeTitleReadsItsAnalysisGridInTheFrame) {
     live.setState(state, 1, {});
     const TitleJobFactory factory = makeRendererJobFactory(renderer, &assets);
     testsupport::runWithWatchdog(240.0, "TitleGenGpu.ARealtimeTitleReadsItsAnalysisGridInTheFrame: a Realtime title's frames", [&] {
-        TitleLiveLimits limits;
-        double clock = 0.0;
-        const auto start = std::chrono::steady_clock::now();
-        while (live.hasWork() && std::chrono::steady_clock::now() - start < std::chrono::minutes(3)) {
-            SystemRender::updateGpuCreation();
-            RuntimeShaderCompiler::beginFrame();
-            TitleArtScheduler::schedule({&live}, factory, 1000000000u, 1.0);
-            SystemRender::commit();
-            size_t cache = 0;
-            clock += 1.0 / 60.0;
-            live.endFrame(clock, 1.0 / 60.0, limits, cache);
-        }
+        runLiveFrames(live, factory);
     });
     ASSERT_TRUE(live.front().valid()) << live.status().error;
     const TitleDisplayImage& front = live.front();
@@ -271,15 +263,17 @@ TEST_F(TitleGenGpu, ARealtimeTitleReadsItsAnalysisGridInTheFrame) {
 }
 
 TEST_F(TitleGenGpu, FallbackWithinClass) {
-    for (uint32_t flags : {TITLE_ART_TEST_NO_FLOAT_TARGETS | TITLE_ART_TEST_NO_R16F | TITLE_ART_TEST_NO_RGBA32F, TITLE_ART_TEST_NO_FLOAT_BLEND}) {
-        std::set<std::string> done;
-        for (const PresetCase& c : genPresetCases()) {
-            // each definition at its first preset (its default look)
-            if (!done.insert(c.type).second) continue;
-            SCOPED_TRACE(c.type + "/" + c.id + " flags " + std::to_string(flags));
-            GenImage f, e;
-            std::string error;
-            ASSERT_TRUE(presetRender(c, f, error)) << error;
+    std::set<std::string> done;
+    for (const PresetCase& c : genPresetCases()) {
+        // each definition at its first preset (its default look)
+        if (!done.insert(c.type).second) continue;
+        SCOPED_TRACE(c.type + "/" + c.id);
+        GenImage f;
+        std::string error;
+        ASSERT_TRUE(presetRender(c, f, error)) << error;
+        for (uint32_t flags : {TITLE_ART_TEST_NO_FLOAT_TARGETS | TITLE_ART_TEST_NO_R16F | TITLE_ART_TEST_NO_RGBA32F, TITLE_ART_TEST_NO_FLOAT_BLEND}) {
+            SCOPED_TRACE(flags);
+            GenImage e;
             ASSERT_TRUE(presetRender(c, e, error, flags)) << error;
             const GenPixelStats stats = compareGenImages(f, e);
             const FallbackClass cls = findGenerator(c.type)->fallback;

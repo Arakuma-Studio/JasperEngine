@@ -7,6 +7,8 @@
 
 #include <gtest/gtest.h>
 
+#include "LookMaskControl.h"
+
 #include "titleart/TitleArtIO.h"
 #include "titleart/TitleArtOps.h"
 #include "titleart/TitleArtSchema.h"
@@ -89,7 +91,7 @@ namespace {
             TitleLibrary::get().setRequirementCheckForTesting(nullptr);
             TitleLibrary::get().setProject({});
             TitleLibrary::get().setUserDirForTesting({});
-            setDropMasksForTesting(false);
+            editor::test::dropLookMasks = false;
             std::error_code ec;
             fs::remove_all(scratch, ec);
         }
@@ -282,11 +284,11 @@ TEST_F(TitleLibraryFixture, LookKeepsContract) {
     EXPECT_EQ((*a)["style"]["rims"].size(), 2u);
     EXPECT_EQ((*a)["look"]["id"], "metal/test-gold");
     // red control: an apply that loses the masks is caught by the same comparison
-    setDropMasksForTesting(true);
+    editor::test::dropLookMasks = true;
     TitleOpsResult broken = titleLibraryApplyOps(before, TitleLibraryJson{{"op", "apply_look"}, {"layer", "Title"}, {"look", "metal/test-gold"}});
-    setDropMasksForTesting(false);
     ASSERT_TRUE(broken.ok);
     const TitleLibraryJson* c = titleart::findLayer(broken.doc.root, "00000001");
+    ASSERT_TRUE(c);
     EXPECT_NE(titleLibraryMember(*c, "masks"), titleLibraryMember(*b, "masks"));
 }
 
@@ -426,9 +428,26 @@ TEST_F(TitleLibraryFixture, Deterministic) {
 }
 
 TEST_F(TitleLibraryFixture, PreviewWritesNothing) {
+    auto files = builtins();
+    TitleLibraryJson look = TitleLibraryJson::parse(GOLD_LOOK);
+    look["font"] = {{"latin", "lilita-one"}};
+    files["looks/metal/test-gold.titlelook"] = look.dump();
+    TitleLibrary::get().setBuiltinsForTesting(files);
     TitleArtDoc out;
     std::string error;
-    ASSERT_TRUE(preview(keptDoc(), TitleLibraryJson{{"op", "apply_look"}, {"layer", "Title"}, {"look", "metal/test-gold"}, {"apply_font", true}}, out, nullptr, &error)) << error;
+    const TitleLibraryJson ops{{"op", "apply_look"}, {"layer", "Title"}, {"look", "metal/test-gold"}, {"apply_font", true}};
+    TitleArtDoc plain;
+    ASSERT_TRUE(preview(keptDoc(), ops, plain, nullptr, &error)) << error;
+    const auto* plainTitle = titleart::findLayer(plain.root, "00000001");
+    ASSERT_TRUE(plainTitle);
+    std::map<std::string, std::string> transient;
+    ASSERT_TRUE(preview(keptDoc(), ops, out, &transient, &error)) << error;
+    const auto* title = titleart::findLayer(out.root, "00000001");
+    ASSERT_TRUE(title);
+    ASSERT_EQ(transient.size(), 1u);
+    EXPECT_EQ(title->at("font").at("path"), transient.begin()->first);
+    EXPECT_EQ(plainTitle->at("font").at("path"), transient.begin()->first);
+    EXPECT_TRUE(fs::is_regular_file(transient.begin()->second));
     std::error_code ec;
     EXPECT_FALSE(fs::exists(scratch / "project" / "assets" / "TitleArt", ec));
 }

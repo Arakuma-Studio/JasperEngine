@@ -404,7 +404,10 @@ TEST(TilemapBrush, DualGridTakesLogicalCellsForTerrainAndDisplayCellsForTiles) {
     EXPECT_EQ(tilemapBrushRender(cells, rectOf(0, 0, 1, 1)), "00\n00");
     // a manual tile addresses a display cell and leaves the logical plane alone
     BrushEdit manual;
-    ASSERT_TRUE(paintStamp(target, BrushStamp::single(0, TILE_FLIP_X), CellCoord{5, 5}, PaintOptions{}, manual));
+    const BrushStamp stamp{{{0, 0, 0, TILE_FLIP_X}, {5, 5, 0, TILE_FLIP_X}}, 6, 6};
+    ASSERT_TRUE(paintStamp(target, stamp, logical, PaintOptions{}, manual));
+    EXPECT_EQ(cells.getTerrain(logical), 0);
+    EXPECT_EQ(cells.get(logical) & TILE_TRANSFORM_MASK, TILE_FLIP_X);
     EXPECT_EQ(cells.getTerrain(CellCoord{5, 5}), NO_TERRAIN);
     EXPECT_EQ(cells.get(CellCoord{5, 5}) & TILE_TRANSFORM_MASK, TILE_FLIP_X);
 }
@@ -462,18 +465,19 @@ TEST(TilemapBrush, CopyDeleteAndMoveASelection) {
     EXPECT_EQ(copied.cells[0].tile, 1);
     EXPECT_EQ(copied.cells[1].flags, TILE_FLIP_X);
 
-    // the copy pastes at a new anchor with its hole left alone
+    // The empty corner of the copy must preserve the tile under it.
+    cells.setTile(CellCoord{4, 1}, 1);
     BrushEdit paste;
     ASSERT_TRUE(paintStamp(target, copied, CellCoord{4, 0}, PaintOptions{}, paste));
-    EXPECT_EQ(tilemapBrushRender(cells, rectOf(0, 0, 5, 2)), "..0...\n.12..0\n....12");
+    EXPECT_EQ(tilemapBrushRender(cells, rectOf(0, 0, 5, 2)), "..0...\n.12.10\n....12");
 
     BrushEdit move;
     ASSERT_TRUE(moveRect(target, rectOf(1, 1, 2, 2), CellCoord{0, 1}, move));
-    EXPECT_EQ(tilemapBrushRender(cells, rectOf(0, 0, 5, 3)), "..0...\n.12...\n.....0\n....12");
+    EXPECT_EQ(tilemapBrushRender(cells, rectOf(0, 0, 5, 3)), "..0...\n.12...\n....10\n....12");
 
     BrushEdit erased;
     ASSERT_TRUE(deleteRect(target, rectOf(1, 2, 2, 3), erased));
-    EXPECT_EQ(tilemapBrushRender(cells, rectOf(0, 0, 5, 3)), "......\n......\n.....0\n....12");
+    EXPECT_EQ(tilemapBrushRender(cells, rectOf(0, 0, 5, 3)), "......\n......\n....10\n....12");
 }
 
 TEST(TilemapBrush, MoveCarriesTheTerrainPlaneAndRefreshesAround) {
