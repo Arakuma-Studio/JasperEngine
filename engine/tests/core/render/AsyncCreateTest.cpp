@@ -44,6 +44,7 @@
 #include "LogCapture.h"
 #include "Readback.h"
 #include "TempDir.h"
+#include "TestSystem.h"
 #include "support/AsyncReceipts.h"
 
 #include <gtest/gtest.h>
@@ -479,6 +480,19 @@ void main(){
     protected:
         Scene scene;
         Camera camera{&scene};
+        std::unique_ptr<TempDir> cacheDirectory;
+
+        void restartWithCache(const char* mode, bool on){
+            // A relaunch reads this test's files. Other shards draw and populate the
+            // process default while these tests clear, corrupt and count their entries.
+            if (!cacheDirectory){
+                cacheDirectory = std::make_unique<TempDir>();
+                TestSystem::get().setUserDataPath(cacheDirectory->str());
+            }
+            setCompiledShaderCache(on);
+            restartCreation(mode);
+            SokolAsyncCreate::waitCacheIdle();
+        }
 
         void SetUp() override{
             scene.setBackgroundColor(0.12f, 0.12f, 0.16f, 1.0f);
@@ -493,6 +507,8 @@ void main(){
 
         void TearDown() override{
             Engine::removeScene(&scene);
+            if (cacheDirectory)
+                TestSystem::get().setUserDataPath("");
             // every test leaves the creation as the process started it
             setCompiledShaderCache(true);
             if (std::getenv("JASPER_ASYNC_SHADERS") || std::getenv("JASPER_ASYNC_SHADERS_DELAY_MS"))
@@ -1522,13 +1538,6 @@ namespace {
         for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end; it.increment(error))
             count++;
         return count;
-    }
-
-    // the creation set up again with the cache in this state, its scan done
-    void restartWithCache(const char* mode, bool on){
-        setCompiledShaderCache(on);
-        restartCreation(mode);
-        SokolAsyncCreate::waitCacheIdle();
     }
 }
 
