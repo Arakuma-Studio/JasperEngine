@@ -109,8 +109,11 @@ TEST(TerrainWorldSplines, WaterFillAcrossBorderMatchesOneMap) {
     std::string error;
     TerrainWorldRuntime* runtime = worldScene.getSystem<TerrainWorldSystem>()->ensureRuntime(world, &error);
     ASSERT_NE(runtime, nullptr) << error;
-    drainTerrainJobs();
-    worldScene.getSystem<TerrainWorldSystem>()->pump(0.0);
+    // The decoder can release its background slot before the task publishes the overview.
+    for (int frame = 0; frame < 20 * 60 && !runtime->isReady(); frame++) {
+        drainTerrainJobs();
+        worldScene.getSystem<TerrainWorldSystem>()->pump(frame / 60.0);
+    }
     ASSERT_TRUE(runtime->isReady());
     // no focus: every tile is on disk, so a main-thread game query would answer from the overview
     for (int z = -1; z <= 0; z++) {
@@ -135,6 +138,8 @@ TEST(TerrainWorldSplines, WaterFillAcrossBorderMatchesOneMap) {
     map.heightMap.setData("terrain-world-splines-height", TextureData(129, 129, static_cast<unsigned int>(pixels.size()), ColorFormat::RED16, 1, pixels.data()));
     map.heightMap.setReleaseDataAfterLoad(false);
     const RiverFlood onMap = floodOf(mapScene, riverSpline(mapScene, terrain.getEntity()));
+    // The texture pool borrows the height map pixels from this test.
+    map.heightMap.destroy();
 
     ASSERT_FALSE(onMap.noTerrain);
     ASSERT_GT(onMap.stats.vertices, 0u);
