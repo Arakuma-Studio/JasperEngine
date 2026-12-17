@@ -1674,11 +1674,11 @@ TEST_F(AsyncCreateGpu, DISABLED_BenchTheCompiledShaderCache){
     ShaderData data;
     std::string error;
     ASSERT_TRUE(compileFlat("tests/async_cache_bench.frag", data, error)) << error;
-    const char* countText = std::getenv("JASPER_SHADER_CACHE_BENCH_PROGRAMS");
+    const char* countText = ::testing::internal::posix::GetEnv("JASPER_SHADER_CACHE_BENCH_PROGRAMS");
     const size_t programs = countText ? (size_t)std::max(1, std::atoi(countText)) : 300;
     restartCreation("deferred");
     SokolAsyncCreate::waitCacheIdle();
-    if (std::getenv("JASPER_SHADER_CACHE_BENCH_CLEAR")){
+    if (::testing::internal::posix::GetEnv("JASPER_SHADER_CACHE_BENCH_CLEAR")){
         SokolAsyncCreate::clearCache();
         restartCreation("deferred");
         SokolAsyncCreate::waitCacheIdle();
