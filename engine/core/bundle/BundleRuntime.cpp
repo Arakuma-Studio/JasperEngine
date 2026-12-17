@@ -649,17 +649,13 @@ void sessionHealthy(BundleSession& session, const HealthReport& report) {
         if (file.replacedByApp && !file.removed && runtimeReplacedByApp(*session.table, file))
             sessionRemoveFile(session, file, false);
     }
-    // R31: the files they replaced were kept only to fall back to
-    for (const std::string& fileName : report.deletableFiles) {
+    // A replacement may already be registered for the next start at a fallback's old path.
+    // Match the startup identity before hiding the entry, then check the file on disk too.
+    for (const BundleStateFile& old : report.deletableFiles) {
         for (SessionFile& file : session.files) {
-            if (file.check.fileName != fileName) continue;
-            file.check.pack.reset();
-            file.removed = true;
+            if (file.removed || file.check.fileName != old.file || runtimeStateFile(file.check).id != old.id) continue;
+            sessionRemoveFile(session, file, false);
         }
-        std::error_code ec;
-        std::filesystem::remove(session.folder / watch::pathFromUtf8(fileName), ec);
-        if (ec) Log::warn("Bundles: %s could not be deleted (%s)", fileName.c_str(), ec.message().c_str());
-        else Log::print("Bundles: deleted %s, which a healthy newer build replaced", fileName.c_str());
     }
     sessionSyncData();
 }

@@ -848,6 +848,39 @@ TEST_F(BundleRuntimeTest, AppCleanupKeepsADownloadThatArrivedDuringStartup) {
     EXPECT_EQ(content("asset://menu.txt"), "new");
 }
 
+// Startup cleanup must not claim either a later download or a replacement already registered
+// for the next start. Both can arrive at paths previously occupied by fallback files.
+TEST_F(BundleRuntimeTest, HealthyDownloadOnlyRetiresTheFallbackItStartedWith) {
+    makeBuild({{"assets/menu.txt", "embedded"}});
+    writeBundle("old.jbundle", spec("base", 110, {{"assets/menu.txt", "old"}}));
+    writeBundle("pending.jbundle", spec("base", 120, {{"assets/menu.txt", "older"}}));
+    writeBundle("current.jbundle", spec("base", 200, {{"assets/menu.txt", "current"}}));
+    ASSERT_TRUE(startBundles().active);
+    ASSERT_EQ(fileStatus("base", 110), "superseded");
+    ASSERT_EQ(fileStatus("base", 120), "superseded");
+    ASSERT_EQ(fileStatus("base", 200), "active");
+
+    writeBundle("old.jbundle", spec("base", 300, {{"assets/menu.txt", "new"}}));
+    writeBundle("pending.jbundle", spec("base", 400, {{"assets/menu.txt", "later"}}));
+    const auto mounted = Bundles::mountNow("data://bundles/pending.jbundle", {});
+    ASSERT_FALSE(mounted.error) << mounted.error.message;
+    ASSERT_EQ(mounted.status, "pending_restart");
+    ASSERT_TRUE(Bundles::markHealthy());
+    EXPECT_TRUE(std::filesystem::exists(folder() / "old.jbundle"));
+    EXPECT_TRUE(std::filesystem::exists(folder() / "pending.jbundle"));
+    EXPECT_EQ(fileStatus("base", 400), "pending_restart");
+    EXPECT_EQ(content("asset://menu.txt"), "current");
+
+    ASSERT_TRUE(restart().active);
+    EXPECT_EQ(fileStatus("base", 300), "superseded");
+    EXPECT_EQ(fileStatus("base", 400), "active");
+    EXPECT_EQ(content("asset://menu.txt"), "later");
+    ASSERT_TRUE(Bundles::markHealthy());
+    EXPECT_FALSE(std::filesystem::exists(folder() / "old.jbundle"));
+    EXPECT_FALSE(std::filesystem::exists(folder() / "current.jbundle"));
+    EXPECT_TRUE(std::filesystem::exists(folder() / "pending.jbundle"));
+}
+
 // R25: only the Android index the player reads can supply a downloaded texture.
 TEST_F(BundleRuntimeTest, AndroidChecksTheTextureFamilyInUseBeforeMounting) {
     struct ResetProvider {

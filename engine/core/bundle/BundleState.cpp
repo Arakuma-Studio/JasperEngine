@@ -256,8 +256,9 @@ HealthReport BundleState::becomeHealthy() {
     for (const BundleFileId& id : report.healthy) {
         for (const BundleStateFile& file : present) {
             if (file.id.name == id.name && file.id.stamp < id.stamp &&
-                std::find(report.deletableFiles.begin(), report.deletableFiles.end(), file.file) == report.deletableFiles.end())
-                report.deletableFiles.push_back(file.file);
+                std::none_of(report.deletableFiles.begin(), report.deletableFiles.end(),
+                             [&](const BundleStateFile& old) { return old.file == file.file; }))
+                report.deletableFiles.push_back(file);
         }
     }
     pendingStart.clear();

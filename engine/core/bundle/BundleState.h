@@ -94,7 +94,7 @@ namespace jasperengine::bundle {
     struct HealthReport {
         bool completed = false;                    // also true when only an app update needed the window
         std::vector<BundleFileId> healthy;           // downloaded builds that left probation now
-        std::vector<std::string> deletableFiles;     // R31: older files of their names, for the caller to delete
+        std::vector<BundleStateFile> deletableFiles; // R31: the older builds present at startup
         io::WriteResult write;
     };
 
