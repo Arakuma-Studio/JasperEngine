@@ -79,6 +79,9 @@ namespace jasperengine::editor {
         std::vector<DepEdge> dependenciesOf(const Guid& referrer, int depth) const;
         // Every edge, the overlay applied (the Missing Assets tracker walks them)
         void forEachEdge(const std::function<void(const DepEdge&)>& visitor) const;
+        // Main thread. Take once for a walk over many referrers. Any entry, even an empty
+        // one, replaces fileEdgesOf for that document during the walk.
+        std::unordered_map<Guid, std::vector<DepEdge>> overlayEdges() const;
         // The edges a referrer's file holds, without the overlay (safe off the main thread:
         // the exporter checks the saved build)
         std::vector<DepEdge> fileEdgesOf(const Guid& referrer) const;
@@ -142,7 +145,6 @@ namespace jasperengine::editor {
         void unlinkReverse(const Guid& guid, const Referrer& referrer);
         void replaceReferrer(const Guid& guid, Referrer&& referrer);
         bool readReferrer(const AssetDatabase::AssetInfo& info, Referrer& referrer) const;
-        std::unordered_map<Guid, std::vector<DepEdge>> overlayEdges() const;
         void collectReferences(const Guid& target, const std::string& targetPath,
                                const std::unordered_map<Guid, std::vector<DepEdge>>& memory,
                                std::vector<DepEdge>& out, size_t limit) const;
