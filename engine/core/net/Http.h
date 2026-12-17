@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -64,6 +65,8 @@ namespace jasperengine {
         bool resume = false;
         // File: keep <filePath>.part when the download fails or is cancelled (to resume later)
         bool keepPartial = false;
+        // File: require this SHA-256 (64 hex digits) of the entire file before replacing the destination.
+        std::optional<std::string> expectedSha256;
     };
 
     struct JASPERENGINE_API HttpResponse {
@@ -71,7 +74,7 @@ namespace jasperengine {
         int status = 0;                 // 0: no HTTP response
         std::string errorCode;          // "" when ok: http, timeout, dns, connect, tls, network,
                                         // cancelled, offline, insecure_http, too_many_redirects,
-                                        // redirect_blocked, invalid_url, file, decode, too_large, unsupported
+                                        // redirect_blocked, invalid_url, file, checksum, decode, too_large, unsupported
         std::string error;              // "" when ok: what failed and the URL ("timeout after 10 s: https://x/y")
         std::string method;             // of the request
         std::vector<std::pair<std::string, std::string>> headers;   // names lowercased, in order
