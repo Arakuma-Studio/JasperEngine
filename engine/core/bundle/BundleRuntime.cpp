@@ -143,10 +143,6 @@ namespace {
         capabilities.platform = runtimePlatformName();
         capabilities.shaderLanguage = ShaderPool::getShaderLangStr();
         capabilities.textureFamilies.push_back(CookedTextures::defaultFamily());
-#if defined(__ANDROID__)
-        // a GPU without ASTC loads these (CookedTextures), one with it the mobile ones
-        capabilities.textureFamilies.push_back("android_etc2");
-#endif
         capabilities.modules = player::builtModules();
         capabilities.hasScriptClass = options.hasScriptClass;
         return capabilities;
@@ -292,6 +288,14 @@ bool sessionHasProjectKey() {
     return runtimeKeyProvider != nullptr && runtimeKeyProvider->catalogCipher() != nullptr;
 }
 
+const PlayerCapabilities& sessionCapabilities(BundleSession& session) {
+    // Android opens just one index. Startup can precede graphics setup, so check the
+    // loader again when comparing or mounting a download in the running game.
+    if (session.capabilities.platform == "android")
+        session.capabilities.textureFamilies = {CookedTextures::activeFamily()};
+    return session.capabilities;
+}
+
 BundleVerifyOptions sessionVerifyOptions(const BundleSession& session) {
     BundleVerifyOptions options;
     options.publicKeys = session.embedded.publicKeys;
@@ -434,7 +438,7 @@ BundleMountResult sessionMount(BundleSession& session, BundleFileCheck check) {
 
     const BundleTable& current = *session.table;
     BundleTable next = current;
-    const NextStartMount mounted = next.mountAtNextStart(std::move(candidate), session.capabilities);
+    const NextStartMount mounted = next.mountAtNextStart(std::move(candidate), sessionCapabilities(session));
     file.candidate = mounted.candidate;
     result.status = statusName(mounted.status);
     const bool wasActive = size_t(mounted.candidate) < current.statuses().size() &&
@@ -490,7 +494,7 @@ BundleMountResult sessionMountWhenMounted(BundleSession& session, BundleFileChec
 
     // the table a start with this file would build (R15 to R18, R21, R22)
     const std::shared_ptr<const BundleTable> before = session.table;
-    BundleTable::Rebuild rebuild = BundleTable::mountWhenMounted(*before, std::move(candidate), session.capabilities);
+    BundleTable::Rebuild rebuild = BundleTable::mountWhenMounted(*before, std::move(candidate), sessionCapabilities(session));
     const TableDiff diff = std::move(rebuild.diff);
     const int mounted = rebuild.candidate;
     file.candidate = mounted;
@@ -734,7 +738,7 @@ BundleStart BundleRuntime::start(const BundleStartOptions& options) {
         file.candidate = int(candidates.size());
         candidates.push_back(std::move(candidate));
     }
-    BundleTable table = BundleTable::build(std::move(candidates), session.capabilities);
+    BundleTable table = BundleTable::build(std::move(candidates), sessionCapabilities(session));
     session.packs.assign(table.candidates().size(), nullptr);
     std::vector<BundleStateFile> activeFiles;
     for (SessionFile& file : session.files) {
