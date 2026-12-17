@@ -92,7 +92,7 @@ TEST_F(TitleArtRuntimeGpu, ReleaseDelayAppliesAfterTheLastTitleGoes) {
         TitleArtLive live("assets/test.titleart", TitleArtRenderMode::REALTIME, twoShapes("#2040ff"), 1);
         scheduler.add(&live);
         live.setState(runtimeState(), 1, {});
-        runtimeRunFrames(live, makeRendererJobFactory(scheduler.renderer(), &assets), RUNTIME_UNLIMITED);
+        runLiveFrames(live, makeRendererJobFactory(scheduler.renderer(), &assets));
         ASSERT_TRUE(live.front().valid()) << live.status().error;
         // The idle trim cannot free the displayed image while the title still holds it.
         scheduler.runFrame(delay, false);
