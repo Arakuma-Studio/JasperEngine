@@ -198,6 +198,26 @@ TEST_F(TitleArtRendererGpu, SlicedEqualsOneShot) {
     EXPECT_TRUE(identical(oneShot, sliced));
 }
 
+TEST_F(TitleArtRendererGpu, AFallbackJobKeepsItsFormatsWhenAPreviewStarts) {
+    Json layer = shapeLayer("00000001", "rect", 48, solidFace("#ffcc44"));
+    layer["effects"] = Json::array({effect("00000002", "outer_glow", {{"size", 8}}),
+                                     effect("00000003", "light_glow", {{"radius", 32}, {"intensity", 2}})});
+    const auto doc = makeDoc({{"canvas", canvas(160, 96)}, {"layers", Json::array({layer})}});
+    RenderRequest fallback = titleArtRendererRequestOf(doc);
+    fallback.testFlags = TITLE_ART_TEST_NO_FLOAT_TARGETS | TITLE_ART_TEST_NO_R16F | TITLE_ART_TEST_NO_RGBA32F;
+    auto reference = makeRenderer();
+    const Pixels alone = render(*reference, fallback);
+
+    // A thumbnail can start between planning the RGBA8 check and running its glow passes.
+    auto shared = makeRenderer();
+    auto check = shared->begin(fallback);
+    auto preview = shared->begin(titleArtRendererRequestOf(doc));
+    ASSERT_TRUE(preview);
+    ASSERT_TRUE(check);
+    ASSERT_TRUE(runJob(*check));
+    EXPECT_TRUE(identical(alone, readImage(check->image())));
+}
+
 // The pools cleared under a live renderer (Engine::clearPools: its shaders destroyed): its programs are
 // made again, as every other holder of a pooled shader does (VfxInstanceGpu's Realtime lettering, after a
 // pool test in the same process: "the title art program ELEMENT could not draw")

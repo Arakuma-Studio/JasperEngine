@@ -55,6 +55,7 @@ namespace jasperengine::titleart {
         };
 
         TitleRenderServices& services;
+        const TitleArtCaps caps;    // later jobs may plan other formats before this job draws
         std::shared_ptr<const TitleArtDoc> doc;
         uint64_t generation;
         TitleRenderJob* job = nullptr;
