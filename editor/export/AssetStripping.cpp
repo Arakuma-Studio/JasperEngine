@@ -107,7 +107,7 @@ bool editor::AssetStrippingPlan::isStrippable(const std::string& projectRelative
 
 std::string editor::AssetStrippingPlan::leftOutReason(const std::string& projectRelative) const {
     if (const std::string* glob = excludedBy(settings, projectRelative)) return "excluded: " + *glob;
-    if (outsideRestriction(projectRelative)) return "not in " + restriction->bundles;
+    if (restricted()) return outsideRestriction(projectRelative) ? "not in " + *restriction : "";
     if (!referencedOnly() || kept.count(projectRelative) || !isStrippable(projectRelative, assetsDir)) return "";
     if (buildglob::firstMatch(settings.alwaysInclude, projectRelative)) return "";
     return "unreferenced";
@@ -118,21 +118,26 @@ const std::string* editor::AssetStrippingPlan::excludedBy(const AssetStrippingSe
 }
 
 void editor::AssetStrippingPlan::keep(const std::string& projectRelative) {
-    kept.insert(projectRelative);
+    // A linked texture cannot widen a bundle beyond the files in its manifest.
+    if (!restricted()) kept.insert(projectRelative);
 }
 
-void editor::AssetStrippingPlan::restrictTo(const std::string& bundles, std::set<std::string> files) {
-    restriction = std::make_shared<const Restriction>(Restriction{bundles, std::move(files)});
+editor::AssetStrippingPlan editor::AssetStrippingPlan::forBundles(const AssetStrippingSettings& settings, const std::string& bundles,
+                                                                std::set<std::string> files) {
+    AssetStrippingPlan plan;
+    plan.settings = settings;
+    plan.restriction = bundles;
+    plan.kept = std::move(files);
+    return plan;
 }
 
 bool editor::AssetStrippingPlan::outsideRestriction(const std::string& projectRelative) const {
     if (!restriction) return false;
-    const std::set<std::string>& files = restriction->files;
-    if (files.count(projectRelative)) return false;
+    if (kept.count(projectRelative)) return false;
     // a folder (a folder asset, a walk's directory) that holds one of the files
     const std::string folder = projectRelative + "/";
-    const auto next = files.lower_bound(folder);
-    return next == files.end() || next->compare(0, folder.size(), folder) != 0;
+    const auto next = kept.lower_bound(folder);
+    return next == kept.end() || next->compare(0, folder.size(), folder) != 0;
 }
 
 std::vector<std::string> editor::AssetStrippingPlan::broadRuntimePathWarnings() const {

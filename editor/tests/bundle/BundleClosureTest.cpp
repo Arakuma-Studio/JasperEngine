@@ -7,8 +7,10 @@
 
 #include "Project.h"
 #include "bundle/BundleClosure.h"
+#include "bundle/BundleExport.h"
 #include "render/Render.h"
 #include "support/EditorTestSupport.h"
+#include "support/ExporterTestAccess.h"
 
 #include "TempDir.h"
 
@@ -17,6 +19,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <memory>
 #include <set>
 #include <string>
@@ -248,6 +251,18 @@ namespace {
         }
     };
 
+    class BundleMusicTest : public BundleClosureTest {
+    protected:
+        void prepare() override {
+            dir.write("scripts/shared/save.lua",
+                      "local MUSIC = 'Audio/Music/'\\n"
+                      "return { MUSIC .. 'Menu/Main.ogg', MUSIC .. 'Menu/Main2.ogg' }\\n");
+            dir.write("assets/Audio/Music/Menu/Main.ogg", "main");
+            dir.write("assets/Audio/Music/Menu/Main2.ogg", "second");
+            dir.write("assets/Audio/Music/Bonus.ogg", "bonus");
+        }
+    };
+
     // a scene whose prefab list names a prefab the project does not have
     class BundleClosureBrokenTest : public BundleClosureTest {
     protected:
@@ -356,6 +371,36 @@ TEST_F(BundleClosureTest, UnreachedFilesFollowAssetStripping) {
         EXPECT_EQ(fileOf(strippedBase, file).reason.kind, BundleReasonKind::NotStrippable) << file;
     }
     EXPECT_EQ(paths(*referencedOnly.find("minigame-a")), paths(*shipAll.find("minigame-a")));
+}
+
+TEST_F(BundleMusicTest, ReferencedOnlyCopiesTheMusicEachBundleReachesWithoutReplanningTheProject) {
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    project->setAssetStripping(settings);
+    BundleClosureInput in = input();
+    in.bundles.front().extraPaths = {"assets/Audio/Music/Bonus.ogg"};
+    BundlePlan plan;
+    plan.closure = computeBundleClosure(*project, in);
+    const auto base = std::make_shared<const BundleCook>(bundles::cookOf(plan, {"base"}, true));
+    const auto game = std::make_shared<const BundleCook>(bundles::cookOf(plan, {"minigame-a"}, true));
+    ASSERT_TRUE(base->files.count("assets/Audio/Music/Menu/Main.ogg"));
+    ASSERT_TRUE(base->files.count("assets/Audio/Music/Menu/Main2.ogg"));
+    ASSERT_TRUE(game->files.count("assets/Audio/Music/Bonus.ogg"));
+
+    int reads = 0;
+    project->getAssetIndex().setOverlayProvider([&](auto&) { ++reads; });
+    jasperengine::test::TempDir out;
+    Exporter exporter;
+    std::string error;
+    EXPECT_TRUE(ExporterTestAccess::copyAssets(exporter, project.get(), out.path() / "base", error, base)) << error;
+    EXPECT_TRUE(ExporterTestAccess::copyAssets(exporter, project.get(), out.path() / "game", error, game)) << error;
+    project->getAssetIndex().setOverlayProvider({});
+    EXPECT_EQ(reads, 0);
+    EXPECT_EQ(out.read("base/project/assets/Audio/Music/Menu/Main.ogg"), "main");
+    EXPECT_EQ(out.read("base/project/assets/Audio/Music/Menu/Main2.ogg"), "second");
+    EXPECT_EQ(out.read("game/project/assets/Audio/Music/Bonus.ogg"), "bonus");
+    EXPECT_FALSE(std::filesystem::exists(out.path() / "base/project/assets/Audio/Music/Bonus.ogg"));
+    EXPECT_FALSE(std::filesystem::exists(out.path() / "game/project/assets/Audio/Music/Menu/Main.ogg"));
 }
 
 TEST_F(BundleClosureTest, ExcludeFromBuildWinsAndANeededFileIsAnError) {
