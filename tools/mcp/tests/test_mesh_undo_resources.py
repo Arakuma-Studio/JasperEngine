@@ -18,6 +18,8 @@ KINDS = ("pipelines", "buffers", "images", "shaders")
 async def only_scene(ed: Editor, name: str) -> int:
     """Device counts include other open scenes. An undrawn scene can release its shadow atlas
     in the middle of the comparison (RenderSystem::tickUndrawn)."""
+    # Draw the mesh with its own buffers. Unused shared batch buffers also retire mid-test.
+    await ed.call("set_project_settings", values={"graphics.dynamic_batching": False})
     sid = (await ed.call("create_scene", name=name, type="3D", path=f"scenes/{name}"))["scene"]["id"]
     for scene in (await ed.call("list_scenes"))["scenes"]:
         if scene["opened"] and scene["id"] != sid:
