@@ -42,6 +42,7 @@ namespace {
     constexpr int FLANGER_DELAY = 1, FLANGER_FREQ = 2;
     constexpr int LOFI_SAMPLERATE = 1, LOFI_BITDEPTH = 2;
     constexpr int BASSBOOST_BOOST = 1;
+    enum ChorusAttribute { CHORUS_DRY = 1, CHORUS_WET1, CHORUS_WET2, CHORUS_WET3, CHORUS_DELAY, CHORUS_RATE, CHORUS_DEPTH, CHORUS_FEEDBACK };
     constexpr int DUCK_ONRAMP = 1, DUCK_OFFRAMP = 2, DUCK_LEVEL = 3;
 
     using C = AudioParamCurve;
@@ -87,6 +88,15 @@ namespace {
             {"boost", "Boost", "", 4.0f, 0.0f, 10.0f, C::Linear, BASSBOOST_BOOST}}});
         table.push_back({AudioEffectType::PitchShift, "pitchshift", "Pitch Shifter", "Changes the pitch and keeps the speed (1 = off)", false, {
             {"pitch", "Pitch", "", 1.0f, 0.5f, 2.0f, C::Linear, PitchShiftFilter::PITCH}}});
+        table.push_back({AudioEffectType::Chorus, "chorus", "Chorus", "Layers three independently swept copies of the sound", false, {
+            {"dry", "Dry Level", "", 0.7f, 0.0f, 1.0f, C::Linear, CHORUS_DRY},
+            {"wet1", "Wet 1", "", 0.1f, 0.0f, 1.0f, C::Linear, CHORUS_WET1},
+            {"wet2", "Wet 2", "", 0.1f, 0.0f, 1.0f, C::Linear, CHORUS_WET2},
+            {"wet3", "Wet 3", "", 0.1f, 0.0f, 1.0f, C::Linear, CHORUS_WET3},
+            {"delayMs", "Delay", "ms", 25.0f, 1.0f, 100.0f, C::Linear, CHORUS_DELAY},
+            {"rate", "Rate", "Hz", 0.8f, 0.01f, 20.0f, C::Frequency, CHORUS_RATE},
+            {"depth", "Depth", "", 0.25f, 0.0f, 1.0f, C::Linear, CHORUS_DEPTH},
+            {"feedback", "Feedback", "", 0.0f, -0.95f, 0.95f, C::Linear, CHORUS_FEEDBACK}}});
         table.push_back({AudioEffectType::Duck, "duck", "Duck", "Lowers this group while the side-chain group plays", false, {
             {"level", "Level", "", 0.5f, 0.0f, 1.0f, C::Linear, DUCK_LEVEL},
             {"attack", "Attack", "s", 0.1f, 0.0f, 5.0f, C::Linear, DUCK_ONRAMP},
@@ -181,8 +191,153 @@ std::string AudioEffects::paramNames(AudioEffectType type) {
 
 namespace {
 
+    double chorusExcursion(double delayMs, double depth) {
+        return depth * std::min(5.0, delayMs * 0.5);
+    }
+
+    // One oscillator drives three fractional delays 120 degrees apart. Both planes use the
+    // same read positions, but each has its own feedback history.
+    class ChorusInstance : public SoLoud::FilterInstance {
+        const AudioEffectInfo& info;
+        const double maxRate;
+        const unsigned int capacity;
+        std::vector<float> line;
+        unsigned int head = 0, filled = 0, quiet = 0, planes = 0, phaseFrames = 0;
+        double sine = 0.0, cosine = 1.0, delay = 0.0, sweep = 0.0;
+
+        void clear() {
+            // Invalidate the history without clearing a long buffer on the audio thread.
+            filled = quiet = phaseFrames = 0;
+            sine = 0.0;
+            cosine = 1.0;
+        }
+
+        float param(unsigned int index) const {
+            const AudioEffectParamInfo& p = info.params[index - 1];
+            return std::isfinite(mParam[index]) ? std::clamp(mParam[index], p.minValue, p.maxValue) : p.defaultValue;
+        }
+
+        float read(const float* ring, double frames) const {
+            frames = std::max(1.0, frames);
+            const unsigned int whole = (unsigned int)frames;
+            if (whole > filled) return 0.0f;
+            const unsigned int pos = (head < whole ? head + capacity : head) - whole;
+            const float older = whole == filled ? 0.0f : ring[pos == 0 ? capacity - 1 : pos - 1];
+            return ring[pos] + (float)(frames - whole) * (older - ring[pos]);
+        }
+
+    public:
+        ChorusInstance(const AudioEffectInfo& info, const std::vector<float>& values, float rate):
+            info(info), maxRate(2.0 * std::clamp((double)rate, 48000.0, 96000.0)),
+            capacity((unsigned int)std::ceil(0.105 * maxRate) + 2), line(2 * capacity) {
+            initParams((int)values.size());
+            std::copy(values.begin(), values.end(), mParam);
+        }
+
+        void filter(float* buffer, unsigned int samples, unsigned int stride, unsigned int channels, float rate, SoLoud::time time) override {
+            updateParams(time);
+            if (!samples || !channels || !(rate > 0.0f) || !std::isfinite(rate)) return;
+            const unsigned int active = std::min(channels, 2u);
+            const float wet = std::isfinite(mParam[0]) ? std::clamp(mParam[0], 0.0f, 1.0f) : 0.0f;
+            const float dry = 1.0f - wet * (1.0f - param(CHORUS_DRY));
+            const float a = param(CHORUS_WET1), b = param(CHORUS_WET2), c = param(CHORUS_WET3);
+            const float levels = a + b + c;
+            if (wet == 0.0f || levels == 0.0f) {
+                clear();
+                if (dry != 1.0f) {
+                    for (unsigned int ch = 0; ch < active; ch++) {
+                        float* data = buffer + (size_t)ch * stride;
+                        for (unsigned int i = 0; i < samples; i++) data[i] = std::isfinite(data[i]) ? data[i] * dry : 0.0f;
+                    }
+                }
+                return;
+            }
+
+            if (planes != active) {
+                clear();
+                planes = active;
+            }
+            unsigned int first = 0;
+            if (!filled) {
+                while (first < samples && buffer[first] == 0.0f && (active == 1 || buffer[stride + first] == 0.0f)) first++;
+                if (first == samples) return;
+            }
+            const double ms = param(CHORUS_DELAY);
+            const double excursion = chorusExcursion(ms, param(CHORUS_DEPTH));
+            const double samplesPerMs = std::min((double)rate, maxRate) * 0.001;
+            const double angle = 6.283185307179586 * param(CHORUS_RATE) / rate;
+            const double sinStep = std::sin(angle), cosStep = std::cos(angle);
+            const double smooth = -std::expm1(-200.0 / rate);  // 5 ms, independent of block length
+            const float feedback = param(CHORUS_FEEDBACK);
+            for (unsigned int i = first; i < samples; i++) {
+                if (!filled) {
+                    if (buffer[i] == 0.0f && (active == 1 || buffer[stride + i] == 0.0f)) continue;
+                    delay = ms;
+                    sweep = excursion;
+                }
+                delay += smooth * (ms - delay);
+                sweep += smooth * (excursion - sweep);
+                const double centre = samplesPerMs * delay;
+                const double span = samplesPerMs * sweep;
+                const double mid = centre - 0.5 * span * sine;
+                const double side = 0.8660254037844386 * span * cosine;
+                bool zero = true;
+                for (unsigned int ch = 0; ch < active; ch++) {
+                    float* ring = line.data() + ch * capacity;
+                    float& sample = buffer[(size_t)ch * stride + i];
+                    const float x = std::isfinite(sample) ? sample : 0.0f;
+                    const float taps = a * read(ring, centre + span * sine) + b * read(ring, mid + side) + c * read(ring, mid - side);
+                    // The loop uses a weighted mean even at full tap levels. The output uses the sum.
+                    const float next = x + feedback * (taps / levels);
+                    ring[head] = std::isfinite(next) && std::abs(next) > 1e-20f ? next : 0.0f;
+                    zero = zero && ring[head] == 0.0f;
+                    sample = dry * x + wet * taps;
+                    if (!std::isfinite(sample)) sample = 0.0f;
+                }
+                if (++head == capacity) head = 0;
+                filled = std::min(capacity, filled + 1);
+                const double nextSine = sine * cosStep + cosine * sinStep;
+                cosine = cosine * cosStep - sine * sinStep;
+                sine = nextSine;
+                if (++phaseFrames == 4096) {
+                    const double scale = 1.0 / std::sqrt(sine * sine + cosine * cosine);
+                    sine *= scale;
+                    cosine *= scale;
+                    phaseFrames = 0;
+                }
+                quiet = zero ? quiet + 1 : 0;
+                if (quiet == capacity) clear();
+            }
+        }
+    };
+
+    class ChorusFilter : public SoLoud::Filter {
+        const AudioEffectInfo& info;
+        std::vector<float> values;
+        float rate;
+
+        const AudioEffectParamInfo& param(unsigned int i) const {
+            return i && i <= info.params.size() ? info.params[i - 1] : AudioEffects::wetParam();
+        }
+
+    public:
+        ChorusFilter(const EffectFilters::ParamValue& value, float rate):
+            info(*AudioEffects::find(AudioEffectType::Chorus)), values(EffectFilters::attributes(info.type, value, 1.0f, rate)),
+            rate(std::isfinite(rate) ? rate : 48000.0f) {}
+
+        int getParamCount() override { return (int)values.size(); }
+        const char* getParamName(unsigned int i) override { return param(i).label; }
+        float getParamMin(unsigned int i) override { return param(i).minValue; }
+        float getParamMax(unsigned int i) override { return param(i).maxValue; }
+        SoLoud::FilterInstance* createInstance() override { return new ChorusInstance(info, values, rate); }
+    };
+
     std::atomic<unsigned int> filterBuildCount{0};
 
+}
+
+double EffectFilters::chorusDelay(float delayMs, float depth) {
+    return 0.001 * (delayMs + chorusExcursion(delayMs, depth));
 }
 
 std::unique_ptr<SoLoud::Filter> EffectFilters::make(AudioEffectType type, const ParamValue& value, float sampleRate) {
@@ -239,6 +394,8 @@ std::unique_ptr<SoLoud::Filter> EffectFilters::make(AudioEffectType type, const 
             filter->sampleRate = sampleRate;
             return filter;
         }
+        case AudioEffectType::Chorus:
+            return std::make_unique<ChorusFilter>(value, sampleRate);
         case AudioEffectType::Duck:
         case AudioEffectType::Limiter:
         case AudioEffectType::Unknown:
@@ -248,6 +405,11 @@ std::unique_ptr<SoLoud::Filter> EffectFilters::make(AudioEffectType type, const 
 }
 
 bool EffectFilters::atOffValue(AudioEffectType type, const ParamValue& value, float sampleRate) {
+    if (type == AudioEffectType::Chorus) {
+        if (value(AudioEffects::wetParam()) <= 0.0f) return true;
+        auto get = [&](const char* name) { return value(*AudioEffects::findParam(type, name)); };
+        return get("dry") >= 1.0f && get("wet1") <= 0.0f && get("wet2") <= 0.0f && get("wet3") <= 0.0f;
+    }
     if (type == AudioEffectType::PitchShift) {
         const AudioEffectParamInfo* pitch = AudioEffects::findParam(type, "pitch");
         return AudioEffects::pitchShiftOff(value(*pitch), 1.0f);

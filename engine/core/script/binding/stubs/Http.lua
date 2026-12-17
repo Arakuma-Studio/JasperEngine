@@ -21,6 +21,7 @@
 ---@field file? string # write the body to this file instead (as Http.download; not with responseType)
 ---@field resume? boolean # a download continues an existing <path>.part (Range + If-Range with the part's ETag/Last-Modified)
 ---@field keepPartial? boolean # a failed or cancelled download keeps its <path>.part (to resume later)
+---@field expectedSha256? string # 64 hex digits for the entire download, including a resumed prefix. A mismatch removes the part and returns errorCode "checksum"
 
 ---Http.request's options: the URL, the method and the callback, with every HttpOptions key.
 ---@class HttpRequestOptions : HttpOptions

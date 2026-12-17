@@ -643,4 +643,85 @@ TEST_F(AudioSourceEffectTails, AFilterOnlySourceEndsAsWithoutEffects) {
     EXPECT_EQ(bypassed, none);
 }
 
+TEST_F(AudioSourceEffects, ChorusOffUsesTheSampleAndLiveControlsKeepTheirFilter) {
+    AudioSource sound = source("A");
+    AudioSourceEffect fx = sound.addEffect("chorus");
+    ASSERT_TRUE(fx.isValid());
+    AudioSourceComponent& audio = sound.getComponent<AudioSourceComponent>();
+    const unsigned int builds = filterBuilds();
+    fx.setWet(0.0f);
+    sound.play();
+    run(0.08);
+    EXPECT_FALSE(audio.effectRuntime);
+    EXPECT_EQ(filterBuilds(), builds);
+    sound.stop();
+    fx.setWet(1.0f);
+    ASSERT_TRUE(fx.setParameter("dry", 1));
+    for (const char* tap : {"wet1", "wet2", "wet3"}) {
+        ASSERT_TRUE(fx.setParameter(tap, 0));
+    }
+    EXPECT_FALSE(SourceEffects::isActive(audio, 48000));
+    ASSERT_TRUE(fx.setParameter("dry", 0));
+    EXPECT_TRUE(SourceEffects::isActive(audio, 48000)) << "deliberately muted";
+    EXPECT_EQ(SourceEffects::tailSeconds(audio, 48000), 0.0f);
+    AudioSource twin = source("B");
+    sound.play();
+    twin.play();
+    run(0.3);
+    const float other = AudioMixer::getMeterDb("B");
+    EXPECT_LT(AudioMixer::getMeterDb("A"), other - 40.0f);
+    ASSERT_EQ(filterBuilds(), builds + 1);
+    ASSERT_TRUE(fx.setParameter("wet1", 1));
+    ASSERT_TRUE(fx.setParameter("delayMs", 100));
+    run(0.35);
+    EXPECT_NEAR(AudioMixer::getMeterDb("B"), other, 0.1f);
+    EXPECT_GT(AudioMixer::getMeterDb("A"), other - 6.0f);
+    EXPECT_EQ(filterBuilds(), builds + 1) << "a longer delay needs no rebuild";
+}
+
+TEST_F(AudioSourceEffectTails, ChorusTailUsesTheLongestTapAndAbsoluteFeedback) {
+    AudioSource sound = source("A");
+    AudioSourceEffect fx = sound.addEffect("chorus");
+    ASSERT_TRUE(fx.isValid());
+    const AudioSourceComponent& audio = sound.getComponent<AudioSourceComponent>();
+    ASSERT_TRUE(fx.setParameter("delayMs", 54.2f));
+    ASSERT_TRUE(fx.setParameter("depth", 0.39f));
+    ASSERT_TRUE(fx.setParameter("feedback", -0.09f));
+    EXPECT_NEAR(SourceEffects::tailSeconds(audio, 48000), 0.2246f, 4.0f / 48000);
+    fx.setBypass(true);
+    EXPECT_EQ(SourceEffects::tailSeconds(audio, 48000), 0.0f);
+    fx.setBypass(false);
+    ASSERT_TRUE(fx.setParameter("delayMs", 100));
+    ASSERT_TRUE(fx.setParameter("feedback", 0.95f));
+    EXPECT_EQ(SourceEffects::tailSeconds(audio, 48000), SourceEffects::maxTailSeconds);
+}
+
+TEST_F(AudioSourceEffectTails, ChorusPlaysTheLastBlockAndStopsWithItsSource) {
+    // The last input sample falls at the end of a 512-frame block.
+    writeSourceEffectTone(root / "assets" / "short.wav", 4096.0 / 48000, 300.0, 48000);
+    AudioSource sound(scene);
+    sound.loadSound("short.wav");
+    sound.setOutputGroup("A");
+    AudioSourceEffect fx = sound.addEffect("chorus");
+    ASSERT_TRUE(fx.isValid());
+    ASSERT_TRUE(fx.setParameter("dry", 0));
+    ASSERT_TRUE(fx.setParameter("delayMs", 54));
+    ASSERT_TRUE(fx.setParameter("depth", 0));
+    sound.play();
+    listen(0.22);
+    EXPECT_EQ(level(0.0, 0.04), 0.0f);
+    EXPECT_GT(level(0.13, 0.138), 0.01f);
+    EXPECT_EQ(loudestFrom(0.16), 0.0f);
+    EXPECT_EQ(soloud().getActiveVoiceCount(), buses);
+
+    ASSERT_TRUE(fx.setParameter("feedback", -0.8f));
+    sound.play();
+    listen(0.18);
+    ASSERT_GT(level(0.37, 0.39), 0.005f);
+    sound.stop();
+    listen(0.12);
+    EXPECT_EQ(loudestFrom(0.43), 0.0f);
+    EXPECT_EQ(soloud().getActiveVoiceCount(), buses);
+}
+
 }  // namespace AudioSourceEffectsTest_cpp
