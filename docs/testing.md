@@ -1347,8 +1347,9 @@ pull request and in the queue though the list names them, so they are in `check`
 
 `changes` plans the `mcp` lane's shards (`tools/ci/plan_lanes.py`, `tools/mcp/shard.py plan`): each
 file is one chunk (one editor, its tests in order), a `TESTS_INDEPENDENT` file's tests are cut into
-chunks of about 10 min, and the chunks go longest first to whichever of a shard's two workers ends
-first. The lane ends with its slowest shard, so the times have to be right:
+chunks of about 10 min, and the chunks go longest first to whichever of a shard's workers ends first
+(its plan file's `workers`: 4 on a Namespace 8x16 shard, else 2). The lane ends with its slowest shard,
+so the times have to be right:
 
 - **Committed timings first**: `tools/mcp/ci-timings.json` holds each CI-suite file's seconds (its
   tests summed) and each test of a `TESTS_INDEPENDENT` file, medians of PR and merge-queue shards. A
