@@ -400,6 +400,21 @@ namespace {
         return s.programCacheOn && desc.vertex_func.source && desc.fragment_func.source && !desc.compute_func.source;
     }
 
+    // Before the directory scan publishes its index, the file may already be there.
+    bool programMayBeCached(const State& s, const ShaderCacheKey& key){
+        return !s.programCache.isScanned() || s.programCache.contains(key);
+    }
+
+    bool issueGlShader(ShaderJob& job, uint64_t frame){
+        const bool issued = job.cacheOn ? sgj_gl_issue_retrievable(&job.desc.desc, &job.issued)
+                                        : sgj_gl_issue(&job.desc.desc, &job.issued);
+        if (issued){
+            job.path = Path::GlIssued;
+            job.issuedFrame = frame;
+        }
+        return issued;
+    }
+
     // after a program compiled from source on this thread's context: its binary, to the cache
     void saveProgramBinary(State& s, void* slot, const ShaderCacheKey& key){
         const uint32_t program = sgj_gl_slot_program(slot);
@@ -426,7 +441,7 @@ namespace {
         std::vector<uint8_t> own;
         const std::vector<uint8_t>* data = nullptr;
         if (readOwn){
-            if (s.programCache.contains(job.cacheKey) && s.programCache.read(job.cacheKey, format, own))
+            if (programMayBeCached(s, job.cacheKey) && s.programCache.read(job.cacheKey, format, own))
                 data = &own;
         }else if (job.read && job.read->ok){
             format = job.read->format;
@@ -1193,22 +1208,20 @@ void SokolAsyncCreate::initShader(sg_shader shader, const sg_shader_desc& desc){
     case GpuCreationMode::GlDeferred:
         // in the cache: its bytes are read on the cache's IO thread, the program made from them when
         // it is published
-        if (job->cacheOn && s.cacheIo.running() && s.programCache.contains(job->cacheKey)){
+        if (job->cacheOn && s.cacheIo.running() && programMayBeCached(s, job->cacheKey)){
             job->path = Path::GlCached;
             job->read = std::make_shared<ProgramRead>();
             ShaderBinaryCache* cache = &s.programCache;
             std::shared_ptr<ProgramRead> read = job->read;
             const ShaderCacheKey key = job->cacheKey;
             s.cacheIo.push([cache, read, key](){
-                read->ok = cache->read(key, read->format, read->data);
+                read->ok = cache->contains(key) && cache->read(key, read->format, read->data);
                 read->done.store(true, std::memory_order_release);
             });
             addPendingShader(s, shader.id, std::move(job));
             return;
         }
-        if (job->cacheOn ? sgj_gl_issue_retrievable(&job->desc.desc, &job->issued) : sgj_gl_issue(&job->desc.desc, &job->issued)){
-            job->path = Path::GlIssued;
-            job->issuedFrame = s.frame;
+        if (issueGlShader(*job, s.frame)){
             job->createMs = msSince(job->start);
             addPendingShader(s, shader.id, std::move(job));
             return;
@@ -1479,6 +1492,15 @@ namespace {
                 // its bytes read on the cache's IO thread (a wait polls until they are); held like
                 // the driver's creations by JASPER_ASYNC_SHADERS_DELAY_MS
                 ready = job->read->done.load(std::memory_order_acquire) && (unlimited || s.delayMs <= 0 || msSince(job->start) >= (double)s.delayMs);
+                // A request queued behind the scan can be a miss. Let the driver overlap
+                // its compile with other work just as for a miss known at submission.
+                if (ready && !job->cancelled && !job->read->ok){
+                    const auto start = Clock::now();
+                    if (issueGlShader(*job, s.frame)){
+                        job->createMs += msSince(start);
+                        continue;
+                    }
+                }
             }else if (job->path == Path::Metal){
                 ready = sgj_mtl_job_ready(job->metal);
             }

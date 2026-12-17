@@ -807,6 +807,9 @@ public:
      checksum), 64 MB per backend (the oldest go first), other device keys' directories removed at
      start. File work runs on the cache's own IO thread (or the GL worker), never on the render thread
      and never on the job system's lanes, which the scenes' loads may fill.
+     The render thread reads the published index under a separate lock. A lookup before
+     the initial scan finishes queues behind it on the cache thread in parallel and deferred
+     modes. A miss there uses the same asynchronous source compilation as a known miss.
    - **Surfaces**: `ShaderPool.getCachedShaderCount()` and `ShaderPool.clearShaderCache()` (Lua and
      C++); the editor command Clear Compiled Shader Cache (the Clear button beside the setting; the
      editor's own cache); `get_render_stats` `shader_creation.cache`; the setup line

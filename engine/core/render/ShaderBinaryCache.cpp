@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <system_error>
+#include <utility>
 
 using namespace jasperengine;
 
@@ -84,6 +85,7 @@ ShaderCacheKey ShaderBinaryCache::makeKey(const std::vector<std::string_view>& p
 }
 
 void ShaderBinaryCache::open(const std::string& rootPath, const std::string& backendName, const std::string& device, uint64_t cap){
+    std::lock_guard<std::mutex> fileLock(files);
     std::lock_guard<std::mutex> lock(mutex);
     root = rootPath.empty() ? std::string(".") : rootPath;
     backend = backendName;
@@ -98,6 +100,7 @@ void ShaderBinaryCache::open(const std::string& rootPath, const std::string& bac
 }
 
 void ShaderBinaryCache::close(){
+    std::lock_guard<std::mutex> fileLock(files);
     std::lock_guard<std::mutex> lock(mutex);
     opened = false;
     scanned = false;
@@ -111,7 +114,7 @@ bool ShaderBinaryCache::isOpen() const{
 }
 
 void ShaderBinaryCache::scan(){
-    std::lock_guard<std::mutex> lock(mutex);
+    std::lock_guard<std::mutex> fileLock(files);
     if (!opened)
         return;
     std::error_code error;
@@ -148,14 +151,17 @@ void ShaderBinaryCache::scan(){
             found.push_back(Found{key, bytes, time});
     }
     std::sort(found.begin(), found.end(), [](const Found& a, const Found& b){ return a.time < b.time; });
-    entries.clear();
-    totalBytes = 0;
+    std::map<ShaderCacheKey, Entry> indexed;
+    uint64_t bytes = 0;
     for (const Found& entry : found){
-        entries[entry.key] = Entry{entry.bytes, nextOrder++};
-        totalBytes += entry.bytes;
+        indexed[entry.key] = Entry{entry.bytes, nextOrder++};
+        bytes += entry.bytes;
     }
-    evictLocked();
+    std::unique_lock<std::mutex> index(mutex);
+    entries.swap(indexed);
+    totalBytes = bytes;
     scanned = true;
+    trim(std::move(index));
 }
 
 bool ShaderBinaryCache::isScanned() const{
@@ -169,7 +175,7 @@ bool ShaderBinaryCache::contains(const ShaderCacheKey& key) const{
 }
 
 bool ShaderBinaryCache::read(const ShaderCacheKey& key, uint32_t& format, std::vector<uint8_t>& data){
-    std::lock_guard<std::mutex> lock(mutex);
+    std::lock_guard<std::mutex> fileLock(files);
     data.clear();
     if (!opened)
         return false;
@@ -193,6 +199,7 @@ bool ShaderBinaryCache::read(const ShaderCacheKey& key, uint32_t& format, std::v
         data.clear();
         std::error_code error;
         shadercachefs::remove(path, error);
+        std::lock_guard<std::mutex> lock(mutex);
         auto it = entries.find(key);
         if (it != entries.end()){
             totalBytes -= std::min(totalBytes, it->second.bytes);
@@ -205,7 +212,7 @@ bool ShaderBinaryCache::read(const ShaderCacheKey& key, uint32_t& format, std::v
 }
 
 bool ShaderBinaryCache::write(const ShaderCacheKey& key, uint32_t format, const uint8_t* data, size_t size){
-    std::lock_guard<std::mutex> lock(mutex);
+    std::lock_guard<std::mutex> fileLock(files);
     if (!opened || !data || size == 0 || size > SHADER_CACHE_MAX_ENTRY_BYTES)
         return false;
     ShaderCacheFileHeader header = {};
@@ -231,21 +238,23 @@ bool ShaderBinaryCache::write(const ShaderCacheKey& key, uint32_t format, const 
         }
         return false;
     }
+    std::unique_lock<std::mutex> index(mutex);
     auto it = entries.find(key);
     if (it != entries.end())
         totalBytes -= std::min(totalBytes, it->second.bytes);
     entries[key] = Entry{(uint64_t)bytes.size(), nextOrder++};
     totalBytes += bytes.size();
-    evictLocked();
+    trim(std::move(index));
     return true;
 }
 
 void ShaderBinaryCache::remove(const ShaderCacheKey& key){
-    std::lock_guard<std::mutex> lock(mutex);
+    std::lock_guard<std::mutex> fileLock(files);
     if (!opened)
         return;
     std::error_code error;
     shadercachefs::remove(shadercachefs::path(directory) / shaderCacheFileName(key), error);
+    std::lock_guard<std::mutex> lock(mutex);
     auto it = entries.find(key);
     if (it != entries.end()){
         totalBytes -= std::min(totalBytes, it->second.bytes);
@@ -254,11 +263,12 @@ void ShaderBinaryCache::remove(const ShaderCacheKey& key){
 }
 
 void ShaderBinaryCache::clear(){
-    std::lock_guard<std::mutex> lock(mutex);
+    std::lock_guard<std::mutex> fileLock(files);
     if (!opened)
         return;
     std::error_code error;
     shadercachefs::remove_all(directory, error);
+    std::lock_guard<std::mutex> lock(mutex);
     entries.clear();
     totalBytes = 0;
 }
@@ -278,16 +288,21 @@ std::string ShaderBinaryCache::getDirectory() const{
     return directory;
 }
 
-void ShaderBinaryCache::evictLocked(){
+void ShaderBinaryCache::trim(std::unique_lock<std::mutex> index){
+    std::vector<ShaderCacheKey> expired;
     while (totalBytes > capBytes && !entries.empty()){
         auto oldest = entries.begin();
         for (auto it = entries.begin(); it != entries.end(); ++it){
             if (it->second.order < oldest->second.order)
                 oldest = it;
         }
-        std::error_code error;
-        shadercachefs::remove(shadercachefs::path(directory) / shaderCacheFileName(oldest->first), error);
+        expired.push_back(oldest->first);
         totalBytes -= std::min(totalBytes, oldest->second.bytes);
         entries.erase(oldest);
+    }
+    index.unlock();
+    for (const ShaderCacheKey& key : expired){
+        std::error_code error;
+        shadercachefs::remove(shadercachefs::path(directory) / shaderCacheFileName(key), error);
     }
 }

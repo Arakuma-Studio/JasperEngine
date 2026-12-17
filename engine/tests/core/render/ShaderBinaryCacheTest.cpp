@@ -8,6 +8,8 @@
 
 #include "render/ShaderBinaryCache.h"
 
+#include "io/AtomicFile.h"
+
 #include "TempDir.h"
 
 #include <gtest/gtest.h>
@@ -16,7 +18,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace ShaderBinaryCacheTest_cpp {
@@ -65,6 +69,51 @@ TEST(ShaderBinaryCache, AnEntryRoundTripsWithItsFormat){
     ASSERT_TRUE(later.read(key, format, read));
     EXPECT_EQ(format, 0x875fu);
     EXPECT_EQ(read, blob);
+}
+
+TEST(ShaderBinaryCache, TheRenderThreadSeesThePublishedIndexWhileAWriteIsPending){
+    TempDir dir;
+    ShaderBinaryCache cache;
+    cache.open(dir.str(), "gl", "device");
+    cache.scan();
+    const auto first = ShaderBinaryCache::makeKey({"first"});
+    const auto next = ShaderBinaryCache::makeKey({"next"});
+    const auto blob = shaderCacheBlob(128, 1);
+    ASSERT_TRUE(cache.write(first, 1, blob.data(), blob.size()));
+    const auto bytes = cache.getBytes();
+    const auto directory = cache.getDirectory();
+
+    bool foundFirst = false, foundNext = false;
+    size_t count = 0;
+    uint64_t observedBytes = 0;
+    std::promise<void> observed;
+    std::thread reader;
+    io::setAtomicFileFaultInjector([&, writer = std::this_thread::get_id()](std::string_view step, const std::filesystem::path& path){
+        if (writer == std::this_thread::get_id() && step == "rename" && path.parent_path() == directory && !reader.joinable()){
+            reader = std::thread([&](){
+                foundFirst = cache.contains(first);
+                foundNext = cache.contains(next);
+                count = cache.getEntryCount();
+                observedBytes = cache.getBytes();
+                observed.set_value();
+            });
+            // A broken reader would wait for this rename. Release it so the test reports
+            // which index it saw instead of hanging the binary.
+            observed.get_future().wait_for(std::chrono::seconds(5));
+        }
+        return std::error_code{};
+    });
+    const bool saved = cache.write(next, 1, blob.data(), blob.size());
+    io::setAtomicFileFaultInjector(nullptr);
+    ASSERT_TRUE(reader.joinable());
+    reader.join();
+    ASSERT_TRUE(saved);
+    EXPECT_TRUE(foundFirst);
+    EXPECT_FALSE(foundNext);
+    EXPECT_EQ(count, 1u);
+    EXPECT_EQ(observedBytes, bytes);
+    EXPECT_TRUE(cache.contains(next));
+    EXPECT_EQ(cache.getEntryCount(), 2u);
 }
 
 TEST(ShaderBinaryCache, KeysOfDifferentInputsDiffer){

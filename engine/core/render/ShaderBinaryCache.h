@@ -35,9 +35,8 @@ namespace jasperengine {
     // Durability::Cache), with a header the read verifies (key, length, checksum). The total stays
     // under a cap: the oldest entries go first.
     //
-    // Thread safe: every call takes the cache's lock, the file IO included, so a clear() and a
-    // write() or read() never interleave. Callers keep the IO off the render thread (SokolAsyncCreate:
-    // the creation worker or the cache's IO thread).
+    // File operations run one at a time on the creation worker or the cache IO thread.
+    // The render thread can look up published entries while a file operation is in flight.
     class JASPERENGINE_API ShaderBinaryCache {
     public:
         // its total, unless the caller gives another
@@ -76,8 +75,11 @@ namespace jasperengine {
             uint64_t order = 0;     // the scan's age order, then each write's
         };
 
-        void evictLocked();
+        void trim(std::unique_lock<std::mutex> index);
 
+        // Writers take files first, then mutex to publish changes. Readers of the in-memory
+        // index take only mutex. No filesystem call holds it.
+        std::mutex files;
         mutable std::mutex mutex;
         std::string root;
         std::string backend;
