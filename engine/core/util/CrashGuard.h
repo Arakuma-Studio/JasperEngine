@@ -126,7 +126,7 @@ namespace jasperengine {
         struct GuardBatchState;
 
         struct GuardTLS {
-            sigjmp_buf env;
+            sigjmp_buf env{};
             bool active = false;
             int lastSig = 0;
             // the dispatch whose handlers are installed (CrashGuardBatch): its guarded calls only
@@ -136,8 +136,10 @@ namespace jasperengine {
             unsigned long installs = 0;
         };
 
-        // One TLS state per thread
-        inline thread_local GuardTLS g_tls;
+        // One TLS state per thread. Constant-initialized (constinit): crashSignalHandler reads it on a
+        // thread that may never have run a guard, and a dynamic initializer there would run the
+        // thread-local init routine inside the signal handler (it allocates: not async-signal-safe)
+        inline constinit thread_local GuardTLS g_tls;
 
         inline const char* sigName(int sig) {
             switch (sig) {
