@@ -239,6 +239,31 @@ class GtestTest(unittest.TestCase):
         self.assertEqual(failure["title"], "cancelled after 10 min (a job timeout, or the run was cancelled) "
                                            "while running: StagingFolders.OnlyOurMarkerCounts")
 
+    def test_a_test_unit_split_stopped_is_named_as_hung(self):
+        # tools/ci/unit_split.py run --timeout: the hung shard's output ends in its test, then its threads
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "unit.log"
+            log.write_text("=== unit_split shard 2/2 (1.0s, exit 0) ===\n"
+                           "[==========] Running 1 test from 1 test suite.\n[ RUN      ] Fast.One\n"
+                           "[       OK ] Fast.One (1 ms)\n[  PASSED  ] 1 test.\n"
+                           "=== unit_split shard 1/2 (30.0s, exit 124) ===\n"
+                           "[==========] Running 2 tests from 1 test suite.\n[ RUN      ] Slow.One\n"
+                           "[       OK ] Slow.One (1 ms)\n[ RUN      ] Slow.Hang\n"
+                           "unit_split: threads of 42 (no gdb: thread, name, state, kernel wait channel):\n"
+                           "  42 je-main S futex_wait_queue\n"
+                           "unit_split: shard 1/2 stopped after 30 s in Slow.Hang\n"
+                           "gtest-gate: FAIL: build/test-results/core-1.xml: missing (the test binary crashed, or never ran)\n")
+            failures = report.parse_log(log, UNIT_REPRO)
+            # the gate's missing XML says the same thing: it is not repeated
+            self.assertEqual(titles(failures), ["Slow.Hang hung: stopped after 30 s"])
+            self.assertIn("je-main S futex_wait_queue", failures[0]["excerpt"])
+            # with an isolated perf phase printed after it (htmlui), the hung test is still the one named
+            text = log.read_text().replace("gtest-gate: FAIL", "=== unit_split perf (2.0s, exit 0) ===\n"
+                                           "[==========] Running 1 test from 1 test suite.\n[ RUN      ] EffectPerfTest.Steady\n"
+                                           "[       OK ] EffectPerfTest.Steady (2 ms)\n[  PASSED  ] 1 test.\ngtest-gate: FAIL")
+            log.write_text(text)
+            self.assertEqual(titles(report.parse_log(log, UNIT_REPRO)), ["Slow.Hang hung: stopped after 30 s"])
+
     def test_a_crash_and_a_rerun_of_the_same_test_is_still_a_crash(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "unit.log"

@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -514,9 +515,10 @@ class RunParallel(unittest.TestCase):
 
     def make_fake_gtest(self, tests_by_suite: dict[str, list[str]], *, fail_tests: set[str] = frozenset(),
                         hang: str | None = None, hang_after: Path | None = None,
-                        record_log: Path | None = None) -> Path:
+                        record_log: Path | None = None, hang_child: Path | None = None) -> Path:
         """Creates an executable python script pretending to be a googletest binary. At the test hang it
-        prints the test's start and never ends, once the file hang_after exists when given."""
+        prints the test's start and never ends, once the file hang_after exists when given; with
+        hang_child it first starts a child that outlives nothing on its own and writes its pid there."""
         script = self.dir / "jasperengine-core-tests"
         body = f"""#!{sys.executable}
 import fnmatch, json, os, sys, time
@@ -527,6 +529,7 @@ FAILS = {sorted(fail_tests)!r}
 HANG = {hang!r}
 HANG_AFTER = {str(hang_after) if hang_after else None!r}
 RECORD = {str(record_log) if record_log else None!r}
+HANG_CHILD = {str(hang_child) if hang_child else None!r}
 
 def match(name, flt):
     pos, _, neg = (flt or "*").partition("-")
@@ -568,6 +571,10 @@ for s, ts in TESTS.items():
             while HANG_AFTER and not Path(HANG_AFTER).exists():
                 time.sleep(0.02)
             print(f"[ RUN      ] {{full}}", flush=True)
+            if HANG_CHILD:
+                import subprocess
+                child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+                Path(HANG_CHILD).write_text(str(child.pid))
             while True:
                 time.sleep(60)
         ran.append((s, t))
@@ -717,6 +724,26 @@ sys.exit(1 if failed else 0)
         self.assertLess(fast, hung, r.stdout)
         self.assertIn("[ RUN      ] Slow.Hang", r.stdout[hung:])
         self.assertEqual([json.loads(line)["tests"] for line in rec.read_text().splitlines()], [["Fast.One"]])
+
+    @unittest.skipIf(os.name == "nt", "a process group is POSIX's")
+    def test_the_timeout_stops_the_whole_process_group(self):
+        # a player or an editor the hung test started must not keep the step, or the runner, busy
+        pid_file = self.dir / "child.pid"
+        binary = self.make_fake_gtest({"Slow": ["Hang"]}, hang="Slow.Hang", hang_child=pid_file)
+        r = self.run_cli("run", "--binary", str(binary), "--result-prefix", str(self.dir / "res" / "core"),
+                         "--timeout", "2")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        child = int(pid_file.read_text())
+        # (no longer ours to reap: init does, so it is gone, not a zombie, soon after the kill)
+        deadline = time.monotonic() + 10
+        gone = False
+        while not gone and time.monotonic() < deadline:
+            try:
+                os.kill(child, 0)
+                time.sleep(0.1)
+            except ProcessLookupError:
+                gone = True
+        self.assertTrue(gone, f"the hung test's child {child} outlived the timeout")
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "gdb's thread stacks are taken on Linux only")
     def test_a_hung_perf_phase_is_stopped_with_its_test_processs_thread_stacks(self):
