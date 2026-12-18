@@ -69,8 +69,8 @@ suite reached 15 GB where none of the suite needs more than 1.7 GB without TSan)
 With `UNIT_PROCESSES` or `UNIT_PARALLEL` (and `HTMLUI_PARALLEL`), each process's output prints when that
 process ends, and a process still running after `UNIT_TIMEOUT` seconds (`HTMLUI_TIMEOUT`; default 3600,
 7200 with `SANITIZE`, over three times the longest CI ran; `0`: no limit) is stopped and fails the run:
-`unit_split: shard <k>/<n> stopped after <s> s in <test>` names the test it was in, after gdb's stacks of
-its threads.
+`unit_split: shard <k>/<n> stopped after <s> s in <test>` names the test it was in, after its threads'
+stacks (gdb's; where there is no gdb, as in the Linux image, each thread's name, state and kernel wait).
 `UNIT_BUILD_PART=K/N` compiles every Nth object of the binary's compile
 steps (`ninja -t commands`, sorted), the same part in every tree of one configure, through
 `unit-part.ninja`: `build.ninja` without the libraries and executables CMake makes compiles and code

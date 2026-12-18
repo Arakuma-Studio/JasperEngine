@@ -744,5 +744,19 @@ print("Thread 1 of", " ".join(a.decode() for a in argv[:2]), "with", " ".join(sy
         self.assertIn("-ex thread apply all bt", perf)
 
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "the threads' waits are read on Linux only")
+    def test_without_gdb_a_hung_process_lists_its_threads_waits(self):
+        empty = self.dir / "no-gdb"
+        empty.mkdir()
+        binary = self.make_fake_gtest({"Slow": ["Hang"]}, hang="Slow.Hang")
+        r = self.run_cli("run", "--binary", str(binary), "--result-prefix", str(self.dir / "res" / "core"),
+                         "--timeout", "2", path=str(empty))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("unit_split: shard 1/1 stopped after 2 s in Slow.Hang", r.stderr)
+        threads = r.stdout[r.stdout.index("(no gdb: thread, name, state, kernel wait channel):"):]
+        # the fake binary's one thread, asleep (S) in the kernel
+        self.assertRegex(threads, r"\n  \d+ \S+ S \S+\n")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

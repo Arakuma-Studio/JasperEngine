@@ -21,7 +21,7 @@
         after the parallel shards finish so wall-clock budgets see no CPU contention; gates all XMLs
         together through tools/ci/gtest-gate.py. Each process's output prints when that process ends;
         one still running after --timeout seconds is stopped and fails, named by the test it was in,
-        after gdb's thread stacks of its test process (Linux, with gdb on PATH)
+        after its test process's thread stacks (Linux: gdb's, without gdb each thread's kernel wait)
     python3 tools/ci/unit_split.py timings --out JSON --key KEY XML [XML...]
         JSON's entry KEY (the others kept): each suite's seconds in googletest XML results of whole runs,
         the mean over the runs it ran in (tools/ci/unit-timings.json, AGENTS.md "Generated files")
@@ -335,11 +335,27 @@ def binary_process(session: int, binary: str) -> int | None:
     return min(top) if top else None
 
 
-def thread_stacks(gdb: str, session: int, binary: str) -> str:
-    """gdb's backtrace of every thread of the session's test process, or why there is none."""
+def thread_waits(pid: int) -> str:
+    """Each thread of pid: its name, state and kernel wait channel (what it blocks in, without ptrace)."""
+    lines = []
+    for task in sorted(Path(f"/proc/{pid}/task").glob("*"), key=lambda t: int(t.name)):
+        try:
+            name = (task / "comm").read_text(errors="replace").strip()
+            state = (task / "stat").read_text(errors="replace").rsplit(")", 1)[1].split()[0]
+            wchan = (task / "wchan").read_text(errors="replace").strip() or "-"
+        except (OSError, IndexError):
+            continue
+        lines.append(f"  {task.name} {name} {state} {wchan}\n")
+    return "".join(lines)
+
+
+def thread_stacks(gdb: str | None, session: int, binary: str) -> str:
+    """gdb's backtrace of every thread of the session's test process; without gdb, its threads' waits."""
     pid = binary_process(session, binary)
     if pid is None:
         return f"unit_split: no thread stacks: no process of {binary} is left\n"
+    if gdb is None:
+        return f"unit_split: threads of {pid} (no gdb: thread, name, state, kernel wait channel):\n{thread_waits(pid)}"
     try:
         r = subprocess.run([gdb, "-batch", "-nx", "-p", str(pid), "-ex", "thread apply all bt"],
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -355,11 +371,11 @@ def _exec_one(
     cmd: list[str],
     env: dict[str, str],
     timeout: float | None,
-    stacks: tuple[str, str] | None = None,
+    stacks: tuple[str | None, str] | None = None,
 ) -> tuple[int, str, float, bool]:
     """Runs one gtest shard capturing merged output; returns (returncode, output, elapsed_s, timed_out).
-    On a timeout, with stacks (gdb, binary), gdb's thread stacks of the binary's process follow the
-    output. (A file, not a pipe: a process the shard left behind holding it open delays nothing.)"""
+    On a timeout, with stacks (gdb or None, binary), the thread stacks of the binary's process follow
+    the output. (A file, not a pipe: a process the shard left behind holding it open delays nothing.)"""
     start = time.monotonic()
     with tempfile.TemporaryFile() as log:
         popen_kwargs: dict = {"stdout": log, "stderr": subprocess.STDOUT, "env": env}
@@ -438,9 +454,10 @@ def run_parallel_gtest(
         prefix_cmd.append(xvfb_script or str(REPO_ROOT / "tools/with-xvfb.sh"))
     prefix_cmd.extend(wrapper)
 
-    # the thread stacks of a process the timeout stops: gdb attaches to the binary's process
-    gdb = shutil.which("gdb") if timeout and sys.platform.startswith("linux") else None
-    stacks = (gdb, binary) if gdb else None
+    # the thread stacks of a process the timeout stops (Linux): gdb's, else each thread's wait from /proc
+    linux_timeout = bool(timeout) and sys.platform.startswith("linux")
+    gdb = shutil.which("gdb") if linux_timeout else None
+    stacks = (gdb, binary) if linux_timeout else None
     ptracer = [sys.executable, "-I", "-c", PTRACER_ANY] if gdb else []
 
     def make_cmd(flt: str, xml_path: Path) -> list[str]:
