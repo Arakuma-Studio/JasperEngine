@@ -809,7 +809,9 @@ TEST(AndroidMinSdk, AStoredLevelBelowTheFloorLoadsUnchangedAndBuildsAtTheFloor) 
     project.setSkipProjectLock(true);
     ASSERT_TRUE(project.loadProject(dir / "old", false));
     EXPECT_EQ(project.getAndroidProjectSettings().minSdk, 21u) << "loaded as stored";
-    EXPECT_EQ(Stream::encodeProject(&project)["android"]["minSdk"].as<unsigned int>(), 21u) << "saved as stored";
+    const YAML::Node saved = Stream::encodeProject(&project);
+    const YAML::Node savedAndroid = saved["android"];
+    EXPECT_EQ(savedAndroid && savedAndroid["minSdk"] ? savedAndroid["minSdk"].as<unsigned int>() : 0u, 21u) << "saved as stored";
 
     auto prepared = [&](ExportMode mode, BuildPlatform platform, std::vector<BuildWarning>& warnings) {
         Exporter exporter;
