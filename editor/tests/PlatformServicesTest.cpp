@@ -1007,14 +1007,14 @@ TEST(PresentationSettings, ProjectYamlRoundTripAndMigration) {
     {
         // an older project: the Android-only orientation and keepScreenOn
         Project project;
-        YAML::Node node = YAML::Load("android:\n  orientation: sensorLandscape\n  keepScreenOn: false\n  minSdk: 24\n");
+        YAML::Node node = YAML::Load("android:\n  orientation: sensorLandscape\n  keepScreenOn: false\n  minSdk: 26\n");
         Stream::decodeProject(&project, node, workspace);
         const PresentationSettings& presentation = project.getPresentationSettings();
         EXPECT_EQ(presentation.defaultOrientation, AUTO);
         EXPECT_EQ(presentation.allowedOrientations, platformServicesBits({LL, LR}));
         // dropped: builds always kept the screen on
         EXPECT_TRUE(presentation.keepScreenOn);
-        EXPECT_EQ(project.getAndroidProjectSettings().minSdk, 24u);
+        EXPECT_EQ(project.getAndroidProjectSettings().minSdk, 26u);
 
         const YAML::Node saved = Stream::encodeProject(&project);
         ASSERT_TRUE(saved["presentation"]);
