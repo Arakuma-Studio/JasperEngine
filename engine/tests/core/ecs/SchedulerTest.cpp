@@ -257,15 +257,27 @@ TEST(SchedulerTest, WaveRunsOnWorkers){
     std::set<std::thread::id> mainThreadRuns;
     std::atomic<int> concurrent{0};
     std::atomic<int> maxConcurrent{0};
+    // How fast a worker wakes is the machine's (several test processes share it): the caller could run
+    // the whole wave before one does. Each system holds until two threads have run one, so the wave
+    // is seen on two threads at once without depending on that wake.
+    jobs::Event twoThreads;
     for (int i = 0; i < 6; i++){
         scene.addSystemFunction(descriptor("Pooled" + std::to_string(i), {}, {}), [&](SystemContext&){
             const int now = ++concurrent;
             int seen = maxConcurrent.load();
             while (now > seen && !maxConcurrent.compare_exchange_weak(seen, now)){}
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                threads.insert(std::this_thread::get_id());
+                if (threads.size() >= 2)
+                    twoThreads.set();
+            }
+            if (!twoThreads.waitFor(30000.0)){
+                twoThreads.set();
+                ADD_FAILURE() << "one thread ran the wave's systems for 30 s";
+            }
             spinFor(std::chrono::microseconds(3000));
             --concurrent;
-            std::lock_guard<std::mutex> lock(mutex);
-            threads.insert(std::this_thread::get_id());
         });
     }
     scene.addSystemFunction(descriptor("OnMain", {}, {}, SystemResource::MainThread), [&](SystemContext&){
