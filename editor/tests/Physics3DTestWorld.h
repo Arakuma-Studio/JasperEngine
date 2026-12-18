@@ -84,6 +84,12 @@ namespace jasperengine::physics3dtest {
             physics()->setGravity3D(gravity);
         }
 
+        ~World3D() {
+            scenePtr.reset();
+            // the world's last step leaves its job envelopes queued: they end with it
+            PhysicsSystem::waitForPhysicsJobs();
+        }
+
         PhysicsSystem* physics() { return scene.getSystem<PhysicsSystem>().get(); }
 
         Entity entity(const Vector3& position, Entity parent = NULL_ENTITY, const Quaternion& rotation = Quaternion::IDENTITY) {

@@ -12,6 +12,7 @@ set(JASPER_TEST_SUPPORT_SOURCES
     GpuEnvironment.cpp
     ImageCompare.cpp
     LogCapture.cpp
+    PoolLeftovers.cpp
     TempDir.cpp
     TestPaths.cpp
     TestSystem.cpp

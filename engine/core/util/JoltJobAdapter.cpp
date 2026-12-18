@@ -22,6 +22,10 @@ JoltJobAdapter::~JoltJobAdapter(){
     envelopes.wait();
 }
 
+void JoltJobAdapter::waitForQueued(){
+    envelopes.wait();
+}
+
 int JoltJobAdapter::GetMaxConcurrency() const{
     // the workers and the thread that steps the world
     return jobs::system().getWorkerCount() + 1;

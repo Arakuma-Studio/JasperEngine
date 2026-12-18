@@ -25,6 +25,11 @@ namespace jasperengine {
         // job of this adapter and frees it through FreeJob
         ~JoltJobAdapter() override;
 
+        // Runs or waits for the envelopes still queued. A barrier's waiter runs most jobs itself,
+        // so a step returns with their envelopes queued, holding only a reference (tests: a world's
+        // last step ends with them)
+        void waitForQueued();
+
         int GetMaxConcurrency() const override;
         JobHandle CreateJob(const char* name, JPH::ColorArg color, const JobFunction& function, JPH::uint32 numDependencies = 0) override;
 

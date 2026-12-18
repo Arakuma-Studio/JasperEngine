@@ -869,6 +869,10 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
 - `TestSystem::get()`: the engine's `System` for tests; every log line is recorded.
 - `LogCapture` and `EXPECT_NO_ENGINE_ERRORS()`: assert on what the engine logged since the test
   (or the capture) started: `LogCapture log; ...; EXPECT_EQ(log.count(D_LOG_WARN, "missing"), 1u);`.
+- `PoolLeftoversCheck` (installed by `TestMain.cpp`): a test that ends with loads it added to
+  `TextureDataPool` (first loads, a finished one nobody claimed too, replacements, stopped loads,
+  Basis transcodes) or `SoundPool` fails, with what it left: a later test would count them as its
+  own. Wait for them and claim or remove them.
 - `TempDir`: a fresh directory under `<build>/test-tmp` for each test. The name ends in
   `<pid>-<n>` and includes `<Suite>.<Test>-` outside Windows. Set `JASPER_TEST_KEEP_TEMP=1` to
   keep the directory after it goes out of scope.

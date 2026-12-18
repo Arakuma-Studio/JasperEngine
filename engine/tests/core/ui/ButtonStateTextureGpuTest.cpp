@@ -77,7 +77,15 @@ namespace {
             Engine::setScene(&scene);
         }
 
-        void TearDown() override{ Engine::removeScene(&scene); }
+        void TearDown() override{
+            Engine::removeScene(&scene);
+            // a state texture asked for while its file still decoded leaves a finished load no Texture
+            // claims; the files go with the test's folder, so their pool entries go with the test
+            for (const std::string& path : {normalPath, disabledPath}){
+                if (!path.empty())
+                    TextureDataPool::remove(path);
+            }
+        }
 
         // a Sprite Swap Button over the centre, Normal red and Disabled green (a large Disabled
         // image when its decode must still run as its state comes)
