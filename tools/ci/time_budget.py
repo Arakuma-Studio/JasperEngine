@@ -16,8 +16,10 @@ JASPER_SLOW_BUILD, which builds a real game) take no cap: only an entry of their
 report counts them in a line. A shard that ran them (the nightly's) is loaded by them, so its other tests
 may take their cap times `tolerance` too. A shard whose own record (mcp-build-ids.txt: tools/mcp/harness.py
 graphics_record; `check` reads it when given) says its editors ran with glibc's heap checks
-(JASPER_MCP_HEAP_CHECK=1, the nightly's) judges no test: those cost per allocation, so no factor scales them,
-and PR and merge-queue shards judge the same tests at normal speed; the report counts them in that line.
+(JASPER_MCP_HEAP_CHECK=1, the nightly's) judges a test only where its timing is representative: those checks
+cost per allocation, so no factor scales a test PR and merge-queue shards run (they judge it at normal speed),
+and a nightly-only test is judged against its own entry alone (the entries were measured in the nightly with
+heap checks), none without one; no file is judged there. The report counts what took no cap in that line.
 tools/ci/report.py puts what is over in each lane's report and the PR comment, marked advisory: it never
 fails Check. Raising a budget is a reviewed change of the JSON with its reason (`allow`); `ratchet`
 lowers an entry whose test now measures under half of it, and drops it once it fits the cap.
@@ -48,9 +50,12 @@ SLOW_BUILD = "JASPER_SLOW_BUILD"
 # why an MCP test that ran takes no cap: PR and merge-queue shards never run it (the nightly does)
 NOT_JUDGED = {"not_in_ci": "of files outside the CI suite (no `CI = True`)",
               "slow_build": "that build a real game (`JASPER_SLOW_BUILD=1`)"}
-# why a shard's tests all take no cap: its editors ran with glibc's heap checks, which its record says
+# why a test took no cap on a shard whose record says its editors ran with glibc's heap checks: PR and
+# merge-queue shards run it, or it is nightly-only with no entry of its own (the caps assume no heap checks)
 HEAP_CHECK = "heap_check"
 HEAP_CHECK_WHY = "heap checks on: `JASPER_MCP_HEAP_CHECK=1`, judged on PR/queue shards"
+HEAP_NO_ENTRY = "heap_no_entry"
+HEAP_NO_ENTRY_WHY = "heap checks on, nightly-only: no budget entry"
 HEAP_CHECK_LINE = "heap check: "    # (tools/mcp/harness.py graphics_record, in the shard's mcp-build-ids.txt)
 
 
@@ -269,7 +274,7 @@ def complete_run(command: str) -> bool:
 
 def _not_judged_counts(tests: dict[str, float], exempt: dict[str, str]) -> dict[str, dict]:
     counts: dict[str, dict] = {}
-    for key in (*NOT_JUDGED, HEAP_CHECK):
+    for key in (*NOT_JUDGED, HEAP_CHECK, HEAP_NO_ENTRY):
         names = [name for name, why in exempt.items() if why == key]
         if names:
             counts[key] = {"tests": len(names), "seconds": int(round(sum(tests[name] for name in names)))}
@@ -278,13 +283,24 @@ def _not_judged_counts(tests: dict[str, float], exempt: dict[str, str]) -> dict[
 
 def judge(budget: dict, suite: str, tests: dict[str, float], files: list[Path],
           tests_dir: Path | None = None) -> tuple[list[dict], dict[str, str]]:
-    """check's findings and the tests that took no cap ({test: NOT_JUDGED key or HEAP_CHECK}): every test
-    of a shard whose record says heap checks were on"""
+    """check's findings and the tests that took no cap ({test: NOT_JUDGED key, HEAP_CHECK or HEAP_NO_ENTRY}).
+    On a shard whose record says heap checks were on only a nightly-only test with an entry of its own is
+    judged, against that entry."""
     if suite != "mcp":
         return check(budget, suite, tests), {}
-    if heap_checked(files):
-        return [], dict.fromkeys(tests, HEAP_CHECK)
     exempt = not_judged(tests, tests_dir)
+    if heap_checked(files):
+        tolerance = float(budget.get("tolerance", 1.5))
+        found, heap = [], {}
+        for name, seconds in tests.items():
+            limit, recorded = _limit(budget, "tests", suite, name, "test_cap")
+            if name not in exempt:
+                heap[name] = HEAP_CHECK
+            elif not recorded:
+                heap[name] = HEAP_NO_ENTRY
+            elif _over(seconds, limit, True, tolerance):
+                found.append({"kind": "test", "name": name, "seconds": round(seconds, 1), "budget": limit})
+        return sorted(found, key=lambda f: -f["seconds"]), heap
     return check(budget, suite, tests, exempt, loaded=bool(exempt)), exempt
 
 
@@ -323,11 +339,13 @@ def render(findings: list[dict], suite: str) -> list[str]:
 
 
 def render_not_judged(counts: dict[str, dict]) -> str:
-    """The line that says what took no cap, and why ({NOT_JUDGED key or HEAP_CHECK: {tests, seconds}}, lanes added up)"""
+    """The line that says what took no cap, and why ({NOT_JUDGED key, HEAP_CHECK or HEAP_NO_ENTRY: {tests, seconds}},
+    lanes added up)"""
     def count(key: str) -> str:
         return f"{counts[key]['tests']} tests ({counts[key]['seconds']:,.0f} s)"
 
-    groups = [f"{count(HEAP_CHECK)} of shards with {HEAP_CHECK_WHY}"] if counts.get(HEAP_CHECK, {}).get("tests") else []
+    groups = [f"{count(key)} of shards with {why}" for key, why in ((HEAP_CHECK, HEAP_CHECK_WHY), (HEAP_NO_ENTRY, HEAP_NO_ENTRY_WHY))
+              if counts.get(key, {}).get("tests")]
     parts = [f"{count(key)} {why}" for key, why in NOT_JUDGED.items() if counts.get(key, {}).get("tests")]
     if parts:
         groups.append(" and ".join(parts) + ". PR and merge-queue shards never run them; an entry in "

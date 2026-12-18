@@ -330,9 +330,10 @@ class Nightly1208(unittest.TestCase):
 
 
 class HeapCheckShard(unittest.TestCase):
-    """A shard whose own record says its editors ran with glibc's heap checks (the nightly's) judges none of its
-    tests: test_check_pixel_art.py::test_cost took 288 s there against 28 s at normal speed, a cost per
-    allocation no tolerance fits; PR and merge-queue shards judge it at normal speed"""
+    """A shard whose own record says its editors ran with glibc's heap checks (the nightly's) judges none of the
+    tests PR and merge-queue shards run: test_check_pixel_art.py::test_cost took 288 s there against 28 s at
+    normal speed, a cost per allocation no tolerance fits, and those shards judge it at normal speed. A
+    nightly-only test is judged there against its own entry only."""
 
     COST = "test_check_pixel_art.py::test_cost"
     # (the committed entry when nightly 49708683653 flagged the test at 159 s: 75 s, times the tolerance)
@@ -381,6 +382,38 @@ class HeapCheckShard(unittest.TestCase):
         r = check(self.results / "mcp.json")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn(self.COST, r.stdout)
+
+    def nightly_only(self, golden: float, player: float) -> dict:
+        """The fixture's shard with two tests PR and merge-queue shards never run added: a file outside the CI
+        suite and a game build: its lane summary under a budget"""
+        tests = test_files(self.tmp / "tests", {
+            "test_long.py": 'CI_EXCLUDED = "long-running; in the nightly"\n\nasync def test_golden(ed):\n    pass\n',
+            "test_export.py": 'import os\n\nCI = True\n\nasync def test_player(ed):\n'
+                              '    if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):\n        return\n'})
+        results = json.loads((self.results / "mcp.json").read_text())
+        results["results"] += [{"name": "test_long.py::test_golden", "status": "pass", "seconds": golden},
+                               {"name": "test_export.py::test_player", "status": "pass", "seconds": player}]
+        (self.results / "mcp.json").write_text(json.dumps(results))
+        return lambda budget: ttb.lane_summary("mcp-8", sorted(self.results.iterdir()), self.COMMAND, budget, tests)
+
+    def test_a_nightly_only_test_is_judged_against_its_own_entry(self):
+        # (the entries were measured in the nightly, with heap checks: an entry's tolerance holds there)
+        summary = self.nightly_only(golden=900.0, player=500.0)
+        budget = json.loads(json.dumps(self.BUDGET))
+        budget["tests"]["mcp"].update({"test_long.py::test_golden": {"seconds": 400, "reason": "nightly"},
+                                       "test_export.py::test_player": {"seconds": 300, "reason": "nightly"}})
+        over = summary(budget)
+        self.assertEqual([(f["name"], f["seconds"], f["budget"]) for f in over["over"]], [("test_long.py::test_golden", 900.0, 400)])
+        self.assertEqual(over["not_judged"], {"heap_check": {"tests": 11, "seconds": 319}})
+
+    def test_a_nightly_only_test_without_an_entry_is_not_judged_and_says_why(self):
+        summary = self.nightly_only(golden=900.0, player=500.0)(self.BUDGET)
+        self.assertEqual(summary["over"], [])
+        self.assertEqual(summary["not_judged"], {"heap_check": {"tests": 11, "seconds": 319},
+                                                 "heap_no_entry": {"tests": 2, "seconds": 1400}})
+        self.assertEqual(ttb.render_not_judged(summary["not_judged"]),
+                         f"Not judged against the caps: {self.WHY}; 2 tests (1,400 s) of shards with heap checks on, "
+                         "nightly-only: no budget entry.")
 
     def test_the_report_lists_them_as_not_judged_and_the_section_has_no_finding(self):
         def rendered() -> str:
