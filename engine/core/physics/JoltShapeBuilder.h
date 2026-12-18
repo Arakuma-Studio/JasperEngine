@@ -86,6 +86,8 @@ namespace jasperengine {
         // malloc instead of aborting.
         static JPH::TempAllocator& sharedPhysicsTempAllocator();
         static JPH::JobSystem& sharedPhysicsJobSystem();
+        // The shared job system once a world made it, else null (never makes it)
+        static JPH::JobSystem* existingPhysicsJobSystem();
         // A job system that runs every job on the thread updating the world: for a step whose
         // callbacks must answer on it (a Lua shouldCollide3D runs on the Lua thread only)
         static JPH::JobSystem& callingThreadPhysicsJobSystem();
