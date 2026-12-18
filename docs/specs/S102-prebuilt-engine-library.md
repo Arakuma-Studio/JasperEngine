@@ -815,10 +815,13 @@ with measurements.
   Project Settings > Android > Min SDK refuses less; a project that stores less loads unchanged and builds at 24 with
   `W-ANDROID-MIN-SDK`), and a 32-bit archive of android-24 or higher links into a game of its level or higher. That
   holds because bionic (NDK r28c) declares the large-file functions under `_FILE_OFFSET_BITS=64` (fseeko, ftello,
-  fgetpos, fsetpos, funopen as their `*64` names) behind one availability guard, 24, and every other
+  fgetpos, fsetpos, funopen, lockf as their `*64` names) behind one availability guard, 24, and every other
   `__USE_FILE_OFFSET64` declaration (lseek, pread, pwrite, truncate, ftruncate, mmap, sendfile) at every level, and
-  `off_t` is 64-bit at every level: from 24 the 32-bit headers change with the level only as the 64-bit ones do. A
-  32-bit archive below 24 (an older release's) still matches only its own level.
+  `off_t` is 64-bit at every level. Measured: the off_t, off64_t and fpos_t declarations of stdio.h, unistd.h,
+  fcntl.h, sys/mman.h, sys/sendfile.h, sys/types.h, sys/stat.h and stdlib.h, preprocessed for armeabi-v7a and x86 at
+  levels 21 to 35, are the same at 21, 22 and 23; 24 adds those nine; from 24 on a level adds only functions it
+  introduces (sync_file_range at 26, copy_file_range at 34), the same two arm64-v8a adds. A 32-bit archive below 24
+  (an older release's) still matches only its own level.
 - **(u) A release build says what the prebuilt library costs, and the nightly holds that cost.** (m)'s size cost reached a
   game port: on the same commit (nightly-20261215, arm64-v8a, their measurement) its library was 79,691,936 bytes linked
   against the full archive, 73,896,584 compiled locally with the archive's 16 modules, 70,437,504 with its own 14. Ours, the
