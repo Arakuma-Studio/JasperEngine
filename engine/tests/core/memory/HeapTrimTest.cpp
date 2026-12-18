@@ -10,6 +10,8 @@
 #include "support/AsyncReceipts.h"
 #include "support/JobsTestUtil.h"
 
+#include "HeapTrimWait.h"
+
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -124,6 +126,25 @@ TEST(HeapTrim, RequestsMerge) {
     const uint64_t before = memory::heapTrimCount();
     memory::requestHeapTrim();
     EXPECT_EQ(memory::heapTrimCount(), before) << "no trim where the allocator cannot";
+#endif
+}
+
+// The end of each test waits for the trim its loads asked for (HeapTrimWait): a held trim keeps it
+// pending past the bound, released it ends
+TEST(HeapTrim, TheEndOfATestWaitsForThePendingTrim) {
+    ASSERT_TRUE(test::waitForHeapTrim(10.0)) << "an earlier test left a trim";
+#if HEAP_TRIM_TEST_SUPPORTED
+    struct Release {
+        ~Release() { memory::setHeapTrimHeldForTesting(false); }
+    } release;
+    memory::setHeapTrimHeldForTesting(true);
+    memory::requestHeapTrim();
+    EXPECT_FALSE(test::waitForHeapTrim(0.05)) << "the held trim is still pending at the bound";
+    memory::setHeapTrimHeldForTesting(false);
+    EXPECT_TRUE(test::waitForHeapTrim(10.0)) << "released, it ends";
+#else
+    memory::requestHeapTrim();
+    EXPECT_TRUE(test::waitForHeapTrim(0.0)) << "no trim where the allocator cannot: nothing to wait for";
 #endif
 }
 
