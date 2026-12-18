@@ -872,6 +872,10 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
 - `PhysicsJobsWait` (installed by `TestMain.cpp`): each test ends with the Jolt job envelopes its 3D
   worlds' steps left queued (`PhysicsSystem::waitForPhysicsJobs`; nothing before a world made the shared
   job system); one left after 10 s fails the test.
+- `HeapTrimWait` (installed by `TestMain.cpp`): each test ends with the heap trim its scene loads asked
+  for (`test::waitForHeapTrim`, unit-test trees); one pending after 10 s fails the test. In the editor
+  suite, `editor::test::waitForBackgroundReleases` does the same for what the test handed to
+  `BackgroundRelease`.
 - `PoolLeftoversCheck` (installed by `TestMain.cpp`): a test that ends with loads it added to
   `TextureDataPool` (first loads, a finished one nobody claimed too, replacements, stopped loads,
   Basis transcodes) or `SoundPool` fails, with what it left: a later test would count them as its
