@@ -75,11 +75,6 @@ NOT_OBJECTS = re.compile(r"(^|/)(stats|ccache\.conf|CACHEDIR\.TAG)$|\.lock$|(^|/
 WARM_SHARE = 10            # a part that compiled under 1/10 of its objects was warm
 RUN_RE = re.compile(r"^\[ RUN      \] (\S+)", re.M)
 GDB_SECONDS = 120          # gdb's limit for a stopped process's thread stacks
-# Runs the test binary (exec: the same process) after allowing any process to ptrace it (PR_SET_PTRACER,
-# PR_SET_PTRACER_ANY): Yama's ptrace_scope 1, Ubuntu's default, lets only an ancestor attach, and gdb is
-# not one. The allowance outlives the exec and changes nothing else
-PTRACER_ANY = ("import ctypes, os, sys; ctypes.CDLL(None).prctl(0x59616d61, ctypes.c_ulong(-1), 0, 0, 0); "
-               "os.execvp(sys.argv[1], sys.argv[1:])")
 NOT_STARTED = ("queued", "waiting", "pending", "requested")
 
 
@@ -458,10 +453,9 @@ def run_parallel_gtest(
     linux_timeout = bool(timeout) and sys.platform.startswith("linux")
     gdb = shutil.which("gdb") if linux_timeout else None
     stacks = (gdb, binary) if linux_timeout else None
-    ptracer = [sys.executable, "-I", "-c", PTRACER_ANY] if gdb else []
 
     def make_cmd(flt: str, xml_path: Path) -> list[str]:
-        return [*prefix_cmd, *ptracer, binary, f"--gtest_output=xml:{xml_path}", *rest, f"--gtest_filter={flt}"]
+        return [*prefix_cmd, binary, f"--gtest_output=xml:{xml_path}", *rest, f"--gtest_filter={flt}"]
 
     def report(title: str, rc: int, out: str, elapsed: float, timed_out: bool) -> int:
         print(f"=== unit_split {title} ({elapsed:.1f}s, exit {rc}) ===", flush=True)
