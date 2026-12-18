@@ -119,8 +119,11 @@ SHARD_SETUP_SECONDS = 240.0
 HOSTED_SHARD_MIN_SAVE_SECONDS = 25.0  # free ubuntu-latest shards run in parallel (~74s setup); worth adding while cutting >=25s wall time
 HOSTED_MCP_SPEED = 1.6      # ubuntu-latest per-worker time relative to Namespace 4x8/8x16 (ci-timings.json)
 SHARD_WORKERS = 2           # tools/ci/mcp_shard.sh runs -j 2 on a 4-vCPU ubuntu-latest runner
-SHARD_WORKERS_MQ = 4        # Namespace 8x16 MCP shards run -j 4
-MCP_NAMESPACE_SHARDS = 4    # shards 1..4 run on Namespace 8x16 (-j 4); shards 5..20 overflow to free ubuntu-latest (-j 2)
+# Namespace 8x16 MCP shards run -j 2: at -j 4 each test took ~1.5x as long (4 editors on 8 vCPU; queue runs
+# 50047852296 at -j 2 and 50146986895 at -j 4, the hosted shards' 1.06x as the control), and the lane waits on
+# its longest chunk, which only a Namespace shard runs at speed 1 (simulated: 14.4 min at -j 2, 17.4 at -j 4)
+SHARD_WORKERS_MQ = 2
+MCP_NAMESPACE_SHARDS = 4    # shards 1..4 run on Namespace 8x16 (-j 2); shards 5..20 overflow to free ubuntu-latest (-j 2)
 MCP_HOSTED_SHARDS = 16      # up to 16 free GitHub-hosted ubuntu-latest shards alongside Namespace (or standalone in advisory)
 CHUNK_SECONDS = 600.0       # an independent file's chunks (shard.py plan --chunk-seconds)
 COMMITTED_TIMINGS = "tools/mcp/ci-timings.json"
@@ -370,7 +373,7 @@ def list_tests(root: Path, files: list[str]) -> tuple[list[str] | None, str]:
 def mcp_shard_spec(k: int, *, hybrid: bool = False, hosted_only: bool = False,
                    workers: int = SHARD_WORKERS, ns_workers: int = SHARD_WORKERS_MQ,
                    ns_speed: float = 1.0, hosted_speed: float = HOSTED_MCP_SPEED) -> str:
-    """shard.py --shard spec for 1-based shard k: hybrid mixes fast Namespace 8x16 (-j 4) shards 1..4
+    """shard.py --shard spec for 1-based shard k: hybrid mixes fast Namespace 8x16 (-j 2) shards 1..4
     with free GitHub-hosted ubuntu-latest (-j 2, speed=1.6) overflow shards 5..20 so all shards finish
     at the same wall-clock time."""
     if hybrid:
@@ -1515,7 +1518,7 @@ NAMESPACE_FORCE = "namespace"
 HOSTED_PREFERRED_JOBS = ("lint", "website")
 # vCPU x GB by job (a matrix job by its lane's prefix), else its OS's default. Memory is what the plan's
 # concurrency runs out of (Linux 320 GB, Windows 160, macOS 112), so no Linux or Windows CI job gets more
-# than 16 GB (8x16), nor macOS more than 14 (8x14). merge_group MCP shards run on 8x16 with -j 4 (4 editors
+# than 16 GB (8x16), nor macOS more than 14 (8x14). merge_group MCP shards run on 8x16 with -j 2 (2 editors
 # per shard); PR and advisory MCP shards stay on GitHub-hosted ubuntu-latest (-j 2). Nightly TSan runs on
 # 16x32 with UNIT_PARALLEL=2 (safe at 03:17 UTC when CI is idle).
 NAMESPACE_SHAPES = {"lint": "4x8", "website": "2x4", "linux": "8x16", "unit-": "8x16", "asan-core": "8x16", "asan-editor": "8x16",
@@ -1729,7 +1732,7 @@ def namespace_eligible(job: str, trigger: str, event: str = "") -> bool:
     """Jobs routed to Namespace when NAMESPACE_RUNNERS is on: lint and website stay on free
     ubuntu-latest (no ccache benefit); advisory/schedule MCP shards stay on free ubuntu-latest;
     PR/merge_group/full MCP shards use a hybrid pool: shards 1..MCP_NAMESPACE_SHARDS on Namespace
-    8x16 (-j 4) and overflow shards 5..20 on free GitHub-hosted ubuntu-latest (-j 2)."""
+    8x16 (-j 2) and overflow shards 5..20 on free GitHub-hosted ubuntu-latest (-j 2)."""
     if job in HOSTED_PREFERRED_JOBS:
         return False
     if job.startswith("mcp-"):
