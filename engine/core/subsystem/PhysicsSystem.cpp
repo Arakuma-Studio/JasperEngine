@@ -5595,8 +5595,12 @@ void PhysicsSystem::setSimulationFrozen3D(Entity, bool){
 }
 #endif
 
-void PhysicsSystem::waitForPhysicsJobs(){
+bool PhysicsSystem::waitForPhysicsJobs(double timeoutSeconds){
 #if defined(JASPERENGINE_PHYSICS_3D) && !defined(JE_JOLT_OWN_POOL)
-    static_cast<JoltJobAdapter&>(JoltShapeBuilder::sharedPhysicsJobSystem()).waitForQueued();
+    JPH::JobSystem* shared = JoltShapeBuilder::existingPhysicsJobSystem();
+    return !shared || static_cast<JoltJobAdapter*>(shared)->waitForQueued(timeoutSeconds);
+#else
+    (void)timeoutSeconds;
+    return true;
 #endif
 }
