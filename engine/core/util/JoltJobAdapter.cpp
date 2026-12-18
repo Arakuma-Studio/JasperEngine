@@ -22,8 +22,15 @@ JoltJobAdapter::~JoltJobAdapter(){
     envelopes.wait();
 }
 
-void JoltJobAdapter::waitForQueued(){
-    envelopes.wait();
+bool JoltJobAdapter::waitForQueued(double timeoutSeconds){
+    // the workers run them, visits and all: a wait that helped would leave the visits queued
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(timeoutSeconds);
+    while (!envelopes.isZero()){
+        if (std::chrono::steady_clock::now() >= deadline)
+            return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
 }
 
 int JoltJobAdapter::GetMaxConcurrency() const{

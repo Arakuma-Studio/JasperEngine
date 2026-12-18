@@ -7,6 +7,8 @@
 #ifdef JASPERENGINE_PHYSICS_3D
 
 #include "jobs/JobSystem.h"
+#include "physics/JoltShapeBuilder.h"
+#include "subsystem/PhysicsSystem.h"
 #include "util/JoltJobAdapter.h"
 
 #include "Jolt/Jolt.h"
@@ -198,6 +200,55 @@ TEST(JobsJolt, DestroyingTheAdapterWaitsForItsQueuedJobs){
         ASSERT_TRUE(ranOnWorker);
     }
     EXPECT_EQ(ran.load(), 1);
+}
+
+// What the test binaries' end of each test waits for (PhysicsJobsWait): the envelopes a step left
+// on the shared adapter, bounded. Held workers keep one queued: the wait gives up at its bound;
+// released, it ends once they ran it
+TEST(JobsJolt, TheSharedAdaptersQueuedJobsAreWaitedForWithABound){
+    using namespace jasperengine;
+#ifndef JE_JOLT_OWN_POOL
+    ensureJolt();
+    jobs::JobSystem& system = jobs::system();
+    const int workers = system.getWorkerCount();
+    ASSERT_GT(workers, 0);
+    ASSERT_TRUE(PhysicsSystem::waitForPhysicsJobs(10.0)) << "an earlier test left physics jobs";
+
+    std::atomic<int> started{0};
+    jobs::Event occupied, release;
+    std::vector<jobs::Task<void>> blockers;
+    for (int i = 0; i < workers; i++){
+        blockers.push_back(system.submit([&]{
+            if (++started == workers) occupied.set();
+            release.wait();
+        }, {jobs::Lane::High, jobs::GateClass::Default, "blocker"}));
+    }
+    if (!occupied.waitFor(10000.0)){
+        release.set();
+        for (auto& blocker : blockers) blocker.wait();
+        FAIL() << "the worker pool never filled";
+    }
+
+    auto& adapter = static_cast<JoltJobAdapter&>(JoltShapeBuilder::sharedPhysicsJobSystem());
+    std::atomic<int> ran{0};
+    JPH::JobSystem::Barrier* barrier = adapter.CreateBarrier();
+    {
+        JPH::JobHandle handle = adapter.CreateJob("test", JPH::Color::sRed, [&]{ ran++; });
+        barrier->AddJob(handle);
+    }
+    adapter.WaitForJobs(barrier);
+    adapter.DestroyBarrier(barrier);
+    EXPECT_EQ(ran.load(), 1) << "the barrier's waiter ran it";
+    EXPECT_FALSE(PhysicsSystem::waitForPhysicsJobs(0.05)) << "its envelope waits behind the held workers";
+
+    release.set();
+    for (auto& blocker : blockers)
+        blocker.wait();
+    EXPECT_TRUE(PhysicsSystem::waitForPhysicsJobs(10.0)) << "the workers ran the envelope";
+    EXPECT_EQ(ran.load(), 1);
+#else
+    GTEST_SKIP() << "JE_JOLT_OWN_POOL: Jolt's own pool, no envelopes";
+#endif
 }
 
 }  // namespace JoltAdapterTest_cpp
