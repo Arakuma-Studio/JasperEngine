@@ -4,6 +4,7 @@
 // Which method a build uses (docs/specs/S30-shipping.md R5, AC3): a prebuilt player unless the
 // project needs native code, each reason named.
 
+#include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
 
 #include "Exporter.h"
@@ -15,7 +16,10 @@
 #include "platform/IosProject.h"
 #include "players/PlayerRuntimes.h"
 #include "Scene.h"
+#include "Stream.h"
+#include "buildprofile/BuildProfile.h"
 #include "component/MeshComponent.h"
+#include "settings/SettingsRegistry.h"
 #include "util/Sha256.h"
 #include "util/ZipArchive.h"
 
@@ -788,6 +792,67 @@ TEST(AndroidPackage, DeclaresTheExportsCleartextPolicy) {
     }
     // compiled with the package's other resources, though the project has no icon of its own
     EXPECT_NE(android.tools().find("compile --dir " + (android.package.workDir / "res").string()), std::string::npos) << android.tools();
+}
+
+// Android builds declare API level 24 or higher (AndroidProjectSettings::MIN_SDK_FLOOR: the prebuilt engine libraries are
+// built for it). A project of an older editor that stores a lower Min SDK loads and saves it unchanged, and an Android
+// build (and a source export, which writes the Android Studio project) declares 24 with W-ANDROID-MIN-SDK; a desktop
+// build says nothing; Min SDK refuses a lower value, but an older Build Profile's override still builds (red before: 21
+// was the default, stored 21 built at 21 with no warning, and the row took 1)
+TEST(AndroidMinSdk, AStoredLevelBelowTheFloorLoadsUnchangedAndBuildsAtTheFloor) {
+    EXPECT_EQ(AndroidProjectSettings().minSdk, 24u);
+    EXPECT_EQ(androidnative::Configure().minSdk, 24u);
+    TestTempDir dir("android-min-sdk");
+    fs::create_directories(dir / "old" / "assets");
+    std::ofstream(dir / "old" / "project.yaml") << "name: Old\nassetsDir: assets\nandroid:\n  minSdk: 21\n  targetSdk: 30\n";
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir / "old", false));
+    EXPECT_EQ(project.getAndroidProjectSettings().minSdk, 21u) << "loaded as stored";
+    EXPECT_EQ(Stream::encodeProject(&project)["android"]["minSdk"].as<unsigned int>(), 21u) << "saved as stored";
+
+    auto prepared = [&](ExportMode mode, BuildPlatform platform, std::vector<BuildWarning>& warnings) {
+        Exporter exporter;
+        return ExporterTestAccess::preparedAndroidMinSdk(exporter, &project, mode, platform, warnings);
+    };
+    auto onlyMinSdkWarning = [](const std::vector<BuildWarning>& warnings) {
+        ASSERT_EQ(warnings.size(), 1u);
+        EXPECT_EQ(warnings[0].code, "W-ANDROID-MIN-SDK");
+        EXPECT_NE(warnings[0].message.find("Min SDK is 21"), std::string::npos) << warnings[0].message;
+        EXPECT_NE(warnings[0].message.find("set Min SDK to 24 or higher"), std::string::npos) << warnings[0].message;
+    };
+    std::vector<BuildWarning> warnings;
+    EXPECT_EQ(prepared(ExportMode::Player, BuildPlatform::Android, warnings), 24u);
+    onlyMinSdkWarning(warnings);
+    EXPECT_EQ(prepared(ExportMode::SourceCode, BuildPlatform::Linux, warnings), 24u);
+    onlyMinSdkWarning(warnings);
+    prepared(ExportMode::Player, BuildPlatform::Linux, warnings);
+    EXPECT_TRUE(warnings.empty()) << "a desktop build declares no Android level";
+    EXPECT_EQ(project.getAndroidProjectSettings().minSdk, 21u) << "a build never writes the project's own value";
+    EXPECT_EQ(project.getAndroidProjectSettings().targetSdk, 30u);
+
+    const SettingRow* row = SettingsRegistry::get().find("android.min_sdk");
+    ASSERT_NE(row, nullptr);
+    SettingsContext ctx;
+    ctx.projectPtr = &project;
+    std::string error;
+    EXPECT_FALSE(row->set(ctx, mcp::Json(21), true, error));
+    EXPECT_EQ(error, "must be between 24 and 100");
+    EXPECT_EQ(project.getAndroidProjectSettings().minSdk, 21u) << "a refused value changes nothing";
+    ASSERT_TRUE(row->set(ctx, mcp::Json(26), true, error)) << error;
+    EXPECT_EQ(prepared(ExportMode::Player, BuildPlatform::Android, warnings), 26u);
+    EXPECT_TRUE(warnings.empty());
+
+    // an older editor's Build Profile overriding Min SDK below the floor still resolves, and builds at the floor
+    BuildProfile profile;
+    profile.name = "OldPhones";
+    profile.platform = BuildPlatform::Android;
+    profile.overrides["android.min_sdk"] = 21;
+    std::vector<BuildWarning> profileWarnings;
+    const std::shared_ptr<Project> snapshot = resolveBuildSettings(project, &profile, profileWarnings, error);
+    ASSERT_TRUE(snapshot) << error;
+    EXPECT_EQ(snapshot->getAndroidProjectSettings().minSdk, 21u);
+    EXPECT_EQ(project.getAndroidProjectSettings().minSdk, 26u);
 }
 
 // what Google Play refuses, said by a release build (red before: both built without a word): a target

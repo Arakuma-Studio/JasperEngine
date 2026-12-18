@@ -789,11 +789,15 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
         if (result.contains("next")) next = next.empty() ? result["next"].get<std::string>() : next + "; " + result["next"].get<std::string>();
         if (!budgetNext.empty()) next = next.empty() ? budgetNext : next + "; " + budgetNext;
         for (const BuildWarning& warning : r.result.warnings) {
-            if (warning.code != "W-SCRIPT-SHADER-VARIANTS") continue;
-            const std::string shaders = "W-SCRIPT-SHADER-VARIANTS: set_project_settings graphics.runtime_shaders true, or edit_build_shaders "
-                                        "add the keys, or play the scenes that make the objects and stop (Stop adds their variants to "
-                                        "ShaderWarmup.json); then build again";
-            next = next.empty() ? shaders : next + "; " + shaders;
+            std::string hint;
+            if (warning.code == "W-SCRIPT-SHADER-VARIANTS")
+                hint = "W-SCRIPT-SHADER-VARIANTS: set_project_settings graphics.runtime_shaders true, or edit_build_shaders "
+                       "add the keys, or play the scenes that make the objects and stop (Stop adds their variants to "
+                       "ShaderWarmup.json); then build again";
+            else if (warning.code == "W-ANDROID-MIN-SDK")
+                hint = "W-ANDROID-MIN-SDK: set_project_settings android.min_sdk " + std::to_string(AndroidProjectSettings::MIN_SDK_FLOOR) +
+                       " or higher";
+            if (!hint.empty()) next = next.empty() ? hint : next + "; " + hint;
         }
         if (!next.empty()) result["next"] = next;
         r.job->succeed(message, result);

@@ -8,7 +8,7 @@
 // pack entries, files still downloading); below it the extractor takes a file descriptor (a user
 // file, or an uncompressed APK asset through AAsset_openFileDescriptor64; the exporter keeps
 // .mp4/.m4v/.mov/.webm uncompressed), else the bytes are extracted once to the cache. The API 28
-// functions are looked up with dlsym so the minSdk 21 build links. Vendor-tiled output formats
+// functions are looked up with dlsym so the minSdk 24 build links. Vendor-tiled output formats
 // are retried with Android's software decoder. Audio: a second extractor and codec (PCM16 or
 // float out), resampled to 48 kHz stereo.
 

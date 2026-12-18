@@ -83,7 +83,7 @@ void ExportWindow::pollRunDevices(bool force) {
     m_lastDeviceProbe = now;
     m_deviceProbe = std::make_unique<DeviceProbe>();
     m_deviceProbe->platform = platform;
-    const unsigned int minSdk = m_project ? m_project->getAndroidProjectSettings().minSdk : 0;
+    const unsigned int minSdk = m_project ? std::max(m_project->getAndroidProjectSettings().minSdk, AndroidProjectSettings::MIN_SDK_FLOOR) : 0;
     DeviceProbe* probe = m_deviceProbe.get();
     probe->thread = jasperengine::thread::spawnNamed("je-device-probe", [probe, platform, minSdk]() {
         probe->devices = platform::probeDevices(platform, minSdk);

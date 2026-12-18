@@ -808,6 +808,17 @@ with measurements.
   line). 32-bit ABIs stay exact: below API 24 bionic's large-file declarations, which lua, basisu and tinyxml2 compile
   against, change with the level. Apple's `toolchain-target Darwin|iOS <deployment target>` stays exact: the engine's
   CMake sets the deployment target itself (12.0, 15.0), so a game's configure never differs there.
+- **(v) Android builds declare minSdk 24, and a 32-bit archive fits from there (owner's decision).** With (t), a minSdk
+  24 game still built the whole engine for armeabi-v7a (a game port: 2,268 steps, 529 s, a 6.6 GiB tree, against 16
+  steps and 14 s for arm64-v8a and x86_64), because the android-21 armv7 archive matches only its own level. So the
+  player, its archives and every Android build declare API level 24 or higher (`AndroidProjectSettings::MIN_SDK_FLOOR`;
+  Project Settings > Android > Min SDK refuses less; a project that stores less loads unchanged and builds at 24 with
+  `W-ANDROID-MIN-SDK`), and a 32-bit archive of android-24 or higher links into a game of its level or higher. That
+  holds because bionic (NDK r28c) declares the large-file functions under `_FILE_OFFSET_BITS=64` (fseeko, ftello,
+  fgetpos, fsetpos, funopen as their `*64` names) behind one availability guard, 24, and every other
+  `__USE_FILE_OFFSET64` declaration (lseek, pread, pwrite, truncate, ftruncate, mmap, sendfile) at every level, and
+  `off_t` is 64-bit at every level: from 24 the 32-bit headers change with the level only as the 64-bit ones do. A
+  32-bit archive below 24 (an older release's) still matches only its own level.
 - **(u) A release build says what the prebuilt library costs, and the nightly holds that cost.** (m)'s size cost reached a
   game port: on the same commit (nightly-20261215, arm64-v8a, their measurement) its library was 79,691,936 bytes linked
   against the full archive, 73,896,584 compiled locally with the archive's 16 modules, 70,437,504 with its own 14. Ours, the

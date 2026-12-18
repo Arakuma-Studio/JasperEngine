@@ -373,12 +373,12 @@ bool NativeExportAndroid::write(const fs::path& workspaceDir, const fs::path& ex
     {
         const fs::path path = workspaceDir / "jasperbridge" / "build.gradle";
         std::string gradle;
-        if (!readText(path, gradle) || gradle.find("compileSdk 36") == std::string::npos || gradle.find("minSdkVersion 21") == std::string::npos){
-            error = "Incompatible Android Gradle export template: jasperbridge/build.gradle is missing or has no compileSdk 36 / minSdkVersion 21";
+        if (!readText(path, gradle) || gradle.find("compileSdk 36") == std::string::npos || gradle.find("minSdkVersion 24") == std::string::npos){
+            error = "Incompatible Android Gradle export template: jasperbridge/build.gradle is missing or has no compileSdk 36 / minSdkVersion 24";
             return false;
         }
         replaceFirst(gradle, "compileSdk 36", "compileSdk " + compileSdk);
-        replaceFirst(gradle, "minSdkVersion 21", "minSdkVersion " + minSdk);
+        replaceFirst(gradle, "minSdkVersion 24", "minSdkVersion " + minSdk);
         FileUtils::writeIfChanged(path, gradle);
     }
 

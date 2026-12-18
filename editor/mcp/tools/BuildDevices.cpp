@@ -174,7 +174,7 @@ void builddevice::resolve(const CallPtr& call, Project* project, const ExportCon
                    buildPlatformName(hostBuildPlatform()) + ", android, ios or web.");
         return;
     }
-    const unsigned int minSdk = project->getAndroidProjectSettings().minSdk;
+    const unsigned int minSdk = std::max(project->getAndroidProjectSettings().minSdk, AndroidProjectSettings::MIN_SDK_FLOOR);
     struct Probe {
         std::atomic<bool> done{false};
         std::vector<RunDevice> devices;
@@ -261,7 +261,7 @@ std::string builddevice::nextHint(const BuildDeploy& deploy) {
 }
 
 void builddevice::replyWithDevices(const CallPtr& call, Project* project, const std::string& text, Json data) {
-    const unsigned int minSdk = project->getAndroidProjectSettings().minSdk;
+    const unsigned int minSdk = std::max(project->getAndroidProjectSettings().minSdk, AndroidProjectSettings::MIN_SDK_FLOOR);
     const fs::path internalDir = project->getProjectInternalPath();
     const bool development = project->isDevelopmentBuild();
     struct Probe {
@@ -316,7 +316,7 @@ void builddevice::runBuildOnDevice(const CallPtr& call) {
     }
     const std::string deviceId = args["device"].get<std::string>();
     const fs::path internalDir = project->getProjectInternalPath();
-    const unsigned int minSdk = project->getAndroidProjectSettings().minSdk;
+    const unsigned int minSdk = std::max(project->getAndroidProjectSettings().minSdk, AndroidProjectSettings::MIN_SDK_FLOOR);
     fs::path path;
     if (args.contains("path") && args["path"].is_string() && !args["path"].get<std::string>().empty()) {
         path = FileUtils::pathFromUtf8(args["path"].get<std::string>());

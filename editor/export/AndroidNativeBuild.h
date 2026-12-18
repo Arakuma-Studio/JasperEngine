@@ -50,7 +50,7 @@ namespace jasperengine::editor::androidnative {
 
     struct Configure {
         std::string abi;
-        unsigned int minSdk = 21;
+        unsigned int minSdk = 24;               // AndroidProjectSettings::MIN_SDK_FLOOR
         std::filesystem::path sourceDir;       // the compile tree (its CMakeLists.txt and project/)
         std::filesystem::path buildDir;
         bool development = false;              // Development Build: the Gradle debug variant's arguments

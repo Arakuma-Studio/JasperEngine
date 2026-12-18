@@ -94,7 +94,7 @@ TEST(AndroidDepsFingerprint, EverySdkInputChangesIt) {
         {"the application XML", [](Inputs& i) { i.settings.manifestApplicationXml.clear(); }},
         {"the plugin folders' merged result", [](Inputs& i) { i.pluginInputs = {{"plugin/AdsKit/plugin.yaml", std::string(64, 'b')}}; }},
         {"the application id", [](Inputs& i) { i.applicationId = "com.example.other"; }},
-        {"minSdk", [](Inputs& i) { i.settings.minSdk = 24; }},
+        {"minSdk", [](Inputs& i) { i.settings.minSdk = 26; }},
         {"targetSdk", [](Inputs& i) { i.settings.targetSdk = 35; }},
         {"a permission", [](Inputs& i) { i.permissions.push_back("android.permission.CAMERA"); }},
         {"the ASTC feature", [](Inputs& i) { i.astc = false; }},
