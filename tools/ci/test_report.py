@@ -40,6 +40,10 @@ Fixtures in tools/ci/fixtures/report/, and where each comes from:
                             (mcp.json) of the files its budget section named or that PR shards never run, each
                             file's declaration then (CI = True, its tests reading JASPER_SLOW_BUILD) and the
                             tools/ci/time-budget.json entries then
+  time/heap-check-shard/    trimmed from the nightly of 2026-12-16 (run 49708683653) mcp (8), whose editors ran
+                            with JASPER_MCP_HEAP_CHECK=1: its mcp-build-ids.txt as written, and of its mcp.json the
+                            test_check_pixel_art.py tests, test_cost's 159.23 s set to 288 s (a heap-check run
+                            measured against 28 s at normal speed)
   web/web-gate.log, web/web/sample-project.log
                             a real tools/web/browser_gate.py run in the web image on a page logging
                             a console error

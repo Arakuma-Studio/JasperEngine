@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Unit tests of tools/ci/time_budget.py and its use by tools/ci/report.py
 (python3 -I tools/ci/test_time_budget.py). Fixtures are written by the tests themselves, except
-fixtures/report/time/nightly-47977589788.json (tools/ci/test_report.py says where it comes from)."""
+fixtures/report/time/nightly-47977589788.json and fixtures/report/time/heap-check-shard/ (tools/ci/test_report.py
+says where they come from)."""
 
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 NIGHTLY = HERE / "fixtures" / "report" / "time" / "nightly-47977589788.json"
+HEAP_SHARD = HERE / "fixtures" / "report" / "time" / "heap-check-shard"
 
 
 def load(name: str, file: str):
@@ -325,6 +327,75 @@ class Nightly1208(unittest.TestCase):
                 not_judged[key] = (tests_before + count["tests"], seconds_before + count["seconds"])
         self.assertEqual(found, [("mcp-13", "test", "test_cpp_reload.py::test_cpp_reload_keeps_state", 423.3, 95)])
         self.assertEqual(not_judged, {"not_in_ci": (183, 6131), "slow_build": (40, 3871)})
+
+
+class HeapCheckShard(unittest.TestCase):
+    """A shard whose own record says its editors ran with glibc's heap checks (the nightly's) judges none of its
+    tests: test_check_pixel_art.py::test_cost took 288 s there against 28 s at normal speed, a cost per
+    allocation no tolerance fits; PR and merge-queue shards judge it at normal speed"""
+
+    COST = "test_check_pixel_art.py::test_cost"
+    # (the committed entry when nightly 49708683653 flagged the test at 159 s: 75 s, times the tolerance)
+    BUDGET = {"tolerance": 2.0, "suites": {"mcp": {"test_cap": 120, "file_cap": 600}},
+              "tests": {"mcp": {COST: {"seconds": 75, "reason": "baseline"}}}}
+    COMMAND = "JASPER_MCP_HEAP_CHECK=1 MCP_WEB_BUILD=1 tools/ci/mcp_shard.sh 8 build/ci-plan"
+    WHY = "11 tests (319 s) of shards with heap checks on: `JASPER_MCP_HEAP_CHECK=1`, judged on PR/queue shards"
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.results = self.tmp / "results"
+        shutil.copytree(HEAP_SHARD, self.results)
+        self.record = self.results / "mcp-build-ids.txt"
+
+    def without_heap_checks(self):
+        lines = self.record.read_text().splitlines(keepends=True)
+        self.record.write_text("".join(line for line in lines if not line.startswith("heap check:")))
+
+    def summary(self) -> dict:
+        return ttb.lane_summary("mcp-8", sorted(self.results.iterdir()), self.COMMAND, self.BUDGET, self.tmp / "none")
+
+    def test_its_tests_are_counted_as_not_judged_with_why(self):
+        summary = self.summary()
+        self.assertEqual(summary["over"], [])
+        self.assertEqual(summary["not_judged"], {"heap_check": {"tests": 11, "seconds": 319}})
+        line = ttb.render_not_judged(summary["not_judged"])
+        self.assertEqual(line, f"Not judged against the caps: {self.WHY}.")
+
+    def test_the_same_results_without_the_record_are_over(self):
+        self.without_heap_checks()
+        summary = self.summary()
+        self.assertEqual([(f["name"], f["seconds"], f["budget"]) for f in summary["over"]], [(self.COST, 288.0, 75)])
+        self.assertNotIn("not_judged", summary)
+
+    def test_check_reads_the_record_given(self):
+        budget = self.tmp / "budget.json"
+        budget.write_text(json.dumps(self.BUDGET))
+
+        def check(*files):
+            return subprocess.run([sys.executable, "-I", str(HERE / "time_budget.py"), "check", "--lane", "mcp-8",
+                                   *map(str, files), "--budget", str(budget)], capture_output=True, text=True)
+        r = check(self.results / "mcp.json", self.record)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(self.WHY, r.stdout)
+        r = check(self.results / "mcp.json")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(self.COST, r.stdout)
+
+    def test_the_report_lists_them_as_not_judged_and_the_section_has_no_finding(self):
+        def rendered() -> str:
+            env = {"JASPER_CI_STATUS": "success", "JASPER_CI_REPRO": self.COMMAND}
+            data = report.collect("mcp-8", self.results, self.tmp / "ci-report" / "mcp-8.json", env=env)
+            reports = {"mcp-8": report.sanitise_report(data)}
+            return report.render(reports, report.load_lanes(None), "https://example.invalid/run", "0123456789abcdef", [])
+        text = rendered()
+        self.assertIn(f"**Test time**: nothing over budget. Not judged against the caps: {self.WHY}.", text)
+        self.assertNotIn("Test time over budget", text)
+        self.without_heap_checks()
+        text = rendered()
+        self.assertIn("Test time over budget", text)
+        self.assertIn(self.COST, text)
+        self.assertNotIn("heap checks on", text)
 
 
 class Edit(unittest.TestCase):

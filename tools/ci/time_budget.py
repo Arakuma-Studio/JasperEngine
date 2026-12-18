@@ -14,7 +14,10 @@ a listed one may grow by `tolerance` (a runner's noise) before it is over. A sui
 The MCP tests PR and merge-queue shards never run (a file without CI = True; a test that reads
 JASPER_SLOW_BUILD, which builds a real game) take no cap: only an entry of their own budgets one, and the
 report counts them in a line. A shard that ran them (the nightly's) is loaded by them, so its other tests
-may take their cap times `tolerance` too.
+may take their cap times `tolerance` too. A shard whose own record (mcp-build-ids.txt: tools/mcp/harness.py
+graphics_record; `check` reads it when given) says its editors ran with glibc's heap checks
+(JASPER_MCP_HEAP_CHECK=1, the nightly's) judges no test: those cost per allocation, so no factor scales them,
+and PR and merge-queue shards judge the same tests at normal speed; the report counts them in that line.
 tools/ci/report.py puts what is over in each lane's report and the PR comment, marked advisory: it never
 fails Check. Raising a budget is a reviewed change of the JSON with its reason (`allow`); `ratchet`
 lowers an entry whose test now measures under half of it, and drops it once it fits the cap.
@@ -45,6 +48,10 @@ SLOW_BUILD = "JASPER_SLOW_BUILD"
 # why an MCP test that ran takes no cap: PR and merge-queue shards never run it (the nightly does)
 NOT_JUDGED = {"not_in_ci": "of files outside the CI suite (no `CI = True`)",
               "slow_build": "that build a real game (`JASPER_SLOW_BUILD=1`)"}
+# why a shard's tests all take no cap: its editors ran with glibc's heap checks, which its record says
+HEAP_CHECK = "heap_check"
+HEAP_CHECK_WHY = "heap checks on: `JASPER_MCP_HEAP_CHECK=1`, judged on PR/queue shards"
+HEAP_CHECK_LINE = "heap check: "    # (tools/mcp/harness.py graphics_record, in the shard's mcp-build-ids.txt)
 
 
 def suite_of(lane: str) -> str | None:
@@ -160,6 +167,22 @@ def not_judged(tests, tests_dir: Path | None = None) -> dict[str, str]:
     return out
 
 
+def heap_checked(files: list[Path]) -> bool:
+    """Whether the shard's own record (a *build-ids.txt among `files`, tools/ci/mcp_shard.sh) says its
+    editors ran with glibc's heap checks"""
+    for path in files:
+        path = Path(path)
+        if not path.name.endswith("build-ids.txt"):
+            continue
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()[:40]
+        except OSError:
+            continue
+        if any(line.startswith(HEAP_CHECK_LINE) and line[len(HEAP_CHECK_LINE):].strip() for line in lines):
+            return True
+    return False
+
+
 def runs_in_pr_shards(source: str) -> bool:
     """Whether an MCP test file (its text) has a test PR and merge-queue shards run: it is in the CI
     suite (`CI = True`, as run_tests.is_ci_file reads it) and has a test that does not read JASPER_SLOW_BUILD."""
@@ -246,11 +269,23 @@ def complete_run(command: str) -> bool:
 
 def _not_judged_counts(tests: dict[str, float], exempt: dict[str, str]) -> dict[str, dict]:
     counts: dict[str, dict] = {}
-    for key in NOT_JUDGED:
+    for key in (*NOT_JUDGED, HEAP_CHECK):
         names = [name for name, why in exempt.items() if why == key]
         if names:
             counts[key] = {"tests": len(names), "seconds": int(round(sum(tests[name] for name in names)))}
     return counts
+
+
+def judge(budget: dict, suite: str, tests: dict[str, float], files: list[Path],
+          tests_dir: Path | None = None) -> tuple[list[dict], dict[str, str]]:
+    """check's findings and the tests that took no cap ({test: NOT_JUDGED key or HEAP_CHECK}): every test
+    of a shard whose record says heap checks were on"""
+    if suite != "mcp":
+        return check(budget, suite, tests), {}
+    if heap_checked(files):
+        return [], dict.fromkeys(tests, HEAP_CHECK)
+    exempt = not_judged(tests, tests_dir)
+    return check(budget, suite, tests, exempt, loaded=bool(exempt)), exempt
 
 
 def lane_summary(lane: str, files: list[Path], command: str, budget: dict | None = None,
@@ -260,9 +295,9 @@ def lane_summary(lane: str, files: list[Path], command: str, budget: dict | None
         return None
     budget = budget if budget is not None else load_budget()
     tests = measure(files)
-    exempt = not_judged(tests, tests_dir) if suite == "mcp" else {}
+    over, exempt = judge(budget, suite, tests, files, tests_dir)
     summary = {"suite": suite, "seconds": int(round(sum(tests.values()))), "complete": complete_run(command) and suite != "mcp",
-               "over": check(budget, suite, tests, exempt, loaded=bool(exempt))[:SHOWN]}
+               "over": over[:SHOWN]}
     if exempt:
         summary["not_judged"] = _not_judged_counts(tests, exempt)
     return summary
@@ -288,14 +323,17 @@ def render(findings: list[dict], suite: str) -> list[str]:
 
 
 def render_not_judged(counts: dict[str, dict]) -> str:
-    """The line that says what took no cap, and why ({NOT_JUDGED key: {tests, seconds}}, lanes added up)"""
-    parts = [f"{counts[key]['tests']} tests ({counts[key]['seconds']:,.0f} s) {why}" for key, why in NOT_JUDGED.items()
-             if counts.get(key, {}).get("tests")]
-    if not parts:
-        return ""
-    return ("Not judged against the caps: " + " and ".join(parts) + ". PR and merge-queue shards never run them; "
-            "an entry in `tools/ci/time-budget.json` budgets one. The shards that ran them judged their other tests "
-            "with `tolerance` on the caps too.")
+    """The line that says what took no cap, and why ({NOT_JUDGED key or HEAP_CHECK: {tests, seconds}}, lanes added up)"""
+    def count(key: str) -> str:
+        return f"{counts[key]['tests']} tests ({counts[key]['seconds']:,.0f} s)"
+
+    groups = [f"{count(HEAP_CHECK)} of shards with {HEAP_CHECK_WHY}"] if counts.get(HEAP_CHECK, {}).get("tests") else []
+    parts = [f"{count(key)} {why}" for key, why in NOT_JUDGED.items() if counts.get(key, {}).get("tests")]
+    if parts:
+        groups.append(" and ".join(parts) + ". PR and merge-queue shards never run them; an entry in "
+                      "`tools/ci/time-budget.json` budgets one. The shards that ran them judged their other tests "
+                      "with `tolerance` on the caps too")
+    return "Not judged against the caps: " + "; ".join(groups) + "." if groups else ""
 
 
 def _write(budget: dict, path: Path) -> None:
@@ -340,8 +378,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     tests = measure(args.files)
     if args.cmd == "check":
-        exempt = not_judged(tests) if suite == "mcp" else {}
-        findings = check(budget, suite, tests, exempt, loaded=bool(exempt))
+        findings, exempt = judge(budget, suite, tests, args.files)
         print("\n".join(render(findings, suite)) or f"time_budget: {len(tests) - len(exempt)} {suite} tests within budget")
         if exempt:
             print(render_not_judged(_not_judged_counts(tests, exempt)))
