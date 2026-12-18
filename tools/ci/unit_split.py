@@ -19,7 +19,9 @@
         writing PREFIX-<k>.xml (or PREFIX.xml when one shard and no isolated perf phase); with
         --isolate-perf, tests matching those patterns run sequentially in one process (PREFIX-perf.xml)
         after the parallel shards finish so wall-clock budgets see no CPU contention; gates all XMLs
-        together through tools/ci/gtest-gate.py
+        together through tools/ci/gtest-gate.py. Each process's output prints when that process ends;
+        one still running after --timeout seconds is stopped and fails, named by the test it was in,
+        after its test process's thread stacks (Linux: gdb's, without gdb each thread's kernel wait)
     python3 tools/ci/unit_split.py timings --out JSON --key KEY XML [XML...]
         JSON's entry KEY (the others kept): each suite's seconds in googletest XML results of whole runs,
         the mean over the runs it ran in (tools/ci/unit-timings.json, AGENTS.md "Generated files")
@@ -52,10 +54,12 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -69,6 +73,8 @@ TEST_RE = re.compile(r"^  ([A-Za-z_][A-Za-z0-9_/]*)(?:\s+#.*)?$")
 # ccache's own files, not cached objects
 NOT_OBJECTS = re.compile(r"(^|/)(stats|ccache\.conf|CACHEDIR\.TAG)$|\.lock$|(^|/)tmp/")
 WARM_SHARE = 10            # a part that compiled under 1/10 of its objects was warm
+RUN_RE = re.compile(r"^\[ RUN      \] (\S+)", re.M)
+GDB_SECONDS = 120          # gdb's limit for a stopped process's thread stacks
 NOT_STARTED = ("queued", "waiting", "pending", "requested")
 
 
@@ -292,33 +298,102 @@ def _terminate_proc(proc: subprocess.Popen) -> None:
             pass
 
 
+def running_test(out: str) -> str | None:
+    """The test the output started last and did not end (googletest's [ RUN ] line without its result)."""
+    started = RUN_RE.findall(out)
+    if not started:
+        return None
+    last = started[-1]
+    tail = out[out.rindex(f"[ RUN      ] {last}"):]
+    ended = re.search(rf"^\[ +(OK|FAILED|SKIPPED) +\] {re.escape(last)}\b", tail, re.M)
+    return None if ended else last
+
+
+def binary_process(session: int, binary: str) -> int | None:
+    """The topmost process of the session running binary: argv[0] (argv[1] under a script's
+    interpreter), not the wrappers whose arguments name it."""
+    procs: dict[int, tuple[int, list[str]]] = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_text(errors="replace")
+            argv = (entry / "cmdline").read_bytes().decode(errors="replace").split("\0")
+        except OSError:
+            continue
+        # after the command name: state, ppid, pgrp, session
+        fields = stat[stat.rindex(")") + 2:].split()
+        if int(fields[3]) == session:
+            procs[int(entry.name)] = (int(fields[1]), argv)
+    running = {pid for pid, (_, argv) in procs.items() if binary in argv[:2]}
+    top = [pid for pid in running if procs[pid][0] not in running]
+    return min(top) if top else None
+
+
+def thread_waits(pid: int) -> str:
+    """Each thread of pid: its name, state and kernel wait channel (what it blocks in, without ptrace)."""
+    lines = []
+    for task in sorted(Path(f"/proc/{pid}/task").glob("*"), key=lambda t: int(t.name)):
+        try:
+            name = (task / "comm").read_text(errors="replace").strip()
+            state = (task / "stat").read_text(errors="replace").rsplit(")", 1)[1].split()[0]
+            wchan = (task / "wchan").read_text(errors="replace").strip() or "-"
+        except (OSError, IndexError):
+            continue
+        lines.append(f"  {task.name} {name} {state} {wchan}\n")
+    return "".join(lines)
+
+
+def thread_stacks(gdb: str | None, session: int, binary: str) -> str:
+    """gdb's backtrace of every thread of the session's test process; without gdb, its threads' waits."""
+    pid = binary_process(session, binary)
+    if pid is None:
+        return f"unit_split: no thread stacks: no process of {binary} is left\n"
+    if gdb is None:
+        return f"unit_split: threads of {pid} (no gdb: thread, name, state, kernel wait channel):\n{thread_waits(pid)}"
+    try:
+        r = subprocess.run([gdb, "-batch", "-nx", "-p", str(pid), "-ex", "thread apply all bt"],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, errors="replace", timeout=GDB_SECONDS)
+    except subprocess.TimeoutExpired:
+        return f"unit_split: no thread stacks: gdb took over {GDB_SECONDS} s\n"
+    except OSError as e:
+        return f"unit_split: no thread stacks: {e}\n"
+    return f"unit_split: thread stacks of {pid} (gdb):\n{r.stdout}"
+
+
 def _exec_one(
     cmd: list[str],
     env: dict[str, str],
     timeout: float | None,
+    stacks: tuple[str | None, str] | None = None,
 ) -> tuple[int, str, float, bool]:
-    """Runs one gtest shard capturing merged output; returns (returncode, output, elapsed_s, timed_out)."""
+    """Runs one gtest shard capturing merged output; returns (returncode, output, elapsed_s, timed_out).
+    On a timeout, with stacks (gdb or None, binary), the thread stacks of the binary's process follow
+    the output. (A file, not a pipe: a process the shard left behind holding it open delays nothing.)"""
     start = time.monotonic()
-    popen_kwargs: dict = {
-        "stdout": subprocess.PIPE,
-        "stderr": subprocess.STDOUT,
-        "text": True,
-        "errors": "replace",
-        "env": env,
-    }
-    if os.name != "nt":
-        popen_kwargs["start_new_session"] = True
-    proc = subprocess.Popen(cmd, **popen_kwargs)
-    timed_out = False
-    try:
-        out, _ = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        _terminate_proc(proc)
-        out, _ = proc.communicate()
+    with tempfile.TemporaryFile() as log:
+        popen_kwargs: dict = {"stdout": log, "stderr": subprocess.STDOUT, "env": env}
+        if os.name != "nt":
+            popen_kwargs["start_new_session"] = True
+        proc = subprocess.Popen(cmd, **popen_kwargs)
+        timed_out = False
+        trace = ""
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            if stacks is not None:
+                trace = thread_stacks(stacks[0], proc.pid, stacks[1])
+            _terminate_proc(proc)
+            proc.wait()
+        log.seek(0)
+        out = log.read().decode(errors="replace")
+    if trace:
+        out = (out if not out or out.endswith("\n") else out + "\n") + trace
     elapsed = time.monotonic() - start
     rc = 124 if timed_out else proc.returncode
-    return rc, out or "", elapsed, timed_out
+    return rc, out, elapsed, timed_out
 
 
 def run_parallel_gtest(
@@ -341,6 +416,7 @@ def run_parallel_gtest(
 ) -> int:
     if parallel < 1:
         raise ValueError(f"--parallel must be >= 1 (got {parallel})")
+    timeout = timeout or None  # 0: no limit
     n_shards = parallel if shards is None else shards
     if n_shards < 1:
         raise ValueError(f"--shards must be >= 1 (got {n_shards})")
@@ -373,8 +449,26 @@ def run_parallel_gtest(
         prefix_cmd.append(xvfb_script or str(REPO_ROOT / "tools/with-xvfb.sh"))
     prefix_cmd.extend(wrapper)
 
+    # the thread stacks of a process the timeout stops (Linux): gdb's, else each thread's wait from /proc
+    linux_timeout = bool(timeout) and sys.platform.startswith("linux")
+    gdb = shutil.which("gdb") if linux_timeout else None
+    stacks = (gdb, binary) if linux_timeout else None
+
     def make_cmd(flt: str, xml_path: Path) -> list[str]:
         return [*prefix_cmd, binary, f"--gtest_output=xml:{xml_path}", *rest, f"--gtest_filter={flt}"]
+
+    def report(title: str, rc: int, out: str, elapsed: float, timed_out: bool) -> int:
+        print(f"=== unit_split {title} ({elapsed:.1f}s, exit {rc}) ===", flush=True)
+        if out:
+            sys.stdout.write(out)
+            if not out.endswith("\n"):
+                sys.stdout.write("\n")
+            sys.stdout.flush()
+        if timed_out:
+            test = running_test(out)
+            where = f" in {test}" if test else ", between tests"
+            print(f"unit_split: {title} stopped after {timeout:g} s{where}", file=sys.stderr, flush=True)
+        return 1 if rc != 0 else 0
 
     overall_rc = 0
     if parallel_jobs:
@@ -382,47 +476,20 @@ def run_parallel_gtest(
         worker_env = dict(os.environ)
         if workers > 1 and lp_threads is not None and lp_threads > 0:
             worker_env["LP_NUM_THREADS"] = str(lp_threads)
-        results: list[tuple[str, int, str, float, bool]] = []
-        if workers == 1:
-            for label, flt, xml_path in parallel_jobs:
-                rc, out, elapsed, timed_out = _exec_one(make_cmd(flt, xml_path), worker_env, timeout)
-                results.append((label, rc, out, elapsed, timed_out))
-        else:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-                futs = [
-                    (label, pool.submit(_exec_one, make_cmd(flt, xml_path), worker_env, timeout))
-                    for label, flt, xml_path in parallel_jobs
-                ]
-                for label, fut in futs:
-                    rc, out, elapsed, timed_out = fut.result()
-                    results.append((label, rc, out, elapsed, timed_out))
-        for label, rc, out, elapsed, timed_out in results:
-            print(f"=== unit_split shard {label} ({elapsed:.1f}s, exit {rc}) ===", flush=True)
-            if out:
-                sys.stdout.write(out)
-                if not out.endswith("\n"):
-                    sys.stdout.write("\n")
-                sys.stdout.flush()
-            if timed_out:
-                print(f"unit_split: shard {label} stopped after {timeout} s", file=sys.stderr, flush=True)
-            if rc != 0:
-                overall_rc = 1
+        # each shard's output as soon as that shard ends: a hung one holds back none of the others'
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = {
+                pool.submit(_exec_one, make_cmd(flt, xml_path), worker_env, timeout, stacks): label
+                for label, flt, xml_path in parallel_jobs
+            }
+            for fut in concurrent.futures.as_completed(futs):
+                overall_rc |= report(f"shard {futs[fut]}", *fut.result())
 
     if perf_job is not None:
         label, flt, xml_path = perf_job
         # Isolated perf phase: full CPU without LP_NUM_THREADS throttling from parallel workers.
         perf_env = dict(os.environ)
-        rc, out, elapsed, timed_out = _exec_one(make_cmd(flt, xml_path), perf_env, timeout)
-        print(f"=== unit_split {label} ({elapsed:.1f}s, exit {rc}) ===", flush=True)
-        if out:
-            sys.stdout.write(out)
-            if not out.endswith("\n"):
-                sys.stdout.write("\n")
-            sys.stdout.flush()
-        if timed_out:
-            print(f"unit_split: {label} stopped after {timeout} s", file=sys.stderr, flush=True)
-        if rc != 0:
-            overall_rc = 1
+        overall_rc |= report(label, *_exec_one(make_cmd(flt, xml_path), perf_env, timeout, stacks))
 
     gate_cmd = [sys.executable, "-I", str(HERE / "gtest-gate.py")]
     for xml_path in all_xmls:
@@ -559,7 +626,7 @@ def main(argv: list[str]) -> int:
     rn.add_argument("--xvfb-script", default=None)
     rn.add_argument("--lp-threads", type=int, default=None)
     rn.add_argument("--isolate-perf", default=None)
-    rn.add_argument("--timeout", type=float, default=None)
+    rn.add_argument("--timeout", type=float, default=None, help="each process's limit in seconds (0: none)")
     rn.add_argument("--wrapper", default="")
     rn.add_argument("test_args", nargs="*")
     tm = sub.add_parser("timings")

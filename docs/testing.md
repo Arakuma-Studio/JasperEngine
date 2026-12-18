@@ -66,6 +66,11 @@ share of the counts above. `UNIT_PROCESSES=N` runs each binary's tests as N such
 after another, each with its own `<result>-<k>.xml` (the nightly's TSan lane: its runtime keeps
 everything a process ever allocated and every stack it recorded, so one process over the whole editor
 suite reached 15 GB where none of the suite needs more than 1.7 GB without TSan).
+With `UNIT_PROCESSES` or `UNIT_PARALLEL` (and `HTMLUI_PARALLEL`), each process's output prints when that
+process ends, and a process still running after `UNIT_TIMEOUT` seconds (`HTMLUI_TIMEOUT`; default 3600,
+7200 with `SANITIZE`, over three times the longest CI ran; `0`: no limit) is stopped and fails the run:
+`unit_split: shard <k>/<n> stopped after <s> s in <test>` names the test it was in, after its threads'
+stacks (gdb's; where there is no gdb, as in the Linux image, each thread's name, state and kernel wait).
 `UNIT_BUILD_PART=K/N` compiles every Nth object of the binary's compile
 steps (`ninja -t commands`, sorted), the same part in every tree of one configure, through
 `unit-part.ninja`: `build.ninja` without the libraries and executables CMake makes compiles and code
@@ -1285,7 +1290,7 @@ Jobs of `ci.yml`; a lane's command is also its repro.
 | `unit` (two jobs per test binary: `core-1`, `core-2`; `editor-1`, `editor-2`) | `UNIT_SHARD=<k>/2 UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>' WERROR=1 tools/build.sh unit-tests`, plus in `core-1` the scalar picking rerun and, when planned, the crash ctests (`UNIT_CTEST=crash`: "Native crash diagnostics"); each part after compiling half the objects (`UNIT_BUILD_PART=<k>/2`) and taking the other half from the other part (below); in the advisory run with `--gtest_shuffle --gtest_random_seed=<seed>` added (below) |
 | `asan` (one job per test binary: `core`, `editor`) | `SANITIZE=address,undefined UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>-*GpuSlow*' tools/build.sh unit-tests`, the unit lane's filter (on a PR: below) without the `*GpuSlow*` suites (the nightly runs them under ASan); the editor job prints how much of x86-64's 2 GiB relocation reach its test binary uses (`tools/ci/reloc_reach.py`), with a warning annotation past 90 % |
 | `htmlui` | `HTMLUI_PARALLEL=4 JASPER_HTMLUI_PERF_SLACK=3 WERROR=1 tools/build.sh htmlui-tests`: runs 4 balanced shards in parallel on one VM (perf suites isolated sequentially afterwards) |
-| `mcp` (one job per shard) | `tools/ci/mcp_shard.sh <k> build/ci-plan`: the CI suite's planned files (hybrid pool on PRs/`merge_group`/`full`: shards `1..4` with `-j 4` on Namespace 8x16 + up to 16 overflow shards with `-j 2` on free `ubuntu-latest`; `advisory` up to 16 shards on `ubuntu-latest`), without the fixture project |
+| `mcp` (one job per shard) | `tools/ci/mcp_shard.sh <k> build/ci-plan`: the CI suite's planned files (hybrid pool on PRs/`merge_group`/`full`: shards `1..4` with `-j 2` on Namespace 8x16 + up to 16 overflow shards with `-j 2` on free `ubuntu-latest`; `advisory` up to 16 shards on `ubuntu-latest`), without the fixture project |
 | `smoke` | `SMOKE_METHOD=compile tools/smoke-test.sh tools/fixtures/post-processing`, the prebuilt `tools/fixtures/unified-lighting` and a project from each template |
 | `web` | `tools/build.sh web && tools/build.sh web-gate`; the queue and full runs also the `core-utilities` and `texture-formats` gate projects, which a push builds without their gates; path-gated to `WEB_LANE_INPUTS` |
 | `android` | `tools/build.sh android` (`ANDROID_ABIS=arm64-v8a` on a PR; every ABI on a push, in the queue and full runs); path-gated to `ANDROID_LANE_INPUTS` |
@@ -1348,7 +1353,7 @@ pull request and in the queue though the list names them, so they are in `check`
 `changes` plans the `mcp` lane's shards (`tools/ci/plan_lanes.py`, `tools/mcp/shard.py plan`): each
 file is one chunk (one editor, its tests in order), a `TESTS_INDEPENDENT` file's tests are cut into
 chunks of about 10 min, and the chunks go longest first to whichever of a shard's workers ends first
-(its plan file's `workers`: 4 on a Namespace 8x16 shard, else 2). The lane ends with its slowest shard,
+(its plan file's `workers`, 2 on every kind of runner). The lane ends with its slowest shard,
 so the times have to be right:
 
 - **Committed timings first**: `tools/mcp/ci-timings.json` holds each CI-suite file's seconds (its
@@ -1981,6 +1986,7 @@ The MCP tests PR and merge-queue shards never run (a file without `CI = True`, a
 `JASPER_SLOW_BUILD`: the nightly's long-running ones) take no cap: only an entry of their own budgets one,
 and the report counts them in one line. A shard that ran them (the nightly's) is loaded by their builds,
 so its other tests may take their cap times `tolerance` too.
+A shard whose `mcp-build-ids.txt` has a `heap check:` line (`JASPER_MCP_HEAP_CHECK=1`, the nightly's) judges a test only where its timing is representative: a test PR and merge-queue shards run is not judged there (glibc's heap checks cost per allocation, so no factor fits; those shards judge it at normal speed); a nightly-only test is judged against its own entry alone (the entries were measured in the nightly, with heap checks), and without one it is not judged; no file is judged there; the line counts what was not.
 What is over gets cheaper (above, "Writing load-robust tests"; one owner per contract, a smaller check
 where it covers the same contract) or its budget raised in the PR, with the reason a reviewer reads:
 
@@ -2185,7 +2191,7 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
   16 GB, the memory of GitHub's hosted runner where every lane passed, and no macOS job more than 14, since
   memory is what the plan's concurrency limit (Linux 160 vCPU and 320 GB, Windows 80 and 160, macOS 48 and
   112) runs out of first. So 8x16 for every build and test lane (`linux`, `unit`, `asan`, `htmlui`,
-  `smoke`, `web`, `android`, MCP shards `1..4` with `-j 4`, every Windows leg), and 8x14
+  `smoke`, `web`, `android`, MCP shards `1..4` with `-j 2`, every Windows leg), and 8x14
   for `macos` and `ios`. `changes`, `lint`, `website`, `advisory` MCP shards, and MCP overflow shards
   `5..20` (`-j 2`, weighted for `ubuntu-latest` CPU speed in `shard.py`) run on GitHub's free
   `ubuntu-latest` pool so PRs and `merge_group` combine both pools for maximum parallelism while keeping
