@@ -17,6 +17,7 @@
 #include "object/Camera.h"
 #include "object/Light.h"
 #include "object/Model.h"
+#include "pool/MeshLodPool.h"
 #include "render/ObjectRender.h"
 #include "render/SystemRender.h"
 #include "render/VisibleList.h"
@@ -158,6 +159,13 @@ namespace {
         ASSERT_TRUE(ready) << file << ": the preview never finished";
         ASSERT_TRUE(loaded) << file;
         look(*preview);
+        // the load started the submeshes' detail levels on Background jobs: they end in this
+        // test, not in the next ones
+        const MeshComponent& mesh = preview->scene.getComponent<MeshComponent>(preview->model.getEntity());
+        for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
+            if (mesh.submeshes[s].lodKey != 0)
+                MeshLodPool::wait(mesh.submeshes[s].lodKey);
+        }
         Engine::removeScene(&preview->scene);
         delete preview;
         GpuEnvironment::drawFrames(2);

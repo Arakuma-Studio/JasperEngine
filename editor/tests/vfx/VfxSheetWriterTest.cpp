@@ -70,6 +70,7 @@ namespace {
             return out;
         }();
         headlesssystem::use(h.platform.get());
+        if (h.project) jasperengine::editor::test::finishAssetWorkAtTestEnd(h.project.get());
         return h;
     }
 

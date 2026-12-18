@@ -32,10 +32,23 @@ void editor::test::ensureEngine() {
 
 namespace {
 
-    // a test's project paths end with it: the next test runs on the test System's own
+    // the projects finishAssetWorkAtTestEnd was given since the test started (they live as long as
+    // the binary)
+    std::vector<Project*>& projectsOfTheTest() {
+        static std::vector<Project*> projects;
+        return projects;
+    }
+
+    // a test's project paths end with it: the next test runs on the test System's own. So does the
+    // work its edits left on its projects' asset databases (a cache save, content hashes): the
+    // next test does not find it writing the project's files
     class ProjectPathsReset : public ::testing::EmptyTestEventListener {
     public:
-        void OnTestEnd(const ::testing::TestInfo&) override { jasperengine::test::TestSystem::get().clearPathProvider(); }
+        void OnTestEnd(const ::testing::TestInfo&) override {
+            jasperengine::test::TestSystem::get().clearPathProvider();
+            for (Project* project : projectsOfTheTest()) project->getAssetDatabase().waitForBackgroundWork();
+            projectsOfTheTest().clear();
+        }
     };
 
     const bool projectPathsResetInstalled = []() {
@@ -69,11 +82,18 @@ void editor::test::releaseAtExit(Project* project) {
 void editor::test::useProjectPaths(Project* project) {
     (void)projectPathsResetInstalled;
     releaseAtExit(project);
+    finishAssetWorkAtTestEnd(project);
     jasperengine::test::TestSystem::PathProvider provider;
     provider.assets = [project]() { return project->getAssetsPath().string(); };
     provider.lua = [project]() { return project->getLuaPath().string(); };
     provider.userData = [project]() { return project->getUserDataPath().string(); };
     jasperengine::test::TestSystem::get().setPathProvider(std::move(provider));
+}
+
+void editor::test::finishAssetWorkAtTestEnd(Project* project) {
+    (void)projectPathsResetInstalled;
+    std::vector<Project*>& used = projectsOfTheTest();
+    if (project && std::find(used.begin(), used.end(), project) == used.end()) used.push_back(project);
 }
 
 void editor::test::closeProject(Project& project) {

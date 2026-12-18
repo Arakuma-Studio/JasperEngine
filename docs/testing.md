@@ -869,6 +869,10 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
 - `TestSystem::get()`: the engine's `System` for tests; every log line is recorded.
 - `LogCapture` and `EXPECT_NO_ENGINE_ERRORS()`: assert on what the engine logged since the test
   (or the capture) started: `LogCapture log; ...; EXPECT_EQ(log.count(D_LOG_WARN, "missing"), 1u);`.
+- `PoolLeftoversCheck` (installed by `TestMain.cpp`): a test that ends with loads it added to
+  `TextureDataPool` (first loads, a finished one nobody claimed too, replacements, stopped loads,
+  Basis transcodes) or `SoundPool` fails, with what it left: a later test would count them as its
+  own. Wait for them and claim or remove them.
 - `TempDir`: a fresh directory under `<build>/test-tmp` for each test. The name ends in
   `<pid>-<n>` and includes `<Suite>.<Test>-` outside Windows. Set `JASPER_TEST_KEEP_TEMP=1` to
   keep the directory after it goes out of scope.
@@ -1986,6 +1990,7 @@ The MCP tests PR and merge-queue shards never run (a file without `CI = True`, a
 `JASPER_SLOW_BUILD`: the nightly's long-running ones) take no cap: only an entry of their own budgets one,
 and the report counts them in one line. A shard that ran them (the nightly's) is loaded by their builds,
 so its other tests may take their cap times `tolerance` too.
+A shard whose `mcp-build-ids.txt` has a `heap check:` line (`JASPER_MCP_HEAP_CHECK=1`, the nightly's) judges a test only where its timing is representative: a test PR and merge-queue shards run is not judged there (glibc's heap checks cost per allocation, so no factor fits; those shards judge it at normal speed); a nightly-only test is judged against its own entry alone (the entries were measured in the nightly, with heap checks), and without one it is not judged; no file is judged there; the line counts what was not.
 What is over gets cheaper (above, "Writing load-robust tests"; one owner per contract, a smaller check
 where it covers the same contract) or its budget raised in the PR, with the reason a reviewer reads:
 
