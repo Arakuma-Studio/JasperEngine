@@ -18,6 +18,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -260,9 +261,27 @@ TEST(CrashHang, WatchdogWritesAHangReportIntoTheSession) {
     EXPECT_NE(text.find("crashTestStall"), std::string::npos) << text;
 }
 
+// The worker never ran a guard, so the handler reads the guard's per-thread state there for the
+// first time, inside the signal: it must not run thread-local initialization (#1327)
 TEST(CrashGuard, WorkerCrashReachesHandler) {
     TempDir dir;
+#if (defined(JASPERENGINE_SANITIZE_THREAD) || defined(__SANITIZE_THREAD__)) && !defined(_WIN32)
+    // ThreadSanitizer in the child writes its reports into the test's directory
+    const char* inherited = std::getenv("TSAN_OPTIONS");
+    const std::string previous = inherited ? inherited : "";
+    const std::string options = (previous.empty() ? "" : previous + ":") + "log_path=" + dir.str() + "/tsan";
+    setenv("TSAN_OPTIONS", options.c_str(), 1);
+#endif
     const int result = runCrashTest({"--mode", "guard_worker", "--out", dir.str()});
+#if (defined(JASPERENGINE_SANITIZE_THREAD) || defined(__SANITIZE_THREAD__)) && !defined(_WIN32)
+    if (inherited) setenv("TSAN_OPTIONS", previous.c_str(), 1);
+    else unsetenv("TSAN_OPTIONS");
+    for (const auto& entry : fs::directory_iterator(dir.path())) {
+        if (entry.path().filename().string().rfind("tsan", 0) != 0) continue;
+        const std::string tsan = dir.read(entry.path().filename().string());
+        EXPECT_EQ(tsan.find("signal-unsafe call inside of a signal"), std::string::npos) << tsan;
+    }
+#endif
     EXPECT_NE(result, -1) << "crashing worker hung";
     EXPECT_NE(result, 0);
     bool reported = false;

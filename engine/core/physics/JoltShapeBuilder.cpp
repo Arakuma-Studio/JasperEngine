@@ -37,6 +37,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -203,6 +204,11 @@ JPH::TempAllocator& JoltShapeBuilder::sharedPhysicsTempAllocator(){
     return *instance;
 }
 
+namespace {
+    // set once, when sharedPhysicsJobSystem makes it
+    std::atomic<JPH::JobSystem*> joltSharedJobSystem{nullptr};
+}
+
 JPH::JobSystem& JoltShapeBuilder::sharedPhysicsJobSystem(){
 #ifdef JE_JOLT_OWN_POOL
     // hardware_concurrency() is unsigned and reports 0 when unknown, so clamp
@@ -214,7 +220,13 @@ JPH::JobSystem& JoltShapeBuilder::sharedPhysicsJobSystem(){
 #else
     static JoltJobAdapter* instance = new JoltJobAdapter(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers);
 #endif
+    static const bool published = (joltSharedJobSystem.store(instance, std::memory_order_release), true);
+    (void)published;
     return *instance;
+}
+
+JPH::JobSystem* JoltShapeBuilder::existingPhysicsJobSystem(){
+    return joltSharedJobSystem.load(std::memory_order_acquire);
 }
 
 JPH::JobSystem& JoltShapeBuilder::callingThreadPhysicsJobSystem(){
