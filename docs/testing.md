@@ -66,6 +66,11 @@ share of the counts above. `UNIT_PROCESSES=N` runs each binary's tests as N such
 after another, each with its own `<result>-<k>.xml` (the nightly's TSan lane: its runtime keeps
 everything a process ever allocated and every stack it recorded, so one process over the whole editor
 suite reached 15 GB where none of the suite needs more than 1.7 GB without TSan).
+With `UNIT_PROCESSES` or `UNIT_PARALLEL` (and `HTMLUI_PARALLEL`), each process's output prints when that
+process ends, and a process still running after `UNIT_TIMEOUT` seconds (`HTMLUI_TIMEOUT`; default 3600,
+7200 with `SANITIZE`, over three times the longest CI ran; `0`: no limit) is stopped and fails the run:
+`unit_split: shard <k>/<n> stopped after <s> s in <test>` names the test it was in, after its threads'
+stacks (gdb's; where there is no gdb, as in the Linux image, each thread's name, state and kernel wait).
 `UNIT_BUILD_PART=K/N` compiles every Nth object of the binary's compile
 steps (`ninja -t commands`, sorted), the same part in every tree of one configure, through
 `unit-part.ninja`: `build.ninja` without the libraries and executables CMake makes compiles and code
@@ -1981,6 +1986,7 @@ The MCP tests PR and merge-queue shards never run (a file without `CI = True`, a
 `JASPER_SLOW_BUILD`: the nightly's long-running ones) take no cap: only an entry of their own budgets one,
 and the report counts them in one line. A shard that ran them (the nightly's) is loaded by their builds,
 so its other tests may take their cap times `tolerance` too.
+A shard whose `mcp-build-ids.txt` has a `heap check:` line (`JASPER_MCP_HEAP_CHECK=1`, the nightly's) judges a test only where its timing is representative: a test PR and merge-queue shards run is not judged there (glibc's heap checks cost per allocation, so no factor fits; those shards judge it at normal speed); a nightly-only test is judged against its own entry alone (the entries were measured in the nightly, with heap checks), and without one it is not judged; no file is judged there; the line counts what was not.
 What is over gets cheaper (above, "Writing load-robust tests"; one owner per contract, a smaller check
 where it covers the same contract) or its budget raised in the PR, with the reason a reviewer reads:
 
