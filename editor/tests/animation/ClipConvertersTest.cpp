@@ -875,6 +875,15 @@ TEST_F(ClipConverters_, UseAnimationPlayer) {
     ASSERT_EQ(models->size(), 1u);
     checkUsed(opened->scene, models->getEntity(0));
     opened->isModified = false;
+
+    // the scene opened from Level.scene stays in the shared project (in the build, closed by the next
+    // newScene) and keeps the file: a second run's save there would be refused. It leaves with the test
+    const uint32_t openedId = opened->id;
+    newScene();
+    CommandHandle::remove(openedId);
+    project()->removeScene(openedId);
+    for (const SceneProject& candidate : project()->getScenes())
+        EXPECT_NE((root() / candidate.filepath).lexically_normal(), sceneFile.lexically_normal()) << "the test leaves Level.scene to nobody";
 }
 
 // ---- R4: the composite and the two mismatch orders ------------------------------------------

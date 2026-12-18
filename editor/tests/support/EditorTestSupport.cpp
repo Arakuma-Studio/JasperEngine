@@ -10,14 +10,17 @@
 #include "System.h"
 #include "TestSystem.h"
 #include "command/CommandHandle.h"
+#include "util/BackgroundRelease.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -53,6 +56,23 @@ namespace {
 
     const bool projectPathsResetInstalled = []() {
         ::testing::UnitTest::GetInstance()->listeners().Append(new ProjectPathsReset());
+        return true;
+    }();
+
+    // what a test's undo steps and pastes handed to BackgroundRelease is freed before the next test
+    class BackgroundReleaseWait : public ::testing::EmptyTestEventListener {
+    public:
+        void OnTestEnd(const ::testing::TestInfo&) override {
+            // (OnTestEnd runs before googletest stops counting results as this test's)
+            constexpr double timeoutSeconds = 10.0;
+            if (!editor::test::waitForBackgroundReleases(timeoutSeconds))
+                ADD_FAILURE() << "what this test handed to BackgroundRelease was not freed within " << timeoutSeconds
+                              << " s: a value's destructor waits, or the Background workers are held";
+        }
+    };
+
+    [[maybe_unused]] const bool backgroundReleaseWaitInstalled = []() {
+        ::testing::UnitTest::GetInstance()->listeners().Append(new BackgroundReleaseWait());
         return true;
     }();
 
@@ -94,6 +114,16 @@ void editor::test::finishAssetWorkAtTestEnd(Project* project) {
     (void)projectPathsResetInstalled;
     std::vector<Project*>& used = projectsOfTheTest();
     if (project && std::find(used.begin(), used.end(), project) == used.end()) used.push_back(project);
+}
+
+bool editor::test::waitForBackgroundReleases(double timeoutSeconds) {
+    // the workers free them: a wait that helped would leave the strand's drain queued
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(timeoutSeconds);
+    while (BackgroundRelease::pendingForTesting() > 0) {
+        if (std::chrono::steady_clock::now() >= deadline) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
 }
 
 void editor::test::closeProject(Project& project) {
