@@ -10,7 +10,6 @@ the command line with a fake Ninja and a fake test binary.
 from __future__ import annotations
 
 import fnmatch
-import io
 import json
 import os
 import stat
@@ -18,9 +17,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import patch
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -516,18 +514,22 @@ class RunParallel(unittest.TestCase):
         self.tmp.cleanup()
 
     def make_fake_gtest(self, tests_by_suite: dict[str, list[str]], *, fail_tests: set[str] = frozenset(),
-                        blocked: str | None = None,
-                        record_log: Path | None = None) -> Path:
-        """Creates an executable python script pretending to be a googletest binary."""
+                        hang: str | None = None, hang_after: Path | None = None,
+                        record_log: Path | None = None, hang_child: Path | None = None) -> Path:
+        """Creates an executable python script pretending to be a googletest binary. At the test hang it
+        prints the test's start and never ends, once the file hang_after exists when given; with
+        hang_child it first starts a child that outlives nothing on its own and writes its pid there."""
         script = self.dir / "jasperengine-core-tests"
         body = f"""#!{sys.executable}
-import fnmatch, json, os, sys
+import fnmatch, json, os, sys, time
 from pathlib import Path
 
 TESTS = {tests_by_suite!r}
 FAILS = {sorted(fail_tests)!r}
-BLOCKED = {blocked!r}
+HANG = {hang!r}
+HANG_AFTER = {str(hang_after) if hang_after else None!r}
 RECORD = {str(record_log) if record_log else None!r}
+HANG_CHILD = {str(hang_child) if hang_child else None!r}
 
 def match(name, flt):
     pos, _, neg = (flt or "*").partition("-")
@@ -565,9 +567,16 @@ for s, ts in TESTS.items():
             continue
         if s.startswith("DISABLED_") or t.startswith("DISABLED_"):
             continue
-        if BLOCKED == full:
-            print("waiting", flush=True)
-            sys.stdin.read()
+        if HANG == full:
+            while HANG_AFTER and not Path(HANG_AFTER).exists():
+                time.sleep(0.02)
+            print(f"[ RUN      ] {{full}}", flush=True)
+            if HANG_CHILD:
+                import subprocess
+                child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+                Path(HANG_CHILD).write_text(str(child.pid))
+            while True:
+                time.sleep(60)
         ran.append((s, t))
         print(f"[ RUN      ] {{full}}", flush=True)
         if full in FAILS:
@@ -603,11 +612,14 @@ sys.exit(1 if failed else 0)
         script.chmod(script.stat().st_mode | stat.S_IXUSR)
         return script
 
-    def run_cli(self, *args):
+    def run_cli(self, *args, path: str | None = None):
         env = dict(os.environ)
         env.pop("LP_NUM_THREADS", None)
+        if path is not None:
+            env["PATH"] = path
+        # (a bound in case a hung test process is never stopped)
         return subprocess.run([sys.executable, "-I", str(HERE / "unit_split.py"), *args], capture_output=True, text=True,
-                              env=env)
+                              env=env, timeout=120)
 
     def test_parallel_shards_partition_and_gate_together(self):
         rec = self.dir / "rec.jsonl"
@@ -696,29 +708,81 @@ sys.exit(1 if failed else 0)
         self.assertEqual(r.returncode, 1)
         self.assertIn("FAILED:   Beta.Bad", r.stdout)
 
-    def test_timeout_stops_shard_and_fails(self):
+    def test_a_hung_shard_is_stopped_named_and_waits_for_no_other_shard(self):
         rec = self.dir / "rec.jsonl"
-        binary = self.make_fake_gtest({"Fast": ["One"], "Slow": ["Hang"]}, blocked="Slow.Hang", record_log=rec)
+        # Slow (two tests) is shard 1/2 and hangs in its second test once shard 2/2 (Fast) has ended
+        binary = self.make_fake_gtest({"Slow": ["One", "Hang"], "Fast": ["One"]}, hang="Slow.Hang",
+                                      hang_after=rec, record_log=rec)
         prefix = str(self.dir / "res" / "core")
-
-        # Expire the deadline when the real worker is ready. If the runner forgets to stop
-        # it, communicate closes stdin and the worker records a result instead of hanging.
-        class ExpireOnWait(subprocess.Popen):
-            def __init__(self, *args, **kwargs):
-                super().__init__(*args, stdin=subprocess.PIPE, **kwargs)
-
-            def communicate(self, input=None, timeout=None):
-                if timeout is not None and self.stdout.readline().strip() == "waiting":
-                    raise subprocess.TimeoutExpired(self.args, timeout)
-                return super().communicate(input)
-
-        errors = io.StringIO()
-        with patch.object(subprocess, "Popen", ExpireOnWait), redirect_stderr(errors), redirect_stdout(io.StringIO()):
-            code = us.main(["run", "--binary", str(binary), "--result-prefix", prefix,
-                            "--parallel", "2", "--timeout", "0.5"])
-        self.assertEqual(code, 1)
-        self.assertIn("stopped after 0.5 s", errors.getvalue())
+        r = self.run_cli("run", "--binary", str(binary), "--result-prefix", prefix, "--parallel", "2",
+                         "--timeout", "5")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("unit_split: shard 1/2 stopped after 5 s in Slow.Hang", r.stderr)
+        # each shard's output as soon as it ends: the one that ended first, before the hung one's
+        fast = r.stdout.index("=== unit_split shard 2/2")
+        hung = r.stdout.index("=== unit_split shard 1/2")
+        self.assertLess(fast, hung, r.stdout)
+        self.assertIn("[ RUN      ] Slow.Hang", r.stdout[hung:])
         self.assertEqual([json.loads(line)["tests"] for line in rec.read_text().splitlines()], [["Fast.One"]])
+
+    @unittest.skipIf(os.name == "nt", "a process group is POSIX's")
+    def test_the_timeout_stops_the_whole_process_group(self):
+        # a player or an editor the hung test started must not keep the step, or the runner, busy
+        pid_file = self.dir / "child.pid"
+        binary = self.make_fake_gtest({"Slow": ["Hang"]}, hang="Slow.Hang", hang_child=pid_file)
+        r = self.run_cli("run", "--binary", str(binary), "--result-prefix", str(self.dir / "res" / "core"),
+                         "--timeout", "2")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        child = int(pid_file.read_text())
+        # (no longer ours to reap: init does, so it is gone, not a zombie, soon after the kill)
+        deadline = time.monotonic() + 10
+        gone = False
+        while not gone and time.monotonic() < deadline:
+            try:
+                os.kill(child, 0)
+                time.sleep(0.1)
+            except ProcessLookupError:
+                gone = True
+        self.assertTrue(gone, f"the hung test's child {child} outlived the timeout")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "gdb's thread stacks are taken on Linux only")
+    def test_a_hung_perf_phase_is_stopped_with_its_test_processs_thread_stacks(self):
+        # a gdb that prints whose stacks it was asked for
+        bin_dir = self.dir / "bin"
+        bin_dir.mkdir()
+        gdb = bin_dir / "gdb"
+        gdb.write_text(f"""#!{sys.executable}
+import sys
+pid = sys.argv[sys.argv.index("-p") + 1]
+argv = open(f"/proc/{{pid}}/cmdline", "rb").read().split(b"\\0")
+print("Thread 1 of", " ".join(a.decode() for a in argv[:2]), "with", " ".join(sys.argv[1:]))
+""", encoding="utf-8")
+        gdb.chmod(0o755)
+        binary = self.make_fake_gtest({"Render": ["Draw"], "EffectPerfTest": ["Steady", "Hang"]},
+                                      hang="EffectPerfTest.Hang")
+        prefix = str(self.dir / "res" / "htmlui")
+        r = self.run_cli("run", "--binary", str(binary), "--result-prefix", prefix, "--parallel", "2",
+                         "--isolate-perf", "*Perf*.*", "--timeout", "2",
+                         path=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("unit_split: perf stopped after 2 s in EffectPerfTest.Hang", r.stderr)
+        perf = r.stdout[r.stdout.index("=== unit_split perf"):]
+        self.assertIn(f"Thread 1 of {sys.executable} {binary} with -batch -nx -p ", perf)
+        self.assertIn("-ex thread apply all bt", perf)
+
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "the threads' waits are read on Linux only")
+    def test_without_gdb_a_hung_process_lists_its_threads_waits(self):
+        empty = self.dir / "no-gdb"
+        empty.mkdir()
+        binary = self.make_fake_gtest({"Slow": ["Hang"]}, hang="Slow.Hang")
+        r = self.run_cli("run", "--binary", str(binary), "--result-prefix", str(self.dir / "res" / "core"),
+                         "--timeout", "2", path=str(empty))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("unit_split: shard 1/1 stopped after 2 s in Slow.Hang", r.stderr)
+        threads = r.stdout[r.stdout.index("(no gdb: thread, name, state, kernel wait channel):"):]
+        # the fake binary's one thread, asleep (S) in the kernel
+        self.assertRegex(threads, r"\n  \d+ \S+ S \S+\n")
 
 
 if __name__ == "__main__":

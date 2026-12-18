@@ -1303,7 +1303,7 @@ class Namespace(unittest.TestCase):
 
     def test_on_puts_every_job_of_its_oses_there(self):
         # (hosted saturated, every overflow runner idle: Namespace takes build/test jobs and MCP shards 1..4
-        # on 8x16 with -j 4; lint, website, advisory MCP, and MCP overflow shards >4 stay on ubuntu-latest)
+        # on 8x16 with -j 2; lint, website, advisory MCP, and MCP overflow shards >4 stay on ubuntu-latest)
         expected_pr = {j: o for j, o in EVERY_JOB.items() if pl.namespace_eligible(j, "pull_request")}
         for st in (state(), state(saturated=()), None):
             runs_on, notes = route(st, namespace="on", jobs=EVERY_JOB)
@@ -1323,7 +1323,7 @@ class Namespace(unittest.TestCase):
         adv_runs = pl.route(hybrid_jobs, state(saturated=()), NOW, "workflow_dispatch", REPO, REPO, 1, namespace="on", event="advisory")[0]
         for k in range(1, 7):
             self.assertEqual(adv_runs[f"mcp-{k}"], "ubuntu-latest")
-        # merge_group puts mcp shards 1..4 on Namespace 8x16 (with -j 4) while lint/website stay off Namespace
+        # merge_group puts mcp shards 1..4 on Namespace 8x16 (with -j 2) while lint/website stay off Namespace
         mq_runs = route(state(saturated=()), trigger="merge_group", namespace="on", jobs=EVERY_JOB)[0]
         self.assertEqual(mq_runs["mcp-2"][:2], ["nscloud-ubuntu-24.04-amd64-8x16-with-cache", "nscloud-cache-tag-jasperengine-mcp"])
         self.assertEqual(mq_runs["lint"], "ubuntu-latest")
@@ -1869,8 +1869,9 @@ class Shards(unittest.TestCase):
         # 60 x 300s = 18000s: overflows past the 4 Namespace 8x16 shards into free hosted shards
         self.assertGreater(n, pl.MCP_NAMESPACE_SHARDS)
         self.assertLessEqual(n, pl.MAX_PLANNED_SHARDS)
-        self.assertEqual(spec_fn(1), f"1:{pl.SHARD_WORKERS_MQ}")
-        self.assertEqual(spec_fn(4), f"4:{pl.SHARD_WORKERS_MQ}")
+        # 2 editors: at 4 each test took 1.5x as long on 8 vCPU, and the lane waits on its longest chunk
+        self.assertEqual(spec_fn(1), "1:2")
+        self.assertEqual(spec_fn(4), "4:2")
         self.assertEqual(spec_fn(5), f"5:{pl.SHARD_WORKERS}:speed={pl.HOSTED_MCP_SPEED}")
 
     def shard_count(self, tests, times, cap):

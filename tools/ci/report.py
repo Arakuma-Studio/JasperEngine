@@ -610,6 +610,8 @@ DEATH_RE = re.compile(r"Segmentation fault|Aborted|core dumped|Illegal instructi
                       r"^Killed$|terminate called|==\d+==ABORTING|exit (?:1[2-9]\d|[1-9]\d?)$|"
                       r"missing \(the test binary crashed, or never ran\)")
 SMOKE_STEP_RE = re.compile(r"^== (.+)$")
+# tools/ci/unit_split.py run --timeout: a test process still running after its limit, stopped in that test
+TIMEOUT_RE = re.compile(r"^unit_split: .+ stopped after (?P<seconds>\S+) s in (?P<test>\S+)$")
 SANITIZER_RE = re.compile(r"^==\d+==ERROR: (?P<san>\w+Sanitizer): (?P<msg>.+)$|^WARNING: (?P<tsan>ThreadSanitizer): (?P<tmsg>.+?)(?: \(pid=\d+\))?$")
 UBSAN_RE = re.compile(r"^(?P<file>[^\s:][^:]*?):(?P<line>\d+):(?:\d+:)? runtime error: (?P<msg>.+)$")
 FRAME_RE = re.compile(r"^\s+#\d+ 0x[0-9a-f]+ in (?P<fn>.+?) (?P<file>[^\s()]+):(?P<line>\d+)(?::\d+)?$")
@@ -796,10 +798,12 @@ def gtest_runs(lines: list[str]) -> list[dict]:
     for parent in parents:
         runs.append(parent)
     runs.sort(key=lambda r: r["start"])
+    stopped = {m.group("test"): m.group("seconds") for m in map(TIMEOUT_RE.match, lines) if m}
     for run in runs:
         if run["outcome"] == "unfinished":
             tail_lines = lines[run["start"] + 1:min(len(lines), run["end"] + 3)]
             run["died"] = any(DEATH_RE.search(l) for l in tail_lines)
+            run["stopped"] = stopped.get(run["name"], "")
     return runs
 
 
@@ -858,12 +862,15 @@ def parse_log(path: Path, repro_base: str, transcripts: list[Path] = (), cancell
         failed |= mcp_failed
     consumed: set[int] = set()
     for run in runs:
-        if cancelled or run["outcome"] != "unfinished" or not run["died"]:
+        if cancelled or run["outcome"] != "unfinished" or not (run["died"] or run.get("stopped")):
             continue
         name, i, end = run["name"], run["start"], run["end"]
         after = lines[i + 1:end]
         consumed.update(range(i + 1, end))
         title, location = f"{name} crashed", ""
+        if run.get("stopped"):
+            # the timeout's kill, not a crash: its output ends with the process's threads
+            title = f"{name} hung: stopped after {run['stopped']} s"
         start = next((k for k, l in enumerate(after) if SANITIZER_RE.match(l)), None)
         if start is not None:
             m = SANITIZER_RE.match(after[start])
@@ -911,7 +918,7 @@ def parse_log(path: Path, repro_base: str, transcripts: list[Path] = (), cancell
             continue
         msg = m.group("msg")
         if GATE_REPEATS_RE.match(msg) or "crashed, or never ran" in msg and any(
-                r["outcome"] == "unfinished" and (r["died"] or cancelled) for r in runs):
+                r["outcome"] == "unfinished" and (r["died"] or r.get("stopped") or cancelled) for r in runs):
             continue
         gate = m.group("gate")
         start = i
