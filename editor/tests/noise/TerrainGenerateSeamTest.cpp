@@ -160,6 +160,9 @@ TEST(TerrainGeneration, CreateDialogSeam) {
     EXPECT_TRUE(history->redo());
     ASSERT_TRUE(scene->isEntityCreated(entity) && scene->findComponent<TerrainComponent>(entity)) << "one redo brings it back";
     EXPECT_EQ(heightBytes(), generated) << "with the generated heights";
+    // the steps' heightmap files are written on the io-write channel (one job at a time): they are
+    // on disk once a job queued after them ran
+    jobs::system().ioWriteChannel().submit([]() {}).wait();
 }
 
 // The Generate section's Preview in an editor that draws nothing else: its result comes back through the editor's

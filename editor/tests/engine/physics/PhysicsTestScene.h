@@ -13,6 +13,7 @@
 #include "component/TerrainComponent.h"
 #include "component/Transform.h"
 #include "object/Primitive.h"
+#include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/TextureData.h"
 #include "util/Angle.h"
@@ -58,6 +59,9 @@ namespace jasperengine::physicstest {
         ~TestScene() {
             // the handles go before the scene
             primitives.clear();
+            // a world's last step (the scene's, a PlacementWorld's) leaves its job envelopes
+            // queued: they end with the scene's test
+            PhysicsSystem::waitForPhysicsJobs();
         }
 
         Entity entity(const Vector3& position = Vector3(0, 0, 0), Entity parent = NULL_ENTITY) {

@@ -105,6 +105,9 @@ namespace fs = std::filesystem;
         void TearDown() override {
             VertexPaintTools::get().reset();
             if (SceneProject* scene = project ? project->getScene(sceneId) : nullptr) scene->isModified = false;
+            // the strokes' files are written on the io-write channel (one job at a time): they are
+            // on disk once a job queued after them ran
+            jobs::system().ioWriteChannel().submit([]() {}).wait();
         }
 
         Scene* scene() { return project->getScene(sceneId)->scene; }

@@ -643,6 +643,10 @@
    "test_jobs_memory_ui.py::test_reserved_frame_workers_from_project_settings": {
     "seconds": 61,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
+   },
+   "test_voxels.py::test_budgets_cave_world": {
+    "seconds": 172,
+    "reason": "six set rebuilds of the 256x128x256 cave world under llvmpipe: 26-28 s on a Namespace 8x16 runner (any CPU quota, heap checks on or off), but 131-172 s on GitHub's hosted runners (advisory runs 50116489723, 50073686671, 50033399007) and 221-242 s in the nightly's hosted shards. #1217 dropped the entry from a Namespace measure (28.4 s, run 49432431228); the hosted lanes run this test too"
    }
   }
  },

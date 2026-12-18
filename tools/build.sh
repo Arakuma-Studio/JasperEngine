@@ -53,7 +53,9 @@
 # tools/ci/unit_split.py args); UNIT_PROCESSES=N
 # runs each binary's tests in N processes (each a shard with its own <result>-<k>.xml, for TSan
 # shadow memory); UNIT_PARALLEL=P runs up to P shards concurrently in one container (each under its
-# own Xvfb and LP_NUM_THREADS=2, tools/ci/unit_split.py run); UNIT_BUILD_PART=K/N compiles only part K
+# own Xvfb and LP_NUM_THREADS=2, tools/ci/unit_split.py run); with either, UNIT_TIMEOUT=<s> stops a
+# process still running after that long (default 3600, 7200 with SANITIZE; 0: no limit) and fails it,
+# naming the test it was in and printing its thread stacks; UNIT_BUILD_PART=K/N compiles only part K
 # of N of the test binary's objects and stops (CI's unit jobs share their parts through ccache,
 # tools/ci/unit_split.py objects); UNIT_CTEST=<label> also runs
 # the core tree's CTest tests of that label after its gtests, into <result>-ctest.xml through the same
@@ -68,7 +70,8 @@
 # htmlui-tests: HTMLUI_BACKEND=glcore|vulkan (default glcore), RUN=0 builds only,
 # HTMLUI_TEST_ARGS goes to the test binary (e.g. --gtest_filter=Golden*), HTMLUI_SHARD=K/N runs shard K
 # of N of the tests it selects (as UNIT_SHARD), HTMLUI_PARALLEL=P runs up to P shards concurrently
-# (with perf suites isolated sequentially afterwards, tools/ci/unit_split.py run),
+# (with perf suites isolated sequentially afterwards, tools/ci/unit_split.py run), each stopped after
+# HTMLUI_TIMEOUT seconds (as UNIT_TIMEOUT),
 # JASPER_HTMLUI_UPDATE_GOLDEN=1 rewrites the golden images (glcore only).
 # JASPER_HTMLUI_WRITE_ACTUAL=1 keeps every compared image in the test output directory (both backends).
 # JASPER_HTMLUI_S16_OFF=1 runs the HTML UI tests with S16's batching, SDF primitives and transform-aware
@@ -267,6 +270,12 @@ if [[ -n "${SANITIZE:-}" ]]; then
     SANITIZE_LIST="$(IFS=';'; echo "${sanitizers[*]}")"
     SANITIZE_SUFFIX="-$(IFS='-'; echo "${sanitizers[*]}")"
 fi
+# UNIT_TIMEOUT and HTMLUI_TIMEOUT's default, a test process's limit (tools/ci/unit_split.py run --timeout):
+# over three times the longest process CI ran (run 50087631252 on Namespace 8x16, 4 at a time: a core part
+# 901 s, an HTML UI part 950 s, its perf phase 1115 s), as Windows' TEST_TIMEOUT; twice that with
+# sanitizers (the nightly's TSan processes took up to 1662 s, run 49708683653)
+PROCESS_TIMEOUT=3600
+[[ -n "$SANITIZE_LIST" ]] && PROCESS_TIMEOUT=7200
 # TSan's shadow memory needs the low-entropy layout: kernels with vm.mmap_rnd_bits=32 (Ubuntu 22.04+
 # hosts, GitHub runners) make a GCC 11 TSan binary die with "unexpected memory mapping". The test
 # binaries start without ASLR (setarch -R), and Docker's default seccomp profile refuses that
@@ -759,6 +768,8 @@ unit-tests)
     [[ "$UNIT_PARALLEL" =~ ^[1-9][0-9]*$ ]] || { echo "UNIT_PARALLEL is a positive number" >&2; exit 1; }
     UNIT_LP_THREADS="${UNIT_LP_THREADS:-2}"
     [[ "$UNIT_LP_THREADS" =~ ^[1-9][0-9]*$ ]] || { echo "UNIT_LP_THREADS is a positive number" >&2; exit 1; }
+    UNIT_TIMEOUT="${UNIT_TIMEOUT:-$PROCESS_TIMEOUT}"
+    [[ "$UNIT_TIMEOUT" =~ ^[0-9]+$ ]] || { echo "UNIT_TIMEOUT is a number of seconds (0: no limit)" >&2; exit 1; }
     UNIT_BUILD_PART="${UNIT_BUILD_PART:-}"
     UNIT_CTEST="${UNIT_CTEST:-}"
     [[ "$UNIT_CTEST" =~ ^[a-z0-9_-]*$ ]] || { echo "UNIT_CTEST is a CTest label (e.g. crash)" >&2; exit 1; }
@@ -828,7 +839,7 @@ unit-tests)
                     --parallel $UNIT_PARALLEL --shards \$shards \
                     --timings tools/ci/unit-timings.json \
                     --min-tests \$min --max-skipped 0 \
-                    --xvfb --lp-threads $UNIT_LP_THREADS \
+                    --xvfb --lp-threads $UNIT_LP_THREADS --timeout $UNIT_TIMEOUT \
                     --wrapper '$TEST_WRAP' -- \$base || rc=1
                 return \$rc
             fi
@@ -866,6 +877,8 @@ htmlui-tests)
     HTMLUI_PARALLEL="${HTMLUI_PARALLEL:-1}"
     [[ "$HTMLUI_PARALLEL" =~ ^[1-9][0-9]*$ ]] || { echo "HTMLUI_PARALLEL is a positive number" >&2; exit 1; }
     HTMLUI_PERF_FILTER='*Perf*.*:CompatFocusTest.PerFrameCost'
+    HTMLUI_TIMEOUT="${HTMLUI_TIMEOUT:-$PROCESS_TIMEOUT}"
+    [[ "$HTMLUI_TIMEOUT" =~ ^[0-9]+$ ]] || { echo "HTMLUI_TIMEOUT is a number of seconds (0: no limit)" >&2; exit 1; }
     run bash -euo pipefail -c "
         cmake --preset engine-linux-release -S engine -B $TESTS_DIR -DCMAKE_BUILD_TYPE=$BT \
             -DJASPERENGINE_HTMLUI_TESTS=ON -DGRAPHIC_BACKEND=$HTMLUI_BACKEND $OPTION_FLAGS $LINKER_FLAGS $ENGINE_WARNING_FLAGS $DEV_ENGINE_FLAGS $CCACHE_FLAGS
@@ -887,7 +900,7 @@ htmlui-tests)
                 --min-tests 1 --max-skipped $HTMLUI_MAX_SKIPPED \
                 --allow-skip-reason '$HTMLUI_ALLOWED_SKIP' \
                 --xvfb --lp-threads 2 \
-                --isolate-perf '$HTMLUI_PERF_FILTER' \
+                --isolate-perf '$HTMLUI_PERF_FILTER' --timeout $HTMLUI_TIMEOUT \
                 --wrapper '$TEST_WRAP' -- \$args || status=1
         else
             rm -f $RESULTS/$RESULT.xml

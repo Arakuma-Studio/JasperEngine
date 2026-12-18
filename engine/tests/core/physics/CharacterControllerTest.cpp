@@ -54,6 +54,8 @@ namespace {
 
         void TearDown() override{
             scene.reset();
+            // the world's last step leaves its job envelopes queued: they end in this test
+            PhysicsSystem::waitForPhysicsJobs();
             Engine::setUpdateTime(updateTime);
         }
 

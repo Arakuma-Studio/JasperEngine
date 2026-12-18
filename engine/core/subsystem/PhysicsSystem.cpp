@@ -21,6 +21,9 @@
 #endif
 #include "Scene.h"
 #include "physics/JoltShapeBuilder.h"
+#if defined(JASPERENGINE_PHYSICS_3D) && !defined(JE_JOLT_OWN_POOL)
+#include "util/JoltJobAdapter.h"
+#endif
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "subsystem/WaterSystem.h"
@@ -5591,3 +5594,9 @@ void PhysicsSystem::setSimulationFrozen2D(Entity, bool){
 void PhysicsSystem::setSimulationFrozen3D(Entity, bool){
 }
 #endif
+
+void PhysicsSystem::waitForPhysicsJobs(){
+#if defined(JASPERENGINE_PHYSICS_3D) && !defined(JE_JOLT_OWN_POOL)
+    static_cast<JoltJobAdapter&>(JoltShapeBuilder::sharedPhysicsJobSystem()).waitForQueued();
+#endif
+}

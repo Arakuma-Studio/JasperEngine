@@ -832,6 +832,9 @@ namespace jasperengine{
 
 		// Told by ScriptMessages: a script defining contact messages appeared or went
 		static void onScriptReceiversChanged(Scene* scene, Entity entity);
+		// Waits for what the 3D worlds' steps left on the shared job system (JoltJobAdapter::
+		// waitForQueued): a test's worlds end with their jobs. Only while no world steps
+		static void waitForPhysicsJobs();
 		void markListenerMasksDirty() { listenerMasksDirty = true; }
 
 #ifdef JASPERENGINE_PHYSICS_2D

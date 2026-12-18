@@ -9,6 +9,8 @@
 
 #include <gtest/gtest.h>
 
+#include "support/EditorTestSupport.h"
+
 #include "AppSettings.h"
 #include "Platform.h"
 #include "PostProcessingPresets.h"
@@ -67,6 +69,7 @@ namespace {
             return out;
         }();
         headlesssystem::use(h.platform.get());
+        if (h.project) jasperengine::editor::test::finishAssetWorkAtTestEnd(h.project.get());
         return h;
     }
 
