@@ -393,6 +393,10 @@ TEST(TextureDataPoolThreadsGpu, APreviewOnItsStrandSharesThePoolsWithTheFrames){
     strand.join();
     GpuEnvironment::drawFrames(2);
     Engine::removeScene(&scene);
+    // The last frames' replacements leave generated loads that no frame claimed. A later scene
+    // switch would stop them as the next test's own.
+    for (int i = 0; i < 8; i++)
+        TextureDataPool::remove("bf17-frame-" + std::to_string(i));
     EXPECT_NO_ENGINE_ERRORS();
 }
 
