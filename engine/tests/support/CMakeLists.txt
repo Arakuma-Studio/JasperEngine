@@ -13,6 +13,7 @@ set(JASPER_TEST_SUPPORT_SOURCES
     HeapTrimWait.cpp
     ImageCompare.cpp
     LogCapture.cpp
+    PhysicsJobsWait.cpp
     PoolLeftovers.cpp
     TempDir.cpp
     TestPaths.cpp
