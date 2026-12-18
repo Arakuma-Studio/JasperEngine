@@ -6,6 +6,9 @@
 
 #include "UndoFakeCommand.h"
 #include "util/BackgroundRelease.h"
+#include "support/EditorTestSupport.h"
+
+#include "jobs/Primitives.h"
 
 #include "command/CommandGroup.h"
 #include "command/CommandNames.h"
@@ -392,6 +395,24 @@ TEST_F(CommandHistoryTests, BackgroundRelease) {
     CommandHandle::remove(4242);
     ASSERT_EQ(sink.size(), 1u);
     EXPECT_EQ(sink[0]->name(), "cleared");
+}
+
+// The end of each editor test waits until what it handed to BackgroundRelease is freed: a value whose
+// destructor is held keeps it waiting past the bound, released it ends
+TEST(BackgroundReleaseWait, WaitsForWhatWasHandedOverWithABound) {
+    ASSERT_TRUE(waitForBackgroundReleases(10.0)) << "an earlier test left a release";
+    auto held = std::make_shared<jobs::Event>();
+    auto freed = std::make_shared<jobs::Event>();
+    BackgroundRelease::release(std::shared_ptr<int>(new int(1), [held, freed](int* value) {
+        held->wait();
+        delete value;
+        freed->set();
+    }));
+    EXPECT_FALSE(waitForBackgroundReleases(0.05)) << "the held release is still on its strand at the bound";
+    EXPECT_FALSE(freed->isSet());
+    held->set();
+    EXPECT_TRUE(waitForBackgroundReleases(10.0)) << "released, it ends";
+    EXPECT_TRUE(freed->isSet());
 }
 
 TEST_F(CommandHistoryTests, DeferredReleaseWaitsForFlush) {

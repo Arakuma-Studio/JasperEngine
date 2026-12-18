@@ -20,6 +20,12 @@ namespace {
 
 }
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
+size_t editor::BackgroundRelease::pendingForTesting() {
+    return releaser().pendingCount();
+}
+#endif
+
 void editor::BackgroundRelease::push(std::shared_ptr<void> holder) {
     // the job owns the last reference; it is dropped when the job ends
     releaser().push([holder = std::move(holder)]() mutable { holder.reset(); });

@@ -36,6 +36,10 @@ namespace jasperengine::editor::test {
     // files. For a project that lives as long as the binary.
     void finishAssetWorkAtTestEnd(Project* project);
 
+    // Whether what was handed to BackgroundRelease so far has been freed within `timeoutSeconds`. The
+    // end of every editor test waits for it (10 s, else the test fails).
+    bool waitForBackgroundReleases(double timeoutSeconds);
+
     // A headless Project that lives as long as the test binary (a file's static): its scenes and
     // their renders are released when the tests end (its ~Project runs after the engine's shutdown and
     // leaves them: LeakSanitizer). useProjectPaths registers its project too.
