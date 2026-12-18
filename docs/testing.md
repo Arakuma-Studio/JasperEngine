@@ -1986,6 +1986,7 @@ The MCP tests PR and merge-queue shards never run (a file without `CI = True`, a
 `JASPER_SLOW_BUILD`: the nightly's long-running ones) take no cap: only an entry of their own budgets one,
 and the report counts them in one line. A shard that ran them (the nightly's) is loaded by their builds,
 so its other tests may take their cap times `tolerance` too.
+A shard whose `mcp-build-ids.txt` has a `heap check:` line (`JASPER_MCP_HEAP_CHECK=1`, the nightly's) judges a test only where its timing is representative: a test PR and merge-queue shards run is not judged there (glibc's heap checks cost per allocation, so no factor fits; those shards judge it at normal speed); a nightly-only test is judged against its own entry alone (the entries were measured in the nightly, with heap checks), and without one it is not judged; no file is judged there; the line counts what was not.
 What is over gets cheaper (above, "Writing load-robust tests"; one owner per contract, a smaller check
 where it covers the same contract) or its budget raised in the PR, with the reason a reviewer reads:
 
