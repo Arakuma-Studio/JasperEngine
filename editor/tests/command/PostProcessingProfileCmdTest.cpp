@@ -130,6 +130,11 @@ protected:
         sceneProject->entities.push_back(volume);
     }
     void TearDown() override {
+        // The test's scene is discarded with its steps: left modified, the next test's createNewScene
+        // would wait on the unsaved-changes question (never answered here) and hand that test this
+        // scene, its entities and its undo history. Unmodified, it is replaced, and its history goes
+        // with it (Project::closeScene)
+        if (sceneProject) sceneProject->isModified = false;
         Engine::pauseGameEvents(wasPaused);
     }
 
