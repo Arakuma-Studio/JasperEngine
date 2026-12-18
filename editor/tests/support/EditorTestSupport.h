@@ -28,7 +28,13 @@ namespace jasperengine::editor::test {
     // editor's Platform gives), read live, until the test ends: a test on a project of its own
     // calls it (the engine keeps TestMain's TestSystem; a second Engine::systemInit would leave
     // its log capture reading another object). Before the project loads, so the load sees them.
+    // It calls finishAssetWorkAtTestEnd too.
     void useProjectPaths(Project* project);
+
+    // The end of the running test waits for the background work of the project's asset database
+    // (a cache save, content hashes), so the next test does not find it writing the project's
+    // files. For a project that lives as long as the binary.
+    void finishAssetWorkAtTestEnd(Project* project);
 
     // A headless Project that lives as long as the test binary (a file's static): its scenes and
     // their renders are released when the tests end (its ~Project runs after the engine's shutdown and
