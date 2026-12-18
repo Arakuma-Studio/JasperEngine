@@ -2874,6 +2874,11 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
             addHardLink(relative, owner);
             continue;
         }
+        // deleted since the check above (an rm -rf of its folder meanwhile): its meta would be an
+        // orphan that keeps the folder from being removed
+        if (!fileExists(relative)) {
+            continue;
+        }
         const AssetType type = AssetTypes::find(relative, assetsDir)->type;
         const auto seen = seenStamps.find(relative);
         Entry entry = identify(relative, type, legacyGuid(relative), seen != seenStamps.end() ? seen->second : std::nullopt);

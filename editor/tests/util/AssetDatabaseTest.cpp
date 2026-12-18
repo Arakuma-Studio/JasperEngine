@@ -293,6 +293,39 @@ TEST_F(AssetDatabaseTest, AWalkOlderThanADeletionBringsNothingBack){
     EXPECT_FALSE(std::filesystem::exists(project.file("assets/rbs"))) << "the meta made the folder again";
 }
 
+TEST_F(AssetDatabaseTest, AFileDeletedBeforeTheRefreshWritesItsMetaGetsNone){
+    // #1313: a refresh writes the metas of the walk's new files last; one deleted after the walk's
+    // own check (an rm -rf of its folder meanwhile) must get none, which would leave the folder not empty
+    project.write("assets/keep.txt", "text\n");
+    database.open(project.path(), "assets");
+    project.write("assets/a.png", "png\n");
+    project.write("assets/b.png", "png\n");
+    const AssetDatabase::DiskScan scan = database.scanDisk();
+    ASSERT_TRUE(scan.valid);
+    // whichever meta is written first, the other file is deleted then
+    std::string deleted;
+    io::setAtomicFileFaultInjector([&](std::string_view step, const std::filesystem::path& temp) -> std::error_code {
+        const std::string name = temp.filename().string();
+        const bool ofA = name.rfind(".a.png.meta.", 0) == 0, ofB = name.rfind(".b.png.meta.", 0) == 0;
+        if ((ofA || ofB) && step == "write" && deleted.empty()) {
+            deleted = ofA ? "assets/b.png" : "assets/a.png";
+            std::error_code ec;
+            std::filesystem::remove(project.file(deleted), ec);
+        }
+        return {};
+    });
+    const std::vector<AssetDatabaseChange> changes = database.refresh(scan);
+    io::setAtomicFileFaultInjector(nullptr);
+    ASSERT_FALSE(deleted.empty());
+    const std::string kept = deleted == "assets/a.png" ? "assets/b.png" : "assets/a.png";
+    EXPECT_FALSE(database.getGuid(kept).empty());
+    EXPECT_TRUE(project.exists(kept + ".meta"));
+    EXPECT_FALSE(project.exists(deleted)) << "deleted during the refresh";
+    EXPECT_FALSE(project.exists(deleted + ".meta")) << "a meta beside no file";
+    EXPECT_TRUE(database.getGuid(deleted).empty());
+    EXPECT_EQ(count(changes, AssetDatabaseChange::Type::Added), 1u);
+}
+
 TEST_F(AssetDatabaseTest, AShaderForkIsFoundByItsAssetsRelativeSpelling){
     project.write("assets/shaders/fork.frag", "#version 450\n");
     database.open(project.path(), "assets");
