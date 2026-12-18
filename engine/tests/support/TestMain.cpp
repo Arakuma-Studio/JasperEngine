@@ -7,6 +7,7 @@
 // and run under Xvfb (tools/build.sh unit-tests, htmlui-tests).
 
 #include "GpuEnvironment.h"
+#include "HeapTrimWait.h"
 #include "LogCapture.h"
 #include "PoolLeftovers.h"
 #include "TestPaths.h"
@@ -107,6 +108,7 @@ int main(int argc, char** argv){
     ::testing::AddGlobalTestEnvironment(new jasperengine::test::GpuTestEnvironment());
     ::testing::UnitTest::GetInstance()->listeners().Append(new LogMarker());
     ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::PoolLeftoversCheck());
+    ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::HeapTrimWait());
     ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::GpuViewReset());
 #if defined(JASPER_HTMLUI_TEST_SOURCE_DIR)
     ::testing::UnitTest::GetInstance()->listeners().Append(new FontCacheReset());

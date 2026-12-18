@@ -869,6 +869,10 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
 - `TestSystem::get()`: the engine's `System` for tests; every log line is recorded.
 - `LogCapture` and `EXPECT_NO_ENGINE_ERRORS()`: assert on what the engine logged since the test
   (or the capture) started: `LogCapture log; ...; EXPECT_EQ(log.count(D_LOG_WARN, "missing"), 1u);`.
+- `HeapTrimWait` (installed by `TestMain.cpp`): each test ends with the heap trim its scene loads asked
+  for (`test::waitForHeapTrim`, unit-test trees); one pending after 10 s fails the test. In the editor
+  suite, `editor::test::waitForBackgroundReleases` does the same for what the test handed to
+  `BackgroundRelease`.
 - `PoolLeftoversCheck` (installed by `TestMain.cpp`): a test that ends with loads it added to
   `TextureDataPool` (first loads, a finished one nobody claimed too, replacements, stopped loads,
   Basis transcodes) or `SoundPool` fails, with what it left: a later test would count them as its
