@@ -2425,6 +2425,9 @@ endif()
 if(JASPERENGINE_TESTS)
     set_property(SOURCE ${EDITOR_DIR}/reload/HotReloadService.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_TEST_CLOCKS)
+    # BackgroundRelease::pendingForTesting (the editor tests' end of each test)
+    set_property(SOURCE ${EDITOR_DIR}/util/BackgroundRelease.cpp
+        APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_TEST_RECEIPTS)
     include(${EDITOR_DIR}/tests/EditorTests.cmake)
 endif()
 

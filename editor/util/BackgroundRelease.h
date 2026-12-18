@@ -5,6 +5,7 @@
 
 #include "yaml-cpp/yaml.h"
 
+#include <cstddef>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -39,6 +40,11 @@ namespace jasperengine::editor {
             node.reset(YAML::Node());
             release(std::move(nodes));
         }
+
+        // What was handed over and not freed yet, the one being freed included. Defined in the
+        // unit-test trees only (JASPERENGINE_TEST_RECEIPTS): the editor tests wait for it at the end
+        // of each test
+        static size_t pendingForTesting();
 
     private:
         static void push(std::shared_ptr<void> holder);
