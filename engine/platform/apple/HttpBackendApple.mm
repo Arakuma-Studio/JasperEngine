@@ -316,7 +316,10 @@ void AppleBackend::start(const std::shared_ptr<HttpTransfer>& transfer){
     if (transfer->totalTimeout() > 0.0){
         std::weak_ptr<AppleJob> weak = job;
         const double seconds = std::max(0.001, transfer->remainingTimeout());
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        // user-initiated, as the engine's Normal threads: at utility, under CPU contention the
+        // timer and the cancel it starts waited behind every default-QoS thread, and the request
+        // ended up to 1.2 s past its 0.3 s timeout (macOS 26, CPUs oversubscribed 4x)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             std::shared_ptr<AppleJob> expired = weak.lock();
             if (!expired) return;
             NSURLSessionDataTask* running = nil;
