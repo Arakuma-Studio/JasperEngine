@@ -13,6 +13,9 @@
 
 #include "cook/GameConfig.h"
 #include "cook/SceneCooker.h"
+#include "diag/HangWatchdog.h"
+#include "log/LogSinks.h"
+#include "log/Logger.h"
 #include "player/PlayerConfig.h"
 #include "serialization/CookedScene.h"
 
@@ -20,7 +23,9 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ProjectCookCacheTest_cpp {
@@ -165,6 +170,55 @@ TEST_F(ProjectCookPassTest, AScenePerFrameWritesWhatOneFrameDid) {
     EXPECT_FALSE(project->getCookProgress().active);
     project->prepareScriptBuild();
     EXPECT_EQ(cooked(), passed);
+}
+
+// #1361: after Play, the pass cooks every closed scene a frame each on the main thread (55 scenes,
+// one frame of 21 s, in a large project). A closed scene was decoded from its file, then encoded
+// and decoded again (withAuthoredScene, for a loaded scene's unsaved edits): it is decoded once
+// now, a warning its decode logs (a collider far from its body) counting the decodes, and its
+// cooked bytes are those of the loaded scene's cook. The cook's frames name their phase
+TEST_F(ProjectCookPassTest, AClosedSceneIsDecodedOnceAndCooksAsItsLoadedCopy) {
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    dir.write("Level2.scene", dir.read("Level2.scene") +
+              "  - type: Entity\n    entity: 1900\n    name: FarCollider\n    components:\n      transform:\n"
+              "        position: [0, 0, 0]\n        rotation: [1, 0, 0, 0]\n        scale: [1, 1, 1]\n"
+              "      rigidbody:\n        enabled: false\n        colliders:\n          - position: [100, 0, 0]\n");
+    SceneProject* level = nullptr;
+    for (SceneProject& candidate : project->getScenes()) {
+        if (candidate.name == "Level2") level = &candidate;
+    }
+    ASSERT_NE(level, nullptr);
+    ASSERT_EQ(level->scene, nullptr) << "closed: the pass cooks it from its file";
+    const uint32_t id = level->id;
+    diag::WatchdogConfig config;
+    config.pollMs = 0;
+    config.product = "ProjectCookCacheTest";
+    diag::watchdog::start(config);
+    std::vector<std::string> phases;
+    // an inline sink is called on the thread that logs, as it logs: inside the decode
+    const Logger::SinkId sink = Logger::addSink(std::make_unique<CallbackSink>("decode-count", [&phases](const LogRecord& record) {
+        if (std::string_view(record.text).find("Rigidbody shape position after transform scale is too large") != std::string_view::npos) {
+            phases.push_back(diag::watchdog::health().phase);
+        }
+    }, LogSink::Delivery::Inline));
+    project->markGeneratedSourcesDirty();
+    for (int frames = 0; frames < 100 && (frames == 0 || project->getCookProgress().active); frames++) project->updateGeneratedSources();
+    Logger::removeSink(sink);
+    diag::watchdog::stop();
+    EXPECT_EQ(phases.size(), 1u) << "the closed scene's cook decoded it " << phases.size() << " times";
+    for (const std::string& phase : phases) {
+        EXPECT_EQ(phase, "Cooking scenes for the project's build") << "a stall in the cook is named";
+    }
+    const std::string fromFile = text(".jasperengine/cooked/scenes/" + std::to_string(id) + ".jscn");
+    ASSERT_FALSE(fromFile.empty());
+
+    ASSERT_TRUE(project->loadScene(level->filepath, false, false, true));
+    ASSERT_NE(project->getScene(id)->scene, nullptr);
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    project->prepareScriptBuild();
+    EXPECT_EQ(text(".jasperengine/cooked/scenes/" + std::to_string(id) + ".jscn"), fromFile)
+        << "the loaded scene's cook (through text) writes the same bytes";
 }
 
 namespace {
