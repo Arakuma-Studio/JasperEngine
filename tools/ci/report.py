@@ -763,7 +763,10 @@ def gtest_runs(lines: list[str]) -> list[dict]:
         if end:
             outcome = "failed" if "FAILED" in end.group(0) else "skipped" if "SKIPPED" in end.group(0) else "ok"
             name = end.group(1)
-            if current is not None and name in (None, current["name"]):
+            # another thread's line spliced in after the name ("[       OK ] A.BRemoved ...") still ends
+            # A.B: a parent whose only result line it is stayed open to the end of the log, and every
+            # sanitizer report after it (a child's deliberate crash, a leak at exit) was its crash
+            if current is not None and (name is None or name.startswith(current["name"])):
                 name = current["name"]
                 close(i, outcome)
             for parent in [p for p in parents if p["name"] == name]:
