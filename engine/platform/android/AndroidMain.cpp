@@ -4,7 +4,9 @@
 #include <game-activity/native_app_glue/android_native_app_glue.h>
 
 #include <android/log.h>
+#include <errno.h>
 #include <jni.h>
+#include <string.h>
 #include <unistd.h>
 
 #include "NativeEngine.h"
@@ -36,6 +38,21 @@ namespace {
         env->DeleteLocalRef(activityClass);
         vm->DetachCurrentThread();
         return deferred;
+    }
+
+    // The glue's onPause blocks the UI thread until this thread reads APP_CMD_PAUSE
+    // (android_app_set_activity_state), so a frame stuck in the GPU driver (a swap waiting on a
+    // slow GPU) held the UI thread past the window's focus loss, and Android raised an ANR
+    // (#1274). The wait guarded nothing: the glue releases the UI thread as soon as the command is
+    // read, before NativeEngine pauses, and the window stays valid until onSurfaceDestroyed, whose
+    // wait is kept. The command keeps its place in the pipe, ahead of the stop and the window's end.
+    void postPauseWithoutWaiting(GameActivity* activity) {
+        auto* app = static_cast<struct android_app*>(activity->instance);
+        const int8_t cmd = APP_CMD_PAUSE;
+        if (TEMP_FAILURE_RETRY(write(app->msgwrite, &cmd, sizeof(cmd))) != sizeof(cmd)) {
+            __android_log_print(ANDROID_LOG_ERROR, "JasperEngine", "could not post the pause to the native thread: %s",
+                                strerror(errno));
+        }
     }
 
     // An instance without the engine until it is destroyed (MainActivity recreates it once the
@@ -73,6 +90,9 @@ Java_com_jaspergameengine_jasperengine_MainActivity_endProcessNative(JNIEnv*, jc
 }
 
 void android_main(struct android_app* app) {
+    // before this thread reads APP_CMD_START, which onStart waits for: onPause, after onStart on the
+    // UI thread, reads the callback this thread wrote
+    app->activity->callbacks->onPause = postPauseWithoutWaiting;
     if (engineDeferred(app)) {
         __android_log_print(ANDROID_LOG_INFO, "JasperEngine",
                             "engine run deferred: another MainActivity instance holds the engine (this one starts it once that run has ended)");
