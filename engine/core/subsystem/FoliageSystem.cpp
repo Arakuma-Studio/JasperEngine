@@ -1898,6 +1898,8 @@ struct FoliageSystem::Impl {
                 if (!state.store && !state.storeRefused) {
                     state.store = state.region->trees();
                     state.storeShared = state.store != nullptr;
+                    // cells made while the file loaded hold only the trees added at runtime
+                    if (state.store) state.cellsReady = false;
                 }
                 if (frame.treesLoading) state.stats.pendingCells++;
             } else if (path != state.storePath && !state.storeShared) {
@@ -1915,7 +1917,8 @@ struct FoliageSystem::Impl {
             }
             pollStoreLoad(state);
             if (state.store && !state.cellsReady && !state.indexTask.isValid()) startIndex(state);
-            if (!state.store && !state.storeLoading && !state.cellsReady && !state.runtime.added.empty()) startIndex(state);
+            // one index at a time: started again each update, one that ends after its update is never seen
+            if (!state.store && !state.storeLoading && !state.cellsReady && !state.indexTask.isValid() && !state.runtime.added.empty()) startIndex(state);
             pollIndex(state);
             if (state.storeLoading || (state.store && !state.cellsReady)) state.stats.pendingCells++;
 
