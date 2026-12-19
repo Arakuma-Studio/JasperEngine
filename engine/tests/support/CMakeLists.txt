@@ -9,6 +9,7 @@
 # fails with a reason (HeadlessContextNone.cpp: the GPU suites link, and never get a device).
 
 set(JASPER_TEST_SUPPORT_SOURCES
+    CrashStack.cpp
     GpuEnvironment.cpp
     HeapTrimWait.cpp
     ImageCompare.cpp
