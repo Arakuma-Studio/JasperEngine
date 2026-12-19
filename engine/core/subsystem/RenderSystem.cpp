@@ -27,6 +27,7 @@
 #include "component/SpriteComponent.h"
 #include "component/TextComponent.h"
 #include "component/TextEffectComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/MeshPolygonComponent.h"
 #include "profiler/Profile.h"
 #include "profiler/FrameTimes.h"
@@ -4756,7 +4757,9 @@ void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys
             }else if (isText){
                 vertexColorVec4 = text->vertexColor || ui->vertexColorAbsolute || scene->findComponent<TextEffectComponent>(entity) != nullptr;
                 hasFontAtlasTexture = true;
-                fontAtlasSdf = !ui->pixelOriginSnap && ((std::isfinite(text->outlineWidth) && text->outlineWidth > 0.0f) || text->shadowEnabled);
+                // (a Text Mesh's vector font is always a distance field, S107 R4)
+                fontAtlasSdf = !ui->pixelOriginSnap && ((std::isfinite(text->outlineWidth) && text->outlineWidth > 0.0f) || text->shadowEnabled ||
+                                                        scene->findComponent<TextMeshComponent>(entity) != nullptr);
             }else{
                 hasTexture = true;
             }
@@ -14420,6 +14423,10 @@ AABB RenderSystem::transparentBounds(const TransparentRenderData& renderData) co
         case TransparentRenderType::VFX:
             return renderData.vfx ? renderData.vfx->bounds : AABB();
 #endif
+        case TransparentRenderType::TEXT:
+            if (const UIComponent* ui = scene->findComponent<UIComponent>(renderData.entity))
+                return ui->worldAABB;
+            return AABB();
         default:
             return AABB();
     }
@@ -16710,7 +16717,10 @@ bool RenderSystem::loadUI(Entity entity, UIComponent& ui, uint16_t pipelines, bo
     
     ui.needUpdateTexture = false;
 
-    const RenderState uiState = resolveComponentRenderState(ui.blendMode, ui.depthWrite, ui.stencil, ui.colorWrite, ui.shaderManifest.get(), ui.shaderFeatures, false);
+    // a Text Mesh draws with the transparent objects: no depth write unless it asks (S107 R6)
+    const bool textMesh = scene->findComponent<TextMeshComponent>(entity) != nullptr;
+    const MaterialDepthWrite depthWrite = (textMesh && ui.depthWrite == MaterialDepthWrite::AUTO) ? MaterialDepthWrite::DISABLED : ui.depthWrite;
+    const RenderState uiState = resolveComponentRenderState(ui.blendMode, depthWrite, ui.stencil, ui.colorWrite, ui.shaderManifest.get(), ui.shaderFeatures, false);
     if (!render.endLoad(pipelines, uiState, msaaPipelineSamples)){
         return false;
     }
@@ -16752,7 +16762,8 @@ TextureRender* RenderSystem::lentTexture(Entity entity, bool* transparent) const
     return nullptr;
 }
 
-bool RenderSystem::drawUI(UIComponent& ui, Transform& transform, PipelineType pipType, TextureRender* textureOverride, bool inCanvasLayer){
+bool RenderSystem::drawUI(UIComponent& ui, Transform& transform, PipelineType pipType, TextureRender* textureOverride, bool inCanvasLayer,
+                          const Matrix4* mvp){
     if (ui.loaded && ui.buffer.getSize() > 0){
         if (!rttConsumerTargets.empty()){
             stampCameraConsumer(ui.texture);
@@ -16780,21 +16791,22 @@ bool RenderSystem::drawUI(UIComponent& ui, Transform& transform, PipelineType pi
         // a batch drawn with this element, its first (RenderSystemBatch.cpp; a 'Pxs' batch is one
         // snap mode, its head's: S52 R18)
         const BatchGeometry* batch = passBatchGeometry;
+        const Matrix4& objectMatrix = mvp ? *mvp : objectMVP(transform);
         if (ui.shaderProperties & ShaderPool::getPixelSnapProperty(ShaderType::UI)){
             // the snap of the draw after its matrix (S41, includes/pixel_snap.glsl)
             float block[20];
-            const Matrix4& mvp = batch ? batch->objectBlock[2] : objectMVP(transform);
-            std::memcpy(block, &mvp, sizeof(float) * 16);
-            block[16] = pixelSnapDrawMode(mvp);
+            const Matrix4& snapped = batch ? batch->objectBlock[2] : objectMatrix;
+            std::memcpy(block, &snapped, sizeof(float) * 16);
+            block[16] = pixelSnapDrawMode(snapped);
             block[17] = 0.0f;
             block[18] = 0.0f;
             block[19] = 0.0f;
             render.applyUniformBlock(ui.slotVSParams, uniformUploadSize(sizeof(block), ui.sizeVSParams), block);
         }else if (!batch && ui.pixelOriginSnap){
-            const Matrix4 mvp = pixelOriginSnapMVP(objectMVP(transform));
-            render.applyUniformBlock(ui.slotVSParams, sizeof(float) * 16, (void*)&mvp);
+            const Matrix4 snapped = pixelOriginSnapMVP(objectMatrix);
+            render.applyUniformBlock(ui.slotVSParams, sizeof(float) * 16, (void*)&snapped);
         }else{
-            render.applyUniformBlock(ui.slotVSParams, sizeof(float) * 16, (void*)(batch ? &batch->objectBlock[2] : &objectMVP(transform)));
+            render.applyUniformBlock(ui.slotVSParams, sizeof(float) * 16, (void*)(batch ? &batch->objectBlock[2] : &objectMatrix));
         }
         //Color, faded by the element's Canvas Groups (a Text Effect writes each glyph's colour in its
         // vertices: then only the alpha here); a batch's vertex colours carry each element's
@@ -16828,6 +16840,16 @@ bool RenderSystem::drawUI(UIComponent& ui, Transform& transform, PipelineType pi
     }
 
     return true;
+}
+
+bool RenderSystem::drawTextMesh(Entity entity, Transform& transform, PipelineType pipType){
+    UIComponent* ui = scene->findComponent<UIComponent>(entity);
+    const TextMeshComponent* textMesh = scene->findComponent<TextMeshComponent>(entity);
+    if (!ui || !textMesh)
+        return false;
+    const float scale = 1.0f / textMeshPixelsPerUnit(*textMesh);
+    const Matrix4 mvp = objectMVP(transform) * Matrix4::scaleMatrix(Vector3(scale, scale, scale));
+    return drawUI(*ui, transform, pipType, nullptr, false, &mvp);
 }
 
 void RenderSystem::destroyUI(Entity entity, UIComponent& ui){
@@ -20502,7 +20524,8 @@ bool RenderSystem::isRenderActive(Entity entity, Signature signature) const{
            !isComponentDisabled<InstancedMeshComponent>(scene, entity, signature) &&
            !isComponentDisabled<PointsComponent>(scene, entity, signature) &&
            !isComponentDisabled<LineRendererComponent>(scene, entity, signature) &&
-           !isComponentDisabled<UIComponent>(scene, entity, signature);
+           !isComponentDisabled<UIComponent>(scene, entity, signature) &&
+           !isComponentDisabled<TextMeshComponent>(scene, entity, signature);
 }
 
 bool RenderSystem::isRenderActive(Entity entity) const{
@@ -22768,6 +22791,8 @@ void RenderSystem::draw(){
     primaryView.lodStats = LodFrameStats();
     // the FLATTEN Canvas Group layers of the last frame: stats, unused targets released
     trimCanvasLayers();
+    lastTextMeshesQueued = textMeshesQueued;
+    textMeshesQueued = 0;
     // UI particles whose Canvas Group alpha changed after this frame's update (the UI draw
     // synced it): their render points again, so this frame shows it
     refreshGroupFadedPoints();
@@ -24479,7 +24504,9 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         const bool canvasSkipped = canvasSkipping;
 
         // (a UI element this pass draws: not one hidden, inactive or culled)
-        if ((screenFluidsPending || videoNearPending) && signature.test(scene->getComponentId<UIComponent>()) && transform.visible &&
+        // (a Text Mesh is a renderer in the world, not a UI element)
+        if ((screenFluidsPending || videoNearPending) && signature.test(scene->getComponentId<UIComponent>()) &&
+                !signature.test(scene->getComponentId<TextMeshComponent>()) && transform.visible &&
                 isRenderActive(entity, signature) && isLayerVisible(entity, uiCullingMask) &&
                 !samplesCameraTarget(camera, scene->getComponent<UIComponent>(entity).texture)){
             drawVideoNearPlanes();
@@ -24515,7 +24542,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         // inactive GameObjects, disabled renderers and layers the camera culls draw
         // nothing; a UI element still sets its scissor below so its children are
         // clipped the same way
-        const bool uiElement = signature.test(scene->getComponentId<UIComponent>());
+        const bool textMesh = signature.test(scene->getComponentId<TextMeshComponent>());
+        const bool uiElement = signature.test(scene->getComponentId<UIComponent>()) && !textMesh;
         const bool renderActive = isRenderActive(entity, signature) && isLayerVisible(entity, uiElement ? uiCullingMask : cullingMask);
 
         // apply scissor on UI
@@ -24568,6 +24596,22 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
                 TilemapComponent* tilemap = scene->findComponent<TilemapComponent>(entity);
 
                 submitMesh(entity, mesh, transform, camera, cameraTransform, colorPip, instmesh, terrain, tilemap, terrainView, instanceView, lodView);
+            }
+
+        }else if (textMesh && signature.test(scene->getComponentId<UIComponent>())){
+            // S107: a Text Mesh sorts with the transparent objects, culled on its bounds; a pass
+            // that does not sort (2D) draws it in place. No Canvas Group layer or UI batch has it
+            UIComponent& ui = scene->getComponent<UIComponent>(entity);
+            if (transform.visible && renderActive && !ui.worldAABB.isNull() && isInsideCamera(camera, ui.worldAABB)){
+                textMeshesQueued++;
+                if (distanceSort){
+                    TransparentRenderData data{TransparentRenderType::TEXT, entity, nullptr, nullptr, nullptr, nullptr, nullptr, &transform,
+                                               transparentSortDistance(camera, cameraTransform, ui.worldAABB.getCenter()),
+                                               scene->getComponent<TextMeshComponent>(entity).sortPriority, transparentOrder++};
+                    transparentRenders.push_back(data);
+                }else{
+                    drawTextMesh(entity, transform, colorPip);
+                }
             }
 
         }else if (signature.test(scene->getComponentId<UIComponent>())){
@@ -24796,6 +24840,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             drawTrail(renderData.entity, *renderData.trail, *renderData.transform, camera, cameraTransform, colorPip);
         }else if (renderData.type == TransparentRenderType::UI_DOCUMENT){
             worldDocuments->drawWorldDocument(renderData.entity, camera, targetFormatFor(colorPip, passMsaa), isRenderingFlipped(camera));
+        }else if (renderData.type == TransparentRenderType::TEXT){
+            drawTextMesh(renderData.entity, *renderData.transform, colorPip);
         }
 #if JASPERENGINE_VFX_ENABLED
         else if (renderData.type == TransparentRenderType::VFX){
@@ -25207,9 +25253,11 @@ void RenderSystem::renderCanvasGroupLayers(CameraComponent& camera, Transform& c
     const ComponentId rectId = scene->getComponentId<RectTransformComponent>();
     const ComponentId groupId = scene->getComponentId<CanvasGroupComponent>();
     const ComponentId cameraId = scene->getComponentId<CameraComponent>();
+    const ComponentId textMeshId = scene->getComponentId<TextMeshComponent>();
     // what an element of a layer draws: visible, active, in the camera's layers, not faded out
     auto drawsInLayer = [&](Entity entity, Signature signature, Transform& transform) -> UIComponent* {
-        if (!signature.test(uiId) || signature.test(cameraId) || !transform.visible)
+        // (a Text Mesh draws with the transparent objects, never in a group's layer)
+        if (!signature.test(uiId) || signature.test(textMeshId) || signature.test(cameraId) || !transform.visible)
             return nullptr;
         UIComponent& ui = scene->getComponent<UIComponent>(entity);
         if (!isRenderActive(entity, signature) || !isLayerVisible(entity, cullingMask) || samplesCameraTarget(camera, ui.texture) ||

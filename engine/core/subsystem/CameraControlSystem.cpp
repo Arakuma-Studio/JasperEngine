@@ -11,6 +11,7 @@
 #include "component/RectTransformComponent.h"
 #include "component/Rigidbody2DComponent.h"
 #include "component/RigidbodyComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/Transform.h"
 #include "component/UIComponent.h"
 #include "subsystem/UISystem.h"
@@ -40,6 +41,13 @@ namespace{
 
     bool isOrthographic(const CameraComponent& camera){
         return camera.type == CameraType::CAMERA_ORTHO || camera.type == CameraType::CAMERA_UI;
+    }
+
+    // a UI element moves flat in canvas units; a Text Mesh (S107) is a renderer in the world
+    bool cameraTargetIsUIElement(Scene* scene, Entity entity){
+        if (scene->findComponent<RectTransformComponent>(entity))
+            return true;
+        return scene->findComponent<UIComponent>(entity) && !scene->findComponent<TextMeshComponent>(entity);
     }
 
     float sanitizeScale(float scale){
@@ -300,7 +308,7 @@ FollowPlacement CameraControlSystem::computeFollow(Entity entity, CameraFollowCo
 bool CameraControlSystem::avoidanceApplies(Entity entity, CameraFollowComponent& follow, const CameraComponent* camera){
 #ifdef JASPERENGINE_PHYSICS_3D
     const bool twoD = (camera && isOrthographic(*camera)) ||
-                      (!camera && (scene->findComponent<UIComponent>(entity) || scene->findComponent<RectTransformComponent>(entity)));
+                      (!camera && cameraTargetIsUIElement(scene, entity));
     if (!twoD) return true;
     if (!follow.warnedAvoidIgnored){
         follow.warnedAvoidIgnored = true;
@@ -599,7 +607,7 @@ bool CameraControlSystem::is2D(Entity entity, const CameraShakerComponent& shake
     if (const CameraComponent* camera = scene->findComponent<CameraComponent>(entity)){
         return isOrthographic(*camera);
     }
-    return scene->findComponent<UIComponent>(entity) || scene->findComponent<RectTransformComponent>(entity);
+    return cameraTargetIsUIElement(scene, entity);
 }
 
 float CameraControlSystem::distanceScale(Entity entity, const CameraShakerComponent& shaker, const Vector3& point, float radius) const{
@@ -696,7 +704,7 @@ void CameraControlSystem::applyOffset(Entity entity, const CameraShakerComponent
         float unit = 1.0f;
         if (camera){
             if (isOrthographic(*camera)) unit = std::fabs(camera->topClip - camera->bottomClip) / 10.0f;
-        }else if (scene->findComponent<UIComponent>(entity) || scene->findComponent<RectTransformComponent>(entity)){
+        }else if (cameraTargetIsUIElement(scene, entity)){
             // a UI element: tenths of the canvas height
             unit = (float)std::max(1, Engine::getCanvasHeight()) / 10.0f;
         }else{
@@ -761,7 +769,7 @@ void CameraControlSystem::applyOffset(Entity entity, const CameraShakerComponent
 
 float CameraControlSystem::pixelWorldSize(Entity entity, const CameraComponent* camera) const{
     const CameraComponent* view = camera ? camera : scene->findComponent<CameraComponent>(scene->getCamera());
-    if (!camera && (scene->findComponent<UIComponent>(entity) || scene->findComponent<RectTransformComponent>(entity))){
+    if (!camera && cameraTargetIsUIElement(scene, entity)){
         // a UI element moves in canvas units
         return 1.0f;
     }

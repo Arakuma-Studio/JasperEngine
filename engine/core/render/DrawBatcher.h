@@ -92,6 +92,8 @@ namespace jasperengine{
         INELIGIBLE_FRAME_RECT,
         // a Render On Top mesh (#379): its own depth range
         INELIGIBLE_RENDER_ON_TOP,
+        // a Text Mesh (S107): drawn alone in the transparent queue, sorted by its distance
+        INELIGIBLE_TEXT_MESH,
         COUNT
     };
 

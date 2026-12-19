@@ -103,7 +103,7 @@ namespace jasperengine{
         // with a Transform)
         ComponentId uiId, rectTransformId, imageId, transformId;
         ComponentId buttonId, panelId, scrollbarId, progressbarId, inputFieldId, textId;
-        ComponentId canvasGroupId, pointsId, actionId, onScreenStickId, onScreenButtonId, touchAreaId;
+        ComponentId canvasGroupId, pointsId, actionId, onScreenStickId, onScreenButtonId, touchAreaId, textMeshId;
 
         // ---- the EventSystem (UISystemPointer.cpp)
         std::map<int, UIPointerState> pointers;
@@ -211,6 +211,11 @@ namespace jasperengine{
         Entity raycastHit(const Vector2& point, Entity* panelHit = nullptr) const;
 
         void createOrUpdateUiComponent(RectTransformComponent& layout, Entity entity, Signature signature);
+        // what a Text takes before its layout, in a canvas or a Text Mesh: the localized message,
+        // the Default Font and a Text Effect's vertex colours
+        void prepareText(Entity entity, TextComponent& text, UIComponent& ui);
+        // S107: the Text Meshes, laid out in their own box with the world raster (no RectTransform)
+        void updateTextMeshes();
         void getPanelEdges(const PanelComponent& panel, const RectTransformComponent& layout, const Transform& transform, const RectTransformComponent& headerlayout,  Rect& edgeRight, Rect& edgeRightBottom, Rect& edgeBottom, Rect& edgeLeftBottom, Rect& edgeLeft);
         Rect fitOnPanel(Rect uiRect, Entity parentPanel);
         void calculateUIAABB(UIComponent& ui);
