@@ -12,6 +12,8 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <cstring>
+#include <thread>
 #include <vector>
 
 namespace BackgroundGateTest_cpp {
@@ -216,6 +218,61 @@ TEST(JobsGate, PeaksKeepTheHighWaterMarkUntilTaken){
     EXPECT_EQ(gate.peeks().taken, 1);
     EXPECT_EQ(gate.peeks().heavy, 1);
     gate.release(GateClass::Heavy);
+}
+
+namespace {
+    // Holds the drain marker's end on its worker until the draining thread waits on the marker
+    // or has returned from the drain, so what a drain returns before is no race
+    std::thread::id drainer;
+    Event* letMarkerEnd = nullptr;
+    Event* markerEnded = nullptr;
+    thread_local bool runningMarker = false;
+
+    void markerBegins(const char* name, Lane lane, int){
+        runningMarker = lane == Lane::Background && name && std::strcmp(name, "background-marker") == 0
+            && std::this_thread::get_id() != drainer;
+    }
+    void markerEnds(){
+        if (!runningMarker)
+            return;
+        runningMarker = false;
+        // (the bound only keeps a broken drain from hanging the suite)
+        letMarkerEnd->waitFor(10000.0);
+        markerEnded->set();
+    }
+    void drainerWaits(WaitKind kind){
+        if (kind == WaitKind::Task && std::this_thread::get_id() == drainer)
+            letMarkerEnd->set();
+    }
+}
+
+TEST(JobsGate, SingleSlotDrainReturnsAfterItsMarkerEnds){
+    // the red run for issue #1346: the drain returned on the marker's receipt, from inside its
+    // job, so a test whose last step was a drain ended with the marker still on a worker
+    for (const GateClass kind : {GateClass::Default, GateClass::Heavy}){
+        Event release, ended;
+        drainer = std::this_thread::get_id();
+        letMarkerEnd = &release;
+        markerEnded = &ended;
+        ProfilerHooks hooks;
+        hooks.onJobBegin = &markerBegins;
+        hooks.onJobEnd = &markerEnds;
+        hooks.onWaitBegin = &drainerWaits;
+        setProfilerHooks(hooks);
+        {
+            testsupport::SingleBackgroundSlot background;
+            background.drain(kind);
+        }
+        const bool endedBeforeReturn = ended.isSet() || jobs::system().isSingleThreaded();
+        release.set();
+        const bool markerRan = jobs::system().isSingleThreaded() || ended.waitFor(10000.0);
+        setProfilerHooks(ProfilerHooks());
+        letMarkerEnd = nullptr;
+        markerEnded = nullptr;
+        EXPECT_TRUE(markerRan) << "no Background job named background-marker ended";
+        EXPECT_TRUE(endedBeforeReturn) << "drain(" << (kind == GateClass::Heavy ? "Heavy" : "Default")
+                                       << ") returned with its marker still running";
+    }
 }
 
 }  // namespace BackgroundGateTest_cpp

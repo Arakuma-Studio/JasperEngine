@@ -86,26 +86,26 @@ namespace testsupport {
         SingleBackgroundSlot(){ gate.setMaxOverride(1); }
         ~SingleBackgroundSlot(){ gate.setMaxOverride(previous); }
 
+        // Returns once the marker itself has ended, not only its receipt: a test whose last
+        // step is a drain would otherwise end with the marker still on a worker (issue #1346)
         void drain(jasperengine::jobs::GateClass kind = jasperengine::jobs::GateClass::Default){
             bool alone = false;
             do {
                 jasperengine::jobs::Event receipt;
-                auto mark = [&]{
+                auto marker = system.submit([&]{
                     // A worker admitted under the old cap may still hold its slot.
                     alone = gate.taken() <= 1;
                     receipt.set();
-                };
-                if (kind == jasperengine::jobs::GateClass::Default){
-                    system.enqueueDetached(mark, jasperengine::jobs::Lane::Background, "background-marker");
-                } else {
-                    auto marker = system.submit(mark, {jasperengine::jobs::Lane::Background, kind, "background-marker"});
-                    ASSERT_NE(marker.status(), jasperengine::jobs::TaskStatus::Cancelled);
-                }
+                }, {jasperengine::jobs::Lane::Background, kind, "background-marker"});
+                ASSERT_NE(marker.status(), jasperengine::jobs::TaskStatus::Cancelled);
+                // The receipt first: a wait on a marker still queued could run it inline,
+                // outside the gate. Once it has run on a worker the wait only parks
                 if (system.isSingleThreaded()){
                     while (!receipt.isSet()) system.pump(5.0);
                 } else {
                     receipt.wait();
                 }
+                marker.wait();
             } while (!alone);
         }
 
