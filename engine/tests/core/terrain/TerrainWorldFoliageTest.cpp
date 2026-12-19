@@ -19,6 +19,7 @@
 #include "terrain/world/TerrainWorldData.h"
 
 #include "TempDir.h"
+#include "support/JobsTestUtil.h"
 
 #include <gtest/gtest.h>
 
@@ -182,11 +183,21 @@ namespace {
             transform.worldPosition = Vector3(x, 10.0f, z);
         }
 
+        // Each update with the Background lane held, so no job it submits ends inside it: a loaded
+        // machine whose workers wake late
+        bool lateJobs = false;
+
         void frame() {
             drainTerrainJobs();
             now += 0.016;
             scene->getSystem<TerrainWorldSystem>()->pump(now);
-            foliage->update(0.016);
+            if (lateJobs) {
+                testsupport::SingleBackgroundSlot slot;
+                testsupport::WorkerBlocker held(jasperengine::jobs::system(), jasperengine::jobs::Lane::Background);
+                foliage->update(0.016);
+            } else {
+                foliage->update(0.016);
+            }
         }
 
         template<typename F>
@@ -480,6 +491,8 @@ TEST(TerrainWorldFoliage, RuntimeStateCoversEveryTile) {
                                                                         {TileCoord(-2, -3).key(), {{-100, -170}}}};
     GroveWorld world(-3, 2, false, false, trees);
     ASSERT_TRUE(world.runtime);
+    // a tile's tree index ends after the update that started it, as it may on any machine
+    world.lateJobs = true;
     world.scene->getComponent<TerrainComponent>(world.entity).treeDistance = 2000.0f;
     world.setCamera(-160.0f, -160.0f);
     const int focus = world.runtime->addFocus(-160.0f, -160.0f);
@@ -503,7 +516,11 @@ TEST(TerrainWorldFoliage, RuntimeStateCoversEveryTile) {
     world.runtime->tiles().budgets().cpuCapBytes = 1;
     world.setCamera(96.0f, 96.0f);
     ASSERT_TRUE(world.runtime->setFocus(focus, 96.0f, 96.0f));
-    ASSERT_TRUE(world.settle([&] { return !world.foliage->hasRegion(world.entity, TileCoord(-3, -3).key()); })) << world.describe(-3, 2);
+    // every tile with an overlay out of memory, so each comes back as a new region from its string
+    ASSERT_TRUE(world.settle([&] {
+        return !world.foliage->hasRegion(world.entity, TileCoord(-3, -3).key()) && !world.foliage->hasRegion(world.entity, TileCoord(-3, -2).key()) &&
+               !world.foliage->hasRegion(world.entity, TileCoord(-2, -3).key());
+    })) << world.describe(-3, 2);
     EXPECT_EQ(world.foliage->getRuntimeState(world.entity), state);
 
     // and back: the removed trees stay removed, the added one is there
@@ -521,6 +538,36 @@ TEST(TerrainWorldFoliage, RuntimeStateCoversEveryTile) {
     EXPECT_EQ(world.foliage->getRuntimeState(world.entity), state);
     EXPECT_FALSE(world.foliage->setRuntimeState(world.entity, "JEFW1|x;;;")) << "a bad tile key";
     EXPECT_EQ(world.foliage->getRuntimeState(world.entity), state) << "a refused string changes nothing";
+}
+
+TEST(TerrainWorldFoliage, TreeFileReadAfterAnAddedTree) {
+    // a tree added to a tile whose tree file is still being read: the file's trees join it when the
+    // read ends
+    const std::map<uint32_t, std::vector<std::pair<int, int>>> trees = {{TileCoord(-1, -1).key(), {{-30, -30}, {-40, -20}}}};
+    GroveWorld world(-1, 0, false, false, trees);
+    ASSERT_TRUE(world.runtime);
+    TerrainComponent& terrain = world.scene->getComponent<TerrainComponent>(world.entity);
+    terrain.treeDistance = 500.0f;
+    // in memory with no tree prototype: no region (R37), so no tree file read yet
+    const std::vector<TerrainTreePrototype> prototypes = terrain.treePrototypes;
+    terrain.treePrototypes.clear();
+    world.setCamera(0.0f, 0.0f);
+    world.runtime->addFocus(0.0f, 0.0f);
+    ASSERT_TRUE(world.settle([&] { return world.readyTiles(-1, 0).size() == 4; })) << world.describe(-1, 0);
+    ASSERT_EQ(world.foliage->getRegionCount(world.entity), 0u);
+    {
+        // the regions come with the Background lane held: a read waits for a slot, so the file's stays queued
+        testsupport::SingleBackgroundSlot slot;
+        testsupport::WorkerBlocker held(jasperengine::jobs::system(), jasperengine::jobs::Lane::Background);
+        terrain.treePrototypes = prototypes;
+        world.now += 0.016;
+        world.scene->getSystem<TerrainWorldSystem>()->pump(world.now);
+        world.foliage->update(0.016);
+        ASSERT_TRUE(world.foliage->hasRegion(world.entity, TileCoord(-1, -1).key()));
+        ASSERT_EQ(world.foliage->getRegionTreeStore(world.entity, TileCoord(-1, -1).key()), nullptr) << "its file is still being read";
+        ASSERT_NE(world.foliage->addTreeInstance(world.entity, 0, Vector3(-20.0f, 0.0f, -50.0f), 0.0f, 1.0f), 0u);
+    }
+    ASSERT_TRUE(world.settle([&] { return world.trees().size() == 3; })) << world.describe(-1, 0);
 }
 
 TEST(TerrainWorldFoliage, TreeStoreUnderAPosition) {
