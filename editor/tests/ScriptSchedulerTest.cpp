@@ -108,7 +108,7 @@ namespace {
             Engine::setFixedDeltatime(0.0);
             Engine::setTimeScale(1.0f);
             Engine::setUpdateTime(1.0f / 60.0f);
-            run("TestLog = nil; Kept = nil; if EngineLog then Log = EngineLog end; EngineLog = nil; collectgarbage('collect')");
+            run("TestLog = nil; Kept = nil; Fast = nil; if EngineLog then Log = EngineLog end; EngineLog = nil; collectgarbage('collect')");
             ::jasperengine::Logger::flush();   // nothing is delivered to the capture after it goes
             jasperengine::SystemTestAccess::swap(swapped);
             ScriptDataTest::TearDown();
