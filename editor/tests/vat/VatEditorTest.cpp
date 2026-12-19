@@ -284,6 +284,14 @@ namespace {
     protected:
         void SetUp() override {
             ASSERT_TRUE(vatHeadless().ready) << "the headless project did not open";
+            // models load synchronously here, as the project was opened: another file's project
+            // load since (any test that loads one) turned async loading on again
+            Engine::setAsyncLoading(false);
+        }
+        void TearDown() override {
+            // the test's scene is replaced by the next one's createNewScene, with its undo history:
+            // left modified, the unsaved-changes question (never answered here) kept it
+            if (SceneProject* current = vatProject()->getSelectedScene()) current->isModified = false;
         }
     };
 
@@ -1088,6 +1096,32 @@ TEST_F(VatEditor, ADroppedVatMakesOneGameObjectInOneStep) {
     EXPECT_EQ(createVatObject(p, sceneProject->id, lone.vat.string(), Vector3(), NULL_ENTITY, &error), NULL_ENTITY);
     EXPECT_NE(error.find("is missing"), std::string::npos) << error;
     EXPECT_EQ(sceneHistory->position(), steps + 1);
+}
+
+// A scene closed while the model of a dropped VAT still loads: the close frees the scene (its loads
+// cancelled with it), then its undo history, whose load command must not ask the freed scene to
+// cancel again (#1351: a crash in ~ModelLoadCmd when a later createNewScene replaced the scene)
+TEST_F(VatEditor, ASceneClosedWhileADroppedVatLoadsLetsItsCommandGo) {
+    const std::string dir = vatFolder("dropasync");
+    const Pair pair = writePair(dir, "hero");
+    Project* p = vatProject();
+    struct AsyncLoading {
+        bool was = Engine::isAsyncLoading();
+        AsyncLoading() { Engine::setAsyncLoading(true); }
+        ~AsyncLoading() { Engine::setAsyncLoading(was); }
+    } async;
+    if (SceneProject* current = p->getSelectedScene()) current->isModified = false;
+    p->createNewScene("DropAsync", SceneType::SCENE_3D);
+    const uint32_t sceneId = p->getSelectedSceneId();
+    std::string error;
+    ASSERT_NE(createVatObject(p, sceneId, pair.vat.string(), Vector3(), NULL_ENTITY, &error), NULL_ENTITY) << error;
+    EXPECT_EQ(CommandHandle::get(sceneId)->position(), 1u) << "the drop's step, its model still loading (no frame ran)";
+    // replaced as an untitled scene is: closed, then its history (the new scene takes its id)
+    p->getScene(sceneId)->isModified = false;
+    p->createNewScene("AfterDropAsync", SceneType::SCENE_3D);
+    ASSERT_NE(p->getSelectedScene(), nullptr);
+    EXPECT_EQ(p->getSelectedScene()->name, "AfterDropAsync") << "the drop's scene was replaced";
+    EXPECT_EQ(CommandHandle::get(p->getSelectedSceneId())->position(), 0u) << "with its history, the drop's step in it";
 }
 
 TEST(VatCrowdLayout, DeterministicBySeedWithSpacingAndCounts) {
