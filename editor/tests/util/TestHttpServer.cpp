@@ -314,6 +314,7 @@ void TestHttpServer::resetCounters(){
     std::lock_guard<std::mutex> lock(countMutex);
     counts.clear();
     maxActive = 0;
+    slowSent = 0;
 }
 
 std::string TestHttpServer::pattern(size_t n, size_t offset){
@@ -368,7 +369,10 @@ void TestHttpServer::serve(int socket){
         sendAll(socket, response(code, "moving", "text/plain", {"Location: " + (to.empty() ? std::string("/echo") : to)}));
     } else if (startsWith(path, "/slow/")){
         wait(std::atoi(path.c_str() + 6));
-        if (!stopping.isSet()) sendAll(socket, response(200, "slow"));
+        if (!stopping.isSet()){
+            slowSent++;
+            sendAll(socket, response(200, "slow"));
+        }
     } else if (startsWith(path, "/bytes/")){
         const size_t n = (size_t)std::strtoull(path.c_str() + 7, nullptr, 10);
         std::string etag = queryValue(request.query, "etag");
