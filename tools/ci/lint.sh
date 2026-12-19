@@ -51,6 +51,8 @@ check python3 tools/check-pollers.py --self-test
 check python3 tools/check-pollers.py
 check python3 tools/check_event_clears.py --self-test
 check python3 tools/check_event_clears.py
+check python3 tools/check_job_names.py --self-test
+check python3 tools/check_job_names.py
 check python3 tools/check_text_encoding.py --self-test
 check python3 tools/check_text_encoding.py
 check python3 tools/check_unity_scope.py --self-test
