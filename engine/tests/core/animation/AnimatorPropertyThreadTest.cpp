@@ -19,6 +19,7 @@
 #include "component/ScriptComponent.h"
 #include "component/SpriteComponent.h"
 #include "jobs/JobSystem.h"
+#include "jobs/detail/Scheduler.h"
 #include "script/LuaBinding.h"
 #include "script/ScriptRuntime.h"
 
@@ -26,6 +27,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -64,7 +66,19 @@ namespace {
         size_t main(WriteKind kind) const{ return onMain[kind].load(std::memory_order_relaxed); }
         size_t workers(WriteKind kind) const{ return onWorkers[kind].load(std::memory_order_relaxed); }
 
+        // While held, the main thread's write of `kind` waits until a worker made one: the wave's
+        // other chunks stay open for a helper however late its worker wakes. Polled, not a
+        // condition variable, for the same reason as the record.
+        void holdMainUntilAWorker(WriteKind kind){ held.store((int)kind, std::memory_order_relaxed); }
+        void release(){ held.store(-1, std::memory_order_relaxed); }
+        void waitIfHeld(WriteKind kind){
+            if (held.load(std::memory_order_relaxed) != (int)kind || std::this_thread::get_id() != mainThread) return;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            while (workers(kind) == 0 && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+        }
+
     private:
+        std::atomic<int> held{-1};
         std::thread::id mainThread;
         std::array<std::atomic<size_t>, WriteKindCount> onMain{};
         std::array<std::atomic<size_t>, WriteKindCount> onWorkers{};
@@ -79,6 +93,7 @@ namespace {
         static inline bool (*original)(Scene*, Entity, const PropertyParams&, const float*) = nullptr;
         static bool write(Scene* scene, Entity entity, const PropertyParams& params, const float* in){
             threadLog.record(Kind);
+            threadLog.waitIfHeld(Kind);
             return original(scene, entity, params, in);
         }
         static void install(AnimatorInstance& instance, const char* component){
@@ -241,11 +256,20 @@ namespace {
             }
         }
 
-        // frames until a worker wrote a plain row: proves the wave was parallel (a busy host may
-        // leave the first frames' chunks to the main thread)
+        // One frame with a worker in the wave: proves the wave was parallel. Counting frames does
+        // not: a frame takes microseconds, the main thread claims every chunk while a worker of a
+        // busy host still sleeps, and once a lane holds its cap of helpers no worker started, the
+        // wave publishes none and runs serial. So the frame starts once every helper published
+        // earlier has started, and the main thread's plain rows hold until a worker wrote one.
         void stepUntilAWorkerRan(){
-            for (int frame = 0; frame < 6000 && threadLog.workers(PlainRow) == 0; frame++) step(kAnimatorPropertyThreadDt);
-            ASSERT_GT(threadLog.workers(PlainRow), 0u) << "no plain row ran on a worker: this run says nothing about threads";
+            const std::atomic<uint32_t>& unstarted = jobs::system().getScheduler()->unstartedHelpers[(size_t)jobs::Lane::Normal];
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            while (unstarted.load(std::memory_order_relaxed) != 0 && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+            ASSERT_EQ(unstarted.load(std::memory_order_relaxed), 0u) << "the wave's helpers of earlier frames did not start in 30 s";
+            threadLog.holdMainUntilAWorker(PlainRow);
+            step(kAnimatorPropertyThreadDt);
+            threadLog.release();
+            ASSERT_GT(threadLog.workers(PlainRow), 0u) << "no plain row ran on a worker in 30 s: this run says nothing about threads";
         }
     };
 
