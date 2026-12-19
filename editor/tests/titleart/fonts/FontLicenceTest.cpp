@@ -104,7 +104,22 @@ namespace {
 
     class FontLicenceTest : public ::testing::Test {
     protected:
-        void SetUp() override { ASSERT_TRUE(fontLicenceHeadless().ready) << "the headless project did not open"; }
+        void SetUp() override {
+            ASSERT_TRUE(fontLicenceHeadless().ready) << "the headless project did not open";
+            steps = fontLicenceHistory()->position();
+        }
+        // The fonts a test imports leave with it: its steps are undone, each undo removing its copy.
+        // Left in the shared project, a second run found them there (the same bytes: nothing written,
+        // no step) and its step counts failed (#1354)
+        void TearDown() override {
+            CommandHistory* history = fontLicenceHistory();
+            while (history->position() > steps && history->undo()) {
+            }
+            EXPECT_EQ(history->position(), steps) << "the test's imports are undone";
+        }
+
+    private:
+        size_t steps = 0;
     };
 
 }
