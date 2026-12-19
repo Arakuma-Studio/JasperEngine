@@ -215,15 +215,24 @@ void GameObject::setVisibleOnly(bool visible){
 void GameObject::setBillboard(bool billboard, bool fake, bool cylindrical){
     Transform& transform = getComponent<Transform>();
 
-    transform.billboard = billboard;
-    transform.fakeBillboard = fake;
-    transform.cylindricalBillboard = cylindrical;
+    if (transform.billboard != billboard || transform.fakeBillboard != fake || transform.cylindricalBillboard != cylindrical){
+        transform.billboard = billboard;
+        transform.fakeBillboard = fake;
+        transform.cylindricalBillboard = cylindrical;
+        // the facing is made with the MVP, only for a moved Transform or a moved view
+        transform.needUpdate = true;
+        markChanged<Transform>();
+    }
 }
 
 void GameObject::setBillboard(bool billboard){
     Transform& transform = getComponent<Transform>();
 
-    transform.billboard = billboard;
+    if (transform.billboard != billboard){
+        transform.billboard = billboard;
+        transform.needUpdate = true;
+        markChanged<Transform>();
+    }
 }
 
 bool GameObject::isBillboard() const{
@@ -255,7 +264,11 @@ Quaternion GameObject::getBillboardRotation() const{
 void GameObject::setFakeBillboard(bool fakeBillboard){
     Transform& transform = getComponent<Transform>();
 
-    transform.fakeBillboard = fakeBillboard;
+    if (transform.fakeBillboard != fakeBillboard){
+        transform.fakeBillboard = fakeBillboard;
+        transform.needUpdate = true;
+        markChanged<Transform>();
+    }
 }
 
 bool GameObject::isFakeBillboard() const{
@@ -267,7 +280,11 @@ bool GameObject::isFakeBillboard() const{
 void GameObject::setCylindricalBillboard(bool cylindricalBillboard){
     Transform& transform = getComponent<Transform>();
 
-    transform.cylindricalBillboard = cylindricalBillboard;
+    if (transform.cylindricalBillboard != cylindricalBillboard){
+        transform.cylindricalBillboard = cylindricalBillboard;
+        transform.needUpdate = true;
+        markChanged<Transform>();
+    }
 }
 
 bool GameObject::isCylindricalBillboard() const{
