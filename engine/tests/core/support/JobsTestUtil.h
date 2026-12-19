@@ -96,7 +96,7 @@ namespace testsupport {
                     receipt.set();
                 };
                 if (kind == jasperengine::jobs::GateClass::Default){
-                    system.enqueueDetached(mark, jasperengine::jobs::Lane::Background);
+                    system.enqueueDetached(mark, jasperengine::jobs::Lane::Background, "background-marker");
                 } else {
                     auto marker = system.submit(mark, {jasperengine::jobs::Lane::Background, kind, "background-marker"});
                     ASSERT_NE(marker.status(), jasperengine::jobs::TaskStatus::Cancelled);

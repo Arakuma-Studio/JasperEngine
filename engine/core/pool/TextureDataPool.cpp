@@ -951,7 +951,7 @@ TextureDataPool::PendingTexture TextureDataPool::startAsyncLoad(const std::strin
             PendingTexture failed;
             failed.task = jobs::submit([f]() -> LoadResult {
                 throw std::runtime_error("Texture is missing texture for face " + std::to_string(f));
-            });
+            }, {jobs::Lane::Normal, jobs::GateClass::Default, "texture-missing-face"});
             return failed;
         }
     }
