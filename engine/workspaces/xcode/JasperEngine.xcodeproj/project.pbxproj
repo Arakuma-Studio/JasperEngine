@@ -2708,6 +2708,7 @@
 		434F4D503AEBB5B05B571DF9 /* EffectRegistry.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D50AE0BBB69091510FA /* EffectRegistry.cpp */; };
 		434F4D5082558F390BD4F88A /* EffectRegistry.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D50AE0BBB69091510FA /* EffectRegistry.cpp */; };
 		434F4D50F3134D09DB3EED14 /* EffectManifest.h in Headers */ = {isa = PBXBuildFile; fileRef = 434F4D505CC0BF0AF095528F /* EffectManifest.h */; };
+		4A534E47BF7C5FBDA93558B9 /* TextMeshComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E472626385BA83183F5 /* TextMeshComponent.h */; };
 		434F4D506652F136209AEAD6 /* EffectManifest.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D50BC26D8C823C14AB0 /* EffectManifest.cpp */; };
 		434F4D5039CECCC737C2CB9A /* EffectManifest.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D50BC26D8C823C14AB0 /* EffectManifest.cpp */; };
 		434F4D50649B8AE1025292F4 /* EffectInstancers.h in Headers */ = {isa = PBXBuildFile; fileRef = 434F4D508E5B8C9925FB7C31 /* EffectInstancers.h */; };
@@ -8641,6 +8642,7 @@
 		434F4D50CCE45D7125E6E330 /* ColorValue.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ColorValue.cpp; sourceTree = "<group>"; };
 		434F4D50E846CC929DC77F3A /* CascadeKeywords.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CascadeKeywords.h; sourceTree = "<group>"; };
 		434F4D506EE3FC4B20EF0ECD /* CascadeKeywords.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = CascadeKeywords.cpp; sourceTree = "<group>"; };
+		4A534E472626385BA83183F5 /* TextMeshComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = TextMeshComponent.h; sourceTree = "<group>"; };
 		434F4D50A8FA6D95D42ADDA4 /* BaseRules.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = BaseRules.h; sourceTree = "<group>"; };
 		434F4D50E397B617194A929D /* BaseRules.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = BaseRules.cpp; sourceTree = "<group>"; };
 		434F4D50EAFCCAE0A61362D6 /* AtRules.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AtRules.h; sourceTree = "<group>"; };
@@ -13385,6 +13387,7 @@
 				4A534E47367FF921CC4C6947 /* WheelColliderComponent.h */,
 				4A534E470DD199B9F1E7EB24 /* OutlineComponent.h */,
 				4A534E47CA53098C2D7FBF8D /* SpriteSkinComponent.h */,
+				4A534E472626385BA83183F5 /* TextMeshComponent.h */,
 				4A534E47213A81837C82EE4C /* DialogueRunnerComponent.h */,
 				4A534E4796E2C3866F22D77C /* SimulationCullingComponent.h */,
 				4A534E4728AA92CD285C8E28 /* FogZoneComponent.h */,
@@ -18284,6 +18287,7 @@
 				4A534E4764C5EA8054CD59E3 /* SceneSettingsCodec.h in Headers */,
 				4A534E47F2D9EF5A4421BD30 /* CookTypes.h in Headers */,
 				4A534E47344898165C223B9D /* Fnv.h in Headers */,
+				4A534E47BF7C5FBDA93558B9 /* TextMeshComponent.h in Headers */,
 				4A534E475EFA77C0D1DD2193 /* Sha256.h in Headers */,
 				4A534E476AF4D3453B6FDB2F /* VertexAnimation.h in Headers */,
 				4A534E4721B3FC78A3346BD5 /* VertexAnimatorRuntime.h in Headers */,

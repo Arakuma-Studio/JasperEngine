@@ -22791,6 +22791,8 @@ void RenderSystem::draw(){
     primaryView.lodStats = LodFrameStats();
     // the FLATTEN Canvas Group layers of the last frame: stats, unused targets released
     trimCanvasLayers();
+    lastTextMeshesQueued = textMeshesQueued;
+    textMeshesQueued = 0;
     // UI particles whose Canvas Group alpha changed after this frame's update (the UI draw
     // synced it): their render points again, so this frame shows it
     refreshGroupFadedPoints();
@@ -24601,6 +24603,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             // that does not sort (2D) draws it in place. No Canvas Group layer or UI batch has it
             UIComponent& ui = scene->getComponent<UIComponent>(entity);
             if (transform.visible && renderActive && !ui.worldAABB.isNull() && isInsideCamera(camera, ui.worldAABB)){
+                textMeshesQueued++;
                 if (distanceSort){
                     TransparentRenderData data{TransparentRenderType::TEXT, entity, nullptr, nullptr, nullptr, nullptr, nullptr, &transform,
                                                transparentSortDistance(camera, cameraTransform, ui.worldAABB.getCenter()),

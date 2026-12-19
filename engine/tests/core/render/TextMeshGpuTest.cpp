@@ -267,6 +267,73 @@ TEST_F(TextMeshGpu, BillboardFacesTheCamera){
     EXPECT_GOLDEN("text_mesh_billboard");
 }
 
+// Zero cost (AC11 for 2a): a scene without a Text Mesh queues none, draws what its own objects need,
+// and its frames and UI updates allocate nothing more than with a disabled Text Mesh or one removed;
+// the UI update's Text Mesh pass over no Text Mesh allocates nothing at all. Red: a Text Mesh that
+// draws adds its queue entry and its draw
+TEST_F(TextMeshGpu, NoTextMeshCostsNothing){
+    JASPER_REQUIRE_GPU();
+    Primitive cube(&scene);
+    cube.createBox(1.0f, 1.0f, 1.0f);
+    cube.setColor(1.0f, 0.0f, 0.0f);
+    Primitive glass(&scene);
+    glass.createBox(3.0f, 3.0f, 0.01f);
+    glass.setPosition(0.0f, 0.0f, 1.0f);
+    glass.setColor(0.0f, 0.0f, 1.0f, 0.5f);
+    struct Cost { uint32_t queued; uint32_t draws; uint64_t frameAllocations; uint64_t uiAllocations; };
+    RenderSystem* renderSystem = scene.getSystem<RenderSystem>().get();
+    UISystem* ui = scene.getSystem<UISystem>().get();
+    auto cost = [&](){
+        EXPECT_TRUE(render());
+        GpuEnvironment::drawFrames(2);
+        Cost c{renderSystem->getTextMeshesQueued(), Engine::getFrameStats().drawCalls, UINT64_MAX, UINT64_MAX};
+        for (int i = 0; i < 5; i++){
+            testsupport::ThreadAllocationCount frame;
+            Engine::systemDraw();
+            c.frameAllocations = std::min(c.frameAllocations, frame.count());
+            testsupport::ThreadAllocationCount update;
+            ui->update(0);
+            c.uiAllocations = std::min(c.uiAllocations, update.count());
+        }
+        return c;
+    };
+
+    const Cost none = cost();
+    EXPECT_EQ(none.queued, 0u) << "no Text Mesh, no queue entry";
+    if (testsupport::countsAllocations()){
+        EXPECT_EQ(none.uiAllocations, 0u) << "the UI update over no Text Mesh allocates nothing";
+    }
+
+    // a disabled one: the same queue, draws and allocations
+    const Entity entity = textMesh("Sign", 40, Vector3(0.0f, 0.0f, 0.0f));
+    scene.getComponent<TextMeshComponent>(entity).enabled = false;
+    const Cost disabled = cost();
+    EXPECT_EQ(disabled.queued, 0u);
+    EXPECT_EQ(disabled.draws, none.draws);
+    if (testsupport::countsAllocations()){
+        EXPECT_LE(disabled.frameAllocations, none.frameAllocations);
+        EXPECT_EQ(disabled.uiAllocations, 0u);
+    }
+
+    // enabled: one entry, one draw more
+    scene.getComponent<TextMeshComponent>(entity).enabled = true;
+    const Cost drawn = cost();
+    EXPECT_EQ(drawn.queued, 1u);
+    EXPECT_EQ(drawn.draws, none.draws + 1);
+
+    // removed: back to the scene without one
+    scene.destroyEntity(entity);
+    const Cost removed = cost();
+    EXPECT_EQ(removed.queued, 0u);
+    EXPECT_EQ(removed.draws, none.draws);
+    if (testsupport::countsAllocations()){
+        EXPECT_LE(removed.frameAllocations, none.frameAllocations);
+        EXPECT_EQ(removed.uiAllocations, 0u);
+    }
+    std::printf("[cost] no Text Mesh: %u draws, %llu allocations a frame, %llu a UI update\n", none.draws,
+                (unsigned long long)none.frameAllocations, (unsigned long long)none.uiAllocations);
+}
+
 // R7, T4 (AC8): one draw of its own, none outside the frustum, disabled or absent; an outline is
 // the two-layer draw; never in a UI batch
 TEST_F(TextMeshGpu, DrawsAloneAndCulled){

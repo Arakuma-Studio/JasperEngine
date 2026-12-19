@@ -4419,6 +4419,9 @@ namespace jasperengine{
 			uint64_t targetsCreated = 0;    // layer targets created or resized since the scene started
 		};
 		const CanvasGroupRenderStats& getCanvasGroupRenderStats() const { return lastCanvasGroupRenderStats; }
+		// S107: the Text Meshes the last frame's camera passes queued with the transparent objects or
+		// drew in place (0 in a scene without one: no queue entry, no draw)
+		uint32_t getTextMeshesQueued() const { return lastTextMeshesQueued; }
 
 		// #571: composites the screen documents of a scene in UIRenderMode::OVERLAY_ABOVE_LAYERS over the
 		// view its frame drew, in a pass of their own; the engine calls it once every scene of the
@@ -4544,6 +4547,8 @@ namespace jasperengine{
 		void applyInstanceSlotsZeroed(ObjectRender& render, Submesh& submesh);
 
 		CanvasGroupRenderStats canvasGroupRenderStats;
+		uint32_t textMeshesQueued = 0;
+		uint32_t lastTextMeshesQueued = 0;
 		CanvasGroupRenderStats lastCanvasGroupRenderStats;
 
 	public:
