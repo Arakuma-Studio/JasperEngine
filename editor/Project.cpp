@@ -9703,7 +9703,15 @@ bool editor::Project::cookMissingScene(SceneProject& sceneProject) {
     bool cooked = false;
     try {
         probe.reset(createRuntimeCloneFromSource(&sceneProject));
-        writeCookedScene(probe.get(), sceneProject.id, false);
+        // decoded from its file just now: it is what the file holds, so the round trip through text
+        // writeCookedScene makes of a loaded scene (withAuthoredScene) would decode it a second time
+        safewrite::EditorInternal ownInternal(getProjectInternalPath());
+        applyFirstDrawSettings(probe.get());
+        resolveSceneAssetRefs(*probe, false);
+        const std::vector<uint8_t> bytes = cook::SceneCooker::cookScene(probe->scene, sceneProject.id, probe->entities,
+                                                                         getSceneCamera(probe.get()), collectResourcesInRegistry(probe->scene));
+        const fs::path file = getCookedCacheDir() / "scenes" / (std::to_string(sceneProject.id) + ".jscn");
+        FileUtils::writeIfChanged(file, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
         cooked = true;
     } catch (const std::exception& e) {
         Out::warning("Scene '%s' not cooked for the project's CMake build: %s", sceneProject.name.c_str(), e.what());
@@ -9888,7 +9896,9 @@ void editor::Project::updateGeneratedSources() {
         startCookPass();
     }
 
-    // a scene a frame (the editor stays responsive while a big project's scenes cook)
+    // a scene a frame (the editor stays responsive while a big project's scenes cook); a big scene's
+    // frame is still long: a stall in it is named (hang reports, get_editor_health), not "unknown"
+    const diag::PhaseScope phase("Cooking scenes for the project's build");
     try {
         stepCookPass(COOK_PASS_FRAME_MS);
     } catch (const std::exception& e) {
