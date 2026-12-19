@@ -425,7 +425,7 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
                 // --run-device: the device first (its ABI, patch or full install), then the build
                 if (!runDevice.empty()) {
                     std::string pickError;
-                    const std::vector<platform::RunDevice> devices = platform::devicesOf(config.platform, project.getAndroidProjectSettings().minSdk);
+                    const std::vector<platform::RunDevice> devices = platform::devicesOf(config.platform, std::max(project.getAndroidProjectSettings().minSdk, AndroidProjectSettings::MIN_SDK_FLOOR));
                     const platform::RunDevice* device = platform::pickDevice(devices, config.platform, runDevice, pickError);
                     if (!device) error = "--run-device: " + pickError;
                     else deploy = mcp::builddevice::prepare(&project, config, *device, noPatch ? std::optional<bool>(false) : std::nullopt, error);

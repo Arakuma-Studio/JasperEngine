@@ -79,7 +79,7 @@ Unity's documented behaviour, from its pages, not its code:
 
 ### Platform & backends
 - **R6 Android.** `ASensorManager` (looked up by name: `getInstanceForPackage` on API 26+, the older
-  `getInstance` before, so the minSdk 21 build links and warns about neither), its default
+  `getInstance` before, so the minSdk 24 build links and warns about neither), its default
   accelerometer, an event queue on the game thread's looper whose callback drains it, 60 Hz (under
   Android 12's 200 Hz cap, so no permission).
 - **R7 iOS.** `CMMotionManager` in pull mode (no handler): `accelerometerData` read once per

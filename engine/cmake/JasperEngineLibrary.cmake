@@ -477,7 +477,8 @@ function(jasperengine_enginelib_first_difference out archive_text build_text)
                             "only into a game whose minSdk is ${archiveLevel} or higher (Project Settings > Android > Min SDK)")
                     else()
                         string(CONCAT message "this game's minSdk is ${buildLevel} and the ${archiveAbi} archive is built for android-${archiveLevel}: "
-                            "a 32-bit archive links only into a game of its own level (Project Settings > Android > Min SDK ${archiveLevel})")
+                            "a 32-bit archive built below android-24 links only into a game of its own level (an archive of this "
+                            "editor's release is built for android-24)")
                     endif()
                     set(${out} "${message}" PARENT_SCOPE)
                     return()
@@ -542,9 +543,10 @@ endfunction()
 #     toolchain-ndk, compared exactly). The engine has no __ANDROID_API__ code of its own; the vendored
 #     guards pick, at the archive's level, paths that still exist at the game's (miniaudio's audio
 #     thread scheduling, spirv-cross's radix lookup, tinyxml2's fseeko), and none changes a layout a
-#     per-game unit sees. 64-bit ABIs only: on 32-bit bionic the large-file (off_t) declarations
-#     lua, basisu and tinyxml2 compile against change with the API level below 24, so a 32-bit
-#     archive matches only its own level.
+#     per-game unit sees. A 32-bit archive also needs android-24 or higher: with _FILE_OFFSET_BITS=64
+#     (lua, basisu, tinyxml2) bionic declares the large-file functions (fseeko, ftello, fgetpos,
+#     fsetpos, funopen as their *64 names) from 24 on, the same way at every level from there, so
+#     an archive below 24 matches only its own level (S102 Deviations (t), (v)).
 function(jasperengine_enginelib_fit_architectures out archive_text build_text)
     set(${out} "${build_text}" PARENT_SCOPE)
     if(archive_text MATCHES "\ntoolchain-target ([^ \n]+) android-([0-9]+) ([^\n]*)\n")
@@ -554,9 +556,16 @@ function(jasperengine_enginelib_fit_architectures out archive_text build_text)
         if(NOT build_text MATCHES "\ntoolchain-target ([^ \n]+) android-([0-9]+) ([^\n]*)\n")
             return()
         endif()
-        set(buildLine "toolchain-target ${CMAKE_MATCH_1} android-${CMAKE_MATCH_2} ${CMAKE_MATCH_3}")
-        if("${CMAKE_MATCH_1}" STREQUAL "${archiveAbi}" AND "${CMAKE_MATCH_3}" STREQUAL "${archiveStl}"
-           AND "${archiveAbi}" MATCHES "^(arm64-v8a|x86_64)$" AND NOT "${CMAKE_MATCH_2}" LESS "${archiveLevel}")
+        set(buildAbi "${CMAKE_MATCH_1}")
+        set(buildLevel "${CMAKE_MATCH_2}")
+        set(buildStl "${CMAKE_MATCH_3}")
+        set(buildLine "toolchain-target ${buildAbi} android-${buildLevel} ${buildStl}")
+        set(levelFits TRUE)
+        if(NOT "${archiveAbi}" MATCHES "^(arm64-v8a|x86_64)$" AND "${archiveLevel}" LESS 24)
+            set(levelFits FALSE)
+        endif()
+        if("${buildAbi}" STREQUAL "${archiveAbi}" AND "${buildStl}" STREQUAL "${archiveStl}"
+           AND levelFits AND NOT "${buildLevel}" LESS "${archiveLevel}")
             string(REPLACE "\n${buildLine}\n" "\ntoolchain-target ${archiveAbi} android-${archiveLevel} ${archiveStl}\n" fitted "${build_text}")
             set(${out} "${fitted}" PARENT_SCOPE)
         endif()
