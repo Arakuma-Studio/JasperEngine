@@ -448,8 +448,9 @@ Recorded by the S28 implementation (branch `feat/s28-robustness`).
   Apple uses the signal-capture alternative (SIGUSR2, configurable), rather than a Mach frame
   walk. POSIX capture waits with monotonic 1 ms polling rather than `sem_timedwait`: Darwin
   has no unnamed semaphores, and a realtime-clock step must not extend the 250 ms deadline.
-  A timed-out capture disables further stack captures for the process, keeping its storage
-  alive for a late handler/helper. Modules are snapshotted at installation for fatal-path
+  A timed-out capture is withdrawn, not turned off for the process (#1361): a late handler or
+  helper keeps the frame storage until it is done, the next capture waits for that, and the
+  watchdog tries again on a later report with backoff (1, 2, 4 ... 16 reports apart). Modules are snapshotted at installation for fatal-path
   frame formatting; the bounded cache retains our image even when Android loads hundreds
   of system libraries first. Linux/Android also copy the current `/proc/self/maps` so omitted
   or later-loaded libraries remain recorded. Windows waits at most eight seconds for the writer,
