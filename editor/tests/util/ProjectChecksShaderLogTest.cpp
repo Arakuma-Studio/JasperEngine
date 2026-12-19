@@ -94,7 +94,18 @@ ShaderForkHeadless& shaderForkHeadless() {
         if (!out.project->loadProject(dir, false)) throw std::runtime_error("the test project did not load");
         return out;
     }();
-    if (h.project) editor::test::useProjectPaths(h.project.get());
+    if (h.project) {
+        editor::test::useProjectPaths(h.project.get());
+        // fork files are read through the reader the last project load installed: another file's
+        // project loaded since read this project's forks from its own folder (#1354: in seed
+        // 7087's third iteration every fork check failed). This project's, and no manifest read
+        // through another one's
+        const Project* project = h.project.get();
+        ShaderManifests::setForkReader([project](const std::string& relativePath, std::string& content) {
+            return project->readShaderFile(relativePath, content);
+        });
+        ShaderManifests::clearForks();
+    }
     return h;
 }
 
