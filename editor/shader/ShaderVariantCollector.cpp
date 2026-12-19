@@ -17,6 +17,7 @@
 #include "component/PixelPerfectCameraComponent.h"
 #include "component/TextEffectComponent.h"
 #include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
 #include "pixelart/BitmapFont.h"
 #include "component/FogComponent.h"
 #include "component/InstancedMeshComponent.h"
@@ -874,7 +875,8 @@ namespace {
                 if (const UIComponent* ui = registry->findComponent<UIComponent>(entity)){
                     pixelSnapKeys = scenePixelSnap;
                     collectUI(*ui, registry->findComponent<TextComponent>(entity),
-                              registry->isComponentRegistered<TextEffectComponent>() && registry->findComponent<TextEffectComponent>(entity));
+                              registry->isComponentRegistered<TextEffectComponent>() && registry->findComponent<TextEffectComponent>(entity),
+                              registry->isComponentRegistered<TextMeshComponent>() && registry->findComponent<TextMeshComponent>(entity));
                     // a Title Art Renderer's Live Effects draw its Image with library:title_fx (S81 R33)
                     if (registry->isComponentRegistered<TitleArtRendererComponent>()){
                         if (const TitleArtRendererComponent* title = registry->findComponent<TitleArtRendererComponent>(entity)){
@@ -1359,7 +1361,7 @@ namespace {
         // A Text with a Text Effect also draws its atlas with a vertex colour, one with an outline or a
         // shadow from a distance field (ui-scaling-text; scripts turning them on later rely on the
         // runtime shader compiler)
-        void collectUI(const UIComponent& ui, const TextComponent* text = nullptr, bool textEffect = false){
+        void collectUI(const UIComponent& ui, const TextComponent* text = nullptr, bool textEffect = false, bool textMesh = false){
             const uint16_t id = shaderId(ui.customShader, ShaderType::UI, ui.shaderFeatures, ui.blendMode);
             insertKeys(ShaderType::UI, ShaderPool::getUIProperties(false, false, false, true), id);
             insertKeys(ShaderType::UI, ShaderPool::getUIProperties(true, false, false, true), id);
@@ -1369,7 +1371,9 @@ namespace {
                 // texture, without a vertex colour unless it has a Text Effect (UISystem::createBitmapText)
                 if (::jasperengine::pixelart::isBitmapFontPath(text->font[0].path))
                     insertKeys(ShaderType::UI, ShaderPool::getUIProperties(true, false, false, false), id);
-                const bool sdf = (std::isfinite(text->outlineWidth) && text->outlineWidth > 0.0f) || text->shadowEnabled;
+                // a Text Mesh's vector font is always a distance field (S107 R4)
+                const bool sdf = (std::isfinite(text->outlineWidth) && text->outlineWidth > 0.0f) || text->shadowEnabled ||
+                                 (textMesh && !::jasperengine::pixelart::isBitmapFontPath(text->font[0].path));
                 if (textEffect)
                     insertKeys(ShaderType::UI, ShaderPool::getUIProperties(false, true, false, true), id);
                 if (sdf)

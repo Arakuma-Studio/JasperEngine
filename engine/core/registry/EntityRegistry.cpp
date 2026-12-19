@@ -108,6 +108,7 @@
 #include "component/TerrainWorldComponent.h"
 #include "component/TextComponent.h"
 #include "component/TextEffectComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/TilemapComponent.h"
 #include "component/TrailRendererComponent.h"
 #include "component/Transform.h"
@@ -309,6 +310,8 @@ EntityRegistry::EntityRegistry() {
     registerComponent<AreaEffector2DComponent>(ComponentOrder::Insertion, "AreaEffector2DComponent");
     registerComponent<SurfaceEffectorComponent>(ComponentOrder::Insertion, "SurfaceEffectorComponent");
     registerComponent<SurfaceEffector2DComponent>(ComponentOrder::Insertion, "SurfaceEffector2DComponent");
+    // docs/specs/S107-text-mesh.md: appended, so no ComponentType moves
+    registerComponent<TextMeshComponent>(ComponentOrder::Insertion, "TextMeshComponent");
     // complete: markChangedComponent may look into it
     std::lock_guard<std::mutex> lock(liveRegistriesMutex());
     liveRegistries().push_back(this);

@@ -21,6 +21,8 @@
 #include "component/ImageComponent.h"
 #include "component/RectTransformComponent.h"
 #include "component/Transform.h"
+#include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/UIComponent.h"
 #include "math/Curve.h"
 #include "math/Noise.h"
@@ -596,6 +598,34 @@ TEST_F(Shake, TransformModeShakesAnAnchoredImageAdditively){
     step(SHAKE_DT, 3);
     EXPECT_EQ(live.positionOffset, Vector2(300, 400));
     EXPECT_EQ(scene.getComponent<Transform>(image).rotation, Quaternion());
+}
+
+// S107 D1a T8: a Text Mesh is a renderer in the world, not a flat UI element: its shake moves it
+// along z too (3D), in world units; a UI element on the same preset stays in its plane
+TEST_F(Shake, TransformModeShakesATextMeshInDepth){
+    auto shakeDepth = [this](bool textMesh){
+        Entity entity = scene.createEntity();
+        scene.addComponent<Transform>(entity, {});
+        scene.addComponent<UIComponent>(entity, {});
+        scene.addComponent<TextComponent>(entity, {});
+        if (textMesh)
+            scene.addComponent<TextMeshComponent>(entity, {});
+        scene.addComponent<CameraShakerComponent>(entity, {});
+        ShakeOptions options;
+        options.hasSeed = true;
+        options.seed = 37;
+        CameraShaker(&scene, entity).shake(ShakeSource(cameraShakePreset(ShakeType::Sustained, 1.0f, 13.0f, 0.0f, 0.2f,
+                                                                         Vector3(1, 1, 1), Vector3(0, 0, 0))), options);
+        float depth = 0.0f;
+        for (int i = 0; i < 60; i++){
+            step();
+            depth = std::max(depth, std::fabs(shaker(entity).runtime->offsetPosition.z));
+        }
+        scene.destroyEntity(entity);
+        return depth;
+    };
+    EXPECT_GT(shakeDepth(true), 0.01f) << "a Text Mesh shakes in 3D";
+    EXPECT_EQ(shakeDepth(false), 0.0f) << "a UI element shakes flat";
 }
 
 TEST_F(Shake, TransformModeRestoresAPlainTransformExactly){

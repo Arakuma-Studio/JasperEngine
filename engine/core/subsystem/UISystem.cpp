@@ -23,6 +23,7 @@
 #include "component/SliderComponent.h"
 #include "component/TextComponent.h"
 #include "component/TextEffectComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/Transform.h"
 #include "component/UIComponent.h"
 
@@ -67,8 +68,9 @@ UISystem::UISystem(Scene* scene): SubSystem(scene){
     onScreenStickId = scene->getComponentId<OnScreenStickComponent>();
     onScreenButtonId = scene->getComponentId<OnScreenButtonComponent>();
     touchAreaId = scene->getComponentId<TouchAreaComponent>();
+    textMeshId = scene->getComponentId<TextMeshComponent>();
     for (ComponentId id : {uiId, rectTransformId, imageId, transformId, buttonId, panelId, scrollbarId, progressbarId, inputFieldId, textId,
-                           canvasGroupId, pointsId, actionId, onScreenStickId, onScreenButtonId, touchAreaId}){
+                           canvasGroupId, pointsId, actionId, onScreenStickId, onScreenButtonId, touchAreaId, textMeshId}){
         declareHookType(id);
     }
 
@@ -269,6 +271,29 @@ STBTextOptions UISystem::getTextOptions(const TextComponent& text, float canvasS
     const float fontSize = (float)std::max(effectiveFontSize(text), 1u);
     options.emSize = text.fontSizeUnit == TextFontSizeUnit::EM;
 
+    // the distance-field padding the outline and shadow reach (text units to atlas pixels): steps
+    // of 4 pixels, so dragging a width does not make an atlas per value; at most 128 (an atlas of
+    // 32 px glyphs grows 4 x 4 times there): a softer or wider one stops at it
+    auto sdfPadding = [&text](float rasterScale, int least){
+        float extent = std::max(text.outlineWidth, 0.0f);
+        if (text.shadowEnabled){
+            const float offset = std::max(std::fabs(text.shadowOffset.x), std::fabs(text.shadowOffset.y));
+            extent = std::max(extent, std::max(text.shadowSoftness, 0.0f) + std::max(text.shadowDilate, 0.0f) + offset);
+        }
+        if (!std::isfinite(extent))
+            extent = 0.0f;
+        const int padding = (int)std::ceil(extent * rasterScale) + 2;
+        return std::clamp(((padding + 3) / 4) * 4, least, 128);
+    };
+
+    if (text.worldRaster){
+        // S107 R4: a Text Mesh's glyphs, magnified and minified by the camera, are a distance field
+        // at a fixed raster size, whatever the Canvas Scaler and the view
+        options.rasterScale = TEXT_MESH_RASTER_SIZE / fontSize;
+        options.sdfPadding = sdfPadding(options.rasterScale, 8);
+        return options;
+    }
+
     // whole raster pixels, so a resize reuses an atlas once the size settles
     const float scale = canvasScale;
     float rasterSize = fontSize;
@@ -279,19 +304,7 @@ STBTextOptions UISystem::getTextOptions(const TextComponent& text, float canvasS
         // a distance field of small glyphs keeps its corners at 32 pixels and more
         rasterSize = std::max(rasterSize, 32.0f);
         options.rasterScale = rasterSize / fontSize;
-
-        float extent = std::max(text.outlineWidth, 0.0f);
-        if (text.shadowEnabled){
-            const float offset = std::max(std::fabs(text.shadowOffset.x), std::fabs(text.shadowOffset.y));
-            extent = std::max(extent, std::max(text.shadowSoftness, 0.0f) + std::max(text.shadowDilate, 0.0f) + offset);
-        }
-        if (!std::isfinite(extent))
-            extent = 0.0f;
-        int padding = (int)std::ceil(extent * options.rasterScale) + 2;
-        // steps of 4 pixels, so dragging a width does not make an atlas per value; at most 128
-        // (an atlas of 32 px glyphs grows 4 x 4 times there): a softer or wider one stops at it
-        padding = std::clamp(((padding + 3) / 4) * 4, 4, 128);
-        options.sdfPadding = padding;
+        options.sdfPadding = sdfPadding(options.rasterScale, 4);
     }else if (rasterSize != fontSize){
         options.rasterScale = rasterSize / fontSize;
     }
@@ -3408,6 +3421,11 @@ void UISystem::load(){
 }
 
 void UISystem::destroy(){
+    auto textMeshes = scene->getComponentArray<TextMeshComponent>();
+    for (size_t i = 0; i < textMeshes->size(); i++){
+        if (TextComponent* text = scene->findComponent<TextComponent>(textMeshes->getEntity(i)))
+            destroyText(*text);
+    }
     auto layouts = scene->getComponentArray<RectTransformComponent>();
     for (int i = 0; i < layouts->size(); i++) {
         Entity entity = layouts->getEntity(i);
@@ -3436,6 +3454,107 @@ void UISystem::draw(){
     syncCanvasGroups();
 }
 
+void UISystem::prepareText(Entity entity, TextComponent& text, UIComponent& ui){
+    // game-ui-localization.md R14, R16: the key's message and the language font, at start
+    // and after each change of language or tables
+    // (an Inspector or MCP edit of the key marks the text for update, so Edit mode follows it)
+    const bool languageChanged = (!text.localizationKey.empty() || text.font[0].empty()) &&
+                                 text.localizationGeneration != Localization::getGeneration();
+    const bool maybeKeyEdited = text.needUpdateText && (!text.localizationKey.empty() || !text.localizedPreview.empty());
+    // isSceneRunning locks: asked only when one of the cheap tests above holds
+    const bool running = (languageChanged || maybeKeyEdited || !text.localizedPreview.empty()) && Engine::isSceneRunning(scene);
+    if (languageChanged || (maybeKeyEdited && !running) || (running && !text.localizedPreview.empty())){
+        text.localizationGeneration = Localization::getGeneration();
+        std::string message;
+        const bool found = !text.localizationKey.empty() &&
+                           Localization::translate(text.localizationKey, text.textArgs, message, "Text " + std::to_string(entity));
+        if (running){
+            // a scene copied from Edit mode for Play draws `text` from now on
+            if (!text.localizedPreview.empty()){
+                text.localizedPreview.clear();
+                text.needUpdateText = true;
+            }
+            if (found && message != text.text){
+                text.text = message;
+                text.needUpdateText = true;
+            }
+        }else{
+            // Edit mode draws the message without writing `text`, which a save keeps (D-15)
+            if (!found) message.clear();
+            if (message != text.localizedPreview){
+                text.localizedPreview = std::move(message);
+                text.needUpdateText = true;
+            }
+        }
+        if (languageChanged && text.font[0].empty() && text.loaded)
+            text.needReloadAtlas = true;
+    }
+    // the project's Default Font changed (or failed): a Text without a font follows it
+    if (text.defaultFontGeneration != defaultFontGeneration){
+        text.defaultFontGeneration = defaultFontGeneration;
+        if (text.font[0].empty() && text.loaded)
+            text.needReloadAtlas = true;
+    }
+
+    // a Text Effect needs a colour per vertex: another buffer layout and shader variant
+    const bool vertexColor = scene->findComponent<TextEffectComponent>(entity) != nullptr;
+    if (text.vertexColor != vertexColor){
+        text.vertexColor = vertexColor;
+        text.needUpdateText = true;
+        if (ui.loaded)
+            ui.needReload = true;
+    }
+}
+
+void UISystem::updateTextMeshes(){
+    auto textMeshes = scene->getComponentArray<TextMeshComponent>();
+    for (size_t i = 0; i < textMeshes->size(); i++){
+        TextMeshComponent& textMesh = textMeshes->getComponentFromIndex(i);
+        const Entity entity = textMeshes->getEntity(i);
+        const Signature signature = scene->getSignature(entity);
+        // (a RectTransform makes it a UI Text, laid out by the canvas: the Text Mesh waits)
+        if (!signature.test(textId) || !signature.test(uiId) || signature.test(rectTransformId))
+            continue;
+        TextComponent& text = scene->getComponent<TextComponent>(entity);
+        UIComponent& ui = scene->getComponent<UIComponent>(entity);
+
+        // the world raster (another atlas) and y up (flipped, as under a world camera) whatever
+        // camera draws it; the pipeline loses its depth write (RenderSystem::loadUI)
+        if (!text.worldRaster || ui.automaticFlipY || !ui.flipY){
+            text.worldRaster = true;
+            ui.automaticFlipY = false;
+            ui.flipY = true;
+            text.needUpdateText = true;
+            if (text.loaded)
+                text.needReloadAtlas = true;
+            if (ui.loaded)
+                ui.needReload = true;
+        }
+        if (!ui.buffer.getAttribute(AttributeType::POSITION))
+            text.needUpdateText = true;
+        prepareText(entity, text, ui);
+
+        // a fixed size is the authored box; one the Text does not fix comes back as its content's
+        if ((text.fixedWidth && textMesh.width != textMesh.layoutWidth) || (text.fixedHeight && textMesh.height != textMesh.layoutHeight))
+            text.needUpdateText = true;
+        TextBox box{text.fixedWidth ? textMesh.width : textMesh.layoutWidth, text.fixedHeight ? textMesh.height : textMesh.layoutHeight};
+        createOrUpdateText(text, ui, box);
+        textMesh.layoutWidth = box.width;
+        textMesh.layoutHeight = box.height;
+
+        // its bounds in metres (local), so every reader of worldAABB (culling, picking, selection)
+        // sees what RenderSystem draws at 1 / Pixels Per Unit
+        const float pixelsPerUnit = textMeshPixelsPerUnit(textMesh);
+        if (text.buildCount != textMesh.boundsBuildCount || pixelsPerUnit != textMesh.boundsPixelsPerUnit){
+            calculateUIAABB(ui);
+            const float scale = 1.0f / pixelsPerUnit;
+            ui.aabb = Matrix4::scaleMatrix(Vector3(scale, scale, scale)) * ui.aabb;
+            textMesh.boundsBuildCount = text.buildCount;
+            textMesh.boundsPixelsPerUnit = pixelsPerUnit;
+        }
+    }
+}
+
 void UISystem::createOrUpdateUiComponent(RectTransformComponent& layout, Entity entity, Signature signature){
     if (signature.test(scene->getComponentId<UIComponent>())){
         UIComponent& ui = scene->getComponent<UIComponent>(entity);
@@ -3447,56 +3566,7 @@ void UISystem::createOrUpdateUiComponent(RectTransformComponent& layout, Entity 
             TextComponent& text = scene->getComponent<TextComponent>(entity);
 
             if (noGeometry) text.needUpdateText = true;
-
-            // game-ui-localization.md R14, R16: the key's message and the language font, at start
-            // and after each change of language or tables
-            // (an Inspector or MCP edit of the key marks the text for update, so Edit mode follows it)
-            const bool languageChanged = (!text.localizationKey.empty() || text.font[0].empty()) &&
-                                         text.localizationGeneration != Localization::getGeneration();
-            const bool maybeKeyEdited = text.needUpdateText && (!text.localizationKey.empty() || !text.localizedPreview.empty());
-            // isSceneRunning locks: asked only when one of the cheap tests above holds
-            const bool running = (languageChanged || maybeKeyEdited || !text.localizedPreview.empty()) && Engine::isSceneRunning(scene);
-            if (languageChanged || (maybeKeyEdited && !running) || (running && !text.localizedPreview.empty())){
-                text.localizationGeneration = Localization::getGeneration();
-                std::string message;
-                const bool found = !text.localizationKey.empty() &&
-                                   Localization::translate(text.localizationKey, text.textArgs, message, "Text " + std::to_string(entity));
-                if (running){
-                    // a scene copied from Edit mode for Play draws `text` from now on
-                    if (!text.localizedPreview.empty()){
-                        text.localizedPreview.clear();
-                        text.needUpdateText = true;
-                    }
-                    if (found && message != text.text){
-                        text.text = message;
-                        text.needUpdateText = true;
-                    }
-                }else{
-                    // Edit mode draws the message without writing `text`, which a save keeps (D-15)
-                    if (!found) message.clear();
-                    if (message != text.localizedPreview){
-                        text.localizedPreview = std::move(message);
-                        text.needUpdateText = true;
-                    }
-                }
-                if (languageChanged && text.font[0].empty() && text.loaded)
-                    text.needReloadAtlas = true;
-            }
-            // the project's Default Font changed (or failed): a Text without a font follows it
-            if (text.defaultFontGeneration != defaultFontGeneration){
-                text.defaultFontGeneration = defaultFontGeneration;
-                if (text.font[0].empty() && text.loaded)
-                    text.needReloadAtlas = true;
-            }
-
-            // a Text Effect needs a colour per vertex: another buffer layout and shader variant
-            const bool vertexColor = scene->findComponent<TextEffectComponent>(entity) != nullptr;
-            if (text.vertexColor != vertexColor){
-                text.vertexColor = vertexColor;
-                text.needUpdateText = true;
-                if (ui.loaded)
-                    ui.needReload = true;
-            }
+            prepareText(entity, text, ui);
 
             if (InputFieldComponent* ownerEdit = findInputFieldForTextChild(entity)){
                 // (its input field rebuilds it: a new canvas scale or outline reaches it too)
@@ -3709,6 +3779,8 @@ void UISystem::update(double dt){
     // what a Canvas Group change or a finished fade calls back, outside any draw or raycast
     processInteractabilityLost();
     processCanvasGroupFades();
+
+    updateTextMeshes();
 
     // need to be ordered by Transform
     auto layouts = scene->getComponentArray<RectTransformComponent>();
@@ -4467,6 +4539,21 @@ bool UISystem::isCoordInside(float x, float y, Transform& transform, RectTransfo
 }
 
 void UISystem::onComponentRemoved(Entity entity, ComponentId componentId) {
+    if (componentId == textMeshId) {
+        // its Text goes back to the canvas raster and the camera's flip
+        if (TextComponent* text = scene->findComponent<TextComponent>(entity)) {
+            text->worldRaster = false;
+            text->needUpdateText = true;
+            if (text->loaded)
+                text->needReloadAtlas = true;
+        }
+        if (UIComponent* ui = scene->findComponent<UIComponent>(entity)) {
+            ui->automaticFlipY = true;
+            if (ui->loaded)
+                ui->needReload = true;
+        }
+        return;
+    }
     if (componentId == canvasGroupId ||
         componentId == uiId ||
         componentId == pointsId ||
@@ -4707,7 +4794,11 @@ UISystem::CanvasGroupEntry UISystem::combineCanvasGroup(const CanvasGroupEntry& 
     return entry;
 }
 
-void UISystem::applyCanvasGroupEntry(Entity entity, Signature signature, const CanvasGroupEntry& entry){
+void UISystem::applyCanvasGroupEntry(Entity entity, Signature signature, const CanvasGroupEntry& groupEntry){
+    // a Text Mesh is a renderer in the world, which Canvas Groups leave alone (as Unity's do a
+    // MeshRenderer)
+    static const CanvasGroupEntry none;
+    const CanvasGroupEntry& entry = signature.test(textMeshId) ? none : groupEntry;
     if (signature.test(scene->getComponentId<UIComponent>())){
         UIComponent& ui = scene->getComponent<UIComponent>(entity);
         ui.groupAlpha = entry.alpha;

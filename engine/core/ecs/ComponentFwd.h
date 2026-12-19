@@ -113,6 +113,7 @@ namespace jasperengine{
     struct TerrainWorldComponent;
     struct TextComponent;
     struct TextEffectComponent;
+    struct TextMeshComponent;       // S107
     struct TilemapComponent;
     struct TouchAreaComponent;
     struct TrailRendererComponent;
