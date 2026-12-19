@@ -346,7 +346,7 @@ namespace jasperengine::diag::userreport {
                 if (je_user_report::createEpoch.load(std::memory_order_relaxed) != epoch || !done) return;
                 done(report, writeError);
             });
-        });
+        }, {jobs::Lane::Normal, jobs::GateClass::Default, "user-report-write"});
     }
 
     std::string deviceJson() {
