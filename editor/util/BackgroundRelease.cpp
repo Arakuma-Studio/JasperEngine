@@ -5,16 +5,28 @@
 
 #include "jobs/JobSystem.h"
 
+#include <mutex>
+
 using namespace jasperengine;
 
 namespace {
 
     // A strand on the Background lane: the frees happen one batch at a time on a worker,
-    // never on a thread of their own. Never destroyed: commands (and what they hold) may be
-    // freed during static destruction; once the job system is shut down a release frees on
-    // the caller.
+    // never on a thread of their own. One per job system: a new engine run in the same process
+    // (a recreated Android activity, a test that restarts the job system) gets a strand of its
+    // own, where one made on the shut-down system would free everything on the caller from then
+    // on. Never destroyed (nor their mutex): commands (and what they hold) may be freed during
+    // static destruction; once the job system is shut down a release frees on the caller.
     jobs::SerialQueue& releaser() {
-        static jobs::SerialQueue* queue = new jobs::SerialQueue("background-release", jobs::Lane::Background);
+        static std::mutex* mutex = new std::mutex();
+        static jobs::SerialQueue* queue = nullptr;
+        static jobs::JobSystem* queueSystem = nullptr;
+        jobs::JobSystem* current = &jobs::system();
+        std::lock_guard<std::mutex> lock(*mutex);
+        if (!queue || queueSystem != current) {
+            queue = new jobs::SerialQueue("background-release", jobs::Lane::Background, jobs::GateClass::Default, current);
+            queueSystem = current;
+        }
         return *queue;
     }
 

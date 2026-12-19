@@ -93,6 +93,11 @@ namespace {
             project = noiseGraphDocumentHeadless().project.get();
             history = project->getProjectCommandHistory();
             history->clear();
+            // Ctrl+Z's timeline reads the project history the last Project made installed (its
+            // constructor): another file's headless project made since took it, and the second run's
+            // graph edit was not the timeline's to undo (#1354). This project's, while the fixture lives
+            timelineBefore = UndoTimeline::getProjectHistory();
+            UndoTimeline::setProjectHistory(history);
             file = project->getAssetsPath() / "test.noisegraph";
             writeFile(kGraph);
             document = std::make_unique<NoiseGraphDocument>(project);
@@ -101,6 +106,7 @@ namespace {
         ~NoiseDocumentFixture() {
             document.reset();
             history->clear();
+            UndoTimeline::setProjectHistory(timelineBefore);
             std::error_code error;
             fs::remove(file, error);
         }
@@ -121,6 +127,7 @@ namespace {
 
         Project* project = nullptr;
         CommandHistory* history = nullptr;
+        CommandHistory* timelineBefore = nullptr;
         fs::path file;
         std::unique_ptr<NoiseGraphDocument> document;
         bool opened = false;

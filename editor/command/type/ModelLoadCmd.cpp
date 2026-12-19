@@ -94,8 +94,11 @@ editor::ModelLoadCmd::ModelLoadCmd(Project* project, uint32_t sceneId, const std
 editor::ModelLoadCmd::~ModelLoadCmd(){
     if (cancelFlag) cancelFlag->store(true);
     if (asyncPending){
-        Scene* scene = project->getScene(sceneId)->scene;
-        scene->getSystem<MeshSystem>()->cancelAsyncModelLoad(entity, modelPath);
+        // a closed scene's history goes after the scene (Project::closeScene): its loads were
+        // cancelled with it (deleteSceneProject), and there is no MeshSystem left to ask
+        const SceneProject* sceneProject = project->getScene(sceneId);
+        if (sceneProject && sceneProject->scene)
+            sceneProject->scene->getSystem<MeshSystem>()->cancelAsyncModelLoad(entity, modelPath);
         setAsyncPending(false);
     }
     delete oldSubEntitiesDeleteCmd;

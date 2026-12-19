@@ -14,6 +14,7 @@
 #include "support/JobsTestUtil.h"
 #include "registry/EntityCloner.h"
 #include "component/AudioSourceComponent.h"
+#include "pool/SoundPool.h"
 #include "component/CameraComponent.h"
 #include "component/ActionComponent.h"
 #include "subsystem/AudioSystem.h"
@@ -40,9 +41,11 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <thread>
 
 namespace PersistenceTest_cpp {
 
@@ -57,13 +60,30 @@ namespace {
             ScriptTest::SetUp();
             // the exported game's: a Scene of SceneManager's own
             SceneManager::setPersistentSceneFactory(nullptr, nullptr);
+            soundLoadsAtStart = SoundPool::getLoadingCount();
         }
 
         void TearDown() override {
+            claimSoundLoads();
             ScriptRuntime::quitAll();
             ScriptTest::TearDown();
             EXPECT_EQ(SceneManager::getPersistentScene(), nullptr) << "clearAll deletes the persistent scene";
         }
+
+        // The sound loads the test started end with it: a clip a source asked for in the background
+        // (async loading) is collected into the pool, as the next frame would, before the test goes.
+        // Left on its way (a decode slower than the test's frames, macOS), the next test found it
+        // (PoolLeftoversCheck, #1362)
+        void claimSoundLoads() {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (SoundPool::getLoadingCount() > soundLoadsAtStart && std::chrono::steady_clock::now() < deadline) {
+                SoundPool::collectFinished();
+                if (SoundPool::getLoadingCount() > soundLoadsAtStart) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            EXPECT_EQ(SoundPool::getLoadingCount(), soundLoadsAtStart) << "the test's sound loads did not end within 10 s";
+        }
+
+        size_t soundLoadsAtStart = 0;
 
         // A manager script: persists itself in init, counts its updates, logs its lifecycle
         void writeManager(const std::string& className = "Manager") {

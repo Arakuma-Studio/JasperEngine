@@ -38,9 +38,10 @@ jobs::JobChannel& shippingChannel() {
     return *channel;
 }
 
-void submit(std::function<void()> work) {
+// `name`: a static string (profilers and the watchdog keep the pointer)
+void submitShipping(const char* name, std::function<void()> work) {
     jobs::SubmitOptions options;
-    options.name = "shipping";
+    options.name = name;
     shippingChannel().submit(std::move(work), options);
 }
 
@@ -95,7 +96,7 @@ void installPlayerRuntimeTool(const CallPtr& call) {
     JobPtr job = ctx.jobs().create("player-runtime", archive.empty() ? "Download player " + id : "Install player runtime");
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     job->setCancelHandler([cancel]() { cancel->store(true); });
-    submit([job, id, archive, cancel]() {
+    submitShipping("install-player-runtime", [job, id, archive, cancel]() {
         std::string installed, error;
         std::vector<std::string> warnings;
         const bool ok = archive.empty() ? PlayerRuntimes::download(id, {}, cancel.get(), installed, warnings, error)
@@ -135,7 +136,7 @@ void publishPrepareTool(const CallPtr& call) {
         for (const Json& target : args["targets"])
             if (target.is_string()) request.targets.push_back(target.get<std::string>());
     JobPtr job = ctx.jobs().create("publish", "Prepare release " + request.release);
-    submit([job, request]() {
+    submitShipping("publish-prepare", [job, request]() {
         publish::PrepareResult result;
         std::vector<std::string> problems;
         if (publish::prepareRelease(request, jobTools(job), result, problems)) {
@@ -157,7 +158,7 @@ void publishVerifyTool(const CallPtr& call) {
     loadPublishing(project, config, error);   // a release path works without one
     const fs::path dir = releaseDir(project, config, args.value("release", ""));
     JobPtr job = ctx.jobs().create("publish", "Verify release " + FileUtils::pathToGenericUtf8(dir.filename()));
-    submit([job, dir]() {
+    submitShipping("publish-verify", [job, dir]() {
         std::vector<std::string> problems;
         publish::ReleaseInfo info;
         const bool ok = publish::verifyRelease(dir, problems, &info);
@@ -223,7 +224,7 @@ void publishDeployDeckTool(const CallPtr& call) {
     const publish::DeckSettings deck = config.deck;
     const bool smoke = args.value("smoke", false);
     JobPtr job = ctx.jobs().create("publish", "Deploy " + FileUtils::pathToGenericUtf8(dir.filename()) + " to " + deck.host);
-    submit([job, dir, target, deck, smoke]() {
+    submitShipping("publish-deploy-deck", [job, dir, target, deck, smoke]() {
         std::string output, error;
         const publish::PublishTools tools = jobTools(job);
         if (!publish::deckDeploy(dir, target, deck, tools, output, error)) {

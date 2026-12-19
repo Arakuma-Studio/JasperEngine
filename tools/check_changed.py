@@ -191,6 +191,10 @@ AREA_LINTS = {
         or f == "tools/content_reads_allowlist.txt", ()),
     "tools/check_stream_keys.py": (lambda f: match(f, ("editor/Stream*.cpp", "editor/reflect/components/*")), None),
     EVENT_CLEARS_LINT: (lambda f: f.startswith("engine/") and f.endswith(CXX) and not f.startswith(EVENT_CLEARS_SKIPPED), ()),
+    # every job an engine or editor source queues has a name of its own
+    "tools/check_job_names.py": (
+        lambda f: _scans(f, ("editor/", "engine/"), (".cpp", ".h", ".hpp", ".cc", ".mm", ".inl"))
+        and not f.startswith("engine/workspaces/"), ()),
     "tools/check_text_encoding.py": (
         lambda f: _scans(f, ("editor/", "engine/"), (".cpp", ".h", ".hpp", ".cc", ".mm", ".m", ".c", ".inl"))
         or f == "tools/text_encoding_allowlist.txt", ()),
