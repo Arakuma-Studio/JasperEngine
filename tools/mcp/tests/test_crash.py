@@ -146,6 +146,32 @@ async def test_health_off_main():
         ed.check("JASPERENGINE HANG:" in ed.stderr_text() and "phase: debug_crash:hang" in ed.stderr_text(), "the stderr line")
 
 
+async def test_an_unscoped_stall_names_its_frame_phase():
+    """#1361: a stall outside every busy scope was reported as phase unknown, its main thread as an idle
+    job thread, and without a stack once one capture had timed out. Every frame held in its first part
+    (JASPER_TEST_FRAME_DELAY_MS) past the threshold: the report names the editor frame's phase, says the
+    main thread waited (and where, from the OS) and has its stack."""
+    async with Editor(create=True, name="Crash Phase CI", env={"JASPER_TEST_FRAME_DELAY_MS": "1500"}, stderr_events=True) as ed:
+        await ed.call("set_hang_watchdog", threshold_ms=1000)
+        line = re.compile(r"JASPERENGINE HANG: .*\(phase: Frame Start, busy: none\) report=(\S+)")
+        found: list[str] = []
+
+        def reported(text):
+            found[:] = [m.group(1) for m in map(line.search, text.splitlines()) if m]
+            return bool(found)
+
+        try:
+            await asyncio.wait_for(ed.wait_for_stderr(reported), 120)
+        except asyncio.TimeoutError:
+            ed.fail("no Frame Start hang: " + "\n".join(l for l in ed.stderr_text().splitlines() if "JASPERENGINE HANG" in l))
+        text = Path(found[0]).read_text(errors="replace")
+        ed.check("phase: Frame Start" in text, f"the frame's phase: {text}")
+        ed.check(re.search(r"main_thread_cpu_ms: \d+ \(\d+% of the stall: waiting\)", text), f"it waited: {text}")
+        ed.check("main_thread: tid " in text and "main_thread_syscall: " in text, f"what the OS says of it: {text}")
+        ed.check("stack:\n#0 " in text, f"its stack: {text}")
+        ed.check("(main): no job" in text and "(main): idle" not in text, f"the main thread is not an idle job thread: {text}")
+
+
 async def test_runaway_lua():
     async with Editor(create=True, name="Crash Lua CI") as ed:
         await ed.call("set_hang_watchdog", enabled=True, threshold_ms=3000, break_lua_after_s=2)

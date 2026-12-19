@@ -91,6 +91,8 @@ namespace je_hang {
         std::deque<HangNotice> notices;
         std::thread thread;
         uint64_t seenBeats = 0;
+        // the main thread's CPU time at the poll that saw its last beat (~0: unknown)
+        uint64_t lastBeatCpuNs = ~0ull;
         uint64_t stallStartNs = 0;
         uint64_t lastReportNs = 0;
         uint32_t stallIndex = 0;
@@ -102,6 +104,9 @@ namespace je_hang {
         uint64_t luaCall = 0;
         uint64_t luaCallSinceNs = 0;
         uint64_t luaCallSinceCpuNs = 0;
+        // stack captures that timed out in a row, and the reports left before the next try
+        uint32_t captureTimeouts = 0;
+        uint32_t captureSkips = 0;
         jobs::ThreadOccupancy occupancy[kOccupancySlots];
     };
 
@@ -225,7 +230,8 @@ namespace je_hang {
             out += kind;
             out += "): ";
             if (!thread.runningJob) {
-                out += "idle\n";
+                // the stalled thread itself: what it does is the phase, main_thread and the stack
+                out += thread.kind == jobs::ThreadKind::Main ? "no job (see main_thread and stack)\n" : "idle\n";
                 continue;
             }
             out += thread.runningJob;
@@ -296,9 +302,34 @@ namespace je_hang {
         if (!scene.empty()) text += "scene: " + scene + "\n";
         if (isLuaPhase(phase) && !lua.empty()) text += "lua: " + lua + "\n";
 
+        // a stall outside every scope still says whether the thread computed or waited
+        const uint64_t cpu = cpuNs(s);
+        if (cpu != kUnlimited && s.lastBeatCpuNs != kUnlimited && cpu >= s.lastBeatCpuNs) {
+            const uint64_t cpuMs = (cpu - s.lastBeatCpuNs) / 1000000;
+            const uint64_t share = out.stalledMs ? std::min<uint64_t>(100, cpuMs * 100 / out.stalledMs) : 0;
+            text += "main_thread_cpu_ms: " + std::to_string(cpuMs) + " (" + std::to_string(share) + "% of the stall: " +
+                    (share >= 50 ? "computing" : "waiting") + ")\n";
+        }
+        // read before the capture signal can wake it
+        text += watchdog::detail::describeMainThread();
+
         char stack[8192];
         const char* why = nullptr;
-        const size_t stackBytes = watchdog::detail::captureMainThreadStack(stack, sizeof(stack), &why);
+        size_t stackBytes = 0;
+        if (s.captureSkips > 0) {
+            // backing off after timeouts: 1, 2, 4 ... 16 reports apart
+            s.captureSkips--;
+            why = "not tried (the last capture timed out: a later report tries again)";
+        } else {
+            bool timedOut = false;
+            stackBytes = watchdog::detail::captureMainThreadStack(stack, sizeof(stack), &why, &timedOut);
+            if (timedOut) {
+                s.captureTimeouts++;
+                s.captureSkips = (1u << std::min<uint32_t>(s.captureTimeouts - 1, 4u)) - 1u;
+            } else if (stackBytes > 0) {
+                s.captureTimeouts = 0;
+            }
+        }
         if (stackBytes > 0) {
             text += "stack:\n";
             text.append(stack, stackBytes);
@@ -381,6 +412,7 @@ namespace je_hang {
         if (beats != s.seenBeats) {
             s.seenBeats = beats;
             s.lastBeatNs.store(now, std::memory_order_relaxed);
+            s.lastBeatCpuNs = cpuNs(s);
             s.armed.store(true, std::memory_order_relaxed);
             if (s.inStall.load(std::memory_order_relaxed)) {
                 s.inStall.store(false, std::memory_order_relaxed);
@@ -469,6 +501,9 @@ void diag::watchdog::start(const WatchdogConfig& input) {
     s.phase.store(nullptr, std::memory_order_relaxed);
     s.scopeDepth.store(0, std::memory_order_relaxed);
     s.inLuaCall = false;
+    s.captureTimeouts = 0;
+    s.captureSkips = 0;
+    s.lastBeatCpuNs = je_hang::kUnlimited;
     s.seenBeats = s.beats.load(std::memory_order_relaxed);
     s.polledBeats.store(s.seenBeats, std::memory_order_relaxed);
     s.stallIndex = 0;

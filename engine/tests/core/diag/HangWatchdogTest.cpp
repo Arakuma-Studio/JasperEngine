@@ -22,6 +22,11 @@
 #include <windows.h>
 #endif
 
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#include <pthread.h>
+#include <signal.h>
+#endif
+
 #include <cstdio>
 #include <cstdlib>
 
@@ -48,6 +53,19 @@ void stallFunctionOfTheTest(jobs::Event& reported) {
     reported.waitFor(700.0);
     std::atomic_signal_fence(std::memory_order_seq_cst);
 }
+
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+// Waits with every signal but the faults masked: the capture signal stays pending, as on a main
+// thread the kernel holds where no handler runs
+__attribute__((noinline)) void stallMaskedOfTheTest(jobs::Event& reported) {
+    sigset_t all, previous;
+    sigfillset(&all);
+    for (int fault : {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT, SIGTRAP}) sigdelset(&all, fault);
+    pthread_sigmask(SIG_BLOCK, &all, &previous);
+    reported.waitFor(10000.0);
+    pthread_sigmask(SIG_SETMASK, &previous, nullptr);
+}
+#endif
 
 namespace {
 
@@ -459,6 +477,65 @@ TEST(HangWatchdog, DisabledByEnvironmentStartsNoThread) {
     EXPECT_FALSE(running);
     EXPECT_FALSE(watchdog::health().enabled);
 }
+
+// #1361: a stall outside every scope (phase unknown) still says whether the main thread computed
+// or waited through it
+TEST(HangWatchdog, UnscopedStallSaysWhetherTheMainThreadComputed) {
+    ManualWatchdog dog;
+    heartbeat();
+    dog.at(0);
+    dog.at(300);
+    heartbeat();
+    dog.at(400);
+    dog.descheduledUntil(800);
+    const std::vector<HangReport> reports = dog.reportsSoFar();
+    ASSERT_EQ(reports.size(), 2u);
+    EXPECT_EQ(reports[0].phase, "unknown");
+    EXPECT_NE(reports[0].text.find("main_thread_cpu_ms: 300 (100% of the stall: computing)"), std::string::npos) << reports[0].text;
+    EXPECT_NE(reports[1].text.find("main_thread_cpu_ms: 0 (0% of the stall: waiting)"), std::string::npos) << reports[1].text;
+}
+
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+// #1361: one capture the main thread did not answer in time (its signal masked, as a thread held in
+// the kernel) used to turn stack capture off for the session: every later report said "capture
+// timed out (disabled for session)". The next stall's report has the stack.
+TEST(HangWatchdog, CaptureTimeoutDoesNotDisableTheNextStack) {
+    jobs::Event firstReported, secondReported;
+    std::mutex mutex;
+    std::vector<HangReport> reports;
+    WatchdogConfig config;
+    config.thresholdMs = 200;
+    config.pollMs = 20;
+    config.onReport = [&](const HangReport& report) {
+        if (report.recovered) return;
+        size_t count = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            reports.push_back(report);
+            count = reports.size();
+        }
+        (count == 1 ? firstReported : secondReported).set();
+    };
+    watchdog::start(config);
+    heartbeat();
+    stallMaskedOfTheTest(firstReported);
+    // the pending signal lands here, after its request was withdrawn
+    heartbeat();
+    stallFunctionOfTheTest(secondReported);
+    heartbeat();
+    watchdog::stop();
+
+    std::lock_guard<std::mutex> lock(mutex);
+    ASSERT_GE(reports.size(), 2u);
+    EXPECT_NE(reports[0].text.find("stack: capture timed out"), std::string::npos) << reports[0].text;
+#if defined(__linux__)
+    EXPECT_NE(reports[0].text.find("blocks the capture signal"), std::string::npos) << reports[0].text;
+    EXPECT_NE(reports[0].text.find("main_thread_syscall: "), std::string::npos) << "where it waits, read without it" << reports[0].text;
+#endif
+    EXPECT_NE(reports[1].text.find("stack:\n"), std::string::npos) << reports[1].text;
+    EXPECT_NE(reports[1].text.find("stallFunctionOfTheTest"), std::string::npos) << reports[1].text;
+}
+#endif
 
 #if defined(_WIN32)
 TEST(HangWatchdog, WalkerDeadlineResumesMainThread) {

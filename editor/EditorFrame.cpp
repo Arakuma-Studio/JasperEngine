@@ -129,6 +129,13 @@ bool EditorFrame::detectActivity(bool& redrawRequested){
 bool EditorFrame::run(EditorFrameState& state){
     // the editor's heartbeat: every loop iteration and Windows live-resize frame comes here
     diag::heartbeat();
+    // what a stall outside every busy scope was in (hang reports, get_editor_health, the toast)
+    std::optional<diag::PhaseScope> phase;
+    auto enterPhase = [&phase](const char* label) {
+        phase.reset();
+        phase.emplace(label);
+    };
+    enterPhase("Frame Start");
     Project* project = app->getProject();
     const bool playSessionActive = project->isPlaySessionActive();
 
@@ -224,6 +231,7 @@ bool EditorFrame::run(EditorFrameState& state){
         if (!busyLabel.empty()) busyFrame.emplace(busyLabel, 30'000);
     }
 
+    enterPhase(frameReady ? "Scene Views" : "Main-Thread Tasks");
     if (frameReady){
         JE_PROFILE_SCOPE("Scene Views");
         app->engineRender();
@@ -236,6 +244,7 @@ bool EditorFrame::run(EditorFrameState& state){
             app->runHiddenGameFrame();
     }
 
+    enterPhase("Editor UI");
     {
         JE_PROFILE_SCOPE("Editor UI");
         app->show();
@@ -269,6 +278,7 @@ bool EditorFrame::run(EditorFrameState& state){
         }
     }
 
+    enterPhase("Editor Render");
     bool frameSubmitted = false;
     {
         // the editor's own rendering: CPU time only (its renderer is not sokol's)
@@ -287,6 +297,7 @@ bool EditorFrame::run(EditorFrameState& state){
     if (frameReady){
         FrameTimes::endFrameWork();
     }
+    enterPhase("Present/Wait");
     if (frameSubmitted){
         JE_PROFILE_SCOPE("Present/Wait");
         renderer->present();
@@ -294,6 +305,7 @@ bool EditorFrame::run(EditorFrameState& state){
         loadtiming::onFramePresented();
     }
     renderer->purgeTextures();
+    phase.reset();
     // a frame that drew (the editor window, or only its views: headless, minimized)
     if (frameReady || renderRequested){
         app->recordFrameTime((frameMonotonicSeconds() - frameStart) * 1000.0);
