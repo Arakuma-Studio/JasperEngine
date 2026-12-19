@@ -7,7 +7,6 @@
 
 #include "UISystem.h"
 #include "component/CameraComponent.h"
-#include "component/RectTransformComponent.h"
 #include "component/TextComponent.h"
 #include "component/UIComponent.h"
 
@@ -96,7 +95,7 @@ bool UISystem::loadBitmapFont(TextComponent& text, UIComponent& ui){
     return true;
 }
 
-void UISystem::createBitmapText(TextComponent& text, UIComponent& ui, RectTransformComponent& layout){
+void UISystem::createBitmapText(TextComponent& text, UIComponent& ui, TextBox& box){
     const pixelart::BitmapFont& font = *text.bitmapText->getFont();
     const int k = pixelart::pixelScaleFor(effectiveFontSize(text), font.getNativeSize());
     const float unit = getBitmapTextUnit(k);
@@ -149,7 +148,7 @@ void UISystem::createBitmapText(TextComponent& text, UIComponent& ui, RectTransf
     options.faceColor = Vector3(ui.color.x, ui.color.y, ui.color.z);
 
     std::vector<uint16_t> indices;
-    text.bitmapText->createText(text.text, &ui.buffer, indices, text.charPositions, text.charExtents, layout.width, layout.height, options,
+    text.bitmapText->createText(text.text, &ui.buffer, indices, text.charPositions, text.charExtents, box.width, box.height, options,
                                 &text.glyphInfo);
 
     // the font's atlas (or the cache page), sampled NEAREST without mips (R9)
@@ -188,7 +187,7 @@ void UISystem::createBitmapText(TextComponent& text, UIComponent& ui, RectTransf
 
     // a bitmap font has no OS/2 table: its capitals 0.7 and its lowercase 0.5 of its native size
     const float em = (float)font.getNativeSize() * unit;
-    finishTextGeometry(text, ui, layout, text.bitmapText->getAscent(unit), 0.7f * em, 0.5f * em, unit, false, indices);
+    finishTextGeometry(text, ui, box, text.bitmapText->getAscent(unit), 0.7f * em, 0.5f * em, unit, false, indices);
 }
 
 void UISystem::updateBitmapText(TextComponent& text, UIComponent& ui){
