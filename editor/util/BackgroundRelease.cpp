@@ -6,6 +6,7 @@
 #include "jobs/JobSystem.h"
 
 #include <mutex>
+#include <vector>
 
 using namespace jasperengine;
 
@@ -24,6 +25,11 @@ namespace {
         jobs::JobSystem* current = &jobs::system();
         std::lock_guard<std::mutex> lock(*mutex);
         if (!queue || queueSystem != current) {
+            // the replaced one is kept where LeakSanitizer sees it, like the shut-down system it is on:
+            // a thread may still push to it through the reference it was handed
+            static std::vector<jobs::SerialQueue*>* retired = new std::vector<jobs::SerialQueue*>();
+            if (queue)
+                retired->push_back(queue);
             queue = new jobs::SerialQueue("background-release", jobs::Lane::Background, jobs::GateClass::Default, current);
             queueSystem = current;
         }
