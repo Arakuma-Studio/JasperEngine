@@ -122,6 +122,13 @@ namespace {
             error = "is not a Project Settings key";
             return false;
         }
+        // an older editor's profile may override Android Min SDK below the floor the row now refuses: it still builds, at
+        // the floor, with W-ANDROID-MIN-SDK (Exporter::prepareAndroidMinSdk)
+        if (key == "android.min_sdk" && value.is_number_integer() && value.get<long long>() >= 1 &&
+            value.get<long long>() < static_cast<long long>(AndroidProjectSettings::MIN_SDK_FLOOR)) {
+            if (apply) project.getAndroidProjectSettings().minSdk = static_cast<unsigned int>(value.get<long long>());
+            return true;
+        }
         SettingsContext ctx;
         ctx.projectPtr = &project;
         return row->set(ctx, value, apply, error);

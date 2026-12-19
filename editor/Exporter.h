@@ -342,6 +342,9 @@ namespace jasperengine::editor {
         // the main thread): what the plugin folders contribute, their Gradle modules and config files
         std::shared_ptr<const NativePluginMerge::Effective> nativePlugins;
         bool prepareNativePlugins();
+        // a stored Android Min SDK below AndroidProjectSettings::MIN_SDK_FLOOR builds at the floor, with W-ANDROID-MIN-SDK
+        // when the build is for Android (the project's own value is never written)
+        void prepareAndroidMinSdk();
         // the platform whose native-plugin errors fail this build ("all" for Export as project)
         std::string nativePluginsPlatform() const;
         bool shipsScene(uint32_t sceneId) const { return shippedScenes.empty() || shippedScenes.count(sceneId) > 0; }

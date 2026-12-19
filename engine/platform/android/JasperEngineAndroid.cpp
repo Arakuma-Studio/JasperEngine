@@ -478,7 +478,7 @@ int accelerometerEvents(int fd, int events, void* data){
 }
 
 // ASensorManager_getInstanceForPackage is API 26, and ASensorManager_getInstance is deprecated from
-// there: both are looked up, so the minSdk 21 build links and warns about neither
+// there: both are looked up, so the minSdk 24 build links and warns about neither
 ASensorManager* sensorManager(const std::string& package){
     if (accelerometer.looked) return accelerometer.manager;
     accelerometer.looked = true;

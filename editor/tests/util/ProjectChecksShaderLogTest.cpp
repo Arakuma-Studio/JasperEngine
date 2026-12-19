@@ -31,6 +31,8 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <system_error>
+#include <vector>
 
 namespace ProjectChecksShaderLogTest_cpp {
 
@@ -92,14 +94,36 @@ ShaderForkHeadless& shaderForkHeadless() {
         if (!out.project->loadProject(dir, false)) throw std::runtime_error("the test project did not load");
         return out;
     }();
-    if (h.project) editor::test::useProjectPaths(h.project.get());
+    if (h.project) {
+        editor::test::useProjectPaths(h.project.get());
+        // fork files are read through the reader the last project load installed: another file's
+        // project loaded since read this project's forks from its own folder (#1354: in seed
+        // 7087's third iteration every fork check failed). This project's, and no manifest read
+        // through another one's
+        const Project* project = h.project.get();
+        ShaderManifests::setForkReader([project](const std::string& relativePath, std::string& content) {
+            return project->readShaderFile(relativePath, content);
+        });
+        ShaderManifests::clearForks();
+    }
     return h;
 }
 
+// The forks a test writes under its own names leave with it: left in the shared project, a second
+// run's fork found its target there and was refused (#1354)
+struct ForksOfTheTest {
+    std::vector<fs::path> paths;
+    ~ForksOfTheTest() {
+        std::error_code ec;
+        for (const fs::path& path : paths) fs::remove_all(path, ec);
+    }
+};
+
 // library:<name> forked to shaders/<forkName> as fork_shader writes it (ForkShaderCmd: the plan
-// and its files), the .frag passed through `edit` first; its base, "" with a test failure
+// and its files), the .frag passed through `edit` first; its base, "" with a test failure. With
+// `owner`, its files are removed when the owner goes
 std::string forkLibraryShader(const std::string& name, ShaderType type, const std::string& forkName,
-                              const std::function<void(std::string&)>& edit = nullptr) {
+                              const std::function<void(std::string&)>& edit = nullptr, ForksOfTheTest* owner = nullptr) {
     Project* project = shaderForkHeadless().project.get();
     ProjectUtils::ShaderForkPlan plan = ProjectUtils::prepareShaderFork(project, type, "shaders", forkName, false, "library:" + name);
     if (!plan.valid) {
@@ -110,6 +134,12 @@ std::string forkLibraryShader(const std::string& name, ShaderType type, const st
     if (!ProjectUtils::writeShaderFork(plan)) {
         ADD_FAILURE() << "fork of library:" << name << " not written";
         return {};
+    }
+    if (owner) {
+        if (!plan.forkDirPath.empty()) owner->paths.push_back(plan.forkDirPath);
+        owner->paths.push_back(plan.vertPath);
+        owner->paths.push_back(plan.fragPath);
+        for (const ProjectUtils::ShaderForkPlan::IncludeFile& include : plan.includeFiles) owner->paths.push_back(include.path);
     }
     return plan.base;
 }
@@ -213,17 +243,18 @@ TEST(ProjectChecksShaderForkSlow, PaletteWithoutItsTexturesFails) {
         };
     };
     const std::string expected = "@palette 'u_palette' needs the texture2D 'u_paletteCells'";
+    ForksOfTheTest forks;
 
     // always read
     const std::string always = forkLibraryShader("unlit", ShaderType::MESH, "palette_always",
-                                                 addLines("// @palette u_palette \"Palette\"\n"));
+                                                 addLines("// @palette u_palette \"Palette\"\n"), &forks);
     ASSERT_FALSE(always.empty());
     const std::string alwaysErrors = shaderCheckErrors(drawnReference(always, ShaderType::MESH), ShaderType::MESH, std::nullopt);
     EXPECT_NE(alwaysErrors.find(expected), std::string::npos) << alwaysErrors;
 
     // behind a feature: fine while it is off, an error once it is on
     const std::string gated = forkLibraryShader("unlit", ShaderType::MESH, "palette_gated",
-                                                addLines("// @feature PAL \"Palette\"\n// @palette u_palette \"Palette\" feature=PAL\n"));
+                                                addLines("// @feature PAL \"Palette\"\n// @palette u_palette \"Palette\" feature=PAL\n"), &forks);
     ASSERT_FALSE(gated.empty());
     EXPECT_EQ(shaderCheckErrors(drawnReference(gated, ShaderType::MESH), ShaderType::MESH, std::nullopt), "") << "PAL off";
     const std::string onErrors = shaderCheckErrors(drawnReference(gated, ShaderType::MESH, {"PAL"}), ShaderType::MESH, std::nullopt);
@@ -234,10 +265,11 @@ TEST(ProjectChecksShaderForkSlow, PaletteWithoutItsTexturesFails) {
 TEST(ProjectChecksShaderForkSlow, ManifestBelowTheCodeIsReported) {
     ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
     ASSERT_TRUE(shaderForkHeadless().project);
+    ForksOfTheTest forks;
     const std::string base = forkLibraryShader("unlit", ShaderType::MESH, "code_first", [](std::string& frag) {
         ASSERT_EQ(frag.rfind("#version 450\n\n// @shader mesh\n", 0), 0u) << "library:unlit's first lines";
         frag.insert(13, "const float codeFirst = 1.0;\n");
-    });
+    }, &forks);
     ASSERT_FALSE(base.empty());
     Project* project = shaderForkHeadless().project.get();
     ProjectChecks::ShaderUse use{drawnReference(base, ShaderType::MESH), static_cast<int>(ShaderType::MESH)};

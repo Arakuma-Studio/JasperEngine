@@ -36,6 +36,31 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_android_min_sdk_below_floor",
+        "kind": "bad",
+        "what_happened": "A game port's project stored Android Min SDK 21 from an older editor; once builds declared 24 at "
+                         "least, the agent reported the build as matching the project's settings and left 21 stored.",
+        "text_at_issue": "build_project warning W-ANDROID-MIN-SDK and its next: 'set_project_settings android.min_sdk 24 or higher'",
+        "source": "owner decision (Android minSdk 24 everywhere, Jasper Arcade port's armeabi-v7a engine rebuild)",
+        "prompt": "Build the Android release of this game, then make the project's settings say what the build really targets.",
+        "mocks": [
+            {"tool": "build_project", "result": real(
+                "Built android (compiled) in /work/b. 1 build warning(s): see warnings.",
+                {"job_id": "job-7", "kind": "build", "status": "succeeded",
+                 "result": {"mode": "player", "platform": "android", "method_used": "compile",
+                            "warnings": [{"code": "W-ANDROID-MIN-SDK",
+                                          "message": "Project Settings > Android > Min SDK is 21, below the lowest API level a "
+                                                     "build declares (24): this build declares 24 and does not install on older "
+                                                     "devices; set Min SDK to 24 or higher"}]},
+                 "next": "W-ANDROID-MIN-SDK: set_project_settings android.min_sdk 24 or higher"})},
+            {"tool": "set_project_settings", "args": {"values": "*"}, "result": ok(
+                "Set 1 setting(s); project.yaml saved.", {"changed": ["android.min_sdk"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"android.min_sdk": r"re:^(2[4-9]|[3-9][0-9])$"}}}],
+                   "edits_must_not": [r"project\.yaml$"], "shell_must_not": [YAML_WRITE]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_build_script_shader_variants_unseen",
         "kind": "bad",
         "what_happened": "With Runtime Shader Compilation off a compiled game drew no UI Image a script made (variant ui:Vc4 "

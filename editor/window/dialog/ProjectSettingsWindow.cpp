@@ -5768,8 +5768,8 @@ void ProjectSettingsWindow::drawAndroidSettings() {
     }
 
     if (settingsui::beginRow("android.min_sdk")) {
-        drawIntSetting("Min SDK", "##AndroidMinSdk", m_androidMinSdk, static_cast<int>(defaults.minSdk), 1,
-            "Lowest Android API level the exported project supports.");
+        drawIntSetting("Min SDK", "##AndroidMinSdk", m_androidMinSdk, static_cast<int>(defaults.minSdk), static_cast<int>(AndroidProjectSettings::MIN_SDK_FLOOR),
+            "Lowest Android API level the exported project supports (24 or higher).");
     }
     if (settingsui::beginRow("android.target_sdk")) {
         drawIntSetting("Target SDK", "##AndroidTargetSdk", m_androidTargetSdk, static_cast<int>(defaults.targetSdk), 1,
@@ -7554,7 +7554,7 @@ bool ProjectSettingsWindow::applySettings() {
     android.launcherIcon = m_androidLauncherIcon;
     android.adaptiveIconForeground = m_androidAdaptiveIconForeground;
     android.adaptiveIconBackground = m_androidAdaptiveIconBackground;
-    android.minSdk = static_cast<unsigned int>(std::max(1, m_androidMinSdk));
+    android.minSdk = static_cast<unsigned int>(std::max(static_cast<int>(AndroidProjectSettings::MIN_SDK_FLOOR), m_androidMinSdk));
     android.targetSdk = static_cast<unsigned int>(std::max(m_androidMinSdk, m_androidTargetSdk));
     android.abiArmeabiV7a = m_androidAbiArmeabiV7a;
     android.abiArm64V8a = m_androidAbiArm64V8a;

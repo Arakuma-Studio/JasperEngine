@@ -6,6 +6,7 @@
 // suites run without a display; GPU suites call GpuEnvironment::ensure() (JASPER_REQUIRE_GPU)
 // and run under Xvfb (tools/build.sh unit-tests, htmlui-tests).
 
+#include "CrashStack.h"
 #include "GpuEnvironment.h"
 #include "HeapTrimWait.h"
 #include "LogCapture.h"
@@ -22,6 +23,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdio>
 #include <cstdlib>
 #if defined(__linux__) && defined(__SANITIZE_ADDRESS__)
 #include <dlfcn.h>
@@ -71,6 +73,9 @@ namespace {
 }
 
 int main(int argc, char** argv){
+    // the log (TestSystem prints it to stdout) by lines: a crash loses no more than the line it cut,
+    // where a full buffer lost the last kilobytes before it
+    std::setvbuf(stdout, nullptr, _IOLBF, BUFSIZ);
 #if defined(__linux__) && defined(__SANITIZE_ADDRESS__)
     // LeakSanitizer: miniaudio's device probe (SoLoud's backend) unloads libjack when no JACK
     // server runs, and the globals holding what libjack's static initialiser allocated go with it.
@@ -79,6 +84,8 @@ int main(int argc, char** argv){
     dlopen("libjack.so.0", RTLD_LAZY | RTLD_NODELETE);
 #endif
     ::testing::InitGoogleTest(&argc, argv);
+    // (after the flags: the report goes beside --gtest_output's XML)
+    jasperengine::test::installCrashStack();
 
     jasperengine::test::TestPaths paths;
     paths.sourceDir = JASPER_TEST_SOURCE_DIR;
@@ -107,6 +114,7 @@ int main(int argc, char** argv){
     jasperengine::VideoSourceFactory::setPlatformDecodersEnabledForTesting(false);
 #endif
     ::testing::AddGlobalTestEnvironment(new jasperengine::test::GpuTestEnvironment());
+    ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::CrashStackTestName());
     ::testing::UnitTest::GetInstance()->listeners().Append(new LogMarker());
     ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::PoolLeftoversCheck());
     ::testing::UnitTest::GetInstance()->listeners().Append(new jasperengine::test::PhysicsJobsWait());

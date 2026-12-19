@@ -105,7 +105,7 @@ jasperengine_enginelib_fit_architectures(fitted "${gnu}" "${gnu}")
 expect("no Apple slices: unchanged" "${fitted}" "${gnu}")
 
 # Android: an archive of android-N links into a game whose minSdk is N or higher (the NDK runs code built
-# for an API level on every higher one), with the same ABI, STL and NDK; 64-bit ABIs only (red before:
+# for an API level on every higher one), with the same ABI, STL and NDK (red before:
 # the official android-21 archive refused every game of minSdk 24, which then built the engine from source)
 set(archive "toolchain Clang 19.0.1\ntoolchain-ndk 28.2.13676358\ntoolchain-target arm64-v8a android-21 c++_shared\ntoolchain-processor aarch64\nformat 1\n")
 foreach(level 21 24 35)
@@ -134,13 +134,25 @@ string(REPLACE "28.2.13676358" "28.0.13004108" build "${build}")
 jasperengine_enginelib_fit_architectures(fitted "${archive}" "${build}")
 jasperengine_enginelib_first_difference(difference "${archive}" "${fitted}")
 expect("another NDK still mismatches" "${difference}" "this build has 'toolchain-ndk 28.0.13004108' where the archive has 'toolchain-ndk 28.2.13676358'")
-string(REPLACE "arm64-v8a android-21" "armeabi-v7a android-21" v7 "${archive}")
-string(REPLACE "arm64-v8a android-21" "armeabi-v7a android-24" build "${archive}")
+# a 32-bit archive fits a higher game only from android-24, the level the archives are built for: bionic's large-file
+# declarations, which lua, basisu and tinyxml2 compile against, change below it (red before: the android-24
+# armeabi-v7a archive refused a minSdk 25 game, which then built the engine from source)
+string(REPLACE "arm64-v8a android-21" "armeabi-v7a android-24" v7 "${archive}")
+foreach(level 24 25 35)
+    string(REPLACE "armeabi-v7a android-24" "armeabi-v7a android-${level}" build "${v7}")
+    jasperengine_enginelib_fit_architectures(fitted "${v7}" "${build}")
+    expect("an armeabi-v7a android-24 archive in a minSdk ${level} game" "${fitted}" "${v7}")
+endforeach()
+string(REPLACE "armeabi-v7a android-24" "armeabi-v7a android-23" build "${v7}")
 jasperengine_enginelib_fit_architectures(fitted "${v7}" "${build}")
-expect("a 32-bit archive fits only its own level" "${fitted}" "${build}")
-jasperengine_enginelib_first_difference(difference "${v7}" "${fitted}")
-expect("the 32-bit mismatch" "${difference}"
-    "this game's minSdk is 24 and the armeabi-v7a archive is built for android-21: a 32-bit archive links only into a game of its own level (Project Settings > Android > Min SDK 21)")
+expect("an armeabi-v7a android-24 archive does not fit a minSdk 23 game" "${fitted}" "${build}")
+string(REPLACE "arm64-v8a android-21" "armeabi-v7a android-21" v7old "${archive}")
+string(REPLACE "arm64-v8a android-21" "armeabi-v7a android-24" build "${archive}")
+jasperengine_enginelib_fit_architectures(fitted "${v7old}" "${build}")
+expect("an armeabi-v7a android-21 archive fits only its own level" "${fitted}" "${build}")
+jasperengine_enginelib_first_difference(difference "${v7old}" "${fitted}")
+expect("the 32-bit mismatch below android-24" "${difference}"
+    "this game's minSdk is 24 and the armeabi-v7a archive is built for android-21: a 32-bit archive built below android-24 links only into a game of its own level (an archive of this editor's release is built for android-24)")
 
 if(failures GREATER 0)
     message(FATAL_ERROR "${failures} enginelib fingerprint check(s) failed")

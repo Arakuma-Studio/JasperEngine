@@ -11,7 +11,7 @@
 //   /status/{code}        that status, body "status {code}"
 //   /redirect/{n}         302 to /redirect/{n-1}; /redirect/0 is 200 "redirected"
 //   /redirect-code/{code}?to=PATH   that redirect status to PATH (absolute URL or path)
-//   /slow/{ms}            waits, then 200 "slow"
+//   /slow/{ms}            waits, then 200 "slow" (counted: slowReplies)
 //   /held                 waits for releaseHeld(), then 200 "slow"
 //   /bytes/{n}[?etag=X]   n bytes (byte i = i % 251) with Content-Length and ETag "X" ("v1");
 //                         honours Range: bytes=N- (with If-Range: a 200 when it is not the ETag)
@@ -62,6 +62,8 @@ namespace jaspertest {
         int requests(const std::string& path) const;
         int totalRequests() const;
         int maxConcurrent() const { return maxActive.load(); }
+        // the /slow replies sent so far
+        int slowReplies() const { return slowSent.load(); }
         // a header (lowercase name) of the last request to `path`, "" when absent
         std::string lastHeader(const std::string& path, const std::string& name) const;
         void resetCounters();
@@ -95,6 +97,7 @@ namespace jaspertest {
         std::map<std::string, std::vector<std::pair<std::string, std::string>>> lastHeaders;
         std::atomic<int> active{0};
         std::atomic<int> maxActive{0};
+        std::atomic<int> slowSent{0};
 
         void acceptLoop();
         void serve(int socket);

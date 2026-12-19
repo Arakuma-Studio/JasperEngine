@@ -188,19 +188,21 @@ class Builds(unittest.TestCase):
                                               "tools/check_text_encoding.py", "tools/ci/check-hardcoded-shortcuts.py")
         stripped = "tools/ci/check_stripped.py"
         reads = "tools/check_content_reads.py"
+        jobs = "tools/check_job_names.py"
         cases = {
-            "editor/window/Foo.cpp": [raw, text, keys_lint],
-            "editor/StreamComponents.cpp": [raw, keys, text, keys_lint],
+            "editor/window/Foo.cpp": [raw, jobs, text, keys_lint],
+            "editor/StreamComponents.cpp": [raw, keys, jobs, text, keys_lint],
             "editor/reflect/components/Light.yaml": [keys],
-            "engine/core/io/File.cpp": [raw, reads, events, text],
-            "engine/renders/Render.cpp": [events, text],
-            "engine/platform/mac/Window.mm": [events, text],
+            "engine/core/io/File.cpp": [raw, reads, events, jobs, text],
+            "engine/renders/Render.cpp": [events, jobs, text],
+            "engine/platform/mac/Window.mm": [events, jobs, text],
             "tools/raw_writes_allowlist.txt": [raw],
             "tools/check_raw_writes.py": [raw, f"{raw} --self-test"],
             "tools/content_reads_allowlist.txt": [reads],
             "tools/check_content_reads.py": [reads, f"{reads} --self-test"],
             "tools/check_stream_keys.py": [keys],                       # (no --self-test)
             "tools/check_event_clears.py": [events, f"{events} --self-test"],
+            "tools/check_job_names.py": [jobs, f"{jobs} --self-test"],
             "tools/ci/check-hardcoded-shortcuts.py": [keys_lint, f"{keys_lint} --self-test"],
             "tools/ci/fixtures/hardcoded-shortcuts/bad.cpp": [f"{keys_lint} --self-test"],
             # a check of built binaries: only its --self-test, when it, the export list or its fixtures change
@@ -211,6 +213,7 @@ class Builds(unittest.TestCase):
             # what no lint reads: the tests, the vendored libraries, docs, Python
             "editor/tests/FooTest.cpp": [], "engine/libs/imgui/imgui.cpp": [],
             "engine/core/tests/X.cpp": [events],                         # (the event lint skips engine/tests/ only)
+            "engine/workspaces/xcode/Foo.mm": [text],                    # (IDE projects: no job is queued there)
             "docs/testing.md": [], "tools/mcp/harness.py": [],
         }
         for f, lints in cases.items():
@@ -1479,7 +1482,8 @@ exit 0
         (self.root / "editor/App.cpp").write_text("int app = 9;\n")
         code, out = self.run_main("--no-mcp")
         self.assertEqual(code, 1, out)
-        self.assertIn("lints: tools/check_raw_writes.py, tools/check_text_encoding.py, tools/ci/check-hardcoded-shortcuts.py", out)
+        self.assertIn("lints: tools/check_raw_writes.py, tools/check_job_names.py, tools/check_text_encoding.py, "
+                      "tools/ci/check-hardcoded-shortcuts.py", out)
         calls = self.calls()
         self.assertEqual(calls[:2], ["lint ", "lint "], calls)            # first, and only those the checkout has
         self.assertTrue(calls[2].startswith("unit-tests RUN=0"), calls)

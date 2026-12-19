@@ -598,6 +598,7 @@ also holds `journal.txt` with it (`native-crash-journal` checks the same on the 
 - **check-changed runs the area lints** by the paths they read (`AREA_LINTS`): `tools/check_raw_writes.py` and
   `tools/check_stream_keys.py` (file writes, decoders), `tools/check_content_reads.py` (content reads
   around `ContentFiles`, `Data` and `File`), `tools/check_event_clears.py` (engine events),
+  `tools/check_job_names.py` (every engine and editor job is named, so a job left in flight names its owner),
   `tools/check_text_encoding.py` (code-page conversions, Win32 `-A` calls, Apple string encodings, vswhere)
   and `tools/ci/check-hardcoded-shortcuts.py` (editor keys). `tools/ci/check-notices.py` (vendored
   libraries and `NOTICE.md`) runs in the lint lane. `tools/ci/check_stripped.py` checks built binaries,
@@ -880,6 +881,13 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
   `TextureDataPool` (first loads, a finished one nobody claimed too, replacements, stopped loads,
   Basis transcodes) or `SoundPool` fails, with what it left: a later test would count them as its
   own. Wait for them and claim or remove them.
+- `CrashStack` (installed by `TestMain.cpp`, Linux): a fatal signal (SIGSEGV, SIGBUS, SIGILL, SIGFPE,
+  SIGABRT) prints `[ CRASH    ] <signal> ... in <Suite.Test>` and the crashing thread's stack, named by
+  `addr2line`, to stderr and to `<xml>.crash.txt` beside `--gtest_output`'s XML (CI keeps
+  `build/test-results` as the lane's `test-results-<lane>` artifact), then the process dies of that signal.
+  Not under a sanitizer, which reports these signals itself, nor in a death test's child. The engine's
+  crash handler (`diag/CrashHandler.h`) stays out of the test binaries: the `Crash*` tests check its
+  report folders. stdout is line-buffered, so a crash loses at most the line it cut.
 - `TempDir`: a fresh directory under `<build>/test-tmp` for each test. The name ends in
   `<pid>-<n>` and includes `<Suite>.<Test>-` outside Windows. Set `JASPER_TEST_KEEP_TEMP=1` to
   keep the directory after it goes out of scope.
