@@ -31,6 +31,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <system_error>
 
 namespace TitleDesignerStateTest_cpp {
 
@@ -427,6 +428,15 @@ TEST_F(TitleDesignerStateTest, SettingsAndWorkspaceRoundTrip) {
 
     TitleDesignerWorkspace workspace;
     workspace.load(titleDesignerStateHeadless().dir);
+    // the workspace file the test saves leaves with it: kept in the shared project, a second run
+    // loaded the first run's guide and added its own to it (#1354)
+    struct WorkspaceFileOfTheTest {
+        fs::path file;
+        ~WorkspaceFileOfTheTest() {
+            std::error_code ec;
+            fs::remove(file, ec);
+        }
+    } workspaceFile{workspace.file()};
     workspace.touch("designer/a.titleart");
     workspace.touch("designer/b.titleart");
     DocumentView& view = workspace.view("0123456789abcdef0123456789abcdef");

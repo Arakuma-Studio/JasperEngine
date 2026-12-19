@@ -8,7 +8,7 @@ def jasperengineRootAbs = file(jasperengineRoot).toString()
 android {
     compileSdk 36
     defaultConfig {
-        minSdkVersion 21
+        minSdkVersion 24
         consumerProguardFiles jasperengineRootAbs+'/platform/android/java-bridge/consumer-rules.pro'
     }
 

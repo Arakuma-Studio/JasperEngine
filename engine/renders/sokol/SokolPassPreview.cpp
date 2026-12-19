@@ -57,8 +57,15 @@ namespace {
     };
 
     bool loadVariant(Variant& variant, int index){
-        if (variant.loaded)
-            return true;
+        if (variant.loaded){
+            if (variant.shader->isCreated())
+                return true;
+            // the pool destroyed the shader under it (ShaderPool::clear): a draw with it fails
+            // and the preview would be the target's clear colour, so it is made again
+            variant.render.destroy();
+            variant.shader.reset();
+            variant.loaded = false;
+        }
         const uint32_t properties = index == 0 ? 0u : (1u << (index - 1));
         variant.shader = ShaderPool::get(ShaderType::PASS_PREVIEW, properties);
         // built on demand by the editor: not there yet on the first frames

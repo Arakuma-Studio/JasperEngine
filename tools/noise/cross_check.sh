@@ -63,7 +63,7 @@ build_ndk() {  # abi extra-flags extra-cmake...
     # a clean tree each run (the SDK's CMake 3.22 has no --fresh)
     rm -rf "$dir"
     "$CMAKE" -S "$SOURCE" -B "$dir" -G Ninja \
-        -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-21 -DANDROID_STL=c++_static \
+        -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG $flags" \
         -DJASPERENGINE_NOISE_STATIC=ON "$@" >"$dir.configure.log" 2>&1 \
         && "$CMAKE" --build "$dir" >"$dir.build.log" 2>&1

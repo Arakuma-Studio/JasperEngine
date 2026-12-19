@@ -1211,7 +1211,31 @@ bool editor::Exporter::exportProject(Project* proj, const ExportConfig& cfg) {
 bool editor::Exporter::prepareBuildProfile() {
     nativePlugins.reset();
     if (!prepareBuildProfileSettings()) return false;
-    return prepareNativePlugins();
+    if (!prepareNativePlugins()) return false;
+    prepareAndroidMinSdk();
+    return true;
+}
+
+void editor::Exporter::prepareAndroidMinSdk() {
+    if (!project || !settings) return;
+    const unsigned int stored = settings->getAndroidProjectSettings().minSdk;
+    constexpr unsigned int lowest = AndroidProjectSettings::MIN_SDK_FLOOR;
+    if (stored >= lowest) return;
+    // a project of an older editor keeps its stored level; the build reads the floor through `settings`
+    if (settings == project) {
+        settingsHolder = Project::makeSettingsSnapshot(*project);
+        settings = settingsHolder.get();
+    }
+    AndroidProjectSettings& android = settings->getAndroidProjectSettings();
+    android.minSdk = lowest;
+    android.targetSdk = std::max(android.targetSdk, lowest);
+    const BuildWarning warning{"W-ANDROID-MIN-SDK", "Project Settings > Android > Min SDK is " + std::to_string(stored) +
+                                                        ", below the lowest API level a build declares (" + std::to_string(lowest) +
+                                                        "): this build declares " + std::to_string(lowest) +
+                                                        " and does not install on older devices; set Min SDK to " + std::to_string(lowest) + " or higher"};
+    // a player build starts its result again and then reports what preparing found (runPlayerBuild)
+    if (config.mode == ExportMode::Player && config.platform == BuildPlatform::Android) profileWarnings.push_back(warning);
+    else if (config.mode == ExportMode::SourceCode) warn(warning.code, warning.message);
 }
 
 std::string editor::Exporter::nativePluginsPlatform() const {
@@ -6811,7 +6835,7 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     std::string gradle;
     if (!readText(buildGradlePath, gradle)) return false;
     for (const char* marker : {"compileSdk 36", "applicationId \"com.yourcompany.project\"",
-            "minSdkVersion 21", "targetSdkVersion 36", "versionCode 1", "versionName \"1.0\"",
+            "minSdkVersion 24", "targetSdkVersion 36", "versionCode 1", "versionName \"1.0\"",
             "                abiFilters \"arm64-v8a\"\n"
             "                abiFilters \"armeabi-v7a\"\n"
             "                abiFilters \"x86_64\"", "    buildTypes {\n", "        debug {\n", "        release {\n",
@@ -6825,7 +6849,7 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     replaceAll(gradle, "compileSdk 36", "compileSdk " + std::to_string(android.targetSdk));
     replaceAll(gradle, "applicationId \"com.yourcompany.project\"",
         "applicationId \"" + escapeGradleString(settings->getApplicationIdentifier(android.packageName)) + "\"");
-    replaceAll(gradle, "minSdkVersion 21", "minSdkVersion " + std::to_string(android.minSdk));
+    replaceAll(gradle, "minSdkVersion 24", "minSdkVersion " + std::to_string(android.minSdk));
     replaceAll(gradle, "targetSdkVersion 36", "targetSdkVersion " + std::to_string(android.targetSdk));
     // Project Settings > Android > Debug Symbols: what the release bundle carries for Google Play
     replaceAll(gradle, androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE, androidnative::gradleDebugSymbolLevelLine(android.debugSymbols));

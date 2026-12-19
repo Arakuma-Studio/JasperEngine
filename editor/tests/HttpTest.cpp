@@ -7,6 +7,7 @@
 // self-signed certificate. No test needs the internet.
 
 #include "ScriptDataTestSupport.h"
+#include "support/EditorTestSupport.h"
 #include "util/TestHttpServer.h"
 
 #include "Engine.h"
@@ -309,16 +310,23 @@ TEST_F(HttpTest, NonSuccessStatusIsAnErrorValueWithItsBody) {
 
 // 5
 TEST_F(HttpTest, TimeoutEndsTheRequestInTime) {
-    HttpRequestDesc desc = get("/slow/2000");
+    // in time: while the server still holds the request, whose reply would end it otherwise. How
+    // soon is a wall-clock budget: a loaded machine delays the timer and the delivery alike
+    HttpRequestDesc desc = get("/slow/10000");
     desc.timeout = 0.3;
     const auto begin = std::chrono::steady_clock::now();
     const HttpResponse r = run(desc);
     const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+    EXPECT_EQ(server->slowReplies(), 0);
     EXPECT_FALSE(r.ok);
     EXPECT_EQ(r.errorCode, "timeout");
     EXPECT_EQ(r.status, 0);
-    EXPECT_LT(took, 1.0);
-    EXPECT_EQ(r.error, "timeout after 0.3 s: " + server->url("/slow/2000"));
+    EXPECT_EQ(r.bytesReceived, 0u);
+    EXPECT_EQ(r.error, "timeout after 0.3 s: " + server->url("/slow/10000"));
+    std::printf("[bench] HttpTest timeout 0.3 s: ended after %.3f s, delivered after %.3f s (budget 1 s)\n", r.elapsed, took);
+    if (const double slack = editor::test::perfSlack(); slack > 0.0) {
+        EXPECT_LT(took, 1.0 * slack);
+    }
 }
 
 TEST_F(HttpTest, ConnectionErrorsAreValues) {

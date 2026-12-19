@@ -29,6 +29,20 @@ namespace jasperengine::editor {
         static void waitForModelCooks(Exporter& exporter, const std::function<int()>& waiting) { exporter.waitForModelCooks(waiting); }
         using TreeStep = Exporter::TreeStep;
 
+        // what preparing an export of `mode` for `platform` makes of `project` (prepareBuildProfile): the Android Min SDK
+        // the build reads, and the warnings it found (a player build's, which it reports when it starts, and the result's)
+        static unsigned int preparedAndroidMinSdk(Exporter& exporter, Project* project, ExportMode mode, BuildPlatform platform,
+                                                  std::vector<BuildWarning>& warnings) {
+            exporter.project = project;
+            exporter.config.mode = mode;
+            exporter.config.platform = platform;
+            exporter.resetResult();
+            exporter.prepareBuildProfile();
+            warnings = exporter.profileWarnings;
+            warnings.insert(warnings.end(), exporter.result.warnings.begin(), exporter.result.warnings.end());
+            return exporter.settings->getAndroidProjectSettings().minSdk;
+        }
+
         // a source export's Android Studio project written into targetDir (its workspaces/ and
         // platform/ copied there first); the export's error on failure
         static bool writeAndroidProjectSettings(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error,

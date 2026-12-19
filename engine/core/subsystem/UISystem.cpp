@@ -369,7 +369,7 @@ void UISystem::syncFontAtlas(TextComponent& text, UIComponent& ui){
     ui.needUpdateTexture = true;
 }
 
-bool UISystem::loadFontAtlas(TextComponent& text, UIComponent& ui, RectTransformComponent& layout){
+bool UISystem::loadFontAtlas(TextComponent& text, UIComponent& ui){
     if (pixelart::isBitmapFontPath(text.font[0]))
         return loadBitmapFont(text, ui);
 
@@ -552,10 +552,10 @@ void UISystem::updateTextShaderParams(TextComponent& text, UIComponent& ui){
     ui.textParams[3] = Vector4(u, v, 0.0f, 0.0f);
 }
 
-void UISystem::createText(TextComponent& text, UIComponent& ui, RectTransformComponent& layout){
+void UISystem::createText(TextComponent& text, UIComponent& ui, TextBox& box){
 
     if (text.bitmapText){
-        createBitmapText(text, ui, layout);
+        createBitmapText(text, ui, box);
         return;
     }
 
@@ -596,20 +596,20 @@ void UISystem::createText(TextComponent& text, UIComponent& ui, RectTransformCom
     ui.minBufferCount = text.maxTextSize * 4;
     ui.minIndicesCount = text.maxTextSize * 6;
 
-    text.stbtext->createText(text.text, &ui.buffer, indices_array, text.charPositions, text.charExtents, layout.width, layout.height, text.fixedWidth, text.fixedHeight, text.multiline, ui.flipY,
+    text.stbtext->createText(text.text, &ui.buffer, indices_array, text.charPositions, text.charExtents, box.width, box.height, text.fixedWidth, text.fixedHeight, text.multiline, ui.flipY,
                              &text.glyphInfo);
 
     syncFontAtlas(text, ui);
     updateTextShaderParams(text, ui);
 
-    finishTextGeometry(text, ui, layout, text.stbtext->getAscent(), text.stbtext->getCapHeight(), text.stbtext->getXHeight(), 0.0f, true,
+    finishTextGeometry(text, ui, box, text.stbtext->getAscent(), text.stbtext->getCapHeight(), text.stbtext->getXHeight(), 0.0f, true,
                        indices_array);
 }
 
-void UISystem::alignTextGlyphs(TextComponent& text, UIComponent& ui, const RectTransformComponent& layout, float ascent, float pivotStep){
-    const bool horizontal = text.horizontalAlignment != TextHorizontalAlignment::LEFT && layout.width > 0;
+void UISystem::alignTextGlyphs(TextComponent& text, UIComponent& ui, const TextBox& box, float ascent, float pivotStep){
+    const bool horizontal = text.horizontalAlignment != TextHorizontalAlignment::LEFT && box.width > 0;
     // (the box is the fixed height from the first line's top, whatever the anchor puts on the origin)
-    const bool vertical = text.verticalAlignment != TextVerticalAlignment::TOP && text.fixedHeight && layout.height > 0;
+    const bool vertical = text.verticalAlignment != TextVerticalAlignment::TOP && text.fixedHeight && box.height > 0;
     if ((!horizontal && !vertical) || text.glyphInfo.empty())
         return;
 
@@ -618,7 +618,7 @@ void UISystem::alignTextGlyphs(TextComponent& text, UIComponent& ui, const RectT
 
     bool hadInvalid = false;
     const std::vector<uint32_t> codepoints = StringUtils::decodeUtf8ToCodepoints(text.text, hadInvalid);
-    std::vector<float> offsets = horizontal ? TextAlignment::horizontalOffsets(text.glyphInfo, codepoints, (float)layout.width, text.horizontalAlignment)
+    std::vector<float> offsets = horizontal ? TextAlignment::horizontalOffsets(text.glyphInfo, codepoints, (float)box.width, text.horizontalAlignment)
                                             : std::vector<float>(text.glyphInfo.size(), 0.0f);
     for (float& offset : offsets)
         offset = snap(offset);
@@ -630,7 +630,7 @@ void UISystem::alignTextGlyphs(TextComponent& text, UIComponent& ui, const RectT
             lines = std::max(lines, glyph.line + 1);
         const float lineHeight = text.bitmapText ? (float)text.bitmapText->getFont()->getLineHeight() * text.pixelUnit
                                                  : (float)text.stbtext->getLineHeight();
-        down = snap(TextAlignment::verticalOffset(lines, lineHeight, ascent, (float)layout.height, text.verticalAlignment));
+        down = snap(TextAlignment::verticalOffset(lines, lineHeight, ascent, (float)box.height, text.verticalAlignment));
     }
 
     // the quads (4 vertices each, one glyph info each); y is up when the text is flipped
@@ -677,12 +677,12 @@ float UISystem::textAnchorX(const TextComponent& text){
     }
 }
 
-void UISystem::finishTextGeometry(TextComponent& text, UIComponent& ui, RectTransformComponent& layout, float ascent, float capHeight, float xHeight,
+void UISystem::finishTextGeometry(TextComponent& text, UIComponent& ui, const TextBox& box, float ascent, float capHeight, float xHeight,
                                   float pivotStep, bool fillColors, std::vector<uint16_t>& indices_array){
     // the glyphs come with the first baseline at y 0: the box spans [boxLow, boxLow + height] along
     // the text's local y, and "up" (from the baseline to the capitals) is +y unless the y-down UI
     // camera draws it
-    const float height = (float)layout.height;
+    const float height = (float)box.height;
     float boxLow = ui.flipY ? (ascent - height) : -ascent;
     // a bitmap text's pivot stays a whole number of font pixels from its glyphs (S51 R8)
     if (pivotStep > 0.0f)
@@ -698,7 +698,7 @@ void UISystem::finishTextGeometry(TextComponent& text, UIComponent& ui, RectTran
         default: break;
     }
     float offsetY = -anchorY;
-    float offsetX = -(float)layout.width * textAnchorX(text);
+    float offsetX = -(float)box.width * textAnchorX(text);
     if (pivotStep > 0.0f){
         offsetY = std::round(offsetY / pivotStep) * pivotStep;
         offsetX = -std::floor(-offsetX / pivotStep) * pivotStep;
@@ -706,7 +706,7 @@ void UISystem::finishTextGeometry(TextComponent& text, UIComponent& ui, RectTran
     text.boxMin = Vector2(offsetX, offsetY + boxLow);
 
     // S93 R37: the lines inside the box (Alignment), then the box on the origin (S94's Anchor)
-    alignTextGlyphs(text, ui, layout, ascent, pivotStep);
+    alignTextGlyphs(text, ui, box, ascent, pivotStep);
 
     if (offsetX != 0.0f || offsetY != 0.0f){
         Attribute* atrVertice = ui.buffer.getAttribute(AttributeType::POSITION);
@@ -721,12 +721,12 @@ void UISystem::finishTextGeometry(TextComponent& text, UIComponent& ui, RectTran
     }
 
     // a size not resolved yet would clip every glyph away
-    bool clipWidth = text.fixedWidth && layout.width > 0;
-    bool clipHeight = text.fixedHeight && layout.height > 0;
+    bool clipWidth = text.fixedWidth && box.width > 0;
+    bool clipHeight = text.fixedHeight && box.height > 0;
 
     if (clipWidth || clipHeight){
-        // the layout rect follows the same alignment offset applied to the glyphs
-        Rect clip(offsetX, offsetY + boxLow, layout.width, layout.height);
+        // the box follows the same alignment offset applied to the glyphs
+        Rect clip(offsetX, offsetY + boxLow, box.width, box.height);
 
         Attribute* atrVertice = ui.buffer.getAttribute(AttributeType::POSITION);
         Attribute* atrTexcoord = ui.buffer.getAttribute(AttributeType::TEXCOORD1);
@@ -2224,17 +2224,17 @@ void UISystem::checkTextAtlasOptions(TextComponent& text, UIComponent& ui){
     }
 }
 
-bool UISystem::fitTextAutoSize(TextComponent& text, const RectTransformComponent& layout){
-    const bool box = (text.fixedWidth && layout.width > 0) || (text.fixedHeight && layout.height > 0);
+bool UISystem::fitTextAutoSize(TextComponent& text, const TextBox& box){
+    const bool fixedBox = (text.fixedWidth && box.width > 0) || (text.fixedHeight && box.height > 0);
     if (text.bitmapText){
         // a bitmap font draws only at whole multiples of its native size (S51 R7): the largest
         // scale whose multiple lies in [fontSizeMin, fontSizeMax] and fits; its atlas is the same
         // at every scale, so nothing reloads
-        text.autoFontSize = (text.autoSize && box) ? fitBitmapTextAutoSize(text, layout) : 0;
+        text.autoFontSize = (text.autoSize && fixedBox) ? fitBitmapTextAutoSize(text, box) : 0;
         return false;
     }
     // a vector font in a fixed box
-    if (!text.autoSize || !box || !text.loaded || !text.stbtext){
+    if (!text.autoSize || !fixedBox || !text.loaded || !text.stbtext){
         const bool changed = text.autoFontSize != 0;
         text.autoFontSize = 0;
         return changed && text.loaded && effectiveFontSize(text) != text.atlasFontSize;
@@ -2244,15 +2244,15 @@ bool UISystem::fitTextAutoSize(TextComponent& text, const RectTransformComponent
     const unsigned int fitted = TextAlignment::fitSize(text.fontSizeMin, text.fontSizeMax, [&](unsigned int size){
         float width = 0.0f, height = 0.0f;
         bool brokeWord = false;
-        text.stbtext->measure(drawn, size, layout.width, text.fixedWidth, text.multiline, width, height, &brokeWord);
+        text.stbtext->measure(drawn, size, box.width, text.fixedWidth, text.multiline, width, height, &brokeWord);
         // TMP Auto Size: a word broken between its letters does not fit (only Min's size breaks it)
-        return !brokeWord && (!text.fixedWidth || width <= (float)layout.width) && (!text.fixedHeight || height <= (float)layout.height);
+        return !brokeWord && (!text.fixedWidth || width <= (float)box.width) && (!text.fixedHeight || height <= (float)box.height);
     });
     text.autoFontSize = fitted;
     return fitted != text.atlasFontSize;
 }
 
-unsigned int UISystem::fitBitmapTextAutoSize(const TextComponent& text, const RectTransformComponent& layout) const{
+unsigned int UISystem::fitBitmapTextAutoSize(const TextComponent& text, const TextBox& box) const{
     const pixelart::BitmapFont& font = *text.bitmapText->getFont();
     const unsigned int native = (unsigned int)std::max(font.getNativeSize(), 1);
     // the scales whose sizes lie in the range; a range holding none takes the scale nearest to it
@@ -2263,17 +2263,25 @@ unsigned int UISystem::fitBitmapTextAutoSize(const TextComponent& text, const Re
     const unsigned int k = TextAlignment::fitSize(minScale, maxScale, [&](unsigned int scale){
         const float unit = getBitmapTextUnit((int)scale);
         // as BitmapText::createText lays it out
-        const int widthPx = (int)std::floor((float)layout.width / unit + 1e-4f);
+        const int widthPx = (int)std::floor((float)box.width / unit + 1e-4f);
         int width = 0, height = 0;
         bool brokeWord = false;
         pixelart::BitmapText::measure(font, drawn, wrap, widthPx, width, height, &brokeWord);
-        return !brokeWord && (!text.fixedWidth || std::ceil((float)width * unit - 1e-4f) <= (float)layout.width) &&
-               (!text.fixedHeight || std::ceil((float)height * unit - 1e-4f) <= (float)layout.height);
+        return !brokeWord && (!text.fixedWidth || std::ceil((float)width * unit - 1e-4f) <= (float)box.width) &&
+               (!text.fixedHeight || std::ceil((float)height * unit - 1e-4f) <= (float)box.height);
     });
     return k * native;
 }
 
 bool UISystem::createOrUpdateText(TextComponent& text, UIComponent& ui, RectTransformComponent& layout){
+    TextBox box{layout.width, layout.height};
+    const bool done = createOrUpdateText(text, ui, box);
+    layout.width = box.width;
+    layout.height = box.height;
+    return done;
+}
+
+bool UISystem::createOrUpdateText(TextComponent& text, UIComponent& ui, TextBox& box){
     // the canvas scale or the outline/shadow changed the atlas it needs
     checkTextAtlasOptions(text, ui);
 
@@ -2301,21 +2309,21 @@ bool UISystem::createOrUpdateText(TextComponent& text, UIComponent& ui, RectTran
         }
 
         if (!text.loaded){
-            loadFontAtlas(text, ui, layout);
+            loadFontAtlas(text, ui);
         }
         // S93 R37 Auto Size: the fitted size's atlas before the layout
-        if (fitTextAutoSize(text, layout)){
+        if (fitTextAutoSize(text, box)){
             destroyText(text);
-            loadFontAtlas(text, ui, layout);
+            loadFontAtlas(text, ui);
         }
         if (!text.localizedPreview.empty()){
             // Edit mode's message (D-15): drawn, while `text` keeps the authored value
             std::string authored = std::move(text.text);
             text.text = text.localizedPreview;
-            createText(text, ui, layout);
+            createText(text, ui, box);
             text.text = std::move(authored);
         }else{
-            createText(text, ui, layout);
+            createText(text, ui, box);
         }
 
         text.needUpdateText = false;
@@ -2325,19 +2333,27 @@ bool UISystem::createOrUpdateText(TextComponent& text, UIComponent& ui, RectTran
 }
 
 bool UISystem::updateTextLayout(TextComponent& text, UIComponent& ui, RectTransformComponent& layout){
+    TextBox box{layout.width, layout.height};
+    const bool done = updateTextLayout(text, ui, box);
+    layout.width = box.width;
+    layout.height = box.height;
+    return done;
+}
+
+bool UISystem::updateTextLayout(TextComponent& text, UIComponent& ui, TextBox& box){
     checkTextAtlasOptions(text, ui);
     // F-PF7: nothing runs for a text laid out already
     if (text.loaded && !text.needUpdateText && !text.needReloadAtlas && !isFontAtlasStale(text))
         return true;
-    if (createOrUpdateText(text, ui, layout))
+    if (createOrUpdateText(text, ui, box))
         return true;
 
     // no camera to pick the flip from: the size does not depend on it
     if (text.loaded && text.needReloadAtlas)
         destroyText(text);
-    if (!text.loaded && !loadFontAtlas(text, ui, layout))
+    if (!text.loaded && !loadFontAtlas(text, ui))
         return false;
-    createText(text, ui, layout);
+    createText(text, ui, box);
     text.needUpdateText = true;
     return true;
 }

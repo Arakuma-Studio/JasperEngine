@@ -472,6 +472,11 @@ Project Settings > Player > Target Platforms records where the game ships; Build
   `W-ANDROID-TARGET-SDK`), and armeabi-v7a without arm64-v8a under Architectures
   (`W-ANDROID-64-BIT`). The build goes on, for stores and sites outside Play.
 
+  Android builds declare API level 24 (Android 7.0) or higher: Project Settings > Android > Min SDK
+  starts at 24 and takes nothing lower, and the prebuilt engine libraries are built for 24. A
+  project from an older editor that stores a lower Min SDK loads it unchanged; each Android build
+  and source export declares 24 and says so (`W-ANDROID-MIN-SDK`) until Min SDK is raised.
+
   A source export is an Android Studio project (`workspaces/androidstudio`, `./gradlew assembleDebug`,
   `./gradlew bundleRelease`):
   - Its `debug` build type compiles the native code optimised with symbols (`RelWithDebInfo`) as a

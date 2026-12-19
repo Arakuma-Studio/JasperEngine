@@ -34,6 +34,14 @@ namespace jasperengine{
         Entity group = NULL_ENTITY;     // the nearest group of the chain, NULL_ENTITY without one
     };
 
+    // The box a text is laid out in, in text units (UI units): a UI Text's RectTransform width and
+    // height. In and out: a size the Text does not fix becomes its content's (S107: a Text Mesh
+    // keeps its box without a RectTransform)
+    struct JASPERENGINE_API TextBox{
+        unsigned int width = 0;
+        unsigned int height = 0;
+    };
+
     // Work done by UISystem::syncCanvasGroups since the last reset (tests, budgets)
     struct JASPERENGINE_API CanvasGroupStats{
         uint64_t fullPasses = 0;        // structural passes over every Transform
@@ -217,22 +225,22 @@ namespace jasperengine{
         std::string getFontTextureId(const TextComponent& text) const;
         bool isFontAtlasStale(const TextComponent& text) const;
         void syncFontAtlas(TextComponent& text, UIComponent& ui);
-        bool loadFontAtlas(TextComponent& text, UIComponent& ui, RectTransformComponent& layout);
-        void createText(TextComponent& text, UIComponent& ui, RectTransformComponent& layout);
+        bool loadFontAtlas(TextComponent& text, UIComponent& ui);
+        void createText(TextComponent& text, UIComponent& ui, TextBox& box);
         // the anchor, clip, visible characters and indices of a text's glyph quads (pivotStep > 0:
         // a bitmap text's font pixel, the anchor offsets stay whole font pixels)
         // S93 R37 Auto Size: the size whose layout fits the fixed box (Text::autoFontSize); true
         // when the loaded atlas is of another size
-        bool fitTextAutoSize(TextComponent& text, const RectTransformComponent& layout);
+        bool fitTextAutoSize(TextComponent& text, const TextBox& box);
         // a bitmap font's fit: a whole multiple of its native size
-        unsigned int fitBitmapTextAutoSize(const TextComponent& text, const RectTransformComponent& layout) const;
+        unsigned int fitBitmapTextAutoSize(const TextComponent& text, const TextBox& box) const;
         // S93 R37: the lines in the box by the Text's alignment (before the anchor places the box)
-        void alignTextGlyphs(TextComponent& text, UIComponent& ui, const RectTransformComponent& layout, float ascent, float pivotStep);
-        void finishTextGeometry(TextComponent& text, UIComponent& ui, RectTransformComponent& layout, float ascent, float capHeight,
+        void alignTextGlyphs(TextComponent& text, UIComponent& ui, const TextBox& box, float ascent, float pivotStep);
+        void finishTextGeometry(TextComponent& text, UIComponent& ui, const TextBox& box, float ascent, float capHeight,
                                 float xHeight, float pivotStep, bool fillColors, std::vector<uint16_t>& indices);
         // bitmap fonts (S51, UISystemBitmapText.cpp)
         bool loadBitmapFont(TextComponent& text, UIComponent& ui);
-        void createBitmapText(TextComponent& text, UIComponent& ui, RectTransformComponent& layout);
+        void createBitmapText(TextComponent& text, UIComponent& ui, TextBox& box);
         // per frame: a reloaded font, a new scale or style, a recycled cache page, a new colour
         void updateBitmapText(TextComponent& text, UIComponent& ui);
 
@@ -663,10 +671,13 @@ namespace jasperengine{
         bool createOrUpdateImage(ImageComponent& img, UIComponent& ui, RectTransformComponent& layout);
         // the canvas scale or the outline/shadow asks for another atlas: flags its rebuild
         void checkTextAtlasOptions(TextComponent& text, UIComponent& ui);
+        // a UI Text: its RectTransform's width and height are the box
         bool createOrUpdateText(TextComponent& text, UIComponent& ui, RectTransformComponent& layout);
+        bool createOrUpdateText(TextComponent& text, UIComponent& ui, TextBox& box);
         // Text:updateLayout (S94 F25): the glyphs and the box size now, only when the text is dirty;
         // without a camera yet the box is measured and the glyphs built again once there is one
         bool updateTextLayout(TextComponent& text, UIComponent& ui, RectTransformComponent& layout);
+        bool updateTextLayout(TextComponent& text, UIComponent& ui, TextBox& box);
         // the Anchor along x: the share of the text's box left of its origin (0 left, 0.5 centre, 1 right)
         static float textAnchorX(const TextComponent& text);
 

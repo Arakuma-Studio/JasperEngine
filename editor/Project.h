@@ -916,7 +916,11 @@ namespace jasperengine::editor{
         std::filesystem::path launcherIcon;
         std::filesystem::path adaptiveIconForeground;
         std::filesystem::path adaptiveIconBackground;
-        unsigned int minSdk = 21;
+        // the lowest API level a build declares: the prebuilt engine libraries are built for it, and a 32-bit one links
+        // only at its level or higher (engine/cmake/JasperEngineLibrary.cmake). A project of an older editor that stores
+        // a lower minSdk loads unchanged and builds at this one (W-ANDROID-MIN-SDK)
+        static constexpr unsigned int MIN_SDK_FLOOR = 24;
+        unsigned int minSdk = MIN_SDK_FLOOR;
         unsigned int targetSdk = 36;
         // the orientation comes from PresentationSettings (Player > Resolution and Presentation)
         bool abiArmeabiV7a = true;

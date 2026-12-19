@@ -23,7 +23,6 @@ android:
   versionCode: 1
   versionName: 1.0
   launcherIcon: icons/icon.png
-  minSdk: 24
   architectures:
     armeabi-v7a: false
   keystore:

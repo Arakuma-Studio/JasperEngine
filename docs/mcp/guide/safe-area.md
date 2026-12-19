@@ -125,7 +125,7 @@ diagnostic. Documents on meshes (texture mode) get 0. Inline `style` attributes 
 
 | Platform | Source | Notes |
 |---|---|---|
-| Android | GameActivity's display cutout insets (`APP_CMD_WINDOW_INSETS_CHANGED`, checked every frame), cutout rectangles from `DisplayCutout.getBoundingRects()` | Player > Android > Fullscreen (default): cutout only, the system bars come and go over the game (Unity's *Render outside safe area*). Windowed: cutout and system bars. API 21-27: no cutout API, zero |
+| Android | GameActivity's display cutout insets (`APP_CMD_WINDOW_INSETS_CHANGED`, checked every frame), cutout rectangles from `DisplayCutout.getBoundingRects()` | Player > Android > Fullscreen (default): cutout only, the system bars come and go over the game (Unity's *Render outside safe area*). Windowed: cutout and system bars. API 24-27: no cutout API, zero |
 | iOS | `UIView.safeAreaInsets` (`viewSafeAreaInsetsDidChange`) in drawable pixels | the home indicator's inset stays with Hide Home Indicator (iOS keeps it); no cutout rectangles |
 | Web | a hidden probe padded by the page's `env(safe-area-inset-*)`, intersected with the canvas | export setting `web.viewport_fit_cover` (default on) adds `viewport-fit=cover` to the page's viewport meta (or adds the meta) |
 | Linux, Windows, macOS | zero | `JASPERENGINE_SIMULATE_SAFE_AREA="top,right,bottom,left"` (integer pixels) at start gives fixed insets, to test a desktop build (`run_build` with the variable set); malformed values are ignored with a warning |

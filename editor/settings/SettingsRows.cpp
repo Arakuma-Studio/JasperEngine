@@ -1966,7 +1966,7 @@ std::vector<Setting> mcpSettingsTable() {
             s.get = [](SettingsContext& ctx) { return Json(ctx.project()->getAndroidProjectSettings().minSdk); };
             s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
                 long long v;
-                if (!readInt(value, 1, 100, v, error)) return false;
+                if (!readInt(value, AndroidProjectSettings::MIN_SDK_FLOOR, 100, v, error)) return false;
                 if (apply) {
                     auto& a = ctx.project()->getAndroidProjectSettings();
                     a.minSdk = static_cast<unsigned>(v);

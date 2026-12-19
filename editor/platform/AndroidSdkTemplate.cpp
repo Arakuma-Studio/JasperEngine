@@ -741,7 +741,7 @@ bool writeGradleProject(const GradleBuild& build, std::string& error) {
         return false;
     }
     gradle.erase(std::remove(gradle.begin(), gradle.end(), '\r'), gradle.end());
-    for (const char* marker : {"compileSdk 36", "applicationId \"com.yourcompany.project\"", "minSdkVersion 21", "targetSdkVersion 36", "versionCode 1",
+    for (const char* marker : {"compileSdk 36", "applicationId \"com.yourcompany.project\"", "minSdkVersion 24", "targetSdkVersion 36", "versionCode 1",
                                "versionName \"1.0\"", androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE}) {
         if (gradle.find(marker) == std::string::npos) {
             error = std::string("Incompatible Android Gradle template: app/build.gradle has no ") + marker;
@@ -750,7 +750,7 @@ bool writeGradleProject(const GradleBuild& build, std::string& error) {
     }
     templateReplaceAll(gradle, "compileSdk 36", "compileSdk " + std::to_string(s.targetSdk));
     templateReplaceAll(gradle, "applicationId \"com.yourcompany.project\"", "applicationId \"" + templateGradleString(inputs.applicationId) + "\"");
-    templateReplaceAll(gradle, "minSdkVersion 21", "minSdkVersion " + std::to_string(s.minSdk));
+    templateReplaceAll(gradle, "minSdkVersion 24", "minSdkVersion " + std::to_string(s.minSdk));
     templateReplaceAll(gradle, "targetSdkVersion 36", "targetSdkVersion " + std::to_string(s.targetSdk));
     // the native debug metadata the release bundle carries (the SDKs' libraries' in a template, every library's in a full build)
     templateReplaceAll(gradle, androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE, androidnative::gradleDebugSymbolLevelLine(s.debugSymbols));
