@@ -34,6 +34,10 @@ namespace jasperengine{
         static void remove(const std::string& id);
         // also the id's sampler variants
         static void invalidate(const std::string& id);
+        // Whether a GPU texture of the id (or of a sampler variant) is stale: it waits to be made
+        // again from the id's pixels, so they must stay until it is (one CPU reader's release
+        // would make it load the image again)
+        static bool isStale(const std::string& id);
 
         // Goes up when an image can be made where it could not before: a GPU texture made, pixels
         // pooled or replaced, a generator registered (TextureDataPool). A material that bound a

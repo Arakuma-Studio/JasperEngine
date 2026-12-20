@@ -13,6 +13,7 @@
 
 #include "Engine.h"
 #include "Scene.h"
+#include "component/LightComponent.h"
 #include "component/MeshComponent.h"
 #include "io/FileData.h"
 #include "jobs/JobSystem.h"
@@ -41,6 +42,7 @@
 #include "Readback.h"
 #include "TempDir.h"
 #include "TextureLoadTestAccess.h"
+#include "support/AsyncReceipts.h"
 
 #include "stb_image_write.h"
 
@@ -48,6 +50,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -868,6 +871,79 @@ TEST_F(TextureRebindGpu, AFrameThatReplacesAShownImageIsNotSettledForACapture){
         }
     }
     TextureDataPool::remove("p1001-painted");
+
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #1375: one image a material draws (GPU-only: it releases the pixels after its upload) and a spot
+// light masks (the atlas reads the pixels on the CPU). Each replacement of the image (the rest of
+// a progressive load adopted, a cook swapped in) is uploaded again by the material; the atlas
+// released the new pixels first, so the material loaded the image again, and that load's rest
+// replaced it again: a load every few frames for good (ao.png in the textures fixture, merge-queue
+// run 50541414442). The image settles: no load of it once both show it.
+TEST_F(TextureRebindGpu, AnImageAMaterialDrawsAndASpotLightMasksStopsLoading){
+    JASPER_REQUIRE_GPU();
+    uint64_t tailBytes = 0;
+    const std::vector<uint8_t> file = progressiveKtx2(256, RED, BLUE, tailBytes);
+    ASSERT_GT(tailBytes, 0u);
+    ASSERT_LT(tailBytes, file.size());
+    const std::string cooked = dir.file("masked.ktx2").generic_string();
+    std::ofstream(cooked, std::ios::binary).write(reinterpret_cast<const char*>(file.data()), (std::streamsize)file.size());
+    CookedTextureEntry entry;
+    entry.file = cooked;
+    entry.width = entry.height = 256;
+    entry.format = "RGBA8";
+    entry.levels = 9;
+    entry.bytes = file.size();
+    entry.tailBytes = tailBytes;
+    ProgressiveScope progressive;
+    const std::string path = "p1375/masked.png";
+    CookedTextures::setProvider([entry, path](const std::string& asked, CookedTextureEntry& out){
+        if (asked != path)
+            return false;
+        out = entry;
+        return true;
+    }, "desktop");
+    auto loads = std::make_shared<std::atomic<int>>(0);
+    setTextureDecodeHook([loads, path](const std::string& decoded){
+        if (decoded == path)
+            (*loads)++;
+    });
+    struct HookScope { ~HookScope(){ setTextureDecodeHook(nullptr); } } hookScope;
+
+    Stage stage;
+    scene = &stage.scene;
+    Primitive plane(&stage.scene);
+    plane.createPlane(3.0f, 3.0f);
+    plane.setMaterial(materialOfFile(path));
+    Light spot(&stage.scene);
+    spot.setType(LightType::SPOT);
+    spot.setPosition(0.0f, 2.0f, 0.0f);
+    spot.setDirection(0.0f, -1.0f, 0.0f);
+    spot.setRange(10.0f);
+    spot.setIntensity(4.0f);
+    spot.setSpotMask(path);
+
+    const auto masked = [&spot](){ return spot.getComponent<LightComponent>().spotMaskReady; };
+    const bool drawn = GpuEnvironment::runFrames([&](){
+        std::shared_ptr<TextureRender> render = TexturePool::getKept(path);
+        return stage.scene.getSystem<RenderSystem>()->isAllLoaded() && TextureDataPool::getLoadingCount() == 0 &&
+               masked() && render && render->getLevelCount() == 9;
+    }, 600);
+    ASSERT_TRUE(drawn) << "the plane and the mask never showed the whole image; loads: " << loads->load() << "; "
+                       << TextureDataPool::describeLoading(4, false);
+    // the plane drew the tail and then the rest: the replacement the case is about
+    ASSERT_GE(TexturePool::getKept(path)->getRevision(), 1u) << "the load was not progressive: the case shows nothing";
+    const int settled = loads->load();
+    EXPECT_LE(settled, 2) << "the first load, and one more at most when the mask came before the plane's upload";
+    int loading = 0;
+    for (int frame = 0; frame < 60; frame++){
+        Engine::systemDraw();
+        loading += TextureDataPool::getLoadingCount() > 0 ? 1 : 0;
+    }
+    EXPECT_EQ(loads->load(), settled) << "the image kept loading again: " << (loads->load() - settled) << " loads in 60 frames";
+    EXPECT_EQ(loading, 0) << "frames with a load of it";
+    EXPECT_TRUE(masked());
 
     EXPECT_NO_ENGINE_ERRORS();
 }

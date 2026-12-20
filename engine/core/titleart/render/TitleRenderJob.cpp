@@ -49,6 +49,11 @@ float TitleRenderJob::progress() const {
     return (float)std::min(1.0, (double)doneUs / (double)totalUs);
 }
 
+const std::string& TitleRenderJob::nextStepLabel() const {
+    static const std::string none;
+    return next < steps.size() ? steps[next].label : none;
+}
+
 uint32_t TitleRenderJob::predictUs(const TitleRenderStep& step) const {
     return costModel ? costModel->predictUs(step) : estimateUs(step);
 }

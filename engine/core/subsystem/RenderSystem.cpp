@@ -1490,6 +1490,7 @@ void RenderSystem::destroy(){
     }
     spotMaskAtlasPixels.clear();
     spotMaskAtlasEntries.fill({});
+    spotMaskReleases.fill({});
     if (lightProfilesCreated){
         lightProfiles.destroyTexture();
         lightProfilesCreated = false;
@@ -1862,7 +1863,24 @@ void RenderSystem::resolveLights(){
     }
 }
 
+void RenderSystem::releaseSpotMaskSources(){
+    for (int t = 0; t < SPOT_MASK_ATLAS_TILES; t++){
+        SpotMaskRelease& release = spotMaskReleases[t];
+        // a material's GPU texture of the image, stale after the image was replaced, is made again
+        // from these pixels later in the frame: released now, the material would load the image
+        // again, and that load replace it again (#1375)
+        if (!release.owner || TexturePool::isStale(release.id))
+            continue;
+        release.owner->at(0).releaseImageData();
+        if (spotMaskAtlasEntries[t].sourceOwner == release.owner.get())
+            spotMaskAtlasEntries[t].sourcePixels = nullptr;
+        release = SpotMaskRelease();
+    }
+}
+
 void RenderSystem::updateSpotMaskAtlas(int numLights){
+    // what earlier frames copied and still had to keep
+    releaseSpotMaskSources();
     auto lights = scene->getComponentArray<LightComponent>();
     std::array<SpotMaskAtlasEntry, SPOT_MASK_ATLAS_TILES> newEntries;
     std::array<TextureData*, SPOT_MASK_ATLAS_TILES> sources{};
@@ -2012,6 +2030,7 @@ void RenderSystem::updateSpotMaskAtlas(int numLights){
             spotMaskAtlasCreated = false;
         }
         spotMaskAtlasEntries.fill({});
+        spotMaskReleases.fill({});
         spotMaskAtlasPixels.clear();
         applyCommittedReadiness();
         return;
@@ -2078,17 +2097,18 @@ void RenderSystem::updateSpotMaskAtlas(int numLights){
     applyCommittedReadiness();
 
     // The atlas owns its resampled copy, so honor the source Texture's normal
-    // release-after-upload policy instead of retaining full-resolution pixels.
+    // release-after-upload policy instead of retaining full-resolution pixels: now, or once no
+    // GPU texture of the image waits for them (releaseSpotMaskSources)
     for (int t = 0; t < SPOT_MASK_ATLAS_TILES; t++){
         if (tileLights[t] < 0 || !sourceOwners[t]){
             continue;
         }
         LightComponent& light = lights->getComponentFromIndex(tileLights[t]);
         if (light.spotMask.isReleaseDataAfterLoad()){
-            sourceOwners[t]->at(0).releaseImageData();
-            spotMaskAtlasEntries[t].sourcePixels = nullptr;
+            spotMaskReleases[t] = SpotMaskRelease{spotMaskAtlasEntries[t].sourceId, sourceOwners[t]};
         }
     }
+    releaseSpotMaskSources();
 }
 
 void RenderSystem::loadSpotMaskTexture(ShaderData& shaderData, ObjectRender& render){

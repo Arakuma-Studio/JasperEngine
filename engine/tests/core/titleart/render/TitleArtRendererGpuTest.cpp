@@ -17,7 +17,10 @@
 #include "titleart/render/TitlePrograms.h"
 #include "support/AllocationCounter.h"
 
+#include <gtest/gtest-spi.h>
+
 #include <chrono>
+#include <limits>
 #include <set>
 
 namespace TitleArtRendererGpuTest_cpp {
@@ -615,6 +618,71 @@ TEST_F(TitleArtRendererGpu, IsolationKeysTheGroupNode) {
         render(*renderer, alone);
         EXPECT_TRUE(identical(render(*renderer, whole), expectWhole)) << "the whole group after an isolated child draws that child alone";
     }
+}
+
+namespace {
+
+    // a step that never becomes ready (a program that never builds)
+    TitleStepList titleArtRendererStuckSteps() {
+        TitleStepList list;
+        TitleRenderStep step;
+        step.kind = StepKind::Gpu;
+        step.label = "stuck pass";
+        step.scissor = {0, 0, 8, 8};
+        step.ready = [] { return false; };
+        step.run = [](const TitleRectI&, std::string&) { return true; };
+        list.add(std::move(step));
+        return list;
+    }
+
+    // the scheduler's view of that job
+    class TitleArtRendererStuckJob : public TitleJob {
+    public:
+        bool step(const StepBudget& budget, StepReport* report) override { return job.step(budget, report); }
+        bool done() const override { return job.done(); }
+        bool failed() const override { return job.failed(); }
+        bool waiting() const override { return job.waiting(); }
+        float progress() const override { return job.progress(); }
+        uint32_t nextStepCostUs() const override { return job.nextStepCostUs(); }
+        void splitOversizedSteps(uint32_t) override {}
+        uint32_t passesDone() const override { return job.passesDone(); }
+        uint32_t passesTotal() const override { return job.passesTotal(); }
+        const std::string& error() const override { return job.error(); }
+        bool allocationFailure() const override { return false; }
+        bool floatTargetFailure() const override { return false; }
+        const char* pathName() const override { return "rgba8"; }
+        TitleDisplayImage takeImage() override { return TitleDisplayImage(); }
+        std::vector<ShaderKey> shaderKeys() const override { return {}; }
+
+    private:
+        TitleRenderJob job{titleArtRendererStuckSteps()};
+    };
+
+}
+
+// Issue #1316: a title wait that never ends spun until CI cancelled the job, naming no test. The
+// helpers' hang guard (seconds here, minutes by default) fails it with what it waited on.
+TEST_F(TitleArtRendererGpu, AJobStuckOnAStepFailsNamingIt) {
+    TitleRenderJob job(titleArtRendererStuckSteps());
+    const ::testing::AssertionResult ran = runJob(job, {}, std::numeric_limits<int>::max(), 0.2);
+    ASSERT_FALSE(ran);
+    EXPECT_NE(std::string(ran.message()).find("ran no step for 0.2 s"), std::string::npos) << ran.message();
+    EXPECT_NE(std::string(ran.message()).find("step 'stuck pass' is not ready"), std::string::npos) << ran.message();
+    EXPECT_NE(std::string(ran.message()).find("pipelines being created"), std::string::npos) << ran.message();
+}
+
+TEST_F(TitleArtRendererGpu, ALiveTitleStuckOnAStepFailsNamingItsStatus) {
+    TitleArtLive live("assets/titles/stuck.titleart", TitleArtRenderMode::REALTIME, std::make_shared<const TitleArtDoc>(), 0x5175u);
+    TitleArtLiveState state;
+    state.label = "stuck";
+    state.visible = true;
+    live.setState(state, 1, {});
+    const TitleJobFactory factory = [](const TitleJobSpec&) -> std::unique_ptr<TitleJob> { return std::make_unique<TitleArtRendererStuckJob>(); };
+    int frames = 0;
+    EXPECT_NONFATAL_FAILURE(frames = runLiveFrames(live, factory, TITLE_UNLIMITED_BUDGET_US, std::numeric_limits<int>::max(), 0.2),
+                            "the title ran no step for 0.2 s");
+    EXPECT_GT(frames, 0);
+    EXPECT_TRUE(live.hasWork()) << "the guard stopped a title that still waits";
 }
 
 }  // namespace TitleArtRendererGpuTest_cpp
