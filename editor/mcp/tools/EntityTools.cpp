@@ -233,6 +233,8 @@ const std::vector<EntityKind>& entityKinds() {
         {"audio_source_3d", EntityCreationType::AUDIO_SOURCE_3D, "Audio Source 3D"},
         {"image", EntityCreationType::IMAGE, "Image"},
         {"text", EntityCreationType::TEXT, "Text"},
+        // S107: Unity's TextMesh / TextMesh Pro 3D, text in the world (text stays the canvas's UI Text)
+        {"text_3d", EntityCreationType::TEXT_3D, "Text Mesh"},
         {"button", EntityCreationType::BUTTON, "Button"},
         {"scrollbar", EntityCreationType::SCROLLBAR, "Scrollbar"},
         {"progressbar", EntityCreationType::PROGRESSBAR, "Progress Bar"},
@@ -319,7 +321,8 @@ const EntityKind* findKind(const std::string& given) {
         {"light2d", "light_2d"}, {"point_light_2d", "light_2d"}, {"rigidbody_2d", "rigidbody2d"},
         {"rigidbody3d", "rigidbody"}, {"joint", "joint3d"}, {"joint_2d", "joint2d"}, {"progress_bar", "progressbar"},
         {"sun", "directional_light"}, {"audio", "audio_source"}, {"ui_image", "image"}, {"ui_text", "text"},
-        {"label", "text"}, {"uidocument", "ui_document"}, {"html", "ui_document"},
+        {"label", "text"}, {"world_text", "text_3d"}, {"text_mesh", "text_3d"}, {"textmesh", "text_3d"}, {"3d_text", "text_3d"},
+        {"uidocument", "ui_document"}, {"html", "ui_document"},
         {"fluid", "fluid_simulation"}, {"line", "line_renderer"}, {"trail", "trail_renderer"}, {"video", "video_player"},
         {"videoplayer", "video_player"}, {"video_camera_background", "video_background"}
     };
@@ -910,12 +913,13 @@ void createEntityRun(const CallPtr& call, bool waited) {
             extra = " Bound to " + std::to_string(bound.size()) + " target(s); edit it with edit_lattice.";
             for (const Json& note : notes) extra += " " + note.get<std::string>();
         }
-        // #1065: a Text is a UI element wherever it is made; world text is a World Space UI Document
+        // #1065, S107 D7: a Text is a UI element wherever it is made; world text is a Text Mesh, and
+        // clickable or rich-layout world UI a World Space UI Document
         if (kind->type == EntityCreationType::TEXT && current->sceneType == SceneType::SCENE_3D) {
             data["next"] = "This Text is a UI element (a RectTransform in canvas pixels), not world text. For text placed and "
-                           "sized in the 3D world (Unity TextMesh, a World Space canvas): create_ui_document {html, properties: "
-                           "{render_mode: \"world\", billboard: true}} on a GameObject in the scene (jasper://docs/html-ui, World "
-                           "Space documents).";
+                           "sized in the 3D world (Unity TextMesh): create_entity {type: \"text_3d\"}. For clickable or "
+                           "rich-layout world UI: create_ui_document {html, properties: {render_mode: \"world\", billboard: "
+                           "true}} (jasper://docs/html-ui, World Space documents).";
         }
         // S107 D3, R23: a Text Mesh's box in text units and metres, and why the camera cannot read it
         if (Json size = McpValues::textMeshSizeJson(current->scene, entity); !size.is_null()) {

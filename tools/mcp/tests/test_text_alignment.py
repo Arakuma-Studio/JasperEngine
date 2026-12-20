@@ -8,7 +8,13 @@ Text.width is final right after setText (R42: it read 0 until the first draw). S
 lines inside the box) has its own keys and Lua properties beside the anchor. S107's Text Mesh (text in
 the world, docs/specs/S107-text-mesh.md AC14, AC15): Lua's TextMesh has the Text's names."""
 
-from harness import Editor
+import shutil
+import subprocess
+
+import yaml
+
+from harness import Editor, editor_command
+from htmlui_pixels import decode_png
 
 EDITOR = {"create": True, "name": "Text Anchor"}
 CI = True
@@ -69,8 +75,124 @@ async def test_text_in_a_3d_scene_names_world_text(ed: Editor):
     made = await ed.call("create_entity", scene=s["scene"], type="text", name="Sign")
     hint = made.get("next", "")
     ed.check("create_ui_document" in hint and "world" in hint, f"the next names the World Space document: {made}")
+    # S107 D7: it stays a UI Text, and the next names the Text Mesh first
+    ed.check("text_3d" in hint and hint.index("text_3d") < hint.index("create_ui_document"), f"the next names text_3d first: {hint}")
     await ed.call("delete_entities", scene=s["scene"], entities=[made["entity_id"]])
     await ed.call("save_scene", scene=s["scene"])
+
+
+async def test_text_3d_makes_a_text_mesh(ed: Editor):
+    """S107 R12, D3, R22, AC14: text_3d (and its aliases) makes a Text Mesh, no RectTransform, its box in
+    text units and metres before the Transform's scale; text and ui_text in the same 3D scene stay UI
+    Texts; set_properties {textmesh} reads back and survives a save and a reload"""
+    s = await setup(ed)
+    made = await ed.call("create_entity", scene=s["scene"], type="text_3d", name="Card", position=[0, 0, 296],
+                         values={"text": {"text": "Margherita"}, "textmesh": {"pixelsPerUnit": 50}})
+    ed.check("textmesh" in made["components"] and "text" in made["components"] and "recttransform" not in made["components"],
+             f"a Text Mesh without a RectTransform: {made['components']}")
+    width, height = made["text_size"]
+    ed.check(width > 0 and height > 0, f"laid out at once: {made['text_size']}")
+    ed.check(all(abs(m - t / 50) < 1e-3 for m, t in zip(made["world_size"], made["text_size"])),
+             f"world_size is text_size / Pixels Per Unit: {made['world_size']} {made['text_size']}")
+    ed.check("next" not in made, f"4 m from the camera it is readable, no next: {made.get('next')}")
+    for kind in ("world_text", "textmesh", "3d_text", "text_mesh"):
+        alias = await ed.call("create_entity", scene=s["scene"], type=kind, name=f"Alias {kind}", position=[0, 0, 296])
+        ed.check("textmesh" in alias["components"] and alias["type"] == "text_3d", f"{kind} is text_3d: {alias}")
+        await ed.call("delete_entities", scene=s["scene"], entities=[alias["entity_id"]])
+    for kind in ("text", "ui_text"):
+        ui = await ed.call("create_entity", scene=s["scene"], type=kind, name=f"Ui {kind}")
+        ed.check("recttransform" in ui["components"] and "textmesh" not in ui["components"], f"{kind} is a UI Text: {ui['components']}")
+        await ed.call("delete_entities", scene=s["scene"], entities=[ui["entity_id"]])
+
+    await ed.call("set_properties", scene=s["scene"], entity="Card",
+                  values={"textmesh": {"width": 320, "sortPriority": 5, "receiveFog": False}, "text": {"fixedWidth": True}})
+    got = await ed.call("get_entity", scene=s["scene"], entity="Card", components=["textmesh"])
+    mesh = got["components"]["textmesh"]
+    ed.check_eq([mesh["pixelsPerUnit"], mesh["width"], mesh["sortPriority"], mesh["receiveFog"]], [50, 320, 5, False],
+                "set_properties {textmesh} reads back")
+    ed.check(abs(got["world_size"][0] - 320 / 50) < 1e-3, f"get_entity's world_size follows the fixed box: {got.get('world_size')}")
+    await ed.call("save_scene", scene=s["scene"])
+    await ed.call("close_scene", scene=s["scene"], unsaved="discard")
+    opened = await ed.call("open_scene", path=s["path"])
+    s["scene"] = opened["scene"]["id"]
+    got = await ed.call("get_entity", scene=s["scene"], entity="Card", components=["textmesh"])
+    ed.check_eq([got["components"]["textmesh"][k] for k in ("pixelsPerUnit", "width", "sortPriority", "receiveFog")],
+                [50, 320, 5, False], "the Text Mesh fields after a save and a reload")
+    await ed.call("delete_entities", scene=s["scene"], entities=["Card"])
+    await ed.call("save_scene", scene=s["scene"])
+
+
+async def test_text_mesh_in_the_game_view(ed: Editor):
+    """S107 AC14: the Game view shows the Text Mesh at its world position (the centre, 4 m in front of the
+    camera): those pixels change when it is hidden"""
+    s = await setup(ed)
+    await ed.call("create_entity", scene=s["scene"], type="text_3d", name="Shown", position=[0, 0, 296],
+                  values={"text": {"text": "MMMM", "fontSize": 40}, "textmesh": {"pixelsPerUnit": 100}})
+    try:
+        shots = []
+        for active in (True, False):
+            await ed.call("set_entity_state", scene=s["scene"], entities=["Shown"], active=active)
+            shots.append(decode_png((await ed.call_raw("screenshot", {"view": "game", "max_width": 480})).images[0][0]))
+        (width, height, channels, shown), hidden = shots[0], shots[1][3]
+        changed = 0
+        for y in range(height * 2 // 5, height * 3 // 5):
+            for x in range(width * 2 // 5, width * 3 // 5):
+                a = shown[y][x * channels:x * channels + 3]
+                b = hidden[y][x * channels:x * channels + 3]
+                changed += any(abs(p - q) > 40 for p, q in zip(a, b))
+        ed.check(changed > 20, f"text pixels at the centre of the Game view: {changed} changed")
+    finally:
+        await ed.call("delete_entities", scene=s["scene"], entities=["Shown"])
+
+
+async def test_text_mesh_readability_next(ed: Editor):
+    """S107 R23: create_entity's next when the main camera cannot read the Text Mesh (letters under 2 px
+    at its distance) or it is 50 m or more tall"""
+    s = await setup(ed)
+    far = await ed.call("create_entity", scene=s["scene"], type="text_3d", name="Far", position=[0, 0, -3000])
+    ed.check("px tall" in far.get("next", "") and "fontSize" in far["next"], f"too far to read: {far.get('next')}")
+    huge = await ed.call("create_entity", scene=s["scene"], type="text_3d", name="Huge", position=[0, 0, 200],
+                         values={"textmesh": {"pixelsPerUnit": 0.2}})
+    ed.check("m tall" in huge.get("next", "") and "pixelsPerUnit" in huge["next"], f"too tall: {huge.get('next')}")
+    await ed.call("delete_entities", scene=s["scene"], entities=[far["entity_id"], huge["entity_id"]])
+
+
+async def test_text_mesh_is_not_a_ui_element(ed: Editor):
+    """S107 R11, D1a T15: set_rect_layout, create_ui {parent} and inspect_ui name a Text Mesh and where its
+    box is set"""
+    s = await setup(ed)
+    await ed.call("create_entity", scene=s["scene"], type="text_3d", name="Sign", position=[0, 0, 296])
+    try:
+        refused = await ed.call("set_rect_layout", expect_error=True, scene=s["scene"], items=[{"entity": "Sign", "size": [300, 40]}])
+        ed.check("is a Text Mesh" in refused and "set_properties {textmesh" in refused, f"set_rect_layout: {refused}")
+        refused = await ed.call("create_ui", expect_error=True, scene=s["scene"], parent="Sign", root={"type": "text", "text": "x"})
+        ed.check("is a Text Mesh" in refused, f"create_ui under it: {refused}")
+        refused = await ed.call("inspect_ui", expect_error=True, scene=s["scene"], entity="Sign")
+        ed.check("is a Text Mesh" in refused, f"inspect_ui: {refused}")
+    finally:
+        await ed.call("delete_entities", scene=s["scene"], entities=["Sign"])
+
+
+async def test_cli_scene_dump_creates_a_text_mesh(ed: Editor):
+    """S107 R12: the scene-dump CLI's create op takes kind text_3d (a Text Mesh, no RectTransform)"""
+    s = await setup(ed)
+    await ed.call("save_scene", scene=s["scene"])
+    await ed.call("save_project")
+    copy = ed.scratch.root / "cli" / "project"
+    shutil.rmtree(copy.parent, ignore_errors=True)
+    shutil.copytree(ed.project, copy, ignore=shutil.ignore_patterns("editor.lock"))
+    ops = copy.parent / "ops.yaml"
+    ops.write_text(yaml.safe_dump([{"op": "create", "scene": "Plaques", "name": "CliCard", "kind": "text_3d"}, {"op": "save"}]))
+    res = subprocess.run(editor_command() + ["scene-dump", "--project", str(copy), "--ops", str(ops),
+                                             "--out", str(copy.parent / "dump.txt"), "--ignore-lock"],
+                         capture_output=True, text=True, timeout=900)
+    ed.check(res.returncode == 0, f"scene-dump ran: {res.stdout[-800:]}\n{res.stderr[-800:]}")
+    saved = yaml.safe_load((copy / s["path"]).read_text())
+    card = [e for e in saved.get("entities", []) if e.get("name") == "CliCard"]
+    ed.check(len(card) == 1, f"CliCard saved: {[e.get('name') for e in saved.get('entities', [])]}")
+    if card:
+        text = yaml.safe_dump(card[0]).lower()
+        ed.check("textmesh" in text and "recttransform" not in text, f"a Text Mesh without a RectTransform: {text[:600]}")
 
 
 async def test_lua_layout_and_anchor(ed: Editor):
