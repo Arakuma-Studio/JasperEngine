@@ -281,7 +281,36 @@ bool bundle::apkSigningCertificateDigests(const std::filesystem::path& apk,
     return true;
 }
 
-std::string bundle::installedApkPath(std::string_view maps, std::string_view) {
+namespace {
+
+    // the path up to its last '/', empty when it has none past the root
+    std::string_view apkParentOf(std::string_view path) {
+        const size_t slash = path.rfind('/');
+        return slash == std::string_view::npos || slash == 0 ? std::string_view() : path.substr(0, slash);
+    }
+
+    // the directory Android installed the app in, from the file of its native code; empty when the
+    // path has neither form installedApkPath names
+    std::string_view apkInstallDirectory(std::string_view code) {
+        const size_t inApk = code.find(".apk!/");
+        if (inApk != std::string_view::npos) {
+            return apkParentOf(code.substr(0, inApk + 4));
+        }
+        const std::string_view libs = apkParentOf(apkParentOf(code));
+        if (libs.size() < 4 || libs.substr(libs.size() - 4) != "/lib") {
+            return {};
+        }
+        return apkParentOf(libs);
+    }
+
+}
+
+std::string bundle::installedApkPath(std::string_view maps, std::string_view ownCodePath) {
+    const std::string_view install = apkInstallDirectory(ownCodePath);
+    if (install.empty() || install.front() != '/') {
+        return {};
+    }
+    const std::string apk = std::string(install) + "/base.apk";
     size_t at = 0;
     while (at < maps.size()) {
         size_t end = maps.find('\n', at);
@@ -291,12 +320,8 @@ std::string bundle::installedApkPath(std::string_view maps, std::string_view) {
         const std::string_view line = maps.substr(at, end - at);
         at = end + 1;
         const size_t slash = line.find('/');
-        if (slash == std::string_view::npos) {
-            continue;
-        }
-        const std::string_view path = line.substr(slash);
-        if (path.size() > 9 && path.substr(path.size() - 9) == "/base.apk") {
-            return std::string(path);
+        if (slash != std::string_view::npos && line.substr(slash) == apk) {
+            return apk;
         }
     }
     return {};

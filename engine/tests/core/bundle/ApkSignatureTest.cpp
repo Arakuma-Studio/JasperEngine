@@ -301,4 +301,66 @@ TEST(ApkSignature, SurvivesTruncatedAndCorruptedFiles) {
     }
 }
 
+// #1401: a protected game bound its key to the first base.apk mapped into it. Once a WebView or
+// Play services' Cronet maps its own package's APK first (seen on an API 36 device: "WebView, GMS,
+// own"), the certificate was theirs and the content pack did not open. The game's APK is the
+// base.apk of the directory its own code was installed in, and no other.
+TEST(ApkSignature, ChoosesThisAppsBaseApkAmongTheMappedOnes) {
+    const std::string own = "/data/app/~~Q1w2e3r4t5==/com.example.game-Zx9y8w7v6u==";
+    const std::string gms = "/data/app/~~G0og1eP1ay==/com.google.android.gms-Pl4ySvc5==";
+    const std::string webview = "/data/app/~~W3bV1ew0==/com.google.android.webview-Vi3wAb==";
+    const auto mapped = [](const std::string& path) {
+        return "7a1c200000-7a1c3f0000 r--p 00000000 fd:05 81234                      " + path + "\n";
+    };
+    // what the maps hold around an APK besides its mapping: the code Android compiled from it, a
+    // dex extracted from it (an anonymous mapping naming its path), the process's own anonymous pages
+    const auto around = [&](const std::string& install) {
+        return mapped(install + "/oat/arm64/base.odex") + mapped(install + "/oat/arm64/base.vdex") +
+               "7a1d000000-7a1d100000 r--p 00000000 00:00 0                          [anon:dalvik-classes.dex extracted in memory from " +
+               install + "/base.apk]\n" + "7ffd000000-7ffd021000 rw-p 00000000 00:00 0                          [stack]\n";
+    };
+    const std::string extracted = own + "/lib/arm64/libjasperengine.so";
+    const std::string inBase = own + "/base.apk!/lib/arm64-v8a/libjasperengine.so";
+    const std::string inSplit = own + "/split_config.arm64_v8a.apk!/lib/arm64-v8a/libjasperengine.so";
+
+    struct Case {
+        const char* what;
+        std::string maps;
+        std::string ownCode;
+        std::string expected;
+    };
+    const std::vector<Case> cases = {
+        {"only this app's", mapped(inBase.substr(0, inBase.find('!'))) + around(own), inBase, own + "/base.apk"},
+        {"Play services' (Cronet) first", mapped(gms + "/base.apk") + around(gms) + mapped(own + "/base.apk") + around(own), inBase,
+         own + "/base.apk"},
+        {"WebView's, then Play services', then this app's",
+         mapped(webview + "/base.apk") + around(webview) + mapped(gms + "/base.apk") + mapped(own + "/base.apk") + around(own), inBase,
+         own + "/base.apk"},
+        {"libraries Android extracted", mapped(gms + "/base.apk") + mapped(own + "/base.apk") + mapped(extracted), extracted,
+         own + "/base.apk"},
+        {"libraries in the ABI split of an App Bundle",
+         mapped(webview + "/base.apk") + mapped(own + "/base.apk") + mapped(own + "/split_config.arm64_v8a.apk"), inSplit,
+         own + "/base.apk"},
+        // the layout before Android 11 (no "~~" directory), a package whose name starts with this
+        // one's mapped first: the directory is compared whole, not as a prefix
+        {"a look-alike package first",
+         mapped("/data/app/com.example.gamex-1/base.apk") + mapped("/data/app/com.example.game-1/base.apk"),
+         "/data/app/com.example.game-1/lib/arm64/libjasperengine.so", "/data/app/com.example.game-1/base.apk"},
+        {"adopted storage", mapped(gms + "/base.apk") + mapped("/mnt/expand/0f1e2d3c/app/~~Ab==/com.example.game-Cd==/base.apk"),
+         "/mnt/expand/0f1e2d3c/app/~~Ab==/com.example.game-Cd==/base.apk!/lib/x86_64/libjasperengine.so",
+         "/mnt/expand/0f1e2d3c/app/~~Ab==/com.example.game-Cd==/base.apk"},
+        // fails closed: no certificate (a bound key then does not open), never another package's
+        {"this app's base.apk not mapped", mapped(webview + "/base.apk") + mapped(gms + "/base.apk") + around(own), inSplit, ""},
+        {"only a look-alike package's", mapped("/data/app/com.example.gamex-1/base.apk"),
+         "/data/app/com.example.game-1/lib/arm64/libjasperengine.so", ""},
+        {"this app's replaced since it was mapped", mapped(gms + "/base.apk") + mapped(own + "/base.apk (deleted)"), inBase, ""},
+        {"no code path (dladdr failed)", mapped(gms + "/base.apk") + mapped(own + "/base.apk"), "", ""},
+        {"a code path of neither form", mapped(gms + "/base.apk") + mapped(own + "/base.apk"), own + "/libjasperengine.so", ""},
+        {"a relative code path", mapped("/base.apk") + mapped("lib/base.apk"), "lib/arm64/libjasperengine.so", ""},
+    };
+    for (const Case& c : cases) {
+        EXPECT_EQ(installedApkPath(c.maps, c.ownCode), c.expected) << c.what;
+    }
+}
+
 }
