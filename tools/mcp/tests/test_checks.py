@@ -6,6 +6,7 @@ its script using the same configured build. Script/shader semantics live in thei
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import shutil
 import shlex
@@ -55,7 +56,8 @@ def check_eq(actual, expected, message: str = "") -> None:
 
 
 def _ignore_copy(directory: str, names: list[str]) -> set[str]:
-    ignored = {".git"} & set(names)
+    # a running editor's atomic writes (its asset cache, a .meta) go through temporaries it renames away
+    ignored = ({".git"} & set(names)) | set(fnmatch.filter(names, harness.ATOMIC_TEMP_PATTERN))
     if Path(directory).name == ".jasperengine" and "build" in names:
         ignored.add("build")
     return ignored
@@ -63,7 +65,8 @@ def _ignore_copy(directory: str, names: list[str]) -> set[str]:
 
 @contextmanager
 def scratch_project(source: Path | None = None):
-    """A temporary copy of the fixture (or of `source`), without .git and .jasperengine/build."""
+    """A temporary copy of the fixture (or of `source`), without .git, .jasperengine/build and in-flight
+    atomic writes."""
     tmp = Path(tempfile.mkdtemp(prefix="jasper-check-"))
     try:
         project = tmp / "project"
