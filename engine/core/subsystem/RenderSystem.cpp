@@ -8151,6 +8151,9 @@ bool RenderSystem::bindSubmeshTextures(MeshComponent& mesh, Submesh& submesh, Sh
 bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelines, InstancedMeshComponent* instmesh, TerrainComponent* terrain){
     ObjectRender::LoadOwner loadOwner = entityLoadOwner("mesh", scene, entity);
     const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
+    // a texture past the frame's upload budget fails this try (a texture still loading): the
+    // next frame tries again (#1365)
+    const Texture::BudgetedUploads budgetedUploads;
     // a ready variant draws for one still being built or created (spec S32 R8)
     bool standIn = false;
 

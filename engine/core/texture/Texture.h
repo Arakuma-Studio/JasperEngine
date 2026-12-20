@@ -161,6 +161,20 @@ namespace jasperengine{
             // getRender's answers on this thread for an image still loading: a draw that got one
             // showed nothing of that image (a frame that must show it looks at this)
             static uint32_t getLoadingAnswerCount();
+            // While one lives on the calling thread, a GPU texture of pixels already loaded is made
+            // only while the frame's upload budget has room (SystemRender::takeFrameUploadBudget);
+            // past it getRender answers "loading", as for pixels still loading. Only a load that
+            // tries again next frame holds one (RenderSystem::loadMesh): a scene's first frame spreads
+            // its uploads over frames instead of making one long frame of them (#1365)
+            class BudgetedUploads {
+            public:
+                BudgetedUploads();
+                ~BudgetedUploads();
+                BudgetedUploads(const BudgetedUploads&) = delete;
+                BudgetedUploads& operator=(const BudgetedUploads&) = delete;
+            private:
+                bool previous;
+            };
             // Its GPU texture has new pixels to show (stale), or was made again in place since this
             // Texture took it: a binding made of it is out of date (TexturePool::getRebindEpoch)
             bool isRenderOutdated() const;

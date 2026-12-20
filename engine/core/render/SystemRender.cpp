@@ -258,6 +258,10 @@ void SystemRender::setUploadBudget(uint64_t bytes){
     SokolCmdQueue::set_upload_budget(bytes);
 }
 
+bool SystemRender::takeFrameUploadBudget(uint64_t bytes){
+    return SokolCmdQueue::take_frame_upload(bytes);
+}
+
 uint64_t SystemRender::getUploadBudget(){
     return SokolCmdQueue::get_upload_budget();
 }
