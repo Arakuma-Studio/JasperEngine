@@ -2127,9 +2127,11 @@ bool isMainThread(){
 }
 
 void markMainThread(){
-    // before the thread's first job, so its slot is claimed as je-main
+    // before the thread's first job, so its slot is claimed as je-main; claimed now, not on that
+    // job, so the hang report lists the main thread from the first frame (#1394)
     threadState.isMain = true;
     thread::setCurrentName("je-main");
+    jobs::detail::currentSlotIndex();
 }
 
 bool isWorker(){
