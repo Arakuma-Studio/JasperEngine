@@ -4,7 +4,8 @@ the Shader Creation settings rows (AC16), a lobe toggle that never leaves an emp
 on the exact variant (AC6), the scene ready state waiting for creations (AC8), recording the
 warm-up list in Play and exporting it (AC9), and the Lua API (AC17). The GPU quirks of those
 decisions forced on draw the same image (docs/specs/release-performance-and-gpu-quirks.md AC21; on the
-NVIDIA lane, where no rule applies them)."""
+NVIDIA lane, where no rule applies them). A Game view screenshot whose own frames start a creation
+waits for it (#1386)."""
 
 from __future__ import annotations
 
@@ -253,3 +254,41 @@ async def test_forced_gpu_quirks_draw_the_same_image(ed: Editor):
     same_path = {"gl_no_worker_context", "gl_no_compile_threads"} <= rule_quirks
     ed.check(largest <= (1 if same_path else 0),
              f"the forced quirks draw the same pixels: max channel difference {largest} (rules applied {sorted(rule_quirks)})")
+
+
+async def test_game_shot_waits_for_creations_its_frames_start(ed: Editor):
+    """A Game view preview shot of an open scene that is not selected selects it itself, after its
+    wait for idle creation: its first frames ask for the uber pass's variant of the Pixelate it was
+    given meanwhile, every creation held 1.5 s (JASPER_ASYNC_SHADERS_DELAY_MS), and draw it without
+    the pass until that is in. The image is the pixelated frame drawn once it is (#1386: a shot read
+    from frames drawn while something was still being created)."""
+    await ball_scene(ed)
+    async with Editor(project=ed.project, label="held-creations-game", env={"JASPER_ASYNC_SHADERS_DELAY_MS": "1500"}) as other:
+        sid = (await other.call("create_scene", name="GameShot", type="3D"))["scene"]["id"]
+        await other.call("set_scene_settings", scene=sid, settings={"lit_quality": "standard"})
+        await other.call("create_entity", scene=sid, type="sphere", name="Ball", select=False)
+        await other.call("create_entity", scene=sid, type="camera", name="Main Camera", position=[0, 0.5, 3.0], select=False)
+        await idle(other)
+        # another scene selected: GameShot is not drawn until the shot selects it again
+        other_sid = (await other.call("create_scene", name="Elsewhere", type="3D"))["scene"]["id"]
+        await other.call("select_scene", scene=other_sid)
+        await idle(other)
+        await other.call("set_scene_settings", scene=sid, settings={"post_processing.pixelate_enabled": True,
+                                                                    "post_processing.pixelate_size": 16})
+
+        async def game_shot():
+            shot = await other.call_raw("screenshot", {"view": "game", "scene": sid, "max_width": 256}, timeout=300)
+            other.check(not shot.is_error and shot.images, f"no game screenshot: {shot.text[:300]}")
+            return pngdiff.decode(shot.images[0][0])
+
+        attached = await game_shot()
+        await idle(other)
+        pixelated = await game_shot()
+        await other.call("set_scene_settings", scene=sid, settings={"post_processing.pixelate_enabled": False})
+        await idle(other)
+        plain = await game_shot()
+        same, _, _ = pngdiff.compare(pixelated, plain, 8, 0.01)
+        other.check(not same, "Pixelate changes the Game view")
+        same, fraction, _ = pngdiff.compare(attached, pixelated, 2, 0.001)
+        other.check(same, f"the first shot is the pixelated frame, not one drawn while the uber pass's variant was made: "
+                          f"{fraction * 100:.2f}% of the pixels differ")
