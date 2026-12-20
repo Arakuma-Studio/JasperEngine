@@ -9,14 +9,17 @@
 #include "ApkSignature.h"
 #include "BundleContentCipher.h"
 #include "BundleContentLayer.h"
+#include "Log.h"
 #include "player/ContentManifest.h"
 
 #include <algorithm>
 #include <cstring>
 #include <fstream>
+#include <sstream>
 
 #if defined(__ANDROID__)
 #include <android/api-level.h>
+#include <dlfcn.h>
 #endif
 
 namespace jasperengine::bundle {
@@ -319,20 +322,19 @@ CertificateDigest installedCertificate() {
     CertificateDigest digest{};
 #if defined(__ANDROID__)
     // the installed APK is mapped into the process (its resources, its assets): its path from the
-    // maps, not from an API a hook could answer for
-    std::ifstream maps("/proc/self/maps");
-    std::string line;
-    std::string apk;
-    while (std::getline(maps, line)) {
-        const size_t slash = line.find('/');
-        if (slash == std::string::npos) continue;
-        const std::string path = line.substr(slash);
-        if (path.size() > 9 && path.compare(path.size() - 9, 9, "/base.apk") == 0) {
-            apk = path;
-            break;
-        }
+    // maps, not from an API a hook could answer for. Other packages' APKs are mapped as well (a
+    // WebView's, Play services'), before it at times: the one taken is the base.apk of the install
+    // directory this library's own code was loaded from, and none when it is not mapped
+    std::ifstream file("/proc/self/maps");
+    std::ostringstream maps;
+    maps << file.rdbuf();
+    Dl_info self{};
+    const char* ownCode = dladdr(reinterpret_cast<const void*>(&installedCertificate), &self) != 0 && self.dli_fname ? self.dli_fname : "";
+    const std::string apk = installedApkPath(maps.str(), ownCode);
+    if (apk.empty()) {
+        Log::error("Content protection: the base.apk installed with this game's code (%s) is not mapped: no certificate to bind its content key to", ownCode);
+        return digest;
     }
-    if (apk.empty()) return digest;
     std::vector<ApkSigner> signers;
     if (!apkSigners(apk, signers)) return digest;
     if (const ApkSigner* signer = apkSignerForApiLevel(signers, static_cast<uint32_t>(android_get_device_api_level()))) digest = signer->certificateSha256;
