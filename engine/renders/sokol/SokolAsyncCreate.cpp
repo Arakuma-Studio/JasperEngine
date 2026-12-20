@@ -125,7 +125,8 @@ namespace {
     // Waiting: a pipeline whose shader is pending. Running: on the worker, in the GL driver
     // (issued) or in Metal's handlers. Completed: its result is known, publishing waits for the budget
     enum class Stage : uint8_t { Waiting, Running, Completed };
-    enum class Path : uint8_t { Worker, GlIssued, GlCached, Metal };
+    // GlQueued: a GL program whose compile and link wait for a frame's budget (issueQueue)
+    enum class Path : uint8_t { Worker, GlQueued, GlIssued, GlCached, Metal };
 
     // A cached program's bytes, read on the cache's IO thread for the render thread's GL modes
     struct ProgramRead {
@@ -291,6 +292,11 @@ namespace {
         std::unordered_map<uint32_t, int> shaderUsers;     // pipelines being created on a shader
         std::vector<sg_shader> deferredShaderDestroys;
         std::deque<Completion> completed;
+        // GL parallel and deferred: the programs whose compile and link wait to be issued, in the
+        // order asked; and what this frame issued (a scene's first frame asks for many at once)
+        std::deque<uint32_t> issueQueue;
+        uint32_t frameIssued = 0;
+        double frameIssueMs = 0.0;
 
         // A GL driver makes its variant of a program for a draw state at the draw, into the
         // program's list shared by the contexts (Mesa: unlocked): the worker's warm draw of a
@@ -370,7 +376,28 @@ namespace {
 
 #ifdef JASPERENGINE_TEST_RECEIPTS
     bool warmDrawsHeld = false;
+    // the render thread's GL creation steps (an issued compile and link, a completion poll), and a
+    // hold on each, as a slow driver's round trips (the per-frame budget's tests, #1365)
+    int glStepDelayMs = 0;
+    test::GlCreationSteps glSteps;
 #endif
+
+    // (no cost outside the test builds)
+    void noteGlIssue(){
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        glSteps.issues++;
+        if (glStepDelayMs > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(glStepDelayMs));
+#endif
+    }
+
+    void noteGlPoll(){
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        glSteps.polls++;
+        if (glStepDelayMs > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(glStepDelayMs));
+#endif
+    }
 
     // GL warm draws (spec S32 R4): asked for, in worker mode (which gl_no_worker_context keeps
     // off a software GL), unless gl_no_warm_draws holds them back (GLES until an Adreno/Mali run
@@ -414,12 +441,35 @@ namespace {
     }
 
     bool issueGlShader(ShaderJob& job, uint64_t frame){
+        noteGlIssue();
         const bool issued = job.cacheOn ? sgj_gl_issue_retrievable(&job.desc.desc, &job.issued)
                                         : sgj_gl_issue(&job.desc.desc, &job.issued);
         if (issued){
             job.path = Path::GlIssued;
             job.issuedFrame = frame;
         }
+        return issued;
+    }
+
+    // a frame's creation budget: the Main Thread Budget, or a covered frame's larger one
+    double frameBudgetMs(const State& s){
+        return std::max((double)s.settings.mainThreadBudgetMs, s.coveredBudgetMs);
+    }
+
+    // A GL program is issued (its compile and link, several driver round trips) while the frame's
+    // budget lasts, one at least a frame: a slow driver (the 1-CPU emulator) made one frame of a
+    // scene's every program (#1365)
+    bool mayIssue(const State& s){
+        return s.frameIssued == 0 || s.frameIssueMs < frameBudgetMs(s);
+    }
+
+    bool issueGlShaderTimed(State& s, ShaderJob& job){
+        const Clock::time_point start = Clock::now();
+        const bool issued = issueGlShader(job, s.frame);
+        const double ms = msSince(start);
+        job.createMs += ms;
+        s.frameIssueMs += ms;
+        s.frameIssued++;
         return issued;
     }
 
@@ -989,6 +1039,8 @@ void SokolAsyncCreate::setup(){
         return;
     s.stats = GpuCreationStats();
     s.frameMainMs = s.frameSpentMs = 0.0;
+    s.frameIssued = 0;
+    s.frameIssueMs = 0.0;
     s.compileThreads = false;
     sgj_async_setup();
     s.caps = sgj_async_query_caps();
@@ -1108,6 +1160,7 @@ void SokolAsyncCreate::shutdown(){
         publishPipeline(s, id);
     }
     s.completed.clear();
+    s.issueQueue.clear();
     s.shaderUsers.clear();
     flushDeferredShaderDestroys(s);
     s.deferredShaderDestroys.clear();
@@ -1229,12 +1282,19 @@ void SokolAsyncCreate::initShader(sg_shader shader, const sg_shader_desc& desc){
             addPendingShader(s, shader.id, std::move(job));
             return;
         }
-        if (issueGlShader(*job, s.frame)){
-            job->createMs = msSince(job->start);
-            addPendingShader(s, shader.id, std::move(job));
-            return;
+        // (a compute shader: created now, below)
+        if (!job->desc.desc.vertex_func.source || !job->desc.desc.fragment_func.source)
+            break;
+        // issued now while the frame's budget lasts and none waits before it, else in order by
+        // pump() in the frames after
+        if (s.issueQueue.empty() && mayIssue(s)){
+            issueGlShaderTimed(s, *job);
+        }else{
+            job->path = Path::GlQueued;
+            s.issueQueue.push_back(shader.id);
         }
-        break;
+        addPendingShader(s, shader.id, std::move(job));
+        return;
     case GpuCreationMode::Metal:
         job->metal = sgj_mtl_shader_begin(job->slot, &job->desc.desc);
         if (job->metal){
@@ -1429,6 +1489,16 @@ void jasperengine::test::releaseWarmDraws(){
 }
 #endif
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
+void jasperengine::test::setGlCreationStepDelayMs(int ms){
+    glStepDelayMs = std::max(0, ms);
+}
+
+jasperengine::test::GlCreationSteps jasperengine::test::getGlCreationSteps(){
+    return glSteps;
+}
+#endif
+
 bool SokolAsyncCreate::beginFirstDraw(sg_shader shader){
     State& s = state();
     if (!warmOn(s))
@@ -1461,6 +1531,7 @@ namespace {
         MainWork work(s);
         JE_PROFILE_SCOPE("GPU create publish");
         const Clock::time_point start = Clock::now();
+        const double budget = frameBudgetMs(s);
 
         // what the worker finished
         std::vector<Task> finished;
@@ -1488,11 +1559,30 @@ namespace {
             s.completed.push_back(Completion{pipeline, task.id});
         }
 
+        // the programs waiting to be issued, in order, within the frame's budget
+        while (!s.issueQueue.empty() && (unlimited || mayIssue(s))){
+            const uint32_t id = s.issueQueue.front();
+            s.issueQueue.pop_front();
+            auto it = s.shaders.find(id);
+            if (it == s.shaders.end() || it->second->path != Path::GlQueued)
+                continue;
+            ShaderJob& job = *it->second;
+            if (job.destroyRequested){
+                // destroyed before its compile started: nothing is issued
+                job.cancelled = true;
+                job.stage = Stage::Completed;
+                s.completed.push_back(Completion{false, id});
+                continue;
+            }
+            issueGlShaderTimed(s, job);
+        }
+
         // what the GL driver and Metal finished (asked without waiting). A visible frame takes one
         // deferred program (its link status may be the driver's whole compile); a covered frame
         // takes every one due, and publishes them within its larger budget
         const bool covered = s.coveredBudgetMs > 0.0;
         bool deferredTaken = false;
+        size_t polled = 0;
         for (auto& [id, job] : s.shaders){
             if (job->stage != Stage::Running)
                 continue;
@@ -1502,7 +1592,15 @@ namespace {
             bool ready = false;
             if (job->path == Path::GlIssued){
                 if (s.mode == GpuCreationMode::GlParallel){
-                    ready = unlimited || sgj_gl_is_complete(&job->issued);
+                    // a round trip each: within the frame's budget, one at least, and not in the
+                    // frame it was issued in
+                    if (unlimited){
+                        ready = true;
+                    }else if (job->issuedFrame != s.frame && (polled == 0 || msSince(start) < budget)){
+                        noteGlPoll();
+                        polled++;
+                        ready = sgj_gl_is_complete(&job->issued);
+                    }
                 }else if (unlimited || ((covered || !deferredTaken) && s.frame >= job->issuedFrame + DEFERRED_FRAMES)){
                     // one a frame: a driver that compiled nothing meanwhile waits in one frame for one
                     ready = true;
@@ -1515,11 +1613,11 @@ namespace {
                 // A request queued behind the scan can be a miss. Let the driver overlap
                 // its compile with other work just as for a miss known at submission.
                 if (ready && !job->cancelled && !job->read->ok){
-                    const auto start = Clock::now();
-                    if (issueGlShader(*job, s.frame)){
-                        job->createMs += msSince(start);
+                    // its compile from source is issued like any other's, within the budget
+                    if (!unlimited && !mayIssue(s))
                         continue;
-                    }
+                    if (issueGlShaderTimed(s, *job))
+                        continue;
                 }
             }else if (job->path == Path::Metal){
                 ready = sgj_mtl_job_ready(job->metal);
@@ -1539,7 +1637,6 @@ namespace {
         }
 
         // published in completion order, within the budget; one at least
-        const double budget = std::max((double)s.settings.mainThreadBudgetMs, s.coveredBudgetMs);
         size_t published = 0;
         while (!s.completed.empty()){
             if (!unlimited && published > 0 && msSince(start) >= budget)
@@ -1572,6 +1669,8 @@ void SokolAsyncCreate::update(){
         s.stats.maxMainMs = s.frameMainMs;
     s.frameMainMs = 0.0;
     s.frameSpentMs = 0.0;
+    s.frameIssued = 0;
+    s.frameIssueMs = 0.0;
     JE_PROFILE_COUNTER("Shaders pending", s.shaders.size());
     JE_PROFILE_COUNTER("Pipelines pending", s.pipelines.size());
     // the interned pipelines released a frame ago and not taken again
