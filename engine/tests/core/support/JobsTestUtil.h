@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -37,6 +38,21 @@ namespace testsupport {
 
     inline double timeScale(){
         return JE_TEST_SANITIZED ? 10.0 : 1.0;
+    }
+
+    // How long a test's wait for engine work may go without progress before the test fails
+    // naming what it waited on: far above any passing wait (a cold program on a software GPU),
+    // so only a hang reaches it, and a hang fails in minutes instead of running into the CI
+    // step's limit with no test named (issue #1316). A hang guard, not a budget: always on.
+    inline double hangGuardSeconds(){
+        return 120.0 * timeScale();
+    }
+
+    // "0.2 s", "120 s": a guard in a failure message (a stream prints 0.20000000000000001)
+    inline std::string secondsText(double seconds){
+        char text[32];
+        std::snprintf(text, sizeof(text), "%g s", seconds);
+        return text;
     }
 
     // Runs `body`; a deadlock (still running after `seconds`) ends the process with a report,
@@ -87,26 +103,59 @@ namespace testsupport {
         ~SingleBackgroundSlot(){ gate.setMaxOverride(previous); }
 
         // Returns once the marker itself has ended, not only its receipt: a test whose last
-        // step is a drain would otherwise end with the marker still on a worker (issue #1346)
-        void drain(jasperengine::jobs::GateClass kind = jasperengine::jobs::GateClass::Default){
-            bool alone = false;
-            do {
+        // step is a drain would otherwise end with the marker still on a worker (issue #1346).
+        // False, with a test failure naming what held the slot, when no marker ran alone within
+        // guardSeconds (a job that keeps the only Background slot leaves the marker queued)
+        bool drain(jasperengine::jobs::GateClass kind = jasperengine::jobs::GateClass::Default,
+                   double guardSeconds = hangGuardSeconds()){
+            const auto start = std::chrono::steady_clock::now();
+            const auto remainingMs = [&](){ return guardSeconds * 1000.0 - elapsedMs(start); };
+            int rounds = 0;
+            int takenBeside = 0;
+            for (;;){
+                rounds++;
+                int taken = -1;
                 jasperengine::jobs::Event receipt;
                 auto marker = system.submit([&]{
                     // A worker admitted under the old cap may still hold its slot.
-                    alone = gate.taken() <= 1;
+                    taken = gate.taken();
                     receipt.set();
                 }, {jasperengine::jobs::Lane::Background, kind, "background-marker"});
-                ASSERT_NE(marker.status(), jasperengine::jobs::TaskStatus::Cancelled);
+                if (marker.status() == jasperengine::jobs::TaskStatus::Cancelled){
+                    ADD_FAILURE() << "SingleBackgroundSlot::drain: the job system cancelled its marker (is it shut down?)";
+                    return false;
+                }
                 // The receipt first: a wait on a marker still queued could run it inline,
                 // outside the gate. Once it has run on a worker the wait only parks
                 if (system.isSingleThreaded()){
-                    while (!receipt.isSet()) system.pump(5.0);
+                    while (!receipt.isSet() && remainingMs() > 0.0) system.pump(5.0);
                 } else {
-                    receipt.wait();
+                    receipt.waitFor(std::max(0.0, remainingMs()));
                 }
-                marker.wait();
-            } while (!alone);
+                bool admitted = receipt.isSet();
+                // a marker still queued never runs (it writes this frame's locals); one already
+                // started ends at once
+                if (!admitted && !marker.cancel()){
+                    marker.wait();
+                    admitted = receipt.isSet();
+                }
+                if (admitted){
+                    marker.wait();
+                    if (taken <= 1)
+                        return true;
+                    takenBeside = taken - 1;
+                }
+                if (remainingMs() <= 0.0){
+                    ADD_FAILURE() << "SingleBackgroundSlot::drain("
+                                  << (kind == jasperengine::jobs::GateClass::Heavy ? "Heavy" : "Default") << ") found no marker alone in "
+                                  << secondsText(guardSeconds) << " (" << rounds << " rounds): "
+                                  << (admitted ? "its last marker ran beside " + std::to_string(takenBeside) + " other Background slots taken"
+                                               : std::string("its last marker was never admitted"))
+                                  << "; the gate has " << gate.taken() << " slots taken (" << gate.heavyTaken() << " Heavy) of "
+                                  << gate.maxBackground() << " (Heavy " << gate.heavyMax() << "), " << system.getWorkerCount() << " workers";
+                    return false;
+                }
+            }
         }
 
     private:
