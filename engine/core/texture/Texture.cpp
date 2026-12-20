@@ -98,6 +98,31 @@ namespace {
     // getRender's stand-ins on this thread (getStandInCount)
     thread_local uint32_t standInCount = 0;
     thread_local uint32_t loadingAnswerCount = 0;
+    // a Texture::BudgetedUploads lives on this thread
+    thread_local bool budgetedUploads = false;
+
+    // what making a GPU texture of these pixels uploads (the mips TexturePool makes of plain
+    // pixels not counted)
+    uint64_t uploadBytes(std::array<TextureData, 6>& faces, size_t numFaces){
+        TextureData& first = faces[0];
+        if (first.hasLevels() && first.getFaceCount() >= 0 && (size_t)first.getFaceCount() == numFaces){
+            uint64_t bytes = 0;
+            for (const TextureLevel& level : first.getLevels())
+                bytes += level.size;
+            return bytes;
+        }
+        uint64_t bytes = 0;
+        for (size_t f = 0; f < numFaces && f < faces.size(); f++){
+            TextureData& face = faces[f];
+            if (face.hasLevels()){
+                for (const TextureLevel& level : face.getLevels())
+                    bytes += level.size;
+            }else{
+                bytes += face.getSize();
+            }
+        }
+        return bytes;
+    }
 
     // a framebuffer owned by a std::shared_ptr is shared with the textures showing it
     std::shared_ptr<Framebuffer> ownerOf(Framebuffer* framebuffer){
@@ -758,6 +783,12 @@ TextureRender* Texture::findRender(TextureRender* fallBackTexture, bool deferAst
     }
 
     if (!id.empty()){
+        // past this frame's upload budget, a load that tries again next frame waits for it
+        if (budgetedUploads && !Engine::isAsyncThread() && !SystemRender::takeFrameUploadBudget(uploadBytes(*data, numFaces))){
+            loadingAnswerCount++;
+            render = std::make_shared<TextureRender>();
+            return render.get();
+        }
         render = TexturePool::get(getRenderId(), type, data, minFilter, magFilter, wrapU, wrapV);
     }
 
@@ -792,6 +823,14 @@ uint32_t Texture::getStandInCount(){
 
 uint32_t Texture::getLoadingAnswerCount(){
     return loadingAnswerCount;
+}
+
+Texture::BudgetedUploads::BudgetedUploads(): previous(budgetedUploads){
+    budgetedUploads = true;
+}
+
+Texture::BudgetedUploads::~BudgetedUploads(){
+    budgetedUploads = previous;
 }
 
 std::string Texture::getPath(size_t index) const{

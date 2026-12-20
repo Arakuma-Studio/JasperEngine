@@ -108,6 +108,9 @@ namespace jasperengine{
         // uploads at most (QualityResolver::uploadBudgetBytes), a monotonic token of everything
         // queued so far and whether it has all run, and the commands left for a later frame
         static void setUploadBudget(uint64_t bytes);
+        // a texture made now on the main thread (Texture::BudgetedUploads): false when this
+        // frame's uploads already spent the budget
+        static bool takeFrameUploadBudget(uint64_t bytes);
         static uint64_t getUploadBudget();
         static uint64_t getUploadToken();
         static bool isUploadTokenComplete(uint64_t token);

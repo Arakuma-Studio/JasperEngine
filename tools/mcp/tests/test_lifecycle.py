@@ -1,7 +1,8 @@
 """Script lifecycle (script-lifecycle spec 11): init / onEnable / start / onDisable / onDestroy in
 editor Play, the runtime script fields of get_runtime_entity, enabling a script while playing,
 check_script's lifecycle warnings, and a scene loaded again in Play being built anew. After Stop,
-the cook of the scenes the project's build lacks keeps the main thread's frames short (#1371)."""
+an idle editor finishes cooking the scenes the project's build lacks, and that cook keeps the main
+thread's frames short (#1371)."""
 
 import asyncio
 import re
@@ -202,6 +203,9 @@ async def test_cpp_script_lifecycle(ed: Editor):
     ed.check_eq(lifecycle_lines(await ed.console_since()), ["lifecycle cpp disable", "lifecycle cpp destroy"], "Play stop")
 
 
+# enough closed scenes (900 KB each) that their cook outlasts the frames Stop itself asks for
+COOK_COPIES = 100
+
 
 def bench_with_copies(copies: int) -> Path:
     """The lighting bench (one 900 KB scene) and `copies` closed copies of its scene, in the build."""
@@ -251,5 +255,27 @@ async def test_cook_after_stop_keeps_frames_short():
             slow = harness.over_budget("main-thread stall while 40 closed scenes cook after Stop",
                                        {"longest": stalls[-1], "p99": stalls[int(len(stalls) * 0.99)]}, 70, unit="ms")
             ed.check(not slow, f"stalls while the scenes cook: {slow}")
+    finally:
+        shutil.rmtree(src.parent, ignore_errors=True)
+
+
+async def test_idle_editor_finishes_the_cook_pass():
+    """After Play the editor cooks every scene without a cooked file for the project's build, a scene
+    a frame. The pass asked for no frames: once Stop's own frames ended, an editor nobody touched went
+    idle with scenes left, and the pass waited for the next input (#1371)."""
+    src = bench_with_copies(COOK_COPIES)
+    try:
+        async with Editor(src, env={"JASPER_TEST_REPORT_IDLE": "1"}, stderr_events=True) as ed:
+            await ed.call("play", action="start", scene="BakedLightingBench")
+            await ed.call("wait", frames=2)
+            await ed.call("play", action="stop")
+            since = len(ed.stderr_text())
+            # no call from here until the editor idles: a main-thread call would give it a frame
+            await asyncio.wait_for(ed.wait_for_stderr(lambda text: "JASPER_TEST_EDITOR: idle\n" in text[since:]), 400)
+            cooked = len(list((Path(ed.project) / ".jasperengine" / "cooked" / "scenes").glob("*.jscn")))
+            status = await ed.call("editor_status")
+            cooking = [job for job in status.get("jobs", []) if job.get("kind") == "cook_scenes"]
+            ed.check(not cooking, f"idle with the pass unfinished: {cooking}, {cooked} of {COOK_COPIES + 1} scenes cooked")
+            ed.check_eq(cooked, COOK_COPIES + 1, "every scene cooked once the editor idles")
     finally:
         shutil.rmtree(src.parent, ignore_errors=True)
