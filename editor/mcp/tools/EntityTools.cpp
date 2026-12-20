@@ -179,6 +179,7 @@ struct EntityKind {
     const char* name;
     EntityCreationType type;
     const char* label;   // Unity's menu name, the default GameObject name
+    const char* defaultName = nullptr;   // the GameObject's name when the menu names it otherwise
 };
 
 const std::vector<EntityKind>& entityKinds() {
@@ -234,7 +235,7 @@ const std::vector<EntityKind>& entityKinds() {
         {"image", EntityCreationType::IMAGE, "Image"},
         {"text", EntityCreationType::TEXT, "Text"},
         // S107: Unity's TextMesh / TextMesh Pro 3D, text in the world (text stays the canvas's UI Text)
-        {"text_3d", EntityCreationType::TEXT_3D, "Text Mesh"},
+        {"text_3d", EntityCreationType::TEXT_3D, "Text Mesh", "Text"},
         {"button", EntityCreationType::BUTTON, "Button"},
         {"scrollbar", EntityCreationType::SCROLLBAR, "Scrollbar"},
         {"progressbar", EntityCreationType::PROGRESSBAR, "Progress Bar"},
@@ -714,7 +715,7 @@ void createEntityRun(const CallPtr& call, bool waited) {
         }
     }
 
-    const std::string name = args.value("name", std::string(kind->label));
+    const std::string name = args.value("name", std::string(kind->defaultName ? kind->defaultName : kind->label));
     auto created = std::make_shared<Entity>(NULL_ENTITY);
     auto* steps = new McpStepsCmd();
     const bool select = args.value("select", true);

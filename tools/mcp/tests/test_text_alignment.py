@@ -96,8 +96,12 @@ async def test_text_3d_makes_a_text_mesh(ed: Editor):
              f"world_size is text_size / Pixels Per Unit: {made['world_size']} {made['text_size']}")
     ed.check("next" not in made, f"4 m from the camera it is readable, no next: {made.get('next')}")
     for kind in ("world_text", "textmesh", "3d_text", "text_mesh"):
-        alias = await ed.call("create_entity", scene=s["scene"], type=kind, name=f"Alias {kind}", position=[0, 0, 296])
+        raw = await ed.call_raw("create_entity", {"scene": s["scene"], "type": kind, "position": [0, 0, 296]})
+        alias = raw.value
+        ed.check(raw.text.startswith('Created Text Mesh "Text"'), f"the summary names the kind: {raw.text[:200]}")
         ed.check("textmesh" in alias["components"] and alias["type"] == "text_3d", f"{kind} is text_3d: {alias}")
+        # named as GameObject > 3D Object > Text names it (R18)
+        ed.check_eq(alias["entity"]["name"], "Text", f"{kind}'s default name")
         await ed.call("delete_entities", scene=s["scene"], entities=[alias["entity_id"]])
     for kind in ("text", "ui_text"):
         ui = await ed.call("create_entity", scene=s["scene"], type=kind, name=f"Ui {kind}")
