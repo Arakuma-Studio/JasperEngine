@@ -36,6 +36,7 @@ std::atomic<uint64_t> SokolCmdQueue::m_completed = 0;
 uint64_t SokolCmdQueue::m_backlog_end = 0;
 std::atomic<size_t> SokolCmdQueue::m_deferred = 0;
 std::atomic<uint64_t> SokolCmdQueue::m_last_frame_bytes = 0;
+std::atomic<uint64_t> SokolCmdQueue::m_frame_upload_bytes = 0;
 
 constexpr int32_t INITIAL_NUMBER_OF_COMMANDS = 256;
 constexpr int32_t INITIAL_NUMBER_OF_CLEANUPS = 64;
@@ -66,6 +67,7 @@ void SokolCmdQueue::finish(){
 void SokolCmdQueue::execute_commands()
 {
 	m_frame_index ++;
+	m_frame_upload_bytes.store(0, std::memory_order_relaxed);
 
 	// nothing committed and nothing waiting: no cost
 	if (!m_commited && m_deferred.load(std::memory_order_relaxed) == 0)
@@ -202,6 +204,7 @@ void SokolCmdQueue::run_backlog(uint64_t budget)
 		run_command(command);
 	}
 	m_last_frame_bytes.store(bytes, std::memory_order_relaxed);
+	m_frame_upload_bytes.store(bytes, std::memory_order_relaxed);
 	m_deferred.store(m_backlog.size(), std::memory_order_relaxed);
 	// everything before the first one waiting has run
 	m_completed.store(m_backlog.empty() ? m_backlog_end : m_backlog.front().seq - 1, std::memory_order_release);
@@ -350,6 +353,16 @@ size_t SokolCmdQueue::get_deferred_count()
 uint64_t SokolCmdQueue::get_last_frame_upload_bytes()
 {
 	return m_last_frame_bytes.load(std::memory_order_relaxed);
+}
+
+bool SokolCmdQueue::take_frame_upload(uint64_t bytes)
+{
+	// as select_commands: the frame's first upload runs whatever its size
+	const uint64_t spent = m_frame_upload_bytes.load(std::memory_order_relaxed);
+	if (spent > 0 && spent + bytes > m_upload_budget.load(std::memory_order_relaxed))
+		return false;
+	m_frame_upload_bytes.store(spent + bytes, std::memory_order_relaxed);
+	return true;
 }
 
 SokolRenderCommand& SokolCmdQueue::push_command(SokolRenderCommand::TYPE::ENUM type)

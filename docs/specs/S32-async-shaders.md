@@ -1040,3 +1040,13 @@ frame without the variant was captured). `run_build`'s timed window grab
 wait; `test_html_ui_effects_export.py::test_desktop_player_draws_the_effects` caught the effects'
 stand-ins that way with H at load 60 and now uses the player's own capture, which waits (BF12's
 `after_ready` + `fixed_fps` + `quit_after`, merged from oe-port in place of BF4's `screenshot_frame` one).
+11. **The render thread's GL compiles are issued within the Main Thread Budget too** (added for
+   #1365). Without a worker context (GL parallel and deferred modes: a software GL, a WebGL2
+   browser) the render thread issued every program a frame asked for, two `glCreateShader` and a
+   `glCreateProgram` round trip each, and parallel mode polled every pending one's completion
+   each frame; a scene's first frame made one long frame of them on a slow driver. A program is
+   now issued at once while the frame's budget lasts and none waits before it, else in order by
+   the next frames' `update()`, one at least a frame; the polls stay within the budget, one at
+   least, never in the frame a program was issued in. Test:
+   `AsyncCreateGpu.ManyProgramsIssueAndPollWithinTheFrameBudget`. One program's link status read,
+   where a deferred driver compiles, stays one driver call: no budget splits it.
