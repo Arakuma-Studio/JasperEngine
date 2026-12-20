@@ -370,7 +370,28 @@ namespace {
 
 #ifdef JASPERENGINE_TEST_RECEIPTS
     bool warmDrawsHeld = false;
+    // the render thread's GL creation steps (an issued compile and link, a completion poll), and a
+    // hold on each, as a slow driver's round trips (the per-frame budget's tests, #1365)
+    int glStepDelayMs = 0;
+    test::GlCreationSteps glSteps;
 #endif
+
+    // (no cost outside the test builds)
+    void noteGlIssue(){
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        glSteps.issues++;
+        if (glStepDelayMs > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(glStepDelayMs));
+#endif
+    }
+
+    void noteGlPoll(){
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        glSteps.polls++;
+        if (glStepDelayMs > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(glStepDelayMs));
+#endif
+    }
 
     // GL warm draws (spec S32 R4): asked for, in worker mode (which gl_no_worker_context keeps
     // off a software GL), unless gl_no_warm_draws holds them back (GLES until an Adreno/Mali run
@@ -414,6 +435,7 @@ namespace {
     }
 
     bool issueGlShader(ShaderJob& job, uint64_t frame){
+        noteGlIssue();
         const bool issued = job.cacheOn ? sgj_gl_issue_retrievable(&job.desc.desc, &job.issued)
                                         : sgj_gl_issue(&job.desc.desc, &job.issued);
         if (issued){
@@ -1429,6 +1451,16 @@ void jasperengine::test::releaseWarmDraws(){
 }
 #endif
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
+void jasperengine::test::setGlCreationStepDelayMs(int ms){
+    glStepDelayMs = std::max(0, ms);
+}
+
+jasperengine::test::GlCreationSteps jasperengine::test::getGlCreationSteps(){
+    return glSteps;
+}
+#endif
+
 bool SokolAsyncCreate::beginFirstDraw(sg_shader shader){
     State& s = state();
     if (!warmOn(s))
@@ -1502,6 +1534,8 @@ namespace {
             bool ready = false;
             if (job->path == Path::GlIssued){
                 if (s.mode == GpuCreationMode::GlParallel){
+                    if (!unlimited)
+                        noteGlPoll();
                     ready = unlimited || sgj_gl_is_complete(&job->issued);
                 }else if (unlimited || ((covered || !deferredTaken) && s.frame >= job->issuedFrame + DEFERRED_FRAMES)){
                     // one a frame: a driver that compiled nothing meanwhile waits in one frame for one

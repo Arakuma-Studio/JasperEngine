@@ -759,6 +759,58 @@ TEST_F(AsyncCreateGpu, ACoveredFrameCreatesSeveralDeferredPrograms){
     SystemRender::setGpuCreationCoveredBudget(0.0);
     EXPECT_NO_ENGINE_ERRORS();
 }
+
+// A load that asks for many programs in one frame (a scene's first frame, a view restore) issues
+// their compiles and links within the Main Thread Budget, one at least, and the rest in the frames
+// after; parallel mode polls their completion within it too. Each step is held over the budget
+// here, as a slow driver's round trips (the 1-CPU emulator, #1365): one of each a frame
+TEST_F(AsyncCreateGpu, ManyProgramsIssueAndPollWithinTheFrameBudget){
+    JASPER_REQUIRE_GPU();
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable());
+    ShaderData data;
+    std::string error;
+    ASSERT_TRUE(compileFlat("tests/async_budget.frag", data, error)) << error;
+    setCompiledShaderCache(false);
+    const ShaderCreationSettings kept = SokolAsyncCreate::getSettings();
+    ShaderCreationSettings tight = kept;
+    tight.mainThreadBudgetMs = 0.5f;
+    SokolAsyncCreate::setSettings(tight);
+    test::setGlCreationStepDelayMs(2);
+    constexpr uint64_t PROGRAMS = 6;
+    for (const char* mode : {"deferred", "parallel"}){
+        SCOPED_TRACE(mode);
+        restartCreation(mode);
+        ASSERT_STREQ(gpuCreationModeName(SokolAsyncCreate::getMode()), mode);
+        const test::GlCreationSteps start = test::getGlCreationSteps();
+        std::vector<ShaderRender> shaders(PROGRAMS);
+        for (ShaderRender& shader : shaders){
+            ASSERT_TRUE(shader.createShader(data));
+        }
+        EXPECT_EQ(test::getGlCreationSteps().issues - start.issues, 1u) << "the frame that asked issues one";
+        uint64_t mostIssues = 0;
+        uint64_t mostPolls = 0;
+        for (int frame = 0; frame < 2000 && !SystemRender::isGpuCreationIdle(); frame++){
+            const test::GlCreationSteps before = test::getGlCreationSteps();
+            SystemRender::updateGpuCreation();
+            const test::GlCreationSteps after = test::getGlCreationSteps();
+            mostIssues = std::max(mostIssues, after.issues - before.issues);
+            mostPolls = std::max(mostPolls, after.polls - before.polls);
+        }
+        ASSERT_TRUE(SystemRender::isGpuCreationIdle()) << "never idle";
+        EXPECT_EQ(test::getGlCreationSteps().issues - start.issues, PROGRAMS) << "each issued once";
+        EXPECT_EQ(mostIssues, 1u) << "one issue a frame";
+        if (std::string(mode) == "parallel"){
+            EXPECT_EQ(mostPolls, 1u) << "one poll a frame";
+        }
+        for (ShaderRender& shader : shaders){
+            EXPECT_TRUE(shader.isCreated());
+            shader.destroyShader();
+        }
+    }
+    test::setGlCreationStepDelayMs(0);
+    SokolAsyncCreate::setSettings(kept);
+    EXPECT_NO_ENGINE_ERRORS();
+}
 #endif
 
 // A strand has asked for a new variant: its MAKE_SHADER is queued, and the main thread gets there
