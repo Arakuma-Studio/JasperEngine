@@ -1925,6 +1925,7 @@ set(JASPERENGINE_SRCS
     core/object/CullingGroup.cpp
     core/object/SimulationCulling.cpp
     core/object/Light2D.cpp
+    core/object/TextMesh.cpp
     core/object/LineRenderer.cpp
     core/object/TrailRenderer.cpp
     core/object/Mesh.cpp

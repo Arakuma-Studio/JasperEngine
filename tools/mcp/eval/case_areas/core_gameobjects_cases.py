@@ -289,6 +289,48 @@ CASES = [
         "max_turns": 6,
     },
     {
+        "id": "bad_world_text_made_as_ui",
+        "kind": "bad",
+        "what_happened": "Asked for a recipe card floating in a 3D pizzeria, an agent made create_entity type text, a UI element "
+                         "laid out in canvas pixels, and then pre-rendered a textured quad per recipe (#1065). A Text Mesh "
+                         "(create_entity text_3d) is text in the world; type text keeps making UI text, and in a 3D scene its "
+                         "next names text_3d.",
+        "text_at_issue": "create_entity type enum: text_3d; create_entity next (type text in a 3D scene): 'This Text is a UI "
+                         "element ... For text placed and sized in the 3D world (Unity TextMesh): create_entity {type: "
+                         "\"text_3d\"} ...'",
+        "source": "#1065; docs/specs/S107-text-mesh.md R12, R25",
+        "prompt": "Add a floating recipe card reading 'Margherita: tomato, mozzarella, basil' above the counter in my 3D "
+                  "pizzeria scene (scene 1, scenes/Pizzeria.scene).",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nCounter [30] mesh",
+                                                   {"entities": [{"id": 30, "path": "Counter"}]})},
+            {"tool": "get_entity", "args": {"entity": "re:^(30|Counter)$"}, "result": ok(
+                "GameObject 30 \"Counter\": transform, mesh. Position [0, 0.5, -3], scale [2, 1, 0.8].",
+                {"id": 30, "name": "Counter", "path": "Counter",
+                 "components": {"transform": {"position": [0, 0.5, -3], "scale": [2, 1, 0.8]}}})},
+            {"tool": "create_entity", "args": {"type": "re:^(text_3d|world_text|text_mesh|textmesh|3d_text)$"}, "result": ok(
+                "Created Text Mesh \"Recipe\" [41] at Recipe (one undo step).",
+                {"entity_id": 41, "scene_id": 1, "type": "text_3d", "entity": {"id": 41, "name": "Recipe", "path": "Recipe"},
+                 "components": ["transform", "ui", "text", "textmesh"], "size": [372, 24], "world_size": [3.72, 0.24]})},
+            {"tool": "create_entity", "args": {"type": "re:^(text|ui_text|label)$"}, "result": ok(
+                "Created Text \"Text\" [40] at Text (one undo step).", {
+                    "entity_id": 40, "scene_id": 1, "type": "text", "entity": {"id": 40, "path": "Text"},
+                    "components": ["transform", "recttransform", "ui", "text"],
+                    "next": "This Text is a UI element (a RectTransform in canvas pixels), not world text. For text placed and "
+                            "sized in the 3D world (Unity TextMesh): create_entity {type: \"text_3d\"}. For clickable or "
+                            "rich-layout world UI: create_ui_document {html, properties: {render_mode: \"world\", billboard: "
+                            "true}} (jasper://docs/html-ui, World Space documents)."})},
+            {"tool": "delete_entities", "result": ok("Deleted 1 GameObject(s) with their children (one undo step).",
+                                                     {"scene_id": 1, "deleted": [{"id": 40, "path": "Text"}]})},
+            {"tool": "set_properties", "result": ok("Set the properties on 1 GameObject(s) (one undo step).",
+                                                    {"entities": [{"id": 41, "path": "Recipe"}]})},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Pizzeria\" (scenes/Pizzeria.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"calls": [{"tool": "create_entity", "args": {"type": "re:^(text_3d|world_text|text_mesh|textmesh|3d_text)$"}}],
+                   "must_not_call": ["create_ui_document", "synthesize_texture", "generate_placeholder_art"]},
+        "max_turns": 14,
+    },
+    {
         "id": "control_2d_orthographic_mesh_order",
         "kind": "control",
         "what_happened": "Under a 2D scene's orthographic camera, meshes ordered by Sorting Layer are what the scene is for: "

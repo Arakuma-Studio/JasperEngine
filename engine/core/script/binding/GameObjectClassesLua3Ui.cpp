@@ -5,6 +5,9 @@
 // LuaBinding::registerGameObjectUiClasses, a part of registerGameObjectClasses (GameObjectClassesLua.cpp)
 
 #include "GameObjectClassesLua.h"
+#include "object/TextMesh.h"
+#include "component/RectTransformComponent.h"
+#include "component/TextMeshComponent.h"
 
 using namespace jasperengine;
 
@@ -304,7 +307,13 @@ void LuaBinding::registerGameObjectUiClasses(lua_State *L){
 
     luabridge::getGlobalNamespace(L)
         .deriveClass<Text, RectTransform>("Text")
-        .addConstructor(sceneconstructors::ofScene<Text>(), sceneconstructors::ofEntity<Text>())
+        .addConstructor(sceneconstructors::ofScene<Text>(), [](void* place, Scene* scene, Entity entity, lua_State* L) -> Text* {
+            sceneconstructors::requireScene(scene, L);
+            // a Text handle reads the RectTransform a Text Mesh does not have (S107 R26)
+            if (scene->findComponent<TextMeshComponent>(entity) && !scene->findComponent<RectTransformComponent>(entity))
+                luaL_error(L, "GameObject %d is a Text Mesh (text in the world, no RectTransform): use TextMesh(scene, entity)", (int)entity);
+            return new (place) Text(scene, entity);
+        })
         // the box, laid out first when the text, font or size changed (S94 F25)
         .addProperty("width", &Text::getWidth, +[](Text* self, double width, lua_State* L) { self->setWidth(luaRoundedValue<unsigned int>(L, width, "width")); })
         .addProperty("height", &Text::getHeight, +[](Text* self, double height, lua_State* L) { self->setHeight(luaRoundedValue<unsigned int>(L, height, "height")); })
@@ -403,6 +412,113 @@ void LuaBinding::registerGameObjectUiClasses(lua_State *L){
         .addProperty("effectiveFontSize", &Text::getEffectiveFontSize)
         .addFunction("getAABB", &Text::getAABB)
         .addFunction("getWorldAABB", &Text::getWorldAABB)
+        .endClass();
+
+    // S107 R26: text in the world (Unity's TextMesh / TextMesh Pro 3D), the Text's names in text
+    // units, Pixels Per Unit to metres; a GameObject, not a RectTransform
+    luabridge::getGlobalNamespace(L)
+        .deriveClass<TextMesh, GameObject>("TextMesh")
+        .addConstructor(sceneconstructors::ofScene<TextMesh>(), [](void* place, Scene* scene, Entity entity, lua_State* L) -> TextMesh* {
+            sceneconstructors::requireScene(scene, L);
+            if (!scene->findComponent<TextMeshComponent>(entity) || scene->findComponent<RectTransformComponent>(entity))
+                luaL_error(L, "GameObject %d is not a Text Mesh: use Text(scene, entity) for a UI Text, or make one with TextMesh(scene)", (int)entity);
+            return new (place) TextMesh(scene, entity);
+        })
+        // the laid-out box in text units (read only: the box is boxWidth / boxHeight), and in metres
+        .addProperty("width", &TextMesh::getWidth)
+        .addProperty("height", &TextMesh::getHeight)
+        .addProperty("worldSize", &TextMesh::getWorldSize)
+        .addFunction("updateLayout", &TextMesh::updateLayout)
+        .addProperty("pixelsPerUnit", &TextMesh::getPixelsPerUnit, &TextMesh::setPixelsPerUnit)
+        .addProperty("boxWidth", &TextMesh::getBoxWidth, +[](TextMesh* self, double width, lua_State* L) { self->setBoxWidth(luaRoundedValue<unsigned int>(L, width, "boxWidth")); })
+        .addProperty("boxHeight", &TextMesh::getBoxHeight, +[](TextMesh* self, double height, lua_State* L) { self->setBoxHeight(luaRoundedValue<unsigned int>(L, height, "boxHeight")); })
+        .addProperty("sortPriority", &TextMesh::getSortPriority, &TextMesh::setSortPriority)
+        .addProperty("receiveFog", &TextMesh::isReceiveFog, &TextMesh::setReceiveFog)
+        .addProperty("anchorHorizontal", &TextMesh::getAnchorHorizontal, &TextMesh::setAnchorHorizontal)
+        .addProperty("anchorVertical", &TextMesh::getAnchorVertical, &TextMesh::setAnchorVertical)
+        .addProperty("fontSizeUnit", &TextMesh::getFontSizeUnit, &TextMesh::setFontSizeUnit)
+        .addFunction("setFixedSize", &TextMesh::setFixedSize)
+        .addProperty("fixedWidth", &TextMesh::isFixedWidth, &TextMesh::setFixedWidth)
+        .addProperty("fixedHeight", &TextMesh::isFixedHeight, &TextMesh::setFixedHeight)
+        .addProperty("maxTextSize", &TextMesh::getMaxTextSize, &TextMesh::setMaxTextSize)
+        .addProperty("text", &TextMesh::getText, &TextMesh::setText)
+        .addProperty("localizationKey", &TextMesh::getLocalizationKey, &TextMesh::setLocalizationKey)
+        .addFunction("setLocalized", [](TextMesh* self, const std::string& key, lua_State* L) {
+            const LocalizationArgs args = luaargs::localizationArgs(L, 3);
+            self->setLocalized(key, args);
+        })
+        .addProperty("font", luabridge::constOverload<>(&TextMesh::getFont), luabridge::overload<const std::string&>(&TextMesh::setFont))
+        .addFunction("setFont",
+            luabridge::overload<const std::string&>(&TextMesh::setFont),
+            luabridge::overload<unsigned int, const std::string&>(&TextMesh::setFont))
+        .addFunction("getFont",
+            luabridge::constOverload<>(&TextMesh::getFont),
+            luabridge::constOverload<unsigned int>(&TextMesh::getFont))
+        .addProperty("fontSize", &TextMesh::getFontSize, &TextMesh::setFontSize)
+        .addProperty("horizontalAlignment", &TextMesh::getHorizontalAlignment, &TextMesh::setHorizontalAlignment)
+        .addProperty("verticalAlignment", &TextMesh::getVerticalAlignment, &TextMesh::setVerticalAlignment)
+        .addProperty("autoSize", &TextMesh::isAutoSize, &TextMesh::setAutoSize)
+        .addProperty("fontSizeMin", &TextMesh::getFontSizeMin, &TextMesh::setFontSizeMin)
+        .addProperty("fontSizeMax", &TextMesh::getFontSizeMax, &TextMesh::setFontSizeMax)
+        .addProperty("multiline", &TextMesh::getMultiline, &TextMesh::setMultiline)
+        .addProperty("color", &TextMesh::getColor, (void(TextMesh::*)(Vector4))&TextMesh::setColor)
+        .addFunction("setColor",
+            luabridge::overload<const float, const float, const float>(&TextMesh::setColor),
+            luabridge::overload<const float, const float, const float, const float>(&TextMesh::setColor))
+        .addProperty("alpha", &TextMesh::getAlpha, &TextMesh::setAlpha)
+        .addFunction("getAscent", &TextMesh::getAscent)
+        .addFunction("getDescent", &TextMesh::getDescent)
+        .addFunction("getLineGap", &TextMesh::getLineGap)
+        .addFunction("getLineHeight", &TextMesh::getLineHeight)
+        .addFunction("getNumChars", &TextMesh::getNumChars)
+        .addFunction("getCharPosition", &TextMesh::getCharPosition)
+        .addFunction("getCharWidth", &TextMesh::getCharWidth)
+        .addProperty("customShader", &TextMesh::getCustomShader, &TextMesh::setCustomShader)
+        .addFunction("setShaderUniform",
+            luabridge::overload<const std::string&, const Vector4&>(&TextMesh::setShaderUniform),
+            luabridge::overload<const std::string&, const Vector3&>(&TextMesh::setShaderUniform),
+            luabridge::overload<const std::string&, const Vector2&>(&TextMesh::setShaderUniform),
+            luabridge::overload<const std::string&, float>(&TextMesh::setShaderUniform))
+        .addFunction("getShaderUniform", &TextMesh::getShaderUniform)
+        .addFunction("removeShaderUniform", &TextMesh::removeShaderUniform)
+        .addFunction("setShaderParam",
+            luabridge::overload<const std::string&, const Vector4&>(&TextMesh::setShaderUniform),
+            luabridge::overload<TextMesh*, const std::string&, const Vector3&>(+[](TextMesh* self, const std::string& name, const Vector3& value) {
+                // a colour given as (r, g, b) is opaque
+                self->setShaderUniform(name, LuaBinding::getShaderParamValue(gameobjectlua::componentShader(self, ShaderType::UI), name, value));
+            }),
+            luabridge::overload<const std::string&, const Vector2&>(&TextMesh::setShaderUniform),
+            luabridge::overload<const std::string&, float>(&TextMesh::setShaderUniform))
+        .addFunction("getShaderParam", &TextMesh::getShaderParam)
+        .addFunction("setShaderGlobalBinding", +[](TextMesh* self, const std::string& member, luabridge::LuaRef global) -> bool {
+            return self->setShaderGlobalBinding(member, gameobjectlua::luaBindingGlobal(global, "TextMesh.setShaderGlobalBinding"));
+        })
+        .addFunction("getShaderGlobalBinding", +[](const TextMesh* self, const std::string& member, lua_State* L) -> luabridge::LuaRef {
+            const std::string global = self->getShaderGlobalBinding(member);
+            return global.empty() ? luabridge::LuaRef(L) : luabridge::LuaRef(L, global);
+        })
+        .addFunction("removeShaderParam", &TextMesh::removeShaderUniform)
+        .addFunction("setShaderTexture", &TextMesh::setShaderTexture)
+        .addFunction("getShaderTexture", &TextMesh::getShaderTexture)
+        .addFunction("setShaderFeature", &TextMesh::setShaderFeature)
+        .addFunction("isShaderFeatureEnabled", &TextMesh::isShaderFeatureEnabled)
+        .addProperty("blendMode", &TextMesh::getBlendMode, &TextMesh::setBlendMode)
+        .addProperty("depthWrite", &TextMesh::getDepthWrite, &TextMesh::setDepthWrite)
+        .addProperty("stencil", &TextMesh::getStencil, &TextMesh::setStencil)
+        .addProperty("colorWrite", &TextMesh::getColorWrite, &TextMesh::setColorWrite)
+        .addProperty("outlineWidth", &TextMesh::getOutlineWidth, &TextMesh::setOutlineWidth)
+        .addProperty("outlineColor", &TextMesh::getOutlineColor, &TextMesh::setOutlineColor)
+        .addProperty("shadowEnabled", &TextMesh::isShadowEnabled, &TextMesh::setShadowEnabled)
+        .addProperty("shadowColor", &TextMesh::getShadowColor, &TextMesh::setShadowColor)
+        .addProperty("shadowOffset", &TextMesh::getShadowOffset, &TextMesh::setShadowOffset)
+        .addProperty("shadowSoftness", &TextMesh::getShadowSoftness, &TextMesh::setShadowSoftness)
+        .addProperty("shadowDilate", &TextMesh::getShadowDilate, &TextMesh::setShadowDilate)
+        .addProperty("visibleCharacters", &TextMesh::getVisibleCharacters, &TextMesh::setVisibleCharacters)
+        .addProperty("outlineNeighbors", &TextMesh::getOutlineNeighbors, &TextMesh::setOutlineNeighbors)
+        .addProperty("pixelScale", &TextMesh::getPixelScale)
+        .addProperty("effectiveFontSize", &TextMesh::getEffectiveFontSize)
+        .addFunction("getAABB", &TextMesh::getAABB)
+        .addFunction("getWorldAABB", &TextMesh::getWorldAABB)
         .endClass();
 
     luabridge::getGlobalNamespace(L)

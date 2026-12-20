@@ -683,6 +683,9 @@ namespace jasperengine{
         // without a camera yet the box is measured and the glyphs built again once there is one
         bool updateTextLayout(TextComponent& text, UIComponent& ui, RectTransformComponent& layout);
         bool updateTextLayout(TextComponent& text, UIComponent& ui, TextBox& box);
+        // a Text Mesh laid out now in its box, its bounds in metres (each frame's update, and
+        // TextMesh:updateLayout); false when it is not one (or a RectTransform makes it a UI Text)
+        bool updateTextMesh(Entity entity);
         // the Anchor along x: the share of the text's box left of its origin (0 left, 0.5 centre, 1 right)
         static float textAnchorX(const TextComponent& text);
 
