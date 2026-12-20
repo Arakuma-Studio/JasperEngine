@@ -297,7 +297,7 @@ namespace {
             return apkParentOf(code.substr(0, inApk + 4));
         }
         const std::string_view libs = apkParentOf(apkParentOf(code));
-        if (libs.size() < 4 || libs.substr(libs.size() - 4) != "/lib") {
+        if (!libs.ends_with("/lib")) {
             return {};
         }
         return apkParentOf(libs);
@@ -320,7 +320,10 @@ std::string bundle::installedApkPath(std::string_view maps, std::string_view own
         const std::string_view line = maps.substr(at, end - at);
         at = end + 1;
         const size_t slash = line.find('/');
-        if (slash != std::string_view::npos && line.substr(slash) == apk) {
+        // lengths first and no substr: GCC 11 at -O3 misreads the bound of a compare after substr
+        // (-Wstringop-overread)
+        if (slash != std::string_view::npos && line.size() - slash == apk.size() &&
+                std::char_traits<char>::compare(line.data() + slash, apk.data(), apk.size()) == 0) {
             return apk;
         }
     }
