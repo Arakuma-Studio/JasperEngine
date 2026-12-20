@@ -45,6 +45,19 @@ async def wait_for(ed: Editor, sid: int, what: str, ok, seconds: float) -> tuple
     return got, elapsed
 
 
+async def wait_status(ed: Editor, sid: int, what: str, ok, frames: int = 300) -> dict:
+    # The renderer applies new settings once their uber variant is built. That build runs in the
+    # background for several frames; the cap only guards against a hang.
+    got = await status(ed, sid)
+    for _ in range(frames):
+        if ok(got):
+            return got
+        await ed.call("wait", frames=1)
+        got = await status(ed, sid)
+    ed.check(ok(got), f"{what} within {frames} frames: {got}")
+    return got
+
+
 def source_sizes(ed: Editor, start: int) -> list[tuple[int, int]]:
     log = ed.scratch.root / "editor.log"
     lines = log.read_text(errors="replace").splitlines()[start:] if log.exists() else []
@@ -80,12 +93,14 @@ async def test_dynamic_resolution_in_play(ed: Editor):
 
     # edit mode: never runs, never changes the scale (a pin is held for Play)
     await ed.call("set_post_processing_debug", scene=sid, fake_gpu_ms=40)
+    def edit_mode(s):
+        return s["dynamic_resolution"]["running"] is False and s["dynamic_resolution"]["idle"] == "edit mode" and \
+            s["render_scale_applied"] == 1.0
+    await wait_status(ed, sid, "edit mode at scale 1", edit_mode)
     for _ in range(5):
         await ed.call("wait", frames=2)
         got = await status(ed, sid)
-        ed.check(got["dynamic_resolution"]["running"] is False and got["dynamic_resolution"]["idle"] == "edit mode" and
-                 got["render_scale_applied"] == 1.0,
-                 f"edit mode keeps scale 1: {got['dynamic_resolution']}")
+        ed.check(edit_mode(got), f"edit mode keeps scale 1: {got['dynamic_resolution']}")
     await ed.call("set_post_processing_debug", scene=sid, fake_gpu_ms=None)
 
     # the game draws in the Game view (the frame's own view while playing)
@@ -149,14 +164,10 @@ async def test_dynamic_resolution_in_play(ed: Editor):
 
     # stopped: the pins are released, edit mode draws at the settings' scale
     # The first edit-mode render clears the pins.
-    for _ in range(10):
-        await ed.call("wait", frames=1)
-        got = await status(ed, sid)
-        if got["dynamic_resolution"]["idle"] == "edit mode":
-            break
-    ed.check(got["render_scale_applied"] == 1.0 and got["dynamic_resolution"]["overridden"] is False,
-             f"Play's end releases the pin: {got}")
-    ed.check(got["debug"]["force_render_scale"] is None and got["debug"]["fake_gpu_ms"] is None, f"pins cleared: {got['debug']}")
+    await wait_status(ed, sid, "Play's end releases the pins",
+                      lambda s: s["dynamic_resolution"]["idle"] == "edit mode" and s["render_scale_applied"] == 1.0 and
+                      s["dynamic_resolution"]["overridden"] is False and s["debug"]["force_render_scale"] is None and
+                      s["debug"]["fake_gpu_ms"] is None)
 
     # a pin needs a number or null
     await ed.check_error("set_post_processing_debug", scene=sid, force_render_scale=0.25, contains="0.5")
