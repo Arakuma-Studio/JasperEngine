@@ -31,6 +31,8 @@ namespace jasperengine{
         // its place in the transparent queue among equal distances (Points' and Lines'
         // sortPriority): a higher value draws later
         int sortPriority = 0;
+        // the scene fog applies (S107 R8), as it does to the meshes around it
+        bool receiveFog = true;
 
         // runtime: the box the text was laid out in (a size the Text does not fix is its content's),
         // and the glyph build and Pixels Per Unit its UIComponent bounds were scaled to metres for

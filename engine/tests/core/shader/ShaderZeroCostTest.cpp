@@ -12,12 +12,15 @@
 // generated on the commit S107 step 2b started from (ac6c3a9d0a) with
 //   JASPER_ZERO_COST_UPDATE=1 UNIT_SUITE=core UNIT_TEST_ARGS=--gtest_filter=ShaderZeroCost.UIVariantsUnchanged tools/build.sh unit-tests
 
+#include "component/TextMeshComponent.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "subsystem/RenderSystem.h"
+#include "texture/Material.h"
 
 #include <gtest/gtest.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -48,6 +51,12 @@ namespace {
 
     // the UI bits a canvas element can have: Tex, Ftx, Vc3, Vc4, Sdf, Pxs (bits 0-5)
     constexpr int UI_CANVAS_BITS = 6;
+
+    // a UI variant bit by its name ("Wld", "Pcl"); 0 on a tree without it
+    uint64_t uiBit(const char* name){
+        ShaderKey key;
+        return ShaderPool::parseShaderStr(std::string("ui_") + name, key) ? ShaderPool::getPropertiesFromKey(key) : uint64_t(0);
+    }
 
     struct ShaderZeroCostCase{
         std::function<void(SubmeshShaderInputs&, MeshShaderEnvironment&)> apply;
@@ -290,6 +299,104 @@ TEST(ShaderZeroCost, UIVariantsUnchanged){
         EXPECT_EQ(found->second, hashes) << name << " preprocesses to another program than before";
     }
     EXPECT_EQ(expected.size(), current.size()) << "the hash list has variants the matrix no longer reaches";
+}
+
+// S107 R14, AC10: 'Wld' and 'Pcl' come only with a Text Mesh: never for another UI element in any
+// fog and post colour state; for a Text Mesh, 'Wld' exactly when it receives a fog the scene has
+// and 'Pcl' exactly while the post-processing colour is in the shaders
+TEST(ShaderZeroCost, TextMeshBitsOnlyWithTextMesh){
+    const uint64_t fogBit = ShaderPool::getUIWorldFogProperty();
+    const uint64_t postBit = ShaderPool::getPostColorProperty(ShaderType::UI);
+    EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::UI, fogBit | postBit), "ui_WldPcl");
+    EXPECT_EQ(fogBit | postBit, (uint64_t(1) << UI_CANVAS_BITS) | (uint64_t(1) << (UI_CANVAS_BITS + 1))) << "after the canvas bits";
+    TextMeshComponent receives;
+    TextMeshComponent unfogged;
+    unfogged.receiveFog = false;
+    for (const bool fog : {false, true}){
+        for (const bool postColor : {false, true}){
+            EXPECT_EQ(RenderSystem::getTextMeshShaderProperties(nullptr, fog, postColor), 0u) << "fog " << fog << ", post colour " << postColor;
+            EXPECT_EQ(RenderSystem::getTextMeshShaderProperties(&receives, fog, postColor), (fog ? fogBit : 0) | (postColor ? postBit : 0));
+            EXPECT_EQ(RenderSystem::getTextMeshShaderProperties(&unfogged, fog, postColor), postColor ? postBit : 0);
+        }
+    }
+}
+
+// S107 R14, R15: a Text Mesh's variants (its distance field with and without a Text Effect's colours,
+// a bitmap font's texture, before its atlas exists) fogged and graded build for every backend's
+// language, from the built-in shader and from library:ui_fx; on GLES3 they fit the guaranteed
+// units and compute the distance field at highp (no value of the fragment stage is mediump). (The
+// bits are named, so the test builds on a tree without them and fails there.)
+TEST(ShaderZeroCost, TextMeshVariantsCompileForEveryBackend){
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
+    const uint64_t fogBit = uiBit("Wld");
+    const uint64_t postBit = uiBit("Pcl");
+    ASSERT_NE(fogBit, 0u) << "no UI 'Wld' bit";
+    ASSERT_NE(postBit, 0u) << "no UI 'Pcl' bit";
+    const uint64_t world = fogBit | postBit;
+    const std::vector<uint64_t> variants = {
+        ShaderPool::getUIProperties(false, true, false, false, true) | world,
+        ShaderPool::getUIProperties(false, true, false, true, true) | world,
+        ShaderPool::getUIProperties(false, true, false, false, true) | fogBit,
+        ShaderPool::getUIProperties(false, true, false, false, true) | postBit,
+        ShaderPool::getUIProperties(true, false, false, false) | world,
+        ShaderPool::getUIProperties(false, false, false, true) | world,
+    };
+    const std::string library = RenderSystem::getComponentShaderReference("library:ui_fx", {}, MaterialBlendMode::AUTO);
+    int languages = 0;
+    for (ShaderBackend backend : {ShaderBackend::GLCore, ShaderBackend::GLES3, ShaderBackend::D3D11, ShaderBackend::MetalMacOS,
+                                  ShaderBackend::MetalIOS, ShaderBackend::Vulkan}){
+        // (a platform's compiler builds only some languages: a language the build has none for is
+        // said and left out, as main's plain variant does not build either)
+        ShaderData plain;
+        std::string error, log;
+        if (!ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::UI, 0, 0), backend, nullptr, plain, &error, &log)){
+            std::printf("[text-mesh] %s: no compiler in this build (%s)\n", ShaderPool::getShaderLangStr(backend).c_str(), error.c_str());
+            continue;
+        }
+        languages++;
+        for (const std::string& reference : {std::string(), library}){
+            uint16_t customId = 0;
+            CustomShaderSources sources;
+            if (!reference.empty()){
+                customId = ShaderPool::registerCustomShader(reference);
+                sources = ShaderVariantCompiler::resolveCustomShaderSources(reference, ShaderVariantCompiler::FileReader(), ShaderType::UI);
+                ASSERT_TRUE(sources.valid) << sources.error;
+            }
+            for (uint64_t properties : variants){
+                const std::string name = ShaderPool::getShaderStr(ShaderType::UI, properties) + (reference.empty() ? "" : " (" + reference + ")") +
+                                         " on " + ShaderPool::getShaderLangStr(backend);
+                ShaderData data;
+                ASSERT_TRUE(ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::UI, properties, customId), backend,
+                                                           reference.empty() ? nullptr : &sources, data, &error, &log))
+                    << name << ": " << error << log;
+                if (properties & fogBit){
+                    EXPECT_NE(data.getUniformBlockIndexByName("u_fs_fog"), -1) << name << ": the fog has no block";
+                    EXPECT_NE(data.getUniformBlockIndexByName("u_fs_heightFog"), -1) << name << ": no height fog";
+                }
+                if (properties & postBit){
+                    EXPECT_NE(data.getUniformBlockIndexByName("u_fs_postColor"), -1) << name << ": the post colour has no block";
+                }
+                EXPECT_EQ(data.getUniformBlockIndexByName("u_fs_frame"), -1) << name << ": the frame block is not needed";
+                if (backend != ShaderBackend::GLES3)
+                    continue;
+                EXPECT_EQ(ShaderVariantCompiler::checkResourceBudget(data), "") << name;
+                for (const ShaderStage& stage : data.stages){
+                    if (stage.type != ShaderStageType::FRAGMENT)
+                        continue;
+                    // SPIRV-Cross's default for the stage is mediump, every value it does not relax is
+                    // written highp: a mediump outside the precision statements would be a relaxed value
+                    std::istringstream lines(stage.source);
+                    std::string line;
+                    while (std::getline(lines, line)){
+                        if (line.find("mediump") != std::string::npos && line.find("precision ") == std::string::npos){
+                            ADD_FAILURE() << name << ": a mediump value: " << line;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    EXPECT_GE(languages, 3) << "at least GL, GLES3 and Vulkan";
 }
 
 TEST(ShaderZeroCost, CavityNormalsOnlyWithCavity){

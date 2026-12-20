@@ -41,6 +41,11 @@ out vec4 g_finalColor;
 #endif
 
 #include "includes/srgb.glsl"
+// a Text Mesh (S107 R8, R14): the scene fog ('Wld': HAS_FOG) and the post-processing colour ('Pcl':
+// USE_POST_COLOR), from blocks of their own (u_fs_fog, u_fs_postColor: the frame block is not needed)
+#if defined(HAS_FOG) || defined(USE_POST_COLOR)
+    #include "includes/output.glsl"
+#endif
 
 vec4 getVertexColor(){
    vec4 color = vec4(1.0, 1.0, 1.0, 1.0);
@@ -118,5 +123,16 @@ void main() {
         vec4 color = getBaseColor();
     #endif
 
-    g_finalColor = (vec4(linearTosRGB(color.rgb), color.a));
+    #if defined(HAS_FOG) || defined(USE_POST_COLOR)
+        // as the built-in Unlit takes them: the fog mixed in, then the display encoding of the
+        // draw's blend (postColorEncodeBlended reads it from the pass block of that blend)
+        color.rgb = applyFog(color.rgb);
+        #ifdef USE_POST_COLOR
+            g_finalColor = postColorEncodeBlended(color);
+        #else
+            g_finalColor = vec4(linearTosRGB(color.rgb), color.a);
+        #endif
+    #else
+        g_finalColor = (vec4(linearTosRGB(color.rgb), color.a));
+    #endif
 }

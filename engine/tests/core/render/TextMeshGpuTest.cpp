@@ -1,17 +1,20 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// The Text Mesh drawn (docs/specs/S107-text-mesh.md R5-R7, R9, AC4, AC6-AC8, AC12; D1a T1-T4): text
+// The Text Mesh drawn (docs/specs/S107-text-mesh.md R5-R9, AC4-AC8, AC12; D1a T1-T4): text
 // in the world sorts with the transparent objects (a transparent quad behind it shows through its
 // glyph gaps, one in front tints it, an opaque cube hides it), writes no depth (a transparent
 // quad drawn after it, behind it, still shows in the gaps), stays sharp magnified (the 48 px
 // distance field: a stem's edge ramp of at most 2 px), turns to the camera with the Transform's
-// Billboard, is culled on its bounds, draws alone (one draw, two with an outline), and costs
-// nothing disabled. Goldens: engine/tests/core/golden/text_mesh_*.png (JASPER_TEST_UPDATE_GOLDEN=1
-// writes them on glcore). glcore and Vulkan.
+// Billboard, is culled on its bounds, draws alone (one draw, two with an outline), is fogged and
+// graded as the meshes around it, and costs nothing disabled. Goldens:
+// engine/tests/core/golden/text_mesh_*.png (JASPER_TEST_UPDATE_GOLDEN=1 writes them on glcore).
+// glcore and Vulkan.
 
 #include "Engine.h"
 #include "Scene.h"
+#include "SceneSettings.h"
+#include "component/FogComponent.h"
 #include "component/MeshComponent.h"
 #include "component/TextComponent.h"
 #include "component/TextMeshComponent.h"
@@ -37,6 +40,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -65,6 +69,16 @@ namespace {
     }
 
     bool isWhite(const Pixel& p){ return p.r > 220 && p.g > 220 && p.b > 220; }
+
+    // a UI variant bit by its name ("Wld", "Pcl"); 0 on a tree without it
+    uint64_t uiBit(const char* name){
+        ShaderKey key;
+        return ShaderPool::parseShaderStr(std::string("ui_") + name, key) ? ShaderPool::getPropertiesFromKey(key) : uint64_t(0);
+    }
+
+    int channelDifference(const Pixel& a, const Pixel& b){
+        return std::max(std::abs(a.r - b.r), std::max(std::abs(a.g - b.g), std::abs(a.b - b.b)));
+    }
     bool isBlack(const Pixel& p){ return p.r < 12 && p.g < 12 && p.b < 12; }
 
     // the pixels of a region (x0..x1, y0..y1, rows top first) that pass a test
@@ -125,6 +139,32 @@ namespace {
             });
             GpuEnvironment::drawFrames(2);
             return loaded;
+        }
+
+        // a fog over the whole view (an exponential one, or a Height fog round the text)
+        Entity addFog(FogType type){
+            const Entity entity = scene.createEntity();
+            FogComponent fog;
+            fog.type = type;
+            fog.density = 0.25f;
+            fog.color = Vector3(0.1f, 0.3f, 0.8f);
+            fog.attenuationDistance = 6.0f;
+            fog.baseHeight = 2.0f;
+            fog.maximumHeight = 4.0f;
+            scene.addComponent<FogComponent>(entity, fog);
+            return entity;
+        }
+
+        // until the text draws with these variant bits (a change of the scene's fog or post colour
+        // reaches it once its new variant is built)
+        bool waitForBits(Entity entity, uint64_t bits, uint64_t mask){
+            Scene* current = &scene;
+            const bool reached = GpuEnvironment::runFrames([current, entity, bits, mask](){
+                const UIComponent& ui = current->getComponent<UIComponent>(entity);
+                return current->getSystem<RenderSystem>()->isAllLoaded() && ui.loaded && (ui.shaderProperties & mask) == bits;
+            });
+            GpuEnvironment::drawFrames(2);
+            return reached;
         }
 
         uint32_t draws(){
@@ -267,6 +307,116 @@ TEST_F(TextMeshGpu, BillboardFacesTheCamera){
     EXPECT_GOLDEN("text_mesh_billboard");
 }
 
+// R8 (AC5): a white Text Mesh and a white quad beside it at the same depth (unlit: the scene has no
+// light) take the same colour within 2/255: in exponential fog, then also through ACES with
+// exposure and a grade (the post-processing colour in the shaders), then in Height fog. The Fog
+// and the post colour reach a Text Mesh drawn before them once its variant is built, and the
+// shader warmup predicts that variant. Red: ui.frag's plain linearTosRGB keeps the text white
+TEST_F(TextMeshGpu, FogAndPostColor){
+    JASPER_REQUIRE_GPU();
+    const LogCapture log;
+    Primitive quad(&scene);
+    quad.createBox(1.0f, 1.0f, 0.01f);
+    quad.setPosition(-0.9f, 0.0f, -0.005f);
+    quad.setColor(1.0f, 1.0f, 1.0f);
+    const Entity text = textMesh("HH", 100, Vector3(0.9f, 0.0f, 0.0f));
+    ASSERT_TRUE(render());
+    const int quadX = 47, quadY = TEXT_MESH_VIEW_H / 2;
+
+    // the glyphs' inner pixels: full white without fog
+    std::vector<uint8_t> rgba = readView();
+    std::vector<std::pair<int, int>> inner;
+    for (int y = 0; y < TEXT_MESH_VIEW_H; y++){
+        for (int x = TEXT_MESH_VIEW_W / 2 + 4; x < TEXT_MESH_VIEW_W; x++){
+            const Pixel p = pixelAt(rgba, x, y);
+            if (p.r >= 254 && p.g >= 254 && p.b >= 254)
+                inner.push_back({x, y});
+        }
+    }
+    ASSERT_GE(inner.size(), 10u) << "the glyphs have inner pixels";
+    ASSERT_GE(pixelAt(rgba, quadX, quadY).r, 254) << "the quad is white without fog";
+
+    const uint64_t fogBit = uiBit("Wld");
+    const uint64_t postBit = uiBit("Pcl");
+    const uint64_t worldBits = fogBit | postBit;
+    // the text matches the quad wherever its glyphs are solid
+    auto expectLikeTheQuad = [&](const char* label){
+        rgba = readView();
+        const Pixel reference = pixelAt(rgba, quadX, quadY);
+        int worst = 0;
+        Pixel worstPixel = reference;
+        for (const auto& [x, y] : inner){
+            const Pixel p = pixelAt(rgba, x, y);
+            if (channelDifference(p, reference) > worst){
+                worst = channelDifference(p, reference);
+                worstPixel = p;
+            }
+        }
+        EXPECT_LE(worst, 2) << label << ": quad (" << reference.r << ", " << reference.g << ", " << reference.b << "), text ("
+                            << worstPixel.r << ", " << worstPixel.g << ", " << worstPixel.b << ")";
+        return reference;
+    };
+
+    const Entity fog = addFog(FogType::EXPONENTIAL);
+    EXPECT_TRUE(waitForBits(text, fogBit, worldBits)) << "the Fog reaches the Text Mesh";
+    const Pixel fogged = expectLikeTheQuad("exponential fog");
+    EXPECT_LT(fogged.r, 200) << "the fog tints the quad";
+
+    PostProcessingSettings settings = scene.getPostProcessing();
+    settings.tonemap = TonemapMode::ACES;
+    settings.exposure = 0.5f;
+    settings.saturation = 0.6f;
+    scene.setPostProcessing(settings);
+    EXPECT_TRUE(waitForBits(text, fogBit | postBit, worldBits)) << "the post colour reaches the Text Mesh";
+    const Pixel graded = expectLikeTheQuad("exponential fog, ACES and a grade");
+    EXPECT_GT(channelDifference(graded, fogged), 4) << "the post colour changes the quad";
+    EXPECT_GOLDEN("text_mesh_fog_post");
+
+    // the warmup predicts the variant it draws with
+    std::vector<ShaderKey> keys;
+    scene.getSystem<RenderSystem>()->getShaderVariants(text, keys);
+    const UIComponent& ui = scene.getComponent<UIComponent>(text);
+    EXPECT_NE(std::find(keys.begin(), keys.end(), ShaderPool::getShaderKey(ShaderType::UI, ui.shaderProperties, ui.customShaderId)), keys.end())
+        << ShaderPool::getShaderStr(ShaderType::UI, ui.shaderProperties) << " is not predicted";
+
+    scene.getComponent<FogComponent>(fog).type = FogType::HEIGHT;
+    ASSERT_TRUE(render());
+    expectLikeTheQuad("Height fog and the post colour");
+
+    // without fog and post colour it goes back to the plain variant
+    scene.destroyEntity(fog);
+    scene.setPostProcessing(PostProcessingSettings());
+    EXPECT_TRUE(waitForBits(text, 0, worldBits)) << "back to the plain variant";
+    EXPECT_GE(pixelAt(readView(), inner.front().first, inner.front().second).r, 254);
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// R2, R8: with Receive Fog off the text keeps its colour in the fog (its variant has no 'Wld'); turned
+// on, it is fogged once its variant is built
+TEST_F(TextMeshGpu, ReceiveFogOff){
+    JASPER_REQUIRE_GPU();
+    const Entity text = textMesh("HH", 100, Vector3(0.0f, 0.0f, 0.0f));
+    scene.getComponent<TextMeshComponent>(text).receiveFog = false;
+    addFog(FogType::EXPONENTIAL);
+    ASSERT_TRUE(render());
+    const uint64_t fogBit = ShaderPool::getUIWorldFogProperty();
+    EXPECT_EQ(scene.getComponent<UIComponent>(text).shaderProperties & fogBit, 0u);
+    const auto brightest = [this](){
+        const std::vector<uint8_t> rgba = readView();
+        int best = 0;
+        for (int y = 0; y < TEXT_MESH_VIEW_H; y++){
+            for (int x = 0; x < TEXT_MESH_VIEW_W; x++)
+                best = std::max(best, pixelAt(rgba, x, y).r);
+        }
+        return best;
+    };
+    EXPECT_GE(brightest(), 254) << "not fogged";
+
+    scene.getComponent<TextMeshComponent>(text).receiveFog = true;
+    EXPECT_TRUE(waitForBits(text, fogBit, fogBit));
+    EXPECT_LT(brightest(), 200) << "fogged";
+}
+
 // Zero cost (AC11 for 2a): a scene without a Text Mesh queues none, draws what its own objects need,
 // and its frames and UI updates allocate nothing more than with a disabled Text Mesh or one removed;
 // the UI update's Text Mesh pass over no Text Mesh allocates nothing at all. Red: a Text Mesh that
@@ -280,6 +430,11 @@ TEST_F(TextMeshGpu, NoTextMeshCostsNothing){
     glass.createBox(3.0f, 3.0f, 0.01f);
     glass.setPosition(0.0f, 0.0f, 1.0f);
     glass.setColor(0.0f, 0.0f, 1.0f, 0.5f);
+    // (in fog with the post-processing colour: a Text Mesh's fog and post colour add no draw or pass)
+    addFog(FogType::EXPONENTIAL);
+    PostProcessingSettings settings = scene.getPostProcessing();
+    settings.tonemap = TonemapMode::ACES;
+    scene.setPostProcessing(settings);
     struct Cost { uint32_t queued; uint32_t draws; uint64_t frameAllocations; uint64_t uiAllocations; };
     RenderSystem* renderSystem = scene.getSystem<RenderSystem>().get();
     UISystem* ui = scene.getSystem<UISystem>().get();

@@ -188,6 +188,56 @@ TEST_F(ShaderVariantTest, UIKeysUnchangedWithoutTextMesh){
         EXPECT_TRUE(current.count(key)) << "exported before, not now: " << key;
 }
 
+// S107 R17, AC10: in a fogged scene with the post-processing colour, a closed scene with a Text Mesh
+// ships its distance field fogged and graded ('Wld' 'Pcl'), also before its atlas exists; a canvas
+// Text beside it gets neither, and a scene with only canvas UI ships no UI key with them. (The bits
+// are named, so the test builds on a tree without them and fails there.)
+TEST_F(ShaderVariantTest, TextMeshCollectsWorldVariants){
+    auto uiBits = [](const std::string& names){
+        ShaderKey key;
+        return ShaderPool::parseShaderStr("ui_" + names, key) ? ShaderPool::getPropertiesFromKey(key) : uint64_t(0);
+    };
+    const uint64_t fogBit = uiBits("Wld");
+    const uint64_t postBit = uiBits("Pcl");
+    ASSERT_NE(fogBit, 0u) << "no UI 'Wld' bit";
+    ASSERT_NE(postBit, 0u) << "no UI 'Pcl' bit";
+    auto keysWith = [this](bool textMesh, bool canvasText){
+        Scene scene;
+        const Entity fog = scene.createEntity();
+        scene.addComponent<FogComponent>(fog, FogComponent());
+        PostProcessingSettings settings = scene.getPostProcessing();
+        settings.tonemap = TonemapMode::ACES;
+        scene.setPostProcessing(settings);
+        auto text = [&](){
+            const Entity entity = scene.createEntity();
+            scene.addComponent<Transform>(entity, Transform());
+            scene.addComponent<UIComponent>(entity, UIComponent());
+            TextComponent component;
+            component.text = "Sign";
+            scene.addComponent<TextComponent>(entity, component);
+            return entity;
+        };
+        if (textMesh)
+            scene.addComponent<TextMeshComponent>(text(), TextMeshComponent());
+        if (canvasText)
+            text();
+        return collect(scene, false);
+    };
+    const uint64_t sdf = ShaderPool::getUIProperties(false, true, false, false, true);
+    const uint64_t plain = ShaderPool::getUIProperties(false, false, false, true);
+
+    const std::set<ShaderKey> world = keysWith(true, true);
+    EXPECT_TRUE(world.count(ShaderPool::getShaderKey(ShaderType::UI, sdf | fogBit | postBit))) << names(world);
+    EXPECT_TRUE(world.count(ShaderPool::getShaderKey(ShaderType::UI, plain | fogBit | postBit))) << "before its atlas:" << names(world);
+    // the canvas Text's own keys keep neither bit
+    EXPECT_TRUE(world.count(ShaderPool::getShaderKey(ShaderType::UI, ShaderPool::getUIProperties(false, true, false, false)))) << names(world);
+    EXPECT_FALSE(world.count(ShaderPool::getShaderKey(ShaderType::UI, ShaderPool::getUIProperties(false, true, false, false) | postBit))) << names(world);
+
+    const std::set<ShaderKey> canvas = keysWith(false, true);
+    EXPECT_EQ(withBits(canvas, ShaderType::UI, fogBit | postBit), 0u) << names(canvas);
+    ASSERT_GT(canvas.size(), 0u);
+}
+
 TEST_F(ShaderVariantTest, S52BitsOnlyWhenUsed){
     Scene scene;
     Camera camera(&scene);

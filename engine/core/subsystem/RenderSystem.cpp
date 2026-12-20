@@ -4764,7 +4764,8 @@ void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys
                 hasTexture = true;
             }
         }
-        add(ShaderType::UI, ShaderPool::getUIProperties(hasTexture, hasFontAtlasTexture, false, vertexColorVec4, fontAtlasSdf),
+        add(ShaderType::UI, ShaderPool::getUIProperties(hasTexture, hasFontAtlasTexture, false, vertexColorVec4, fontAtlasSdf) |
+                getTextMeshShaderProperties(scene->findComponent<TextMeshComponent>(entity), hasFog, postColorVariants),
             shaderId(ui->customShader, ShaderType::UI, ui->shaderFeatures, ui->blendMode));
     }
     if (PointsComponent* points = scene->findComponent<PointsComponent>(entity)){
@@ -16626,7 +16627,10 @@ bool RenderSystem::loadUI(Entity entity, UIComponent& ui, uint16_t pipelines, bo
         }
     }
 
-    ui.shaderProperties = ShaderPool::getUIProperties(p_hasTexture, p_hasFontAtlasTexture, false, p_vertexColorVec4, p_fontAtlasSdf);
+    // a Text Mesh draws with the transparent objects (S107): fogged and graded as they are
+    const TextMeshComponent* textMesh = scene->findComponent<TextMeshComponent>(entity);
+    ui.shaderProperties = ShaderPool::getUIProperties(p_hasTexture, p_hasFontAtlasTexture, false, p_vertexColorVec4, p_fontAtlasSdf) |
+                          getTextMeshShaderProperties(textMesh, hasFog, postColorVariants);
     // images, nine-slices and text on a Pixel Perfect Camera's grid (S41)
     if (pixelSnapVariants)
         ui.shaderProperties |= ShaderPool::getPixelSnapProperty(ShaderType::UI);
@@ -16642,6 +16646,14 @@ bool RenderSystem::loadUI(Entity entity, UIComponent& ui, uint16_t pipelines, bo
             ui.customShaderId = 0;
             ui.shader = ShaderPool::get(ShaderType::UI, ui.shaderProperties, 0);
         }
+        // a Text Mesh's fogged or graded variant that is not in the build (a Fog only a script
+        // adds): it draws without them rather than not at all
+        const uint64_t worldBits = ShaderPool::getUIWorldFogProperty() | ShaderPool::getPostColorProperty(ShaderType::UI);
+        if (!ui.shader->isCreated() && (ui.shaderProperties & worldBits) &&
+                ShaderPool::isShaderBuildFailed(ShaderType::UI, ui.shaderProperties, ui.customShaderId)){
+            ui.shaderProperties &= ~worldBits;
+            ui.shader = ShaderPool::get(ShaderType::UI, ui.shaderProperties, ui.customShaderId);
+        }
         if (!ui.shader->isCreated())
             return false;
     }
@@ -16652,6 +16664,7 @@ bool RenderSystem::loadUI(Entity entity, UIComponent& ui, uint16_t pipelines, bo
     shaderData.getUniformBlockMembers("u_vs_uiParams", ui.sizeVSParams);
     ui.slotFSParams = shaderData.getUniformBlockIndex(UniformBlockType::UI_FS_PARAMS);
     ui.slotFSTextParams = p_fontAtlasSdf ? shaderData.getUniformBlockIndex(UniformBlockType::UI_FS_TEXT_PARAMS) : -1;
+    ui.slotFSFog = (ui.shaderProperties & ShaderPool::getUIWorldFogProperty()) ? shaderData.getUniformBlockIndex(UniformBlockType::FS_FOG) : -1;
     // the manifest of the shader it draws with (none for the built-in fallback)
     ui.shaderManifest = (ui.customShaderId != 0) ? findManifest(uiShaderBase) : nullptr;
     ui.customVSParams.resolve(shaderData, "u_vs_customParams");
@@ -16718,9 +16731,10 @@ bool RenderSystem::loadUI(Entity entity, UIComponent& ui, uint16_t pipelines, bo
     ui.needUpdateTexture = false;
 
     // a Text Mesh draws with the transparent objects: no depth write unless it asks (S107 R6)
-    const bool textMesh = scene->findComponent<TextMeshComponent>(entity) != nullptr;
     const MaterialDepthWrite depthWrite = (textMesh && ui.depthWrite == MaterialDepthWrite::AUTO) ? MaterialDepthWrite::DISABLED : ui.depthWrite;
     const RenderState uiState = resolveComponentRenderState(ui.blendMode, depthWrite, ui.stencil, ui.colorWrite, ui.shaderManifest.get(), ui.shaderFeatures, false);
+    // how a 'Pcl' variant's built-in shader takes the post colour under its blend (u_fs_postColor)
+    ui.libraryBindings.postColorBlend = postColorBlendOf(uiState, ui.shaderManifest != nullptr);
     if (!render.endLoad(pipelines, uiState, msaaPipelineSamples)){
         return false;
     }
@@ -16825,6 +16839,16 @@ bool RenderSystem::drawUI(UIComponent& ui, Transform& transform, PipelineType pi
                                scene->getInheritedShaderUniforms(ShaderType::UI, ui.customShader.path), ui.needUpdateShaderUniforms,
                                ui.shaderGlobalBindings, ui.globalsVersionSeen, frameTime, frameSceneTime, passResolution);
         applyFrameBlock(render, ui.libraryBindings);
+        // a fogged Text Mesh: the pass's fog, as the meshes around it take it
+        if (ui.slotFSFog != -1){
+#ifdef JASPERENGINE_EDITOR
+            // exponential fog of density 0: a factor of 1 everywhere, no fog
+            static fs_fog_t noFog = {Vector4(0.0f, 0.0f, 0.0f, 1.0f), Vector4(0.0f, 0.0f, 0.0f, 0.0f)};
+            render.applyUniformBlock(ui.slotFSFog, sizeof(float) * 8, (rv().disableFog) ? &noFog : &fs_fog);
+#else
+            render.applyUniformBlock(ui.slotFSFog, sizeof(float) * 8, &fs_fog);
+#endif
+        }
         for (int layer = 0; layer < (textLayers ? 2 : 1); layer++){
             if (layer == 1){
                 textParams[3].z = 2.0f;
@@ -17086,6 +17110,13 @@ const Texture* RenderSystem::getLinesBaseTexture(const std::vector<std::pair<std
             return &entry.second;
     }
     return nullptr;
+}
+
+uint64_t RenderSystem::getTextMeshShaderProperties(const TextMeshComponent* textMesh, bool sceneFog, bool postColor){
+    if (!textMesh)
+        return 0;
+    return ((sceneFog && textMesh->receiveFog) ? ShaderPool::getUIWorldFogProperty() : 0) |
+           (postColor ? ShaderPool::getPostColorProperty(ShaderType::UI) : 0);
 }
 
 uint64_t RenderSystem::getLinesVariantProperties(const Scene* scene, const LineRendererComponent& lines){
@@ -22470,6 +22501,17 @@ void RenderSystem::update(double dt){
                 }
             }
 
+            // S107 R8: a Text Mesh's fog and post colour bits follow the scene (a Fog added, the post
+            // colour turned on) and its Receive Fog; it reloads once its new variant is built,
+            // drawing the old one until then (and on, when the build has none). Every other element
+            // tests the one signature bit
+            if (ui.loaded && !ui.needReload && signature.test(scene->getComponentId<TextMeshComponent>())){
+                const uint64_t worldBits = ShaderPool::getUIWorldFogProperty() | ShaderPool::getPostColorProperty(ShaderType::UI);
+                const uint64_t wanted = (ui.shaderProperties & ~worldBits) |
+                                        getTextMeshShaderProperties(&scene->getComponent<TextMeshComponent>(entity), hasFog, postColorVariants);
+                if (wanted != ui.shaderProperties && ShaderPool::get(ShaderType::UI, wanted, ui.customShaderId)->isCreated())
+                    ui.needReload = true;
+            }
             if (ui.loaded && ui.needReload){
                 destroyUI(entity, ui);
             }
