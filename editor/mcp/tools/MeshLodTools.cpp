@@ -702,12 +702,13 @@ void captureModelLodsTool(const CallPtr& call) {
             return;
         }
         capture->forcedBefore = mesh->lodForced;
-        // its levels are built first (a scene just loaded may still be simplifying them)
+        // its mesh loaded and its levels built first (a new GameObject's programs may still be
+        // compiling, one a frame on a slow GL; a scene just loaded may still be simplifying them)
         call->waitUntil([capture]() {
             Scene* s = nullptr;
-            captureMesh(capture, &s);
+            const MeshComponent* m = captureMesh(capture, &s);
             std::shared_ptr<RenderSystem> render = s ? s->getSystem<RenderSystem>() : nullptr;
-            return !render || !render->hasPendingMeshLods();
+            return !render || !m || (m->loaded && !render->hasPendingMeshLods());
         }, 20000, [capture, levels](bool) {
             MeshComponent* m = captureMesh(capture);
             if (!m) {
