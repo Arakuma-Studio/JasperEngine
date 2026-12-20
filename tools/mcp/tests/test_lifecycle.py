@@ -249,7 +249,7 @@ async def test_cook_after_stop_keeps_frames_short():
             ed.check(not cooking, f"the cook ended: {done} of 41 scenes cooked")
             stalls.sort()
             slow = harness.over_budget("main-thread stall while 40 closed scenes cook after Stop",
-                                       {"longest": stalls[-1], "p99": stalls[int(len(stalls) * 0.99)]}, 150, unit="ms")
+                                       {"longest": stalls[-1], "p99": stalls[int(len(stalls) * 0.99)]}, 70, unit="ms")
             ed.check(not slow, f"stalls while the scenes cook: {slow}")
     finally:
         shutil.rmtree(src.parent, ignore_errors=True)
