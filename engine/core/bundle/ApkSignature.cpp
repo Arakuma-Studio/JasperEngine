@@ -281,4 +281,25 @@ bool bundle::apkSigningCertificateDigests(const std::filesystem::path& apk,
     return true;
 }
 
+std::string bundle::installedApkPath(std::string_view maps, std::string_view) {
+    size_t at = 0;
+    while (at < maps.size()) {
+        size_t end = maps.find('\n', at);
+        if (end == std::string_view::npos) {
+            end = maps.size();
+        }
+        const std::string_view line = maps.substr(at, end - at);
+        at = end + 1;
+        const size_t slash = line.find('/');
+        if (slash == std::string_view::npos) {
+            continue;
+        }
+        const std::string_view path = line.substr(slash);
+        if (path.size() > 9 && path.substr(path.size() - 9) == "/base.apk") {
+            return std::string(path);
+        }
+    }
+    return {};
+}
+
 #endif  // JASPERENGINE_BUNDLES_ENABLED

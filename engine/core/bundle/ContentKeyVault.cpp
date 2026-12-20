@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstring>
 #include <fstream>
+#include <sstream>
 
 #if defined(__ANDROID__)
 #include <android/api-level.h>
@@ -320,18 +321,10 @@ CertificateDigest installedCertificate() {
 #if defined(__ANDROID__)
     // the installed APK is mapped into the process (its resources, its assets): its path from the
     // maps, not from an API a hook could answer for
-    std::ifstream maps("/proc/self/maps");
-    std::string line;
-    std::string apk;
-    while (std::getline(maps, line)) {
-        const size_t slash = line.find('/');
-        if (slash == std::string::npos) continue;
-        const std::string path = line.substr(slash);
-        if (path.size() > 9 && path.compare(path.size() - 9, 9, "/base.apk") == 0) {
-            apk = path;
-            break;
-        }
-    }
+    std::ifstream file("/proc/self/maps");
+    std::ostringstream maps;
+    maps << file.rdbuf();
+    const std::string apk = installedApkPath(maps.str(), {});
     if (apk.empty()) return digest;
     std::vector<ApkSigner> signers;
     if (!apkSigners(apk, signers)) return digest;

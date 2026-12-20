@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace jasperengine::bundle {
@@ -46,5 +47,10 @@ namespace jasperengine::bundle {
     JASPERENGINE_API bool apkSigningCertificateDigests(const std::filesystem::path& apk,
                                                        std::vector<std::array<uint8_t, 32>>& sha256OfCertificates,
                                                        std::string* error = nullptr);
+
+    // The installed APK whose certificate the game binds to, among the files `maps` (the text of
+    // /proc/self/maps) shows mapped: the first base.apk. `ownCodePath` is the file of this
+    // library's code. Empty when none is mapped.
+    JASPERENGINE_API std::string installedApkPath(std::string_view maps, std::string_view ownCodePath);
 
 }
