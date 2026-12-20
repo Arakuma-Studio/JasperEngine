@@ -27,6 +27,8 @@ namespace jasperengine{
     class Sprite;
     struct InstancedMeshComponent;
     struct MeshComponent;
+    struct TextComponent;
+    struct TextMeshComponent;
 }
 
 namespace jasperengine::editor{
@@ -470,6 +472,10 @@ namespace jasperengine::editor{
 
         // bounds as drawn: a skinned mesh is posed by its bones, so skinnedAABB and not aabb
         static AABB getMeshLocalAABB(const MeshComponent& mesh);
+        // a Text Mesh's box in its local metres (S107 R20): the fixed box, else the laid-out text's
+        // size, placed by the Text's Anchor and scaled by 1 / Pixels Per Unit; null before the
+        // first layout
+        static AABB getTextMeshLocalBox(const TextComponent& text, const TextMeshComponent& textMesh);
 
         // A Scene-view rect edit of a custom-anchored UI element (usingAnchors, no preset): its new
         // Transform position (parent space, pivot shift removed) and size as anchor offsets added

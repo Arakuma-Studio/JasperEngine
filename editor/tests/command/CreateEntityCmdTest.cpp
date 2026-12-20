@@ -31,6 +31,7 @@
 #include "component/UIComponent.h"
 #include "component/Transform.h"
 #include "export/AssetStripping.h"
+#include "render/SceneRender.h"
 #include "mcp/McpValues.h"
 #include "reflect/Reflect.h"
 #include "subsystem/MeshSystem.h"
@@ -608,5 +609,52 @@ TEST_F(CreateEntityCmdTest, TextMeshRefusedBesideARectTransform) {
 }
 
 
+// S107 R20: the Scene view draws a Text Mesh's box (its selection and Frame Selected bounds): the
+// laid-out box at the Text's anchor offset, in metres at 1 / Pixels Per Unit; none before a layout
+TEST_F(CreateEntityCmdTest, TextMeshBoxIsTheLaidOutBoxInMetres) {
+    TextComponent text;
+    TextMeshComponent textMesh;
+    EXPECT_TRUE(SceneRender::getTextMeshLocalBox(text, textMesh).isNull()) << "not laid out yet";
+
+    // a centred 200 x 50 box (the layout's boxMin is its lower-left corner, y up)
+    text.boxMin = Vector2(-100.0f, -25.0f);
+    textMesh.layoutWidth = 200;
+    textMesh.layoutHeight = 50;
+    AABB box = SceneRender::getTextMeshLocalBox(text, textMesh);
+    EXPECT_NEAR(box.getMinimum().x, -1.0f, 1e-5f);
+    EXPECT_NEAR(box.getMinimum().y, -0.25f, 1e-5f);
+    EXPECT_NEAR(box.getMaximum().x, 1.0f, 1e-5f);
+    EXPECT_NEAR(box.getMaximum().y, 0.25f, 1e-5f);
+    EXPECT_NEAR(box.getMaximum().z - box.getMinimum().z, 0.0f, 1e-6f);
+
+    // half the Pixels Per Unit, twice the metres; an unset one reads as 100
+    textMesh.pixelsPerUnit = 50.0f;
+    box = SceneRender::getTextMeshLocalBox(text, textMesh);
+    EXPECT_NEAR(box.getMaximum().x, 2.0f, 1e-5f);
+    textMesh.pixelsPerUnit = 0.0f;
+    box = SceneRender::getTextMeshLocalBox(text, textMesh);
+    EXPECT_NEAR(box.getMaximum().x, 1.0f, 1e-5f);
+
+    // anchored Left / Bottom: the box starts at the origin
+    text.boxMin = Vector2(0.0f, 0.0f);
+    textMesh.pixelsPerUnit = 100.0f;
+    box = SceneRender::getTextMeshLocalBox(text, textMesh);
+    EXPECT_NEAR(box.getMinimum().x, 0.0f, 1e-5f);
+    EXPECT_NEAR(box.getMaximum().y, 0.5f, 1e-5f);
+}
+
+// S107 D1a T14: on a Text Mesh the renderer's rows are part of the Text Mesh section, under no
+// "Canvas Renderer" header of their own; a UI Text keeps its header, and so does a selection mixing
+// the two
+TEST_F(CreateEntityCmdTest, TextMeshHasNoCanvasRendererHeader) {
+    const Entity sign = create(EntityCreationType::TEXT_3D, "Sign");
+    const Entity label = create(EntityCreationType::TEXT, "Label");
+    Scene* registry = scene->scene;
+    EXPECT_TRUE(InspectorWindow::isFoldedIntoTextMesh(registry, {sign}, ComponentType::UIComponent));
+    EXPECT_FALSE(InspectorWindow::isFoldedIntoTextMesh(registry, {sign}, ComponentType::TextComponent));
+    EXPECT_FALSE(InspectorWindow::isFoldedIntoTextMesh(registry, {sign}, ComponentType::TextMeshComponent));
+    EXPECT_FALSE(InspectorWindow::isFoldedIntoTextMesh(registry, {label}, ComponentType::UIComponent));
+    EXPECT_FALSE(InspectorWindow::isFoldedIntoTextMesh(registry, {sign, label}, ComponentType::UIComponent));
+}
 
 }
