@@ -910,8 +910,10 @@ void captureScene(const CaptureJobPtr& job) {
             // The view redraws on the frame after it is flagged (needUpdateRender) and keeps
             // redrawing for a few settle frames, so a few shown frames in a row mean the
             // framebuffer holds a fresh image. (The flag itself is not a signal: editor
-            // windows raise it again every frame in places.)
-            const bool ready = sceneViewShown(cx, sc) && job->contentReady(sc);
+            // windows raise it again every frame in places.) Each of them drawn with nothing
+            // still being created: what these frames ask for (a draw mode's variants, a batch's)
+            // draws a stand-in until it is in, as what was pending before the shot would.
+            const bool ready = sceneViewShown(cx, sc) && Engine::isSettledForCapture() && job->contentReady(sc);
             *stable = ready ? *stable + 1 : 0;
             return *stable >= 3;
         }, job->remainingMs(), [job, sceneId](bool timedOut) {
@@ -924,7 +926,7 @@ void captureScene(const CaptureJobPtr& job) {
             }
             if (timedOut) {
                 SceneWindow* sw = cx.sceneWindow();
-                if (sceneViewShown(cx, sc) && assetsLoading(sc)) {
+                if (sceneViewShown(cx, sc) && (assetsLoading(sc) || !Engine::isSettledForCapture())) {
                     job->fail("The Scene view was not shot: still loading after the call's timeout_seconds (a screenshot never "
                               "shows a stand-in for it): " + describeLoading(sc) + ". Retry, or raise timeout_seconds.");
                     return;
