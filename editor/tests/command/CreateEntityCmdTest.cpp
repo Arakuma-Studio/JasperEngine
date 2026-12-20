@@ -27,6 +27,8 @@
 #include "component/RectTransformComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
+#include "component/UIComponent.h"
 #include "component/Transform.h"
 #include "export/AssetStripping.h"
 #include "mcp/McpValues.h"
@@ -534,5 +536,77 @@ TEST_F(CreateEntityCmdTest, DefaultFontFollowsItsFileAndShips) {
     EXPECT_NE(yaml.find("uiDefaultFont: fonts/Heading.ttf"), std::string::npos) << yaml;
     project->setUIDefaultFont("");
 }
+
+
+// S107 R13, R18, AC13: GameObject > 3D Object > Text makes a Text Mesh in one undo step: Transform,
+// renderer, Text and Text Mesh, no RectTransform; "Text", anchored and aligned on the centre, Font
+// Size 20 (0.2 m at the default Pixels Per Unit)
+TEST_F(CreateEntityCmdTest, Text3DIsOneUndoStep) {
+    history()->clear();
+    const Entity text = create(EntityCreationType::TEXT_3D, "Text");
+    EXPECT_EQ(history()->entries().size(), 1u) << "one undo step";
+    Scene* registry = scene->scene;
+    ASSERT_TRUE(registry->isEntityCreated(text));
+    EXPECT_NE(registry->findComponent<Transform>(text), nullptr);
+    EXPECT_NE(registry->findComponent<UIComponent>(text), nullptr);
+    ASSERT_NE(registry->findComponent<TextComponent>(text), nullptr);
+    ASSERT_NE(registry->findComponent<TextMeshComponent>(text), nullptr);
+    EXPECT_EQ(registry->findComponent<RectTransformComponent>(text), nullptr) << "a Text Mesh has no RectTransform";
+    EXPECT_EQ(registry->getEntityName(text), "Text");
+
+    const TextComponent& component = registry->getComponent<TextComponent>(text);
+    EXPECT_EQ(component.text, "Text");
+    EXPECT_EQ(component.anchorHorizontal, TextAnchorHorizontal::CENTER);
+    EXPECT_EQ(component.anchorVertical, TextAnchorVertical::MIDDLE);
+    EXPECT_EQ(component.horizontalAlignment, TextHorizontalAlignment::CENTER);
+    EXPECT_EQ(component.fontSize, 20u);
+    const TextMeshComponent& textMesh = registry->getComponent<TextMeshComponent>(text);
+    EXPECT_FLOAT_EQ(textMesh.pixelsPerUnit, 100.0f);
+    EXPECT_EQ(textMesh.width, 200u);
+    EXPECT_EQ(textMesh.height, 50u);
+
+    ASSERT_TRUE(history()->undo());
+    EXPECT_FALSE(registry->isEntityCreated(text)) << "undo removes it";
+    ASSERT_TRUE(history()->redo());
+    ASSERT_TRUE(registry->isEntityCreated(text)) << "redo makes it again";
+    EXPECT_NE(registry->findComponent<TextMeshComponent>(text), nullptr);
+    EXPECT_EQ(registry->findComponent<RectTransformComponent>(text), nullptr);
+}
+
+// S107 R21: Add Component > Text Mesh on a bare GameObject brings the Text and its renderer in the
+// same undo step; undo takes all three away
+TEST_F(CreateEntityCmdTest, AddTextMeshBringsTextInOneStep) {
+    const Entity object = create(EntityCreationType::GAMEOBJECT, "Sign");
+    Scene* registry = scene->scene;
+    history()->clear();
+    ASSERT_TRUE(history()->addCommandNoMerge(new AddComponentCmd(project.get(), scene->id, object, ComponentType::TextMeshComponent)));
+    EXPECT_EQ(history()->entries().size(), 1u);
+    EXPECT_NE(registry->findComponent<TextMeshComponent>(object), nullptr);
+    EXPECT_NE(registry->findComponent<TextComponent>(object), nullptr);
+    EXPECT_NE(registry->findComponent<UIComponent>(object), nullptr);
+
+    ASSERT_TRUE(history()->undo());
+    EXPECT_EQ(registry->findComponent<TextMeshComponent>(object), nullptr);
+    EXPECT_EQ(registry->findComponent<TextComponent>(object), nullptr);
+    EXPECT_EQ(registry->findComponent<UIComponent>(object), nullptr);
+    ASSERT_TRUE(history()->redo());
+    EXPECT_NE(registry->findComponent<TextMeshComponent>(object), nullptr);
+    EXPECT_NE(registry->findComponent<TextComponent>(object), nullptr);
+}
+
+// S107 R1: a UI Text (it has a RectTransform) refuses a Text Mesh, naming the fix
+TEST_F(CreateEntityCmdTest, TextMeshRefusedBesideARectTransform) {
+    const Entity text = create(EntityCreationType::TEXT, "Label");
+    const std::string refusal = Catalog::getComponentConflict(scene->scene, text, ComponentType::TextMeshComponent);
+    EXPECT_NE(refusal.find("remove the RectTransform"), std::string::npos) << refusal;
+    EXPECT_NE(refusal.find("UI Text"), std::string::npos) << refusal;
+    history()->clear();
+    EXPECT_FALSE(history()->addCommandNoMerge(new AddComponentCmd(project.get(), scene->id, text, ComponentType::TextMeshComponent)));
+    EXPECT_EQ(scene->scene->findComponent<TextMeshComponent>(text), nullptr);
+    EXPECT_TRUE(Catalog::getComponentConflict(scene->scene, create(EntityCreationType::GAMEOBJECT, "Bare"),
+                                              ComponentType::TextMeshComponent).empty());
+}
+
+
 
 }

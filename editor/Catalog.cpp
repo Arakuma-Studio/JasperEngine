@@ -33,6 +33,8 @@
 #include "component/UIDocumentComponent.h"
 #include "component/VertexAnimatorComponent.h"
 #include "component/TextEffectComponent.h"
+#include "component/TextMeshComponent.h"
+#include "component/RectTransformComponent.h"
 #include "component/TitleArtRendererComponent.h"
 #include "titleart/runtime/TitleArtOverrides.h"
 #include "vfx/VisualEffectOverrides.h"
@@ -368,6 +370,11 @@ std::string editor::Catalog::getComponentConflict(EntityRegistry* registry, Enti
             return "A Decal Projector draws its own Mesh: add it to a GameObject without one (create_entity type "
                    "decal_projector, or GameObject > Effects > Decal Projector).";
     }
+    // a Text Mesh draws its Text in the world, with no RectTransform: one beside it makes the Text a
+    // UI element laid out by the canvas (S107 R1)
+    if (type == ComponentType::TextMeshComponent && registry && registry->isEntityCreated(entity) &&
+            registry->findComponent<RectTransformComponent>(entity))
+        return "A Text Mesh draws without a RectTransform: remove the RectTransform, or use a UI Text (GameObject > UI > Text).";
     if (type == ComponentType::VertexColorsComponent && registry && registry->isEntityCreated(entity)) {
         const std::string refusal = vertexColorsRefusal(registry, entity);
         if (!refusal.empty()) return refusal;

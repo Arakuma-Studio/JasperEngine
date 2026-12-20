@@ -3604,3 +3604,23 @@ entities:
         maxValue: 7.5
         wholeNumbers: true
         value: 3
+  - type: Entity
+    entity: 1133
+    name: TextMeshComponent
+    components:
+      transform:
+        position: [132, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      textmesh:
+        enabled: false
+        pixelsPerUnit: 2.5
+        width: 320
+        height: 90
+        sortPriority: -7
+        receiveFog: false

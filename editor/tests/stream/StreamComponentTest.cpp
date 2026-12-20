@@ -50,6 +50,7 @@
 #include "component/SpriteComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/TilemapComponent.h"
 #include "component/Transform.h"
 #include "component/TranslateTracksComponent.h"
@@ -1164,6 +1165,44 @@ TEST(StreamComponent, ATextsUIBoxIsNotWrittenAndStillRead){
     const YAML::Node old = Stream::encodeUIComponent(ui, false, false, false);
     const UIComponent read = Stream::decodeUIComponent(old, nullptr, true);
     EXPECT_FLOAT_EQ(read.aabb.getMaximum().x, 510.41663f);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+
+// S107 R2, AC13: every Text Mesh field is optional. The defaults are not written, so a component
+// saved before a field existed (or `textmesh: {}`) reads as the defaults. A non-default value of
+// each field round-trips, and Sort Priority is clamped to -100..100 on load
+TEST(StreamComponent, TextMeshRoundTrips){
+    TextMeshComponent defaults{};
+    const YAML::Node plain = reflect::encodeValue(ComponentType::TextMeshComponent, &defaults);
+    for (const char* key : {"pixelsPerUnit", "width", "height", "sortPriority", "receiveFog"})
+        EXPECT_FALSE(plain[key]) << key << ": the default is not written";
+
+    const TextMeshComponent empty = reflect::decodeValue<TextMeshComponent>(ComponentType::TextMeshComponent, YAML::Load("{}"));
+    EXPECT_TRUE(empty.enabled);
+    EXPECT_FLOAT_EQ(empty.pixelsPerUnit, 100.0f);
+    EXPECT_EQ(empty.width, 200u);
+    EXPECT_EQ(empty.height, 50u);
+    EXPECT_EQ(empty.sortPriority, 0);
+    EXPECT_TRUE(empty.receiveFog);
+
+    TextMeshComponent edited{};
+    edited.enabled = false;
+    edited.pixelsPerUnit = 50.0f;
+    edited.width = 320;
+    edited.height = 90;
+    edited.sortPriority = -7;
+    edited.receiveFog = false;
+    const TextMeshComponent decoded = streamComponentRoundTrip(ComponentType::TextMeshComponent, edited);
+    EXPECT_FALSE(decoded.enabled);
+    EXPECT_FLOAT_EQ(decoded.pixelsPerUnit, 50.0f);
+    EXPECT_EQ(decoded.width, 320u);
+    EXPECT_EQ(decoded.height, 90u);
+    EXPECT_EQ(decoded.sortPriority, -7);
+    EXPECT_FALSE(decoded.receiveFog);
+
+    const TextMeshComponent far = reflect::decodeValue<TextMeshComponent>(ComponentType::TextMeshComponent, YAML::Load("sortPriority: 500\n"));
+    EXPECT_EQ(far.sortPriority, 100);
     EXPECT_NO_ENGINE_ERRORS();
 }
 
