@@ -23,6 +23,7 @@
 #include "command/type/PropertyCmd.h"
 #include "command/type/SetAssetMetaCmd.h"
 #include "component/PointsComponent.h"
+#include "component/TextMeshComponent.h"
 #include "external/IconsFontAwesome6.h"
 #include "jobs/JobSystem.h"
 #include "material/MaterialChange.h"
@@ -342,6 +343,10 @@ namespace {
                     state.depthWrite = !points->isTransparent();
             }
         }
+        // a Text Mesh's Auto writes no depth, whatever its shader says (RenderSystem::loadUI, S107 R6)
+        if (cpType == editor::ComponentType::UIComponent && scene->isComponentRegistered<TextMeshComponent>() &&
+                scene->findComponent<TextMeshComponent>(entity))
+            state.depthWrite = false;
         return state;
     }
 
@@ -1790,6 +1795,8 @@ void editor::InspectorWindow::drawComponentStateRows(ComponentType cpType, Scene
     settings.enumEntries = &depthWriteEntries.entries;
     settings.help = cpType == ComponentType::PointsComponent ?
         "Whether it writes depth. Auto: the shader's @state, else on when opaque and off when Transparent (or when Auto Transparency finds alpha in the texture)." :
+        (cpType == ComponentType::UIComponent && scene->isComponentRegistered<TextMeshComponent>() && scene->findComponent<TextMeshComponent>(entities[0])) ?
+        "Whether it writes depth. Auto: off, so the objects behind its glyph boxes show (a Text Mesh)." :
         "Whether it writes depth. Auto: the shader's @state, else on.";
     propertyRow(RowPropertyType::Enum, cpType, "depthWrite", "Depth Write", sceneProject, entities, settings);
 
