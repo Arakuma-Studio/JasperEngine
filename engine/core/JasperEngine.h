@@ -110,6 +110,7 @@
 #include "component/AnimationPlayerComponent.h"
 #include "component/VertexAnimatorComponent.h"
 #include "component/TextEffectComponent.h"
+#include "component/TextMeshComponent.h"
 #include "object/ui/TextEffect.h"
 #include "util/CanvasScaler.h"
 #include "util/CanvasScalerRef.h"

@@ -95,8 +95,15 @@ they do not know. A Linux desktop `crash.txt` then has `threads: <count>` and pe
 asked `syscall: <nr> <args> <sp> <pc>` (or `running`): grouping and the editor's signature read
 the crash's frames only (up to `threads:`), `symbolicate.py` names the other threads' frames too
 (`--json`: `threads`). A hang report has `stalled_ms, threshold_ms, phase, busy_scopes, time_utc,
-time_since_start_ms, frame, last_frame_ms, play_state, scene, lua` (in a Lua phase), `stack`, and
-what each job thread runs.
+time_since_start_ms, frame, last_frame_ms, play_state, scene, lua` (in a Lua phase),
+`main_thread_cpu_ms` (the main thread's CPU time since its last beat, and whether that is computing
+or waiting), on Linux `main_thread` (its state, kernel wait and whether it masks the capture signal),
+`main_thread_syscall` and `main_thread_pc` (where it waits in the kernel, read from `/proc` without
+its help), `stack`, and what each job thread runs (the main thread: `no job`). The editor frame
+names its phases (`Frame Start`, `Scene Views`, `Main-Thread Tasks`, `Editor UI`, `Editor Render`,
+`Present/Wait`), so a stall outside every busy scope still has one. A stack capture the main thread
+does not answer in 250 ms is withdrawn and tried again on a later report (1, 2, 4 ... 16 reports
+apart while they keep timing out), never turned off for the session.
 
 **Sessions.** Each run writes `sessions/<pid>.json` and removes it on a clean exit. At the next
 start, a marker whose process is gone means that session ended abnormally: with `crash.txt` it

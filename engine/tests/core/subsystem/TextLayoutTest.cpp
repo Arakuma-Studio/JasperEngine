@@ -6,11 +6,13 @@
 // leaves its lines where they are inside the box; its size is known right after setText (Text:width
 // lays it out on demand, once); and the em font size scales by the em square as CSS does; Auto Size
 // keeps a line inside its fixed box in either unit and shrinks a long word before breaking it (#1135);
-// a box with no RectTransform lays a text out as its RectTransform does (S107). No GPU: UISystem lays the glyphs out on the CPU (the built-in Roboto and pixel font).
+// a box with no RectTransform lays a text out as its RectTransform does, and a Text Mesh lays its
+// text out y up in its own box, at the world raster, its bounds in metres (S107). No GPU: UISystem lays the glyphs out on the CPU (the built-in Roboto and pixel font).
 
 #include "Scene.h"
 #include "component/RectTransformComponent.h"
 #include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/Transform.h"
 #include "component/UIComponent.h"
 #include "object/Camera.h"
@@ -530,6 +532,138 @@ TEST(TextLayoutTest, BoxLayoutMatchesRectTransformLayout){
         ASSERT_TRUE(system->createOrUpdateText(bxText, bxUi, box));
         expectSameLayout(rtText, rtUi, layout, bxText, bxUi, box);
     }
+}
+
+namespace {
+
+    // S107: a Text Mesh, as a scene or a script makes one (no RectTransform)
+    Entity makeTextMesh(Scene& scene, const std::string& content, unsigned int fontSize){
+        const Entity entity = scene.createEntity();
+        scene.addComponent<Transform>(entity, {});
+        scene.addComponent<UIComponent>(entity, {});
+        TextComponent text;
+        text.text = content;
+        text.fontSize = fontSize;
+        scene.addComponent<TextComponent>(entity, text);
+        scene.addComponent<TextMeshComponent>(entity, {});
+        return entity;
+    }
+
+    float glyphHeight(UIComponent& ui){
+        Attribute* positions = ui.buffer.getAttribute(AttributeType::POSITION);
+        float low = FLT_MAX, high = -FLT_MAX;
+        for (unsigned int i = 0; positions && i < positions->getCount(); i++){
+            const Vector3 v = ui.buffer.getVector3(positions, i);
+            low = std::min(low, v.y);
+            high = std::max(high, v.y);
+        }
+        return high - low;
+    }
+
+}
+
+// S107 R3 (AC2): the glyphs stay in text units, the bounds are in metres at 1 / Pixels Per Unit,
+// and a new Pixels Per Unit rescales them without laying the text out again; the Text Mesh's own
+// box is the fixed width
+TEST(TextLayoutTest, TextMeshBoundsAreInMetres){
+    Scene scene;
+    Camera camera(&scene);
+    camera.setType(CameraType::CAMERA_PERSPECTIVE);
+    camera.activate();
+    UISystem* system = scene.getSystem<UISystem>().get();
+    const Entity entity = makeTextMesh(scene, "Hg", 20);
+    system->update(0);
+
+    TextComponent& text = scene.getComponent<TextComponent>(entity);
+    UIComponent& ui = scene.getComponent<UIComponent>(entity);
+    TextMeshComponent& textMesh = scene.getComponent<TextMeshComponent>(entity);
+    ASSERT_TRUE(text.loaded);
+    ASSERT_GT(ui.buffer.getCount(), 0u);
+    EXPECT_FALSE(scene.findComponent<RectTransformComponent>(entity));
+    const float textUnits = glyphHeight(ui);
+    ASSERT_GT(textUnits, 10.0f);
+    EXPECT_NEAR(ui.aabb.getMaximum().y - ui.aabb.getMinimum().y, textUnits / 100.0f, 1e-4f);
+    EXPECT_GT(textMesh.layoutWidth, 0u) << "the content's width";
+
+    const unsigned long builds = text.buildCount;
+    textMesh.pixelsPerUnit = 50.0f;
+    system->update(0);
+    EXPECT_EQ(text.buildCount, builds) << "a new scale is not a new layout";
+    EXPECT_NEAR(ui.aabb.getMaximum().y - ui.aabb.getMinimum().y, textUnits / 50.0f, 1e-4f);
+    // an unset or broken value reads as 100
+    textMesh.pixelsPerUnit = 0.0f;
+    system->update(0);
+    EXPECT_NEAR(ui.aabb.getMaximum().y - ui.aabb.getMinimum().y, textUnits / 100.0f, 1e-4f);
+
+    // a fixed width is the Text Mesh's box: the text wraps and aligns in it
+    text.text = "Margherita tomato mozzarella basil";
+    text.fixedWidth = true;
+    text.multiline = true;
+    text.needUpdateText = true;
+    textMesh.width = 120;
+    system->update(0);
+    EXPECT_EQ(textMesh.layoutWidth, 120u);
+    uint32_t lines = 0;
+    for (const TextGlyphInfo& glyph : text.glyphInfo)
+        lines = std::max(lines, glyph.line + 1);
+    EXPECT_GT(lines, 1u) << "it wraps in 120 text units";
+}
+
+// S107 R4 (AC3): a Text Mesh's glyphs are a distance field rastered at 48 px whatever its Font
+// Size and the Canvas Scaler; a UI Text of the same size keeps the canvas raster and its bitmap
+TEST(TextLayoutTest, TextMeshRasterIgnoresTheCanvas){
+    Scene scene;
+    Camera camera(&scene);
+    camera.setType(CameraType::CAMERA_PERSPECTIVE);
+    camera.activate();
+    UISystem* system = scene.getSystem<UISystem>().get();
+    const Entity entity = makeTextMesh(scene, "Hg", 20);
+    system->update(0);
+    TextComponent& text = scene.getComponent<TextComponent>(entity);
+    ASSERT_TRUE(text.worldRaster);
+    EXPECT_TRUE(scene.getComponent<UIComponent>(entity).textSdf);
+    EXPECT_FLOAT_EQ(text.rasterScale * 20.0f, TEXT_MESH_RASTER_SIZE);
+    EXPECT_GE(text.sdfPadding, 8);
+
+    const STBTextOptions plain = system->getTextOptions(text, 1.0f);
+    const STBTextOptions scaled = system->getTextOptions(text, 2.5f);
+    EXPECT_EQ(system->getFontId(text, plain), system->getFontId(text, scaled));
+    text.fontSize = 96;
+    EXPECT_FLOAT_EQ(system->getTextOptions(text, 2.5f).rasterScale * 96.0f, TEXT_MESH_RASTER_SIZE);
+    // an outline wider than the padding grows it, in steps of 4
+    text.fontSize = 20;
+    text.outlineWidth = 10.0f;
+    EXPECT_GT(system->getTextOptions(text, 1.0f).sdfPadding, 8);
+
+    TextLayoutScene ui(CameraType::CAMERA_PERSPECTIVE, "Hg", 20);
+    ASSERT_TRUE(ui.text->updateLayout());
+    EXPECT_FALSE(ui.component().worldRaster);
+    EXPECT_EQ(ui.component().sdfPadding, 0) << "a plain UI Text keeps its bitmap atlas";
+    EXPECT_FLOAT_EQ(system->getTextOptions(ui.component(), 2.0f).rasterScale, 2.0f);
+}
+
+// S107 R3: a Text Mesh lays out y up under a UI camera too; without its Text Mesh the Text goes back
+// to the canvas raster and the camera's flip
+TEST(TextLayoutTest, TextMeshIsYUpUnderAUICamera){
+    Scene scene;
+    Camera camera(&scene);
+    camera.setType(CameraType::CAMERA_UI);
+    camera.activate();
+    UISystem* system = scene.getSystem<UISystem>().get();
+    const Entity entity = makeTextMesh(scene, "Hg", 20);
+    system->update(0);
+    UIComponent& ui = scene.getComponent<UIComponent>(entity);
+    TextComponent& text = scene.getComponent<TextComponent>(entity);
+    EXPECT_TRUE(ui.flipY) << "y up, as under a world camera";
+    EXPECT_FALSE(ui.automaticFlipY);
+    // Bottom puts the box above the origin, y up; the capitals go up from the baseline
+    EXPECT_GT(text.stbtext->getCapHeight(), 0.0f);
+    EXPECT_FLOAT_EQ(text.boxMin.y, 0.0f);
+
+    scene.removeComponent<TextMeshComponent>(entity);
+    EXPECT_FALSE(text.worldRaster);
+    EXPECT_TRUE(ui.automaticFlipY);
+    EXPECT_TRUE(text.needUpdateText);
 }
 
 }  // namespace subsystem_TextLayoutTest_cpp

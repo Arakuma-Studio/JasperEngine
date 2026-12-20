@@ -33,6 +33,7 @@
 #include "component/ScrollbarComponent.h"
 #include "component/PointsComponent.h"
 #include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
 #include "Input.h"
 #include "Stream.h"
 #include "Catalog.h"
@@ -204,6 +205,32 @@ TEST_F(CanvasGroupTest, AlphaMultipliesDownTheChain){
 
     // the on-demand walk agrees
     EXPECT_FLOAT_EQ(ui()->getCanvasGroupState(grandchild).alpha, 0.5f);
+}
+
+// S107 D1a T5: a Text Mesh under a group is a renderer in the world, which the group leaves alone
+// (as Unity's Canvas Group does a MeshRenderer): full alpha, no group, while a UI sibling fades
+TEST_F(CanvasGroupTest, TextMeshIgnoresCanvasGroups){
+    Entity root = container(NULL_ENTITY);
+    addGroup(root, 0.5f);
+    Entity sibling = image(root, 0, 0, 10, 10);
+    const Entity textMesh = scene.createEntity();
+    scene.addComponent<Transform>(textMesh, Transform());
+    scene.addComponent<UIComponent>(textMesh, UIComponent());
+    scene.addComponent<TextComponent>(textMesh, TextComponent());
+    scene.addComponent<TextMeshComponent>(textMesh, TextMeshComponent());
+    scene.addEntityChild(root, textMesh, false);
+    ui()->syncCanvasGroups();
+
+    EXPECT_FLOAT_EQ(uic(sibling).groupAlpha, 0.5f);
+    EXPECT_FLOAT_EQ(uic(textMesh).groupAlpha, 1.0f);
+    EXPECT_FLOAT_EQ(uic(textMesh).groupLayerAlpha, 1.0f);
+    EXPECT_EQ(uic(textMesh).groupEntity, NULL_ENTITY);
+
+    // a change of the group's alpha (its subtree pass) leaves it alone too
+    group(root).alpha = 0.25f;
+    ui()->syncCanvasGroups();
+    EXPECT_FLOAT_EQ(uic(sibling).groupAlpha, 0.25f);
+    EXPECT_FLOAT_EQ(uic(textMesh).groupAlpha, 1.0f);
 }
 
 // ---- 2. ignoreParentGroups

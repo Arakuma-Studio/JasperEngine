@@ -876,7 +876,9 @@ namespace jasperengine{
 			// a World Space UI Document's quad (S93 R36, UIDocumentSystem::drawWorldDocument)
 			UI_DOCUMENT,
 			// a Visual Effect instance, its layers drawn by its owner at its turn (vfx/VfxRender.h)
-			VFX
+			VFX,
+			// a Text Mesh (S107): its UIComponent drawn at 1 / Pixels Per Unit (drawTextMesh)
+			TEXT
 		};
 
 		// which of the LOD cross-fade's draws a pass makes (spec S54 R6-R8)
@@ -4270,7 +4272,11 @@ namespace jasperengine{
 		bool lendsTransparentFluid(Entity entity, const Submesh& submesh) const;
 		// textureOverride: shown instead of the UI's texture (a FluidSimulation's MATERIAL output)
 		// inCanvasLayer: drawn into a FLATTEN Canvas Group layer (its alpha relative to the layer)
-		bool drawUI(UIComponent& ui, Transform& transform, PipelineType pipType, TextureRender* textureOverride = nullptr, bool inCanvasLayer = false);
+		// mvp: the matrix to draw with instead of the object's (a Text Mesh's, scaled to metres)
+		bool drawUI(UIComponent& ui, Transform& transform, PipelineType pipType, TextureRender* textureOverride = nullptr, bool inCanvasLayer = false,
+		            const Matrix4* mvp = nullptr);
+		// S107: a Text Mesh's text, its object matrix scaled by 1 / Pixels Per Unit
+		bool drawTextMesh(Entity entity, Transform& transform, PipelineType pipType);
 		void destroyUI(Entity entity, UIComponent& ui);
 
 		bool drawPoints(Entity entity, PointsComponent& points, Transform& transform, CameraComponent& camera, Transform& camTransform, PipelineType pipType);
@@ -4422,6 +4428,9 @@ namespace jasperengine{
 			uint64_t targetsCreated = 0;    // layer targets created or resized since the scene started
 		};
 		const CanvasGroupRenderStats& getCanvasGroupRenderStats() const { return lastCanvasGroupRenderStats; }
+		// S107: the Text Meshes the last frame's camera passes queued with the transparent objects or
+		// drew in place (0 in a scene without one: no queue entry, no draw)
+		uint32_t getTextMeshesQueued() const { return lastTextMeshesQueued; }
 
 		// #571: composites the screen documents of a scene in UIRenderMode::OVERLAY_ABOVE_LAYERS over the
 		// view its frame drew, in a pass of their own; the engine calls it once every scene of the
@@ -4547,6 +4556,8 @@ namespace jasperengine{
 		void applyInstanceSlotsZeroed(ObjectRender& render, Submesh& submesh);
 
 		CanvasGroupRenderStats canvasGroupRenderStats;
+		uint32_t textMeshesQueued = 0;
+		uint32_t lastTextMeshesQueued = 0;
 		CanvasGroupRenderStats lastCanvasGroupRenderStats;
 
 	public:

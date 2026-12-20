@@ -90,6 +90,7 @@
 #include "component/SpriteAnimationComponent.h"
 #include "component/TextComponent.h"
 #include "component/TextEffectComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/TrailRendererComponent.h"
 #include "component/TranslateTracksComponent.h"
 #include "component/TweenComponent.h"
@@ -1768,6 +1769,7 @@ void copyComponents(EntityRegistry* source, Entity sourceEntity, Scene* target, 
     copyComponent<CameraShakerComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<CameraFollowComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<TextEffectComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<TextMeshComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<VideoPlayerComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<ScriptComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
 }

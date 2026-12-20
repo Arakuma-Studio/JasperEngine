@@ -11,6 +11,10 @@
 
 #include "Scene.h"
 #include "component/MeshComponent.h"
+#include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
+#include "component/Transform.h"
+#include "component/UIComponent.h"
 #include "object/Camera.h"
 #include "object/Primitive.h"
 #include "object/PixelPerfectCamera.h"
@@ -76,6 +80,28 @@ namespace {
         }
     };
 
+}
+
+// S107 D1a T7: a Text Mesh draws its vector font from a distance field, outline or not: a closed
+// scene with one ships the 'Ftx' + 'Sdf' UI variant; the same plain Text in a canvas does not
+TEST_F(ShaderVariantTest, TextMeshShipsItsDistanceFieldVariant){
+    const uint64_t sdf = ShaderPool::getUIProperties(false, true, false, false, true);
+    auto keysWith = [this](bool textMesh){
+        Scene scene;
+        const Entity entity = scene.createEntity();
+        scene.addComponent<Transform>(entity, Transform());
+        scene.addComponent<UIComponent>(entity, UIComponent());
+        TextComponent text;
+        text.text = "Sign";
+        scene.addComponent<TextComponent>(entity, text);
+        if (textMesh)
+            scene.addComponent<TextMeshComponent>(entity, TextMeshComponent());
+        return collect(scene, false);
+    };
+    const std::set<ShaderKey> world = keysWith(true);
+    EXPECT_TRUE(world.count(ShaderPool::getShaderKey(ShaderType::UI, sdf))) << names(world);
+    const std::set<ShaderKey> canvas = keysWith(false);
+    EXPECT_FALSE(canvas.count(ShaderPool::getShaderKey(ShaderType::UI, sdf))) << names(canvas);
 }
 
 TEST_F(ShaderVariantTest, S52BitsOnlyWhenUsed){

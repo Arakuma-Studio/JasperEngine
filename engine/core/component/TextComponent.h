@@ -141,6 +141,9 @@ namespace jasperengine{
         uint64_t localizationGeneration = 0;
         // runtime: UISystem's Default Font generation the text was last checked at (#984)
         uint64_t defaultFontGeneration = 0;
+        // runtime: drawn by a Text Mesh (S107): a distance-field atlas at a fixed raster size,
+        // whatever the Canvas Scaler and the view (UISystem::getTextOptions)
+        bool worldRaster = false;
         // runtime: in a scene that is not running (the editor's Edit mode) the key's message is drawn
         // from here, so `text` keeps what a save writes (game-ui-localization.md R13, D-15); "" none
         std::string localizedPreview;

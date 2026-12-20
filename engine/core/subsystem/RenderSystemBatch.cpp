@@ -16,6 +16,7 @@
 #include "Engine.h"
 #include "Log.h"
 #include "component/ImageComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/Transform.h"
 #include "component/TerrainComponent.h"
 #include "pool/ShaderPool.h"
@@ -432,6 +433,8 @@ BatchBreak RenderSystem::getBatchEligibility(Entity entity){
         return BatchBreak::INELIGIBLE_GEOMETRY;
     if (signature.test(scene->getComponentId<MeshComponent>()))
         return meshBatchForm(entity, signature, scene->getComponent<MeshComponent>(entity), *transform, PIP_DEFAULT, false);
+    if (signature.test(scene->getComponentId<TextMeshComponent>()))
+        return BatchBreak::INELIGIBLE_TEXT_MESH;
     if (signature.test(scene->getComponentId<UIComponent>()))
         return uiBatchForm(scene->getComponent<UIComponent>(entity), nullptr, transform);
     return BatchBreak::INELIGIBLE_GEOMETRY;
