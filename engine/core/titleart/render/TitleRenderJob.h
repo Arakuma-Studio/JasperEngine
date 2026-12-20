@@ -175,6 +175,8 @@ namespace jasperengine::titleart {
         uint32_t passesTotal() const { return passCount; }
         // the next step's estimate in us, the model's prediction when there is one (0 when done)
         uint32_t nextStepCostUs() const;
+        // the next step's label ("" when done): what a job that stopped running steps waits on
+        const std::string& nextStepLabel() const;
         // cuts the remaining splittable GPU steps estimated (predicted, with a model) above maxUs into
         // scissor tiles >= 256 x 256
         void splitOversizedSteps(uint32_t maxUs);

@@ -10,6 +10,7 @@
 #include "JobsTestUtil.h"
 
 #include <gtest/gtest.h>
+#include <gtest/gtest-spi.h>
 
 #include <atomic>
 #include <cstring>
@@ -272,6 +273,22 @@ TEST(JobsGate, SingleSlotDrainReturnsAfterItsMarkerEnds){
         EXPECT_TRUE(markerRan) << "no Background job named background-marker ended";
         EXPECT_TRUE(endedBeforeReturn) << "drain(" << (kind == GateClass::Heavy ? "Heavy" : "Default")
                                        << ") returned with its marker still running";
+    }
+}
+
+TEST(JobsGate, SingleSlotDrainFailsNamingAMarkerNeverAdmitted){
+    // issue #1316: a job that keeps the only Background slot left drain() waiting for its
+    // marker until CI cancelled the job, naming no test. Its guard (minutes by default) fails it
+    JobSystem& system = jobs::system();
+    ASSERT_GT(system.getWorkerCount(), 0) << "the slot is held by a job on a worker";
+    for (const GateClass kind : {GateClass::Default, GateClass::Heavy}){
+        testsupport::SingleBackgroundSlot background;
+        testsupport::WorkerBlocker holder(system, Lane::Background);
+        bool drained = true;
+        EXPECT_NONFATAL_FAILURE(drained = background.drain(kind, 0.2), "its last marker was never admitted");
+        EXPECT_FALSE(drained);
+        holder.unblock();
+        EXPECT_TRUE(background.drain(kind)) << "the slot once free drains, the expired marker gone";
     }
 }
 
