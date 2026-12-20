@@ -27,13 +27,16 @@
 #include <signal.h>
 #endif
 
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -351,6 +354,52 @@ TEST(HangWatchdog, ReportsJobOccupancy) {
     const std::string& text = reports[0].text;
     EXPECT_NE(text.find("occupancy job A for "), std::string::npos) << text;
     EXPECT_NE(text.find("occupancy job B for "), std::string::npos) << text;
+}
+
+// #1394: the main thread took its job slot on its first job, so a stall in the editor's first
+// frames, after Engine::systemInit marked it but before any job, was reported without a main
+// thread in the job list. A fresh thread is the main thread here: it touches the job system only
+// through markMainThread, and the watchdog polls from another thread, as its own thread does. The
+// binary's main() ran Engine::systemInit, so its thread is listed as a main thread too.
+TEST(HangWatchdog, MainThreadIsListedBeforeItsFirstJob) {
+    std::optional<ManualWatchdog> dog;
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool watched = false;
+    bool done = false;
+    std::thread mainThread([&]() {
+        jobs::markMainThread();
+        dog.emplace();
+        std::unique_lock<std::mutex> lock(mutex);
+        watched = true;
+        changed.notify_all();
+        changed.wait(lock, [&]() { return done; });
+    });
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        changed.wait(lock, [&]() { return watched; });
+    }
+    heartbeat();
+    dog->at(0);
+    dog->at(500);
+    const std::vector<HangReport> reports = dog->reportsSoFar();
+    dog.reset();
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        done = true;
+    }
+    changed.notify_all();
+    mainThread.join();
+    ASSERT_EQ(reports.size(), 1u);
+    std::vector<jobs::ThreadOccupancy> threads(64);
+    threads.resize(jobs::snapshotOccupancy(threads.data(), threads.size()));
+    const auto others = std::count_if(threads.begin(), threads.end(),
+        [](const jobs::ThreadOccupancy& thread) { return thread.kind == jobs::ThreadKind::Main; });
+    const std::string& text = reports[0].text;
+    const std::string line = "je-main (main): no job";
+    std::ptrdiff_t listed = 0;
+    for (size_t at = text.find(line); at != std::string::npos; at = text.find(line, at + 1)) listed++;
+    EXPECT_EQ(listed, others + 1) << text;
 }
 
 TEST(HangWatchdog, LuaPhaseIsLocatedAndInterrupted) {
