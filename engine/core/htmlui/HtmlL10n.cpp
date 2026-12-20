@@ -188,6 +188,10 @@ void HtmlL10n::install() {
     State& s = state();
     if (s.installed) return;
     Rml::RegisterPlugin(&s.plugin);
+    // a manifest set before RmlUi came up (a cold start: the game's manifest and the device's language
+    // come first) told no listener: its faces are registered now, before any document is made, so
+    // the documents need no second pass. A later manifest or change reaches the listener.
+    if (Localization::isActive()) registerLanguageFonts();
     s.listener = Localization::addListener([](const std::string&) { translateAll(); });
     s.scanner = Localization::addScanner([](Localization::ScanReport& report) {
         std::unordered_set<Rml::ElementDocument*> documents;

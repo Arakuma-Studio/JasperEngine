@@ -4,13 +4,16 @@
 // Keyed HTML UI (docs/specs/game-ui-localization.md R11, R12, R20, AC7, AC12): data-l10n-id and
 // data-l10n-attr-* translated on load and again in place on a language change, the root's
 // language and direction, inserted markup translated as it is made, elements with children left
-// as written, documents without keys untouched, and the literal-text scan.
+// as written, documents without keys untouched, the literal-text scan, and the language's fonts
+// (localization.fonts, R14) of a language chosen before RmlUi starts.
 
 #include "TestDocumentCommon.h"
 
 #include "htmlui/HtmlL10n.h"
 #include "localization/Localization.h"
 #include "localization/StringTableRuntime.h"
+#include "htmlui/RmlFontEngine.h"
+#include "util/FontRegistry.h"
 #include "util/TitleArtLanguage.h"
 #include "component/UIDocumentComponent.h"
 #include "object/ui/UIDataModel.h"
@@ -58,6 +61,8 @@ namespace {
                     entries = {{"menu.play", "Spielen"}, {"shop.coins", "{count, plural, one {# Münze} other {# Münzen}}"}, {"search.hint", "Suchen"}};
                 } else if (path == "ui.ar.mem") {
                     entries = {{"menu.play", "\xD8\xA7\xD9\x84\xD8\xB9\xD8\xA8"}};
+                } else if (path == "ui.ja.mem") {
+                    entries = {{"menu.play", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E"}};     // 日本語
                 }
                 return l10n::StringTable::fromEntries(language, entries);
             });
@@ -233,4 +238,41 @@ TEST_F(HtmlL10nTest, EveryDataModelOfAContextUsesTheTransform){
     // call is a warning, which a Debug RmlUi (the sanitizer builds) also logs as an RMLUI_ERROR
     EXPECT_EQ(TestSystem::get().countLogs(D_LOG_WARN, "Failed to execute transform function"), 0u);
     EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
+}
+
+// #1405: a cold start with the language already chosen (the device's, before the first UI Document
+// starts RmlUi) told HtmlL10n of no change, so localization.fonts were never the font registry's
+// language faces: the Japanese text was in no face of its chain. A later manifest takes them away.
+TEST_F(HtmlL10nTest, LanguageFontsOfALanguageChosenBeforeTheFirstDocument){
+    ASSERT_FALSE(HtmlUI::isInitialized()) << "the cold start: RmlUi comes up after the language is chosen";
+    const std::string japaneseFont = std::string(JASPER_HTMLUI_TEST_SOURCE_DIR) + "/../core/titleart/fonts/ZenKakuGothicNew-Black.ttf";
+    LocalizationManifest manifest = Localization::getManifest();
+    manifest.languages.push_back("ja");
+    manifest.fonts["ja"] = {japaneseFont};
+    manifest.namespaces[0].files["ja"] = "ui.ja.mem";
+    Localization::setManifest(manifest);
+    ASSERT_TRUE(Localization::setLanguage("ja"));
+    ASSERT_EQ(Localization::getLanguage(), "ja");
+
+    // (an element gets a face only under a font-family)
+    std::ofstream(dir / "title.rml", std::ios::binary)
+        << "<html><head><title>title</title><style>body { font-family: sans-serif; }</style></head><body>\n"
+           "<p id=\"play\" data-l10n-id=\"ui.menu.play\">Play</p>\n"
+           "</body></html>\n";
+    SceneFixture fixture;
+    Scene& scene = fixture.getScene();
+    UIDocument document = fixture.addDocument(path("title.rml"));
+    updateDocuments(scene);
+    Rml::ElementDocument* doc = documentSystem(scene).getDocument(document.getEntity());
+    ASSERT_NE(doc, nullptr);
+    Rml::Element* play = doc->GetElementById("play");
+    ASSERT_EQ(textOf(play), "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E");
+    EXPECT_EQ(FontRegistry::matchLanguage("ja"), "ja") << "localization.fonts are the registry's language faces";
+    const RmlFontEngine::FallbackGlyphs glyphs = HtmlUI::getFontEngine().fallbackGlyphsOf(play->GetFontFaceHandle(), textOf(play));
+    ASSERT_NE(glyphs.handle, 0u);
+    EXPECT_TRUE(glyphs.missing.empty()) << glyphs.missing.size() << " characters are in no face of the chain";
+
+    manifest.fonts.clear();
+    Localization::setManifest(manifest);
+    EXPECT_EQ(FontRegistry::matchLanguage("ja"), "") << "a manifest without the font takes its face away";
 }
