@@ -159,6 +159,28 @@ async def test_a_baked_animation_plays_in_the_exported_player(ed: Editor):
     ed.check(fraction <= MAX_FRACTION, f"t={t} without the compiler: {fraction:.4f} over tolerance at {offset} (worst {worst})")
 
 
+# frames a Play's draw counts may take to hold still: a pass of its first frames (a blit, an HTML UI
+# post pass, #1382) is not the cost the twins compare
+SETTLE_FRAMES = 120
+
+
+async def settled_stats(ed: Editor) -> dict:
+    """get_render_stats once two frames in a row report the same draw_calls and passes."""
+    last = now = await ed.call("get_render_stats")
+    seen = [(last["frame"], last["draw_calls"], last["passes"])]
+    for _ in range(SETTLE_FRAMES):
+        await ed.call("wait", frames=1)
+        now = await ed.call("get_render_stats")
+        if now["frame"] == last["frame"]:
+            continue
+        seen.append((now["frame"], now["draw_calls"], now["passes"]))
+        if now["drawn"] and (now["draw_calls"], now["passes"]) == (last["draw_calls"], last["passes"]):
+            print(f"draw counts held still (frame, draw_calls, passes): {seen}")
+            return now
+        last = now
+    ed.fail(f"the draw counts did not hold still in {SETTLE_FRAMES} frames {seen}: {last} then {now}")
+
+
 async def test_a_baked_title_costs_no_extra_draws(ed: Editor):
     """AC11's +0 draws: in Play, a Baked title draws as one Image draw, the same as a plain Image twin."""
     await ed.call("tool_groups", enable=["title_art"])
@@ -175,14 +197,14 @@ async def test_a_baked_title_costs_no_extra_draws(ed: Editor):
     await ed.call("save_scene", scene=sid)
     await ed.call("play", action="start", scene=sid)
     await ed.call("wait", frames=10)
-    twin = await ed.call("get_render_stats")
+    twin = await settled_stats(ed)
     await ed.call("play", action="stop")
     await ed.call("add_component", scene=sid, entity="Twin", component="titleart")
     await ed.call("set_properties", scene=sid, entity="Twin", values={"titleart": {"title": path, "playAutomatically": True}})
     await ed.call("save_scene", scene=sid)
     await ed.call("play", action="start", scene=sid)
     await ed.call("wait", frames=20)
-    title = await ed.call("get_render_stats")
+    title = await settled_stats(ed)
     await ed.call("play", action="stop")
     ed.check(twin.get("draw_calls", 0) > 0, f"the plain Image drew in Play: {twin}")
     ed.check_eq(title.get("draw_calls"), twin["draw_calls"], f"the Baked title draws like its Image twin: {title} vs {twin}")
