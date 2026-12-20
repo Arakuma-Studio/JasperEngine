@@ -4,7 +4,8 @@ the Shader Creation settings rows (AC16), a lobe toggle that never leaves an emp
 on the exact variant (AC6), the scene ready state waiting for creations (AC8), recording the
 warm-up list in Play and exporting it (AC9), and the Lua API (AC17). The GPU quirks of those
 decisions forced on draw the same image (docs/specs/release-performance-and-gpu-quirks.md AC21; on the
-NVIDIA lane, where no rule applies them)."""
+NVIDIA lane, where no rule applies them). A Scene view screenshot whose own frames start a creation
+waits for it (#1386)."""
 
 from __future__ import annotations
 
@@ -253,3 +254,31 @@ async def test_forced_gpu_quirks_draw_the_same_image(ed: Editor):
     same_path = {"gl_no_worker_context", "gl_no_compile_threads"} <= rule_quirks
     ed.check(largest <= (1 if same_path else 0),
              f"the forced quirks draw the same pixels: max channel difference {largest} (rules applied {sorted(rule_quirks)})")
+
+
+async def test_scene_shot_waits_for_creations_its_frames_start(ed: Editor):
+    """set_scene_camera's draw mode and its screenshot in one call, with every creation held 1.5 s
+    (JASPER_ASYNC_SHADERS_DELAY_MS): the Albedo variants are asked for by the frames the shot draws,
+    after its wait for idle creation began, and those frames draw Shaded until they are in. The
+    attached image is the Albedo frame drawn once they are (#1386: a shot read from frames drawn
+    while something was still being created)."""
+    await ball_scene(ed)
+    async with Editor(project=ed.project, label="held-creations", env={"JASPER_ASYNC_SHADERS_DELAY_MS": "1500"}) as other:
+        opened = await other.call("open_scene", scene="async_balls.scene")
+        sid = opened["scene"]["id"]
+        await other.call("select_scene", scene=sid)
+        display = {"show_grid_3d": False, "hide_light_icons": True, "hide_selection_outline": True, "draw_mode": "shaded"}
+        await other.call("set_scene_camera", scene=sid, position=[0, 0.5, 3.0], target=[0, 0, 0], display=display)
+        await idle(other)
+        shaded = await scene_shot(other)
+        r = await other.call_raw("set_scene_camera", {"scene": sid, "display": {**display, "draw_mode": "albedo"},
+                                                      "screenshot": True, "max_width": 256}, timeout=300)
+        other.check(not r.is_error and r.images, f"no screenshot attached: {r.text[:300]}")
+        attached = pngdiff.decode(r.images[0][0])
+        await idle(other)
+        albedo = await scene_shot(other)
+        same, _, _ = pngdiff.compare(albedo, shaded, 8, 0.01)
+        other.check(not same, "Albedo draws the ball otherwise than Shaded")
+        same, fraction, _ = pngdiff.compare(attached, albedo, 2, 0.001)
+        other.check(same, f"the attached screenshot is the Albedo frame, not the Shaded one drawn while its variants were "
+                          f"made: {fraction * 100:.2f}% of the pixels differ")

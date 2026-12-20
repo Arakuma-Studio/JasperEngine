@@ -5,8 +5,9 @@
 // R18a, R42-R44, R49; AC14, AC15, AC18-AC20, AC32, AC42): a job's members, time slicing equal to
 // a one-shot render, determinism across fresh ids, the cache cascade's pass counts with every
 // cached result equal to a fresh one, regions of interest and peak target memory, device loss,
-// render variants (overrides, kept splits, glyph cells), an idle renderer holding nothing, what
-// may move a cached node, a following generator's layer and an isolated layer's group.
+// render variants (overrides, kept splits, glyph cells), an idle renderer holding nothing, a live
+// job holding none of its evicted results, what may move a cached node, a following generator's
+// layer and an isolated layer's group.
 // The layers' text and geometry come from the tests' analytic provider (TitleRenderTestSupport.h).
 
 #include "TitleRenderTestEffects.h"
@@ -467,6 +468,24 @@ TEST_F(TitleArtRendererGpu, TrimIfIdleWaitsForALiveJob) {
     EXPECT_EQ(renderer->poolStats().targets, 0u);
     EXPECT_EQ(renderer->cacheEntries(), 0u);
     EXPECT_EQ(renderer->keptGpuBytes(), 0u);
+}
+
+TEST_F(TitleArtRendererGpu, ALiveJobHoldsNoResultTheCacheEvicted) {
+    // a job alive through other renders (a preview stepped a few ms a frame) kept every result it
+    // had handed to the node cache lent after the cache evicted it, so the pool filled up under
+    // the renders beside it (#1390): only its image may stay lent
+    RendererLimits limits;
+    limits.nodeCacheBytes = 1;      // the cache keeps its newest entry only
+    auto renderer = std::make_unique<TitleArtRenderer>(limits);
+    renderer->setContentProvider(std::make_shared<TestContent>());
+    std::unique_ptr<TitleRenderJob> job = renderer->begin(titleArtRendererRequestOf(classicDoc(640, 360)));
+    ASSERT_TRUE(job);
+    ASSERT_TRUE(runJob(*job));
+    ASSERT_TRUE(job->image().target);
+    const size_t image = targetBytes(job->image().target.key());
+    const size_t whileAlive = renderer->poolStats().bytesLive;
+    job.reset();
+    EXPECT_EQ(whileAlive - renderer->poolStats().bytesLive, image) << "lent while the job was alive: " << whileAlive << " bytes";
 }
 
 TEST_F(TitleArtRendererGpu, ClassicFixtureBudget) {
