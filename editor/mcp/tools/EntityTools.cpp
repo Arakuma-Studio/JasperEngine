@@ -1448,9 +1448,8 @@ void registerEntityTools(McpRegistry& registry) {
         tool.name = "create_entity";
         tool.title = "Create Entity";
         tool.description =
-            "GameObject > Create: parent, name, transform, components, values ({component: {property: value}} or "
-            "set_properties changes). empty: Transform; bare: nothing; model: a file; lattice: binds targets. id: kept "
-            "on rebuilds (1001+, free).";
+            "GameObject > Create. values: {component: {property: value}} or set_properties changes. empty: Transform; "
+            "bare: nothing; model: a file; lattice: binds targets. id: kept on rebuilds (1001+, free).";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"type", withDefault(stringEnum("", types), "empty")},

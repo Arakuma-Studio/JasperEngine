@@ -113,7 +113,7 @@ async def test_text_3d_makes_a_text_mesh(ed: Editor):
     ed.check(abs(got["world_size"][0] - 320 / 50) < 1e-3, f"get_entity's world_size follows the fixed box: {got.get('world_size')}")
     await ed.call("save_scene", scene=s["scene"])
     await ed.call("close_scene", scene=s["scene"], unsaved="discard")
-    opened = await ed.call("open_scene", path=s["path"])
+    opened = await ed.call("open_scene", scene=s["path"])
     s["scene"] = opened["scene"]["id"]
     got = await ed.call("get_entity", scene=s["scene"], entity="Card", components=["textmesh"])
     ed.check_eq([got["components"]["textmesh"][k] for k in ("pixelsPerUnit", "width", "sortPriority", "receiveFog")],
