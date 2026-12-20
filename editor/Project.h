@@ -100,6 +100,7 @@ namespace jasperengine::editor{
     class ProjectFileList;      // editor/project/ProjectFileList.h
     class ScriptBreakpoints;    // editor/util/ScriptBreakpoints.h
     struct BakedPrefab;
+    struct DocumentFile;        // editor/DocumentFile.h
     namespace vcs {
         class VcsService;
         class SceneDiffTracker;
@@ -1814,15 +1815,17 @@ namespace jasperengine::editor{
         // a scratch scene: what a build cooks, nothing the editor's drawing or loading made in it.
         // False (with why) when it cannot be written: a save that would lose a GameObject.
         bool withAuthoredScene(SceneProject* source, const std::function<void(SceneProject& authored)>& body, std::string& error);
-        void writeCookedPrefabs();
+        // `baked`: the build's prefabs baked already (the cook pass's, one a frame), the rest baked now
+        void writeCookedPrefabs(const std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>>* baked = nullptr);
         void clearCookedScene(uint32_t sceneId);
         bool hasCookedScene(uint32_t sceneId) const;
         bool hasMissingCookedScenes() const;
         // Every scene without its cooked file, now (the script build's need); the pass a frame runs
         // (updateGeneratedSources) ends here first
         void writeMissingCookedScenes();
-        // One scene without its cooked file (it could not be cooked: false)
-        bool cookMissingScene(SceneProject& sceneProject);
+        // One scene without its cooked file (it could not be cooked: false); a closed one from its
+        // file as `read` read it (the cook pass's job), else as read now
+        bool cookMissingScene(SceneProject& sceneProject, const jobs::Task<DocumentFile>* read = nullptr);
         // The cook pass updateGeneratedSources runs a scene a frame (#515: one frame cooked every
         // scene and, after each, every prefab), the open and selected scenes first, then the build's
         struct CookPass {
@@ -1831,12 +1834,25 @@ namespace jasperengine::editor{
             size_t next = 0;
             bool cookedAny = false;
             bool active = false;
-            std::vector<std::filesystem::path> prefabs;   // the build's, loaded ahead of their cook
+            // the next closed scene's file read, parsed and migrated on a Background job (it reads
+            // nothing of the editor), then decoded and cooked here: what `readScene` was at `readFile`
+            jobs::Task<DocumentFile> read;
+            uint32_t readScene = 0;
+            std::filesystem::path readFile;
+            std::vector<std::filesystem::path> prefabs;   // the build's, baked one a frame or more
             size_t nextPrefab = 0;
             bool prefabsListed = false;
+            std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>> baked;
+            // cookedPrefabWrites when the bakes began: a cook of the prefabs since (a prefab saved)
+            // makes them stale, and they are baked again
+            uint64_t bakedSince = 0;
         };
         CookPass cookPass;
         uint64_t cookPassCounter = 0;
+        // writeCookedPrefabs calls so far
+        uint64_t cookedPrefabWrites = 0;
+        // the read of the queue's next closed scene, started when none is in flight for it
+        void readNextCookScene();
         void startCookPass();
         void stepCookPass(double budgetMs);
         // main.cpp, CMakeLists.txt, scene_scripts.cpp and the cache's game.json
@@ -3980,6 +3996,8 @@ namespace jasperengine::editor{
         // (every layer applied, like the editor's instances), its GameObjects in
         // member order (BakedPrefab, cook/SceneCooker.h)
         std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>> bakePrefabsForExport();
+        // one of them (loaded already), as bakePrefabsForExport bakes each
+        std::shared_ptr<BakedPrefab> bakePrefabForExport(const std::filesystem::path& path);
 
         //=== Prefab Mode (editor/PrefabStage.cpp, PREFABS.md section 16) ===
 
