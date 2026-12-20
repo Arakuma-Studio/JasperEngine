@@ -559,6 +559,8 @@ editor::Project::~Project(){
     playStopTask.wait();
     sceneSaveTask.wait();
     shaderListWrite.wait();
+    // the cook pass's prefab bakes hold scenes: they go while the engine runs, with the others
+    cookPass = CookPass();
     // its scenes and their renders are its own: they go with it while the engine runs (the unit
     // tests' Projects). One destroyed after Engine::systemShutdown, the editor's (a static App's,
     // after the engine's own statics), leaves them to the process exit; a CLI command releases
@@ -5020,8 +5022,9 @@ editor::SceneProject* editor::Project::createRuntimeCloneFromNode(const ScenePro
     runtime->id = source->id;
     runtime->defaultCamera = createDefaultCamera(runtime->sceneType, runtime->scene);
     Stream::decodeSceneProjectEntities(playSnapshot ? nullptr : this, runtime.get(), sceneNode);
-    // clip references written before a rename point at the file by GUID (the play startup
-    // worker may run this: the database is only read)
+    // clip references written before a rename point at the file by GUID (the database is only
+    // read). On the main thread: the decode above builds the prefab instances in the project's
+    // prefab registry (importPrefab)
     resolveRegistryClipRefs(runtime->scene, false);
     pauseEngineScene(runtime->scene, true);
 
@@ -9643,11 +9646,13 @@ bool editor::Project::withAuthoredScene(SceneProject* source, const std::functio
     return copy != nullptr;
 }
 
-void editor::Project::writeCookedPrefabs() {
+void editor::Project::writeCookedPrefabs(const std::map<fs::path, std::shared_ptr<BakedPrefab>>* baked) {
+    // a cook pass's bakes made before this are stale now
+    cookedPrefabWrites++;
     safewrite::EditorInternal ownInternal(getProjectInternalPath());
     std::vector<cook::CookedFileBytes> files;
     std::vector<cook::CookedPrefabInfo> prefabs;
-    cook::SceneCooker::cookPrefabs(this, files, prefabs);
+    cook::SceneCooker::cookPrefabs(this, files, prefabs, nullptr, baked);
     const fs::path dir = getCookedCacheDir();
     std::set<fs::path> written;
     for (const cook::CookedFileBytes& file : files) {
@@ -9694,7 +9699,7 @@ bool editor::Project::hasMissingCookedScenes() const {
     });
 }
 
-bool editor::Project::cookMissingScene(SceneProject& sceneProject) {
+bool editor::Project::cookMissingScene(SceneProject& sceneProject, const jobs::Task<DocumentFile>* read) {
     if (sceneProject.scene) {
         writeCookedScene(&sceneProject, 0, false);
         return true;
@@ -9702,7 +9707,8 @@ bool editor::Project::cookMissingScene(SceneProject& sceneProject) {
     std::unique_ptr<SceneProject> probe;
     bool cooked = false;
     try {
-        probe.reset(createRuntimeCloneFromSource(&sceneProject));
+        // (a read that failed throws its error here)
+        probe.reset(read ? createRuntimeCloneFromNode(&sceneProject, read->get().root) : createRuntimeCloneFromSource(&sceneProject));
         // decoded from its file just now: it is what the file holds, so the round trip through text
         // writeCookedScene makes of a loaded scene (withAuthoredScene) would decode it a second time
         safewrite::EditorInternal ownInternal(getProjectInternalPath());
@@ -9733,6 +9739,10 @@ void editor::Project::writeMissingCookedScenes() {
                   cookPass.queue.size() - cookPass.next);
     }
     cookPass.active = false;
+    // read again here: the pass's read and bakes may be stale by the time this runs
+    cookPass.read.cancel();
+    cookPass.read.reset();
+    cookPass.baked.clear();
     for (SceneProject& sceneProject : scenes) {
         if (hasCookedScene(sceneProject.id)) {
             continue;
@@ -9765,38 +9775,97 @@ void editor::Project::startCookPass() {
     cookPass.active = true;
 }
 
+void editor::Project::readNextCookScene() {
+    // the queue's first closed scene still to cook (a loaded one cooks from memory)
+    for (size_t i = cookPass.next; i < cookPass.queue.size(); i++) {
+        const SceneProject* sceneProject = getScene(cookPass.queue[i]);
+        if (!sceneProject || sceneProject->scene || sceneProject->filepath.empty() || hasCookedScene(sceneProject->id)) {
+            continue;
+        }
+        fs::path file = sceneProject->filepath;
+        if (file.is_relative()) {
+            file = getProjectPath() / file;
+        }
+        if (cookPass.read && cookPass.readScene == sceneProject->id && cookPass.readFile == file) {
+            return;
+        }
+        // a read for a scene that cooked another way meanwhile (a save, an open)
+        cookPass.read.cancel();
+        // the file alone (DocumentFiles::read: the bytes, the parse, the migrations): nothing of the
+        // editor, so the project may close under it
+        jobs::SubmitOptions options;
+        options.lane = jobs::Lane::Background;
+        options.name = "cook-read-scene";
+        cookPass.read = jobs::system().submit([file]() { return DocumentFiles::read(file, DocumentKind::Scene); }, options);
+        cookPass.readScene = sceneProject->id;
+        cookPass.readFile = file;
+        return;
+    }
+}
+
 void editor::Project::stepCookPass(double budgetMs) {
     const auto start = std::chrono::steady_clock::now();
-    // a scene a step at least, more while the frame's budget lasts
+    const auto spent = [&]() {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >= budgetMs;
+    };
+    // a scene a step, more while the frame's budget lasts; a closed one once a job has read its file
+    // (#1371: two thirds of a large scene's frame), the frame going on without it until then
     while (cookPass.next < cookPass.queue.size()) {
-        const uint32_t id = cookPass.queue[cookPass.next++];
+        const uint32_t id = cookPass.queue[cookPass.next];
         SceneProject* sceneProject = getScene(id);
         // (gone since, or cooked by a save meanwhile)
         if (sceneProject && !hasCookedScene(id)) {
-            cookPass.cookedAny = cookMissingScene(*sceneProject) || cookPass.cookedAny;
+            const bool fromFile = !sceneProject->scene && !sceneProject->filepath.empty();
+            if (fromFile) {
+                readNextCookScene();
+                if (!cookPass.read.isReady()) {
+                    return;
+                }
+            }
+            cookPass.cookedAny = cookMissingScene(*sceneProject, fromFile ? &cookPass.read : nullptr) || cookPass.cookedAny;
+            if (fromFile) {
+                cookPass.read.reset();
+            }
         }
-        if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >= budgetMs) {
+        cookPass.next++;
+        // the next one is read while this frame ends
+        readNextCookScene();
+        if (spent()) {
             return;
         }
     }
-    // every scene done: the build's prefabs loaded a few a frame (the cook below loads what is not
-    // loaded any more), then cooked once, then game.json and the build files
+    cookPass.read.reset();
+    // every scene done: the build's prefabs, each loaded (when it is not any more) and baked on
+    // this thread (importPrefab builds them in the project's prefab registry), one a step or more
+    // while the budget lasts; a cook of the prefabs since (a prefab saved) bakes them again. Then
+    // cooked from those bakes once, then game.json and the build files
     if (cookPass.cookedAny) {
         if (!cookPass.prefabsListed) {
             for (const PrefabSceneInfo& info : collectAllPrefabs()) cookPass.prefabs.push_back(info.prefabPath);
             cookPass.prefabsListed = true;
+            cookPass.bakedSince = cookedPrefabWrites;
+        }
+        if (cookPass.bakedSince != cookedPrefabWrites) {
+            cookPass.baked.clear();
+            cookPass.nextPrefab = 0;
+            cookPass.bakedSince = cookedPrefabWrites;
         }
         while (cookPass.nextPrefab < cookPass.prefabs.size()) {
-            loadPrefabAsset(cookPass.prefabs[cookPass.nextPrefab++]);
-            if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >= budgetMs) {
+            const fs::path path = cookPass.prefabs[cookPass.nextPrefab++];
+            const Prefab* loaded = loadPrefabAsset(path);
+            if (loaded && loaded->registry && loaded->root != NULL_ENTITY) {
+                cookPass.baked[path] = bakePrefabForExport(path);
+            }
+            if (spent()) {
                 return;
             }
         }
     }
     cookPass.active = false;
     if (cookPass.cookedAny) {
-        writeCookedPrefabs();
+        writeCookedPrefabs(&cookPass.baked);
     }
+    cookPass.baked.clear();
     configureGenerator();
 }
 
@@ -9896,8 +9965,9 @@ void editor::Project::updateGeneratedSources() {
         startCookPass();
     }
 
-    // a scene a frame (the editor stays responsive while a big project's scenes cook); a big scene's
-    // frame is still long: a stall in it is named (hang reports, get_editor_health), not "unknown"
+    // a scene a frame (the editor stays responsive while a big project's scenes cook), its file read
+    // ahead on a job; a big scene's decode is still a long frame: a stall in it is named (hang
+    // reports, get_editor_health), not "unknown"
     const diag::PhaseScope phase("Cooking scenes for the project's build");
     try {
         stepCookPass(COOK_PASS_FRAME_MS);

@@ -2089,9 +2089,6 @@ std::vector<editor::Prefab::EntityMember> editor::Project::instantiatePrefabBran
 
 std::map<std::filesystem::path, std::shared_ptr<editor::BakedPrefab>> editor::Project::bakePrefabsForExport() {
     std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>> baked;
-    // a scene id no project scene has: the scratch instances are dropped right after
-    static constexpr uint32_t bakeSceneId = 0xFFFFFF01u;
-
     std::vector<std::filesystem::path> paths;
     for (const auto& [path, prefab] : prefabAssets) {
         if (prefab.registry && prefab.root != NULL_ENTITY) {
@@ -2099,70 +2096,77 @@ std::map<std::filesystem::path, std::shared_ptr<editor::BakedPrefab>> editor::Pr
         }
     }
     for (const std::filesystem::path& path : paths) {
-        auto result = std::make_shared<BakedPrefab>();
-        result->scene = std::make_shared<Scene>();
-        Scene* scene = result->scene.get();
-
-        SceneProject scratch;
-        scratch.id = bakeSceneId;
-        scratch.name = "Prefab bake";
-        scratch.scene = scene;
-
-        const Entity root = scene->createUserEntity();
-        PrefabComponent link;
-        link.name = path.stem().string();
-        link.path = path.string();
-        link.guid = getPrefabGuid(path);
-        scene->addComponent<PrefabComponent>(root, link);
-        scratch.entities.push_back(root);
-        result->root = root;
-
-        try {
-            importPrefab(&scratch, &scratch.entities, path, root, false);
-        } catch (const std::exception& e) {
-            Out::error("Export of prefab %s: %s", path.string().c_str(), e.what());
-        }
-
-        // The slots: each prefab's members in registry order, then each nested prefab's
-        std::unordered_set<std::string> visiting;
-        std::function<void(const std::filesystem::path&, Entity)> walk = [&](const std::filesystem::path& prefabPath, Entity localRoot) {
-            auto it = prefabAssets.find(prefabPath);
-            if (it == prefabAssets.end() || !it->second.registry || !visiting.insert(prefabPath.string()).second) {
-                return;
-            }
-            Prefab& prefab = it->second;
-            const Prefab::Instance* instance = localRoot != NULL_ENTITY ? findInstanceAt(&scratch, localRoot, prefabPath) : nullptr;
-            std::vector<Entity> members;
-            for (Entity entity : prefab.registryEntities) {
-                if (entity != prefab.root) members.push_back(entity);
-            }
-            for (Entity registryEntity : members) {
-                result->slots.push_back(instance ? instance->getLocalEntity(registryEntity) : NULL_ENTITY);
-            }
-            // a variant: its base's GameObjects (the instance at the same root) come next
-            if (const PrefabComponent* base = prefab.getBaseComponent(); base && !base->path.empty()) {
-                walk(base->path, instance ? localRoot : NULL_ENTITY);
-            }
-            for (Entity registryEntity : members) {
-                const PrefabComponent* component = prefab.registry->findComponent<PrefabComponent>(registryEntity);
-                if (component && !component->path.empty()) {
-                    const Prefab::Instance* current = localRoot != NULL_ENTITY ? findInstanceAt(&scratch, localRoot, prefabPath) : nullptr;
-                    const Entity nestedLocal = current ? current->getLocalEntity(registryEntity) : NULL_ENTITY;
-                    walk(component->path, nestedLocal);
-                }
-            }
-            visiting.erase(prefabPath.string());
-        };
-        walk(path, findInstanceRootedAt(&scratch, root) ? root : NULL_ENTITY);
-        CameraTextureLink::resolve(scene);
-
-        // the scratch instances go; the scene goes with the bake
-        for (auto& [otherPath, other] : prefabAssets) {
-            other.instances.erase(bakeSceneId);
-        }
-        baked[path] = std::move(result);
+        baked[path] = bakePrefabForExport(path);
     }
     return baked;
+}
+
+std::shared_ptr<editor::BakedPrefab> editor::Project::bakePrefabForExport(const std::filesystem::path& path) {
+    // a scene id no project scene has: the scratch instances are dropped right after
+    static constexpr uint32_t bakeSceneId = 0xFFFFFF01u;
+
+    auto result = std::make_shared<BakedPrefab>();
+    result->scene = std::make_shared<Scene>();
+    Scene* scene = result->scene.get();
+
+    SceneProject scratch;
+    scratch.id = bakeSceneId;
+    scratch.name = "Prefab bake";
+    scratch.scene = scene;
+
+    const Entity root = scene->createUserEntity();
+    PrefabComponent link;
+    link.name = path.stem().string();
+    link.path = path.string();
+    link.guid = getPrefabGuid(path);
+    scene->addComponent<PrefabComponent>(root, link);
+    scratch.entities.push_back(root);
+    result->root = root;
+
+    try {
+        importPrefab(&scratch, &scratch.entities, path, root, false);
+    } catch (const std::exception& e) {
+        Out::error("Export of prefab %s: %s", path.string().c_str(), e.what());
+    }
+
+    // The slots: each prefab's members in registry order, then each nested prefab's
+    std::unordered_set<std::string> visiting;
+    std::function<void(const std::filesystem::path&, Entity)> walk = [&](const std::filesystem::path& prefabPath, Entity localRoot) {
+        auto it = prefabAssets.find(prefabPath);
+        if (it == prefabAssets.end() || !it->second.registry || !visiting.insert(prefabPath.string()).second) {
+            return;
+        }
+        Prefab& prefab = it->second;
+        const Prefab::Instance* instance = localRoot != NULL_ENTITY ? findInstanceAt(&scratch, localRoot, prefabPath) : nullptr;
+        std::vector<Entity> members;
+        for (Entity entity : prefab.registryEntities) {
+            if (entity != prefab.root) members.push_back(entity);
+        }
+        for (Entity registryEntity : members) {
+            result->slots.push_back(instance ? instance->getLocalEntity(registryEntity) : NULL_ENTITY);
+        }
+        // a variant: its base's GameObjects (the instance at the same root) come next
+        if (const PrefabComponent* base = prefab.getBaseComponent(); base && !base->path.empty()) {
+            walk(base->path, instance ? localRoot : NULL_ENTITY);
+        }
+        for (Entity registryEntity : members) {
+            const PrefabComponent* component = prefab.registry->findComponent<PrefabComponent>(registryEntity);
+            if (component && !component->path.empty()) {
+                const Prefab::Instance* current = localRoot != NULL_ENTITY ? findInstanceAt(&scratch, localRoot, prefabPath) : nullptr;
+                const Entity nestedLocal = current ? current->getLocalEntity(registryEntity) : NULL_ENTITY;
+                walk(component->path, nestedLocal);
+            }
+        }
+        visiting.erase(prefabPath.string());
+    };
+    walk(path, findInstanceRootedAt(&scratch, root) ? root : NULL_ENTITY);
+    CameraTextureLink::resolve(scene);
+
+    // the scratch instances go; the scene goes with the bake
+    for (auto& [otherPath, other] : prefabAssets) {
+        other.instances.erase(bakeSceneId);
+    }
+    return result;
 }
 
 void editor::Project::promoteNestedAssetData(uint32_t sceneId, const std::filesystem::path& path, Entity instanceRoot,

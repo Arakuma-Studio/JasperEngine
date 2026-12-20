@@ -4990,6 +4990,10 @@ namespace jasperengine{
 		// variant collection use them too
 		static uint64_t getLinesVariantProperties(const Scene* scene, const LineRendererComponent& lines);
 		static uint64_t getTrailVariantProperties(const Scene* scene, const TrailRendererComponent& trail);
+		// S107 R8, R14: the bits a Text Mesh's UI variant adds, 'Wld' while it receives a fog the
+		// scene has and 'Pcl' while the post-processing colour is in the shaders; 0 for every other UI
+		// element (no Text Mesh). loadUI, the shader warmup and the editor's variant collection use it
+		static uint64_t getTextMeshShaderProperties(const TextMeshComponent* textMesh, bool sceneFog, bool postColor);
 		// the base texture (shaderTextures' u_baseTexture), empty without one
 		static const Texture* getLinesBaseTexture(const std::vector<std::pair<std::string, Texture>>& shaderTextures);
 		void needReloadMeshes();

@@ -80,9 +80,11 @@ namespace jasperengine::editor::cook {
                                 std::string& error, const std::set<uint32_t>* scenes = nullptr,
                                 const std::set<std::string>* prefabGuids = nullptr);
         // The build's prefabs alone (cookProject's second half), in path order (the order a game
-        // registers them in); true when one draws the default sky
+        // registers them in); true when one draws the default sky. `baked`: the bakes made already
+        // (the cook pass's), any other prefab of the build loaded and baked here
         static bool cookPrefabs(Project* project, std::vector<CookedFileBytes>& files, std::vector<CookedPrefabInfo>& prefabs,
-                                const std::set<std::string>* prefabGuids = nullptr);
+                                const std::set<std::string>* prefabGuids = nullptr,
+                                const std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>>* baked = nullptr);
 
         // The default sky's six images (a new 3D scene's Skybox, held in memory by the editor) as
         // the files a prebuilt build ships under assets/ ("assets/je-default-sky/..."): a cooked
