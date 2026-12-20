@@ -350,6 +350,16 @@ void TexturePool::invalidate(const std::string& id){
 	}
 }
 
+bool TexturePool::isStale(const std::string& id){
+	std::lock_guard<std::mutex> lock(entriesMutex());
+	const std::set<std::string>& invalidated = getInvalidated();
+	if (invalidated.count(id) > 0)
+		return true;
+	const std::string prefix = id + "|sampler=";
+	auto it = invalidated.lower_bound(prefix);
+	return it != invalidated.end() && it->compare(0, prefix.size(), prefix) == 0;
+}
+
 void TexturePool::clear(){
 	textures_t entries;
 	{
