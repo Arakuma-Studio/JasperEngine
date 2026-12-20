@@ -1239,6 +1239,14 @@ namespace jasperengine{
 		std::array<SpotMaskAtlasEntry, SPOT_MASK_ATLAS_TILES> spotMaskAtlasEntries;
 		std::vector<unsigned char> spotMaskAtlasPixels;
 		bool spotMaskAtlasCreated;
+		// the image a tile was made of, whose pixels its light lets go after the copy (the mask's
+		// releaseDataAfterLoad): they go once no GPU texture of the image waits to be made again
+		// from them (releaseSpotMaskSources)
+		struct SpotMaskRelease{
+			std::string id;
+			std::shared_ptr<std::array<TextureData, 6>> owner;
+		};
+		std::array<SpotMaskRelease, SPOT_MASK_ATLAS_TILES> spotMaskReleases;
 
 		// S99: the Area Lights' LTC tables and the IES Profiles, one RGBA16F texture of
 		// LIGHT_PROFILE_WIDTH texels: rows 0-63 the two 64x64 LTC tables side by side, then a band
@@ -2874,6 +2882,7 @@ namespace jasperengine{
 		// the camera part of the lighting (frame block, legacy block) and the shadow uniforms of target for camera
 		void processLights(CameraShadows& target, int numLights, const CameraComponent& camera, const Transform& cameraTransform);
 		void updateSpotMaskAtlas(int numLights);
+		void releaseSpotMaskSources();
 		// S99: the profiles' bands of the lights (iesProfileBand) and the texture holding them
 		void updateLightProfiles();
 	public:
