@@ -26,6 +26,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -350,21 +351,47 @@ namespace jasperengine::titleart::test {
 
     // ---- running a job ----
 
+    // What a stuck title wait may be waiting for, for its failure message
+    inline std::string titleCreationPending() {
+        const GpuCreationStats stats = SystemRender::getGpuCreationStats();
+        return std::to_string(RuntimeShaderCompiler::getPendingCount()) + " shader variants compiling, " +
+               std::to_string(stats.pendingShaders) + " shaders and " + std::to_string(stats.pendingPipelines) +
+               " pipelines being created";
+    }
+
+    inline double titleSecondsSince(std::chrono::steady_clock::time_point since) {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
+    }
+
     // A cold GPU can pump many empty frames while the shader worker compiles a program.
-    // Only tests observing a particular frame supply a limit.
+    // Only tests observing a particular frame supply a limit. A job that runs no step for
+    // guardSeconds fails naming the step it waits on.
     inline ::testing::AssertionResult runJob(TitleRenderJob& job, const StepBudget& budget = {},
-                                             int maxFrames = std::numeric_limits<int>::max()) {
+                                             int maxFrames = std::numeric_limits<int>::max(),
+                                             double guardSeconds = testsupport::hangGuardSeconds()) {
+        auto progressed = std::chrono::steady_clock::now();
         for (int i = 0; i < maxFrames; i++) {
             SystemRender::updateGpuCreation();
             RuntimeShaderCompiler::beginFrame();
-            const bool done = job.step(budget);
+            StepReport report;
+            const bool done = job.step(budget, &report);
             SystemRender::commit();
             if (done) return ::testing::AssertionSuccess();
             if (job.failed()) return ::testing::AssertionFailure() << "the job failed: " << job.error();
+            if (report.steps > 0) {
+                progressed = std::chrono::steady_clock::now();
+            } else if (titleSecondsSince(progressed) >= guardSeconds) {
+                return ::testing::AssertionFailure()
+                       << "the job ran no step for " << testsupport::secondsText(guardSeconds) << ", at frame " << i + 1 << " (" << job.passesDone() << " of "
+                       << job.passesTotal() << " passes): step '" << job.nextStepLabel() << "' "
+                       << (job.waiting() ? "is not ready" : "ran nothing") << "; " << titleCreationPending();
+            }
             // A 3D environment can occupy the only Background slot. Leave wider gates open
             // so the CPU renderer can use its parallelFor helpers.
             if (job.waiting() && !job.meshReports().empty() && jobs::system().getGate().maxBackground() == 1) {
-                testsupport::SingleBackgroundSlot{}.drain();
+                if (!testsupport::SingleBackgroundSlot{}.drain())
+                    return ::testing::AssertionFailure() << "the Background slot did not drain at frame " << i + 1 << ", before step '"
+                                                         << job.nextStepLabel() << "'";
             }
         }
         return ::testing::AssertionFailure() << "the job did not finish (" << job.passesDone() << " of " << job.passesTotal() << " passes)";
@@ -379,15 +406,18 @@ namespace jasperengine::titleart::test {
     inline constexpr uint32_t TITLE_UNLIMITED_BUDGET_US = 1000000000u;
 
     // Run the same frame sequence as a visible live title. Some callers inspect a partial frame
-    // or give a job a smaller budget to exercise the scheduler's slicing.
+    // or give a job a smaller budget to exercise the scheduler's slicing. A title that runs no
+    // step for guardSeconds fails the test with what it shows as pending.
     inline int runLiveFrames(TitleArtLive& live, const TitleJobFactory& factory, uint32_t budgetUs = TITLE_UNLIMITED_BUDGET_US,
-                             int maxFrames = std::numeric_limits<int>::max()) {
+                             int maxFrames = std::numeric_limits<int>::max(),
+                             double guardSeconds = testsupport::hangGuardSeconds()) {
         TitleLiveLimits limits;
         TitleScheduleContext context;
         context.factory = factory;
         context.budgetUs = budgetUs;
         double clock = 0.0;
         int frames = 0;
+        auto progressed = std::chrono::steady_clock::now();
         while (live.hasWork() && frames < maxFrames) {
             SystemRender::updateGpuCreation();
             RuntimeShaderCompiler::beginFrame();
@@ -397,8 +427,16 @@ namespace jasperengine::titleart::test {
             clock += 1.0 / 60.0;
             live.endFrame(clock, 1.0 / 60.0, limits, cache);
             frames++;
+            if (report.steps > 0 || report.liveComposes > 0) {
+                progressed = std::chrono::steady_clock::now();
+            } else if (live.hasWork() && titleSecondsSince(progressed) >= guardSeconds) {
+                ADD_FAILURE() << "the title ran no step for " << testsupport::secondsText(guardSeconds) << ", at frame " << frames << ": its status is '"
+                              << live.status().pending << "'" << (live.runnable() ? "" : ", not runnable")
+                              << (live.liveWaiting() ? ", a live compose waiting" : "") << "; " << titleCreationPending();
+                return frames;
+            }
             if (live.has3D() && report.steps == 0 && live.hasWork() && jobs::system().getGate().maxBackground() == 1) {
-                testsupport::SingleBackgroundSlot{}.drain();
+                if (!testsupport::SingleBackgroundSlot{}.drain()) return frames;
             }
         }
         return frames;
