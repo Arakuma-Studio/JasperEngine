@@ -26,6 +26,12 @@ Fixtures in tools/ci/fixtures/report/, and where each comes from:
                             trimmed from CI run 44989221557's asan (editor) lane: a test's expected
                             "error: ..." line, and the LeakSanitizer report at exit (two of its blocks, the
                             stb_image one moved first)
+  gtest/asan-editor-child-crash.log
+                            trimmed from CI run 50527469908's asan (editor) lane: a log line spliced into
+                            CrashLeftovers.ATemplateCopyKilledMidway's [ OK ] right after its name (the
+                            parent's only result line: its child was killed), je_log_crash_helper's
+                            deliberate ASan SEGVs inside the passing LoggerCrashFlushTest.*, and the
+                            LeakSanitizer report at exit
   mcp/mcp.json, mcp-run.log a real tools/mcp/run_tests.py --suite ci --json run of scratch test files
                             (one failure, one skip, one worker crash, one left-out file); the host's
                             checkout prefix was rewritten to /src/
@@ -275,6 +281,16 @@ class GtestTest(unittest.TestCase):
                            "Segmentation fault (core dumped)\n[==========] Running 1 test from 1 test suite.\n"
                            "[ RUN      ] Mesh.Refit\n[       OK ] Mesh.Refit (3 ms)\n")
             self.assertEqual(titles(report.parse_log(log, UNIT_REPRO)), ["Mesh.Refit crashed"])
+
+    def test_a_result_line_with_a_log_line_spliced_in_still_ends_its_test(self):
+        # run 50527469908's asan (editor) lane: a parent whose only [ OK ] had another thread's log line
+        # spliced in after the name stayed open to the end of the log, so the helper's deliberate SEGVs in
+        # later passing tests were its crash, and the leak at exit, the lane's real failure, was hidden
+        failures = report.parse_log(FIXTURES / "gtest" / "asan-editor-child-crash.log",
+                                    "SANITIZE=address,undefined tools/build.sh unit-tests")
+        self.assertEqual(titles(failures), ["LeakSanitizer: detected memory leaks"])
+        self.assertEqual(locations(failures), ["editor/util/BackgroundRelease.cpp:27"])
+        self.assertIn("--gtest_filter=BackgroundReleaseWait.AJobSystemStartedAgainFreesOffTheCaller", failures[0]["repro"])
 
     def test_a_childs_failure_after_its_ok_fails_the_parent(self):
         runs = report.gtest_runs(["[ RUN      ] A.B", "[==========] Running 1 test from 1 test suite.",
