@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace jasperengine::bundle {
@@ -46,5 +47,14 @@ namespace jasperengine::bundle {
     JASPERENGINE_API bool apkSigningCertificateDigests(const std::filesystem::path& apk,
                                                        std::vector<std::array<uint8_t, 32>>& sha256OfCertificates,
                                                        std::string* error = nullptr);
+
+    // This app's installed base APK, among the files `maps` (the text of /proc/self/maps) shows
+    // mapped. `ownCodePath` is the file of this library's code (dladdr): a library Android
+    // extracted, `<install>/lib/<abi>/<name>.so`, or one it loads from one of the app's APKs,
+    // `<install>/<apk>!/lib/<abi>/<name>.so`. The answer is the mapping that is `<install>/base.apk`,
+    // the whole path compared: other packages' APKs are mapped into the process too (a WebView's,
+    // Play services' once an SDK installs its Cronet) and may come first. Empty when the code path
+    // has neither form or that APK is not mapped: never another package's APK.
+    JASPERENGINE_API std::string installedApkPath(std::string_view maps, std::string_view ownCodePath);
 
 }
