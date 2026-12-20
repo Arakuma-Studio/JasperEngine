@@ -18,6 +18,7 @@
 #include "component/ScrollbarComponent.h"
 #include "component/SliderComponent.h"
 #include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
 #include "subsystem/TitleArtSystem.h"
 #include "component/UIComponent.h"
 #include "component/UIDocumentComponent.h"
@@ -379,6 +380,26 @@ namespace {
                  .tooltip = "Characters past it are not drawn (-1: all)."),
     };
 
+    // ---------------------------------------------------------------- Text Mesh (S107 R2)
+
+    // the Text on its GameObject sizes and places the text; this is the box and the scale to metres
+    // (D3: sizes stay text units, Pixels Per Unit converts). UISystem sees each change itself
+    constexpr FieldDesc kTextMeshFields[] = {
+        JE_FIELD(TextMeshComponent, enabled),
+        JE_FIELD(TextMeshComponent, pixelsPerUnit, .ops = &ops::FiniteFloat, .flags = OmitIfDefault | EmptyIsDefault, .min = 0.01f,
+                 .label = "Pixels Per Unit",
+                 .tooltip = "Text units per metre: at 100, Font Size 20 is 0.2 m tall. Sizes, outline and shadow stay in text units."),
+        JE_FIELD(TextMeshComponent, width, .flags = OmitIfDefault | EmptyIsDefault, .step = 1.0f,
+                 .tooltip = "The box width in text units (metres: Width / Pixels Per Unit), used while the Text's Fixed size Width is on."),
+        JE_FIELD(TextMeshComponent, height, .flags = OmitIfDefault | EmptyIsDefault, .step = 1.0f,
+                 .tooltip = "The box height in text units (metres: Height / Pixels Per Unit), used while the Text's Fixed size Height is on."),
+        JE_FIELD(TextMeshComponent, sortPriority, .ops = &ops::IntClampedOnRead, .flags = OmitIfDefault | EmptyIsDefault | Clamped,
+                 .min = -100.0f, .max = 100.0f, .step = 1.0f, .label = "Sort Priority",
+                 .tooltip = "Among transparent objects at the same distance, a higher value draws later (on top)."),
+        JE_FIELD(TextMeshComponent, receiveFog, .flags = OmitIfDefault | EmptyIsDefault, .label = "Receive Fog",
+                 .tooltip = "The scene fog applies, as it does to the meshes around it."),
+    };
+
     // ---------------------------------------------------------------- Image
 
     constexpr FieldDesc kImageFields[] = {
@@ -589,6 +610,13 @@ const ComponentDesc kTextDesc{
     .type = ComponentType::TextComponent, .cppName = "TextComponent", .key = "text", .displayName = "Text", .icon = ICON_FA_FONT,
     .body = JE_STRUCT_DESC(TextComponent, "TextComponent", kTextFields),
     .hasEnabled = false, .structural = false, JE_COMPONENT_ACCESS(TextComponent),
+};
+
+const ComponentDesc kTextMeshDesc{
+    .type = ComponentType::TextMeshComponent, .cppName = "TextMeshComponent", .key = "textmesh", .displayName = "Text Mesh",
+    .icon = ICON_FA_FONT,
+    .body = JE_STRUCT_DESC(TextMeshComponent, "TextMeshComponent", kTextMeshFields),
+    .hasEnabled = true, .structural = false, JE_COMPONENT_ACCESS(TextMeshComponent),
 };
 
 const ComponentDesc kImageDesc{

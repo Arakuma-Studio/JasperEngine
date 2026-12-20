@@ -133,6 +133,12 @@ bool TitleRenderJob::step(const StepBudget& budget, StepReport* report) {
             passesRun += s.passes;
         }
         doneUs += estimate;
+        // a step that ran keeps nothing alive: what it captured (a result it handed to the node
+        // cache, a source it read) is the cache's and the slots' from now on, so an eviction gives
+        // the target back to the pool while the job still runs (a preview stepped a few ms a frame
+        // lives through many renders beside it)
+        s.run = nullptr;
+        s.ready = nullptr;
         next++;
     }
     if (report) *report = local;

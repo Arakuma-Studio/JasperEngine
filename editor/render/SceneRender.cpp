@@ -25,6 +25,7 @@
 #include "component/NavMeshSurfaceComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
 #include "subsystem/ActionSystem.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
@@ -82,6 +83,15 @@
 using namespace jasperengine;
 
 namespace {
+
+    // a Text Mesh's box (a Text without a RectTransform drawn by its Text Mesh), null otherwise
+    AABB sceneRenderTextMeshBox(Scene* target, Entity entity, Signature signature){
+        if (!target->isComponentRegistered<TextMeshComponent>() || !signature.test(target->getComponentId<TextMeshComponent>()) ||
+                signature.test(target->getComponentId<RectTransformComponent>()) || !signature.test(target->getComponentId<TextComponent>())){
+            return AABB();
+        }
+        return editor::SceneRender::getTextMeshLocalBox(target->getComponent<TextComponent>(entity), target->getComponent<TextMeshComponent>(entity));
+    }
 
     // The twelve edges of a box, by OBB corner
     const OBB::CornerEnum BOX_EDGES[12][2] = {
@@ -260,6 +270,16 @@ editor::SceneRender::~SceneRender(){
     delete camera;
 }
 
+AABB editor::SceneRender::getTextMeshLocalBox(const TextComponent& text, const TextMeshComponent& textMesh){
+    if (textMesh.layoutWidth == 0 || textMesh.layoutHeight == 0){
+        return AABB();
+    }
+    // the layout's box (TextComponent::boxMin, y up on a Text Mesh) in text units, drawn at 1 / PPU
+    const float scale = 1.0f / textMeshPixelsPerUnit(textMesh);
+    const Vector2 low = text.boxMin * scale;
+    return AABB(low.x, low.y, 0.0f, low.x + (float)textMesh.layoutWidth * scale, low.y + (float)textMesh.layoutHeight * scale, 0.0f);
+}
+
 AABB editor::SceneRender::getMeshLocalAABB(const MeshComponent& mesh){
     return mesh.skinnedAABB.isNull() ? mesh.aabb : mesh.skinnedAABB;
 }
@@ -283,6 +303,13 @@ AABB editor::SceneRender::getAABB(Scene* target, Entity entity, bool local){
             return mesh.worldAABB;
         }
     }else if (signature.test(target->getComponentId<UIComponent>())){
+        // a Text Mesh's selection is its box in metres (S107 R20)
+        if (const AABB box = sceneRenderTextMeshBox(target, entity, signature); !box.isNull()){
+            if (local || !signature.test(target->getComponentId<Transform>())){
+                return box;
+            }
+            return target->getComponent<Transform>(entity).modelMatrix * box;
+        }
         if (!signature.test(target->getComponentId<PolygonComponent>()) && signature.test(target->getComponentId<RectTransformComponent>())){
             RectTransformComponent& layout = target->getComponent<RectTransformComponent>(entity);
             if (layout.width > 0 && layout.height > 0){
@@ -498,6 +525,12 @@ OBB editor::SceneRender::getOBB(Scene* target, Entity entity, bool local, bool v
                               : modelMatrix * meshAABB.getOBB();
             }
         }else if (signature.test(target->getComponentId<UIComponent>())){
+            if (const AABB box = sceneRenderTextMeshBox(target, entity, signature); !box.isNull()){
+                if (local){
+                    return box.getOBB();
+                }
+                return visual ? transformAABBPreservingShear(modelMatrix, box) : modelMatrix * box.getOBB();
+            }
             if (!signature.test(target->getComponentId<PolygonComponent>()) && signature.test(target->getComponentId<RectTransformComponent>())){
                 RectTransformComponent& layout = target->getComponent<RectTransformComponent>(entity);
                 if (layout.width > 0 && layout.height > 0){

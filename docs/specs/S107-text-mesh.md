@@ -1,8 +1,11 @@
 # S107 — Text Mesh: text placed, sized and drawn in the 3D world
 
-Issue #1065. **Status:** PR 1, the layout in a box (#1345), and PR 2a, the component in the
-transparent queue (#1367), are merged. PR 2b adds the fog and the post-processing colour. PRs 3
-(editor) and 4 (MCP and Lua) follow. The owner decided D3 (approved) and D7 (not changed).
+Issue #1065. **Status:** PR 1, the layout in a box (#1345), PR 2a, the component in the
+transparent queue (#1367), and PR 2b, the fog and the post-processing colour (#1391), are merged.
+PR 3 (editor) adds the saved fields, reflection, the 3D Object > Text menu, Add Component, the
+Inspector section and the Scene view box. Still to come: PR 3b, the D1a rows T10-T13; PR 4 (MCP
+and Lua, T9 and T15); and then the animation tracks of the `textmesh` fields (R23's engine
+binding). The owner decided D3 (approved) and D7 (not changed).
 
 ## 1. Goal
 
@@ -656,3 +659,20 @@ Text in 3D; AC14's `text_3d` test against `main`.
 - **D3D11 screenshot (PR 2b).** The GPU suites have no D3D11 headless device. The screenshot comes
   from a scratch project built for D3D11 on a Namespace Windows instance, attached to the PR when
   the instance can open a device (the PR says so otherwise).
+- **R13, placement (PR 3).** 3D Object > Text makes its GameObject where 3D Object > Cube and the
+  other 3D objects make theirs: at the origin, or under the chosen parent. They are not placed in
+  front of the Scene view camera, so the Text Mesh is not either.
+- **AC13, test names (PR 3).** No new `TextMeshInspectorUndoTest` file: the Inspector rows' undo,
+  the multi-edit and the save and reload are in `UIInspectorUndoTest` (`TextMesh*`), the creation,
+  Add Component, refusal, box and header cases in `CreateEntityCmdTest`, and the field round trip in
+  `StreamComponent.TextMeshRoundTrips`, as AGENTS.md asks (extend a test file before adding one).
+- **R27, ReflectParity (PR 3).** `ReflectParity`'s frozen data holds what the hand-written codecs
+  wrote before reflection; components added since (Outline, Slider) have no sample, and one for
+  `textmesh` would freeze the generic codec against itself. Its coverage is the AllComponents
+  fixture and its re-save goldens, `catalog_snapshot.json` and `RuntimeFields.gen.inc`.
+- **R19, Canvas Renderer rows (PR 3).** On a Text Mesh the renderer's Color, Shader, Blend and Depth
+  Write rows are under a "Rendering" heading of the Text Mesh section. Its Texture row is hidden:
+  it is the font atlas.
+- **R20, the box (PR 3).** The selection outline and Frame Selected of a Text Mesh are its box (the
+  fixed box, else the laid-out size) instead of its glyph bounds; picking stays on the glyph bounds
+  (B1-B4), `TextMeshGpu.PickedByItsGlyphBounds`.

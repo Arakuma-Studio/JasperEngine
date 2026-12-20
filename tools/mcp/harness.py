@@ -81,6 +81,12 @@ from mcp.shared.exceptions import MCPError
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 
+# The in-flight name of an atomic write, ".<name>.<pid>-<counter>.je-tmp" beside <name>
+# (makeTemporarySiblingPath and kTempSuffix in engine/core/io/AtomicFile.cpp), as an fnmatch pattern.
+# A running editor renames one over its target at any moment, anywhere in its project (the asset cache,
+# a .meta under assets/): a copy of a live project leaves these out, they are never project content.
+ATOMIC_TEMP_PATTERN = ".*.*-*.je-tmp"
+
 # The editor process stdio_client spawns (its pid and, once reaped, its returncode), so a lost
 # connection can say why the editor went away (#706). The SDK does not hand it out: its process
 # factory is wrapped, and the process goes to the list of the Editor starting in this context.

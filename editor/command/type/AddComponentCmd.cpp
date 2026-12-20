@@ -113,6 +113,17 @@ bool editor::AddComponentCmd::execute() {
                 decalMesh.submeshes[0].material = DecalProjector::defaultMaterial();
                 decalMesh.castShadows = false;
             }
+            // a Text Mesh draws the Text on its GameObject through its renderer: both come with it in
+            // the same undo step (S107 R21); removing it later leaves them
+            if (componentType == ComponentType::TextMeshComponent){
+                for (ComponentType need : {ComponentType::UIComponent, ComponentType::TextComponent}){
+                    const std::vector<ComponentType> has = Catalog::findComponents(scene, entity);
+                    if (std::find(has.begin(), has.end(), need) != has.end()) continue;
+                    ProjectUtils::addEntityComponent(scene, entity, need, sceneProject->entities);
+                    project->recordPrefabComponentAdded(sceneId, entity, need);
+                    required.emplace_back(entity, need);
+                }
+            }
             ProjectUtils::addEntityComponent(scene, entity, componentType, sceneProject->entities);
             // a 2D scene's splines lie in the XY plane (S18 R13)
             if (componentType == ComponentType::SplineComponent && sceneProject->sceneType == SceneType::SCENE_2D){

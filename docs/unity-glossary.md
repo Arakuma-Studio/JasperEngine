@@ -276,7 +276,8 @@ New with ui-scaling-text (details: [ui.md](mcp/guide/ui.md), HTML: [html-ui.md](
 | TMP Underlay (Offset, Softness, Dilate, Color) | Text `shadowEnabled`, `shadowOffset` (UI units, right-down), `shadowSoftness`, `shadowDilate`, `shadowColor` |
 | TMP `maxVisibleCharacters` | Text `visibleCharacters` |
 | Text Best Fit (Min Size, Max Size), TMP Auto Size (Font Size Min, Max) | Text `autoSize`, `fontSizeMin`, `fontSizeMax` (Inspector: Text > Auto Size): the largest whole size that fits the Text's fixed box; HTML: `text-autosize: <min> <max>` |
-| `TextMesh`, a World Space canvas's text | a UI Document with `renderMode: world`; a Text is a UI element laid out in canvas pixels |
+| `TextMesh`, `TextMeshPro` (3D) | Text Mesh component (`textmesh`, GameObject > 3D Object > Text): the Text drawn in the world, sizes in text units over Pixels Per Unit |
+| a World Space canvas (clickable or rich-layout world UI) | a UI Document with `renderMode: world` |
 | TextMesh Pro Effect (Waves, Grow, Unfold, Bounce, Sketch; Duration, Amplitude, Character Duration Ratio, Gradient + Mix, Repeat, AutoPlay, ForWords) | Text Effect component (`TextEffect` in Lua): layers Wave (amplitude 0.3 x TMP Amplitude em), Grow, Unfold, Bounce, Shake, Gradient (spread = Character Duration Ratio, mix add/multiply), `loop`, `autoPlay`, `forWords`; HTML: CSS `text-effect` |
 | Coffee `UIParticle` (particles in a canvas) | a Particle System under the UI element (GameObject > UI > Particle System, `useUnscaledTime`); HTML: `<particle-system src="....prefab">` |
 | `ParticleSystem.main.useUnscaledTime` | `ParticleSystem.useUnscaledTime` |

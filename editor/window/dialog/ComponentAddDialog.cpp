@@ -84,6 +84,7 @@ ComponentAddDialog::ComponentAddDialog() {
             {ComponentType::SortingGroupComponent, "Sorts this GameObject and its children as one item by Sorting Layer and Order in Layer"},
             {ComponentType::OutlineComponent, "Outlines this GameObject's mesh and the meshes below it (skinned models too), through walls or not"},
             {ComponentType::TitleArtRendererComponent, "Shows a Title Art through this Image or Sprite: Baked, Realtime or Glyph Atlas, with live effects"},
+            {ComponentType::TextMeshComponent, "Draws this GameObject's Text in the world, in metres (a Text and its renderer come with it)"},
             {ComponentType::LineRendererComponent, "Draws lines: a polyline with width, colour gradient, joints and caps, or debug segments"},
             {ComponentType::PointsComponent, "Draws a point cloud"},
             {ComponentType::SkyboxComponent, "Skybox cube map and scene environment"},

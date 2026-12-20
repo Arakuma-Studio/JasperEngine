@@ -680,6 +680,9 @@ namespace jasperengine::editor{
         // one's submesh count at every build (Stream::generatorSetsSubmeshes: what was added would be
         // dropped), at any count, nor when a counted submesh is generated (a Terrain's half resolution one)
         static bool offersAddSubmesh(Scene* scene, const std::vector<Entity>& entities);
+        // a component drawn inside another's section instead of under a header of its own: the
+        // renderer of GameObjects that are all Text Meshes
+        static bool isFoldedIntoTextMesh(Scene* scene, const std::vector<Entity>& entities, ComponentType cpType);
         // Create Primitive > Apply: every selected Mesh gets the primitive's geometry, one undo step
         void applyPrimitive(SceneProject* sceneProject, const std::vector<Entity>& entities, const PrimitiveParameters& shapeParams);
         // The overridden property names a row's Apply/Revert covers: the row's property, the
@@ -1056,6 +1059,9 @@ namespace jasperengine::editor{
         // Avatar..., human scale (InspectorModelRig.cpp)
         void drawModelRig(ComponentType cpType, SceneProject* sceneProject, Entity entity);
         void drawUIComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
+        // the Text Mesh section (S107 R19): its box and scale, the world size in metres, and the rows of
+        // its renderer, which has no Canvas Renderer header of its own on a Text Mesh (D1a T14)
+        void drawTextMeshComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawInputFieldComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawOnScreenStickComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawOnScreenButtonComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);

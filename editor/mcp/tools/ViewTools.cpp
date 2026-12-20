@@ -832,8 +832,10 @@ void captureGame(const CaptureJobPtr& job) {
         s->needUpdateRender = true;
         if (++*frames < 2) return false;
         if (*frames % 15 == 0 && !g->isVisible()) g->requestFocus();
+        // each counted frame drawn with nothing still being created: what these frames ask for
+        // (the scene this shot selects, its post-processing pass) draws a stand-in until it is in
         const bool ready = g->isVisible() && g->getWidth() > 0 && g->getHeight() > 0 && !g->isEditPassDirty() &&
-                           job->contentReady(s);
+                           Engine::isSettledForCapture() && job->contentReady(s);
         *stable = ready ? *stable + 1 : 0;
         return *stable >= 3;
     }, job->remainingMs(), [job, sceneId](bool timedOut) {
@@ -848,7 +850,7 @@ void captureGame(const CaptureJobPtr& job) {
             else if (g->getWidth() <= 0 || g->getHeight() <= 0) job->fail("The Game view has no size (too small or collapsed).");
             else {
                 SceneProject* s = c.project()->getScene(sceneId);
-                if (assetsLoading(s))
+                if (assetsLoading(s) || !Engine::isSettledForCapture())
                     job->fail("The Game view was not shot: still loading after the call's timeout_seconds (a screenshot never "
                               "shows a stand-in for it): " + describeLoading(s) + ". Retry, or raise timeout_seconds.");
                 else
@@ -910,8 +912,10 @@ void captureScene(const CaptureJobPtr& job) {
             // The view redraws on the frame after it is flagged (needUpdateRender) and keeps
             // redrawing for a few settle frames, so a few shown frames in a row mean the
             // framebuffer holds a fresh image. (The flag itself is not a signal: editor
-            // windows raise it again every frame in places.)
-            const bool ready = sceneViewShown(cx, sc) && job->contentReady(sc);
+            // windows raise it again every frame in places.) Each of them drawn with nothing
+            // still being created: what these frames ask for (a draw mode's variants, a batch's)
+            // draws a stand-in until it is in, as what was pending before the shot would.
+            const bool ready = sceneViewShown(cx, sc) && Engine::isSettledForCapture() && job->contentReady(sc);
             *stable = ready ? *stable + 1 : 0;
             return *stable >= 3;
         }, job->remainingMs(), [job, sceneId](bool timedOut) {
@@ -924,7 +928,7 @@ void captureScene(const CaptureJobPtr& job) {
             }
             if (timedOut) {
                 SceneWindow* sw = cx.sceneWindow();
-                if (sceneViewShown(cx, sc) && assetsLoading(sc)) {
+                if (sceneViewShown(cx, sc) && (assetsLoading(sc) || !Engine::isSettledForCapture())) {
                     job->fail("The Scene view was not shot: still loading after the call's timeout_seconds (a screenshot never "
                               "shows a stand-in for it): " + describeLoading(sc) + ". Retry, or raise timeout_seconds.");
                     return;

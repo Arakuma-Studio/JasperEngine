@@ -68,6 +68,7 @@
 #include "component/SpriteAnimationComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/TilemapComponent.h"
 #include "component/TrailRendererComponent.h"
 #include "component/Transform.h"
@@ -264,6 +265,21 @@ bool editor::CreateEntityCmd::execute(){
 
         TextComponent& textComp = scene->getComponent<TextComponent>(entity);
         textComp.text = "Text";
+        textComp.needUpdateText = true;
+
+    }else if (type == EntityCreationType::TEXT_3D){
+
+        // no RectTransform: the Text lays out in the Text Mesh's box, in metres at 1 / Pixels Per Unit
+        scene->addComponent<Transform>(entity, {});
+        scene->addComponent<UIComponent>(entity, {});
+        scene->addComponent<TextComponent>(entity, {});
+        scene->addComponent<TextMeshComponent>(entity, {});
+
+        TextComponent& textComp = scene->getComponent<TextComponent>(entity);
+        textComp.text = "Text";
+        textComp.anchorHorizontal = TextAnchorHorizontal::CENTER;
+        textComp.anchorVertical = TextAnchorVertical::MIDDLE;
+        textComp.horizontalAlignment = TextHorizontalAlignment::CENTER;
         textComp.needUpdateText = true;
 
     }else if (type == EntityCreationType::TEXT_PIXEL){

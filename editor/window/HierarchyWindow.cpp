@@ -615,6 +615,8 @@ const std::vector<editor::CreateMenuEntry>& editor::HierarchyWindow::getCreateMe
         {"3D Object", "Plane", ICON_FA_SQUARE, T::PLANE, "Plane", CREATE_IN_3D},
         {"3D Object", "Quad", ICON_FA_SQUARE_FULL, T::QUAD, "Quad", CREATE_IN_3D},
         {"3D Object", "Torus", ICON_FA_RING, T::TORUS, "Torus", CREATE_IN_3D},
+        // S107 R18: TextMesh Pro's 3D Object > Text: text in the world (UI > Text stays the canvas's)
+        {"3D Object", "Text", ICON_FA_FONT, T::TEXT_3D, "Text", CREATE_IN_3D},
         {"3D Object", "Model", ICON_FA_PERSON_RUNNING, T::MODEL, "Model", CREATE_IN_3D, true},
         {"3D Object", "Terrain", ICON_FA_MOUNTAIN, T::TERRAIN, "Terrain", CREATE_IN_3D},
         // the dialog of T6 R59: size, base and a memory estimate first
