@@ -37,6 +37,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <string>
 #include <thread>
 
 namespace VideoMp4Test_cpp {
@@ -158,10 +159,26 @@ namespace {
             return std::make_unique<PlatformVideoSource>(bytes, probe.ok ? &probe : nullptr, factory, "ffmpeg", audio);
         }
 
-        // the frame shown at media time (frame index + a third of a frame) of an iteration
+        // the frame shown at media time (frame index + a third of a frame) of an iteration. A wait
+        // gives up after a second (a game frame never blocks longer), which a seek far ahead
+        // outlasts under a sanitizer or on a loaded machine: it is asked for again until it comes,
+        // the deadline only a hang guard
         int frameAt(IVideoSource& source, int iteration, int index, int64_t& shown){
+            const double seconds = (index + 0.33) / 30.0;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
             VideoFrame frame;
-            const IVideoSource::FrameResult result = source.acquireFrame(iteration, (index + 0.33) / 30.0, true, shown, frame);
+            IVideoSource::FrameResult result;
+            do {
+                result = source.acquireFrame(iteration, seconds, true, shown, frame);
+            } while (result == IVideoSource::FrameResult::NOT_READY && std::chrono::steady_clock::now() < deadline);
+            if (result == IVideoSource::FrameResult::NOT_READY){
+                // how far the decoder got: the newest frame before the time, without waiting
+                VideoFrame newest;
+                const IVideoSource::FrameResult probe = source.acquireFrame(iteration, seconds, false, shown, newest);
+                const bool reached = probe == IVideoSource::FrameResult::STALE || probe == IVideoSource::FrameResult::NEW;
+                ADD_FAILURE() << "frame " << source.sequenceFor(iteration, seconds) << " still NOT_READY after 60 s; the decoder reached "
+                              << (reached ? "frame " + std::to_string(newest.sequence) : "no frame past the shown " + std::to_string(shown));
+            }
             if (result != IVideoSource::FrameResult::NEW)
                 return -100 - (int)result;
             shown = frame.sequence;
