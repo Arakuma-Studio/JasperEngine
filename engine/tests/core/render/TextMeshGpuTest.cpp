@@ -23,6 +23,8 @@
 #include "object/Camera.h"
 #include "object/GameObject.h"
 #include "object/Primitive.h"
+#include "picking/PickTypes.h"
+#include "picking/SceneBvh.h"
 #include "pool/ShaderPool.h"
 #include "render/DrawBatcher.h"
 #include "subsystem/RenderSystem.h"
@@ -518,6 +520,34 @@ TEST_F(TextMeshGpu, DrawsAloneAndCulled){
     scene.getComponent<TextMeshComponent>(entity).enabled = false;
     ASSERT_TRUE(render());
     EXPECT_EQ(draws(), none);
+}
+
+// R7, R20 (S107 PR 3): the Scene view picks a Text Mesh by its glyph bounds, in metres. A ray
+// through its middle hits it, one beside its box (where a UI Text of the same Font Size, laid out
+// in canvas pixels, would still reach) does not; after Pixels Per Unit halves, the text is twice as
+// wide and that ray hits it too. A pin: picking reads the bounds PR 2a stores in metres
+TEST_F(TextMeshGpu, PickedByItsGlyphBounds){
+    JASPER_REQUIRE_GPU();
+    const Entity entity = textMesh("Sign", 40, Vector3(0.0f, 0.0f, 0.0f));
+    ASSERT_TRUE(render());
+    const float halfWidth = scene.getComponent<UIComponent>(entity).worldAABB.getHalfSize().x;
+    ASSERT_GT(halfWidth, 0.05f);
+    ASSERT_LT(halfWidth, 2.0f) << "the bounds are metres, not text units";
+
+    // whether a ray down -Z at x, from in front of the text, meets it
+    auto hits = [this, entity](float x){
+        PickFilter filter;
+        std::vector<PickHit> out;
+        scene.getPickBvh().raycast(Vector3(x, 0.0f, 2.0f), Vector3(0.0f, 0.0f, -1.0f), 4.0f, filter, out, true);
+        return std::any_of(out.begin(), out.end(), [entity](const PickHit& hit){ return hit.entity == entity; });
+    };
+    EXPECT_TRUE(hits(0.0f));
+    const float beside = halfWidth * 1.5f;
+    EXPECT_FALSE(hits(beside)) << "beside the box at x " << beside;
+
+    scene.getComponent<TextMeshComponent>(entity).pixelsPerUnit = 50.0f;
+    ASSERT_TRUE(render());
+    EXPECT_TRUE(hits(beside)) << "twice as wide at half the Pixels Per Unit";
 }
 
 // D1a T6: the variant a Text Mesh loads (its vector font as a distance field, outline or not) is

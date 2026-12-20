@@ -307,12 +307,14 @@ namespace jasperengine::editor{
         SurfaceEffectorComponent,
         SurfaceEffector2DComponent,
         // Unity's UI Slider (docs/specs/ui-slider.md)
-        SliderComponent
+        SliderComponent,
+        // Unity's TextMesh / TextMesh Pro 3D: its Text drawn in the world (docs/specs/S107-text-mesh.md)
+        TextMeshComponent
     };
 
     // The last ComponentType: loops over every type (MCP lists, name lookups) run to it.
     // Move it with each new type appended above.
-    constexpr ComponentType LastComponentType = ComponentType::SliderComponent;
+    constexpr ComponentType LastComponentType = ComponentType::TextMeshComponent;
     constexpr int ComponentTypeCount = static_cast<int>(LastComponentType) + 1;
     // (S12's name for it)
     constexpr ComponentType LAST_COMPONENT_TYPE = LastComponentType;

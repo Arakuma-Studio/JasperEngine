@@ -3421,6 +3421,16 @@ const FieldEntry kBody_SliderComponent_fields[] = {
 };
 const StructTable kBody_SliderComponent{"slider", kBody_SliderComponent_fields, std::size(kBody_SliderComponent_fields)};
 
+const FieldEntry kBody_TextMeshComponent_fields[] = {
+    JE_RF(TextMeshComponent, enabled, 0x57851170u, Bool),
+    JE_RF(TextMeshComponent, pixelsPerUnit, 0x5a34c20fu, Float),
+    JE_RF(TextMeshComponent, width, 0x489a24adu, UInt),
+    JE_RF(TextMeshComponent, height, 0x21a78404u, UInt),
+    JE_RF(TextMeshComponent, sortPriority, 0x6878e7bbu, Int),
+    JE_RF(TextMeshComponent, receiveFog, 0x23a78b58u, Bool),
+};
+const StructTable kBody_TextMeshComponent{"textmesh", kBody_TextMeshComponent_fields, std::size(kBody_TextMeshComponent_fields)};
+
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
     JE_RF_COMPONENT(ScriptComponent, "script", 0x203e6faau),
@@ -3572,6 +3582,7 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(SurfaceEffectorComponent, "surfaceeffector", 0x01986d64u),
     JE_RF_COMPONENT(SurfaceEffector2DComponent, "surfaceeffector2d", 0x8e4b4372u),
     JE_RF_COMPONENT(SliderComponent, "slider", 0x6eac67fcu),
+    JE_RF_COMPONENT(TextMeshComponent, "textmesh", 0x83ddfc27u),
     JE_RF_COMPONENTS_END
 };
 

@@ -150,6 +150,7 @@ namespace {
         &kSurfaceEffectorDesc,
         &kSurfaceEffector2DDesc,
         &kSliderDesc,
+        &kTextMeshDesc,
     };
     static_assert(std::size(kAll) == static_cast<size_t>(LAST_COMPONENT_TYPE) + 1, "a ComponentType without a description");
 
@@ -288,6 +289,7 @@ namespace {
         &kSurfaceEffectorDesc,
         &kSurfaceEffector2DDesc,
         &kSliderDesc,
+        &kTextMeshDesc,
     };
 
     // the order a GameObject lists its components in (Catalog::findComponents: the exported code)
@@ -424,6 +426,7 @@ namespace {
         &kSurfaceEffectorDesc,
         &kSurfaceEffector2DDesc,
         &kSliderDesc,
+        &kTextMeshDesc,
     };
 
     constexpr const EnumDesc* kEnums[] = {

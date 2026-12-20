@@ -178,6 +178,9 @@ namespace jasperengine::editor{
         POST_PROCESSING_VOLUME,
         // GameObject > UI > Slider (docs/specs/ui-slider.md): a Slider and the children Unity's makes
         SLIDER,
+        // GameObject > 3D Object > Text (docs/specs/S107-text-mesh.md R13, R18): a Text Mesh, its Text
+        // and renderer, no RectTransform; "Text", anchored and aligned on the centre
+        TEXT_3D,
         // not a kind: the number of them, kept last so a loop over every kind reaches a new one
         // (CreateEntityCmdTest holds each kind's Mesh to the submesh count it loads with)
         COUNT

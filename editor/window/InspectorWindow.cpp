@@ -7033,6 +7033,8 @@ void editor::InspectorWindow::show(){
         }
 
         for (ComponentType& cpType : components){
+            if (isFoldedIntoTextMesh(scene, entities, cpType))
+                continue;
 
             // Context menu and body disabled for a runtime selection, or a document locked by someone else
             const bool compReadOnly = isRuntimeSelection || documentLocked;

@@ -12,6 +12,8 @@
 #include "component/InputFieldComponent.h"
 #include "component/LayoutGroupComponent.h"
 #include "component/TextEffectComponent.h"
+#include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/TitleArtRendererComponent.h"
 #include "EditorModal.h"
 #include "InspectorWindow.h"
@@ -548,13 +550,18 @@ void editor::InspectorWindow::drawUIComponent(ComponentType cpType, SceneProject
                sceneProject->scene->findComponent<TitleArtRendererComponent>(entity) != nullptr;
     });
 
+    // a Text Mesh's texture is its font atlas, and no Canvas Group reaches it (S107 R11)
+    const bool textMesh = isFoldedIntoTextMesh(sceneProject->scene, entities, ComponentType::UIComponent);
+
     beginTable(cpType, getLabelSize("Texture"));
     ImGui::BeginDisabled(colorByButton);
     propertyRow(RowPropertyType::Color4L, cpType, "color", "Color", sceneProject, entities);
     ImGui::EndDisabled();
-    ImGui::BeginDisabled(textureByButton || driven);
-    propertyRow(RowPropertyType::Texture, cpType, "texture", "Texture", sceneProject, entities);
-    ImGui::EndDisabled();
+    if (!textMesh){
+        ImGui::BeginDisabled(textureByButton || driven);
+        propertyRow(RowPropertyType::Texture, cpType, "texture", "Texture", sceneProject, entities);
+        ImGui::EndDisabled();
+    }
     endTable();
     if (driven){
         ImGui::TextColored(Theme::Colors::SubtleText, ICON_FA_WAND_MAGIC_SPARKLES " Texture and shader driven by Title Art Renderer");
@@ -573,8 +580,82 @@ void editor::InspectorWindow::drawUIComponent(ComponentType cpType, SceneProject
     drawCustomShaderRow(cpType, ShaderType::UI, sceneProject, entities);
 
     // what the Canvas Groups above make of the element (ui canvas group spec 7.7)
-    if (entities.size() == 1){
+    if (entities.size() == 1 && !textMesh){
         drawCanvasGroupInheritedLine(sceneProject, entities[0]);
+    }
+}
+
+bool editor::InspectorWindow::isFoldedIntoTextMesh(Scene* scene, const std::vector<Entity>& entities, ComponentType cpType){
+    if (cpType != ComponentType::UIComponent || entities.empty() || !scene->isComponentRegistered<TextMeshComponent>())
+        return false;
+    return std::all_of(entities.begin(), entities.end(), [scene](Entity entity){
+        return scene->findComponent<TextMeshComponent>(entity) && scene->findComponent<UIComponent>(entity);
+    });
+}
+
+void editor::InspectorWindow::drawTextMeshComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){
+    Scene* scene = sceneProject->scene;
+    // the box sizes apply while the Text fixes them (Fixed size Width / Height): greyed out otherwise
+    bool fixedWidth = true;
+    bool fixedHeight = true;
+    for (Entity entity : entities){
+        const TextComponent* text = scene->findComponent<TextComponent>(entity);
+        fixedWidth = fixedWidth && text && text->fixedWidth;
+        fixedHeight = fixedHeight && text && text->fixedHeight;
+    }
+
+    RowSettings scale;
+    scale.stepSize = 1.0f;
+    scale.help = "Text units per metre: at 100, Font Size 20 is 0.2 m tall. Font Size, outline, shadow and the box stay in text units.";
+    RowSettings width;
+    width.stepSize = 1.0f;
+    width.help = "The box width in text units (metres: Width / Pixels Per Unit). Used while the Text's Fixed size Width is on.";
+    RowSettings height = width;
+    height.help = "The box height in text units (metres: Height / Pixels Per Unit). Used while the Text's Fixed size Height is on.";
+    RowSettings priority;
+    priority.stepSize = 1.0f;
+    priority.intMin = -100;
+    priority.intMax = 100;
+    priority.help = "Among transparent objects at the same distance, a higher value draws later (on top).";
+    RowSettings fog;
+    fog.help = "The scene fog applies, as it does to the meshes around it.";
+
+    beginTable(cpType, getLabelSize("Pixels Per Unit"));
+    propertyRow(RowPropertyType::FloatPositive, cpType, "pixelsPerUnit", "Pixels Per Unit", sceneProject, entities, scale);
+    ImGui::BeginDisabled(!fixedWidth);
+    propertyRow(RowPropertyType::UInt, cpType, "width", "Width", sceneProject, entities, width);
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(!fixedHeight);
+    propertyRow(RowPropertyType::UInt, cpType, "height", "Height", sceneProject, entities, height);
+    ImGui::EndDisabled();
+    propertyRow(RowPropertyType::Int, cpType, "sortPriority", "Sort Priority", sceneProject, entities, priority);
+    propertyRow(RowPropertyType::Bool, cpType, "receiveFog", "Receive Fog", sceneProject, entities, fog);
+
+    // D3: the size in the world, read only: the laid-out box over Pixels Per Unit, before the
+    // Transform's scale (as MCP's world_size and Lua's worldSize)
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("World Size");
+    ImGui::TableSetColumnIndex(1);
+    const TextMeshComponent* first = entities.size() == 1 ? scene->findComponent<TextMeshComponent>(entities[0]) : nullptr;
+    if (first && first->layoutWidth > 0 && first->layoutHeight > 0){
+        const float pixelsPerUnit = textMeshPixelsPerUnit(*first);
+        ImGui::TextDisabled("%.2f x %.2f m", (float)first->layoutWidth / pixelsPerUnit, (float)first->layoutHeight / pixelsPerUnit);
+    }else{
+        ImGui::TextDisabled("-");
+    }
+    UIProbe::item("textmesh.worldSize");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("The text's box in metres: Width x Height (or the laid-out text's size) / Pixels Per Unit, before the Transform's scale");
+    endTable();
+    if (!fixedWidth || !fixedHeight)
+        ImGui::TextDisabled("Width and Height apply with the Text's Fixed size Width and Height on");
+
+    // its renderer's rows (colour, shader, blend, depth write) under no header of their own
+    if (isFoldedIntoTextMesh(scene, entities, ComponentType::UIComponent)){
+        separatorText("Rendering");
+        drawUIComponent(ComponentType::UIComponent, sceneProject, entities);
     }
 }
 
