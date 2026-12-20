@@ -83,6 +83,14 @@ extern "C" int jasperengine_sg_max_msaa_samples(int requested){
     return supported;
 }
 
+#if defined(SOKOL_GLCORE) || defined(SOKOL_GLES3)
+// Whether one extension name of a GLES3 or WebGL2 context enables ASTC in sokol's pixel formats
+// (engine/libs/sokol/PATCHES.md): the scan runs only on those backends, the tests run on GL core
+extern "C" bool jasperengine_sg_gles3_extension_enables_astc(const char* extension){
+    return _sg_gl_gles3_extension_enables_astc(extension);
+}
+#endif
+
 // Slots in use and free of a resource pool (by SystemRender's GpuResourceKind: buffer, image,
 // sampler, view, pipeline, shader), for SokolSystem's pool limits and their tests. A pool of
 // size N has N + 1 slots, slot 0 never used.

@@ -10120,6 +10120,12 @@ _SOKOL_PRIVATE void _sg_gl_init_pixelformats_astc(void) {
      }
 }
 
+// JasperEngine: the GLES3 and WebGL2 extension scan's ASTC test, one name at a time (a GL core
+// test run checks it through jasperengine_sg_gles3_extension_enables_astc, PATCHES.md)
+_SOKOL_PRIVATE bool _sg_gl_gles3_extension_enables_astc(const char* ext) {
+    return strstr(ext, "_compressed_texture_astc") != 0;
+}
+
 _SOKOL_PRIVATE void _sg_gl_init_limits(void) {
     _SG_GL_CHECK_ERROR();
 
@@ -10364,7 +10370,7 @@ _SOKOL_PRIVATE void _sg_gl_init_caps_gles3(void) {
                 has_bptc = true;
             } else if (strstr(ext, "_compressed_texture_etc")) {
                 has_etc2 = true;
-            } else if (strstr(ext, "_compressed_texture_astc")) {
+            } else if (_sg_gl_gles3_extension_enables_astc(ext)) {    // JasperEngine: (PATCHES.md)
                 has_astc = true;
             } else if (strstr(ext, "_color_buffer_float")) {
                 has_colorbuffer_float = true;

@@ -264,6 +264,23 @@ TEST(TextureFallback, AstcAndEtcTheGpuCannotSampleDecodeOnTheCpu){
         EXPECT_TRUE(TextureDecode::canDecode((GpuTextureFormat)f)) << gpuFormatName((GpuTextureFormat)f);
 }
 
+#if defined(SOKOL_GLCORE) || defined(SOKOL_GLES3)
+extern "C" bool jasperengine_sg_gles3_extension_enables_astc(const char* extension);
+
+// A native GLES driver names ASTC KHR_texture_compression_astc_ldr (or OES_texture_compression_astc),
+// a browser WEBGL_compressed_texture_astc: sokol's GLES3 scan knew only the browser's, so every
+// Android GPU decoded its ASTC on the CPU, as an Adreno 830 logged (#1274). The scan itself runs
+// only on GLES3 and WebGL2 builds; its test of each name is checked here, on GL core
+TEST(TextureFallback, NativeGlesAndWebGlExtensionNamesEnableAstc){
+    for (const char* name : {"GL_KHR_texture_compression_astc_ldr", "GL_OES_texture_compression_astc",
+                             "GL_WEBGL_compressed_texture_astc", "WEBGL_compressed_texture_astc"})
+        EXPECT_TRUE(jasperengine_sg_gles3_extension_enables_astc(name)) << name;
+    for (const char* name : {"GL_EXT_texture_compression_s3tc", "GL_OES_compressed_ETC1_RGB8_texture",
+                             "GL_WEBGL_compressed_texture_etc", "GL_EXT_texture_compression_bptc"})
+        EXPECT_FALSE(jasperengine_sg_gles3_extension_enables_astc(name)) << name;
+}
+#endif
+
 // ETC2's modes beyond ETC1 (Khronos Data Format 1.3, 21.1): T, H and planar blocks (the cook's
 // UASTC transcodes write none, a third-party KTX2 may)
 TEST(TextureFallback, Etc2TAndHAndPlanarBlocks){
