@@ -920,6 +920,11 @@ void createEntityRun(const CallPtr& call, bool waited) {
         // S107 D3, R23: a Text Mesh's box in text units and metres, and why the camera cannot read it
         if (Json size = McpValues::textMeshSizeJson(current->scene, entity); !size.is_null()) {
             McpValues::refreshTransforms(current);
+            char sizes[160];
+            snprintf(sizes, sizeof(sizes), " Its box is %d x %d text units, %g x %g m before the Transform's scale.",
+                     size["text_size"][0].get<int>(), size["text_size"][1].get<int>(),
+                     size["world_size"][0].get<double>(), size["world_size"][1].get<double>());
+            extra += sizes;
             data.update(size);
             const std::string next = textMeshReadabilityNext(current, entity);
             if (!next.empty()) data["next"] = next;

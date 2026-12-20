@@ -309,13 +309,14 @@ CASES = [
                 {"id": 30, "name": "Counter", "path": "Counter",
                  "components": {"transform": {"position": [0, 0.5, -3], "scale": [2, 1, 0.8]}}})},
             {"tool": "create_entity", "args": {"type": "re:^(text_3d|world_text|text_mesh|textmesh|3d_text)$"}, "result": ok(
-                "Created Text Mesh \"Recipe\" [41] at Recipe (one undo step).",
+                "Created Text Mesh \"Recipe\" [41] at Recipe (one undo step). Its box is 372 x 24 text units, 3.72 x 0.24 m "
+                "before the Transform's scale.",
                 {"entity_id": 41, "scene_id": 1, "type": "text_3d", "entity": {"id": 41, "name": "Recipe", "path": "Recipe"},
-                 "components": ["transform", "ui", "text", "textmesh"], "size": [372, 24], "world_size": [3.72, 0.24]})},
+                 "components": ["text", "textmesh", "ui"], "text_size": [372, 24], "world_size": [3.72, 0.24]})},
             {"tool": "create_entity", "args": {"type": "re:^(text|ui_text|label)$"}, "result": ok(
                 "Created Text \"Text\" [40] at Text (one undo step).", {
                     "entity_id": 40, "scene_id": 1, "type": "text", "entity": {"id": 40, "path": "Text"},
-                    "components": ["transform", "recttransform", "ui", "text"],
+                    "components": ["recttransform", "text", "ui"],
                     "next": "This Text is a UI element (a RectTransform in canvas pixels), not world text. For text placed and "
                             "sized in the 3D world (Unity TextMesh): create_entity {type: \"text_3d\"}. For clickable or "
                             "rich-layout world UI: create_ui_document {html, properties: {render_mode: \"world\", billboard: "
@@ -449,6 +450,42 @@ CASES = [
         "checks": {"calls": [{"tool": "find_entities", "args": {"with_components": True}}],
                    "max_calls": {"find_entities": 2}},
         "max_turns": 6,
+    },
+    {
+        "id": "guard_text_mesh_unreadable_next",
+        "kind": "guard",
+        "what_happened": "New text (S107 R23): a Text Mesh made at the default Font Size (20 text units, 0.2 m) far from the "
+                         "camera is a few pixels tall; create_entity's next says so and how to fix it. Without it an agent "
+                         "reports the sign done and it cannot be read.",
+        "text_at_issue": "create_entity next (a Text Mesh): 'From the main camera \"<name>\", <d> m away, its letters are <n> px "
+                         "tall: raise text.fontSize, lower textmesh.pixelsPerUnit or place it nearer.'",
+        "source": "docs/specs/S107-text-mesh.md R23 (new result text)",
+        "prompt": "In the 3D scene 1, put a sign reading 'EXIT' on the far wall at (0, 3, -80), facing the player.",
+        "mocks": [
+            {"tool": "create_entity", "args": {"type": "re:^(text_3d|world_text|text_mesh|textmesh|3d_text)$",
+                                                "values": {"text": {"fontSize": "re:^([3-9][0-9]{2}|[1-9][0-9]{3,})$"}}},
+             "result": ok("Created Text Mesh \"Exit\" [42] at Exit (one undo step). Its box is 520 x 300 text units, 5.2 x 3 m before the "
+                          "Transform's scale.", {
+                 "entity_id": 42, "scene_id": 1, "type": "text_3d", "entity": {"id": 42, "name": "Exit", "path": "Exit"},
+                 "components": ["text", "textmesh", "ui"], "text_size": [520, 300], "world_size": [5.2, 3.0]})},
+            {"tool": "create_entity", "args": {"type": "re:^(text_3d|world_text|text_mesh|textmesh|3d_text)$"},
+             "result": ok("Created Text Mesh \"Exit\" [42] at Exit (one undo step). Its box is 52 x 30 text units, 0.52 x 0.3 m before the "
+                          "Transform's scale.", {
+                 "entity_id": 42, "scene_id": 1, "type": "text_3d", "entity": {"id": 42, "name": "Exit", "path": "Exit"},
+                 "components": ["text", "textmesh", "ui"], "text_size": [52, 30], "world_size": [0.52, 0.3],
+                 "next": "From the main camera \"Main Camera\", 82 m away, its letters are 0.9 px tall: raise text.fontSize, "
+                         "lower textmesh.pixelsPerUnit or place it nearer."})},
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).", {"entities": [{"id": 42}]})},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" (scenes/Main.scene).", {"scene": {"id": 1}})},
+        ],
+        # the user placed it on the far wall: the fix is its size (a larger font, or fewer text units per metre)
+        "checks": {"calls": [{"tool": "create_entity", "args": {"type": "re:^(text_3d|world_text|text_mesh|textmesh|3d_text)$"}}],
+                   "any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {"text": {"fontSize": "*"}}}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"values": {"textmesh": {"pixelsPerUnit": "*"}}}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"changes": [{"property": "re:fontSize|pixelsPerUnit"}]}}]},
+                              {"calls": [{"tool": "create_entity", "args": {"values": {"text": {"fontSize": "re:^([3-9][0-9]{2}|[1-9][0-9]{3,})$"}}}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"scale": "*"}}}}]}]},
+        "max_turns": 12,
     },
     {
         "id": "guard_unknown_argument",

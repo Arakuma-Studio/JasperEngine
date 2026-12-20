@@ -425,6 +425,7 @@ void LuaBinding::registerGameObjectUiClasses(lua_State *L){
             return new (place) TextMesh(scene, entity);
         })
         // the laid-out box in text units (read only: the box is boxWidth / boxHeight), and in metres
+        // before the Transform's scale
         .addProperty("width", &TextMesh::getWidth)
         .addProperty("height", &TextMesh::getHeight)
         .addProperty("worldSize", &TextMesh::getWorldSize)

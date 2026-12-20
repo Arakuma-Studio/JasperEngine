@@ -37,7 +37,7 @@ namespace jasperengine{
         // when it is dirty
         unsigned int getWidth() const;
         unsigned int getHeight() const;
-        // that box in metres (width and height over Pixels Per Unit)
+        // that box in metres (width and height over Pixels Per Unit), before the Transform's scale
         Vector2 getWorldSize() const;
 
         // text units per world unit (the World Space UI Document's Pixels Per Unit, default 100)
