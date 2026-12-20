@@ -79,6 +79,7 @@
 #include "component/TerrainComponent.h"
 #include "component/TerrainWorldComponent.h"
 #include "component/TextEffectComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/TitleArtRendererComponent.h"
 #include "component/VisualEffectComponent.h"
 #include "component/WorldMarkerComponent.h"
@@ -773,6 +774,8 @@ namespace {
         rows.push_back(fieldRow<OutlineComponent, float, &OutlineComponent::width>("outline", "width", "Outline Width", "OutlineWidth", F));
         // the Decal Projector (docs/specs/decal-projector.md): its switch, as every component with one
         rows.push_back(enabledRow<DecalProjectorComponent>("decalprojector"));
+        // the Text Mesh (S107): its switch, as every component's with one (its fields' tracks come later)
+        rows.push_back(enabledRow<TextMeshComponent>("textmesh"));
         // the Sprite Skin (S94 F49): its Inspector checkbox, as every component's with one
         rows.push_back(enabledRow<SpriteSkinComponent>("spriteskin"));
         rows.push_back(enabledRow<SpriteBatchComponent>("spritebatch"));
