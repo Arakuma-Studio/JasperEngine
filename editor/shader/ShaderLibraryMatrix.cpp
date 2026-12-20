@@ -360,7 +360,9 @@ std::vector<editor::ShaderLibraryMatrix::Variant> editor::ShaderLibraryMatrix::b
         if (type == ShaderType::UI){
             properties = {{"plain", ShaderPool::getUIProperties(false, false, false, true)},
                           {"texture", ShaderPool::getUIProperties(true, false, false, true)},
-                          {"font atlas", ShaderPool::getUIProperties(false, true, false, false)}};
+                          {"font atlas", ShaderPool::getUIProperties(false, true, false, false)},
+                          // a Text Mesh's: its distance field in the scene fog (S107; the post colour rows add 'Pcl')
+                          {"text mesh fog", ShaderPool::getUIProperties(false, true, false, false, true) | ShaderPool::getUIWorldFogProperty()}};
         }else if (type == ShaderType::POINTS){
             properties = {{"plain", ShaderPool::getPointsProperties(false, false, true, false)},
                           {"texture", ShaderPool::getPointsProperties(true, false, true, false)},

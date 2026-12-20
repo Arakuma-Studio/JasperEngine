@@ -189,9 +189,11 @@ namespace jasperengine{
         static bool parseShaderTypeToken(const std::string& typeToken, ShaderType& shaderType);
         static int getShaderPropertyCount(ShaderType shaderType);
         // the variant bit of the post-processing colour (USE_POST_COLOR, includes/post_color.glsl:
-        // phase 4's in-shader tier) of a shader type, 0 for a type that never applies it (UI,
-        // depth, effects)
+        // phase 4's in-shader tier) of a shader type, 0 for a type that never applies it (depth,
+        // effects); UI's is a Text Mesh's alone (S107 R14)
         static uint64_t getPostColorProperty(ShaderType shaderType);
+        // UI 'Wld': a Text Mesh's scene fog (HAS_FOG with HAS_HEIGHT_FOG, S107 R14)
+        static uint64_t getUIWorldFogProperty();
         // 'Pxs': the pixel-snapped vertex stage of MESH, DEPTH, UI and PARTICLES (S41); 0 for the others
         static uint64_t getPixelSnapProperty(ShaderType shaderType);
         // the G-buffer's HAS_VOXEL ('Vox', T6 R49): Lit defines reach only colour shaders

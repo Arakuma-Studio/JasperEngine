@@ -47,6 +47,8 @@ namespace jasperengine{
         // z shadow dilate (atlas pixels), w SDF distance scale, then the shadow offset in uv)
         bool textSdf = false;
         int slotFSTextParams = -1;
+        // a fogged Text Mesh's u_fs_fog (its 'Wld' variant, S107 R8); -1 for every other element
+        int slotFSFog = -1;
         Vector4 textParams[4];
         // the vertices carry each glyph's colour (a Text Effect): the draw takes only the alpha
         // of `color`, whose rgb the effect already composed in

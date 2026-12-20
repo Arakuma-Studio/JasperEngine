@@ -876,7 +876,7 @@ namespace {
                     pixelSnapKeys = scenePixelSnap;
                     collectUI(*ui, registry->findComponent<TextComponent>(entity),
                               registry->isComponentRegistered<TextEffectComponent>() && registry->findComponent<TextEffectComponent>(entity),
-                              registry->isComponentRegistered<TextMeshComponent>() && registry->findComponent<TextMeshComponent>(entity));
+                              registry->isComponentRegistered<TextMeshComponent>() ? registry->findComponent<TextMeshComponent>(entity) : nullptr);
                     // a Title Art Renderer's Live Effects draw its Image with library:title_fx (S81 R33)
                     if (registry->isComponentRegistered<TitleArtRendererComponent>()){
                         if (const TitleArtRendererComponent* title = registry->findComponent<TitleArtRendererComponent>(entity)){
@@ -989,8 +989,9 @@ namespace {
                 if (pivotBit)
                     insertKeys(type, properties | pixelSnapBit | pivotBit, customId);
             }
-            // a mesh's post colour bit comes with its environment; the others take it here
-            const uint64_t postColorBit = type == ShaderType::MESH ? 0 : ShaderPool::getPostColorProperty(type);
+            // a mesh's post colour bit comes with its environment, a Text Mesh's with collectUI (no
+            // other UI element has it); the others take it here
+            const uint64_t postColorBit = (type == ShaderType::MESH || type == ShaderType::UI) ? 0 : ShaderPool::getPostColorProperty(type);
             for (bool postColorOn : postColor){
                 const uint64_t variant = properties | (postColorOn ? postColorBit : uint64_t(0));
                 keys.insert(ShaderPool::getShaderKey(type, variant, customId));
@@ -1361,23 +1362,44 @@ namespace {
         // A Text with a Text Effect also draws its atlas with a vertex colour, one with an outline or a
         // shadow from a distance field (ui-scaling-text; scripts turning them on later rely on the
         // runtime shader compiler)
-        void collectUI(const UIComponent& ui, const TextComponent* text = nullptr, bool textEffect = false, bool textMesh = false){
+        // A Text Mesh takes each of them with the scene fog it can be in and each post colour
+        // state (RenderSystem::getTextMeshShaderProperties, S107 R17)
+        void collectUI(const UIComponent& ui, const TextComponent* text = nullptr, bool textEffect = false,
+                       const TextMeshComponent* textMesh = nullptr){
             const uint16_t id = shaderId(ui.customShader, ShaderType::UI, ui.shaderFeatures, ui.blendMode);
-            insertKeys(ShaderType::UI, ShaderPool::getUIProperties(false, false, false, true), id);
-            insertKeys(ShaderType::UI, ShaderPool::getUIProperties(true, false, false, true), id);
-            insertKeys(ShaderType::UI, ShaderPool::getUIProperties(false, true, false, false), id);
+            std::set<uint64_t> worldBits;
+            if (textMesh){
+                std::set<bool> fogStates;
+                for (const MeshShaderEnvironment& environment : environments)
+                    fogStates.insert(environment.fog);
+                if (fogStates.empty())
+                    fogStates.insert(false);
+                for (bool fog : fogStates){
+                    for (bool postColorOn : postColor)
+                        worldBits.insert(RenderSystem::getTextMeshShaderProperties(textMesh, fog, postColorOn));
+                }
+            }
+            if (worldBits.empty())
+                worldBits.insert(0);
+            auto insertUI = [&](uint64_t properties){
+                for (uint64_t bits : worldBits)
+                    insertKeys(ShaderType::UI, properties | bits, id);
+            };
+            insertUI(ShaderPool::getUIProperties(false, false, false, true));
+            insertUI(ShaderPool::getUIProperties(true, false, false, true));
+            insertUI(ShaderPool::getUIProperties(false, true, false, false));
             if (text){
                 // a bitmap font's RGBA art (a coloured font, which its pixels may decide) draws as a
                 // texture, without a vertex colour unless it has a Text Effect (UISystem::createBitmapText)
                 if (::jasperengine::pixelart::isBitmapFontPath(text->font[0].path))
-                    insertKeys(ShaderType::UI, ShaderPool::getUIProperties(true, false, false, false), id);
+                    insertUI(ShaderPool::getUIProperties(true, false, false, false));
                 // a Text Mesh's vector font is always a distance field (S107 R4)
                 const bool sdf = (std::isfinite(text->outlineWidth) && text->outlineWidth > 0.0f) || text->shadowEnabled ||
                                  (textMesh && !::jasperengine::pixelart::isBitmapFontPath(text->font[0].path));
                 if (textEffect)
-                    insertKeys(ShaderType::UI, ShaderPool::getUIProperties(false, true, false, true), id);
+                    insertUI(ShaderPool::getUIProperties(false, true, false, true));
                 if (sdf)
-                    insertKeys(ShaderType::UI, ShaderPool::getUIProperties(false, true, false, textEffect, true), id);
+                    insertUI(ShaderPool::getUIProperties(false, true, false, textEffect, true));
             }
         }
 

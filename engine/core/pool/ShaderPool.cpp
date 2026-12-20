@@ -893,8 +893,14 @@ uint64_t ShaderPool::getPostColorProperty(ShaderType shaderType){
         case ShaderType::LINES:  return shaderPropertyBit(2);
         case ShaderType::SKYBOX: return shaderPropertyBit(0);
         case ShaderType::PARTICLES: return shaderPropertyBit(10);
+        // a Text Mesh's only (S107 R14): RenderSystem::getTextMeshShaderProperties sets it
+        case ShaderType::UI:     return shaderPropertyBit(7);
         default:                 return 0;
     }
+}
+
+uint64_t ShaderPool::getUIWorldFogProperty(){
+    return shaderPropertyBit(6);
 }
 
 // At most SHADER_PROPERTY_BITS (64): a property past bit 31 is added like any other (a
@@ -906,7 +912,8 @@ int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
         case ShaderType::MESH:   return 64;
         case ShaderType::DEPTH:  return 27;
         case ShaderType::GBUFFER: return 30;
-        case ShaderType::UI:     return 6;
+        // Tex Ftx Vc3 Vc4 Sdf Pxs, and a Text Mesh's Wld Pcl (S107)
+        case ShaderType::UI:     return 8;
         case ShaderType::POINTS: return 5;
         // Vc3 Vc4 Pcl, and the ribbon of thick lines and trails: Rib, Tex (its base texture), Pxw
         case ShaderType::LINES:  return 6;
@@ -1154,6 +1161,9 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             case 4: return shortName ? "Sdf" : "Font SDF";
             // images, nine-slices and text of a pixel-perfect camera (S41)
             case 5: return shortName ? "Pxs" : "Pixel Snap";
+            // a Text Mesh's scene fog and post-processing colour (S107 R14; never a canvas element's)
+            case 6: return shortName ? "Wld" : "World Fog";
+            case 7: return shortName ? "Pcl" : "Post Color";
         }
     } else if (shaderType == ShaderType::HTMLUI) {
         switch (bit) {

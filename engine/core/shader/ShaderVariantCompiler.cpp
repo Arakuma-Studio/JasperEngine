@@ -546,6 +546,12 @@ void addUIPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, const
     if (prop & shaderPropertyBit(3))  defs.push_back({"HAS_VERTEX_COLOR_VEC4", "1"});    // 'Vc4'
     if (prop & shaderPropertyBit(4))  defs.push_back({"HAS_FONTATLAS_SDF", "1"});        // 'Sdf' (with 'Ftx')
     if (prop & shaderPropertyBit(5))  defs.push_back({"PIXEL_SNAP", "1"});               // 'Pxs' (S41)
+    if (prop & ShaderPool::getUIWorldFogProperty()){                                      // 'Wld' (S107)
+        defs.push_back({"HAS_FOG", "1"});
+        // the height fog as the mesh variants take it, chosen by its block at run time (includes/fog.glsl)
+        defs.push_back({"HAS_HEIGHT_FOG", "1"});
+    }
+    if (prop & ShaderPool::getPostColorProperty(ShaderType::UI)) defs.push_back({"USE_POST_COLOR", "1"}); // 'Pcl' (S107)
 }
 
 void addHtmlUIPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, const uint64_t prop) {
