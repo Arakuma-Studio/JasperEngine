@@ -6,6 +6,10 @@
 #include "McpTools.h"
 #include "component/PrefabComponent.h"
 #include "component/Transform.h"
+#include "component/CameraComponent.h"
+#include "component/RectTransformComponent.h"
+#include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
 #include "object/sound/AudioSourceSlots.h"
 #include "LatticeShared.h"
 
@@ -16,6 +20,7 @@
 #include "mcp/McpSchema.h"
 #include "mcp/McpValues.h"
 
+#include "Engine.h"
 #include "Out.h"
 #include "Project.h"
 #include "command/PlayChangeReview.h"
@@ -39,6 +44,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <limits>
 #include <map>
@@ -267,6 +274,39 @@ bool isSolidMesh(EntityCreationType type) {
         default:
             return false;
     }
+}
+
+// S107 R23: a Text Mesh the main camera cannot read, said in its result: letters under 2 pixels
+// tall at the camera's distance, or a text 50 m or more tall ("" when readable or no camera)
+std::string textMeshReadabilityNext(SceneProject* sp, Entity entity) {
+    Scene* scene = sp->scene;
+    const TextMeshComponent* textMesh = scene->findComponent<TextMeshComponent>(entity);
+    const TextComponent* text = scene->findComponent<TextComponent>(entity);
+    const Transform* transform = scene->findComponent<Transform>(entity);
+    if (!textMesh || !text || !transform || scene->findComponent<RectTransformComponent>(entity)) return "";
+    const float metresPerUnit = std::abs(transform->worldScale.y) / textMeshPixelsPerUnit(*textMesh);
+    const float tall = textMesh->layoutHeight * metresPerUnit;
+    char line[320];
+    if (tall >= 50.0f) {
+        snprintf(line, sizeof(line), "This Text Mesh is %.0f m tall (text units are metres / textmesh.pixelsPerUnit): lower "
+                 "text.fontSize or raise textmesh.pixelsPerUnit.", tall);
+        return line;
+    }
+    Entity camera = sp->mainCamera != NULL_ENTITY ? sp->mainCamera : scene->getCamera();
+    const CameraComponent* view = camera != NULL_ENTITY && !scene->isDefaultCamera(camera) ? scene->findComponent<CameraComponent>(camera) : nullptr;
+    const Transform* eye = view ? scene->findComponent<Transform>(camera) : nullptr;
+    if (!eye || view->type == CameraType::CAMERA_UI) return "";
+    // a capital letter is about 0.7 of the font size (ascender to descender)
+    const float capital = 0.7f * effectiveFontSize(*text) * metresPerUnit;
+    const float distance = (eye->worldPosition - transform->worldPosition).length();
+    const float viewHeight = view->type == CameraType::CAMERA_PERSPECTIVE ? 2.0f * distance * std::tan(view->yfov * 0.5f)
+                                                                           : std::abs(view->topClip - view->bottomClip);
+    if (viewHeight <= 0.0f) return "";
+    const float pixels = capital / viewHeight * static_cast<float>(Engine::getCanvasHeight());
+    if (pixels >= 2.0f) return "";
+    snprintf(line, sizeof(line), "From the main camera \"%s\", %.0f m away, its letters are %.1f px tall: raise text.fontSize, "
+             "lower textmesh.pixelsPerUnit or place it nearer.", scene->getEntityName(camera).c_str(), distance, pixels);
+    return line;
 }
 
 const EntityKind* findKind(const std::string& given) {
@@ -876,6 +916,13 @@ void createEntityRun(const CallPtr& call, bool waited) {
                            "sized in the 3D world (Unity TextMesh, a World Space canvas): create_ui_document {html, properties: "
                            "{render_mode: \"world\", billboard: true}} on a GameObject in the scene (jasper://docs/html-ui, World "
                            "Space documents).";
+        }
+        // S107 D3, R23: a Text Mesh's box in text units and metres, and why the camera cannot read it
+        if (Json size = McpValues::textMeshSizeJson(current->scene, entity); !size.is_null()) {
+            McpValues::refreshTransforms(current);
+            data.update(size);
+            const std::string next = textMeshReadabilityNext(current, entity);
+            if (!next.empty()) data["next"] = next;
         }
         if (isSolidMesh(kind->type)) {
             Entity camera = current->mainCamera != NULL_ENTITY ? current->mainCamera : current->scene->getCamera();

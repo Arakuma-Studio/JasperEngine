@@ -5214,7 +5214,8 @@ bool addRectLayout(MultiPropertyCmd& multi, const Target& target, Entity entity,
     Scene* scene = target.engineScene();
     RectTransformComponent* rect = scene->findComponent<RectTransformComponent>(entity);
     if (!rect) {
-        error = "\"" + scene->getEntityName(entity) + "\" has no RectTransform (not a UI element).";
+        error = McpValues::textMeshNotUiError(scene, entity);
+        if (error.empty()) error = "\"" + scene->getEntityName(entity) + "\" has no RectTransform (not a UI element).";
         return false;
     }
     if (!layout.is_object()) {
@@ -5958,6 +5959,11 @@ void createUiTool(const CallPtr& call) {
     Entity parent = NULL_ENTITY;
     if (has(args, "parent") && (parent = resolveRef(target.scene, args["parent"], error)) == NULL_ENTITY) {
         call->fail("parent: " + error);
+        return;
+    }
+    if (const std::string textMesh = parent != NULL_ENTITY ? McpValues::textMeshNotUiError(target.engineScene(), parent) : std::string();
+            !textMesh.empty()) {
+        call->fail("parent: " + textMesh);
         return;
     }
     if (!has(args, "root")) {

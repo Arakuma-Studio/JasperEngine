@@ -56,6 +56,7 @@
 #include "component/LightComponent.h"
 #include "lighting/LightModeRules.h"
 #include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/SafeAreaComponent.h"
 #include "component/UIDocumentComponent.h"
 #include "component/LatticeComponent.h"
@@ -4602,6 +4603,13 @@ std::string McpValues::safeAreaDrivenError(Scene* scene, Entity entity, const st
            "\" is driven by the Safe Area component (remove it or edit the Safe Area edges).";
 }
 
+std::string McpValues::textMeshNotUiError(Scene* scene, Entity entity) {
+    if (!scene || !scene->findComponent<TextMeshComponent>(entity) || scene->findComponent<RectTransformComponent>(entity))
+        return std::string();
+    return "\"" + scene->getEntityName(entity) + "\" is a Text Mesh (text in the world), not a UI element: set its box and "
+           "size with set_properties {textmesh: {width, height, pixelsPerUnit}} and place it with its Transform.";
+}
+
 // A player without authored layers plays one Base Layer (playerLayers), which has no layers[0].*
 // property: its field edits become one edit of the whole effective list, which then holds them
 // (as the Inspector's layer fields do), checked like any list
@@ -5397,6 +5405,15 @@ void McpValues::refreshTransforms(SceneProject* scene) {
     for (size_t i = 0; i < transforms->size(); i++) {
         render->updateTransform(transforms->getComponentFromIndex(i), transforms->getEntity(i));
     }
+}
+
+Json McpValues::textMeshSizeJson(Scene* scene, Entity entity) {
+    TextMeshComponent* textMesh = scene ? scene->findComponent<TextMeshComponent>(entity) : nullptr;
+    UISystem* ui = scene ? scene->findSystem<UISystem>().get() : nullptr;
+    if (!textMesh || !ui || !ui->updateTextMesh(entity)) return Json();
+    const float pixelsPerUnit = textMeshPixelsPerUnit(*textMesh);
+    return {{"text_size", Json::array({textMesh->layoutWidth, textMesh->layoutHeight})},
+            {"world_size", toJson(Vector2(textMesh->layoutWidth / pixelsPerUnit, textMesh->layoutHeight / pixelsPerUnit))}};
 }
 
 Json McpValues::meshBoundsJson(Scene* scene, Entity entity) {
