@@ -10,6 +10,7 @@ The CLI tests run on scratch copies of the minimal HTML project (no editor). The
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -156,13 +157,14 @@ def check_eq(actual, expected, message: str = "") -> None:
 def _ignore_copy(directory: str, names: list[str]) -> set[str]:
     # .jasperengine is the editor's own folder, out of version control: a running editor writes in it
     # at any moment (its asset cache is saved in the background), so a copy of a live project would
-    # race those writes
-    return {".git", ".jasperengine"} & set(names)
+    # race those writes; elsewhere (a .meta under assets/) it writes through temporaries it renames away
+    return ({".git", ".jasperengine"} & set(names)) | set(fnmatch.filter(names, harness.ATOMIC_TEMP_PATTERN))
 
 
 @contextmanager
 def scratch_project(source: Path | None = None):
-    """A temporary copy of the minimal HTML project (or of `source`), without .git and .jasperengine."""
+    """A temporary copy of the minimal HTML project (or of `source`), without .git, .jasperengine and
+    in-flight atomic writes."""
     tmp = Path(tempfile.mkdtemp(prefix="jasper-uicheck-"))
     try:
         project = tmp / "project"
@@ -800,6 +802,30 @@ async def test_ui_support_schema_and_diagnostic_codes():
         check("exact" in row["note"] and "nearest" not in row["note"], f"native easing describes its exact evaluation: {row}")
         check(not row.get("code"), f"native easing has no approximation diagnostic: {row}")
 
+
+async def test_scratch_copy_skips_atomic_temps():
+    """The parity test copies the live editor's project while the editor writes a .meta through a
+    temporary sibling and renames it away (run 50633770062): the copy leaves the temporary out."""
+    global _ignore_copy
+    listed = _ignore_copy
+    with tempfile.TemporaryDirectory(prefix="jasper-uicheck-live-") as live:
+        source = Path(live)
+        write(source, "assets/ui/shop_llm.html", LLM_HTML)
+        temp = write(source, "assets/ui/.shop_llm.html.meta.2600-4643.je-tmp", "guid: in flight\n")
+
+        def renamed_after_listing(directory: str, names: list[str]) -> set[str]:
+            # copytree has listed the folder: the editor's rename lands before the copy reaches the temporary
+            if temp.name in names:
+                temp.replace(temp.parent / "shop_llm.html.meta")
+            return listed(directory, names)
+
+        _ignore_copy = renamed_after_listing
+        try:
+            with scratch_project(source) as copy:
+                copied = sorted(p.name for p in (copy / "assets" / "ui").iterdir())
+        finally:
+            _ignore_copy = listed
+    check_eq(copied, ["shop_llm.html"], "the copy has the page and no in-flight temporary")
 
 
 # ---------------------------------------------------------------------------- 9. parity CLI / editor
