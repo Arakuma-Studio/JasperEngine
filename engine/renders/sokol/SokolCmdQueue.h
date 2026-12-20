@@ -225,6 +225,10 @@ namespace jasperengine {
 		// the commands waiting for a later frame's budget
 		static size_t get_deferred_count();
 		static uint64_t get_last_frame_upload_bytes();
+		// a texture the main thread makes now of `bytes` (a load that tries again next frame,
+		// Texture::BudgetedUploads): true and counted while this frame's uploads, the queue's
+		// included, leave room in the budget (the frame's first upload whatever its size)
+		static bool take_frame_upload(uint64_t bytes);
 		// runs what waits regardless of the budget (shutdown)
 		static void drain();
 
@@ -273,6 +277,8 @@ namespace jasperengine {
 		static uint64_t m_backlog_end;
 		static std::atomic<size_t> m_deferred;
 		static std::atomic<uint64_t> m_last_frame_bytes;
+		// this frame's uploads so far, the queue's and take_frame_upload's
+		static std::atomic<uint64_t> m_frame_upload_bytes;
 	};
 
 // ----------------------------------------------------------------------------------------------------

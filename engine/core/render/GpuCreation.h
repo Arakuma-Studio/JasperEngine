@@ -19,7 +19,8 @@ namespace jasperengine {
         // off: every shader and pipeline is created at once, on the render thread, as before S32
         // (a change sets the creation up again)
         bool asyncCreation = true;
-        // the render thread's share of finishing creations, per frame (one always finishes)
+        // the render thread's share of finishing creations, per frame (one always finishes); and
+        // of starting them where the render thread issues GL's compiles (one always starts)
         float mainThreadBudgetMs = 2.0f;
         // GL with a worker context: draw a new program and state once there before the frame uses
         // them, so the driver's first-draw compile happens on the worker. On by default since the

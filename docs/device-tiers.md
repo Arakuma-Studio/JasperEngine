@@ -189,6 +189,11 @@ MB on desktops, 8 on mobile, 6 on the web) is how much of their data a frame upl
 - a second update of the same resource in one frame waits for the next (sokol's rule);
 - the cleanups that free a load's pixels run after the upload that reads them.
 
+A mesh loaded on the main thread (Async Loading off, the players' default) makes its textures
+within the same bytes of the frame, the queue's uploads counted first: past them the mesh's load
+waits for the next frame, as for a texture still loading, so a scene's first frame does not
+upload every texture at once. The frame's first texture goes whatever its size.
+
 A monotonic readiness token (`SystemRender::getUploadToken`, `isUploadTokenComplete`) says when
 everything queued so far has run. `Engine::areScenesLoaded` and the editor's screenshots wait for
 the queue to be empty. An empty queue costs nothing.

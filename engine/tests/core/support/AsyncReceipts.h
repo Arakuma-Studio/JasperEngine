@@ -90,6 +90,16 @@ namespace jasperengine::test {
     // First draws after a variant switch that could not wait for their warm draw (S32 deviation 9).
     JASPERENGINE_API uint32_t getWarmBackstopDrawCount();
 
+    // The render thread's GL creation steps since the process started (GL parallel and deferred
+    // modes): compiles and links issued, completion polls; each held `ms` (a slow driver's round
+    // trips) while set
+    struct GlCreationSteps {
+        uint64_t issues = 0;
+        uint64_t polls = 0;
+    };
+    JASPERENGINE_API void setGlCreationStepDelayMs(int ms);
+    JASPERENGINE_API GlCreationSteps getGlCreationSteps();
+
     // Called at the start of each async file decode, before the worker makes the pixels.
     JASPERENGINE_API void setTextureDecodeHook(std::function<void(const std::string& path)> hook);
 

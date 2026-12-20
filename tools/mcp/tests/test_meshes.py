@@ -554,9 +554,14 @@ async def test_material_draw_modes(ed: Editor):
 
         toon = (await ed.call("create_entity", scene=s["scene"], type="sphere", name="ToonBall", position=[42, 0, 0]))["entity_id"]
         await ed.call("set_properties", scene=s["scene"], entity=toon, values={"mesh": {"submeshes[0].material.shader": "library:toon"}})
-        # (the mesh loads again on its new shader in the next frames)
-        await ed.call("wait", frames=4)
+        # (the mesh loads again on its new shader in the next frames: a software GL compiles its
+        # programs one a frame, within the Main Thread Budget)
         r = await ed.call("set_scene_camera", scene=s["scene"], display={"draw_mode": "albedo"})
+        for _ in range(60):
+            if "library:toon" in r.get("next", ""):
+                break
+            await ed.call("wait", frames=1)
+            r = await ed.call("set_scene_camera", scene=s["scene"])
         ed.check("library:toon" in r.get("next", "") and "drawn slate" in r.get("next", ""), f"next names the stand-in: {r.get('next')}")
 
         bad = await ed.call_raw("set_scene_camera", {"scene": s["scene"], "display": {"draw_mode": "albedo_view"}})
