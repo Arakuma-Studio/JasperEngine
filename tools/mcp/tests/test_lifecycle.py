@@ -1,14 +1,17 @@
 """Script lifecycle (script-lifecycle spec 11): init / onEnable / start / onDisable / onDestroy in
 editor Play, the runtime script fields of get_runtime_entity, enabling a script while playing,
 check_script's lifecycle warnings, and a scene loaded again in Play being built anew. After Stop,
-an idle editor finishes cooking the scenes the project's build lacks (#1371)."""
+an idle editor finishes cooking the scenes the project's build lacks, and that cook keeps the main
+thread's frames short (#1371)."""
 
 import asyncio
 import re
 import shutil
 import tempfile
+import time
 from pathlib import Path
 
+import harness
 from harness import REPO, Editor
 
 EDITOR = {"create": True, "name": "Lifecycle"}
@@ -204,15 +207,13 @@ async def test_cpp_script_lifecycle(ed: Editor):
 COOK_COPIES = 100
 
 
-async def test_idle_editor_finishes_the_cook_pass():
-    """After Play the editor cooks every scene without a cooked file for the project's build, a scene
-    a frame. The pass asked for no frames: once Stop's own frames ended, an editor nobody touched went
-    idle with scenes left, and the pass waited for the next input (#1371)."""
+def bench_with_copies(copies: int) -> Path:
+    """The lighting bench (one 900 KB scene) and `copies` closed copies of its scene, in the build."""
     src = Path(tempfile.mkdtemp(prefix="lifecycle-cook-")) / "project"
     shutil.copytree(REPO / "tools" / "fixtures" / "lighting" / "bench", src)
     scene = (src / "bench.scene").read_text()
     listed = (src / "project.yaml").read_text().rstrip("\n") + "\n"
-    for i in range(COOK_COPIES):
+    for i in range(copies):
         guid = f"{i + 1:032x}"
         copy = re.sub(r"^guid: .*$", f"guid: {guid}", scene, count=1, flags=re.M)
         copy = re.sub(r"^id: .*$", f"id: {1000000 + i}", copy, count=1, flags=re.M)
@@ -220,6 +221,49 @@ async def test_idle_editor_finishes_the_cook_pass():
         (src / f"cook_copy{i}.scene").write_text(copy)
         listed += f"  - filepath: cook_copy{i}.scene\n    filepathGuid: {guid}\n"
     (src / "project.yaml").write_text(listed)
+    return src
+
+
+async def test_cook_after_stop_keeps_frames_short():
+    """After Play the editor cooks, a frame each, every scene without a cooked file for the project's
+    build. A closed scene's frame read, parsed and migrated its file too, two thirds of it for a large
+    scene (#1371); a job reads it now. The main thread's longest stall while 40 such scenes cook is
+    a budget (the benchmark run enforces it)."""
+    src = bench_with_copies(40)
+    try:
+        async with Editor(src) as ed:
+            await ed.call("play", action="start", scene="BakedLightingBench")
+            await ed.call("wait", frames=2)
+            await ed.call("play", action="stop")
+            cooked_dir = Path(ed.project) / ".jasperengine" / "cooked" / "scenes"
+            stalls = []
+            deadline = time.monotonic() + 600
+            next_status = 0.0
+            cooking = True
+            while cooking and time.monotonic() < deadline:
+                stalls.append((await ed.call("get_editor_health", timeout=60)).get("stalled_ms", 0))
+                if time.monotonic() >= next_status:
+                    # a main-thread call a second, as an editor in use gets frames
+                    status = await ed.call("editor_status")
+                    cooking = any(job.get("kind") == "cook_scenes" for job in status.get("jobs", [])) or \
+                        len(list(cooked_dir.glob("*.jscn"))) < 41
+                    next_status = time.monotonic() + 1.0
+                await asyncio.sleep(0.025)
+            done = len(list(cooked_dir.glob("*.jscn")))
+            ed.check(not cooking, f"the cook ended: {done} of 41 scenes cooked")
+            stalls.sort()
+            slow = harness.over_budget("main-thread stall while 40 closed scenes cook after Stop",
+                                       {"longest": stalls[-1], "p99": stalls[int(len(stalls) * 0.99)]}, 70, unit="ms")
+            ed.check(not slow, f"stalls while the scenes cook: {slow}")
+    finally:
+        shutil.rmtree(src.parent, ignore_errors=True)
+
+
+async def test_idle_editor_finishes_the_cook_pass():
+    """After Play the editor cooks every scene without a cooked file for the project's build, a scene
+    a frame. The pass asked for no frames: once Stop's own frames ended, an editor nobody touched went
+    idle with scenes left, and the pass waited for the next input (#1371)."""
+    src = bench_with_copies(COOK_COPIES)
     try:
         async with Editor(src, env={"JASPER_TEST_REPORT_IDLE": "1"}, stderr_events=True) as ed:
             await ed.call("play", action="start", scene="BakedLightingBench")

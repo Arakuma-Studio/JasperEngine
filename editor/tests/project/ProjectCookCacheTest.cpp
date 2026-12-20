@@ -14,18 +14,23 @@
 #include "cook/GameConfig.h"
 #include "cook/SceneCooker.h"
 #include "diag/HangWatchdog.h"
+#include "jobs/JobSystem.h"
 #include "log/LogSinks.h"
 #include "log/Logger.h"
 #include "player/PlayerConfig.h"
 #include "serialization/CookedScene.h"
+#include "util/ParticleMigrationReport.h"
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace ProjectCookCacheTest_cpp {
@@ -115,6 +120,16 @@ namespace {
             dir.write("CMakeLists.txt", "# the project's build\n");
         }
 
+        // the frames of a pass until it ends (a closed scene's frame waits for the job reading its
+        // file): bounded, the pass still active if it never does
+        void finishPass() {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+            while (project->getCookProgress().active && std::chrono::steady_clock::now() < deadline) {
+                project->updateGeneratedSources();
+                std::this_thread::yield();
+            }
+        }
+
         // <internal>/cooked, file -> bytes
         std::map<std::string, std::string> cooked() const {
             std::map<std::string, std::string> files;
@@ -143,11 +158,7 @@ TEST_F(ProjectCookPassTest, AScenePerFrameWritesWhatOneFrameDid) {
     EXPECT_EQ(progress.total, project->getScenes().size()) << "every scene was without its cooked file";
     EXPECT_GE(progress.done, 1u);
     EXPECT_TRUE(exists(".jasperengine/cooked/scenes/" + std::to_string(selected) + ".jscn")) << "the selected scene first";
-    int frames = 1;
-    while (project->getCookProgress().active && frames < 100) {
-        project->updateGeneratedSources();
-        frames++;
-    }
+    finishPass();
     progress = project->getCookProgress();
     EXPECT_FALSE(progress.active);
     EXPECT_EQ(progress.done, progress.total);
@@ -166,7 +177,7 @@ TEST_F(ProjectCookPassTest, AScenePerFrameWritesWhatOneFrameDid) {
     project->markGeneratedSourcesDirty();
     project->updateGeneratedSources();
     project->cancelCookPass();
-    for (int i = 0; i < 10; i++) project->updateGeneratedSources();
+    finishPass();
     EXPECT_FALSE(project->getCookProgress().active);
     project->prepareScriptBuild();
     EXPECT_EQ(cooked(), passed);
@@ -203,7 +214,8 @@ TEST_F(ProjectCookPassTest, AClosedSceneIsDecodedOnceAndCooksAsItsLoadedCopy) {
         }
     }, LogSink::Delivery::Inline));
     project->markGeneratedSourcesDirty();
-    for (int frames = 0; frames < 100 && (frames == 0 || project->getCookProgress().active); frames++) project->updateGeneratedSources();
+    project->updateGeneratedSources();
+    finishPass();
     Logger::removeSink(sink);
     diag::watchdog::stop();
     EXPECT_EQ(phases.size(), 1u) << "the closed scene's cook decoded it " << phases.size() << " times";
@@ -219,6 +231,47 @@ TEST_F(ProjectCookPassTest, AClosedSceneIsDecodedOnceAndCooksAsItsLoadedCopy) {
     project->prepareScriptBuild();
     EXPECT_EQ(text(".jasperengine/cooked/scenes/" + std::to_string(id) + ".jscn"), fromFile)
         << "the loaded scene's cook (through text) writes the same bytes";
+}
+
+// #1371: after Play, the pass read, parsed and migrated each closed scene on the main thread, two
+// thirds of a large scene's frame. A Background job reads it now (a legacy Particle System's
+// migration logs where it ran), and the main thread decodes and cooks what it read. The files, the
+// prefabs baked a frame at a time among them, are those of the script build's cook, which reads
+// every closed scene on the calling thread
+TEST_F(ProjectCookPassTest, AClosedSceneIsReadOffTheMainThreadAndCooksTheSameFiles) {
+    ASSERT_GT(jobs::system().getWorkerCount(), 0) << "the read runs on a worker";
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    dir.write("Level3.scene", dir.read("Level3.scene") +
+              "  - type: Entity\n    entity: 1901\n    name: OldSparks\n    components:\n      particlesystem:\n        rate: 3\n");
+    // the migration logs a document's line once a process
+    ParticleMigrationReport::clear();
+    const std::thread::id caller = std::this_thread::get_id();
+    std::mutex mutex;
+    std::vector<std::thread::id> readers;
+    const Logger::SinkId sink = Logger::addSink(std::make_unique<CallbackSink>("read-thread", [&](const LogRecord& record) {
+        if (std::string_view(record.text).find("Particle System of OldSparks") != std::string_view::npos) {
+            std::lock_guard<std::mutex> lock(mutex);
+            readers.push_back(std::this_thread::get_id());
+        }
+    }, LogSink::Delivery::Inline));
+    project->markGeneratedSourcesDirty();
+    project->updateGeneratedSources();
+    finishPass();
+    Logger::removeSink(sink);
+    EXPECT_FALSE(project->getCookProgress().active);
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        ASSERT_EQ(readers.size(), 1u) << "the closed scene's file is read once";
+        EXPECT_NE(readers[0], caller) << "read on a job, not on the thread that runs the frames";
+    }
+    const std::map<std::string, std::string> passed = cooked();
+    ASSERT_TRUE(passed.count("scenes/3.jscn"));
+    ASSERT_TRUE(passed.count("game.json"));
+
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    project->prepareScriptBuild();
+    EXPECT_EQ(cooked(), passed) << "the same files as the script build's cook";
 }
 
 namespace {
