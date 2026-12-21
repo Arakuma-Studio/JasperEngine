@@ -637,6 +637,15 @@ Text in 3D; AC14's `text_3d` test against `main`.
   scene has, not always. A fogless scene keeps the plain variant and pays no fog maths per
   fragment, and `receiveFog` needs no uniform. A Fog that only a script adds in an exported game
   finds no `Wld` variant in the build: the Text Mesh then draws unfogged, never not at all.
+- **R14, Receive Fog switched in an export (#1421, PR #1422).** Fixed, both ways: the variant
+  collector took a Text Mesh's saved Receive Fog, so in a scene with fog one saved with it off
+  exported without its `Wld` variants, and one saved with it on without its unfogged variants. A
+  clip's `textmesh.receiveFog` track or Lua `TextMesh.receiveFog` switching it drew the text unfogged
+  in the first case (R14's fallback) and could draw nothing in the second (the fallback only drops
+  bits).
+  The collector now takes every Text Mesh's keys with and without `Wld` in a scene with fog,
+  whatever its saved Receive Fog: one more variant per key, only in a scene with both a Text Mesh
+  and fog (`ShaderVariantTest.TextMeshCollectsWorldVariants`).
 - **R14, the blocks (PR 2b).** The fog comes from the 32-byte `u_fs_fog` and the post colour from
   `u_fs_postColor`, not from the frame block (`includes/frame.glsl`).
   - The frame block's post colour is always the "own colour" encoding. `u_fs_postColor` is bound
@@ -722,7 +731,7 @@ Text in 3D; AC14's `text_3d` test against `main`.
   size rows do. `receiveFog` waits for the main thread (S77 R8), since what it changes is a shader
   variant. `width` and `height` interpolate and round; `sortPriority` steps and is clamped to
   -100..100, as the Inspector and Lua clamp it.
-- **R23, Receive Fog keyed in an export (PR 5).** The variant collector takes a Text Mesh's saved
-  Receive Fog. A Text Mesh saved with it off, in a scene with fog, exports without its `Wld` variants,
-  and a clip (or Lua) that turns it on draws the text unfogged there (R14's fallback, never nothing).
-  Collecting both states for every Text Mesh in a foggy scene is a follow-up.
+- **R23, Receive Fog keyed in an export (PR 5).** The variant collector took a Text Mesh's saved
+  Receive Fog. A Text Mesh saved with it off, in a scene with fog, exported without its `Wld` variants,
+  and a clip (or Lua) that turned it on drew the text unfogged there (R14's fallback, never nothing).
+  Fixed by #1422 (#1421), with the reverse case: see "R14, Receive Fog switched in an export".

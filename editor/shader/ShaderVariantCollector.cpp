@@ -1363,7 +1363,8 @@ namespace {
         // shadow from a distance field (ui-scaling-text; scripts turning them on later rely on the
         // runtime shader compiler)
         // A Text Mesh takes each of them with the scene fog it can be in and each post colour
-        // state (RenderSystem::getTextMeshShaderProperties, S107 R17)
+        // state (RenderSystem::getTextMeshShaderProperties, S107 R17), fogged and unfogged in a
+        // scene with fog whatever its saved Receive Fog: a clip or a script can switch it (S107 R14)
         void collectUI(const UIComponent& ui, const TextComponent* text = nullptr, bool textEffect = false,
                        const TextMeshComponent* textMesh = nullptr){
             const uint16_t id = shaderId(ui.customShader, ShaderType::UI, ui.shaderFeatures, ui.blendMode);
@@ -1375,8 +1376,15 @@ namespace {
                 if (fogStates.empty())
                     fogStates.insert(false);
                 for (bool fog : fogStates){
-                    for (bool postColorOn : postColor)
-                        worldBits.insert(RenderSystem::getTextMeshShaderProperties(textMesh, fog, postColorOn));
+                    for (bool postColorOn : postColor){
+                        const uint64_t bits = RenderSystem::getTextMeshShaderProperties(textMesh, fog, postColorOn);
+                        if (fog){
+                            worldBits.insert(bits | ShaderPool::getUIWorldFogProperty());
+                            worldBits.insert(bits & ~ShaderPool::getUIWorldFogProperty());
+                        }else{
+                            worldBits.insert(bits);
+                        }
+                    }
                 }
             }
             if (worldBits.empty())
