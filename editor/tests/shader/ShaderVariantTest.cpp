@@ -234,10 +234,16 @@ TEST_F(ShaderVariantTest, TextMeshCollectsWorldVariants){
     const std::set<ShaderKey> world = keysWith(true, true);
     EXPECT_TRUE(world.count(ShaderPool::getShaderKey(ShaderType::UI, sdf | fogBit | postBit))) << names(world);
     EXPECT_TRUE(world.count(ShaderPool::getShaderKey(ShaderType::UI, plain | fogBit | postBit))) << "before its atlas:" << names(world);
-    // the canvas Text's own keys keep neither bit
+    // the canvas Text keeps its own key (that it takes neither bit is the canvas-only case below:
+    // beside a Text Mesh, its key with the post colour bit is the Text Mesh's unfogged one)
     EXPECT_TRUE(world.count(ShaderPool::getShaderKey(ShaderType::UI, ShaderPool::getUIProperties(false, true, false, false)))) << names(world);
-    EXPECT_FALSE(world.count(ShaderPool::getShaderKey(ShaderType::UI, ShaderPool::getUIProperties(false, true, false, false) | postBit))) << names(world);
 
+    // saved with Receive Fog on: its fogged keys, and the unfogged ones a clip or a script turning
+    // it off finds in an export (#1421)
+    const std::set<ShaderKey> fogged = keysWith(true, false);
+    EXPECT_TRUE(fogged.count(ShaderPool::getShaderKey(ShaderType::UI, sdf | fogBit | postBit))) << names(fogged);
+    EXPECT_TRUE(fogged.count(ShaderPool::getShaderKey(ShaderType::UI, sdf | postBit))) << names(fogged);
+    EXPECT_TRUE(fogged.count(ShaderPool::getShaderKey(ShaderType::UI, plain | postBit))) << names(fogged);
     // saved with Receive Fog off: its own unfogged keys, and the fogged ones a clip or a script
     // turning it on finds in an export (#1421)
     const std::set<ShaderKey> unfogged = keysWith(true, false, false);
