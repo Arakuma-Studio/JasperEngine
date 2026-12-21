@@ -15,6 +15,7 @@
 #include "audio/AudioCapture.h"
 #include "manager/SceneManager.h"
 #include "subsystem/AudioSystem.h"
+#include "htmlui/HtmlUIClock.h"
 #include "PlatformConfig.h"
 
 #include "Engine.h"
@@ -61,9 +62,9 @@ namespace {
         // --screenshot-at: the launch (configure), and the next time not yet written
         std::chrono::steady_clock::time_point launched = RunClock::now();
         size_t nextTimedShot = 0;
-        // --after-ready with --fixed-fps: the game's update events and clocks (scripts, timers)
-        // start at the ready frame, so a run's frames are the same every time (how many frames
-        // come before it depends on how long shaders take). Loading and drawing go on meanwhile.
+        // --after-ready with --fixed-fps: the game starts at the ready frame (holdGame), so a run's
+        // frames are the same every time (how many frames come before it depends on how long
+        // shaders and uploads take). Loading and drawing go on meanwhile.
         bool heldUntilReady = false;
         // the screenshot's frame came with shaders still compiling at runtime, shaders or
         // pipelines still being created off the render thread (spec S32), or textures still
@@ -71,6 +72,8 @@ namespace {
         // do), up to CAPTURE_WAIT_SECONDS; then it fails, naming them (never a stand-in image)
         bool captureWaiting = false;
         bool captureHeldGame = false;
+        // holdGame pinned the UI clock (one pinned before, by a tool, is left alone)
+        bool uiClockPinned = false;
         std::chrono::steady_clock::time_point captureWaitStarted;
         std::atomic<bool> errorLogged{false};
         Logger::SinkId errorSink = 0;
@@ -90,6 +93,29 @@ namespace {
     constexpr double CAPTURE_WAIT_SECONDS = 120.0;
 
     bool (*gpuCreationIdleProbe)() = nullptr;
+
+    // A held run's frames load and draw, and nothing of the game moves: its events (scripts), its
+    // time (the editor's paused Play: the scenes update at a game delta of 0, so particles,
+    // animation and physics steps stand still, and Time.time and Time.frameCount hold) and the UI
+    // clock, which the editor's pause leaves running. Else what the frame after the hold shows
+    // depends on how many frames the hold took
+    void holdGame(State& s) {
+        Engine::pauseGameEvents(true);
+        Engine::setGameTimeHeld(true);
+        if (!HtmlUIClock::getFixedTime()) {
+            HtmlUIClock::setFixedTime(HtmlUIClock::now());
+            s.uiClockPinned = true;
+        }
+    }
+
+    void releaseGame(State& s) {
+        // (which ends the game time hold too)
+        Engine::pauseGameEvents(false);
+        if (s.uiClockPinned) {
+            HtmlUIClock::setFixedTime(std::nullopt);
+            s.uiClockPinned = false;
+        }
+    }
 
     // --perf-summary (R12): the JSON through the atomic writer, or on the web a console line
     void writePerfSummaryFile(const PerfSummary& summary) {
@@ -221,7 +247,7 @@ void RunControl::reset() {
     s.screenshotWritten = false;
     s.launched = RunClock::now();
     s.nextTimedShot = 0;
-    if (s.heldUntilReady || s.captureHeldGame) Engine::pauseGameEvents(false);
+    if (s.heldUntilReady || s.captureHeldGame) releaseGame(s);
     s.heldUntilReady = false;
     s.captureWaiting = false;
     s.captureHeldGame = false;
@@ -259,7 +285,7 @@ void RunControl::engineStarted() {
     if (s.options.fixedFps > 0.0)
         Engine::setFixedDeltatime(1.0 / s.options.fixedFps);
     if (s.options.fixedFps > 0.0 && s.options.afterReady) {
-        Engine::pauseGameEvents(true);
+        holdGame(s);
         s.heldUntilReady = true;
     }
     // the editor's remote console (console-variables-and-remote-console R15, R16): a development
@@ -374,7 +400,7 @@ void RunControl::frameDrawn(bool readySignalled, const FrameReader& reader) {
     if (!s.counting) {
         if (readySignalled) {
             if (s.heldUntilReady) {
-                Engine::pauseGameEvents(false);
+                releaseGame(s);
                 s.heldUntilReady = false;
             }
             // one --command a frame (a scene load or a spawn it asks for lands before the next)
@@ -441,7 +467,7 @@ void RunControl::frameDrawn(bool readySignalled, const FrameReader& reader) {
             requestQuit(EXIT_SCREENSHOT_FAILED);
         }
         if (s.captureHeldGame) {
-            Engine::pauseGameEvents(false);
+            releaseGame(s);
             s.captureHeldGame = false;
         }
     } else {
@@ -454,7 +480,7 @@ void RunControl::frameDrawn(bool readySignalled, const FrameReader& reader) {
                 s.captureWaiting = true;
                 s.captureWaitStarted = RunClock::now();
                 if (!Engine::areGameEventsPaused()) {
-                    Engine::pauseGameEvents(true);
+                    holdGame(s);
                     s.captureHeldGame = true;
                 }
                 Log::print("Screenshot: frame %llu waits for %s", (unsigned long long)s.counted, describeCreation().c_str());
