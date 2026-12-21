@@ -115,6 +115,8 @@
 #include "component/SpringBonesComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
+#include "component/UIComponent.h"
 #include "component/TilemapComponent.h"
 #include "component/TilemapLayerComponent.h"
 #include "component/TitleArtRendererComponent.h"
@@ -837,6 +839,7 @@ TEST(LuaHierarchy, EveryWrapperClassIsAComponentType){
         JASPER_WRAPPER_CASE(LayoutGroup, LayoutGroupComponent),
         JASPER_WRAPPER_CASE(Polygon, PolygonComponent),
         JASPER_WRAPPER_CASE(Text, TextComponent),
+        JASPER_WRAPPER_CASE(TextMesh, TextMeshComponent),
         JASPER_WRAPPER_CASE(Image, ImageComponent),
         JASPER_WRAPPER_CASE(Button, ButtonComponent),
         JASPER_WRAPPER_CASE(Panel, PanelComponent),
@@ -1014,6 +1017,43 @@ TEST(LuaHierarchy, ObjectsMadeWithoutASceneFail){
                         "local sound = AudioSource(testScene, false); assert(sound.entity ~= nil)"), "");
     lua_pushnil(L);
     lua_setglobal(L, "testScene");
+}
+
+// S107 R26: a Text Mesh (a Text without a RectTransform) is a TextMesh, never a Text: the Text
+// handle reads the RectTransform, so getComponent finds it as a TextMesh only and Text(scene,
+// entity) refuses it naming the class to use; TextMesh refuses a UI Text the other way
+TEST(LuaHierarchy, TextMeshIsNotAText){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+
+    Scene scene;
+    const Entity card = named(scene, "Card");
+    scene.addComponent<UIComponent>(card, {});
+    scene.addComponent<TextComponent>(card, {});
+    scene.addComponent<TextMeshComponent>(card, {});
+    const Entity label = named(scene, "Label");
+    scene.addComponent<RectTransformComponent>(label, {});
+    scene.addComponent<UIComponent>(label, {});
+    scene.addComponent<TextComponent>(label, {});
+    luabridge::setGlobal(L, &scene, "textScene");
+    lua_pushinteger(L, card); lua_setglobal(L, "CARD");
+    lua_pushinteger(L, label); lua_setglobal(L, "LABEL");
+    EXPECT_EQ(runHierarchyLua(L, R"(
+        local card = GameObject(textScene, CARD)
+        assert(card:hasComponent("Text") == false and card:getComponent("Text") == nil, "a Text Mesh is no Text")
+        assert(card:hasComponent("TextMesh") == true and card:getComponent("TextMesh").entity == CARD)
+        local label = GameObject(textScene, LABEL)
+        assert(label:hasComponent("Text") == true and label:hasComponent("TextMesh") == false, "a UI Text is no TextMesh")
+        assert(TextMesh(textScene, CARD).boxWidth == 200)
+    )"), "");
+    std::string error = runHierarchyLua(L, "local text = Text(textScene, CARD)");
+    EXPECT_NE(error.find("is a Text Mesh"), std::string::npos) << error;
+    EXPECT_NE(error.find("TextMesh(scene, entity)"), std::string::npos) << error;
+    error = runHierarchyLua(L, "local text = TextMesh(textScene, LABEL)");
+    EXPECT_NE(error.find("is not a Text Mesh"), std::string::npos) << error;
+    EXPECT_NE(error.find("Text(scene, entity)"), std::string::npos) << error;
+
+    ASSERT_EQ(runHierarchyLua(L, "textScene = nil; CARD = nil; LABEL = nil"), "");
 }
 
 // main.lua's error (here the object of the test above, made at init) is logged and the game runs

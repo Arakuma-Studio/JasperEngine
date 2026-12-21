@@ -6,6 +6,10 @@
 #include "McpTools.h"
 #include "component/PrefabComponent.h"
 #include "component/Transform.h"
+#include "component/CameraComponent.h"
+#include "component/RectTransformComponent.h"
+#include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
 #include "object/sound/AudioSourceSlots.h"
 #include "LatticeShared.h"
 
@@ -16,6 +20,7 @@
 #include "mcp/McpSchema.h"
 #include "mcp/McpValues.h"
 
+#include "Engine.h"
 #include "Out.h"
 #include "Project.h"
 #include "command/PlayChangeReview.h"
@@ -39,6 +44,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <limits>
 #include <map>
@@ -172,6 +179,7 @@ struct EntityKind {
     const char* name;
     EntityCreationType type;
     const char* label;   // Unity's menu name, the default GameObject name
+    const char* defaultName = nullptr;   // the GameObject's name when the menu names it otherwise
 };
 
 const std::vector<EntityKind>& entityKinds() {
@@ -226,6 +234,8 @@ const std::vector<EntityKind>& entityKinds() {
         {"audio_source_3d", EntityCreationType::AUDIO_SOURCE_3D, "Audio Source 3D"},
         {"image", EntityCreationType::IMAGE, "Image"},
         {"text", EntityCreationType::TEXT, "Text"},
+        // S107: Unity's TextMesh / TextMesh Pro 3D, text in the world (text stays the canvas's UI Text)
+        {"text_3d", EntityCreationType::TEXT_3D, "Text Mesh", "Text"},
         {"button", EntityCreationType::BUTTON, "Button"},
         {"scrollbar", EntityCreationType::SCROLLBAR, "Scrollbar"},
         {"progressbar", EntityCreationType::PROGRESSBAR, "Progress Bar"},
@@ -269,6 +279,39 @@ bool isSolidMesh(EntityCreationType type) {
     }
 }
 
+// S107 R23: a Text Mesh the main camera cannot read, said in its result: letters under 2 pixels
+// tall at the camera's distance, or a text 50 m or more tall ("" when readable or no camera)
+std::string textMeshReadabilityNext(SceneProject* sp, Entity entity) {
+    Scene* scene = sp->scene;
+    const TextMeshComponent* textMesh = scene->findComponent<TextMeshComponent>(entity);
+    const TextComponent* text = scene->findComponent<TextComponent>(entity);
+    const Transform* transform = scene->findComponent<Transform>(entity);
+    if (!textMesh || !text || !transform || scene->findComponent<RectTransformComponent>(entity)) return "";
+    const float metresPerUnit = std::abs(transform->worldScale.y) / textMeshPixelsPerUnit(*textMesh);
+    const float tall = textMesh->layoutHeight * metresPerUnit;
+    char line[320];
+    if (tall >= 50.0f) {
+        snprintf(line, sizeof(line), "This Text Mesh is %.0f m tall (text units are metres / textmesh.pixelsPerUnit): lower "
+                 "text.fontSize or raise textmesh.pixelsPerUnit.", tall);
+        return line;
+    }
+    Entity camera = sp->mainCamera != NULL_ENTITY ? sp->mainCamera : scene->getCamera();
+    const CameraComponent* view = camera != NULL_ENTITY && !scene->isDefaultCamera(camera) ? scene->findComponent<CameraComponent>(camera) : nullptr;
+    const Transform* eye = view ? scene->findComponent<Transform>(camera) : nullptr;
+    if (!eye || view->type == CameraType::CAMERA_UI) return "";
+    // a capital letter is about 0.7 of the font size (ascender to descender)
+    const float capital = 0.7f * effectiveFontSize(*text) * metresPerUnit;
+    const float distance = (eye->worldPosition - transform->worldPosition).length();
+    const float viewHeight = view->type == CameraType::CAMERA_PERSPECTIVE ? 2.0f * distance * std::tan(view->yfov * 0.5f)
+                                                                           : std::abs(view->topClip - view->bottomClip);
+    if (viewHeight <= 0.0f) return "";
+    const float pixels = capital / viewHeight * static_cast<float>(Engine::getCanvasHeight());
+    if (pixels >= 2.0f) return "";
+    snprintf(line, sizeof(line), "From the main camera \"%s\", %.0f m away, its letters are %.1f px tall: raise text.fontSize, "
+             "lower textmesh.pixelsPerUnit or place it nearer.", scene->getEntityName(camera).c_str(), distance, pixels);
+    return line;
+}
+
 const EntityKind* findKind(const std::string& given) {
     std::string key;
     for (char c : given) key.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
@@ -279,7 +322,8 @@ const EntityKind* findKind(const std::string& given) {
         {"light2d", "light_2d"}, {"point_light_2d", "light_2d"}, {"rigidbody_2d", "rigidbody2d"},
         {"rigidbody3d", "rigidbody"}, {"joint", "joint3d"}, {"joint_2d", "joint2d"}, {"progress_bar", "progressbar"},
         {"sun", "directional_light"}, {"audio", "audio_source"}, {"ui_image", "image"}, {"ui_text", "text"},
-        {"label", "text"}, {"uidocument", "ui_document"}, {"html", "ui_document"},
+        {"label", "text"}, {"world_text", "text_3d"}, {"text_mesh", "text_3d"}, {"textmesh", "text_3d"}, {"3d_text", "text_3d"},
+        {"uidocument", "ui_document"}, {"html", "ui_document"},
         {"fluid", "fluid_simulation"}, {"line", "line_renderer"}, {"trail", "trail_renderer"}, {"video", "video_player"},
         {"videoplayer", "video_player"}, {"video_camera_background", "video_background"}
     };
@@ -671,7 +715,7 @@ void createEntityRun(const CallPtr& call, bool waited) {
         }
     }
 
-    const std::string name = args.value("name", std::string(kind->label));
+    const std::string name = args.value("name", std::string(kind->defaultName ? kind->defaultName : kind->label));
     auto created = std::make_shared<Entity>(NULL_ENTITY);
     auto* steps = new McpStepsCmd();
     const bool select = args.value("select", true);
@@ -870,12 +914,25 @@ void createEntityRun(const CallPtr& call, bool waited) {
             extra = " Bound to " + std::to_string(bound.size()) + " target(s); edit it with edit_lattice.";
             for (const Json& note : notes) extra += " " + note.get<std::string>();
         }
-        // #1065: a Text is a UI element wherever it is made; world text is a World Space UI Document
+        // #1065, S107 D7: a Text is a UI element wherever it is made; world text is a Text Mesh, and
+        // clickable or rich-layout world UI a World Space UI Document
         if (kind->type == EntityCreationType::TEXT && current->sceneType == SceneType::SCENE_3D) {
             data["next"] = "This Text is a UI element (a RectTransform in canvas pixels), not world text. For text placed and "
-                           "sized in the 3D world (Unity TextMesh, a World Space canvas): create_ui_document {html, properties: "
-                           "{render_mode: \"world\", billboard: true}} on a GameObject in the scene (jasper://docs/html-ui, World "
-                           "Space documents).";
+                           "sized in the 3D world (Unity TextMesh): create_entity {type: \"text_3d\"}. For clickable or "
+                           "rich-layout world UI: create_ui_document {html, properties: {render_mode: \"world\", billboard: "
+                           "true}} (jasper://docs/html-ui, World Space documents).";
+        }
+        // S107 D3, R23: a Text Mesh's box in text units and metres, and why the camera cannot read it
+        if (Json size = McpValues::textMeshSizeJson(current->scene, entity); !size.is_null()) {
+            McpValues::refreshTransforms(current);
+            char sizes[160];
+            snprintf(sizes, sizeof(sizes), " Its box is %d x %d text units, %g x %g m before the Transform's scale.",
+                     size["text_size"][0].get<int>(), size["text_size"][1].get<int>(),
+                     size["world_size"][0].get<double>(), size["world_size"][1].get<double>());
+            extra += sizes;
+            data.update(size);
+            const std::string next = textMeshReadabilityNext(current, entity);
+            if (!next.empty()) data["next"] = next;
         }
         if (isSolidMesh(kind->type)) {
             Entity camera = current->mainCamera != NULL_ENTITY ? current->mainCamera : current->scene->getCamera();
@@ -1392,9 +1449,8 @@ void registerEntityTools(McpRegistry& registry) {
         tool.name = "create_entity";
         tool.title = "Create Entity";
         tool.description =
-            "GameObject > Create: parent, name, transform, components, values ({component: {property: value}} or "
-            "set_properties changes). empty: Transform; bare: nothing; model: a file; lattice: binds targets. id: kept "
-            "on rebuilds (1001+, free).";
+            "GameObject > Create. values: {component: {property: value}} or set_properties changes. empty: Transform; "
+            "bare: nothing; model: a file; lattice: binds targets. id: kept on rebuilds (1001+, free).";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"type", withDefault(stringEnum("", types), "empty")},

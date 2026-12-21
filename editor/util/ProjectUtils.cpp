@@ -89,6 +89,8 @@
 #include "component/CanvasGroupComponent.h"
 #include "component/UIComponent.h"
 #include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
+#include "component/RectTransformComponent.h"
 #include "component/InputFieldComponent.h"
 #include "stb_image_write.h"
 #include "component/ImageComponent.h"
@@ -2190,6 +2192,9 @@ editor::ProjectUtils::EntityClassInfo editor::ProjectUtils::getEntityClassInfo(S
     if (signature.test(scene->getComponentId<ProgressbarComponent>())) return objectClass("Progressbar");
     if (signature.test(scene->getComponentId<SliderComponent>()))      return objectClass("Slider");
     if (signature.test(scene->getComponentId<InputFieldComponent>()))    return objectClass("InputField");
+    // a Text without a RectTransform drawn in the world (S107): a Text handle would read the RectTransform
+    if (signature.test(scene->getComponentId<TextMeshComponent>()) && !signature.test(scene->getComponentId<RectTransformComponent>()))
+        return objectClass("TextMesh");
     if (signature.test(scene->getComponentId<TextComponent>()))        return objectClass("Text");
     if (signature.test(scene->getComponentId<PanelComponent>()))       return objectClass("Panel");
     if (signature.test(scene->getComponentId<ImageComponent>()))       return objectClass("Image");

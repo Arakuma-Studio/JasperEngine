@@ -385,9 +385,17 @@ Inspector: Text > Auto Size; Lua `text.autoSize`, `text.effectiveFontSize` the s
 
 ## Text in the 3D world
 
-A Text is a UI element laid out in canvas pixels, in a 3D scene too. For text placed and sized in
-the world (Unity's TextMesh, a World Space canvas): a UI Document with `render_mode: "world"`
-(`jasper://docs/html-ui`, World Space documents).
+A Text is a UI element laid out in canvas pixels, in a 3D scene too. Text placed and sized in the
+world (signs, labels, price tags; Unity's TextMesh and TextMesh Pro 3D) is a Text Mesh:
+`create_entity {type: "text_3d"}`, Lua `TextMesh(scene)`. Its Text fields keep their names and
+their text units; `textmesh.pixelsPerUnit` (100) turns them into metres, so Font Size 20 is 0.2 m.
+`textmesh.width` and `height` are the box that `fixedWidth` and `fixedHeight` use; `create_entity`
+and `get_entity` give the laid-out box as `text_size` (text units) and `world_size` (metres, before
+the Transform's scale). The Transform's
+`billboard` turns it to the camera. It draws unlit with the transparent objects, fogged, and takes
+no pointer events: clickable or rich-layout world UI is a UI Document with `render_mode: "world"`
+(`jasper://docs/html-ui`, World Space documents). On low-tier mobile and web keep at most 50 in view
+(one draw each, two with an outline or a shadow).
 
 ## Text outline and shadow
 

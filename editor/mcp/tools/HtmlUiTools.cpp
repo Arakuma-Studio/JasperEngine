@@ -250,6 +250,10 @@ bool resolveDocument(McpContext& ctx, const Json& args, DocTarget& out, std::str
             return false;
         }
         if (!documentComponent(sp, entity)) {
+            if (std::string textMesh = McpValues::textMeshNotUiError(sp->scene, entity); !textMesh.empty()) {
+                error = std::move(textMesh);
+                return false;
+            }
             const auto documents = documentsOf(sp);
             error = "GameObject \"" + McpRefs::entityPath(sp, entity) + "\" has no UI Document component. UI Documents in scene \"" +
                     sp->name + "\": " + (documents.empty() ? std::string("none (create one with create_ui_document)")

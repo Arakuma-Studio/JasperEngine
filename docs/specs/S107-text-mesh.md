@@ -3,9 +3,10 @@
 Issue #1065. **Status:** PR 1, the layout in a box (#1345), PR 2a, the component in the
 transparent queue (#1367), and PR 2b, the fog and the post-processing colour (#1391), are merged.
 PR 3 (editor) adds the saved fields, reflection, the 3D Object > Text menu, Add Component, the
-Inspector section and the Scene view box. PR 3b adds the D1a rows T10-T13. Still to come: PR 4
-(MCP and Lua, T9 and T15); and then the animation tracks of the `textmesh` fields (R23's engine
-binding). The owner decided D3 (approved) and D7 (not changed).
+Inspector section and the Scene view box. PR 4 adds the MCP `text_3d` kind, the reworded hint, the
+sizes and the readability `next`, the UI-tool refusals (T15), the Lua `TextMesh` (T9), the guide and
+the eval cases. PR 3b adds the D1a rows T10-T13. Still to come: the animation tracks of the
+`textmesh` fields (R23's engine binding). The owner decided D3 (approved) and D7 (not changed).
 
 ## 1. Goal
 
@@ -676,6 +677,22 @@ Text in 3D; AC14's `text_3d` test against `main`.
 - **R20, the box (PR 3).** The selection outline and Frame Selected of a Text Mesh are its box (the
   fixed box, else the laid-out size) instead of its glyph bounds; picking stays on the glyph bounds
   (B1-B4), `TextMeshGpu.PickedByItsGlyphBounds`.
+- **R23, D3, the sizes (PR 4).** `create_entity` and `get_entity` give the laid-out box as `text_size`
+  (text units) and `world_size` (metres), the box over Pixels Per Unit before the Transform's scale;
+  Lua `worldSize` and the Inspector's World Size are the same. The readability `next` takes a capital
+  letter as 0.7 of the font size, scaled by the Transform's world scale.
+- **R12, R18, the name (PR 4).** `text_3d` names its GameObject "Text", as 3D Object > Text does; its
+  result summary says "Text Mesh" so it is not read as UI text.
+- **R26, the class (PR 4).** `TextMesh` runs the Text's typography and renderer members through a
+  Text handle on its entity (only the Text's layout members read a RectTransform, `Text.h` says so);
+  it does not bind `flipY` (a Text Mesh is always y up) or the deprecated pivots. `getComponent('Text')`
+  does not find a Text Mesh; `getComponent('TextMesh')` does.
+- **R25, the eval (PR 4).** The case lives in `tools/mcp/eval/case_areas/core_gameobjects_cases.py`
+  (the area of its first required tool, `create_entity`), with two guards for the new texts: the
+  Text Mesh error of the UI tools (`core_components_cases.py`) and the readability `next`.
+- **R25, the budget (PR 4).** `text_3d` in the kind list costs the core listing 10 characters;
+  `create_entity`'s description drops the parameter names its schema lists (-38), and its limit in
+  `budget.json` follows.
 - **AC9, test names (PR 3b).** Each row's decision is a function a unit test calls, and the tests
   extend existing files, as AGENTS.md asks:
   - T10: `prefabRootIsUI` (`editor/PrefabStage.h`), tested by

@@ -3508,51 +3508,54 @@ void UISystem::prepareText(Entity entity, TextComponent& text, UIComponent& ui){
 
 void UISystem::updateTextMeshes(){
     auto textMeshes = scene->getComponentArray<TextMeshComponent>();
-    for (size_t i = 0; i < textMeshes->size(); i++){
-        TextMeshComponent& textMesh = textMeshes->getComponentFromIndex(i);
-        const Entity entity = textMeshes->getEntity(i);
-        const Signature signature = scene->getSignature(entity);
-        // (a RectTransform makes it a UI Text, laid out by the canvas: the Text Mesh waits)
-        if (!signature.test(textId) || !signature.test(uiId) || signature.test(rectTransformId))
-            continue;
-        TextComponent& text = scene->getComponent<TextComponent>(entity);
-        UIComponent& ui = scene->getComponent<UIComponent>(entity);
+    for (size_t i = 0; i < textMeshes->size(); i++)
+        updateTextMesh(textMeshes->getEntity(i));
+}
 
-        // the world raster (another atlas) and y up (flipped, as under a world camera) whatever
-        // camera draws it; the pipeline loses its depth write (RenderSystem::loadUI)
-        if (!text.worldRaster || ui.automaticFlipY || !ui.flipY){
-            text.worldRaster = true;
-            ui.automaticFlipY = false;
-            ui.flipY = true;
-            text.needUpdateText = true;
-            if (text.loaded)
-                text.needReloadAtlas = true;
-            if (ui.loaded)
-                ui.needReload = true;
-        }
-        if (!ui.buffer.getAttribute(AttributeType::POSITION))
-            text.needUpdateText = true;
-        prepareText(entity, text, ui);
+bool UISystem::updateTextMesh(Entity entity){
+    const Signature signature = scene->getSignature(entity);
+    // (a RectTransform makes it a UI Text, laid out by the canvas: the Text Mesh waits)
+    if (!signature.test(textMeshId) || !signature.test(textId) || !signature.test(uiId) || signature.test(rectTransformId))
+        return false;
+    TextMeshComponent& textMesh = scene->getComponent<TextMeshComponent>(entity);
+    TextComponent& text = scene->getComponent<TextComponent>(entity);
+    UIComponent& ui = scene->getComponent<UIComponent>(entity);
 
-        // a fixed size is the authored box; one the Text does not fix comes back as its content's
-        if ((text.fixedWidth && textMesh.width != textMesh.layoutWidth) || (text.fixedHeight && textMesh.height != textMesh.layoutHeight))
-            text.needUpdateText = true;
-        TextBox box{text.fixedWidth ? textMesh.width : textMesh.layoutWidth, text.fixedHeight ? textMesh.height : textMesh.layoutHeight};
-        createOrUpdateText(text, ui, box);
-        textMesh.layoutWidth = box.width;
-        textMesh.layoutHeight = box.height;
-
-        // its bounds in metres (local), so every reader of worldAABB (culling, picking, selection)
-        // sees what RenderSystem draws at 1 / Pixels Per Unit
-        const float pixelsPerUnit = textMeshPixelsPerUnit(textMesh);
-        if (text.buildCount != textMesh.boundsBuildCount || pixelsPerUnit != textMesh.boundsPixelsPerUnit){
-            calculateUIAABB(ui);
-            const float scale = 1.0f / pixelsPerUnit;
-            ui.aabb = Matrix4::scaleMatrix(Vector3(scale, scale, scale)) * ui.aabb;
-            textMesh.boundsBuildCount = text.buildCount;
-            textMesh.boundsPixelsPerUnit = pixelsPerUnit;
-        }
+    // the world raster (another atlas) and y up (flipped, as under a world camera) whatever
+    // camera draws it; the pipeline loses its depth write (RenderSystem::loadUI)
+    if (!text.worldRaster || ui.automaticFlipY || !ui.flipY){
+        text.worldRaster = true;
+        ui.automaticFlipY = false;
+        ui.flipY = true;
+        text.needUpdateText = true;
+        if (text.loaded)
+            text.needReloadAtlas = true;
+        if (ui.loaded)
+            ui.needReload = true;
     }
+    if (!ui.buffer.getAttribute(AttributeType::POSITION))
+        text.needUpdateText = true;
+    prepareText(entity, text, ui);
+
+    // a fixed size is the authored box; one the Text does not fix comes back as its content's
+    if ((text.fixedWidth && textMesh.width != textMesh.layoutWidth) || (text.fixedHeight && textMesh.height != textMesh.layoutHeight))
+        text.needUpdateText = true;
+    TextBox box{text.fixedWidth ? textMesh.width : textMesh.layoutWidth, text.fixedHeight ? textMesh.height : textMesh.layoutHeight};
+    const bool done = createOrUpdateText(text, ui, box);
+    textMesh.layoutWidth = box.width;
+    textMesh.layoutHeight = box.height;
+
+    // its bounds in metres (local), so every reader of worldAABB (culling, picking, selection)
+    // sees what RenderSystem draws at 1 / Pixels Per Unit
+    const float pixelsPerUnit = textMeshPixelsPerUnit(textMesh);
+    if (text.buildCount != textMesh.boundsBuildCount || pixelsPerUnit != textMesh.boundsPixelsPerUnit){
+        calculateUIAABB(ui);
+        const float scale = 1.0f / pixelsPerUnit;
+        ui.aabb = Matrix4::scaleMatrix(Vector3(scale, scale, scale)) * ui.aabb;
+        textMesh.boundsBuildCount = text.buildCount;
+        textMesh.boundsPixelsPerUnit = pixelsPerUnit;
+    }
+    return done;
 }
 
 void UISystem::createOrUpdateUiComponent(RectTransformComponent& layout, Entity entity, Signature signature){
