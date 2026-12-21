@@ -281,7 +281,8 @@ namespace jasperengine::editor{
             }
 
             propertySetters[componentType][propertyName] = [value, scene, propertyName, componentType](Entity entity) {
-                T* valueRef = Catalog::getPropertyRef<T>(scene, entity, componentType, propertyName);
+                // (a write: a new Sprite stores no submeshes[0] before its first build)
+                T* valueRef = Catalog::getPropertyRef<T>(scene, entity, componentType, propertyName, true);
                 if (valueRef != nullptr) {
                     *valueRef = value;
                 }

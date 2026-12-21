@@ -171,6 +171,14 @@ namespace jasperengine::editor {
         SceneWindow(Project* project);
         ~SceneWindow();
 
+        // the GameObject an image dropped over `under` goes to (as its texture); NULL_ENTITY drops it
+        // as on empty space
+        static Entity imageDropEntity(Scene* scene, Entity under);
+        // an image dropped on empty space: a Sprite in a 2D scene, an Image of width x height in a UI
+        // scene, one undo step; nothing (NULL_ENTITY) in a 3D scene
+        static Entity createDroppedImage(Project* project, uint32_t sceneId, const std::string& assetPath, const Vector3& position,
+                                         unsigned int width, unsigned int height);
+
         SceneViewController& getViewController() { return *viewController; }
         // after the frame's draw of a scene: its inactive Split/Quad panes that need it
         void renderInactivePanes(SceneProject& sceneProject);
