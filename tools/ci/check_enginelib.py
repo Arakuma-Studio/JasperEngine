@@ -12,7 +12,7 @@ Fails (exit 1) when:
   lacks a unit every list must name (PER_GAME_PINNED: the shader pool and variant compiler, which include the
   game's shaders; the platform main), or its engine library holds an object of one;
 - an archive's enginelib-info.json is missing, not schema 1, or names another id than its file;
-- the toolchain it records is not its platform's pin (R8, AC5: MSVC 14.44, Xcode 26.1.1, NDK r28c, emsdk 6.0.10,
+- the toolchain it records is not its platform's pin (R8, AC5: MSVC 14.44, Xcode 26.1.1 for macOS and 27.0 for iOS, NDK r28c, emsdk 6.0.10,
   the pinned Linux Clang with the glibc 2.35 floor);
 - any asset of the directories (players and symbols too) is over 1.5 GB (§9; GitHub's limit is 2 GB);
 - (R2) a release player archive of the directories has no engine library archive of its id (Android: one per ABI
@@ -55,7 +55,7 @@ LIBRARY = re.compile(r"\.(a|lib)$")
 OBJECT = re.compile(r"\.(o|obj)$")
 SOURCE_EXT = re.compile(r"\.(c|cc|cpp|cxx|m|mm)$")
 # R8's pins, by platform: (toolchain key, what it must read; a prefix for MSVC's toolset)
-PINS = {"windows": (("linkerMin", "14.44"),), "macos": (("xcode", "26.1.1"),), "ios": (("xcode", "26.1.1"),),
+PINS = {"windows": (("linkerMin", "14.44"),), "macos": (("xcode", "26.1.1"),), "ios": (("xcode", "27.0"),),
         "android": (("ndk", "28.2.13676358"),), "web": (("emsdk", "6.0.10"),),
         "linux": (("kind", "linux-clang"), ("glibcFloor", "2.35"))}
 DEFAULT_ANDROID_ABIS = "arm64-v8a armeabi-v7a x86_64"

@@ -184,7 +184,7 @@ the library is static and links with the game's units into one binary, with no C
   | Web | emsdk 6.0.10, as today | exactly that emsdk version | installs it in `<user-data>/jasperengine/toolchains/emsdk-6.0.10` (`emsdk install/activate 6.0.10`). A user's own emsdk is used for the shared tree only |
   | Windows | MSVC toolset 14.44 (VS 2022 17.14), today's CI toolset (D8), no `/GL` | any MSVC v14x whose `link.exe` is 14.44 or newer (VS 2022 17.14+, VS 2026), `/MT` | checks `cl`/`link` versions; older blocks the build and offers **Update Visual Studio** (R21) |
   | macOS | Xcode 26.1.1 (D9, R19), deployment target 12.0 | Xcode 26.1.1 or newer, or the Command Line Tools for Xcode 26.1.1 or newer | checks `xcodebuild -version`, or `pkgutil --pkg-info=com.apple.pkg.CLTools_Executables` for the Command Line Tools |
-  | iOS | Xcode 26.1.1, deployment target 15.0 | Xcode 26.1.1 or newer, in the exported Xcode project | checks `xcodebuild -version` |
+  | iOS | Xcode 27.0 (R19, deviation (w)), deployment target 15.0 | Xcode 27.0 or newer, in the exported Xcode project | checks `xcodebuild -version` |
   | Linux | the pinned toolchain (R18): one Clang/lld release with a glibc 2.35 sysroot carrying GCC 11's libstdc++, ThinLTO | exactly that toolchain | installs it in `<user-data>/jasperengine/toolchains/linux-x64-clang-<llvm>-r<N>/`, verified by sha256 (R18) |
 - **R9. Android and iOS.** An Android build with native code is made in the editor on this spec's Android archive (S103,
   decided by the user, D8). The exported Android Studio and Xcode projects still link the archive when the NDK and Xcode rules
@@ -278,7 +278,8 @@ the library is static and links with the game's units into one binary, with no C
   Apple ID is used. Each job selects it per step with `DEVELOPER_DIR`, checks that `xcodebuild -version` reads 26.1.1, and
   fails, rather than using another Xcode, when the image no longer has it. Each archive records the Xcode that built it in
   `enginelib-info.json`, and the editor checks the user's Xcode against that record. So if Namespace drops 26.1.1, the floor
-  rises with the next editor release, in a PR that says so, and an installed editor keeps its own floor.
+  rises with the next editor release, in a PR that says so, and an installed editor keeps its own floor. iOS builds with
+  Xcode 27.0 instead (`/Applications/Xcode_27.app`, `XCODE_PIN_FOR=ios`): deviation (w).
 - **R20. Linux players and release builds use the pinned toolchain.** Every Linux player, the Linux archives, AC3 and AC6,
   and the release's Linux game builds compile with R18's toolchain. On a user's machine, the Linux shared tree (the
   fallback) uses R18's toolchain too: a Linux C++ build installs it on demand (R5's toolchain rule). The user's own compiler
@@ -835,3 +836,9 @@ with measurements.
   prebuilt-enginelib-android job links the engine alone against each full archive and holds the stripped library within
   `tools/ci/enginelib-size-budget.json`'s recorded ratio (plus 2 %) of the same commit's published full player
   (`tools/ci/enginelib_link.py --size-check`). "auto" stays the prebuilt library for release and Development builds.
+- **(w) iOS builds with Xcode 27.0** (2026-12-21, the owner's choice). App Store Connect accepts iOS and iPadOS
+  builds made with the iOS 27 SDK only, from April 2027 (ITMS-90725, raised on an upload built with the iOS 26.5 SDK).
+  The iOS archives and players, AC3's iOS job and ci.yml's iOS project build use `/Applications/Xcode_27.app` (27.0,
+  the oldest Xcode 27 Namespace's images ship, so any Xcode 27 links the archives), checked by `tools/ci/xcode_pin.sh`
+  with `XCODE_PIN_FOR=ios`. The iOS deployment target stays 15.0 (Xcode 27's iOS SDK accepts 15.0 to 27). macOS keeps
+  Xcode 26.1.1: the images' Command Line Tools are 26.6, and R11's link with them alone needs a floor they meet.
