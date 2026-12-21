@@ -5,8 +5,8 @@ transparent queue (#1367), and PR 2b, the fog and the post-processing colour (#1
 PR 3 (editor) adds the saved fields, reflection, the 3D Object > Text menu, Add Component, the
 Inspector section and the Scene view box. PR 4 adds the MCP `text_3d` kind, the reworded hint, the
 sizes and the readability `next`, the UI-tool refusals (T15), the Lua `TextMesh` (T9), the guide and
-the eval cases. PR 3b adds the D1a rows T10-T13. Still to come: the animation tracks of the
-`textmesh` fields (R23's engine binding). The owner decided D3 (approved) and D7 (not changed).
+the eval cases. PR 3b adds the D1a rows T10-T13, and PR 5 the animation tracks of the `textmesh`
+fields (R23's engine binding). The owner decided D3 (approved) and D7 (not changed).
 
 ## 1. Goal
 
@@ -720,3 +720,15 @@ Text in 3D; AC14's `text_3d` test against `main`.
   no texture: `CreateEntityCmd` set `submeshes[0].material.baseColorTexture` before the new Sprite
   stored its first submesh, and the write was refused. A `CreateEntityCmd` property now writes an
   index one past the end of an array that grows by index, as `set_properties` does.
+- **R23, the animation tracks (PR 5).** `textmesh.pixelsPerUnit`, `width`, `height`, `sortPriority`
+  and `receiveFog` are rows of the engine's property registry, so the Animation window, the MCP clip
+  tools, Record and Lua's clips find them as any component's. A write only stores the value:
+  UISystem lays out again and rescales the bounds, and RenderSystem picks the fog variant, when they
+  see it on the main thread. So the first four run in the Animator's wave, as the RectTransform's
+  size rows do. `receiveFog` waits for the main thread (S77 R8), since what it changes is a shader
+  variant. `width` and `height` interpolate and round; `sortPriority` steps and is clamped to
+  -100..100, as the Inspector and Lua clamp it.
+- **R23, Receive Fog keyed in an export (PR 5).** The variant collector takes a Text Mesh's saved
+  Receive Fog. A Text Mesh saved with it off, in a scene with fog, exports without its `Wld` variants,
+  and a clip (or Lua) that turns it on draws the text unfogged there (R14's fallback, never nothing).
+  Collecting both states for every Text Mesh in a foggy scene is a follow-up.

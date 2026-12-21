@@ -11,7 +11,10 @@
 #include "debug/ConsoleCommands.h"
 #include "io/AtomicFile.h"
 #include "object/Camera.h"
+#include "object/ParticleSystem.h"
 #include "object/Primitive.h"
+#include "htmlui/HtmlUIClock.h"
+#include "subsystem/ParticleSubsystem.h"
 #include "subsystem/RenderSystem.h"
 #include "Engine.h"
 #include "Log.h"
@@ -306,10 +309,12 @@ TEST_F(RunControlFixture, FixedFpsAfterReadyHoldsGameEventsUntilReady) {
     configureIdle(options);
     RunControl::engineStarted();
     EXPECT_TRUE(Engine::areGameEventsPaused());
+    EXPECT_TRUE(HtmlUIClock::getFixedTime().has_value()) << "the UI clock holds with the game";
     RunControl::frameDrawn(false, {});
     EXPECT_TRUE(Engine::areGameEventsPaused());
     RunControl::frameDrawn(true, {});
     EXPECT_FALSE(Engine::areGameEventsPaused());
+    EXPECT_FALSE(HtmlUIClock::getFixedTime().has_value()) << "the UI clock runs from the ready frame";
     RunControl::reset();
     Engine::setFixedDeltatime(0.0);
 
@@ -563,6 +568,92 @@ TEST(RunControlGpu, ACaptureMissingObjectsFails) {
     for (const LogEntry& entry : Log::getEntries(0, logLevelBit(LogLevel::Error), logged))
         named = named || (entry.message.rfind("Screenshot ", 0) == 0 && entry.message.find("left out") != std::string::npos);
     EXPECT_TRUE(named) << "the screenshot's error says what is left out";
+}
+
+namespace {
+
+    // what a run of --after-ready --fixed-fps 60 --quit-after 30 --screenshot shows of its game at
+    // the end: `beforeReady` frames held before the ready frame (how long the loads took) and
+    // `captureWait` held after the screenshot's frame (GPU creation it waits for)
+    struct HeldRunEnd {
+        uint64_t particles = 0;
+        size_t alive = 0;
+        double gameTime = 0.0;   // since the launch
+        double uiTime = 0.0;     // since the launch
+    };
+
+    HeldRunEnd heldRun(int beforeReady, int captureWait) {
+        Scene scene;
+        ParticleSystem system(&scene);
+        system.setSeed(7);
+        // (no camera sees it: always simulated)
+        EXPECT_TRUE(system.setInlineEffect(R"({"version": 1, "duration": 5, "looping": false, "maxParticles": 200,
+            "cullingMode": "alwaysSimulate",
+            "modules": [{"type": "main", "startLifetime": 3, "startSpeed": 4},
+                        {"type": "emission", "rateOverTime": 40}]})"));
+        Engine::setScene(&scene);
+        jasperengine::test::TempDir dir;
+        LaunchOptions options;
+        options.afterReady = true;
+        options.fixedFps = 60.0;
+        options.quitAfter = 30;
+        options.screenshot = dir.path() / "end.png";
+        RunControl::configure(options);
+        pendingProbes = 0;
+        RunControl::setGpuCreationIdleProbe(&creationIdleAfterProbes);
+        const double gameStart = Engine::getGameTime();
+        const double uiStart = HtmlUIClock::now();
+        RunControl::engineStarted();
+
+        int reads = 0;
+        for (int frame = 0; frame < beforeReady; frame++) {
+            Engine::systemUpdate();
+            RunControl::frameDrawn(false, {});
+        }
+        for (int frame = 0; frame < 200 && !RunControl::quitRequested(); frame++) {
+            if (RunControl::countedFrames() == 29) pendingProbes = captureWait;
+            Engine::systemUpdate();
+            RunControl::frameDrawn(true, fakeFrame(&reads));
+        }
+        EXPECT_TRUE(RunControl::quitRequested());
+        EXPECT_EQ(reads, 1) << "the frame was captured";
+
+        HeldRunEnd end;
+        end.particles = scene.getSystem<ParticleSubsystem>()->getStateHash(system.getEntity());
+        end.alive = system.getParticleCount();
+        end.gameTime = Engine::getGameTime() - gameStart;
+        end.uiTime = HtmlUIClock::now() - uiStart;
+        RunControl::finish();
+        RunControl::reset();
+        RunControl::setGpuCreationIdleProbe(nullptr);
+        Engine::setFixedDeltatime(0.0);
+        Engine::removeScene(&scene);
+        return end;
+    }
+
+}
+
+// --after-ready --fixed-fps: the frames held before the ready frame, and those a capture waits,
+// load and draw while the game stands still, so a run's frames are the same however many there
+// were. The scenes kept updating at the fixed delta while held: the particles of the parity frames
+// were 16 % off between two builds of one commit (nightly 50720071994, pixel-art-bad)
+TEST(RunControlGpu, HeldFramesLeaveTheGameAsItWas) {
+    JASPER_REQUIRE_GPU();
+    const HeldRunEnd quick = heldRun(10, 0);
+    ASSERT_GT(quick.alive, 0u) << "the system emits";
+    // the ready frame is held too: 29 frames of the game ran
+    EXPECT_NEAR(quick.gameTime, 29.0 / 60.0, 1e-9);
+    EXPECT_NEAR(quick.uiTime, 29.0 / 60.0, 1e-9);
+
+    const HeldRunEnd slow = heldRun(37, 0);
+    EXPECT_EQ(slow.particles, quick.particles) << "27 more frames before the ready frame moved the particles";
+    EXPECT_NEAR(slow.gameTime, quick.gameTime, 1e-9);
+    EXPECT_NEAR(slow.uiTime, quick.uiTime, 1e-9);
+
+    const HeldRunEnd waited = heldRun(10, 5);
+    EXPECT_EQ(waited.particles, quick.particles) << "the capture's 5 waiting frames moved the particles";
+    EXPECT_NEAR(waited.gameTime, quick.gameTime, 1e-9);
+    EXPECT_NEAR(waited.uiTime, quick.uiTime, 1e-9);
 }
 
 }  // namespace RunControlTest_cpp

@@ -31,6 +31,7 @@
 #include "component/ScriptComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/TextEffectComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/UIComponent.h"
 #include "object/AnimationPlayer.h"
 #include "object/Light.h"
@@ -593,6 +594,33 @@ TEST_F(Properties, SpriteFrames){
     ASSERT_EQ(binding.status, anim::PropertyBindStatus::Bound);
     ASSERT_TRUE(anim::readPropertyKeySpace(&scene, ship, binding, &frame));
     EXPECT_EQ(frame, 1.0f);
+}
+
+// S107 R23: a Text Mesh's fields over time: Pixels Per Unit interpolates, the box width
+// interpolates and rounds, Sort Priority steps and is clamped as Lua clamps it, Receive Fog steps
+TEST_F(Properties, TextMeshFields){
+    Entity sign = child(root, "Sign");
+    scene.addComponent<TextMeshComponent>(sign, TextMeshComponent());
+    ClipData data;
+    data.tracks.push_back(property("Sign", "textmesh", "pixelsPerUnit", {key(0, {100}), key(1, {50})}));
+    data.tracks.push_back(property("Sign", "textmesh", "width", {key(0, {200}), key(1, {301})}));
+    data.tracks.push_back(property("Sign", "textmesh", "sortPriority", {key(0, {2}), key(0.5f, {300})}));
+    data.tracks.push_back(property("Sign", "textmesh", "receiveFog", {key(0, {1}), key(0.5f, {0})}));
+    AnimationPlayer object = player({{"sign", data}});
+    object.play("sign");
+    const TextMeshComponent& textMesh = scene.getComponent<TextMeshComponent>(sign);
+    step(0.0);
+    step(0.25);
+    EXPECT_EQ(object.getStateInfo("sign").boundTracks, 4u);
+    EXPECT_NEAR(textMesh.pixelsPerUnit, 87.5f, 1e-4f);
+    EXPECT_EQ(textMesh.width, 225u) << "200 + 0.25 * 101, rounded";
+    EXPECT_EQ(textMesh.sortPriority, 2) << "stepped: the key at 0 holds until 0.5";
+    EXPECT_TRUE(textMesh.receiveFog);
+    step(0.5);
+    EXPECT_NEAR(textMesh.pixelsPerUnit, 62.5f, 1e-4f);
+    EXPECT_EQ(textMesh.width, 276u);
+    EXPECT_EQ(textMesh.sortPriority, 100) << "a key past the range is clamped, as TextMesh.sortPriority is";
+    EXPECT_FALSE(textMesh.receiveFog);
 }
 
 // ---- 9. missing component ----
