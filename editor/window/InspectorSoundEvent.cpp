@@ -23,6 +23,7 @@
 #include "component/AudioSourceComponent.h"
 #include "component/Rigidbody2DComponent.h"
 #include "component/RigidbodyComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/UIComponent.h"
 #include "external/IconsFontAwesome6.h"
 #include "organisation/AssetLabels.h"
@@ -668,6 +669,9 @@ std::string editor::InspectorWindow::uiTriggerWarning(Scene* scene, Entity entit
     }
     if (!scene->findComponent<UIComponent>(entity)) {
         return "A UI trigger needs a UI component on this GameObject.";
+    }
+    if (scene->findComponent<TextMeshComponent>(entity)) {
+        return "A Text Mesh gets no pointer events: no UI trigger plays.";
     }
     return "";
 }

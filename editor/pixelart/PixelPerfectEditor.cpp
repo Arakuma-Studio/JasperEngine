@@ -7,6 +7,7 @@
 #include "Scene.h"
 #include "component/CameraComponent.h"
 #include "component/PixelPerfectCameraComponent.h"
+#include "component/RectTransformComponent.h"
 #include "component/UIComponent.h"
 
 #include <algorithm>
@@ -211,7 +212,17 @@ namespace jasperengine::editor::pixelart {
             warnings.push_back(component->keepProjectCanvas
                                    ? "The scene's Fixed Resolution is not used while Keep Project Canvas draws the world directly."
                                    : "Overrides the scene's Fixed Resolution (kept, not used while this drives the camera).");
-        if (Engine::getPixelsPerUnit() > 1 && scene->getComponentArray<UIComponent>()->size() > 0)
+        // UI is a renderer with a RectTransform: a Text Mesh's is world text (S107 D1a T13)
+        const auto canvasUI = [scene](){
+            auto renderers = scene->getComponentArray<UIComponent>();
+            const ComponentId rectTransformId = scene->getComponentId<RectTransformComponent>();
+            for (size_t i = 0; i < renderers->size(); i++){
+                if (scene->getSignature(renderers->getEntity(i)).test(rectTransformId))
+                    return true;
+            }
+            return false;
+        };
+        if (Engine::getPixelsPerUnit() > 1 && canvasUI())
             warnings.push_back("Pixels Per Unit above 1 with UI in this scene: the UI stays in camera units (its texels are not "
                                "base pixels). Draw the HUD in a layer scene.");
         return warnings;

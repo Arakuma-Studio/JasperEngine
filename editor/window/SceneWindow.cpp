@@ -27,6 +27,7 @@
 #include "titleart/runtime/TitleArtCreate.h"
 #include "vfx/VisualEffectCreate.h"
 #include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/Transform.h"
 #include "component/TranslateTracksComponent.h"
 #include "window/PhysicsPlacementWindow.h"
@@ -1130,7 +1131,10 @@ void editor::SceneWindow::handleResourceFileDragDrop(SceneProject* sceneProject)
 }
 
 Entity editor::SceneWindow::imageDropEntity(Scene* scene, Entity under) {
-    (void)scene;
+    // a Text Mesh's renderer texture is its font atlas (S107 D1a T12)
+    if (under != NULL_ENTITY && scene->findComponent<TextMeshComponent>(under)) {
+        return NULL_ENTITY;
+    }
     return under;
 }
 

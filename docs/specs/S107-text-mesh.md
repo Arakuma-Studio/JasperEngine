@@ -3,8 +3,8 @@
 Issue #1065. **Status:** PR 1, the layout in a box (#1345), PR 2a, the component in the
 transparent queue (#1367), and PR 2b, the fog and the post-processing colour (#1391), are merged.
 PR 3 (editor) adds the saved fields, reflection, the 3D Object > Text menu, Add Component, the
-Inspector section and the Scene view box. Still to come: PR 3b, the D1a rows T10-T13; PR 4 (MCP
-and Lua, T9 and T15); and then the animation tracks of the `textmesh` fields (R23's engine
+Inspector section and the Scene view box. PR 3b adds the D1a rows T10-T13. Still to come: PR 4
+(MCP and Lua, T9 and T15); and then the animation tracks of the `textmesh` fields (R23's engine
 binding). The owner decided D3 (approved) and D7 (not changed).
 
 ## 1. Goal
@@ -676,3 +676,20 @@ Text in 3D; AC14's `text_3d` test against `main`.
 - **R20, the box (PR 3).** The selection outline and Frame Selected of a Text Mesh are its box (the
   fixed box, else the laid-out size) instead of its glyph bounds; picking stays on the glyph bounds
   (B1-B4), `TextMeshGpu.PickedByItsGlyphBounds`.
+- **AC9, test names (PR 3b).** Each row's decision is a function a unit test calls, and the tests
+  extend existing files, as AGENTS.md asks:
+  - T10: `prefabRootIsUI` (`editor/PrefabStage.h`), tested by
+    `CreateEntityCmdTest.TextMeshPrefabRootOpensIn3D`.
+  - T11: `InspectorWindow::uiTriggerWarning` and `AudioSystem::syncUiTriggers`, tested by
+    `SoundEventTriggerTest.TextMeshGetsNoUiSoundTrigger` in `SoundEventRuntimeTest.cpp`, the file
+    that tests the UI trigger hooks (`SoundDropTest` tests the drop of a sound, not the hooks).
+  - T12: `SceneWindow::imageDropEntity` and `SceneWindow::createDroppedImage`, tested by
+    `CreateEntityCmdTest.ImageOnTextMeshMakesASprite`.
+  - T13: `pixelart::pixelPerfectWarnings`, tested by `PixelPerfectStream.TextMeshIsNotUI`.
+- **T11, the Button (PR 3b).** Only the UIComponent's Click and Hover hooks are left out on a Text
+  Mesh. A Button's Press hook is kept: a Button on a Text Mesh gets no pointer events, so the hook
+  never fires. The Inspector warns of any UI trigger on a Text Mesh.
+- **T12, what `main` did (PR 3b).** An image dropped over a Text Mesh did not replace its font atlas:
+  a GameObject with a Text took the drop for its font and did nothing with an image. Now the image
+  drops as on empty space: a Sprite in a 2D scene, an Image in a UI scene. In a 3D scene, empty space
+  takes no image, so nothing happens there, as before. A UI Text still swallows the drop.

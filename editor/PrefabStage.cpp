@@ -111,7 +111,8 @@ bool editor::prefabRootIsUI(EntityRegistry* registry, Entity root) {
     }
     const std::vector<ComponentType> types = Catalog::findComponents(registry, root);
     const auto has = [&](ComponentType type) { return std::find(types.begin(), types.end(), type) != types.end(); };
-    return has(ComponentType::RectTransformComponent) || has(ComponentType::UIComponent);
+    // a Text Mesh's renderer is a UIComponent, but it is world text (S107 D1a T10)
+    return has(ComponentType::RectTransformComponent) || (has(ComponentType::UIComponent) && !has(ComponentType::TextMeshComponent));
 }
 
 // ---- PrefabContextOverlay ----
