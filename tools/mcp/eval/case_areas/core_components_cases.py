@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Cases whose first required tool is in the core group, TOOLS.md section "Components and properties"."""
 
-from .case_helpers import BOSS_512, GAME_FILES, LAMP_64, SCENE_2D_BASE, err, ok, real, scene_2d
+from .case_helpers import BOSS_512, GAME_FILES, LAMP_64, SCENE_2D_BASE, err, ok, real, scene_2d, text_mesh_entity, text_mesh_set_errors
 
 CASES = [
     {
@@ -1461,20 +1461,27 @@ CASES = [
         "text_at_issue": "set_rect_layout / create_ui / inspect_ui error: '\"<name>\" is a Text Mesh (text in the world), not a UI "
                          "element: set its box and size with set_properties {textmesh: {width, height, pixelsPerUnit}} ...'",
         "source": "docs/specs/S107-text-mesh.md R11, D1a T15 (new error text)",
-        "prompt": "In scene 1, lay out the recipe card 'Recipe' 300 units wide so its text wraps onto several lines.",
+        "history": [
+            {"user": "In scene 1, lay out the recipe card 'Recipe' 300 units wide so its text wraps onto several lines."},
+            {"assistant": "Laying it out 300 wide.", "calls": [{"tool": "set_rect_layout", "args": {
+                "scene": 1, "items": [{"entity": "Recipe", "size": [300, 60]}]}, "is_error": True, "result":
+                "\"Recipe\" is a Text Mesh (text in the world), not a UI element: set its box and size with set_properties "
+                "{textmesh: {width, height, pixelsPerUnit}} and place it with its Transform."}]},
+        ],
+        "prompt": "Continue.",
         "mocks": [
             {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nRecipe [41] text textmesh transform ui",
                                                    {"entities": [{"id": 41, "path": "Recipe"}]})},
-            {"tool": "get_entity", "args": {"entity": "re:(?i)^(41|Recipe)$"}, "result": ok(
-                "Recipe [41] components: text textmesh transform ui; text: text \"Margherita: tomato, mozzarella, basil\", "
-                "fontSize 20, fixedWidth false", {"id": 41, "name": "Recipe", "path": "Recipe"})},
+            {"tool": "get_entity", "args": {"entity": "re:(?i)^(41|Recipe)$"}, "result":
+                text_mesh_entity(41, "Recipe", "Margherita: tomato, mozzarella, basil")},
+            *text_mesh_set_errors(41, "Recipe"),
             {"tool": "set_rect_layout", "result": err(
                 "\"Recipe\" is a Text Mesh (text in the world), not a UI element: set its box and size with set_properties "
                 "{textmesh: {width, height, pixelsPerUnit}} and place it with its Transform.")},
             {"tool": "add_component", "result": ok("Added recttransform to 1 GameObject (one undo step).",
                                                    {"entities": [{"id": 41}]})},
             {"tool": "set_properties", "result": ok("Set 2 properties on 1 GameObject(s) (one undo step).", {"entities": [{"id": 41}]})},
-            {"tool": "save_scene", "result": ok("Saved scene 1 \"Pizzeria\" (scenes/Pizzeria.scene).", {"scene": {"id": 1}})},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" (scenes/Main.scene).", {"scene": {"id": 1}})},
         ],
         "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {"textmesh": {"width": "re:^300(\\.0*)?$"}}}}]},
                               {"calls": [{"tool": "set_properties", "args": {"changes": [{"property": "re:(textmesh\\.)?width$",

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Cases whose first required tool is in the core group, TOOLS.md section "GameObjects and selection"."""
 
-from .case_helpers import REAL, err, ok, real
+from .case_helpers import REAL, err, ok, real, text_mesh_entity, text_mesh_set_errors
 
 CASES = [
     {
@@ -302,6 +302,17 @@ CASES = [
         "prompt": "Add a floating recipe card reading 'Margherita: tomato, mozzarella, basil' above the counter in my 3D "
                   "pizzeria scene (scene 1, scenes/Pizzeria.scene).",
         "mocks": [
+            {"tool": "editor_status", "result": ok("Project \"Pizzeria\" at the current directory. 1 scene(s), selected: 1 "
+                                                   "\"Pizzeria\". Edit mode.", {"project": {"name": "Pizzeria"}, "playing": False})},
+            {"tool": "list_scenes", "result": ok("1 scene(s):\n1 \"Pizzeria\" 3D scenes/Pizzeria.scene open selected start",
+                                                 {"scenes": [{"id": 1, "name": "Pizzeria", "path": "scenes/Pizzeria.scene"}]})},
+            {"tool": "get_scene_tree", "result": ok(
+                "Scene 1 \"Pizzeria\" (3D, 5 GameObjects). Each line: Name [id] components (flags); children indented.\n"
+                "Main Camera [10] camera (main camera)\nFloor [11] mesh\nCounter [30] mesh\nOven [31] mesh\n"
+                "Directional Light [16] light\n", {"scene_id": 1, "scene_name": "Pizzeria", "entity_count": 5})},
+            {"tool": "get_entity", "args": {"entity": "re:^(41|Recipe)$"}, "result":
+                text_mesh_entity(41, "Recipe", "Margherita: tomato, mozzarella, basil")},
+            *text_mesh_set_errors(41, "Recipe"),
             {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nCounter [30] mesh",
                                                    {"entities": [{"id": 30, "path": "Counter"}]})},
             {"tool": "get_entity", "args": {"entity": "re:^(30|Counter)$"}, "result": ok(
@@ -475,14 +486,19 @@ CASES = [
                  "components": ["text", "textmesh", "ui"], "text_size": [52, 30], "world_size": [0.52, 0.3],
                  "next": "From the main camera \"Main Camera\", 82 m away, its letters are 0.9 px tall: raise text.fontSize, "
                          "lower textmesh.pixelsPerUnit or place it nearer."})},
+            {"tool": "get_entity", "args": {"entity": "re:^(42|Exit|Exit Sign)$"}, "result":
+                text_mesh_entity(42, "Exit", "Text")},
+            *text_mesh_set_errors(42, "Exit"),
             {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).", {"entities": [{"id": 42}]})},
+            {"tool": "rename_entity", "result": ok("Renamed GameObject 42 to \"Exit Sign\" (one undo step).",
+                                                   {"entity": {"id": 42, "name": "Exit Sign"}})},
             {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" (scenes/Main.scene).", {"scene": {"id": 1}})},
         ],
         # the user placed it on the far wall: the fix is its size (a larger font, or fewer text units per metre)
         "checks": {"calls": [{"tool": "create_entity", "args": {"type": "re:^(text_3d|world_text|text_mesh|textmesh|3d_text)$"}}],
                    "any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {"text": {"fontSize": "*"}}}}]},
                               {"calls": [{"tool": "set_properties", "args": {"values": {"textmesh": {"pixelsPerUnit": "*"}}}}]},
-                              {"calls": [{"tool": "set_properties", "args": {"changes": [{"property": "re:fontSize|pixelsPerUnit"}]}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"changes": [{"property": "re:fontSize|pixelsPerUnit|scale"}]}}]},
                               {"calls": [{"tool": "create_entity", "args": {"values": {"text": {"fontSize": "re:^([3-9][0-9]{2}|[1-9][0-9]{3,})$"}}}}]},
                               {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"scale": "*"}}}}]}]},
         "max_turns": 12,
