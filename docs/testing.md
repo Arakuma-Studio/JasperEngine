@@ -1894,9 +1894,10 @@ it; the next run's `changes` reads it.
   `enginelib-floors-macos` links the Apple archive with a newer Xcode (Namespace's image has 26.2 and 26.3 beside
   26.1.1) and with the Command Line Tools alone; `android-compile` and `android-template` are S103's routes, `export-parity` its
   old projects' exports; `enginelib-gate` counts R17's clean nightlies. The Apple jobs run after the release's
-  Apple jobs, so the nightly queues behind itself within the 48-vCPU macOS quota. **Xcode 26.1.1** (S102 R19):
-  every Apple job that builds a player or an archive, or links AC3's game, sets
-  `DEVELOPER_DIR=/Applications/Xcode_26.1.1.app/Contents/Developer` and runs `tools/ci/xcode_pin.sh` first,
+  Apple jobs, so the nightly queues behind itself within the 48-vCPU macOS quota. **Xcode 26.1.1 for macOS, 27.0 for
+  iOS** (S102 R19, deviation (w)): every Apple job that builds a player or an archive, or links AC3's game, sets
+  `DEVELOPER_DIR=/Applications/Xcode_26.1.1.app/Contents/Developer` (iOS: `Xcode_27.app`, with `XCODE_PIN_FOR=ios`) and
+  runs `tools/ci/xcode_pin.sh` first,
   which fails when the image no longer has it or its `xcodebuild -version` reads another
   (`tools/ci/test_xcode_pin.py`).
 - **Nightly smoke**: every fixture's smoke on OpenGL, GLES3 and Vulkan (`tools/ci/nightly-smoke.sh`), each game built

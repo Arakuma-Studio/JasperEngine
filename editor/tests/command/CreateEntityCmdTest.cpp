@@ -10,6 +10,7 @@
 #include "UndoFakeCommand.h"
 
 #include "Catalog.h"
+#include "PrefabStage.h"
 #include "Project.h"
 #include "command/CommandHandle.h"
 #include "command/type/AddComponentCmd.h"
@@ -40,6 +41,7 @@
 #include "subsystem/UISystem.h"
 #include "util/Prefab.h"
 #include "window/InspectorWindow.h"
+#include "window/SceneWindow.h"
 
 #include <gtest/gtest.h>
 
@@ -655,6 +657,59 @@ TEST_F(CreateEntityCmdTest, TextMeshHasNoCanvasRendererHeader) {
     EXPECT_FALSE(InspectorWindow::isFoldedIntoTextMesh(registry, {sign}, ComponentType::TextMeshComponent));
     EXPECT_FALSE(InspectorWindow::isFoldedIntoTextMesh(registry, {label}, ComponentType::UIComponent));
     EXPECT_FALSE(InspectorWindow::isFoldedIntoTextMesh(registry, {sign, label}, ComponentType::UIComponent));
+}
+
+// S107 D1a T10: a prefab whose root is a Text Mesh is edited in a 3D stage, not on a UI canvas; a
+// UI Text root still opens on one
+TEST_F(CreateEntityCmdTest, TextMeshPrefabRootOpensIn3D) {
+    Scene* registry = scene->scene;
+    EXPECT_FALSE(prefabRootIsUI(registry, create(EntityCreationType::TEXT_3D, "Sign"))) << "a Text Mesh";
+    EXPECT_TRUE(prefabRootIsUI(registry, create(EntityCreationType::TEXT, "Label"))) << "a UI Text";
+    EXPECT_FALSE(prefabRootIsUI(registry, create(EntityCreationType::GAMEOBJECT, "Bare")));
+}
+
+// S107 D1a T12: an image dropped over a Text Mesh does not go to it (its renderer's texture is the
+// font atlas): it drops as on empty space, which in a 2D scene makes a Sprite showing it in one undo
+// step and leaves the Text Mesh as it was. A Sprite still takes the image; in a 3D scene empty space
+// makes nothing
+TEST_F(CreateEntityCmdTest, ImageOnTextMeshMakesASprite) {
+    // (a new scene may move the project's scenes: the fixture's pointer is not used after it)
+    const uint32_t mainId = scene->id;
+    project->createNewScene("Flat", SceneType::SCENE_2D);
+    const uint32_t flatId = project->getSelectedSceneId();
+    ASSERT_NE(flatId, mainId);
+    SceneProject* flat = project->getScene(flatId);
+    ASSERT_NE(flat, nullptr);
+    ASSERT_NE(flat->scene, nullptr);
+    CommandHistory* flatHistory = CommandHandle::get(flatId);
+    auto* makeSign = new CreateEntityCmd(project.get(), flatId, "Sign", EntityCreationType::TEXT_3D);
+    ASSERT_TRUE(flatHistory->addCommandNoMerge(makeSign));
+    const Entity sign = makeSign->getEntity();
+    auto* makeSprite = new CreateEntityCmd(project.get(), flatId, "Crate", EntityCreationType::SPRITE);
+    ASSERT_TRUE(flatHistory->addCommandNoMerge(makeSprite));
+    const Entity crate = makeSprite->getEntity();
+    const Texture atlas = flat->scene->getComponent<UIComponent>(sign).texture;
+    const FontArray font = flat->scene->getComponent<TextComponent>(sign).font;
+
+    EXPECT_EQ(SceneWindow::imageDropEntity(flat->scene, sign), NULL_ENTITY) << "a Text Mesh is no image target";
+    EXPECT_EQ(SceneWindow::imageDropEntity(flat->scene, crate), crate) << "a Sprite takes it";
+    EXPECT_EQ(SceneWindow::imageDropEntity(flat->scene, NULL_ENTITY), NULL_ENTITY);
+
+    flatHistory->clear();
+    const std::string image = "textures/sign_plate.png";
+    const Entity made = SceneWindow::createDroppedImage(project.get(), flatId, image, Vector3(1.0f, 2.0f, 0.0f), 32, 32);
+    ASSERT_NE(made, NULL_ENTITY);
+    EXPECT_EQ(flatHistory->entries().size(), 1u) << "one undo step";
+    EXPECT_NE(flat->scene->findComponent<SpriteComponent>(made), nullptr);
+    EXPECT_EQ(flat->scene->getComponent<MeshComponent>(made).submeshes[0].material.baseColorTexture.getPath(), image);
+    EXPECT_TRUE(flat->scene->getComponent<UIComponent>(sign).texture == atlas) << "the Text Mesh keeps its atlas";
+    EXPECT_TRUE(flat->scene->getComponent<TextComponent>(sign).font == font);
+    ASSERT_TRUE(flatHistory->undo());
+    EXPECT_FALSE(flat->scene->isEntityCreated(made)) << "undo removes the Sprite";
+    EXPECT_TRUE(flat->scene->isEntityCreated(sign));
+
+    EXPECT_EQ(SceneWindow::createDroppedImage(project.get(), mainId, image, Vector3(0.0f, 0.0f, 0.0f), 32, 32), NULL_ENTITY)
+        << "a 3D scene makes nothing on empty space";
 }
 
 }

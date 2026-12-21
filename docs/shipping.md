@@ -156,7 +156,8 @@ temporary folder and renamed into place whole, so a refused, failed or cancelled
 
 Visual Studio and Xcode are not installed by the editor; it checks them against a floor: an MSVC toolset of 14.44
 or newer (Visual Studio 2022 17.14), with Update Visual Studio or Install Visual Studio, and Xcode 26.1.1 or newer
-(a macOS game also takes the Command Line Tools of that version, Install Command Line Tools).
+for macOS (a macOS game also takes the Command Line Tools of that version, Install Command Line Tools) and Xcode 27.0
+or newer for iOS (the iOS 27 SDK App Store Connect requires from April 2027).
 
 Preferences > External Tools > Toolchains lists each with its state and Install. From a shell:
 
@@ -240,7 +241,7 @@ variant holds its modules, or the archive's fingerprint is not this engine's.
 
 A toolchain that cannot link the library stops the build instead: Android needs NDK r28c, the web the
 editor's emsdk 6.0.10, Linux the pinned Clang toolchain, Windows Visual Studio 2022 17.14 or newer,
-macOS and iOS Xcode 26.1.1 or newer (a macOS game: or its Command Line Tools). The row offers the fix
+macOS Xcode 26.1.1 or newer (or its Command Line Tools), iOS Xcode 27.0 or newer. The row offers the fix
 (Install, Update Visual Studio, Install Command Line Tools) beside **Compile Locally**, the explicit
 choice to compile the engine with the tools you have.
 

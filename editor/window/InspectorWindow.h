@@ -683,6 +683,9 @@ namespace jasperengine::editor{
         // a component drawn inside another's section instead of under a header of its own: the
         // renderer of GameObjects that are all Text Meshes
         static bool isFoldedIntoTextMesh(Scene* scene, const std::vector<Entity>& entities, ComponentType cpType);
+        // the Audio Source's warning about its UI triggers (Click, Press, Hover) on this GameObject,
+        // empty when they can play
+        static std::string uiTriggerWarning(Scene* scene, Entity entity, uint32_t playOn);
         // Create Primitive > Apply: every selected Mesh gets the primitive's geometry, one undo step
         void applyPrimitive(SceneProject* sceneProject, const std::vector<Entity>& entities, const PrimitiveParameters& shapeParams);
         // The overridden property names a row's Apply/Revert covers: the row's property, the

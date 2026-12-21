@@ -535,9 +535,11 @@ namespace jasperengine::editor{
         // the checks and MCP (the cause the fix would remove, or the shader's state)
         static std::string getSceneInputQueueAdvice(SceneInputQueueFix fix, unsigned int submesh);
 
+        // append: for a write, an index one past the end of an array that grows by index adds the element
         template<typename T>
-        static T* getPropertyRef(EntityRegistry* registry, Entity entity, ComponentType component, std::string propertyName){
-            PropertyData property = Catalog::getProperty(registry, entity, component, propertyName);
+        static T* getPropertyRef(EntityRegistry* registry, Entity entity, ComponentType component, std::string propertyName, bool append = false){
+            PropertyData property = append ? Catalog::findProperty(registry, entity, component, propertyName, true)
+                                           : Catalog::getProperty(registry, entity, component, propertyName);
             if (property.ref){
                 // an asset reference read as a string is its path (S04); write it through a
                 // PropertyCmd<std::string>, which drops a GUID a new path no longer names

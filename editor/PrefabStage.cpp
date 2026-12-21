@@ -105,6 +105,16 @@ namespace {
 
 }
 
+bool editor::prefabRootIsUI(EntityRegistry* registry, Entity root) {
+    if (!registry->isEntityCreated(root)) {
+        return false;
+    }
+    const std::vector<ComponentType> types = Catalog::findComponents(registry, root);
+    const auto has = [&](ComponentType type) { return std::find(types.begin(), types.end(), type) != types.end(); };
+    // a Text Mesh's renderer is a UIComponent, but it is world text (S107 D1a T10)
+    return has(ComponentType::RectTransformComponent) || (has(ComponentType::UIComponent) && !has(ComponentType::TextMeshComponent));
+}
+
 // ---- PrefabContextOverlay ----
 
 editor::PrefabContextOverlay::PrefabContextOverlay() {
@@ -408,7 +418,7 @@ bool editor::Project::pushPrefabStage(const std::filesystem::path& named, uint32
         bool twoD = false;
         for (Prefab* levelPrefab : chain) {
             EntityRegistry* registry = levelPrefab->registry.get();
-            ui = ui || hasAnyComponent(this, registry, {levelPrefab->root}, {ComponentType::RectTransformComponent, ComponentType::UIComponent});
+            ui = ui || prefabRootIsUI(registry, levelPrefab->root);
             twoD = twoD || hasAnyComponent(this, registry, levelPrefab->registryEntities, {ComponentType::SpriteComponent, ComponentType::TilemapComponent,
                 ComponentType::Rigidbody2DComponent, ComponentType::Joint2DComponent, ComponentType::CharacterController2DComponent, ComponentType::Light2DComponent,
                 ComponentType::ShadowCaster2DComponent, ComponentType::SpriteAnimationComponent});

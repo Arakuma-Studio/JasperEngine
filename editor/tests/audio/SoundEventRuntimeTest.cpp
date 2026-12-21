@@ -24,7 +24,10 @@
 #include "audio/SoundEventIO.h"
 #include "audio/SoundEventLibrary.h"
 #include "component/ButtonComponent.h"
+#include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/UIComponent.h"
+#include "window/InspectorWindow.h"
 #include "object/sound/Audio.h"
 #include "object/sound/AudioSource.h"
 #include "pool/SoundPool.h"
@@ -762,6 +765,33 @@ TEST_F(SoundEventTriggerTest, UiFlagRemovedAndUsersSubscribersKept) {
     step();
     EXPECT_EQ(mine, 1);
     EXPECT_TRUE(starts().empty());
+}
+
+// S107 D1a T11: a Text Mesh's renderer gets no pointer events, so a UI trigger hooks nothing on it,
+// a hook made before it became one goes, and the Inspector says why; a UI element keeps its hooks
+TEST_F(SoundEventTriggerTest, TextMeshGetsNoUiSoundTrigger) {
+    const uint32_t flags = AudioPlayOn_UIClick | AudioPlayOn_UIHover;
+    AudioSource sign = source();
+    sign.loadSound("c0.wav");
+    scene->addComponent<UIComponent>(sign.getEntity(), UIComponent());
+    scene->addComponent<TextComponent>(sign.getEntity(), TextComponent());
+    scene->addComponent<TextMeshComponent>(sign.getEntity(), TextMeshComponent());
+    sign.setPlayOn(flags);
+    step();
+    EXPECT_FALSE(ui(sign).onClick.hasSubscribers());
+    EXPECT_FALSE(ui(sign).onPointerEnter.hasSubscribers());
+    const std::string warning = editor::InspectorWindow::uiTriggerWarning(scene, sign.getEntity(), flags);
+    EXPECT_NE(warning.find("A Text Mesh gets no pointer events"), std::string::npos) << warning;
+
+    AudioSource label = uiSource(flags);
+    step();
+    ASSERT_TRUE(ui(label).onClick.hasSubscribers());
+    ASSERT_TRUE(ui(label).onPointerEnter.hasSubscribers());
+    EXPECT_EQ(editor::InspectorWindow::uiTriggerWarning(scene, label.getEntity(), flags), "");
+    scene->addComponent<TextMeshComponent>(label.getEntity(), TextMeshComponent());
+    step();
+    EXPECT_FALSE(ui(label).onClick.hasSubscribers()) << "made a Text Mesh: the hook goes";
+    EXPECT_FALSE(ui(label).onPointerEnter.hasSubscribers());
 }
 
 TEST_F(SoundEventTriggerTest, DroppedWhileTheScenesAudioIsPaused) {

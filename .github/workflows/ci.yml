@@ -1373,7 +1373,15 @@ jobs:
       - name: NASM
         run: command -v nasm > /dev/null || tools/ci/retry.sh brew install nasm
       - uses: ./.github/actions/xcode-cache-restore
+      # the iOS SDK App Store Connect requires (Xcode 27.0, the release's iOS pin: S102 R19)
+      - name: Xcode 27.0 (R19)
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+          XCODE_PIN_FOR: ios
+        run: tools/ci/xcode_pin.sh
       - name: Xcode project (iOS)
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
         run: tools/ci/macos.sh xcode ios
       - name: Xcode project (macOS)
         if: ${{ !cancelled() }}
