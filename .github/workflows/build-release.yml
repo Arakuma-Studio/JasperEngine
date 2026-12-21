@@ -400,8 +400,10 @@ jobs:
         target: [macos-metal, macos-glcore, ios]
     env:
       # every step's Xcode (docs/specs/S102-prebuilt-engine-library.md R19): the players and the engine library
-      # archives are built with Xcode 26.1.1, the Apple floor; the job fails rather than use another one
-      DEVELOPER_DIR: /Applications/Xcode_26.1.1.app/Contents/Developer
+      # archives are built with the platform's Apple floor, Xcode 26.1.1 for macOS and Xcode 27.0 (the iOS 27 SDK
+      # App Store Connect requires from April 2027) for iOS; the job fails rather than use another one
+      DEVELOPER_DIR: ${{ matrix.target == 'ios' && '/Applications/Xcode_27.app/Contents/Developer' || '/Applications/Xcode_26.1.1.app/Contents/Developer' }}
+      XCODE_PIN_FOR: ${{ matrix.target == 'ios' && 'ios' || 'macos' }}
       # each runtime's engine library archive too (S102 R1, R2: universal macOS, the iOS xcframework; AC2)
       ENGINELIB: '1'
       JASPER_CI_REPRO: ENGINELIB=1 JASPERENGINE_VERSION=${{ inputs.version }} tools/ci/players-apple.sh ${{ matrix.target }} "${{ inputs.channel == 'stable' && 'release development' || 'release' }}" && tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives
@@ -413,7 +415,7 @@ jobs:
           ref: ${{ inputs.commit }}
           fetch-depth: 0
           filter: blob:none
-      - name: Xcode 26.1.1 (R19)
+      - name: Xcode, the platform's pin (R19)
         run: tools/ci/xcode_pin.sh
       # (nasm: dav1d's x86-64 assembly of the universal and simulator slices; one brew call without its
       # cleanup after the install, after a `brew update`, as ci.yml's macos)

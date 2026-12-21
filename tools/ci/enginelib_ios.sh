@@ -8,7 +8,7 @@
 #   tools/ci/enginelib_ios.sh build <game output dir> <xcodebuild log>
 #   tools/ci/enginelib_ios.sh run <game output dir> <screenshot.png>
 #
-# Xcode: DEVELOPER_DIR, which the nightly's iOS job pins to Xcode 26.1.1 (tools/ci/xcode_pin.sh). Exit 0 when
+# Xcode: DEVELOPER_DIR, which the nightly's iOS job pins to Xcode 27.0 (tools/ci/xcode_pin.sh XCODE_PIN_FOR=ios). Exit 0 when
 # it built (ran to its ready line), 1 when not, 2 on usage.
 set -euo pipefail
 [[ $# -eq 3 && ( "$1" == build || "$1" == run ) ]] || { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
