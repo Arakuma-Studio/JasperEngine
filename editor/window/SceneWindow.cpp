@@ -676,6 +676,9 @@ void editor::SceneWindow::handleResourceFileDragDrop(SceneProject* sceneProject)
                     }
                     cachedDragPath.clear();
                 }
+                if (isImage) {
+                    selEntity = imageDropEntity(sceneProject->scene, selEntity);
+                }
 
                 const bool isPrefab = Util::isPrefabFile(droppedRelativePath);
 
@@ -1069,31 +1072,7 @@ void editor::SceneWindow::handleResourceFileDragDrop(SceneProject* sceneProject)
 
                                 focusSceneWindow(*sceneProject);
                             } else if (payload->IsDelivery()) {
-                                CreateEntityCmd* cmd = nullptr;
-
-                                if (sceneProject->sceneType == SceneType::SCENE_2D) {
-                                    cmd = new CreateEntityCmd(project, sceneProject->id, "Sprite", EntityCreationType::SPRITE);
-
-                                    cmd->addProperty<Vector3>(ComponentType::Transform, "position", rreturn.point);
-                                    cmd->addProperty<Texture>(ComponentType::MeshComponent, "submeshes[0].material.baseColorTexture", edgeClampedTexture(project, droppedAssetPath));
-                                    const editor::pixelart::AssignmentDefaults defaults = editor::pixelart::assignmentDefaults(*project, droppedAssetPath);
-                                    if (defaults.pixelsPerUnit)
-                                        cmd->addProperty<float>(ComponentType::SpriteComponent, "pixelsPerUnit", (float)*defaults.pixelsPerUnit);
-                                    // #1006: native (the image's size, following each texture and frame) and
-                                    // From Frame, as a sprite made with its image
-                                    cmd->addProperty<unsigned int>(ComponentType::SpriteComponent, "width", 0u);
-                                    cmd->addProperty<unsigned int>(ComponentType::SpriteComponent, "height", 0u);
-                                    cmd->addProperty<PivotPreset>(ComponentType::SpriteComponent, "pivotPreset", PivotPreset::FRAME);
-                                } else {
-                                    cmd = new CreateEntityCmd(project, sceneProject->id, "Image", EntityCreationType::IMAGE);
-
-                                    cmd->addProperty<Vector3>(ComponentType::Transform, "position", rreturn.point);
-                                    cmd->addProperty<Texture>(ComponentType::UIComponent, "texture", edgeClampedTexture(project, droppedAssetPath));
-                                    cmd->addProperty<unsigned int>(ComponentType::RectTransformComponent, "width", tempImage->getWidth());
-                                    cmd->addProperty<unsigned int>(ComponentType::RectTransformComponent, "height", tempImage->getHeight());
-                                }
-
-                                CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(cmd);
+                                createDroppedImage(project, sceneProject->id, droppedAssetPath, rreturn.point, tempImage->getWidth(), tempImage->getHeight());
 
                                 delete tempImage;
                                 tempImage = nullptr;
@@ -1148,6 +1127,47 @@ void editor::SceneWindow::handleResourceFileDragDrop(SceneProject* sceneProject)
             tempImage = nullptr;
         }
     }
+}
+
+Entity editor::SceneWindow::imageDropEntity(Scene* scene, Entity under) {
+    (void)scene;
+    return under;
+}
+
+Entity editor::SceneWindow::createDroppedImage(Project* project, uint32_t sceneId, const std::string& assetPath, const Vector3& position,
+                                               unsigned int width, unsigned int height) {
+    SceneProject* sceneProject = project->getScene(sceneId);
+    if (!sceneProject || sceneProject->sceneType == SceneType::SCENE_3D) {
+        return NULL_ENTITY;
+    }
+    CreateEntityCmd* cmd = nullptr;
+    if (sceneProject->sceneType == SceneType::SCENE_2D) {
+        cmd = new CreateEntityCmd(project, sceneId, "Sprite", EntityCreationType::SPRITE);
+
+        cmd->addProperty<Vector3>(ComponentType::Transform, "position", position);
+        cmd->addProperty<Texture>(ComponentType::MeshComponent, "submeshes[0].material.baseColorTexture", edgeClampedTexture(project, assetPath));
+        const editor::pixelart::AssignmentDefaults defaults = editor::pixelart::assignmentDefaults(*project, assetPath);
+        if (defaults.pixelsPerUnit)
+            cmd->addProperty<float>(ComponentType::SpriteComponent, "pixelsPerUnit", (float)*defaults.pixelsPerUnit);
+        // #1006: native (the image's size, following each texture and frame) and
+        // From Frame, as a sprite made with its image
+        cmd->addProperty<unsigned int>(ComponentType::SpriteComponent, "width", 0u);
+        cmd->addProperty<unsigned int>(ComponentType::SpriteComponent, "height", 0u);
+        cmd->addProperty<PivotPreset>(ComponentType::SpriteComponent, "pivotPreset", PivotPreset::FRAME);
+    } else {
+        cmd = new CreateEntityCmd(project, sceneId, "Image", EntityCreationType::IMAGE);
+
+        cmd->addProperty<Vector3>(ComponentType::Transform, "position", position);
+        cmd->addProperty<Texture>(ComponentType::UIComponent, "texture", edgeClampedTexture(project, assetPath));
+        cmd->addProperty<unsigned int>(ComponentType::RectTransformComponent, "width", width);
+        cmd->addProperty<unsigned int>(ComponentType::RectTransformComponent, "height", height);
+    }
+
+    // (a refused command is released at once)
+    if (!CommandHandle::get(sceneId)->addCommandNoMerge(cmd)) {
+        return NULL_ENTITY;
+    }
+    return cmd->getEntity();
 }
 
 Vector3 editor::SceneWindow::getPrefabDropPosition(SceneProject* sceneProject, float x, float y, bool& keepZ, SceneSurfaceHit* surface) {

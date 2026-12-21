@@ -655,8 +655,19 @@ void editor::InspectorWindow::drawAudioEventRows(ComponentType cpType, SceneProj
         if (collisions && !scene->findComponent<RigidbodyComponent>(entity) && !scene->findComponent<Rigidbody2DComponent>(entity)) {
             warn("A collision trigger needs a Rigidbody or Rigidbody 2D on this GameObject.");
         }
-        if ((first.playOn & (AudioPlayOn_UIClick | AudioPlayOn_UIPress | AudioPlayOn_UIHover)) && !scene->findComponent<UIComponent>(entity)) {
-            warn("A UI trigger needs a UI component on this GameObject.");
+        const std::string uiWarning = uiTriggerWarning(scene, entity, first.playOn);
+        if (!uiWarning.empty()) {
+            warn(uiWarning);
         }
     }
+}
+
+std::string editor::InspectorWindow::uiTriggerWarning(Scene* scene, Entity entity, uint32_t playOn) {
+    if (!(playOn & (AudioPlayOn_UIClick | AudioPlayOn_UIPress | AudioPlayOn_UIHover))) {
+        return "";
+    }
+    if (!scene->findComponent<UIComponent>(entity)) {
+        return "A UI trigger needs a UI component on this GameObject.";
+    }
+    return "";
 }

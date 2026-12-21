@@ -15,9 +15,14 @@
 #include "reflect/Reflect.h"
 #include "component/CameraComponent.h"
 #include "component/PixelPerfectCameraComponent.h"
+#include "component/RectTransformComponent.h"
 #include "component/SpriteComponent.h"
+#include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/TilemapComponent.h"
 #include "component/Transform.h"
+#include "component/UIComponent.h"
+#include "pixelart/PixelPerfectEditor.h"
 
 #include <gtest/gtest.h>
 
@@ -229,6 +234,41 @@ TEST(PixelPerfectStream, FixturesResaveWithoutS41Keys){
     std::printf("[S41] re-saved %zu fixture scenes and %zu projects\n", scenes, projects);
     EXPECT_GT(scenes, 20u);
     EXPECT_GT(projects, 5u);
+}
+
+// S107 D1a T13: a Text Mesh is not UI. With Pixels Per Unit above 1 it brings no "UI in this
+// scene" warning to the Pixel Perfect Camera; a UI element (it has a RectTransform) still does
+TEST(PixelPerfectStream, TextMeshIsNotUI){
+    const int pixelsPerUnit = Engine::getPixelsPerUnit();
+    Engine::setPixelsPerUnit(16);
+    Scene scene;
+    const Entity camera = scene.createEntity();
+    scene.addComponent<Transform>(camera, {});
+    scene.addComponent<CameraComponent>(camera, {});
+    scene.addComponent<PixelPerfectCameraComponent>(camera, {});
+    const auto warnsOfUI = [&](){
+        for (const std::string& warning : editor::pixelart::pixelPerfectWarnings(&scene, camera, camera)){
+            if (warning.find("UI in this scene") != std::string::npos)
+                return true;
+        }
+        return false;
+    };
+    EXPECT_FALSE(warnsOfUI()) << "no UI yet";
+
+    const Entity sign = scene.createEntity();
+    scene.addComponent<Transform>(sign, {});
+    scene.addComponent<UIComponent>(sign, {});
+    scene.addComponent<TextComponent>(sign, {});
+    scene.addComponent<TextMeshComponent>(sign, {});
+    EXPECT_FALSE(warnsOfUI()) << "a Text Mesh is world text";
+
+    const Entity label = scene.createEntity();
+    scene.addComponent<Transform>(label, {});
+    scene.addComponent<RectTransformComponent>(label, {});
+    scene.addComponent<UIComponent>(label, {});
+    scene.addComponent<TextComponent>(label, {});
+    EXPECT_TRUE(warnsOfUI()) << "a UI Text";
+    Engine::setPixelsPerUnit(pixelsPerUnit);
 }
 
 }  // namespace PixelPerfectStreamTest_cpp
