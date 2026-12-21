@@ -637,7 +637,7 @@ Text in 3D; AC14's `text_3d` test against `main`.
   scene has, not always. A fogless scene keeps the plain variant and pays no fog maths per
   fragment, and `receiveFog` needs no uniform. A Fog that only a script adds in an exported game
   finds no `Wld` variant in the build: the Text Mesh then draws unfogged, never not at all.
-- **R14, Receive Fog turned on in an export (#1421, PR #PRNUM).** Fixed: the variant collector took
+- **R14, Receive Fog turned on in an export (#1421, PR #1422).** Fixed: the variant collector took
   a Text Mesh's saved Receive Fog, so one saved with it off in a scene with fog exported without its
   `Wld` variants, and a clip's `textmesh.receiveFog` track or Lua `TextMesh.receiveFog` turning it on
   drew the text unfogged. The collector now takes `Wld` for every Text Mesh in a scene with fog,
@@ -731,4 +731,4 @@ Text in 3D; AC14's `text_3d` test against `main`.
 - **R23, Receive Fog keyed in an export (PR 5).** The variant collector took a Text Mesh's saved
   Receive Fog. A Text Mesh saved with it off, in a scene with fog, exported without its `Wld` variants,
   and a clip (or Lua) that turned it on drew the text unfogged there (R14's fallback, never nothing).
-  Fixed by #PRNUM (#1421): see "R14, Receive Fog turned on in an export".
+  Fixed by #1422 (#1421): see "R14, Receive Fog turned on in an export".
