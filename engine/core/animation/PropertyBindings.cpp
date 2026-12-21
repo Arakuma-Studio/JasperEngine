@@ -246,6 +246,14 @@ namespace {
         return true;
     }
 
+    // TextMesh:setSortPriority: the queue takes -100 to 100, as the Inspector and Lua clamp it
+    bool writeTextMeshSortPriority(Scene* scene, Entity entity, const PropertyParams&, const float* in){
+        TextMeshComponent* textMesh = scene ? scene->findComponent<TextMeshComponent>(entity) : nullptr;
+        if (!textMesh) return false;
+        textMesh->sortPriority = std::clamp((int)std::lround(in[0]), -100, 100);
+        return true;
+    }
+
     // ---- GameObject active (deferred: Scene::setEntityActive in the flush) ----
 
     bool readActive(Scene* scene, Entity entity, const PropertyParams&, float* out){
@@ -774,8 +782,20 @@ namespace {
         rows.push_back(fieldRow<OutlineComponent, float, &OutlineComponent::width>("outline", "width", "Outline Width", "OutlineWidth", F));
         // the Decal Projector (docs/specs/decal-projector.md): its switch, as every component with one
         rows.push_back(enabledRow<DecalProjectorComponent>("decalprojector"));
-        // the Text Mesh (S107): its switch, as every component's with one (its fields' tracks come later)
-        rows.push_back(enabledRow<TextMeshComponent>("textmesh"));
+        // the Text Mesh (S107 R23): UISystem lays out again and rescales the bounds, and RenderSystem
+        // picks the fog variant, when they see a new value on the main thread; the writes only
+        // store it. Receive Fog still waits for the main thread: what it changes is a shader variant
+        using TM = TextMeshComponent;
+        rows.push_back(enabledRow<TM>("textmesh"));
+        rows.push_back(fieldRow<TM, float, &TM::pixelsPerUnit>("textmesh", "pixelsPerUnit", "Pixels Per Unit", "", F));
+        rows.push_back(fieldRow<TM, unsigned int, &TM::width>("textmesh", "width", "Width", "m_SizeDelta.x", I, ID, true));
+        rows.push_back(fieldRow<TM, unsigned int, &TM::height>("textmesh", "height", "Height", "m_SizeDelta.y", I, ID, true));
+        Row textMeshSortPriority = fieldRow<TM, int, &TM::sortPriority>("textmesh", "sortPriority", "Sort Priority", "", I);
+        textMeshSortPriority.write = &writeTextMeshSortPriority;
+        rows.push_back(textMeshSortPriority);
+        Row textMeshReceiveFog = fieldRow<TM, bool, &TM::receiveFog>("textmesh", "receiveFog", "Receive Fog", "", B);
+        textMeshReceiveFog.workerSafe = false;
+        rows.push_back(textMeshReceiveFog);
         // the Sprite Skin (S94 F49): its Inspector checkbox, as every component's with one
         rows.push_back(enabledRow<SpriteSkinComponent>("spriteskin"));
         rows.push_back(enabledRow<SpriteBatchComponent>("spritebatch"));

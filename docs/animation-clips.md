@@ -226,6 +226,7 @@ everything else as stored. Values interpolate in those units (Unity's colour cur
 | `fog` | `color`, `density`, `linearStart`, `linearEnd` | |
 | `skybox` | `color` (Color4) | |
 | `progressbar` | `value` | |
+| `textmesh` (Text Mesh) | `pixelsPerUnit` (float), `width`, `height` (the box in text units: ints that interpolate and round), `sortPriority` (int, stepped, clamped to -100 to 100), `receiveFog` (bool) | |
 | `linerenderer`, `points`, `skybox` | `shaderUniforms.<member>` | |
 | `script:<Class>` | a declared Lua `properties` field of type bool, int, float, vector2/3/4 or color3/4, or `enabled` (the script's checkbox: onEnable / onDisable) | MonoBehaviour fields |
 
