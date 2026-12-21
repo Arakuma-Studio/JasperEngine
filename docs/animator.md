@@ -216,7 +216,7 @@ Each update does these steps, every list in the order of the scene's Animator co
 3. **Property tracks that wait for the main thread**, with this frame's values:
    1. the values of every Animator: Lua fields, and the component values that could not run in the
       wave (a GameObject two Animators write, sprite frames, shader parameters and uniforms, a 2D
-      rigidbody's `enabled`);
+      rigidbody's `enabled`, a Text Mesh's `receiveFog`);
    2. then **GameObject Active** and a script's `enabled` of every Animator, where
       `onEnable` / `onDisable` run.
 4. **Callbacks**, Animator by Animator, on the main thread: root motion (`onAnimatorMove`),

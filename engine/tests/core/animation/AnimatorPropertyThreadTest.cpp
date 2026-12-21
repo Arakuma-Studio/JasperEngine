@@ -18,6 +18,7 @@
 #include "component/MeshComponent.h"
 #include "component/ScriptComponent.h"
 #include "component/SpriteComponent.h"
+#include "component/TextMeshComponent.h"
 #include "jobs/JobSystem.h"
 #include "jobs/detail/Scheduler.h"
 #include "script/LuaBinding.h"
@@ -96,9 +97,11 @@ namespace {
             threadLog.waitIfHeld(Kind);
             return original(scene, entity, params, in);
         }
-        static void install(AnimatorInstance& instance, const char* component){
+        // every row of `component`, or only its `name` row
+        static void install(AnimatorInstance& instance, const char* component, const char* name = nullptr){
             for (RigProperty& property : instance.rig.properties){
                 if (!property.binding.entry || std::strcmp(property.binding.entry->component, component) != 0) continue;
+                if (name && std::strcmp(property.binding.entry->property, name) != 0) continue;
                 if (property.binding.entry != &row){
                     row = *property.binding.entry;
                     original = row.write;
@@ -380,6 +383,35 @@ TEST_F(AnimatorPropertyThread, SpriteFramesAreWrittenOnTheMainThread){
     EXPECT_EQ(threadLog.workers(WatchedRow), 0u) << "a sprite frame written from a worker";
 }
 
+// S107 R23: a Text Mesh's Receive Fog picks a shader variant, so it waits for the main thread;
+// its Pixels Per Unit only stores a value UISystem reads, so it stays in the wave
+TEST_F(AnimatorPropertyThread, TextMeshReceiveFogIsWrittenOnTheMainThread){
+    if (jobs::system().getWorkerCount() == 0) GTEST_SKIP() << "no workers on this machine: the wave is serial";
+    ClipData data = slide("Hips", 1.0f);
+    data.tracks.push_back(animatorPropertyThreadPropertyTrack("Lamp", "light", "intensity", {key(0, {1}), key(1, {3})}));
+    data.tracks.push_back(animatorPropertyThreadPropertyTrack("Lamp", "textmesh", "receiveFog", toggling()));
+    data.tracks.push_back(animatorPropertyThreadPropertyTrack("Lamp", "textmesh", "pixelsPerUnit", {key(0, {100}), key(1, {50})}));
+    buildCharacters(controllerFile("c", animatorPropertyThreadOneState(clip("rows", data))));
+    std::vector<Entity> signs;
+    for (Entity character : characters){
+        for (Entity child : getChildren(&scene, character)){
+            if (scene.getEntityName(child) != "Lamp") continue;
+            scene.addComponent<TextMeshComponent>(child, TextMeshComponent());
+            signs.push_back(child);
+        }
+    }
+    step(0.0);
+    recordRows();
+    for (Entity character : characters) RecordedRow<WatchedRow>::install(instance(character), "textmesh", "receiveFog");
+    threadLog.reset();
+    step(kAnimatorPropertyThreadDt, 240);
+    stepUntilAWorkerRan();
+    EXPECT_GE(threadLog.main(WatchedRow), (size_t)(12 * kAnimatorPropertyThreadCharacters)) << "the toggles were written";
+    EXPECT_EQ(threadLog.workers(WatchedRow), 0u) << "a Text Mesh's Receive Fog written from a worker";
+    ASSERT_EQ(signs.size(), characters.size());
+    EXPECT_LT(scene.getComponent<TextMeshComponent>(signs.front()).pixelsPerUnit, 100.0f) << "Pixels Per Unit played too";
+}
+
 // The values do not depend on the workers, the shared row included
 TEST(AnimatorPropertyThreadDeterminism, ParallelEqualsSerial){
     std::vector<std::vector<float>> results(2);
@@ -607,6 +639,10 @@ TEST(AnimatorPropertyThreadRows, RowsThatReachSharedStateAreNotWorkerSafe){
     EXPECT_TRUE(workerSafe("mesh", "submeshes[0].material.baseColorFactor"));
     EXPECT_TRUE(workerSafe("canvasgroup", "alpha"));
     EXPECT_TRUE(workerSafe("rigidbody", "enabled")) << "the flag only: physics applies it on its step";
+    EXPECT_FALSE(workerSafe("textmesh", "receiveFog")) << "a shader variant";
+    EXPECT_TRUE(workerSafe("textmesh", "pixelsPerUnit")) << "UISystem reads it on the main thread";
+    EXPECT_TRUE(workerSafe("textmesh", "width"));
+    EXPECT_TRUE(workerSafe("textmesh", "sortPriority"));
     PropertyRef ref;
     ASSERT_TRUE(parsePropertyRef("script:Torch", "glow", ref));
     EXPECT_FALSE(ref.deferred) << "a field runs no callback, and still has no row to run on a worker";
