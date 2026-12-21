@@ -693,3 +693,7 @@ Text in 3D; AC14's `text_3d` test against `main`.
   a GameObject with a Text took the drop for its font and did nothing with an image. Now the image
   drops as on empty space: a Sprite in a 2D scene, an Image in a UI scene. In a 3D scene, empty space
   takes no image, so nothing happens there, as before. A UI Text still swallows the drop.
+- **T12, the Sprite's image (PR 3b).** On `main` the Sprite an image dropped on empty space made had
+  no texture: `CreateEntityCmd` set `submeshes[0].material.baseColorTexture` before the new Sprite
+  stored its first submesh, and the write was refused. A `CreateEntityCmd` property now writes an
+  index one past the end of an array that grows by index, as `set_properties` does.
