@@ -201,10 +201,12 @@ TEST_F(ShaderVariantTest, TextMeshCollectsWorldVariants){
     const uint64_t postBit = uiBits("Pcl");
     ASSERT_NE(fogBit, 0u) << "no UI 'Wld' bit";
     ASSERT_NE(postBit, 0u) << "no UI 'Pcl' bit";
-    auto keysWith = [this](bool textMesh, bool canvasText){
+    auto keysWith = [this](bool textMesh, bool canvasText, bool receiveFog = true, bool sceneFog = true){
         Scene scene;
-        const Entity fog = scene.createEntity();
-        scene.addComponent<FogComponent>(fog, FogComponent());
+        if (sceneFog){
+            const Entity fog = scene.createEntity();
+            scene.addComponent<FogComponent>(fog, FogComponent());
+        }
         PostProcessingSettings settings = scene.getPostProcessing();
         settings.tonemap = TonemapMode::ACES;
         scene.setPostProcessing(settings);
@@ -217,8 +219,11 @@ TEST_F(ShaderVariantTest, TextMeshCollectsWorldVariants){
             scene.addComponent<TextComponent>(entity, component);
             return entity;
         };
-        if (textMesh)
-            scene.addComponent<TextMeshComponent>(text(), TextMeshComponent());
+        if (textMesh){
+            TextMeshComponent component;
+            component.receiveFog = receiveFog;
+            scene.addComponent<TextMeshComponent>(text(), component);
+        }
         if (canvasText)
             text();
         return collect(scene, false);
@@ -232,6 +237,17 @@ TEST_F(ShaderVariantTest, TextMeshCollectsWorldVariants){
     // the canvas Text's own keys keep neither bit
     EXPECT_TRUE(world.count(ShaderPool::getShaderKey(ShaderType::UI, ShaderPool::getUIProperties(false, true, false, false)))) << names(world);
     EXPECT_FALSE(world.count(ShaderPool::getShaderKey(ShaderType::UI, ShaderPool::getUIProperties(false, true, false, false) | postBit))) << names(world);
+
+    // saved with Receive Fog off: its own unfogged keys, and the fogged ones a clip or a script
+    // turning it on finds in an export (#1421)
+    const std::set<ShaderKey> unfogged = keysWith(true, false, false);
+    EXPECT_TRUE(unfogged.count(ShaderPool::getShaderKey(ShaderType::UI, sdf | postBit))) << names(unfogged);
+    EXPECT_TRUE(unfogged.count(ShaderPool::getShaderKey(ShaderType::UI, sdf | fogBit | postBit))) << names(unfogged);
+    EXPECT_TRUE(unfogged.count(ShaderPool::getShaderKey(ShaderType::UI, plain | fogBit | postBit))) << names(unfogged);
+    // a scene without fog has no fogged key to give
+    const std::set<ShaderKey> fogless = keysWith(true, false, true, false);
+    EXPECT_EQ(withBits(fogless, ShaderType::UI, fogBit), 0u) << names(fogless);
+    EXPECT_TRUE(fogless.count(ShaderPool::getShaderKey(ShaderType::UI, sdf | postBit))) << names(fogless);
 
     const std::set<ShaderKey> canvas = keysWith(false, true);
     EXPECT_EQ(withBits(canvas, ShaderType::UI, fogBit | postBit), 0u) << names(canvas);
