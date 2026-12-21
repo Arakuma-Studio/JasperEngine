@@ -106,6 +106,7 @@ void editor::Project::loadShaderListCache() {
     shaderListWrite.reset();
     shaderListCacheProject = getProjectPath();
     shaderListFailures.clear();
+    shaderListHashes.clear();
     shaderListCache.load(shaderListCachePath());
 }
 
@@ -345,7 +346,18 @@ editor::ShaderListStatus editor::Project::refreshClosedSceneShaderKeys(const Sha
         }
         const ShaderListCache::Entry* entry = shaderListCache.find(item.key);
         const bool sameStamp = entry && entry->writeTime == item.writeTime && entry->size == size;
-        item.sha1 = sameStamp ? entry->sha1 : DocumentFiles::fileSha1(fullPath);
+        if (sameStamp) {
+            item.sha1 = entry->sha1;
+        } else if (const auto hashed = shaderListHashes.find(item.key);
+                   hashed != shaderListHashes.end() && hashed->second.writeTime == item.writeTime && hashed->second.size == size) {
+            item.sha1 = hashed->second.sha1;
+        } else {
+            item.sha1 = DocumentFiles::fileSha1(fullPath);
+            status.filesHashed++;
+            if (!item.sha1.empty()) {
+                shaderListHashes[item.key] = {item.writeTime, size, item.sha1};
+            }
+        }
         if (item.sha1.empty()) {
             unreadable("the file cannot be read");
             continue;
@@ -353,6 +365,7 @@ editor::ShaderListStatus editor::Project::refreshClosedSceneShaderKeys(const Sha
         if (entry && entry->sha1 == item.sha1) {
             if (!sameStamp) {
                 shaderListCache.updateStamp(item.key, item.writeTime, size);
+                shaderListHashes.erase(item.key);
             }
             if (listedPrefabPaths(sceneProject) != entry->prefabs) {
                 setClosedScenePrefabs(sceneProject, entry->prefabs);
@@ -431,6 +444,7 @@ editor::ShaderListStatus editor::Project::refreshClosedSceneShaderKeys(const Sha
             fresh.size = item.size;
             fresh.context = context;
             shaderListCache.store(item.key, std::move(fresh));
+            shaderListHashes.erase(item.key);
         }
     }
 

@@ -75,6 +75,53 @@ namespace {
         }
     };
 
+    // Closed scenes a list reads one at a time, as Play's start does so the editor keeps drawing
+    class ProjectShaderListPumped : public ProjectShaderList {
+    protected:
+        static constexpr size_t closedCount = 6;
+
+        struct Pumped {
+            size_t hashed = 0;
+            size_t read = 0;
+        };
+
+        void SetUp() override {
+            fs::create_directories(dir.path() / "assets");
+            fs::create_directories(dir.path() / "scripts");
+            projectShaderListWriteText(dir.path() / "Open.scene", sceneText(11, "Open"));
+            std::string listed = "name: Pumped\nassetsDir: assets\nluaDir: scripts\nscenes:\n  - filepath: Open.scene\n";
+            for (size_t i = 0; i < closedCount; ++i) {
+                const std::string name = "Closed" + std::to_string(i);
+                projectShaderListWriteText(dir.path() / (name + ".scene"), sceneText(20 + static_cast<int>(i), name));
+                listed += "  - filepath: " + name + ".scene\n";
+            }
+            projectShaderListWriteText(dir.path() / "project.yaml", listed);
+            project.setSkipProjectLock(true);
+            ASSERT_TRUE(project.loadProject(dir.path(), false));
+        }
+
+        Pumped pumpOneAtATime() {
+            Pumped total;
+            ShaderListLimit oneScene;
+            oneScene.maxScenes = 1;
+            for (size_t pass = 0; pass <= closedCount + 1; ++pass) {
+                const ShaderListStatus status = project.refreshClosedSceneShaderKeys(oneScene);
+                total.hashed += status.filesHashed;
+                total.read += status.scenesRead;
+                if (status.complete()) return total;
+            }
+            ADD_FAILURE() << "the list never completed";
+            return total;
+        }
+
+        const SceneProject* sceneNamed(const std::string& name) {
+            for (const SceneProject& scene : project.getScenes()) {
+                if (scene.name == name) return &scene;
+            }
+            return nullptr;
+        }
+    };
+
 }
 
 TEST_F(ProjectShaderList, ReadsClosedScenesWithoutADevice) {
@@ -101,6 +148,40 @@ TEST_F(ProjectShaderList, AnUnchangedFileIsNotReadAgain) {
     EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
     fs::last_write_time(dir.path() / "Closed.scene", fs::last_write_time(dir.path() / "Closed.scene") + std::chrono::hours(1));
     EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 0u);
+}
+
+// Each pass hashed every file not read yet, so a project's first Play hashed its closed scenes
+// N(N+1)/2 times: 39 of the 63 s that 100 closed scenes of 900 KB took (#1418)
+TEST_F(ProjectShaderListPumped, ASceneAtATimeHashesEachFileOnce) {
+    const Pumped cold = pumpOneAtATime();
+    EXPECT_EQ(cold.read, closedCount);
+    EXPECT_EQ(cold.hashed, closedCount) << "each file hashed once, not again on every pass";
+
+    const Pumped unchanged = pumpOneAtATime();
+    EXPECT_EQ(unchanged.read, 0u);
+    EXPECT_EQ(unchanged.hashed, 0u);
+
+    const ShaderKey publish = ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::PUBLISH);
+    const SceneProject* edited = sceneNamed("Closed3");
+    ASSERT_NE(edited, nullptr);
+    ASSERT_FALSE(edited->shaderKeys.empty());
+    EXPECT_FALSE(edited->shaderKeys.count(publish));
+    std::string scene = sceneText(23, "Closed3");
+    scene.insert(scene.find("entities:"), "  ssaoEnabled: true\n  ssaoMethod: cortao\n  ssaoQuality: high\n  ssaoBentNormals: true\n");
+    projectShaderListWriteText(dir.path() / "Closed3.scene", scene);
+
+    const Pumped afterEdit = pumpOneAtATime();
+    EXPECT_EQ(afterEdit.hashed, 1u) << "the edited file alone";
+    EXPECT_EQ(afterEdit.read, 1u) << "the edited scene alone";
+    EXPECT_TRUE(edited->shaderKeys.count(publish)) << "its new content's keys";
+    for (size_t i = 0; i < closedCount; ++i) {
+        const SceneProject* other = sceneNamed("Closed" + std::to_string(i));
+        ASSERT_NE(other, nullptr);
+        EXPECT_EQ(other->scene, nullptr);
+        if (other != edited) {
+            EXPECT_FALSE(other->shaderKeys.count(publish)) << other->name;
+        }
+    }
 }
 
 TEST_F(ProjectShaderList, WhatTheKeysAlsoReadCountsAsAChange) {

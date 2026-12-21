@@ -18,8 +18,8 @@ EDITOR = {"create": True, "name": "Lifecycle"}
 CI_EXCLUDED = ("long-running (about 100 s on a loaded server: a C++ script compiled for Play); "
                "in the full suite (MCP_SUITE=all) on the build servers")
 AFTER_PLAYER_BUILDS = "a C++ script built for Play"
-# a test's own cap: test_idle_editor_finishes_the_cook_pass plays a project of 101 scenes, whose start reads
-# every closed one (82 s on a build server, minutes with the nightly's heap checks) before the cook after Stop
+# a test's own cap: test_idle_editor_finishes_the_cook_pass plays a project of 101 scenes, whose first start
+# reads every closed one (minutes with the nightly's heap checks) before the cook after Stop
 TIMEOUT = 1500
 
 LOGGER = """---@class Logger : ScriptInstance
@@ -284,8 +284,11 @@ async def test_idle_editor_finishes_the_cook_pass():
     src = bench_with_copies(COOK_COPIES)
     try:
         async with Editor(src, env={"JASPER_TEST_REPORT_IDLE": "1"}, stderr_events=True) as ed:
+            started = time.monotonic()
             await ed.call("play", action="start", scene="BakedLightingBench")
             await wait_play_state(ed, "playing", 600)
+            # a first Play reads every closed scene's shader keys: each file hashed once (#1418)
+            harness.over_budget("Play start with 100 closed scenes never read", {"to playing": time.monotonic() - started}, 75)
             await ed.call("wait", frames=2)
             await ed.call("play", action="stop")
             await wait_play_state(ed, "stopped", 300)
