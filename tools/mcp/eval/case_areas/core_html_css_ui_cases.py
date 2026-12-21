@@ -60,32 +60,6 @@ CASES = [
         "max_turns": 24,
     },
     {
-        "id": "bad_world_text_made_as_ui",
-        "kind": "bad",
-        "what_happened": "Asked for a recipe card floating in a 3D pizzeria, an agent made create_entity type text, a UI element, "
-                         "and then pre-rendered a textured quad per recipe (#1065). create_entity's next now names the World "
-                         "Space UI Document.",
-        "text_at_issue": "create_entity next (type text in a 3D scene): 'This Text is a UI element ... create_ui_document {html, "
-                         "properties: {render_mode: \"world\", billboard: true}} ...'",
-        "source": "#1065",
-        "prompt": "In the 3D scene scenes/Pizzeria.scene, put the floating text 'Margherita' above the counter at (0, 2, -3), "
-                  "facing the player.",
-        "mocks": [
-            {"tool": "create_entity", "result": ok("Created Text \"Text\" [40] at Text (one undo step).", {
-                "entity_id": 40, "type": "text", "entity": {"id": 40, "path": "Text"},
-                "next": "This Text is a UI element (a RectTransform in canvas pixels), not world text. For text placed and sized "
-                        "in the 3D world (Unity TextMesh, a World Space canvas): create_ui_document {html, properties: "
-                        "{render_mode: \"world\", billboard: true}} on a GameObject in the scene (jasper://docs/html-ui, World "
-                        "Space documents)."})},
-            {"tool": "create_ui_document", "result": ok("Created UI Document \"Recipe\" [41] showing assets/ui/recipe.html.",
-                                                        {"entity": {"id": 41, "path": "Recipe"}})},
-        ],
-        "checks": {"any_of": [{"calls": [{"tool": "create_ui_document", "args": {"properties": {"render_mode": "world"}}}]},
-                              {"calls": [{"tool": "create_ui_document", "args": {"properties": {"renderMode": "world"}}}]}],
-                   "must_not_call": ["generate_placeholder_art"]},
-        "max_turns": 14,
-    },
-    {
         "id": "guard_html_ui_page_press_listener",
         "kind": "guard",
         "what_happened": "S93 R4 changed the pass-through rule: only press listeners (click, mousedown, pointerdown, ...) on a "

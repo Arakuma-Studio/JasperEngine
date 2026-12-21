@@ -16,6 +16,10 @@ namespace jasperengine{
     enum class TextAnchorVertical;
     enum class TextFontSizeUnit;
 
+    // TextMesh (object/TextMesh.h) runs every Text method it shares through a Text handle on a
+    // GameObject that has no RectTransform: only createText, updateLayout, getWidth and getHeight
+    // may use the RectTransform (TextMesh has its own). test_text_alignment.py's Text Mesh Lua test
+    // calls each shared method.
     class JASPERENGINE_API Text: public RectTransform{
 
     public:

@@ -179,6 +179,9 @@ namespace jasperengine::editor::mcp {
         // A RectTransform property the entity's Safe Area component drives (anchors, offsets,
         // size): the error that refuses setting it, "" when it is free
         static std::string safeAreaDrivenError(Scene* scene, Entity entity, const std::string& property);
+        // A Text Mesh (S107 R11: a Text drawn in the world, no RectTransform) given to a UI tool:
+        // the error naming it and where its box is set, "" for any other GameObject
+        static std::string textMeshNotUiError(Scene* scene, Entity entity);
         // A model's node GameObject without a Mesh whose mesh the model's own GameObject draws (a
         // lone mesh baked into the root, spec S94 F45): the error that names the root and Preserve
         // Hierarchy, "" for any other GameObject
@@ -254,6 +257,9 @@ namespace jasperengine::editor::mcp {
         // when none has a mesh with bounds yet (a model still loading). World transforms as of the
         // last refreshTransforms.
         static Json meshBoundsJson(Scene* scene, Entity entity);
+        // A Text Mesh's laid-out box (S107 D3): {text_size: [w, h] in text units, world_size: [w, h] in
+        // metres, before the Transform's scale}, laid out first; null for any other GameObject
+        static Json textMeshSizeJson(Scene* scene, Entity entity);
         // A Model GameObject whose meshes are being built: its load is in flight, or its file's
         // import is queued, converting or waiting for the scenes' reload (Project::isModelReloadPending)
         static bool isModelLoading(Project* project, uint32_t sceneId, Entity entity);

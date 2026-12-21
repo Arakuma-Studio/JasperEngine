@@ -96,6 +96,7 @@
 #include "object/ui/Scrollbar.h"
 #include "object/ui/Slider.h"
 #include "object/ui/Text.h"
+#include "object/TextMesh.h"
 #include "object/ui/WorldMarker.h"
 #include "action/Action.h"
 #include "action/AlphaTween.h"
@@ -230,6 +231,7 @@
 #include "component/SpringBonesComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/TextComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/TilemapComponent.h"
 #include "component/TilemapLayerComponent.h"
 #include "component/TitleArtRendererComponent.h"
@@ -259,6 +261,16 @@ namespace {
     template<typename C>
     bool wrapperHasComponent(Scene* scene, Entity entity) {
         return scene->findComponent<C>(entity) != nullptr;
+    }
+
+    // a Text Mesh's Text is a TextMesh: a Text handle would read the RectTransform it has not (S107)
+    bool wrapperHasUIText(Scene* scene, Entity entity) {
+        return scene->findComponent<TextComponent>(entity) &&
+               (!scene->findComponent<TextMeshComponent>(entity) || scene->findComponent<RectTransformComponent>(entity));
+    }
+
+    bool wrapperHasTextMesh(Scene* scene, Entity entity) {
+        return scene->findComponent<TextMeshComponent>(entity) && !scene->findComponent<RectTransformComponent>(entity);
     }
 
     template<typename T>
@@ -358,7 +370,8 @@ const std::vector<LuaBinding::LuaWrapperType>& LuaBinding::getWrapperTypes() {
         JASPER_ADDING_WRAPPER(CanvasGroup, CanvasGroupComponent),
         JASPER_COMPONENT_WRAPPER(LayoutGroup, LayoutGroupComponent),
         JASPER_COMPONENT_WRAPPER(Polygon, PolygonComponent),
-        JASPER_COMPONENT_WRAPPER(Text, TextComponent),
+        {"Text", &wrapperHasUIText, &pushWrapper<Text>, false},
+        {"TextMesh", &wrapperHasTextMesh, &pushWrapper<TextMesh>, false},
         JASPER_COMPONENT_WRAPPER(Image, ImageComponent),
         JASPER_COMPONENT_WRAPPER(Button, ButtonComponent),
         JASPER_COMPONENT_WRAPPER(Panel, PanelComponent),

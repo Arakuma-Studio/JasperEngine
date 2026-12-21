@@ -250,6 +250,7 @@
 #include "object/environment/Skybox.h"
 #include "object/Light.h"
 #include "object/Light2D.h"
+#include "object/TextMesh.h"
 #include "object/LineRenderer.h"
 #include "object/TrailRenderer.h"
 #include "object/Mesh.h"

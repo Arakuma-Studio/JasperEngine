@@ -430,3 +430,48 @@ HELD_CLOCK = [
                                   {"state": "playing", "frames": 6})},
 ]
 
+
+# S107: a Text Mesh's components as get_entity reads them, and the errors set_properties gives a
+# property that is the other component's (text.width, textmesh.text): a stub that accepted any
+# value let an agent believe a wrong write applied
+TEXT_PROPERTIES = ("anchorHorizontal, anchorVertical, autoSize, fixedHeight, fixedWidth, font, fontSize, fontSizeMax, "
+                   "fontSizeMin, fontSizeUnit, horizontalAlignment, localizationKey, maxTextSize, multiline, outlineColor, "
+                   "outlineNeighbors, outlineWidth, shadowColor, shadowDilate, shadowEnabled, shadowOffset, shadowSoftness, "
+                   "text, verticalAlignment, visibleCharacters")
+TEXT_MESH_PROPERTIES = "enabled, pixelsPerUnit, width, height, sortPriority, receiveFog"
+TEXT_ONLY = ("text", "font", "fontSize", "fixedWidth", "fixedHeight", "anchorHorizontal", "anchorVertical", "autoSize",
+             "horizontalAlignment", "verticalAlignment", "multiline", "outlineWidth", "outlineColor")
+MESH_ONLY = ("pixelsPerUnit", "width", "height", "sortPriority", "receiveFog")
+
+
+def text_mesh_json(entity_id, name, text, font_size=20, fixed_width=False, text_mesh=None):
+    mesh = {"enabled": True, "pixelsPerUnit": 100, "width": 200, "height": 50, "sortPriority": 0, "receiveFog": True}
+    mesh.update(text_mesh or {})
+    return {"id": entity_id, "name": name, "path": name, "active": True, "layer": 0, "scene_id": 1, "child_count": 0,
+            "components": {"text": {"text": text, "fontSize": font_size, "fixedWidth": fixed_width, "fixedHeight": False},
+                           "textmesh": mesh, "ui": {"color": [1, 1, 1, 1]},
+                           "transform": {"position": [0, 0, 0], "rotation": {"euler": [0, 0, 0]}, "scale": [1, 1, 1]}}}
+
+
+def text_mesh_entity(entity_id, name, text):
+    """get_entity's result for a Text Mesh: its text is the JSON, as the editor's is."""
+    entity = text_mesh_json(entity_id, name, text)
+    return ok(json.dumps(entity, separators=(",", ":")), entity)
+
+
+def text_mesh_set_errors(entity_id, name):
+    """set_properties mocks refusing a Text property written to textmesh and a Text Mesh field written
+    to text, in the editor's words; put them before the case's accepting set_properties mock."""
+    where = f'GameObject {entity_id} "{name}"'
+    mocks = []
+    for prop in TEXT_ONLY:
+        refusal = err(f'Unknown property "{prop}" of textmesh on {where}. Properties: {TEXT_MESH_PROPERTIES}.')
+        mocks.append({"tool": "set_properties", "args": {"values": {"textmesh": {prop: "*"}}}, "result": refusal})
+        mocks.append({"tool": "set_properties", "args": {"changes": [{"component": "textmesh", "property": prop}]},
+                      "result": refusal})
+    for prop in ("width", "height"):
+        refusal = err(f'Unknown property "{prop}" of text on {where}. Properties: {TEXT_PROPERTIES}.')
+        mocks.append({"tool": "set_properties", "args": {"values": {"text": {prop: "*"}}}, "result": refusal})
+        mocks.append({"tool": "set_properties", "args": {"changes": [{"component": "text", "property": prop}]},
+                      "result": refusal})
+    return mocks
