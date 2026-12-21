@@ -24,6 +24,7 @@
 #include "audio/SoundEventLibrary.h"
 #include "audio/TimelineAudio.h"
 #include "component/ButtonComponent.h"
+#include "component/TextMeshComponent.h"
 #include "component/UIComponent.h"
 #include "jobs/JobSystem.h"
 #include "object/sound/Audio.h"
@@ -3259,9 +3260,12 @@ void AudioSystem::syncUiTriggers(AudioSourceComponent& audio, Entity entity, uin
     const std::string tag = uiTriggerTag(entity);
     const std::shared_ptr<TriggerSink> sink = triggerSink;
     if (UIComponent* ui = scene->findComponent<UIComponent>(entity)) {
+        // a Text Mesh's renderer gets no pointer events (S107 D1a T11): nothing to hook, and what
+        // was hooked before it became one goes
+        const uint32_t pointer = scene->getSignature(entity).test(scene->getComponentId<TextMeshComponent>()) ? 0u : desired;
         // added only where the signal lacks the tag: the user's subscribers keep their order, and a
         // rebuilt component (empty signals) gets it again
-        if (desired & AudioPlayOn_UIClick) {
+        if (pointer & AudioPlayOn_UIClick) {
             if (!ui->onClick.has(tag)) {
                 ui->onClick.add(tag, std::function<void(float, float)>([sink, entity](float, float) {
                     if (sink->system) sink->system->queueTrigger(AudioPlayOn_UIClick, entity, NULL_ENTITY, -1.0f);
@@ -3270,7 +3274,7 @@ void AudioSystem::syncUiTriggers(AudioSourceComponent& audio, Entity entity, uin
         } else if (audio.boundPlayOn & AudioPlayOn_UIClick) {
             ui->onClick.remove(tag);
         }
-        if (desired & AudioPlayOn_UIHover) {
+        if (pointer & AudioPlayOn_UIHover) {
             if (!ui->onPointerEnter.has(tag)) {
                 ui->onPointerEnter.add(tag, std::function<void(float, float)>([sink, entity](float, float) {
                     if (sink->system) sink->system->queueTrigger(AudioPlayOn_UIHover, entity, NULL_ENTITY, -1.0f);

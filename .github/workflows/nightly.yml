@@ -1401,7 +1401,7 @@ jobs:
           lane: enginelib-floors-macos
           status: ${{ job.status }}
 
-  # AC3 (and AC6's frames) on the iOS simulator: the exported Xcode project linking the xcframework, Xcode 26.1.1
+  # AC3 (and AC6's frames) on the iOS simulator: the exported Xcode project linking the xcframework, Xcode 27.0 (R19)
   prebuilt-enginelib-ios:
     name: Prebuilt engine library (iOS simulator)
     needs: [runners, decide, release]
@@ -1409,13 +1409,14 @@ jobs:
     runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-prebuilt-enginelib-ios'] || 'macos-latest' }}
     timeout-minutes: 150
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.1.1.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+      XCODE_PIN_FOR: ios
       JASPER_CI_REPRO: tools/ci/enginelib_apple.sh ios build/release-macos build/enginelib-archives --compare-local
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Xcode 26.1.1 (R19)
+      - name: Xcode 27.0 (R19)
         run: tools/ci/xcode_pin.sh
       - name: NASM
         run: command -v nasm > /dev/null || tools/ci/retry.sh brew install nasm

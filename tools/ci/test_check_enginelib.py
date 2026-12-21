@@ -79,7 +79,7 @@ def archive(directory: Path, archive_id: str, libs: dict[str, bytes], per_game=P
     platform = archive_id.split("-")[0]
     default = {"linux": {"kind": "linux-clang", "toolchainRevision": "linux-x64-clang-23.1.6-r1", "glibcFloor": "2.35"},
                "windows": {"kind": "msvc", "version": "19.44.35207", "linkerMin": "14.44"},
-               "macos": {"kind": "appleclang", "xcode": "26.1.1"}, "ios": {"kind": "appleclang", "xcode": "26.1.1"},
+               "macos": {"kind": "appleclang", "xcode": "26.1.1"}, "ios": {"kind": "appleclang", "xcode": "27.0"},
                "android": {"kind": "ndk", "ndk": "28.2.13676358"}, "web": {"kind": "emsdk", "emsdk": "6.0.10"}}[platform]
     info = {"schemaVersion": 1, "id": archive_id, "engineVersion": VERSION, "toolchain": toolchain or default,
             "perGameUnits": per_game, "files": listed}
