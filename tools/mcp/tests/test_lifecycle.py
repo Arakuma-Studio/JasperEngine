@@ -18,6 +18,9 @@ EDITOR = {"create": True, "name": "Lifecycle"}
 CI_EXCLUDED = ("long-running (about 100 s on a loaded server: a C++ script compiled for Play); "
                "in the full suite (MCP_SUITE=all) on the build servers")
 AFTER_PLAYER_BUILDS = "a C++ script built for Play"
+# a test's own cap: test_idle_editor_finishes_the_cook_pass plays a project of 101 scenes, whose start reads
+# every closed one (82 s on a build server, minutes with the nightly's heap checks) before the cook after Stop
+TIMEOUT = 1500
 
 LOGGER = """---@class Logger : ScriptInstance
 local Logger = {}
@@ -259,16 +262,33 @@ async def test_cook_after_stop_keeps_frames_short():
         shutil.rmtree(src.parent, ignore_errors=True)
 
 
+async def wait_play_state(ed: Editor, wanted: str, seconds: float) -> None:
+    """get_play_state until its state is `wanted`, bounded: the last state when it never is."""
+    deadline = time.monotonic() + seconds
+    state = ""
+    while time.monotonic() < deadline:
+        state = (await ed.call("get_play_state")).get("state", "")
+        if state == wanted:
+            return
+        await asyncio.sleep(0.25)
+    ed.fail(f"Play never reached {wanted!r} in {seconds:g} s: {state!r}")
+
+
 async def test_idle_editor_finishes_the_cook_pass():
     """After Play the editor cooks every scene without a cooked file for the project's build, a scene
     a frame. The pass asked for no frames: once Stop's own frames ended, an editor nobody touched went
-    idle with scenes left, and the pass waited for the next input (#1371)."""
+    idle with scenes left, and the pass waited for the next input (#1371). The test goes quiet only
+    once Play has started (its preparation marks the cook) and Stop has ended (no pass runs while a
+    session is there): a Stop sent while a slow start was still reading the closed scenes ended a Play
+    that never prepared, and the idle editor that followed had nothing to cook (#1388)."""
     src = bench_with_copies(COOK_COPIES)
     try:
         async with Editor(src, env={"JASPER_TEST_REPORT_IDLE": "1"}, stderr_events=True) as ed:
             await ed.call("play", action="start", scene="BakedLightingBench")
+            await wait_play_state(ed, "playing", 600)
             await ed.call("wait", frames=2)
             await ed.call("play", action="stop")
+            await wait_play_state(ed, "stopped", 300)
             since = len(ed.stderr_text())
             # no call from here until the editor idles: a main-thread call would give it a frame
             await asyncio.wait_for(ed.wait_for_stderr(lambda text: "JASPER_TEST_EDITOR: idle\n" in text[since:]), 400)
