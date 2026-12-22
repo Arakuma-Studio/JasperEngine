@@ -7398,7 +7398,7 @@ void editor::App::processNextSaveDialog() {
             initialDirectory,
             defaultName,
             [this, sceneId, finish](const fs::path& fullPath) {
-                // the scene takes the path only once the file is written (saveSceneFile)
+                // the scene takes the path only once the file is written (finishSceneSave)
                 if (!project.getScene(sceneId)) {
                     finish(false);
                     return;

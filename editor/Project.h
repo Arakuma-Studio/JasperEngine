@@ -1804,6 +1804,18 @@ namespace jasperengine::editor{
                      const std::string& alertTitle = "", const std::string& alertMessage = "");
         bool saveSceneFile(SceneProject* sceneProject, const std::filesystem::path& path, bool stopTransientPreviews = true,
                 DegradedSavePolicy policy = DegradedSavePolicy::Refuse, SaveResult* outcome = nullptr);
+        // A scene save in three steps (#1426): the file's text made on the main thread (everything
+        // that reads or changes the editor: the prefab registry, the scene, the asset database),
+        // its write (DocumentFiles::write alone: any thread), then what the written file means,
+        // on the main thread again
+        struct PreparedSceneSave;
+        bool prepareSceneSave(SceneProject* sceneProject, const std::filesystem::path& path, bool stopTransientPreviews,
+                DegradedSavePolicy policy, SaveResult* outcome, PreparedSceneSave& prepared);
+        static void writePreparedScene(PreparedSceneSave& prepared);
+        bool finishSceneSave(SceneProject* sceneProject, const PreparedSceneSave& prepared, SaveResult* outcome);
+        // After a scene's file is written: its tab, its cook for the project's build and the build's
+        // files. A failure there is reported, the file stays written
+        void afterSceneFileWritten(SceneProject* sceneProject, const std::string& oldFilepath, const std::filesystem::path& fullPath);
         // Its file holds it now: not modified, stamped (savedAt), and its history learns it
         // (CommandHistory::markSaved, on the main thread): an undo of a step in the file leaves it
         // modified

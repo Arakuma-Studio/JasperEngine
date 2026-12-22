@@ -11,6 +11,8 @@
 
 #include <gtest/gtest.h>
 
+#include "command/type/ImportPrefabCmd.h"
+#include "component/Transform.h"
 #include "cook/GameConfig.h"
 #include "cook/SceneCooker.h"
 #include "diag/HangWatchdog.h"
@@ -19,11 +21,13 @@
 #include "log/Logger.h"
 #include "player/PlayerConfig.h"
 #include "serialization/CookedScene.h"
+#include "support/QueuedEditorHost.h"
 #include "util/ParticleMigrationReport.h"
 
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -31,6 +35,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace ProjectCookCacheTest_cpp {
@@ -354,6 +359,142 @@ TEST_F(CookedPrefabNamesTest, ACookedPrefabIsNamedAfterItsGuidWhateverElseTheBui
     project->setStandalonePrefabs({});
     std::vector<editor::cook::CookedPrefabInfo> removed;
     EXPECT_EQ(cooked(removed), first);
+}
+
+namespace {
+
+    // Ctrl+S on one open scene, while the frames go on with another: the save runs on the io-write
+    // worker, and the main thread (the test's) instantiates a prefab into the other scene and
+    // undoes it, as a drop from the Project window and Ctrl+Z do, until the save has ended
+    class SceneSaveWhileEditingTest : public FileOpsProjectTest {
+    protected:
+        // the alerts a person would see
+        struct AlertingHost : QueuedEditorHost {
+            std::vector<std::string> alerts;
+            void registerAlert(std::string, std::string message) override { alerts.push_back(std::move(message)); }
+        };
+        AlertingHost host;
+
+        SceneProject* mainScene() {
+            for (SceneProject& candidate : project->getScenes()) {
+                if (candidate.filepath == "Main Scene.scene") {
+                    if (!candidate.scene) project->loadScene(candidate.filepath, false, false, true);
+                    return &candidate;
+                }
+            }
+            return nullptr;
+        }
+
+        // the save of `saved` while `edited` gets prefab instances; the rounds the edits made
+        int saveWhileInstantiating(uint32_t saved, uint32_t edited) {
+            HostScope scope(host);
+            // (shared: a save that outlives the wait reports to its own copy)
+            auto result = std::make_shared<std::pair<bool, bool>>(false, false);
+            const SceneProject* sceneProject = project->getScene(saved);
+            project->saveSceneToPathAsync(saved, sceneProject->filepath, [result](bool success) {
+                *result = {true, success};
+            });
+            int rounds = 0;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+            while (!result->first && std::chrono::steady_clock::now() < deadline) {
+                ImportPrefabCmd instantiate(project.get(), edited, "prefabs/Enemy.prefab", NULL_ENTITY, false);
+                instantiate.setQuiet(true);
+                EXPECT_TRUE(instantiate.execute());
+                instantiate.undo();
+                rounds++;
+                host.processMainThreadTasks();
+            }
+            EXPECT_TRUE(result->first) << "the save ended";
+            EXPECT_TRUE(result->second) << "the save succeeded";
+            return rounds;
+        }
+    };
+
+}
+
+// #1426: the save made the file's shader keys on its worker, instancing the build's nested prefabs
+// in the project's prefab registry (gatherShaderKeyPrefabs, importPrefab), then cooked the scene
+// for the project's build there, decoding a copy of it whose prefab instances it made and dropped
+// there too (cleanupPrefabsForScene), unlocked, while the main thread made instances of its own:
+// ThreadSanitizer reports, and crashes in the registry's maps
+TEST_F(SceneSaveWhileEditingTest, ASceneWithPrefabInstancesSavesWhileAnotherSceneGetsOne) {
+    SceneProject* withPrefabs = mainScene();
+    ASSERT_NE(withPrefabs, nullptr);
+    ASSERT_NE(withPrefabs->scene, nullptr);
+    const uint32_t mainId = withPrefabs->id;
+    const uint32_t other = project->createSceneNow("Other", SceneType::SCENE_3D, "Other.scene");
+    ASSERT_NE(other, NULL_PROJECT_SCENE);
+    ASSERT_NE(project->getPrefab("prefabs/Enemy.prefab"), nullptr) << "the saved scene holds an Enemy";
+    EXPECT_GT(saveWhileInstantiating(mainId, other), 0);
+    EXPECT_TRUE(exists(".jasperengine/cooked/scenes/" + std::to_string(mainId) + ".jscn"));
+}
+
+// ...and every save did, a scene without prefabs too: the shader keys and the cook read every
+// prefab of the build
+TEST_F(SceneSaveWhileEditingTest, ASceneWithoutPrefabsSavesWhileAnotherSceneGetsAnInstance) {
+    SceneProject* withPrefabs = mainScene();
+    ASSERT_NE(withPrefabs, nullptr);
+    ASSERT_NE(withPrefabs->scene, nullptr);
+    const uint32_t mainId = withPrefabs->id;
+    const uint32_t other = project->createSceneNow("Other", SceneType::SCENE_3D, "Other.scene");
+    ASSERT_NE(other, NULL_PROJECT_SCENE);
+    EXPECT_GT(saveWhileInstantiating(other, mainId), 0);
+    EXPECT_TRUE(exists(".jasperengine/cooked/scenes/" + std::to_string(other) + ".jscn"));
+}
+
+// The file is the scene as it was when the save started, whole: the worker only writes the text
+// the main thread made. Red before #1426's fix: the worker encoded the scene when its turn on the
+// io-write channel came, with what the main thread had changed meanwhile, half-way or not
+TEST_F(SceneSaveWhileEditingTest, AnEditWhileTheSaveWaitsForTheDiskIsNotInTheFile) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
+    const std::string before = text("Main Scene.scene");
+
+    HostScope scope(host);
+    // the channel busy with an earlier write until the edit is made
+    std::promise<void> release;
+    std::shared_future<void> released = release.get_future().share();
+    auto earlier = jobs::system().ioWriteChannel().submit([released]() { released.wait(); });
+    auto result = std::make_shared<std::pair<bool, bool>>(false, false);
+    project->saveSceneToPathAsync(id, saved->filepath, [result](bool success) { *result = {true, success}; });
+    ImportPrefabCmd instantiate(project.get(), id, "prefabs/Enemy.prefab", NULL_ENTITY, false);
+    instantiate.setQuiet(true);
+    ASSERT_TRUE(instantiate.execute());
+    release.set_value();
+    earlier.wait();
+    ASSERT_TRUE(host.runUntil(result->first)) << "the save ended";
+    EXPECT_TRUE(result->second);
+    EXPECT_EQ(text("Main Scene.scene"), before) << "the file holds the scene as the save found it, without the later Enemy";
+    EXPECT_EQ(project->getScene(id)->playState, ScenePlayState::STOPPED);
+}
+
+// A save that cannot make the file (an encode that would lose a GameObject) writes nothing, tells
+// the person why, and leaves the scene to save again
+TEST_F(SceneSaveWhileEditingTest, ASaveThatCannotMakeTheFileSaysSoAndWritesNothing) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    const std::string before = text("Main Scene.scene");
+    // a GameObject below a parent the scene does not hold: no branch of the file has it
+    const Entity orphan = saved->scene->createUserEntity();
+    Transform transform;
+    transform.parent = saved->scene->createUserEntity();
+    saved->scene->addComponent<Transform>(orphan, transform);
+    saved->entities.push_back(orphan);
+
+    HostScope scope(host);
+    auto result = std::make_shared<std::pair<bool, bool>>(false, true);
+    project->saveSceneToPathAsync(id, saved->filepath, [result](bool success) { *result = {true, success}; });
+    ASSERT_TRUE(host.runUntil(result->first)) << "the save ended";
+    EXPECT_FALSE(result->second);
+    EXPECT_EQ(text("Main Scene.scene"), before);
+    ASSERT_EQ(host.alerts.size(), 1u);
+    EXPECT_NE(host.alerts[0].find("Couldn't save"), std::string::npos) << host.alerts[0];
+    EXPECT_EQ(project->getScene(id)->playState, ScenePlayState::STOPPED) << "it can be saved again";
 }
 
 }  // namespace ProjectCookCacheTest_cpp

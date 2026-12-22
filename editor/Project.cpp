@@ -9294,8 +9294,29 @@ bool editor::Project::isSceneSaveGated(const SceneProject* sceneProject, const f
     return target.lexically_normal() == (getProjectPath() / sceneProject->filepath).lexically_normal();
 }
 
+struct editor::Project::PreparedSceneSave {
+    fs::path fullPath;
+    fs::path relPath;
+    fs::path previousPath;
+    // the file is the one that did not load completely (its load report's drops go with this write)
+    bool ownFile = false;
+    Guid guid;
+    std::string text;
+    io::WriteResult written;
+};
+
 bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::filesystem::path& path, bool stopTransientPreviews,
         DegradedSavePolicy policy, SaveResult* outcome) {
+    PreparedSceneSave prepared;
+    if (!prepareSceneSave(sceneProject, path, stopTransientPreviews, policy, outcome, prepared)) {
+        return false;
+    }
+    writePreparedScene(prepared);
+    return finishSceneSave(sceneProject, prepared, outcome);
+}
+
+bool editor::Project::prepareSceneSave(SceneProject* sceneProject, const std::filesystem::path& path, bool stopTransientPreviews,
+        DegradedSavePolicy policy, SaveResult* outcome, PreparedSceneSave& prepared) {
     if (outcome) {
         *outcome = SaveResult::Failed;
     }
@@ -9307,8 +9328,8 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
     const diag::BusyScope busy("Saving scene " + sceneProject->name, 120'000);
 
     // A file that did not load completely is not written over unless the loss was accepted
-    const bool ownFile = isSceneSaveGated(sceneProject, path);
-    if (ownFile && policy == DegradedSavePolicy::Refuse) {
+    prepared.ownFile = isSceneSaveGated(sceneProject, path);
+    if (prepared.ownFile && policy == DegradedSavePolicy::Refuse) {
         Out::warning("Not saved: \"%s\" did not load completely and saving it would remove %zu value(s) this editor could not read. "
                      "Save Anyway (allow_data_loss) or Save As keeps the original.",
                      sceneProject->filepath.filename().string().c_str(), sceneProject->loadReport.dropped());
@@ -9322,10 +9343,11 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
         editor::getEditorHost().stopTransientPreviews();
     }
 
-    fs::path fullPath = path;
-    if (fullPath.is_relative()) {
-        fullPath = getProjectPath() / fullPath;
+    prepared.fullPath = path;
+    if (prepared.fullPath.is_relative()) {
+        prepared.fullPath = getProjectPath() / prepared.fullPath;
     }
+    const fs::path& fullPath = prepared.fullPath;
 
     // one file per scene, inside the project: every save route comes through here
     if (const std::string problem = sceneSavePathProblem(sceneProject->id, fullPath); !problem.empty()) {
@@ -9333,8 +9355,8 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
         return false;
     }
     std::error_code ec;
-    fs::path relPath = fs::relative(fullPath, getProjectPath(), ec);
-    if (ec || relPath.empty()) {
+    prepared.relPath = fs::relative(fullPath, getProjectPath(), ec);
+    if (ec || prepared.relPath.empty()) {
         reportSceneSaveFailure("Couldn't save scene \"" + sceneProject->name + "\": " + FileUtils::pathToGenericUtf8(fullPath) +
                                " has no path relative to the project.");
         return false;
@@ -9346,7 +9368,7 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
                                FileUtils::pathToGenericUtf8(fullPath.parent_path()) + ": " + ec.message() + ".");
         return false;
     }
-    const fs::path previousPath = sceneProject->filepath;
+    prepared.previousPath = sceneProject->filepath;
 
     // Its prefabs with changes, and the ones read from a file of an older version (upgraded)
     for (const auto& [filepath, prefab] : prefabAssets) {
@@ -9368,7 +9390,7 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
     sceneProject->shaderKeys = std::move(shaderKeys);
 
     // paths assigned since the last save get their assets' GUIDs (S04); a background save
-    // had it done on the main thread (resolving may reload what a moved path feeds)
+    // had it done before it became one (resolving may reload what a moved path feeds)
     if (sceneProject->playState != ScenePlayState::SAVING) {
         // the grids' changed cells go to their .navgrid files first (S19 R35)
         NavigationEditor::get().saveSceneAssets(this, *sceneProject);
@@ -9385,33 +9407,50 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
 
     try {
         YAML::Node root = Stream::encodeSceneProject(this, sceneProject);
-        const Guid guid = prepareDocumentIdentity(root, relPath);
+        prepared.guid = prepareDocumentIdentity(root, prepared.relPath);
         // a file of a Windows checkout keeps its \r\n (what is hashed is what is on disk)
-        const std::string text = FileUtils::withLineEndings(fullPath, DocumentFiles::text(root));
-        const io::WriteResult written = DocumentFiles::write(fullPath, text);
-        if (!written.ok()) {
-            const std::string message = DocumentFiles::saveFailureMessage(relPath, written);
-            Out::error(message);
-            // an unlocked lockable file is read only: version control offers to lock it (S29 R12)
-            if (written.error == io::WriteError::ReadOnlyTarget && readOnlySaveHandler) {
-                const uint32_t sceneId = sceneProject->id;
-                const fs::path file = fullPath;
-                editor::getEditorHost().enqueueMainThreadTask([this, sceneId, file]() {
-                    readOnlySaveHandler(file, [this, sceneId]() { saveScene(sceneId); });
-                });
-                return false;
-            }
-            editor::getEditorHost().enqueueMainThreadTask([this, message]() {
-                alertUser("Error", message);
+        prepared.text = FileUtils::withLineEndings(fullPath, DocumentFiles::text(root));
+    } catch (const Stream::IncompleteSave& e) {
+        // the encode would have lost a GameObject: nothing written, the scene stays modified
+        reportSceneSaveFailure("Couldn't save \"" + FileUtils::pathToUtf8(prepared.relPath) + "\": " + e.what() +
+                               ". Your changes are still in the editor.");
+        return false;
+    } catch (const std::exception& e) {
+        reportSceneSaveFailure("Couldn't save \"" + FileUtils::pathToUtf8(prepared.relPath) + "\": " + e.what() +
+                               ". Your changes are still in the editor.");
+        return false;
+    }
+    return true;
+}
+
+void editor::Project::writePreparedScene(PreparedSceneSave& prepared) {
+    prepared.written = DocumentFiles::write(prepared.fullPath, prepared.text);
+}
+
+bool editor::Project::finishSceneSave(SceneProject* sceneProject, const PreparedSceneSave& prepared, SaveResult* outcome) {
+    const fs::path& relPath = prepared.relPath;
+    if (!prepared.written.ok()) {
+        const std::string message = DocumentFiles::saveFailureMessage(relPath, prepared.written);
+        Out::error(message);
+        // an unlocked lockable file is read only: version control offers to lock it (S29 R12)
+        if (prepared.written.error == io::WriteError::ReadOnlyTarget && readOnlySaveHandler) {
+            const uint32_t sceneId = sceneProject->id;
+            const fs::path file = prepared.fullPath;
+            editor::getEditorHost().enqueueMainThreadTask([this, sceneId, file]() {
+                readOnlySaveHandler(file, [this, sceneId]() { saveScene(sceneId); });
             });
             return false;
         }
-        assetDatabase.registerAsset(relPath, guid.str());
+        alertUser("Error", message);
+        return false;
+    }
+    try {
+        assetDatabase.registerAsset(relPath, prepared.guid.str());
         assetIndex.updateReferrer(relPath.generic_string());
-        sceneProject->diskSha1 = DocumentFiles::sha1(text);
+        sceneProject->diskSha1 = DocumentFiles::sha1(prepared.text);
         const size_t lost = sceneProject->loadReport.dropped();
         if (lost > 0) {
-            if (ownFile) {
+            if (prepared.ownFile) {
                 std::string list;
                 for (const LoadIssue& issue : sceneProject->loadReport.issues) {
                     if (issue.fate == LoadIssueFate::Dropped) {
@@ -9420,9 +9459,9 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
                 }
                 Out::warning("Saved \"%s\" without %zu value(s) this editor could not read:%s",
                              relPath.generic_string().c_str(), lost, list.c_str());
-            } else if (!previousPath.empty()) {
+            } else if (!prepared.previousPath.empty()) {
                 Out::warning("The original %s still holds %zu value(s) this save did not keep.",
-                             previousPath.filename().string().c_str(), lost);
+                             prepared.previousPath.filename().string().c_str(), lost);
             }
             // the file written no longer has them
             sceneProject->loadReport.clearDropped();
@@ -9433,7 +9472,7 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
         sceneProject->loadReport.versionCurrent = sceneProject->loadReport.versionRead;
         sceneProject->loadReport.repaired = false;
         // the file has these changes now: the backup protects nothing more (R16)
-        deleteSceneBackup(*sceneProject, previousPath);
+        deleteSceneBackup(*sceneProject, prepared.previousPath);
 
         // Every id this file carries has reached disk and can no longer be reclaimed
         sceneProject->transientId = false;
@@ -9447,10 +9486,7 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
         sceneProject->filepath = relPath;
         // Saving into a path the project only knew as missing resolves it
         clearUnresolvedScene(relPath);
-        // a background save runs off the main thread, where the cache lives
-        if (sceneProject->playState != ScenePlayState::SAVING) {
-            rememberSavedShaderKeys(*sceneProject, sceneProject->diskSha1);
-        }
+        rememberSavedShaderKeys(*sceneProject, sceneProject->diskSha1);
         // Terrain map writes are asynchronous; when any failed to reach disk the
         // save is incomplete even though the scene YAML is written: keep the
         // scene dirty so quit/open flows still prompt, and report failure so
@@ -9461,18 +9497,9 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
             return false;
         }
         markSceneSaved(sceneProject);
-    } catch (const Stream::IncompleteSave& e) {
-        // the encode would have lost a GameObject: nothing written, the scene stays modified
-        const std::string message = "Couldn't save \"" + FileUtils::pathToUtf8(relPath) + "\": " + e.what() +
-            ". Your changes are still in the editor.";
-        Out::error(message);
-        editor::getEditorHost().enqueueMainThreadTask([this, message]() {
-            alertUser("Error", message);
-        });
-        return false;
     } catch (const std::exception& e) {
-        reportSceneSaveFailure("Couldn't save \"" + FileUtils::pathToUtf8(relPath) + "\": " + e.what() +
-                               ". Your changes are still in the editor.");
+        reportSceneSaveFailure("Saved \"" + FileUtils::pathToUtf8(relPath) + "\", but recording it failed: " + e.what() +
+                               ". Save it again.");
         return false;
     }
 
@@ -9548,11 +9575,15 @@ bool editor::Project::writeSceneToPath(uint32_t sceneId, const std::filesystem::
         fullPath = getProjectPath() / fullPath;
     }
 
-    std::string oldFilepath = sceneProject->filepath.string();
+    const std::string oldFilepath = sceneProject->filepath.string();
     if (!saveSceneFile(sceneProject, path, stopTransientPreviews, policy, outcome)) {
         return false;
     }
+    afterSceneFileWritten(sceneProject, oldFilepath, fullPath);
+    return true;
+}
 
+void editor::Project::afterSceneFileWritten(SceneProject* sceneProject, const std::string& oldFilepath, const fs::path& fullPath) {
     // Update tabs: if filepath changed, update existing tab entry
     if (sceneProject->opened) {
         if (!oldFilepath.empty() && oldFilepath != sceneProject->filepath.string()) {
@@ -9561,17 +9592,22 @@ bool editor::Project::writeSceneToPath(uint32_t sceneId, const std::filesystem::
         addTab(TabType::SCENE, sceneProject->filepath.string());
     }
 
-    writeCookedScene(sceneProject);
-    configureGenerator();
+    Out::info("Scene saved to: \"%s\"", fullPath.string().c_str());
+
+    try {
+        writeCookedScene(sceneProject);
+        configureGenerator();
+    } catch (const std::exception& e) {
+        // no stale cooked copy: the cook pass makes it again
+        clearCookedScene(sceneProject->id);
+        reportSceneSaveFailure("Scene \"" + sceneProject->name + "\" was saved, but cooking it for the project's build failed: " +
+                               e.what() + ".");
+    }
 
     // Cooked on the main thread, where closed scenes can be read
     if (hasMissingCookedScenes()) {
         generatedSourcesDirty.store(true);
     }
-
-    Out::info("Scene saved to: \"%s\"", fullPath.string().c_str());
-
-    return true;
 }
 
 // What the first draw would set on the scene's data: a file and the code hold the same whether or
@@ -10028,21 +10064,20 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
     resolveSceneAssetRefs(*sceneProject, false);
     // a Button edited since the last update writes the image its transition shows (#615)
     sceneProject->scene->getSystem<UISystem>()->applyButtonUpdates();
-    for (auto& [prefabPath, prefab] : prefabAssets) {
-        if (prefab.registry && prefab.instances.count(sceneId) && (prefab.isModified || prefab.needsUpgrade)) {
-            resolveRegistryAssetRefs(prefab.registry.get(), false);
-        }
-    }
     stopCameraShakePreviews();
 
     sceneProject->playState = ScenePlayState::SAVING;
-    // the worker encodes the scene while the frames go on: it is laid out at the stored reference
-    // (the project canvas) until the save ends, so the file does not depend on the Game view (#610)
-    sceneProject->scene->getSystem<UISystem>()->pushStoredLayout();
-    fs::path savePath = path;
-    // the save reads component arrays (this scene's, the other open scenes' scripts, the
-    // prefabs') while the frames go on: their holes are closed before it starts, by this thread
-    compactAllComponents();
+    // The file's text is made here, on this thread: the encode, its shader keys and its prefabs'
+    // saves read and change the prefab registry, the scene and the asset database, which the
+    // frames, the Inspector, Prefab Mode and MCP calls go on using while the worker runs (#1426).
+    // The worker only writes it: an edit made meanwhile is the next save's
+    const std::string oldFilepath = sceneProject->filepath.string();
+    auto prepared = std::make_shared<PreparedSceneSave>();
+    if (!prepareSceneSave(sceneProject, path, false, policy, nullptr, *prepared)) {
+        sceneProject->playState = ScenePlayState::STOPPED;
+        if (callback) callback(false);
+        return;
+    }
 
     // a long disk write: the io-write channel (one write at a time, in order)
     // the worker writes in the write scope of the thread that started it (an MCP call's project)
@@ -10050,28 +10085,39 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
     const bool writeStrict = safewrite::Scope::currentStrict();
     jobs::SubmitOptions saveOptions;
     saveOptions.name = "scene-save";
-    sceneSaveTask = jobs::system().ioWriteChannel().submit([this, sceneId, savePath, policy, writeRoot, writeStrict, callback = std::move(callback)]() mutable {
-        safewrite::Scope scope(writeRoot, writeStrict);
-        // the MCP tests of calls that arrive during a save (a large scene's) hold the save open
-        static const int testDelayMs = []() {
-            const char* value = std::getenv("JASPER_TEST_SCENE_SAVE_DELAY_MS");
-            if (value && std::strcmp(value, "until-unlock") == 0) return -1;
-            return value ? std::max(0, std::atoi(value)) : 0;
-        }();
-        if (testDelayMs < 0 && !jobs::isMainThread()) {
-            // The test owns this lock in the editor's scratch working directory until
-            // the edit has queued behind the save. Process exit releases it too.
-            io::ScopedFileLock held("scene-save.lock");
-        }
-        if (testDelayMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(testDelayMs));
-        bool success = false;
-        try {
-            success = writeSceneToPath(sceneId, savePath, false, policy);
-        } catch (const std::exception& e) {
-            reportSceneSaveFailure(std::string("Couldn't save the scene: ") + e.what() + ". Your changes are still in the editor.");
+    sceneSaveTask = jobs::system().ioWriteChannel().submit([this, sceneId, prepared, oldFilepath, writeRoot, writeStrict,
+                                                            callback = std::move(callback)]() mutable {
+        {
+            safewrite::Scope scope(writeRoot, writeStrict);
+            // the MCP tests of calls that arrive during a save (a large scene's) hold the save open
+            static const int testDelayMs = []() {
+                const char* value = std::getenv("JASPER_TEST_SCENE_SAVE_DELAY_MS");
+                if (value && std::strcmp(value, "until-unlock") == 0) return -1;
+                return value ? std::max(0, std::atoi(value)) : 0;
+            }();
+            if (testDelayMs < 0 && !jobs::isMainThread()) {
+                // The test owns this lock in the editor's scratch working directory until
+                // the edit has queued behind the save. Process exit releases it too.
+                io::ScopedFileLock held("scene-save.lock");
+            }
+            if (testDelayMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(testDelayMs));
+            try {
+                writePreparedScene(*prepared);
+            } catch (const std::exception& e) {
+                // (the main thread reports it: the scene never stays saving)
+                prepared->written.error = io::WriteError::WriteTemp;
+                prepared->written.message = e.what();
+            }
         }
 
-        editor::getEditorHost().enqueueMainThreadTask([this, sceneId, success, callback = std::move(callback)]() mutable {
+        editor::getEditorHost().enqueueMainThreadTask([this, sceneId, prepared, oldFilepath, callback = std::move(callback)]() mutable {
+            bool success = false;
+            if (SceneProject* sceneProject = getScene(sceneId)) {
+                success = finishSceneSave(sceneProject, *prepared, nullptr);
+                if (success) {
+                    afterSceneFileWritten(sceneProject, oldFilepath, prepared->fullPath);
+                }
+            }
             if (success) {
                 ensureStartScene();
                 success = saveProject();
@@ -10081,7 +10127,6 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
                 if (sceneProject->playState == ScenePlayState::SAVING) {
                     sceneProject->playState = ScenePlayState::STOPPED;
                 }
-                if (sceneProject->scene) sceneProject->scene->getSystem<UISystem>()->popStoredLayout();
             }
 
             if (callback) callback(success);
