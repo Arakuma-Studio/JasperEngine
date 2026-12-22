@@ -798,10 +798,18 @@ void editor::ProjectWindow::cancelThumbnailWork(){
         abandonedMaterialThumbnails.clear();
 
         // The worker publishes pending preview state before clearing busy, so
-        // after this wait all of its state can be invalidated atomically.
-        thumbnailCondition.wait(lock, [this]() {
-            return !thumbnailWorkerBusy && activeThumbnailSaves == 0;
-        });
+        // after this wait all of its state can be invalidated atomically. A step can wait in
+        // Engine::endAsyncThread for this thread to execute the batch it committed before (as
+        // stopThumbnailWork says): the render queue runs while it waits, or neither moves (#1437)
+        const auto workerIdle = [this]() { return !thumbnailWorkerBusy && activeThumbnailSaves == 0; };
+        while (!workerIdle()) {
+            if (Engine::isViewLoaded()) {
+                lock.unlock();
+                SystemRender::executeQueue();
+                lock.lock();
+            }
+            thumbnailCondition.wait_for(lock, std::chrono::milliseconds(1), workerIdle);
+        }
 
         ++thumbnailGeneration;
         hasPendingMaterialRender = false;
