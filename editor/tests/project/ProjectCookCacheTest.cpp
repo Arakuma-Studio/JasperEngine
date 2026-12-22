@@ -574,4 +574,42 @@ TEST_F(SceneSaveWhileEditingTest, AChangeWhileTheFileIsWrittenStaysUnsavedWithIt
     EXPECT_TRUE(fs::exists(backup)) << "the backup still protects it";
 }
 
+// A scene stays unsaved until its file is written: closing its tab or switching project while the
+// write runs still asks, and a write that fails leaves it unsaved. Red before: the save marked it
+// saved as it made the text, so a failed write lost the changes without a prompt
+TEST_F(SceneSaveWhileEditingTest, ASceneStaysUnsavedUntilItsFileIsWritten) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    saved->isModified = true;
+
+    HostScope scope(host);
+    std::promise<void> release;
+    std::shared_future<void> released = release.get_future().share();
+    auto earlier = jobs::system().ioWriteChannel().submit([released]() { released.wait(); });
+    auto written = std::make_shared<std::pair<bool, bool>>(false, false);
+    project->saveSceneToPathAsync(id, saved->filepath, [written](bool success) { *written = {true, success}; });
+    EXPECT_TRUE(project->hasSceneUnsavedChanges(id)) << "while its write waits";
+    release.set_value();
+    earlier.wait();
+    ASSERT_TRUE(host.runUntil(written->first)) << "the save ended";
+    EXPECT_TRUE(written->second);
+    EXPECT_FALSE(project->hasSceneUnsavedChanges(id)) << "after its file is written";
+
+    // a write that fails: the file is read only
+    saved->isModified = true;
+    const fs::path file = abs("Main Scene.scene");
+    const fs::perms permissions = fs::status(file).permissions();
+    fs::permissions(file, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
+    auto failed = std::make_shared<std::pair<bool, bool>>(false, true);
+    project->saveSceneToPathAsync(id, saved->filepath, [failed](bool success) { *failed = {true, success}; });
+    const bool ended = host.runUntil(failed->first);
+    fs::permissions(file, permissions, fs::perm_options::replace);
+    ASSERT_TRUE(ended) << "the failed save ended";
+    EXPECT_FALSE(failed->second);
+    EXPECT_TRUE(project->hasSceneUnsavedChanges(id)) << "after its write failed";
+    EXPECT_EQ(project->getScene(id)->playState, ScenePlayState::STOPPED);
+}
+
 }  // namespace ProjectCookCacheTest_cpp

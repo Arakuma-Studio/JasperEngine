@@ -9302,11 +9302,11 @@ struct editor::Project::PreparedSceneSave {
     bool ownFile = false;
     Guid guid;
     std::string text;
-    // the scene's state when the text was made: isModified then, and the save's stamp. The text
-    // holds every change up to here, so isModified is cleared then; a change set it again since
-    // (a bake, a sculpt stroke: what does not go through the history) is not in the file
-    bool wasModified = false;
+    // when the text was made: the save's stamp, and how often the scene had been marked modified.
+    // A change marked since (a bake ending, a sculpt stroke: what does not go through the
+    // history) is not in the file, and the scene stays unsaved until its file is written
     uint64_t savedAt = 0;
+    uint64_t modifiedSets = 0;
     io::WriteResult written;
 };
 
@@ -9425,9 +9425,8 @@ bool editor::Project::prepareSceneSave(SceneProject* sceneProject, const std::fi
                                ". Your changes are still in the editor.");
         return false;
     }
-    prepared.wasModified = sceneProject->isModified;
     prepared.savedAt = CommandHistory::stampSave();
-    sceneProject->isModified = false;
+    prepared.modifiedSets = sceneProject->isModified.setCount();
     return true;
 }
 
@@ -9438,9 +9437,8 @@ void editor::Project::writePreparedScene(PreparedSceneSave& prepared) {
 bool editor::Project::finishSceneSave(SceneProject* sceneProject, const PreparedSceneSave& prepared, SaveResult* outcome) {
     const fs::path& relPath = prepared.relPath;
     // changed since the text was made: the file lacks that change
-    const bool changedSince = sceneProject->isModified;
+    const bool changedSince = sceneProject->isModified.setCount() != prepared.modifiedSets;
     if (!prepared.written.ok()) {
-        sceneProject->isModified = prepared.wasModified || changedSince;
         const std::string message = DocumentFiles::saveFailureMessage(relPath, prepared.written);
         Out::error(message);
         // an unlocked lockable file is read only: version control offers to lock it (S29 R12)
@@ -9511,9 +9509,10 @@ bool editor::Project::finishSceneSave(SceneProject* sceneProject, const Prepared
             return false;
         }
         markSceneSaved(sceneProject, prepared.savedAt);
-        sceneProject->isModified = changedSince;
+        if (changedSince) {
+            sceneProject->isModified = true;
+        }
     } catch (const std::exception& e) {
-        sceneProject->isModified = true;
         reportSceneSaveFailure("Saved \"" + FileUtils::pathToUtf8(relPath) + "\", but recording it failed: " + e.what() +
                                ". Save it again.");
         return false;

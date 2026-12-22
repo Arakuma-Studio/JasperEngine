@@ -271,6 +271,26 @@ namespace jasperengine::editor{
         std::map<Entity, MissingPrefabInstance> missingPrefabs;
     };
 
+    // SceneProject::isModified: a bool that also counts how often it was set to true, so a save
+    // tells a change made while its file was written (the flag set again, already true) from
+    // none (#1426)
+    class ModifiedFlag {
+    public:
+        ModifiedFlag() = default;
+        explicit ModifiedFlag(bool modified): value(modified), sets(modified ? 1 : 0) {}
+        ModifiedFlag& operator=(bool modified) {
+            value = modified;
+            if (modified) sets++;
+            return *this;
+        }
+        operator bool() const { return value; }
+        uint64_t setCount() const { return sets; }
+
+    private:
+        bool value = false;
+        uint64_t sets = 0;
+    };
+
     struct SceneProject{
         uint32_t id = NULL_PROJECT_SCENE;
         std::string name = "Unknown";
@@ -290,7 +310,7 @@ namespace jasperengine::editor{
         int renderSettleFrames = 0;
         // Bumped on structural changes so the Hierarchy window can cache its tree.
         uint64_t structureVersion = 0;
-        bool isModified = false;
+        ModifiedFlag isModified;
         // CommandHistory::stampSave of its last write (Project::markSceneSaved), 0 = none since it
         // loaded: a capture that restores isModified compares it with the one it saw
         uint64_t savedAt = 0;
