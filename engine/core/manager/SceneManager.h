@@ -156,8 +156,6 @@ namespace jasperengine {
         static void raiseLoadingScene();
         static void startLoading(uint32_t id);
         static void resetLoadProgress();
-        // moves when a shader, pipeline or warm draw is made or the number waiting changes
-        static uint64_t getShaderWorkStamp();
         static bool isLoadProgressing(size_t loaded, double now);
         // the first objects of the current stack still loading, by name
         static std::string describeStillLoading(size_t notLoaded);
@@ -169,6 +167,9 @@ namespace jasperengine {
         static void updatePreloads();
 
     public:
+        // moves when a shader, pipeline or warm draw is made or the number waiting changes (a load's
+        // progress; an editor screenshot's wait for its view)
+        static uint64_t getShaderWorkStamp();
         // Register a named scene stack.
         // The load factory must call Engine::setScene() / Engine::addSceneLayer() to set up
         // the scene hierarchy. It should also call Engine::removeAllScenes() first if
