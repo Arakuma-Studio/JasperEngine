@@ -345,15 +345,20 @@ namespace {
             ASSERT_NE(spare.find(guid), std::string::npos);
             spare.replace(spare.find(guid), guid.size(), "guid: a0a0a0a0a0a0a0a0a0a0a0a0a0a00005");
             dir.write("prefabs/Spare.prefab", spare);
+            const auto spareInstance = [](int entity) {
+                return "  - type: Entity\n    entity: " + std::to_string(entity) + "\n    name: Spare\n    components:\n      transform:\n"
+                       "        position: [0, 0, 0]\n        rotation: [1, 0, 0, 0]\n        scale: [1, 1, 1]\n      prefab:\n"
+                       "        name: Spare\n        path: prefabs/Spare.prefab\n        guid: a0a0a0a0a0a0a0a0a0a0a0a0a0a00005\n"
+                       "    prefabInstance:\n      version: 3\n";
+            };
             std::string level = dir.read("Level2.scene");
             const std::string list = "\nentities:\n";
             ASSERT_NE(level.find(list), std::string::npos);
-            level.insert(level.find(list) + list.size(), farCollider(1903, 300) +
-                         "  - type: Entity\n    entity: 1904\n    name: Spare\n    components:\n      transform:\n"
-                         "        position: [0, 0, 0]\n        rotation: [1, 0, 0, 0]\n        scale: [1, 1, 1]\n      prefab:\n"
-                         "        name: Spare\n        path: prefabs/Spare.prefab\n        guid: a0a0a0a0a0a0a0a0a0a0a0a0a0a00005\n"
-                         "    prefabInstance:\n      version: 3\n");
+            level.insert(level.find(list) + list.size(), farCollider(1903, 300) + spareInstance(1904));
             dir.write("Level2.scene", level + farCollider(1901, 100) + farCollider(1902, 200));
+            // (Main Scene, open, holds one too: Spare stays loaded when a probe drops its instances, as a
+            // prefab something keeps changing is; Level3 was copied before)
+            dir.write("Main Scene.scene", dir.read("Main Scene.scene") + spareInstance(1905));
         }
 
         // a pass's steps until it ends; `between` after each one (bounded, as finishPass)
