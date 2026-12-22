@@ -202,7 +202,7 @@ TEST_F(LocalizationTest, InactiveCostsNothing) {
     if (!testsupport::countsAllocations()) GTEST_SKIP() << "this binary cannot count allocations";
     Engine::setDevelopmentBuild(false);
     std::string out;
-    testsupport::AllocationCountScope allocations;
+    testsupport::ThreadAllocationCount allocations;
     for (int frame = 0; frame < 600; frame++) {
         EXPECT_FALSE(Localization::isActive());
         EXPECT_FALSE(Localization::has("ui.play"));

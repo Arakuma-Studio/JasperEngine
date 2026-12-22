@@ -297,7 +297,7 @@ TEST(TitleAnimPlayerTest, ZeroAllocSteadyState){
         markers.clear();
         player.update(1.0 / 60.0, markers, finished);
     }
-    testsupport::AllocationCountScope scope;
+    testsupport::ThreadAllocationCount scope;
     for (int i = 0; i < 600; i++){
         markers.clear();
         player.update(1.0 / 60.0, markers, finished);
