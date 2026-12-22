@@ -21,6 +21,7 @@
 #include "Stream.h"
 #include "TempDir.h"
 #include "support/EditorTestSupport.h"
+#include "support/QueuedEditorHost.h"
 #include "window/HierarchyWindow.h"
 #include "window/GameWindow.h"
 #include "Workspace.h"
@@ -68,6 +69,7 @@
 #include <iterator>
 #include <memory>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -294,6 +296,55 @@ TEST(ClosedSceneScripts, ReadOncePerVersionOfTheFile) {
     EXPECT_FALSE(project.collectClosedSceneCppScripts(unsaved));
     EXPECT_EQ(project.getClosedSceneScriptReads(), 3u);
 
+    fs::remove_all(dir);
+}
+
+// ---- closed scenes' probes (#1433) ----------------------------------------------------------
+
+namespace {
+
+    // the decode's progress report throws (a decode that fails midway); the scenes it deletes
+    struct ThrowingDecodeHost : jasperengine::editor::test::QueuedEditorHost {
+        int throwsLeft = 0;
+        std::vector<uint32_t> deleted;
+        void reportLoadingProgress(const std::string& status) override {
+            if (throwsLeft > 0) {
+                throwsLeft--;
+                throw std::runtime_error("the decode failed midway");
+            }
+            QueuedEditorHost::reportLoadingProgress(status);
+        }
+        void sceneDeleting(uint32_t sceneId) override { deleted.push_back(sceneId); }
+    };
+
+}
+
+// A probe of a closed scene whose decode throws at a GameObject: the Scene the decode made is freed
+// (a SceneProject does not own its Scene; it was left behind)
+TEST(ClosedSceneProbe, ADecodeThatThrowsFreesTheSceneItMade) {
+    jasperengine::editor::test::ensureEngine();
+    const fs::path dir = tempDir("probe-throw");
+    const fs::path file = dir / "Closed.scene";
+    writeLuaOnlyScene(file, "Probed");
+
+    Project project;
+    SceneProject& closed = addScene(project, 601, "Closed");
+    closed.opened = false;
+    closed.filepath = file;
+    ThrowingDecodeHost host;
+    jasperengine::editor::test::HostScope scope(host);
+
+    // a decode that ends: its probe's Scene goes with the release
+    SceneProject* probe = project.loadSceneProbe(601);
+    ASSERT_NE(probe, nullptr);
+    project.releaseSceneProbe(probe);
+    EXPECT_EQ(host.deleted, std::vector<uint32_t>{601});
+
+    host.deleted.clear();
+    host.throwsLeft = 1;
+    EXPECT_EQ(project.loadSceneProbe(601), nullptr) << "the decode threw";
+    EXPECT_EQ(host.throwsLeft, 0) << "at its GameObject";
+    EXPECT_EQ(host.deleted, std::vector<uint32_t>{601}) << "the Scene the decode made is freed";
     fs::remove_all(dir);
 }
 
