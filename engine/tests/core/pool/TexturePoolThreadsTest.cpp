@@ -500,4 +500,63 @@ TEST(TextureDataPoolThreadsGpu, AMainThreadUploadKeepsThePixelsAQueuedUploadOfTh
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// #1438: the pools cleared (Engine::clearUnusedPools, a project switch's) while an upload a thread
+// queued under Engine::AsyncThreadScope waits uncommitted, the last Texture of its image dropped: the
+// upload reads pixels nothing may free first. With and without the release after upload (a
+// Read/Write texture keeps its pixels and schedules no release). Its red is AddressSanitizer's.
+TEST(TextureDataPoolThreadsGpu, ClearingThePoolsKeepsThePixelsAQueuedUploadReads){
+    JASPER_REQUIRE_GPU();
+    for (const bool releaseAfterLoad : {true, false}){
+        SCOPED_TRACE(releaseAfterLoad ? "released after upload" : "kept after upload");
+        const std::string id = std::string("fx-poolunused-") + (releaseAfterLoad ? "released" : "kept");
+        {
+            unsigned char* pixels = static_cast<unsigned char*>(std::malloc(64 * 64 * 4));
+            for (int i = 0; i < 64 * 64 * 4; i++)
+                pixels[i] = (unsigned char)i;
+            Texture loaded;
+            loaded.setData(id, TextureData(64, 64, 64 * 64 * 4, ColorFormat::RGBA, 4, pixels));
+            TextureData& pooled = loaded.getData();
+            if (pooled.getData() == pixels)
+                pooled.setDataOwned(true);
+            else
+                std::free(pixels);
+        }
+
+        std::atomic<bool> queued{false};
+        std::atomic<bool> commit{false};
+        std::atomic<bool> done{false};
+        std::unique_ptr<Texture> onStrand;
+        std::thread strand([&]() {
+            {
+                Engine::AsyncThreadScope scope;
+                onStrand = std::make_unique<Texture>();
+                onStrand->setId(id);
+                onStrand->setReleaseDataAfterLoad(releaseAfterLoad);
+                EXPECT_NE(onStrand->getRender(nullptr), nullptr);
+                queued.store(true);
+                // the scope open: its upload waits uncommitted
+                while (!commit.load())
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            done.store(true);
+        });
+        while (!queued.load())
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+        // the last Texture of the image goes, then the pools are cleared as a project switch does
+        onStrand.reset();
+        TextureDataPool::clearUnused();
+        TexturePool::clearUnused();
+
+        commit.store(true);
+        while (!done.load())
+            SystemRender::executeQueue();
+        strand.join();
+        for (int frame = 0; frame < 4; frame++)
+            SystemRender::executeQueue();
+        TextureDataPool::remove(id);
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 }  // namespace TexturePoolThreadsTest_cpp
