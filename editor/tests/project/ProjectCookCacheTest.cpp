@@ -339,10 +339,20 @@ namespace {
     protected:
         void prepare() override {
             ProjectCookPassTest::prepare();
+            // Spare: the fixture's Wheel under a GUID of its own, instanced in Level2 alone
+            std::string spare = dir.read("prefabs/Wheel.prefab");
+            const std::string guid = "guid: f0f0f0f0f0f0f0f0f0f0f0f0f0f00002";
+            ASSERT_NE(spare.find(guid), std::string::npos);
+            spare.replace(spare.find(guid), guid.size(), "guid: a0a0a0a0a0a0a0a0a0a0a0a0a0a00005");
+            dir.write("prefabs/Spare.prefab", spare);
             std::string level = dir.read("Level2.scene");
             const std::string list = "\nentities:\n";
             ASSERT_NE(level.find(list), std::string::npos);
-            level.insert(level.find(list) + list.size(), farCollider(1903, 300));
+            level.insert(level.find(list) + list.size(), farCollider(1903, 300) +
+                         "  - type: Entity\n    entity: 1904\n    name: Spare\n    components:\n      transform:\n"
+                         "        position: [0, 0, 0]\n        rotation: [1, 0, 0, 0]\n        scale: [1, 1, 1]\n      prefab:\n"
+                         "        name: Spare\n        path: prefabs/Spare.prefab\n        guid: a0a0a0a0a0a0a0a0a0a0a0a0a0a00005\n"
+                         "    prefabInstance:\n      version: 3\n");
             dir.write("Level2.scene", level + farCollider(1901, 100) + farCollider(1902, 200));
         }
 
@@ -381,6 +391,16 @@ namespace {
         // Enemy instance built
         static bool halfWay(const FarDecodes& decodes) {
             return decodes.count(100) == 1 && decodes.count(200) == 0;
+        }
+
+        // Spare's Hub moved in the asset itself, as a script or an animated preview would (the
+        // prefab marked modified, not saved)
+        void changeSpare(int value) {
+            Prefab* spare = project->getPrefab("prefabs/Spare.prefab");
+            ASSERT_NE(spare, nullptr);
+            ASSERT_TRUE(spare->registry && spare->registry->isEntityCreated(1002));
+            spare->registry->getComponent<Transform>(1002).position = Vector3(static_cast<float>(value), 0, 0.5f);
+            spare->isModified = true;
         }
     };
 
@@ -475,45 +495,92 @@ TEST_F(ProjectCookSliceTest, AnotherSceneSavedBetweenStepsLeavesTheDecode) {
     EXPECT_EQ(scriptBuildFiles(), passed) << "unchanged cooked bytes";
 }
 
-// A prefab the decode holds changed between every two of its steps for a while (a long Inspector drag
-// applied to it, a script, a preview): the decode is dropped once and waits until the changes stop, no
-// decode of the scene starting meanwhile; then the pass ends, the scene with the prefab as the last
-// change left it
-TEST_F(ProjectCookSliceTest, APrefabChangingEveryStepHoldsTheSceneUntilItStops) {
+// A prefab Level2's decode holds changed between every two steps for a while (a long Inspector drag
+// applied to it, a script, a preview): Level2 is dropped once and held at the back of the queue,
+// no decode of it starting while the changes go on, and Level3, which does not use it, cooks
+// meanwhile; once the changes stop Level2 is decoded once more, with the prefab as they left it
+TEST_F(ProjectCookSliceTest, APrefabChangingEveryStepHoldsItsSceneWhileTheOthersCook) {
     std::error_code ec;
     fs::remove_all(abs(".jasperengine/cooked"), ec);
-    SceneProject* main = project->getScene(1);
-    ASSERT_NE(main, nullptr);
-    ASSERT_NE(main->scene, nullptr);
-    const Entity body = 1004;
-    ASSERT_TRUE(main->scene->isEntityCreated(body));
     const OneNodeAStep budget;
     FarDecodes decodes;
     constexpr int changingSteps = 100;
-    int edits = 0;
+    int changes = 0;
     size_t startsWhileChanging = 0;
+    bool level3WhileChanging = false;
     runPass(decodes, [&]() {
-        // from once Level2's decode holds Enemy, after every step for changingSteps steps
-        if (edits == 0 && (decodes.count(300) == 0 || probeRecords("prefabs/Enemy.prefab") == 0 || decodes.count(200) > 0)) return;
-        if (edits == changingSteps) return;
-        edits++;
-        ASSERT_TRUE(CommandHandle::get(1)->addCommandNoMerge(new PropertyCmd<Vector3>(
-            project.get(), 1, body, ComponentType::Transform, "position", Vector3(static_cast<float>(edits), 5, 6))));
-        ASSERT_TRUE(project->applyPropertyOverride(1, body, ComponentType::Transform, {"position"}));
-        if (edits == changingSteps) startsWhileChanging = decodes.count(300);
+        // from once Level2's decode holds Spare, after every step for changingSteps steps
+        if (changes == 0 && probeRecords("prefabs/Spare.prefab") == 0) return;
+        if (changes == changingSteps) return;
+        changeSpare(++changes);
+        if (changes == changingSteps) {
+            startsWhileChanging = decodes.count(300);
+            level3WhileChanging = exists(".jasperengine/cooked/scenes/3.jscn");
+        }
     });
-    ASSERT_EQ(edits, changingSteps) << "the pass ran Level2 a node a step";
-    EXPECT_EQ(startsWhileChanging, 1u) << "no decode of Level2 started while Enemy kept changing";
+    ASSERT_EQ(changes, changingSteps) << "the pass ran Level2 a node a step";
+    EXPECT_EQ(startsWhileChanging, 1u) << "no decode of Level2 started while Spare kept changing";
+    EXPECT_TRUE(level3WhileChanging) << "Level3 cooked while Level2 was held";
     EXPECT_FALSE(project->getCookProgress().active) << "the pass ends once the changes stop";
     EXPECT_EQ(decodes.count(300), 2u) << "Level2 decoded again once, after the changes";
     EXPECT_EQ(decodes.count(100), 1u);
     EXPECT_EQ(decodes.count(200), 1u);
-    EXPECT_EQ(probeRecords("prefabs/Enemy.prefab"), 0u);
+    EXPECT_EQ(probeRecords("prefabs/Spare.prefab"), 0u);
     const std::string passed = text(".jasperengine/cooked/scenes/2.jscn");
     ASSERT_FALSE(passed.empty());
-    // (Main Scene differs: the pass cooked it before the edits)
     scriptBuildFiles();
-    EXPECT_EQ(text(".jasperengine/cooked/scenes/2.jscn"), passed) << "Level2 with Enemy as the last change left it";
+    EXPECT_EQ(text(".jasperengine/cooked/scenes/2.jscn"), passed) << "Level2 with Spare as the last change left it";
+}
+
+// While a scene is held (a prefab it uses keeps changing), nothing reads the pass's result: the
+// script build (Play of a C++ project, prepareScriptBuild) cooks it at once from the prefab as it is
+// then, not from an older decode
+TEST_F(ProjectCookSliceTest, WhileASceneIsHeldTheScriptBuildCooksItWithThePrefabAsItIs) {
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    const std::string unchanged = scriptBuildFiles().at("scenes/2.jscn");
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    const OneNodeAStep budget;
+    FarDecodes decodes;
+    int changes = 0;
+    std::string built;
+    runPass(decodes, [&]() {
+        if (changes == 0 && probeRecords("prefabs/Spare.prefab") == 0) return;
+        if (!built.empty()) return;
+        changeSpare(++changes);
+        if (changes == 40) {
+            // held now: the script build, the last change just made
+            project->prepareScriptBuild();
+            built = text(".jasperengine/cooked/scenes/2.jscn");
+        }
+    });
+    ASSERT_FALSE(built.empty());
+    EXPECT_FALSE(project->getCookProgress().active) << "the script build ends the pass";
+    EXPECT_NE(built, unchanged) << "Spare's change is in it";
+    EXPECT_EQ(scriptBuildFiles().at("scenes/2.jscn"), built) << "Spare as it is now, nothing older";
+}
+
+// The status bar's Cancel (cancelCookPass) while a scene is held ends the pass at once
+TEST_F(ProjectCookSliceTest, ACancelWhileASceneIsHeldEndsThePass) {
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    const OneNodeAStep budget;
+    FarDecodes decodes;
+    int changes = 0;
+    bool cancelled = false;
+    runPass(decodes, [&]() {
+        if (changes == 0 && probeRecords("prefabs/Spare.prefab") == 0) return;
+        if (cancelled) return;
+        changeSpare(++changes);
+        if (changes == 40) {
+            project->cancelCookPass();
+            cancelled = true;
+        }
+    });
+    ASSERT_TRUE(cancelled);
+    EXPECT_FALSE(project->getCookProgress().active);
+    EXPECT_EQ(probeRecords("prefabs/Spare.prefab"), 0u);
+    EXPECT_FALSE(exists(".jasperengine/cooked/scenes/2.jscn")) << "Level2 waits for the next pass";
 }
 
 namespace {

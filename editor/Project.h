@@ -1914,12 +1914,14 @@ namespace jasperengine::editor{
             unsigned restarts = 0;
             // A slice dropped because what it read changed starts again only once the prefabs it
             // held have stayed as they are for COOK_QUIET_STEPS steps: a change made every frame (an
-            // Inspector drag on a prefab, a script) leaves the pass behind until it stops, instead of
-            // decoding the scene again and again. `waitScene` 0: no wait
-            uint32_t waitScene = 0;
-            std::vector<std::filesystem::path> waitPrefabs;
-            std::vector<CookSlice::PrefabStamp> waitStamps;
-            unsigned quietSteps = 0;
+            // Inspector drag on a prefab, a script) holds that scene, at the back of the queue (the
+            // others cook meanwhile), instead of decoding it again and again. By scene id
+            struct Held {
+                std::vector<std::filesystem::path> prefabs;
+                std::vector<CookSlice::PrefabStamp> stamps;
+                unsigned quietSteps = 0;
+            };
+            std::map<uint32_t, Held> held;
         };
         static constexpr unsigned COOK_QUIET_STEPS = 30;
         // what a step did (CookPass::stepWork)

@@ -9911,8 +9911,8 @@ void editor::Project::readNextCookScene() {
         if (!sceneProject || sceneProject->scene || sceneProject->filepath.empty() || hasCookedScene(sceneProject->id)) {
             continue;
         }
-        // (the scene a slice decodes has its read already)
-        if (cookPass.slice && cookPass.slice->sceneId == sceneProject->id) {
+        // (the scene a slice decodes has its read already; a held one waits)
+        if ((cookPass.slice && cookPass.slice->sceneId == sceneProject->id) || cookPass.held.count(sceneProject->id)) {
             continue;
         }
         fs::path file = sceneProject->filepath;
@@ -9941,11 +9941,35 @@ void editor::Project::stepCookPass(double budgetMs) {
     const std::function<bool()> spent = [&]() {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >= budgetMs;
     };
-    // a closed scene a few of its top-level GameObjects a step, once a job has read its file
-    // (#1371), the frame going on without it until then; a loaded one a step (#1397: a scene of
-    // many prefab instances was one frame of 400 ms). More while the frame's budget lasts
+    // the held scenes' prefabs: a step more without a change, or changed again
+    for (auto& [heldId, held] : cookPass.held) {
+        std::vector<CookSlice::PrefabStamp> now = stampPrefabs(held.prefabs);
+        if (now != held.stamps) {
+            held.stamps = std::move(now);
+            held.quietSteps = 0;
+        } else {
+            held.quietSteps++;
+        }
+    }
+    // a scene a few of its top-level GameObjects a step, a closed one once a job has read its file
+    // (#1371), the frame going on without it until then (#1397: a scene of many prefab instances was
+    // one frame of 400 ms). More while the frame's budget lasts
+    size_t rotated = 0;
     while (cookPass.next < cookPass.queue.size()) {
         const uint32_t id = cookPass.queue[cookPass.next];
+        auto held = cookPass.held.find(id);
+        if (held != cookPass.held.end() && held->second.quietSteps < COOK_QUIET_STEPS) {
+            // to the back: the scenes after it cook meanwhile (all that is left held: none this step)
+            if (++rotated >= cookPass.queue.size() - cookPass.next) {
+                return;
+            }
+            cookPass.queue.erase(cookPass.queue.begin() + static_cast<std::ptrdiff_t>(cookPass.next));
+            cookPass.queue.push_back(id);
+            continue;
+        }
+        if (held != cookPass.held.end()) {
+            cookPass.held.erase(held);
+        }
         SceneProject* sceneProject = getScene(id);
         // (gone since, or cooked by a save meanwhile)
         if (sceneProject && !hasCookedScene(id)) {
@@ -9964,7 +9988,6 @@ void editor::Project::stepCookPass(double budgetMs) {
             dropCookSlice();
         }
         cookPass.next++;
-        cookPass.waitScene = 0;
         // the next one is read while this frame ends
         readNextCookScene();
         if (spent()) {
@@ -10029,27 +10052,15 @@ bool editor::Project::stepCookSlice(SceneProject& sceneProject, const std::funct
     // what its decode read changed since its last step: a decode now would give a scene half before
     // the change and half after
     if (cookPass.slice && (cookPass.slice->file != file || cookPass.slice->invalidated || stampCookSlicePrefabs() != cookPass.slice->prefabs)) {
-        // it starts again once those prefabs are quiet
-        cookPass.waitScene = sceneProject.id;
-        cookPass.waitPrefabs.clear();
-        for (const CookSlice::PrefabStamp& stamp : cookPass.slice->prefabs) cookPass.waitPrefabs.push_back(stamp.path);
-        cookPass.waitStamps = stampPrefabs(cookPass.waitPrefabs);
-        cookPass.quietSteps = 0;
+        // held until those prefabs are quiet (stepCookPass)
+        CookPass::Held& held = cookPass.held[sceneProject.id];
+        held.prefabs.clear();
+        for (const CookSlice::PrefabStamp& stamp : cookPass.slice->prefabs) held.prefabs.push_back(stamp.path);
+        held.stamps = stampPrefabs(held.prefabs);
+        held.quietSteps = 0;
         dropCookSlice();
         cookPass.restarts++;
         return false;
-    }
-    if (!cookPass.slice && cookPass.waitScene == sceneProject.id) {
-        std::vector<CookSlice::PrefabStamp> now = stampPrefabs(cookPass.waitPrefabs);
-        if (now != cookPass.waitStamps) {
-            cookPass.waitStamps = std::move(now);
-            cookPass.quietSteps = 0;
-            return false;
-        }
-        if (++cookPass.quietSteps < COOK_QUIET_STEPS) {
-            return false;
-        }
-        cookPass.waitScene = 0;
     }
     if (!cookPass.slice) {
         auto slice = std::make_unique<CookSlice>();
@@ -10215,6 +10226,7 @@ void editor::Project::cancelCookPass() {
     // what it cooked stays, the rest waits for the next pass (or a script build), the scene half
     // decoded too
     cookPass.queue.resize(cookPass.next);
+    cookPass.held.clear();
     dropCookSlice();
 }
 
