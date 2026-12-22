@@ -2,10 +2,16 @@
 gets no thumbnail file after the waits run out, is not asked again until it changes, and gets its
 thumbnail once it changes and loads. JASPER_TEST_MATERIAL_THUMBNAIL_STUCK holds the load: a texture
 that fails to load is not pending, so a project cannot ask for this state itself.
+
+A material's thumbnail waits for the uploads its preview queued (#1438): with a 1 MB upload budget a
+frame makes one of the sphere's two 1024 px maps and leaves the other for the next frames, and the
+sphere drawn meanwhile had a stand-in for it; that picture was saved as the thumbnail, and the sphere's
+next material could free what the waiting upload reads.
 """
 
 from __future__ import annotations
 
+import pngdiff
 from harness import Editor
 
 CI = True
@@ -58,3 +64,39 @@ async def test_never_loading_material_gets_no_thumbnail():
         fixed = await ed.call_raw("view_asset", {"path": MATERIAL})
         ed.check(not fixed.is_error and fixed.images, f"the changed material's thumbnail: {fixed.text[:200]}")
         ed.check(thumb_files() - baseline, "its file is written")
+
+
+BOTH = "assets/materials/Both.material"
+BOTH_TEXT = """name: materials/Both.material
+baseColorFactor: [1, 1, 1, 1]
+emissiveFactor: [1, 1, 1]
+baseColorTexture:
+  textureType: 2D
+  source: path
+  path: assets/textures/red.png
+emissiveTexture:
+  textureType: 2D
+  source: path
+  path: assets/textures/green.png
+"""
+
+
+async def test_a_thumbnail_waits_for_the_uploads_its_preview_queued():
+    async with Editor(create=True, name="Material Thumbnail Uploads") as ed:
+        size = 1024
+        for name, rgb in (("red", (255, 0, 0)), ("green", (0, 255, 0))):
+            path = ed.project / "assets" / "textures" / f"{name}.png"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(pngdiff.encode(size, size, bytes(rgb + (255,)) * (size * size)))
+        await ed.call("create_scene", name="Thumbs", type="2D", path="scenes/Thumbs")
+        await ed.call("set_project_settings", values={"graphics.upload_budget_mb.desktop": 1})
+        ed.check_eq((await ed.call("get_device_info"))["upload_budget_mb"], 1.0, "a frame uploads 1 MB, then waits")
+        await ed.call("write_file", path=BOTH, content=BOTH_TEXT)
+        shot = await ed.call_raw("view_asset", {"path": BOTH}, timeout=120)
+        ed.check(not shot.is_error and shot.images, f"the thumbnail: {shot.text[:200]}")
+        width, height, rgba = pngdiff.decode(shot.images[0][0])
+        # the red map lit, plus the green emission: yellow where both are drawn; one map's stand-in
+        # leaves it red, or white with green
+        both = sum(1 for i in range(0, len(rgba), 4)
+                   if rgba[i] > 120 and rgba[i + 1] > 120 and rgba[i + 2] < 100 and rgba[i + 3] > 0)
+        ed.check(both > width * height // 50, f"the thumbnail shows both maps ({both} of {width * height} pixels)")
