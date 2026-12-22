@@ -15,6 +15,7 @@
 #include "Scene.h"     // Entity, EntityRegistry, NULL_ENTITY
 #include "Catalog.h"   // ComponentType
 #include "LoadReport.h"
+#include "util/ModifiedFlag.h"
 
 #include "yaml-cpp/yaml.h"
 
@@ -210,7 +211,12 @@ public:
     };
     std::map<Entity, AddedObject> addedObjects;
 
-    bool isModified = false;
+    ModifiedFlag isModified;
+    // Bumped when the asset's content is replaced (loadRegistry, takeAssetData) or changed in
+    // place without marking it modified (a linked .material's values, script fields, reference
+    // hints). With isModified's set count it tells the cook pass a prefab changed between two
+    // steps of a scene's decode (#1397)
+    uint64_t contentVersion = 0;
     // CommandHistory::stampSave when its file was last written or read back (0: since it loaded):
     // an undo that captured another one gives back a state the file does not hold
     uint64_t savedAt = 0;

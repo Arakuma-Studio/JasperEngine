@@ -11,7 +11,9 @@
 
 #include <gtest/gtest.h>
 
+#include "command/CommandHandle.h"
 #include "command/type/ImportPrefabCmd.h"
+#include "command/type/PropertyCmd.h"
 #include "component/Transform.h"
 #include "cook/GameConfig.h"
 #include "cook/SceneCooker.h"
@@ -22,12 +24,15 @@
 #include "player/PlayerConfig.h"
 #include "SceneBackup.h"
 #include "serialization/CookedScene.h"
+#include "support/PosixCompat.h"
 #include "support/QueuedEditorHost.h"
 #include "util/ParticleMigrationReport.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <map>
@@ -279,6 +284,219 @@ TEST_F(ProjectCookPassTest, AClosedSceneIsReadOffTheMainThreadAndCooksTheSameFil
     fs::remove_all(abs(".jasperengine/cooked"), ec);
     project->prepareScriptBuild();
     EXPECT_EQ(cooked(), passed) << "the same files as the script build's cook";
+}
+
+namespace {
+
+    // #1397: a closed scene's decode a few of its top-level GameObjects a step. The tests make it
+    // one a step, and follow it through a decode-time warning two GameObjects appended to Level2
+    // give, each with its own value
+    constexpr const char* FAR_WARNING = "Rigidbody shape position after transform scale is too large";
+
+    std::string farColliders() {
+        std::string text;
+        for (const auto& [entity, x] : {std::pair<int, int>{1901, 100}, std::pair<int, int>{1902, 200}}) {
+            text += "  - type: Entity\n    entity: " + std::to_string(entity) + "\n    name: Far" + std::to_string(x) +
+                    "\n    components:\n      transform:\n        position: [0, 0, 0]\n        rotation: [1, 0, 0, 0]\n"
+                    "        scale: [1, 1, 1]\n      rigidbody:\n        enabled: false\n        colliders:\n          - position: [" +
+                    std::to_string(x) + ", 0, 0]\n";
+        }
+        return text;
+    }
+
+    // a node a step for the passes started in its scope
+    struct OneNodeAStep {
+        OneNodeAStep() { setenv("JASPER_TEST_COOK_STEP_BUDGET_MS", "0", 1); }
+        ~OneNodeAStep() { unsetenv("JASPER_TEST_COOK_STEP_BUDGET_MS"); }
+    };
+
+    // the step (an updateGeneratedSources call) each far collider of Level2 was decoded in
+    struct FarDecodes {
+        int step = 0;
+        std::vector<std::pair<int, int>> seen;   // (collider: 100 or 200, step)
+        Logger::SinkId sink;
+        FarDecodes() {
+            sink = Logger::addSink(std::make_unique<CallbackSink>("far-decodes", [this](const LogRecord& record) {
+                const std::string_view text(record.text);
+                if (text.find(FAR_WARNING) == std::string_view::npos) return;
+                seen.push_back({text.find("(200.") != std::string_view::npos ? 200 : 100, step});
+            }, LogSink::Delivery::Inline));
+        }
+        ~FarDecodes() { Logger::removeSink(sink); }
+        size_t count(int collider) const {
+            return static_cast<size_t>(std::count_if(seen.begin(), seen.end(), [&](const auto& entry) { return entry.first == collider; }));
+        }
+    };
+
+    class ProjectCookSliceTest : public ProjectCookPassTest {
+    protected:
+        void prepare() override {
+            ProjectCookPassTest::prepare();
+            dir.write("Level2.scene", dir.read("Level2.scene") + farColliders());
+        }
+
+        // a pass's steps until it ends; `between` after each one (bounded, as finishPass)
+        void runPass(FarDecodes& decodes, const std::function<void()>& between = {}) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+            project->markGeneratedSourcesDirty();
+            do {
+                decodes.step++;
+                project->updateGeneratedSources();
+                if (between) between();
+                std::this_thread::yield();
+            } while (project->getCookProgress().active && std::chrono::steady_clock::now() < deadline);
+        }
+
+        // the files the script build's cook writes, from the same editor state
+        std::map<std::string, std::string> scriptBuildFiles() {
+            std::error_code ec;
+            fs::remove_all(abs(".jasperengine/cooked"), ec);
+            project->prepareScriptBuild();
+            return cooked();
+        }
+
+        // instance records of `prefab` under no project scene's id (a probe's, a scratch import's)
+        size_t probeRecords(const char* prefab) const {
+            const Prefab* asset = project->getPrefab(prefab);
+            size_t records = 0;
+            if (!asset) return records;
+            for (const auto& [sceneId, instances] : asset->instances) {
+                if (!project->getScene(sceneId)) records += instances.size();
+            }
+            return records;
+        }
+
+        // once Level2's first far collider is in and its second is not: its decode is half way, its
+        // Enemy instance built
+        static bool halfWay(const FarDecodes& decodes) {
+            return decodes.count(100) == 1 && decodes.count(200) == 0;
+        }
+    };
+
+}
+
+// #1397: a scene of many prefab instances was one frame (400 ms) of the pass after Play. A closed
+// scene is decoded a few top-level GameObjects a step now, the files those of the script build's cook
+TEST_F(ProjectCookSliceTest, AClosedSceneDecodesOverSeveralStepsAndCooksTheSameFiles) {
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    const OneNodeAStep budget;
+    FarDecodes decodes;
+    runPass(decodes);
+    EXPECT_FALSE(project->getCookProgress().active);
+    ASSERT_EQ(decodes.count(100), 1u);
+    ASSERT_EQ(decodes.count(200), 1u);
+    EXPECT_LT(decodes.seen[0].second, decodes.seen[1].second) << "Level2's GameObjects decoded over several steps, not one";
+    const std::map<std::string, std::string> passed = cooked();
+    ASSERT_TRUE(passed.count("scenes/2.jscn"));
+    EXPECT_EQ(scriptBuildFiles(), passed) << "the same files as the script build's cook";
+}
+
+// A prefab Level2's decode holds changed between two of its steps (an override applied, then
+// undone, never saved) would leave a scene half before the change and half after: the decode starts
+// again from the prefab as it is
+TEST_F(ProjectCookSliceTest, APrefabChangedBetweenStepsStartsTheDecodeAgain) {
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    SceneProject* main = project->getScene(1);
+    ASSERT_NE(main, nullptr);
+    ASSERT_NE(main->scene, nullptr) << "Main Scene is open, its Enemy's Body is 1004";
+    const Entity body = 1004;
+    ASSERT_TRUE(main->scene->isEntityCreated(body));
+    const OneNodeAStep budget;
+    FarDecodes decodes;
+    bool edited = false;
+    runPass(decodes, [&]() {
+        if (edited || !halfWay(decodes)) return;
+        edited = true;
+        const PrefabUndoState undo = project->capturePrefabUndoState(1, body, {"prefabs/Enemy.prefab"});
+        ASSERT_TRUE(CommandHandle::get(1)->addCommandNoMerge(
+            new PropertyCmd<Vector3>(project.get(), 1, body, ComponentType::Transform, "position", Vector3(4, 5, 6))));
+        ASSERT_TRUE(project->applyPropertyOverride(1, body, ComponentType::Transform, {"position"}));
+        project->restorePrefabUndoState(undo);
+        CommandHandle::get(1)->undo();
+    });
+    ASSERT_TRUE(edited) << "the pass ran Level2 a node a step";
+    EXPECT_FALSE(project->getCookProgress().active);
+    EXPECT_EQ(decodes.count(100), 2u) << "Level2's decode started again after Enemy changed";
+    EXPECT_EQ(decodes.count(200), 1u);
+    EXPECT_EQ(probeRecords("prefabs/Enemy.prefab"), 0u) << "the probe's instances went with it";
+    const std::map<std::string, std::string> passed = cooked();
+    EXPECT_EQ(scriptBuildFiles(), passed) << "the same files as the script build's cook";
+}
+
+// A prefab reloaded from its file between two steps (refreshPrefabInstances: every instance list of
+// it written, the probe's too): the decode starts again
+TEST_F(ProjectCookSliceTest, APrefabReloadedBetweenStepsStartsTheDecodeAgain) {
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    const OneNodeAStep budget;
+    FarDecodes decodes;
+    bool reloaded = false;
+    runPass(decodes, [&]() {
+        if (reloaded || !halfWay(decodes)) return;
+        reloaded = true;
+        project->refreshPrefabInstances("prefabs/Enemy.prefab", true);
+    });
+    ASSERT_TRUE(reloaded);
+    EXPECT_EQ(decodes.count(100), 2u) << "Level2's decode started again after Enemy was reloaded";
+    const std::map<std::string, std::string> passed = cooked();
+    EXPECT_EQ(scriptBuildFiles(), passed);
+}
+
+// Another scene saved between two steps cooks itself through withAuthoredScene, whose scratch scene
+// id's instances go right after: the probe has an id of its own, so its decode goes on
+TEST_F(ProjectCookSliceTest, AnotherSceneSavedBetweenStepsLeavesTheDecode) {
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    const OneNodeAStep budget;
+    FarDecodes decodes;
+    bool saved = false;
+    runPass(decodes, [&]() {
+        if (saved || !halfWay(decodes)) return;
+        saved = true;
+        ASSERT_TRUE(project->saveSceneToPath(1, project->getScene(1)->filepath));
+    });
+    ASSERT_TRUE(saved);
+    EXPECT_EQ(decodes.count(100), 1u) << "Level2's decode went on";
+    EXPECT_EQ(decodes.count(200), 1u);
+    const std::map<std::string, std::string> passed = cooked();
+    EXPECT_EQ(scriptBuildFiles(), passed) << "unchanged cooked bytes";
+}
+
+// The script build's own cook while a scene's decode is half way, and a pass cancelled then: the
+// probe goes with its instances
+TEST_F(ProjectCookSliceTest, AScriptBuildOrACancelHalfWayDropsTheProbe) {
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    const OneNodeAStep budget;
+    {
+        FarDecodes decodes;
+        bool built = false;
+        runPass(decodes, [&]() {
+            if (built || !halfWay(decodes)) return;
+            built = true;
+            EXPECT_GT(probeRecords("prefabs/Enemy.prefab"), 0u) << "the probe holds Level2's Enemy";
+            project->prepareScriptBuild();
+            EXPECT_EQ(probeRecords("prefabs/Enemy.prefab"), 0u) << "the script build's cook drops the probe";
+        });
+        ASSERT_TRUE(built);
+        EXPECT_TRUE(exists(".jasperengine/cooked/scenes/2.jscn"));
+    }
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    {
+        FarDecodes decodes;
+        bool cancelled = false;
+        runPass(decodes, [&]() {
+            if (cancelled || !halfWay(decodes)) return;
+            cancelled = true;
+            project->cancelCookPass();
+        });
+        ASSERT_TRUE(cancelled);
+        EXPECT_FALSE(project->getCookProgress().active);
+        EXPECT_EQ(probeRecords("prefabs/Enemy.prefab"), 0u) << "a cancel drops the probe";
+        EXPECT_FALSE(exists(".jasperengine/cooked/scenes/2.jscn")) << "Level2 waits for the next pass";
+    }
 }
 
 namespace {
