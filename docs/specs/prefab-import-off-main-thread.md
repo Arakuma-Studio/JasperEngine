@@ -1,8 +1,7 @@
 # Prefab import off the main thread
 
-Status: proposal (#1397). WP0 (measurement) approved and done: section 13. Its recommendation
-(12.5) is main-thread slicing first, the job only on evidence. WP1 onwards not approved yet; #1426
-goes first. Follow-up of #1371 (#1393, #1395). Nothing here is implemented. Line
+Status: proposal (#1397). WP0 (measurement) done: section 13. Slicing (12.1, WPS) approved as one PR
+with a 10 ms budget, to start after #1426 lands. The job (WP1 to WP5) not approved. Follow-up of #1371 (#1393, #1395). Nothing here is implemented. Line
 numbers are of `dbf87e6639` (main when this was written); "inferred" marks what was read in the
 code and not run.
 
@@ -153,12 +152,22 @@ installed on the cook path, so the load issues recorded there are dropped as tod
 
 ### 3.5 Three findings beside the move
 
-- **A closed scene's prefabs may be loaded again for every scene** (read in the code, not seen).
-  `cleanupPrefabsForScene` erases each asset that no scene instances and that is not standalone.
-  WP0 found no load at all during the pass after Play/Stop, whether or not an open scene held the
-  prefabs (section 13). Something keeps the assets in `prefabAssets` in that flow; what is not
-  pinned. A pass with no Play before it (an editor opened on a project with no cooked files) is
-  not measured.
+- **A closed scene's prefabs are loaded again for every scene, unless a Play came first**
+  (measured, section 13). `cleanupPrefabsForScene` erases each asset that no scene instances and
+  that is not standalone. In a pass with no Play before it, every closed scene loads all 28 of
+  WP0's prefabs again: 13.4 ms of a 166.6 ms decode. After a Play, they are not loaded again, for
+  the reason in the next item.
+- **Play's start leaves stale prefab instances under every closed scene's id** (verified by
+  WP0's log, the cause read in the code). `preparePlayStartup` calls
+  `collectClosedSceneCppScripts` (`Project.cpp:12260`) for each closed scene whose file changed.
+  That decodes the scene into a probe with the scene's real id (`:12114`) and deletes the probe
+  (`:12121`), but never calls `cleanupPrefabsForScene`. Every prefab the scene uses therefore keeps
+  `instances[<closed scene id>]` records whose local entities belong to a deleted `Scene`, until
+  that id is cleaned up (the cook pass's own cleanup of that scene, for one). WP0's log after the
+  first scene of the pass: all 28 prefabs, standalone 0, each with instance lists under the ids of
+  the 11 other closed scenes. That is what kept them loaded. Out of scope here; reported for an
+  issue. What a stale record does if the scene is opened before the pass cleans it is not
+  checked.
 - **A scene save already imports prefabs off the main thread** (inferred). `saveSceneToPathAsync`
   (`Project.cpp:10053`) runs `writeSceneToPath` on the io-write worker; it calls `writeCookedScene`
   (`:9564`) → `withAuthoredScene` (`:9620`) → `createRuntimeCloneFromNode` → `importPrefab` on the
@@ -506,6 +515,17 @@ Each runs `tools/check-changed` and the targeted suites `ProjectCook*:CookedPref
   red with its drop taken out). Green: those, AC1's byte comparison, AC5 in the bench form against
   main.
   If it lands, WP1 to WP5 wait for evidence of nodes over the bar (12.5).
+  Conditions set at approval:
+  - a private scene id of its own, not `withAuthoredScene`'s `0xFFFFFF02` nor
+    `instantiatePrefabPreview`'s. Test: another scene saved between two slices leaves the cooked
+    bytes unchanged.
+  - No mixed scenes: the probe is dropped when a prefab changes between slices. Red: a prefab
+    edited between slices, then undone, never saved.
+  - The PR body lists the instance walks (12.1) with a verdict for each, and tests the ones that
+    write (`ProjectPrefabOverrideModel.cpp:1428`).
+  - The main red is by state: a scene's nodes decoded over more than one frame, with AC1's bytes
+    identical. The stall is reported as the median of cycles.
+  - The slow-machine case is stated as it is: b7 was about 2x slower than WP0's machine.
 - **WP1. The prefab context, no threading.** 6.1, with the editor's context for every caller but
   the cook pass, which decodes a closed scene in a private context on the main thread (a copy of
   each loaded asset, the file read for the rest; no reuse yet). Byte-identical.
@@ -610,8 +630,9 @@ GameObjects is over 50 ms by itself there, and on a machine twice as slow, one o
 
 ### 12.2 WP2 alone
 
-Rejected on WP0's numbers: no prefab was loaded during the pass (0 loads in all ten runs), and
-`updateScenePrefabs` is 1.1 ms of a 185 ms scene. Nothing is left for it to save in this flow.
+Rejected on WP0's numbers. After a Play, no prefab is loaded during the pass (0 loads in all runs,
+3.5). With no Play first, the loads are 13.4 ms of a 166.6 ms decode (8%). `updateScenePrefabs`
+is about 1 ms. At most it saves 8%, and the frame stays one scene.
 
 ### 12.3 The job (WP1 to WP5)
 
@@ -619,13 +640,40 @@ It takes the main thread to about 3.6 ms a scene whatever the prefabs' size. It 
 seam through about 20 functions, a snapshot, engine-global fixes (WP3), fallbacks and a lifecycle
 wait.
 
-### 12.4 Not measured: a cheaper import
+### 12.4 A cheaper import (profiled, section 13)
 
-0.6 ms per GameObject is a lot for a copy. The import copies each branch of the asset through
-`Stream::encodeEntity` → YAML → `decodeEntity` (`ProjectPrefabImport.cpp:1136`, `:1255`, `:1290`,
-`:1377`). A profile of one instance would say whether a direct registry copy could cut it severalfold.
-That would help every path that imports (scene open, Play, export), not just the cook pass. It
-combines with either option above.
+The import's copy is node to node, with no text: `Stream::encodeEntity` builds a `YAML::Node` tree
+of the asset's branch, `decodeEntity` reads it into the scene (`ProjectPrefabImport.cpp:1136`,
+`:1255`, `:1290`, `:1377`). Of a 172 ms scene import (30 instances, 280 GameObjects):
+- encoding the asset's branches is 38%;
+- the root's handling is 18% (its components through a scratch registry, by encode and decode);
+- decoding the branches is 13%;
+- the layers of nested data and the scene's data are 9%;
+- remapping references is 5%;
+- the rest (`updateScenePrefabs`, the branch preparation, the root's own values) is under 2%;
+- 15% is not split (instance lookups, the nested-import loop).
+
+Inside every component decode: the reflected decode is 69%, the component's construction 3%, and
+the walk of about 130 component descriptors per GameObject the rest.
+
+A direct copy of each component through its reflected copy constructor (`reflect::Value(ops,
+from)` then `desc.add`) was timed on the same registries: 0.024 ms a GameObject against 0.20 ms
+for encode plus decode, 8 to 12 times faster.
+
+**Could it cut the import several times over? No, by about 2.5 times** (inferred). Replacing the
+two copies (51%) and the root's encode-decode (18%) by direct copies leaves the layers, the remap
+and the unsplit rest (about 51 ms of 172). That gives about 70 ms a scene and about 0.25 ms a
+GameObject. The experiment is a lower bound of a real copy: it remaps nothing, prepares no branch
+and carries no preserved unknown keys (`StreamPreserved`). A direct copy must carry those, and must
+cook the same bytes (AC1).
+
+What it would change:
+- It does not make the job moot, because the main thread still holds the whole import.
+- It widens slicing's node limit about 2.5 times (one instance of about 160 to 220 GameObjects
+  before 50 ms on WP0's machine).
+- It speeds up every path that imports (scene open, Play, export).
+
+It is its own spec, not part of this one.
 
 ### 12.5 Recommendation
 
@@ -639,7 +687,8 @@ Slicing (12.1) first, as one PR, with a 10 ms budget.
   cook pass's phase.
 
 The job (12.3) stays specified and waits for evidence of nodes over the bar: a project whose single
-instances hold more than about 65 GameObjects, or a machine about twice as slow as WP0's.
+instances hold more than about 65 GameObjects, or a machine about twice as slow as WP0's. A
+cheaper import (12.4) would push that limit out about 2.5 times, on its own spec.
 
 Reason for not taking the job now: on the measured project it buys 20 ms of frame time over
 slicing at five times the change and the only engine-global edits of the plan. Its advantage is
@@ -713,9 +762,52 @@ resolve, cook, write and deletion is the last frame.
 | 10 ms | 22.7 [21.0, 27.6] | 21.1 [20.8, 24.7] |
 | 20 ms | 34.3 [32.5, 42.1] | 31.6 [30.8, 35.3] |
 
+**Second run** (the same instance type, a new instance and build): the same project, adding a
+third variant and the import's split. Five cycles rotated three variants, 15 runs; MCP 1 passed,
+0 failed, 0 skipped (290 s). The **noplay** variant is an editor opened on the project with no
+cooked scenes. Creating a scene (which selects it) starts the pass, and there is no Play.
+
+| ms per closed scene | held | unheld | noplay |
+|---|---|---|---|
+| Decode | 185.4 [177.5, 202.6] | 161.8 [158.6, 179.6] | 166.6 [163.4, 171.4] |
+| Prefab import | 172.0 [164.5, 188.5] | 150.5 [147.7, 167.4] | 156.4 [153.4, 160.2] |
+| Prefab loads | 0 (0 loads) | 0 (0 loads) | 13.4 [12.9, 14.0] (28 loads) |
+| Largest node | 18.2 [17.6, 24.5] | 14.8 [14.2, 20.6] | 16.5 [14.7, 17.9] |
+
+**Why the loads are 0 after a Play** (verified by the log; the cause read in the code):
+- In the held and unheld runs, every prefab still had instance lists under the ids of the other
+  closed scenes after the first scene's cleanup. None was standalone.
+- Play's `collectClosedSceneCppScripts` registers them and never cleans them up (3.5).
+- In the noplay run, the first cleanup emptied `prefabAssets`.
+
+The import's split (held; medians of the runs' per-scene sums inside the outermost imports, 30
+imports a scene):
+
+| Part | ms | share of 172.0 |
+|---|---|---|
+| `encodeEntity` of the asset's branches, and their `YAML::Clone` | 66.1 [63.1, 73.0] | 38% |
+| The root: its own components through a scratch registry, the overrides diff, the prefab root's components | 30.5 [29.3, 33.2] | 18% |
+| `decodeEntity` of the branches | 22.2 [21.4, 23.0] | 13% |
+| Nested data and the scene's data (`nestedAssetLayer`, `applyHolderData`, `applySceneData`) | 16.0 [15.5, 17.3] | 9% |
+| References made local (`addStrippedToMap`, `remapEntityProperties`) | 8.8 [8.5, 9.2] | 5% |
+| `updateScenePrefabs`, `prepareBranch`, the root's own values back | 2.5 | 1% |
+| Not split: the nested-import loop, instance lookups | about 26 | 15% |
+| Across the above, every `decodeComponents`: 37.3, of which `reflect::decode` 25.7, `desc.add` 1.0, unknown keys 0.2, the descriptor walk about 10.4 | | |
+
+There is no text dump or parse in the import: YAML is a node tree there.
+
+Copy experiment, at the pass's end, on every loaded prefab's registry (140 GameObjects), ms per
+GameObject:
+
+| | held | unheld | noplay |
+|---|---|---|---|
+| `encodeEntity` | 0.119 | 0.113 | 0.104 |
+| `decodeEntity` | 0.082 | 0.079 | 0.077 |
+| Direct reflected copy | 0.024 | 0.016 | 0.016 |
+
 **Read from them** (inferred):
-- The prefab import is all instance building here. Loads are 0 and `updateScenePrefabs` is under 1%.
-  WP2's saving and 3.5's reload finding do not show in this flow.
+- After a Play, the prefab import is all instance building: there are no loads, and
+  `updateScenePrefabs` is under 1%. With no Play first, the loads are 8%.
 - The deletion is 0.7 ms, not the 5 ms section 11 assumed before WP0.
 - With `Base` open, each import is about 15% slower (171.6 against 148.0 ms). The instance lists
   of the prefabs are longer then, and `findInstanceAt` and `getInstanceByRoot` walk them (not
