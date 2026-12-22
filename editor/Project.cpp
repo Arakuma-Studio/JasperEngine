@@ -4957,12 +4957,35 @@ editor::SceneProject* editor::Project::createRuntimeCloneFromSource(const SceneP
 }
 
 editor::SceneProject* editor::Project::createPlayRuntimeClone(const SceneProject* source) {
-    if (!source || !source->scene || !source->isModified) {
-        return createRuntimeCloneFromSource(source);
+    if (!source) {
+        return nullptr;
     }
-    // as a save would write it, through text as withAuthoredScene does
-    const YAML::Node sceneNode = YAML::Load(YAML::Dump(Stream::encodeSceneProject(this, source)));
-    return createRuntimeCloneFromNode(source, sceneNode);
+    // Decoded under a scene id no project scene has, its prefab instances dropped right after:
+    // under the source's id they were that scene's records, left behind by Stop (an open one's
+    // instances twice, #1427). The caller gives the copy its runtime id.
+    static constexpr uint32_t playCopySceneId = 0xFFFFFF03u;
+    SceneProject identity;
+    identity.id = playCopySceneId;
+    identity.filepath = source->filepath;
+    identity.name = source->name;
+    std::unique_ptr<SceneProject> copy;
+    try {
+        if (!source->scene || !source->isModified) {
+            copy.reset(createRuntimeCloneFromSource(&identity));
+        } else {
+            // as a save would write it, through text as withAuthoredScene does
+            const YAML::Node sceneNode = YAML::Load(YAML::Dump(Stream::encodeSceneProject(this, source)));
+            copy.reset(createRuntimeCloneFromNode(&identity, sceneNode));
+        }
+    } catch (...) {
+        cleanupPrefabsForScene(playCopySceneId);
+        throw;
+    }
+    cleanupPrefabsForScene(playCopySceneId);
+    if (copy) {
+        copy->id = source->id;
+    }
+    return copy.release();
 }
 
 editor::SceneProject* editor::Project::loadSceneProbe(uint32_t sceneId) {
@@ -4974,6 +4997,8 @@ editor::SceneProject* editor::Project::loadSceneProbe(uint32_t sceneId) {
         return createRuntimeCloneFromSource(source);
     } catch (const std::exception& e) {
         Out::warning("Scene '%s' could not be read: %s", source->name.c_str(), e.what());
+        // what the decode built before it threw (releaseSceneProbe's cleanup, with no probe to release)
+        cleanupPrefabsForScene(sceneId);
         return nullptr;
     }
 }
@@ -4990,6 +5015,7 @@ editor::SceneProject* editor::Project::loadSceneFileProbe(const fs::path& file) 
         return createRuntimeCloneFromSource(&source);
     } catch (const std::exception& e) {
         Out::warning("Scene file '%s' could not be read: %s", file.generic_string().c_str(), e.what());
+        cleanupPrefabsForScene(source.id);
         return nullptr;
     }
 }
@@ -12120,6 +12146,9 @@ bool editor::Project::collectClosedSceneCppScripts(SceneProject& sceneProject) {
     if (probe) {
         deleteSceneProject(probe.get());
     }
+    // forget the prefab instances the probe registered under the scene's id, a decode that threw
+    // too: opened later, the scene would have each instance twice (#1427)
+    cleanupPrefabsForScene(sceneProject.id);
     return true;
 }
 
