@@ -937,6 +937,23 @@ namespace {
         return marker && fs::exists(projectPath / marker, ec);
     }
 
+    // A model thumbnail's worker keeps its load scope open, the preview's GPU objects queued and not
+    // committed, while the file JASPER_TEST_THUMBNAIL_COMMIT_HOLD_FILE names exists; it removes
+    // "<file>.armed" once it holds (test_model_texture_bind.py), and goes on after 60 s
+    void holdModelThumbnailCommitForTest() {
+        static const char* const hold = std::getenv("JASPER_TEST_THUMBNAIL_COMMIT_HOLD_FILE");
+        if (!hold || !*hold)
+            return;
+        std::error_code ec;
+        const fs::path file = editor::FileUtils::pathFromUtf8(hold);
+        if (!fs::exists(file, ec))
+            return;
+        fs::remove(editor::FileUtils::pathFromUtf8(std::string(hold) + ".armed"), ec);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (fs::exists(file, ec) && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
 }
 
 void editor::ProjectWindow::processMaterialThumbnails() {
@@ -4307,6 +4324,7 @@ void editor::ProjectWindow::thumbnailStep() {
                             hasPendingModelRender = true;
                         }
                     }
+                    holdModelThumbnailCommitForTest();
                 } else {
                     Log::error("Failed to load model for thumbnail: %s", thumbFile.path.string().c_str());
                     std::lock_guard<std::mutex> lock(thumbnailMutex);
