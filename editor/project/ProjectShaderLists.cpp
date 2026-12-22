@@ -153,6 +153,9 @@ std::string editor::Project::shaderListContext() const {
     // Closed scenes must be reconsidered when the project's tier caps, effect switches
     // or thermal response change, even if neither the scene nor a script was edited.
     text += getDeviceSettings().toJson() + '\n';
+    // a terrain's variants are one per tier the build ships: the project's Terrain Quality per
+    // platform, Ship All Tiers, the running export's platforms and the open scenes' terrains
+    text += std::to_string(getShippedTerrainTiers()) + '\n';
 
     // the prefabs every scene can spawn start from these (collectAllPrefabs, which reads their files)
     std::vector<std::string> prefabs;
