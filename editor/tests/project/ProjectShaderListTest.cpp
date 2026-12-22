@@ -11,11 +11,15 @@
 #include "Out.h"
 #include "Project.h"
 #include "Scene.h"
+#include "Stream.h"
+#include "component/TerrainComponent.h"
 #include "device/DeviceSettings.h"
+#include "object/Terrain.h"
 #include "pool/ShaderPool.h"
 #include "render/SceneRender.h"
 #include "render/SSAOVariants.h"
 #include "shader/ShaderBuildTypes.h"
+#include "terrain/TerrainQuality.h"
 
 #include "support/EditorTestSupport.h"
 #include "support/ExporterTestAccess.h"
@@ -182,6 +186,61 @@ TEST_F(ProjectShaderListPumped, ASceneAtATimeHashesEachFileOnce) {
             EXPECT_FALSE(other->shaderKeys.count(publish)) << other->name;
         }
     }
+}
+
+// A terrain's variants are one per tier the build ships (T3 R34): a closed scene's are read again
+// when the project's Terrain Quality or Ship All Tiers changes, not kept from the last read
+TEST_F(ProjectShaderList, AClosedTerrainFollowsTheShippedTiers) {
+    {
+        Scene source;
+        Terrain terrain(&source);
+        TerrainComponent& component = source.getComponent<TerrainComponent>(terrain.getEntity());
+        component.heightMap.setPath("height.png");
+        // more layers than the cap keeps: High's key is the one with the layer limit
+        component.limitLayersPerPixel = true;
+        component.surfaceLayers.resize(5);
+        YAML::Node scene = YAML::Load(sceneText(12, "Closed"));
+        scene["sceneType"] = "scene_3d";
+        scene["entities"].push_back(Stream::encodeEntity(terrain.getEntity(), &source));
+        projectShaderListWriteText(dir.path() / "Closed.scene", YAML::Dump(scene) + "\n");
+    }
+    // which tiers' terrain programs the closed scene's keys hold
+    const auto tiers = [this]() {
+        std::set<std::string> found;
+        for (ShaderKey key : closedScene()->shaderKeys) {
+            if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || ShaderPool::getCustomIdFromKey(key) == 0) continue;
+            const std::string name = ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key));
+            if (name.find("TERRAIN_QUALITY_LOW") != std::string::npos) found.insert("low");
+            if (name.find("TERRAIN_QUALITY_MEDIUM") != std::string::npos) found.insert("medium");
+            if (name.find("TERRAIN_LAYER_LIMIT") != std::string::npos) found.insert("high");
+        }
+        return found;
+    };
+    terraincore::TerrainQuality original[terraincore::TerrainQualitySettings::PLATFORM_COUNT];
+    for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
+        original[platform] = project.getTerrainQualityTier(platform);
+        project.setTerrainQualityTier(platform, terraincore::TerrainQuality::HIGH);
+    }
+
+    ASSERT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
+    EXPECT_EQ(tiers(), (std::set<std::string>{"high"})) << "every platform at High";
+
+    for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
+        project.setTerrainQualityTier(platform, terraincore::TerrainQuality::LOW);
+    }
+    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u) << "the tiers changed";
+    EXPECT_EQ(tiers(), (std::set<std::string>{"low"})) << "every platform at Low";
+    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 0u);
+
+    project.setShipAllTerrainTiers(true);
+    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u) << "Ship All Tiers";
+    EXPECT_EQ(tiers(), (std::set<std::string>{"high", "medium", "low"}));
+
+    project.setShipAllTerrainTiers(false);
+    for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
+        project.setTerrainQualityTier(platform, original[platform]);
+    }
+    EXPECT_EQ(closedScene()->scene, nullptr);
 }
 
 TEST_F(ProjectShaderList, WhatTheKeysAlsoReadCountsAsAChange) {
