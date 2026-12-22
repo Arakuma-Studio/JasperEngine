@@ -621,23 +621,29 @@ TEST_F(ProjectCookSliceTest, ADecodeThatThrowsHalfWayFreesTheProbe) {
     const OneNodeAStep budget;
     FarDecodes decodes;
     bool armed = false;
+    bool checked = false;
     size_t deletedBefore = 0;
+    size_t recordsAfterThrow = 0;
+    std::vector<uint32_t> probesFreed;
     runPass(decodes, [&]() {
+        if (armed && !checked && host.throwsLeft == 0) {
+            // right after the step that threw, before another scene's probe comes and goes
+            checked = true;
+            recordsAfterThrow = probeRecords("prefabs/Enemy.prefab");
+            for (size_t i = deletedBefore; i < host.deleted.size(); i++) {
+                if (!project->getScene(host.deleted[i])) probesFreed.push_back(host.deleted[i]);
+            }
+        }
         if (armed || !halfWay(decodes)) return;
         armed = true;
         EXPECT_GT(probeRecords("prefabs/Enemy.prefab"), 0u);
         deletedBefore = host.deleted.size();
         host.throwsLeft = 1;
     });
-    ASSERT_TRUE(armed);
-    EXPECT_EQ(host.throwsLeft, 0) << "the next node's decode threw";
+    ASSERT_TRUE(checked) << "the next node's decode threw";
+    EXPECT_EQ(probesFreed.size(), 1u) << "the probe's Scene is freed at the throw";
+    EXPECT_EQ(recordsAfterThrow, 0u) << "its instance records go at the throw";
     EXPECT_FALSE(project->getCookProgress().active) << "the pass goes on to its end";
-    std::vector<uint32_t> probes;
-    for (size_t i = deletedBefore; i < host.deleted.size(); i++) {
-        if (!project->getScene(host.deleted[i])) probes.push_back(host.deleted[i]);
-    }
-    EXPECT_FALSE(probes.empty()) << "the probe's Scene is freed";
-    EXPECT_EQ(probeRecords("prefabs/Enemy.prefab"), 0u) << "its instance records go";
     EXPECT_EQ(decodes.count(200), 0u) << "Level2's decode stopped at the throw";
     EXPECT_FALSE(exists(".jasperengine/cooked/scenes/2.jscn")) << "Level2 left uncooked";
     EXPECT_TRUE(exists(".jasperengine/cooked/scenes/3.jscn")) << "the pass went on to Level3";
