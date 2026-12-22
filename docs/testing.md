@@ -111,7 +111,8 @@ loaded a model in the background while that file exists, so what else loads the 
 `JASPER_TEST_MCP_LOG_MAX_BYTES=<bytes>` lowers the MCP call log's 16 MB rotation size (`test_call_log` in `tools/mcp/tests/test_protocol.py`).
 `JASPER_TEST_MATERIAL_THUMBNAIL_STUCK=<project-relative file>` keeps a material thumbnail loading while that file exists (`test_material_thumbnail.py`).
 `JASPER_TEST_THUMBNAIL_COMMIT_HOLD_FILE=<path>` holds a model thumbnail's worker with its preview's GPU objects queued and not
-committed while that file exists, up to 60 s, after removing `<path>.armed` (`test_model_texture_bind.py`).
+committed while that file exists, up to 60 s, after removing `<path>.armed`; with `<path>.cancel` it holds until a cancel of the
+thumbnail work begins, then commits twice, as a step whose warmup committed first does (`test_model_texture_bind.py`).
 `JASPER_TEST_JOB_HOLD=<project-relative file>` keeps a VAT bake, a texture synthesis and a sprite atlas build from finishing while that file exists, so a test cancels one or outlasts a timeout on any machine (`test_bake_vertex_animation.py`, `test_synthesize_texture_tool.py`, `test_sprite_atlas.py`).
 `JASPER_TEST_TRANSITION_TWIN_SKEW=<coverage>` shifts the CPU evaluation a transition capture's `transition_edges` compares the frames with, for the lint's red path (`tools/mcp/tests/test_contact_sheet.py`).
 `JASPER_TEST_STAGING_HOLD=<path>` holds a Project Hub import or template copy with part of its files in

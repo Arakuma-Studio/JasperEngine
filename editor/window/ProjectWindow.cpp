@@ -152,6 +152,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <functional>
 #include <thread>
 #include <chrono>
 #include <mutex>
@@ -947,8 +948,11 @@ namespace {
 
     // A model thumbnail's worker keeps its load scope open, the preview's GPU objects queued and not
     // committed, while the file JASPER_TEST_THUMBNAIL_COMMIT_HOLD_FILE names exists; it removes
-    // "<file>.armed" once it holds (test_model_texture_bind.py), and goes on after 60 s
-    void holdModelThumbnailCommitForTest() {
+    // "<file>.armed" once it holds (test_model_texture_bind.py), and goes on after 60 s. With
+    // "<file>.cancel" it holds until a cancel of the thumbnail work begins instead, then commits once
+    // more before its scope's own commit, as a step whose warmup committed a batch first does: that
+    // second commit waits for the main thread to run the first
+    void holdModelThumbnailCommitForTest(const std::function<bool()>& cancelBegun) {
         static const char* const hold = std::getenv("JASPER_TEST_THUMBNAIL_COMMIT_HOLD_FILE");
         if (!hold || !*hold)
             return;
@@ -956,10 +960,13 @@ namespace {
         const fs::path file = editor::FileUtils::pathFromUtf8(hold);
         if (!fs::exists(file, ec))
             return;
+        const bool untilCancel = fs::exists(editor::FileUtils::pathFromUtf8(std::string(hold) + ".cancel"), ec);
         fs::remove(editor::FileUtils::pathFromUtf8(std::string(hold) + ".armed"), ec);
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-        while (fs::exists(file, ec) && std::chrono::steady_clock::now() < deadline)
+        while (fs::exists(file, ec) && !(untilCancel && cancelBegun()) && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        if (untilCancel)
+            Engine::commitThreadQueue();
     }
 
 }
@@ -4356,7 +4363,10 @@ void editor::ProjectWindow::thumbnailStep() {
                         // the scene's load queues its GPU objects, which read the preview's pixels
                         Engine::executeSceneOnce(modelRender.getScene());
                     }
-                    holdModelThumbnailCommitForTest();
+                    holdModelThumbnailCommitForTest([this]() {
+                        std::lock_guard<std::mutex> lock(thumbnailMutex);
+                        return thumbnailWorkSuspended;
+                    });
                 }
                 if (modelLoaded) {
                     // published once the scope's end committed the queue: a frame may have drawn the
