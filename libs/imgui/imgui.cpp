@@ -12834,7 +12834,10 @@ void ImGui::SetTooltipV(const char* fmt, va_list args)
 {
     if (!BeginTooltipEx(ImGuiTooltipFlags_OverridePrevious, ImGuiWindowFlags_None))
         return;
+    // [JasperEngine patch] a long tooltip wraps at a readable measure, within the screen, instead of running off it
+    PushTextWrapPos(ImMin(GetFontSize() * 36.0f, GetMainViewport()->WorkSize.x - GetFontSize() * 2.0f));
     TextV(fmt, args);
+    PopTextWrapPos();
     EndTooltip();
 }
 

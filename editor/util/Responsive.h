@@ -162,7 +162,8 @@ namespace jasperengine::editor::responsive {
     // The height of a dialog's last row (a separator and its buttons): BeginChild("##body", {0, -h})
     float dialogFooterHeight(int rows = 1);
     // The dialog's buttons at the right end of the row, wrapping when they do not fit; the index of the
-    // pressed one, or -1. The last is the one Escape stands for, as in Unity (OK, Cancel)
+    // pressed one, or -1; agents answer them too (EditorModal::button, each one's choice is its label's
+    // EditorModal::choiceOf). The last is the one Escape stands for, as in Unity (OK, Cancel)
     int dialogButtons(std::initializer_list<const char*> labels, int disabledIndex = -1, const char* disabledReason = nullptr);
 
     // Keeps every floating window of the main screen reachable: one larger than it shrinks, one past

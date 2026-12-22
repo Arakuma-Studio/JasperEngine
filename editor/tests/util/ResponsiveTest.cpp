@@ -149,6 +149,26 @@ TEST(Responsive, ATallDialogDoesNotHangOffTheBottom) {
     EXPECT_LE(pos.y + size.y, 800.0f);
 }
 
+TEST(Responsive, ALongTooltipWrapsOnTheScreen) {
+    PanelContext ui;
+    float width = 0.0f, height = 0.0f;
+    const std::string text(800, 'a');
+    std::string words;
+    for (size_t i = 0; i < text.size(); i++) words += i % 6 == 5 ? ' ' : text[i];
+    for (int i = 0; i < 3; i++) {
+        ImGui::NewFrame();
+        ImGui::SetTooltip("%s", words.c_str());
+        if (ImGui::BeginTooltip()) {
+            width = ImGui::GetWindowSize().x;
+            height = ImGui::GetWindowSize().y;
+            ImGui::EndTooltip();
+        }
+        ImGui::Render();
+    }
+    EXPECT_GT(height, ImGui::GetFontSize() * 3.0f);
+    EXPECT_LT(width, ImGui::GetFontSize() * 40.0f);
+}
+
 TEST(Responsive, NothingIsCutInANarrowPanel) {
     PanelContext ui;
     float share = 0.4f;

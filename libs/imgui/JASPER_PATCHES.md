@@ -48,3 +48,9 @@ does not show it. `imgui.cpp`, `RenderTextClippedEx()`: with `IMGUI_ENABLE_TEST_
 `TestEngineHookItems` set, a text wider than its clip box calls `ImGuiTestEngineHook_TextCut`
 (`editor/util/UiItemLocator.cpp` hands it to `editor/util/UiLayoutAudit.h`). Declared in `imgui.cpp`.
 `UiLayoutAudit.AValueCutByItsBoxIsFound` fails without it.
+
+## Long tooltips wrap
+
+`imgui.cpp`, `SetTooltipV()` (so `SetTooltip` and `SetItemTooltip` too): the text wraps at 36 ems, less
+on a screen narrower than that; it ran off the screen on one line.
+`Responsive.ALongTooltipWrapsOnTheScreen` fails without it.

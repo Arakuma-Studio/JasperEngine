@@ -5,6 +5,7 @@
 #include "TextFit.h"
 
 #include "Theme.h"
+#include "window/EditorModal.h"
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -287,8 +288,13 @@ int responsive::dialogButtons(std::initializer_list<const char*> labels, int dis
     for (const char* label : labels) {
         if (i && oneRow) ImGui::SameLine();
         ImGui::BeginDisabled(i == disabledIndex);
-        if (textfit::button(label, ImVec2(oneRow ? width : room, 0.0f))) pressed = i;
+        const float buttonWidth = oneRow ? width : room;
+        bool cut = false;
+        const std::string shown = textfit::line(label, buttonWidth - 2.0f * ImGui::GetStyle().FramePadding.x, &cut);
+        // through EditorModal: an agent's respond_dialog sees and presses the same buttons
+        if (EditorModal::button(cut ? (shown + "###" + label).c_str() : label, EditorModal::choiceOf(label).c_str(), ImVec2(buttonWidth, 0.0f))) pressed = i;
         ImGui::EndDisabled();
+        if (cut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", label);
         if (i == disabledIndex && disabledReason && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", disabledReason);
         i++;
     }
