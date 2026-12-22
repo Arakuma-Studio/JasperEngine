@@ -356,9 +356,6 @@ namespace {
             ASSERT_NE(level.find(list), std::string::npos);
             level.insert(level.find(list) + list.size(), farCollider(1903, 300) + spareInstance(1904));
             dir.write("Level2.scene", level + farCollider(1901, 100) + farCollider(1902, 200));
-            // (Main Scene, open, holds one too: Spare stays loaded when a probe drops its instances, as a
-            // prefab something keeps changing is; Level3 was copied before)
-            dir.write("Main Scene.scene", dir.read("Main Scene.scene") + spareInstance(1905));
         }
 
         // a pass's steps until it ends; `between` after each one (bounded, as finishPass)
@@ -396,6 +393,13 @@ namespace {
         // Enemy instance built
         static bool halfWay(const FarDecodes& decodes) {
             return decodes.count(100) == 1 && decodes.count(200) == 0;
+        }
+
+        // Spare kept loaded when a probe drops its instances, as a prefab something keeps changing is
+        // (a standalone prefab: loaded with the project, built without a scene instance)
+        void keepSpareLoaded() {
+            project->setStandalonePrefabs({"prefabs/Spare.prefab"});
+            ASSERT_NE(project->getPrefab("prefabs/Spare.prefab"), nullptr);
         }
 
         // Spare's Hub moved in the asset itself, as a script or an animated preview would (the
@@ -511,25 +515,26 @@ TEST_F(ProjectCookSliceTest, AnotherSceneSavedBetweenStepsLeavesTheDecode) {
 TEST_F(ProjectCookSliceTest, APrefabChangingEveryStepHoldsItsSceneWhileTheOthersCook) {
     std::error_code ec;
     fs::remove_all(abs(".jasperengine/cooked"), ec);
+    keepSpareLoaded();
     const OneNodeAStep budget;
     FarDecodes decodes;
+    // at least this many steps, and until Level3 is cooked (its file read on a job: a step count
+    // alone may pass before the read ends)
     constexpr int changingSteps = 100;
     int changes = 0;
+    bool changing = true;
     size_t startsWhileChanging = 0;
-    bool level3WhileChanging = false;
     runPass(decodes, [&]() {
-        // from once Level2's decode holds Spare, after every step for changingSteps steps
-        if (changes == 0 && probeRecords("prefabs/Spare.prefab") == 0) return;
-        if (changes == changingSteps) return;
+        // from once Level2's decode holds Spare, after every step
+        if (!changing || (changes == 0 && probeRecords("prefabs/Spare.prefab") == 0)) return;
         changeSpare(++changes);
-        if (changes == changingSteps) {
+        if (changes >= changingSteps && exists(".jasperengine/cooked/scenes/3.jscn")) {
+            changing = false;
             startsWhileChanging = decodes.count(300);
-            level3WhileChanging = exists(".jasperengine/cooked/scenes/3.jscn");
         }
     });
-    ASSERT_EQ(changes, changingSteps) << "the pass ran Level2 a node a step";
+    ASSERT_FALSE(changing) << "Level3 cooked while Spare kept changing, Level2 held: " << changes << " changes";
     EXPECT_EQ(startsWhileChanging, 1u) << "no decode of Level2 started while Spare kept changing";
-    EXPECT_TRUE(level3WhileChanging) << "Level3 cooked while Level2 was held";
     EXPECT_FALSE(project->getCookProgress().active) << "the pass ends once the changes stop";
     EXPECT_EQ(decodes.count(300), 2u) << "Level2 decoded again once, after the changes";
     EXPECT_EQ(decodes.count(100), 1u);
@@ -547,6 +552,7 @@ TEST_F(ProjectCookSliceTest, APrefabChangingEveryStepHoldsItsSceneWhileTheOthers
 TEST_F(ProjectCookSliceTest, WhileASceneIsHeldTheScriptBuildCooksItWithThePrefabAsItIs) {
     std::error_code ec;
     fs::remove_all(abs(".jasperengine/cooked"), ec);
+    keepSpareLoaded();
     const std::string unchanged = scriptBuildFiles().at("scenes/2.jscn");
     fs::remove_all(abs(".jasperengine/cooked"), ec);
     const OneNodeAStep budget;
@@ -573,6 +579,7 @@ TEST_F(ProjectCookSliceTest, WhileASceneIsHeldTheScriptBuildCooksItWithThePrefab
 TEST_F(ProjectCookSliceTest, ACancelWhileASceneIsHeldEndsThePass) {
     std::error_code ec;
     fs::remove_all(abs(".jasperengine/cooked"), ec);
+    keepSpareLoaded();
     const OneNodeAStep budget;
     FarDecodes decodes;
     int changes = 0;
