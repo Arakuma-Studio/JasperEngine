@@ -795,11 +795,13 @@ TextureRender* Texture::findRender(TextureRender* fallBackTexture, bool deferAst
     // a runtime reader keeps the pixels (keepCpuData), and Read/Write does (Lua getData, the pixel
     // calls), as Unity's does; and another Texture of the id that reads them on the CPU does (a
     // spot mask's atlas behind a material's GPU-only use): one release here would make it load
-    // again, and that load's replacement would be uploaded and released here again
+    // again, and that load's replacement would be uploaded and released here again. An upload another
+    // thread queued of the same pixels (a Texture of this id under Engine::AsyncThreadScope, committed
+    // or not) reads them when the queue runs it: they go after that, here at once when nothing waits
     if (render && releaseDataAfterLoad && !keepCpuData && data && !(data->at(0).getFlags() & TEXTURE_FLAG_CPU_READABLE) &&
             !TextureDataPool::isCpuRead(id)){
         for (int f = 0; f < numFaces; f++){
-            SystemRender::scheduleCleanup(cleanupTextureFace, new TextureFaceCleanup{data, (size_t)f, id});
+            SystemRender::scheduleCleanupAfterQueue(cleanupTextureFace, new TextureFaceCleanup{data, (size_t)f, id});
         }
     }
 
