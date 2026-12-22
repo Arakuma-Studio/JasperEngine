@@ -221,7 +221,7 @@ TEST(TerrainWorldResidency, IsAreaLoadedNoAlloc){
     for (auto& area : areas) area = {coordinate(random), coordinate(random), radii(random)};
     bool answers[1000];
     {
-        testsupport::AllocationCountScope allocations;
+        testsupport::ThreadAllocationCount allocations;
         for (size_t i = 0; i < areas.size(); i++) answers[i] = runtime->isAreaLoaded(areas[i][0], areas[i][1], areas[i][2]);
         EXPECT_EQ(allocations.count(), 0u);
     }

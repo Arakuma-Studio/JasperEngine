@@ -200,7 +200,7 @@ TEST(ObjectPoolTests, SteadyCreateDestroyAllocatesNothingAfterWarmup){
     objects.clear();
     if (!testsupport::countsAllocations())
         GTEST_SKIP() << "this platform's test binary cannot count allocations";
-    const testsupport::AllocationCountScope counting;
+    const testsupport::ThreadAllocationCount counting;
     for (int round = 0; round < 100; round++){
         for (int i = 0; i < 1000; i++)
             objects.push_back(pool.create(i));
@@ -301,7 +301,7 @@ TEST(RangeAllocatorTests, FreeAfterReclaim){
     // release is allocation-free
     if (!testsupport::countsAllocations())
         GTEST_SKIP() << "this platform's test binary cannot count allocations";
-    const testsupport::AllocationCountScope counting;
+    const testsupport::ThreadAllocationCount counting;
     ranges.freeAfter(b, 9);
     ranges.reclaimThrough(9);
     EXPECT_EQ(counting.count(), 0u);
