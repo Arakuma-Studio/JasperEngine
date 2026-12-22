@@ -1819,7 +1819,8 @@ namespace jasperengine::editor{
         // Its file holds it now: not modified, stamped (savedAt), and its history learns it
         // (CommandHistory::markSaved, on the main thread): an undo of a step in the file leaves it
         // modified
-        void markSceneSaved(SceneProject* sceneProject);
+        // savedAt: the save's stamp, taken when its text was made (0: now)
+        void markSceneSaved(SceneProject* sceneProject, uint64_t savedAt = 0);
         bool saveSceneForPlayStartup(SceneProject* sceneProject);
         bool writeSceneToPath(uint32_t sceneId, const std::filesystem::path& path, bool stopTransientPreviews = true,
                 DegradedSavePolicy policy = DegradedSavePolicy::Refuse, SaveResult* outcome = nullptr);

@@ -20,6 +20,7 @@
 #include "log/LogSinks.h"
 #include "log/Logger.h"
 #include "player/PlayerConfig.h"
+#include "SceneBackup.h"
 #include "serialization/CookedScene.h"
 #include "support/QueuedEditorHost.h"
 #include "util/ParticleMigrationReport.h"
@@ -32,6 +33,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -368,10 +370,19 @@ namespace {
     // undoes it, as a drop from the Project window and Ctrl+Z do, until the save has ended
     class SceneSaveWhileEditingTest : public FileOpsProjectTest {
     protected:
-        // the alerts a person would see
+        // the alerts a person would see; throwsLeft: the next checks of the thread throw, as
+        // any step of a save may
         struct AlertingHost : QueuedEditorHost {
             std::vector<std::string> alerts;
+            mutable int throwsLeft = 0;
             void registerAlert(std::string, std::string message) override { alerts.push_back(std::move(message)); }
+            bool isMainThread() const override {
+                if (throwsLeft > 0) {
+                    throwsLeft--;
+                    throw std::runtime_error("a step of the save failed");
+                }
+                return QueuedEditorHost::isMainThread();
+            }
         };
         AlertingHost host;
 
@@ -495,6 +506,72 @@ TEST_F(SceneSaveWhileEditingTest, ASaveThatCannotMakeTheFileSaysSoAndWritesNothi
     ASSERT_EQ(host.alerts.size(), 1u);
     EXPECT_NE(host.alerts[0].find("Couldn't save"), std::string::npos) << host.alerts[0];
     EXPECT_EQ(project->getScene(id)->playState, ScenePlayState::STOPPED) << "it can be saved again";
+}
+
+// A save step that throws before the file is made (here the save of the scene's changed prefab)
+// is told, and the scene is left to save again. Red before: the exception left the scene saving
+// for good, so every edit, Play and the exit waited for a save that had ended
+TEST_F(SceneSaveWhileEditingTest, AThrowWhileTheSaveMakesTheFileLeavesTheSceneToSaveAgain) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    const std::string before = text("Main Scene.scene");
+    Prefab* enemy = project->getPrefab("prefabs/Enemy.prefab");
+    ASSERT_NE(enemy, nullptr);
+    enemy->isModified = true;
+    saved->isModified = true;
+
+    HostScope scope(host);
+    host.throwsLeft = 1;
+    auto failed = std::make_shared<std::pair<bool, bool>>(false, true);
+    EXPECT_NO_THROW(project->saveSceneToPathAsync(id, saved->filepath, [failed](bool success) { *failed = {true, success}; }));
+    host.throwsLeft = 0;
+    ASSERT_TRUE(host.runUntil(failed->first)) << "the save ended";
+    EXPECT_FALSE(failed->second);
+    EXPECT_EQ(project->getScene(id)->playState, ScenePlayState::STOPPED);
+    EXPECT_TRUE(project->getScene(id)->isModified);
+    EXPECT_EQ(text("Main Scene.scene"), before);
+    ASSERT_EQ(host.alerts.size(), 1u);
+    EXPECT_NE(host.alerts[0].find("a step of the save failed"), std::string::npos) << host.alerts[0];
+
+    auto again = std::make_shared<std::pair<bool, bool>>(false, false);
+    project->saveSceneToPathAsync(id, saved->filepath, [again](bool success) { *again = {true, success}; });
+    ASSERT_TRUE(host.runUntil(again->first)) << "the next save ended";
+    EXPECT_TRUE(again->second);
+    EXPECT_FALSE(project->getScene(id)->isModified);
+}
+
+// A change made while the file is written without the history (a light bake ending, a sculpt
+// stroke) is not in the file: the scene stays modified and keeps its backup. Red before: the end of
+// the save marked it saved and deleted the backup
+TEST_F(SceneSaveWhileEditingTest, AChangeWhileTheFileIsWrittenStaysUnsavedWithItsBackup) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    ASSERT_FALSE(saved->entities.empty());
+    const uint32_t id = saved->id;
+    const fs::path backup = SceneBackups::backupPath(project->getProjectPath(), BackupKind::Scene, saved->filepath);
+    ASSERT_TRUE(SceneBackups::write(project->getProjectPath(), BackupKind::Scene, saved->filepath, id, "an earlier backup\n", "", 1));
+    ASSERT_TRUE(fs::exists(backup));
+    saved->isModified = true;
+
+    HostScope scope(host);
+    std::promise<void> release;
+    std::shared_future<void> released = release.get_future().share();
+    auto earlier = jobs::system().ioWriteChannel().submit([released]() { released.wait(); });
+    auto result = std::make_shared<std::pair<bool, bool>>(false, false);
+    project->saveSceneToPathAsync(id, saved->filepath, [result](bool success) { *result = {true, success}; });
+    // what a bake's end does to the scene it baked
+    saved->scene->setEntityName(saved->entities.front(), "Renamed while saving");
+    saved->isModified = true;
+    release.set_value();
+    earlier.wait();
+    ASSERT_TRUE(host.runUntil(result->first)) << "the save ended";
+    EXPECT_TRUE(result->second);
+    EXPECT_EQ(text("Main Scene.scene").find("Renamed while saving"), std::string::npos);
+    EXPECT_TRUE(project->getScene(id)->isModified) << "the change is not in the file";
+    EXPECT_TRUE(fs::exists(backup)) << "the backup still protects it";
 }
 
 }  // namespace ProjectCookCacheTest_cpp
