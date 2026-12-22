@@ -687,6 +687,7 @@ namespace jasperengine::editor{
         std::vector<std::string> pendingScenes;   // not read yet (their names): their keys are the last known
         std::vector<UnreadableScene> unreadableScenes;
         size_t scenesRead = 0;
+        size_t filesHashed = 0;                   // closed scene files hashed to tell whether they changed
         bool complete() const { return pendingScenes.empty(); }
     };
 
@@ -1372,6 +1373,10 @@ namespace jasperengine::editor{
         // A scene file that did not read as a scene, not read again until its stamp changes
         struct ShaderListFailure { std::int64_t writeTime = 0; std::uintmax_t size = 0; std::string error; };
         std::map<std::string, ShaderListFailure> shaderListFailures;
+        // A closed scene file's hash at a stamp, kept until its read stores it in the cache: a list
+        // that reads a scene at a time (Play's start) would otherwise hash every unread file each time
+        struct ShaderListHash { std::int64_t writeTime = 0; std::uintmax_t size = 0; std::string sha1; };
+        std::map<std::string, ShaderListHash> shaderListHashes;
 
         std::vector<SceneProject> scenes;
 
