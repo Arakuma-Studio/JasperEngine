@@ -5043,16 +5043,24 @@ editor::SceneProject* editor::Project::createRuntimeCloneFromNode(const ScenePro
     runtime->needUpdateRender = false;
     runtime->filepath = source->filepath;
 
-    Stream::decodeSceneProject(runtime.get(), sceneNode, true);
-    // the file's id differs if loading replaced a duplicate
-    runtime->id = source->id;
-    runtime->defaultCamera = createDefaultCamera(runtime->sceneType, runtime->scene);
-    Stream::decodeSceneProjectEntities(playSnapshot ? nullptr : this, runtime.get(), sceneNode);
-    // clip references written before a rename point at the file by GUID (the database is only
-    // read). On the main thread: the decode above builds the prefab instances in the project's
-    // prefab registry (importPrefab)
-    resolveRegistryClipRefs(runtime->scene, false);
-    pauseEngineScene(runtime->scene, true);
+    try {
+        Stream::decodeSceneProject(runtime.get(), sceneNode, true);
+        // the file's id differs if loading replaced a duplicate
+        runtime->id = source->id;
+        runtime->defaultCamera = createDefaultCamera(runtime->sceneType, runtime->scene);
+        Stream::decodeSceneProjectEntities(playSnapshot ? nullptr : this, runtime.get(), sceneNode);
+        // clip references written before a rename point at the file by GUID (the database is only
+        // read). On the main thread: the decode above builds the prefab instances in the project's
+        // prefab registry (importPrefab)
+        resolveRegistryClipRefs(runtime->scene, false);
+        pauseEngineScene(runtime->scene, true);
+    } catch (...) {
+        // the SceneProject does not own its Scene: what the decode made goes with it (its prefab
+        // instance records stay the caller's, as on a release)
+        runtime->id = source->id;
+        deleteSceneProject(runtime.get());
+        throw;
+    }
 
     return runtime.release();
 }

@@ -731,11 +731,16 @@ PixelArtCheckInput inputFromProject(Project& project, const Scope& scope, std::v
         SceneProject* probe = probeOf();
         if (!probe)
             return std::nullopt;
+        // released on every exit: a collector that throws left the probe and its prefab records
+        struct ProbeRelease {
+            Project& project;
+            SceneProject* probe;
+            ~ProbeRelease() { project.releaseSceneProbe(probe); }
+        } release{project, probe};
         probe->name = name;
         SceneFacts facts = extractFacts(project, *probe, Scope());
         // the variants need the probe's scene: collected now, whether or not it turns out pixel art
         collectVariants(project, *probe, facts);
-        project.releaseSceneProbe(probe);
         reads().scenesDecoded++;
         cache.scenes[key] = {stamp, facts};
         return facts;
