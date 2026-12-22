@@ -170,12 +170,17 @@ namespace {
         }
     }
 
+    bool scrollsSideways(const ImGuiWindow& window) {
+        return window.ScrollbarX || (window.Flags & ImGuiWindowFlags_HorizontalScrollbar) != 0;
+    }
+
     // A glyph past its clip rectangle: ImFont::RenderText keeps the glyph a clip edge crosses (and
     // drops the ones wholly outside), so a text the box cuts leaves one there. Sideways it is
     // always cut; at the bottom only when the box is not a window that scrolls to the rest.
     void addClippedGlyphs(const std::vector<AuditGlyph>& glyphs, const char* window, std::vector<UiLayoutAudit::Finding>& out) {
         ImGuiWindow* owner = window ? ImGui::FindWindowByName(window) : nullptr;
-        const bool scrollsX = owner && (owner->ScrollbarX || owner->ScrollMax.x > 0.0f);
+        // ScrollMax.x grows with the content in every window; only these can scroll to it
+        const bool scrollsX = owner && scrollsSideways(*owner);
         std::vector<ImRect> runs;
         for (const AuditGlyph& g : glyphs) {
             if (glyphArea(g.visible) <= 0.0f) continue;
@@ -260,6 +265,49 @@ void UiLayoutAudit::itemInfo(ImGuiContext& context, unsigned int id, const char*
                             rect.Max.x, rect.Max.y});
 }
 
+void UiLayoutAudit::itemAdded(ImGuiContext& context, unsigned int id, const ImRect& rect) {
+    LayoutAuditState& audit = layoutAuditState();
+    ImGuiWindow* window = context.CurrentWindow;
+    if (!audit.recording || !window || id == window->ID || window->SkipItems || window->Hidden) return;
+    // auto-sized windows grow to their widgets; a title bar's and a scrollbar's buttons are ImGui's own
+    if ((window->Flags & ImGuiWindowFlags_AlwaysAutoResize) || window->DC.NavLayerCurrent != ImGuiNavLayer_Main || window->IDStack.Size == 0) return;
+    // a canvas (a graph, a timeline, an image) draws wherever it likes: widgets are a row high
+    if (rect.GetHeight() > 2.0f * ImGui::GetFrameHeightWithSpacing() || rect.GetWidth() <= 0.0f) return;
+    if (rect.Max.y <= window->ClipRect.Min.y || rect.Min.y >= window->ClipRect.Max.y) return;
+    float edge = window->InnerRect.Max.x;
+    if (const ImGuiTable* table = context.CurrentTable; table && table->InnerWindow == window && table->CurrentColumn >= 0) {
+        const ImGuiTableColumn& column = table->Columns[table->CurrentColumn];
+        // a row's selectable spans the columns; a header is not a widget
+        if (rect.GetWidth() > column.MaxX - column.MinX + 1.0f && rect.Min.x <= table->WorkRect.Min.x + 1.0f) return;
+        edge = column.MaxX;
+    } else if (scrollsSideways(*window)) {
+        return;
+    }
+    if (rect.Max.x <= edge + 1.5f) return;
+    audit.labels.push_back({"outside", window->Name, "", rect.Min.x, rect.Min.y, rect.Max.x, rect.Max.y});
+}
+
+void UiLayoutAudit::textCut(ImGuiContext& context, const char* text, const char* textEnd, const ImRect& box) {
+    LayoutAuditState& audit = layoutAuditState();
+    ImGuiWindow* window = context.CurrentWindow;
+    if (!audit.recording || !window || window->Hidden || !window->ClipRect.Overlaps(box)) return;
+    audit.labels.push_back({"cut", window->Name, std::string(text, textEnd ? (size_t)(textEnd - text) : std::strlen(text)), box.Min.x, box.Min.y, box.Max.x, box.Max.y});
+}
+
+std::vector<UiLayoutAudit::Finding> UiLayoutAudit::offscreenWindows() {
+    std::vector<Finding> out;
+    const ImGuiContext* context = ImGui::GetCurrentContext();
+    if (!context) return out;
+    for (const ImGuiWindow* window : context->Windows) {
+        if (!window->WasActive || window->Hidden || !window->Viewport || (window->Flags & ImGuiWindowFlags_ChildWindow) || window->DockIsActive) continue;
+        const ImRect screen = window->Viewport->GetMainRect();
+        const ImRect rect = window->Rect();
+        if (rect.Min.x >= screen.Min.x - 1.0f && rect.Min.y >= screen.Min.y - 1.0f && rect.Max.x <= screen.Max.x + 1.0f && rect.Max.y <= screen.Max.y + 1.0f) continue;
+        out.push_back({"offscreen", window->Name, "", rect.Min.x, rect.Min.y, rect.Max.x, rect.Max.y});
+    }
+    return out;
+}
+
 std::vector<UiLayoutAudit::Finding> UiLayoutAudit::takeLabelFindings() {
     std::vector<Finding> labels;
     labels.swap(layoutAuditState().labels);
@@ -277,6 +325,8 @@ void UiLayoutAudit::flush() {
     setRecording(true);
     audit.frame++;
     std::vector<Finding> findings = takeLabelFindings();
+    const std::vector<Finding> offscreen = offscreenWindows();
+    findings.insert(findings.end(), offscreen.begin(), offscreen.end());
     const ImVec2 origin = ImGui::GetMainViewport()->Pos;
     for (ImGuiViewport* viewport : ImGui::GetPlatformIO().Viewports) {
         if (!viewport->DrawData || !viewport->DrawData->Valid) continue;

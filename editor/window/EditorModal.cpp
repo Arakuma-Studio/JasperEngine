@@ -212,6 +212,30 @@ namespace {
 
 }
 
+namespace {
+
+    // Every dialog fits its screen: one with more to show scrolls instead of putting its buttons past
+    // the edge. The caller's own limits hold as far as the screen allows.
+    void fitModalToScreen() {
+        ImGuiNextWindowData& next = ImGui::GetCurrentContext()->NextWindowData;
+        const ImVec2 screen = ImGui::GetMainViewport()->WorkSize;
+        const float margin = ImGui::GetFontSize();
+        const ImVec2 most(std::max(1.0f, screen.x - margin), std::max(1.0f, screen.y - margin));
+        ImRect limits(ImVec2(0.0f, 0.0f), most);
+        ImGuiSizeCallback callback = nullptr;
+        void* data = nullptr;
+        if (next.HasFlags & ImGuiNextWindowDataFlags_HasSizeConstraint) {
+            limits.Min = ImMin(next.SizeConstraintRect.Min, most);
+            limits.Max = ImMin(next.SizeConstraintRect.Max, most);
+            callback = next.SizeCallback;
+            data = next.SizeCallbackUserData;
+        }
+        ImGui::SetNextWindowSizeConstraints(limits.Min, limits.Max, callback, data);
+        if (next.HasFlags & ImGuiNextWindowDataFlags_HasSize) next.SizeVal = ImMin(next.SizeVal, most);
+    }
+
+}
+
 bool EditorModal::begin(const char* name, bool* p_open, ImGuiWindowFlags flags, Role role) {
     State& s = state();
     // An agent's cancel on a modal closed by its title bar: ImGui's own close path (Begin sees the
@@ -223,6 +247,7 @@ bool EditorModal::begin(const char* name, bool* p_open, ImGuiWindowFlags flags, 
             *p_open = false;
         }
     }
+    fitModalToScreen();
     if (!ImGui::BeginPopupModal(name, p_open, flags)) {
         return false;
     }
