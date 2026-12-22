@@ -356,8 +356,12 @@ struct CaptureJob {
         return waited >= SETTLE_WAIT_MS;
     }
 
-    // the waits' give-up rule (CaptureDeadline): checked each frame, a wait armed no longer than it
+    // the waits' give-up rule (CaptureDeadline): checked each editor frame (the deferred calls are
+    // polled once a frame; the engine's frame index also counts the previews' own frames), a wait
+    // armed no longer than it
     mcp::CaptureDeadline waits;
+    uint64_t frames = 0;
+    bool givesUp() { return waits.expired(nowMs(), ++frames); }
     static long long nowMs() {
         return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
     }
@@ -383,7 +387,7 @@ void waitForCapture(const CaptureJobPtr& job, std::function<bool()> ready, std::
     auto gaveUp = std::make_shared<bool>(false);
     job->call->waitUntil([job, ready = std::move(ready), gaveUp]() {
         if (ready()) return true;
-        *gaveUp = job->waits.expired(CaptureJob::nowMs(), Engine::getFrameIndex());
+        *gaveUp = job->givesUp();
         return *gaveUp;
     }, job->remainingMs(), [then = std::move(then), gaveUp](bool timedOut) { then(timedOut || *gaveUp); });
 }
@@ -976,7 +980,7 @@ void captureScene(const CaptureJobPtr& job) {
             job->checkSceneView = true;
             readFramebuffer(job, sc->sceneRender->getFramebuffer(), std::move(info));
         });
-    }, [job]() { return job->waits.expired(CaptureJob::nowMs(), Engine::getFrameIndex()); });
+    }, [job]() { return job->givesUp(); });
 }
 
 #if defined(SOKOL_GLCORE) || defined(SOKOL_GLES3)
@@ -1084,7 +1088,7 @@ void captureView(const CallPtr& call, const CaptureRequest& request, std::functi
     job->done = std::move(done);
     job->waits.limitMs = std::max(1000, request.timeoutMs);
     job->waits.explicitLimit = request.timeoutExplicit;
-    job->waits.start(CaptureJob::nowMs(), Engine::getFrameIndex());
+    job->waits.start(CaptureJob::nowMs(), 0);
     if (!call->ctx().project()) {
         job->fail("No project is open.");
         return;
