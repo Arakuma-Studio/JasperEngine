@@ -14,10 +14,17 @@ golden.
 JASPER_MESH_LOAD_HOLD_FILE holds the first load of the scene's meshes (of a model loaded in the
 background) while that file exists, so the preview comes between the scene's model load and its
 meshes' binding every time.
+
+The preview's own GPU objects are queued on the thumbnail strand and committed when its load scope
+ends, and a frame may draw the preview before that: the main thread freed the preview (its pixels)
+while their uploads still waited, and the next frame's upload read the freed pixels (SIGSEGV in
+sg_init_image, nightly 50961662537, test_meshes.py). JASPER_TEST_THUMBNAIL_COMMIT_HOLD_FILE holds
+the strand there while that file exists.
 """
 
 from __future__ import annotations
 
+import asyncio
 import math
 import shutil
 import sys
@@ -31,10 +38,13 @@ from harness import Editor
 sys.path.insert(0, str(Path(__file__).parent))
 from test_materials_pbr import (GOLDEN_DIR, GOLDEN_SIZE, all_ready, camera_at, model_meshes,  # noqa: E402
                                 framing, model_file, new_scene, shot, studio_sky, sun)
+from test_meshes import write_checker_png, write_checker_quad  # noqa: E402
 
 CI = True
 HOLD = Path(tempfile.gettempdir()) / f"jasper-mesh-hold-{uuid.uuid4().hex}"
-EDITOR = {"create": True, "name": "Model Texture Bind", "env": {"JASPER_MESH_LOAD_HOLD_FILE": str(HOLD)}}
+COMMIT_HOLD = Path(tempfile.gettempdir()) / f"jasper-thumbnail-commit-hold-{uuid.uuid4().hex}"
+EDITOR = {"create": True, "name": "Model Texture Bind",
+          "env": {"JASPER_MESH_LOAD_HOLD_FILE": str(HOLD), "JASPER_TEST_THUMBNAIL_COMMIT_HOLD_FILE": str(COMMIT_HOLD)}}
 TIMEOUT = 1800
 MODEL = "SpecularTest"
 # another model, whose thumbnail runs the thumbnail strand's render queue again: the cleanups a
@@ -134,3 +144,84 @@ async def test_a_many_node_models_thumbnail_is_drawn_with_no_error(ed: Editor):
         ed.check(not pngdiff.flat(pngdiff.decode(r.images[0][0])), f"the thumbnail of {name} shows the model")
     errors = [line for line in await ed.console_since("last", limit=1000) if line.get("level") == "error"]
     ed.check(not errors, f"errors: {errors[:3]}")
+
+
+async def test_a_thumbnail_frees_its_preview_after_the_uploads_it_queued(ed: Editor):
+    """A model with a texture, its thumbnail's strand held with the preview's GPU objects queued and not
+    committed, over frames that may draw the preview: the model's thumbnail is not written (its preview,
+    which the uploads read, is not freed). Released: the thumbnail comes, and the frames after it make
+    the uploads, on pixels that are still there."""
+    ed.require_tools("view_asset", "wait")
+    rel = "models/held/textured.gltf"
+    write_checker_png(ed.project / "models" / "held" / "checker.png")
+    write_checker_quad(ed.project / rel, albedo="checker.png")
+    await ed.console_since("last", limit=1000)  # (moves the cursor past what came before)
+    armed = Path(f"{COMMIT_HOLD}.armed")
+    COMMIT_HOLD.write_text("held")
+    armed.write_text("armed")
+    asked = None
+    try:
+        # answers with the model's own thumbnail once it is written, else "not ready" after 15 s
+        asked = asyncio.create_task(ed.call_raw("view_asset", {"path": rel}, timeout=300))
+        for _ in range(600):
+            if not armed.exists():
+                break
+            await ed.call("wait", frames=1)
+        ed.check(not armed.exists(), "the thumbnail strand reached the end of the preview's load scope")
+        # held until view_asset answers: with the thumbnail if the main thread freed the preview
+        # meanwhile, else "not ready" once its 15 s wait ends (the frame cap only guards a hang)
+        for _ in range(3000):
+            if asked.done():
+                break
+            await ed.call("wait", frames=1)
+        ed.check(asked.done(), "view_asset answered while the strand was held")
+        early = asked.result()
+    finally:
+        COMMIT_HOLD.unlink(missing_ok=True)
+        armed.unlink(missing_ok=True)
+        if asked:
+            await asked
+    # (released: the frames that make the uploads come before the verdict on the hold, so a read of
+    # freed pixels shows as itself, under AddressSanitizer or a heap check)
+    await make_thumbnail(ed, rel)
+    await ed.call("wait", frames=10)
+    ed.check(early.is_error and "was not ready" in early.text,
+             f"no thumbnail of {rel} while its preview's uploads waited uncommitted (its scene would have been freed): "
+             f"{early.text[:300]}")
+    errors = [line for line in await ed.console_since("last", limit=1000) if line.get("level") == "error"]
+    ed.check(not errors, f"errors: {errors[:3]}")
+
+
+async def test_a_project_switch_runs_the_queue_a_thumbnail_commit_waits_for(ed: Editor):
+    """#1437: a model thumbnail's strand held in its load scope until a project switch cancels the
+    thumbnail work, then committing twice (as a step whose warmup committed a batch first): the second
+    commit waits for the main thread to run the first, while the switch waited for the strand without
+    running the render queue, and neither moved. The switch runs the queue while it waits, and ends.
+    (Last in the file: the editor is in another project after it.)"""
+    ed.require_tools("view_asset", "create_project", "wait")
+    rel = "models/switch/textured.gltf"
+    write_checker_png(ed.project / "models" / "switch" / "checker.png")
+    write_checker_quad(ed.project / rel, albedo="checker.png")
+    armed = Path(f"{COMMIT_HOLD}.armed")
+    until_cancel = Path(f"{COMMIT_HOLD}.cancel")
+    COMMIT_HOLD.write_text("held")
+    armed.write_text("armed")
+    until_cancel.write_text("cancel")
+    try:
+        asked = asyncio.create_task(ed.call_raw("view_asset", {"path": rel}, timeout=300))
+        for _ in range(600):
+            if not armed.exists():
+                break
+            await ed.call("wait", frames=1)
+        ed.check(not armed.exists(), "the thumbnail strand reached the end of the preview's load scope")
+        other = ed.scratch.root / "switched-project"
+        # (bounded: without the fix the editor never answers, and the call times out)
+        switched = await ed.call_raw("create_project", {"path": str(other), "unsaved": "discard", "timeout_seconds": 60},
+                                     timeout=120)
+    finally:
+        COMMIT_HOLD.unlink(missing_ok=True)
+        armed.unlink(missing_ok=True)
+        until_cancel.unlink(missing_ok=True)
+    ed.check(not switched.is_error, f"the project switch ended: {switched.text[:300]}")
+    await asked
+    await ed.call("wait", frames=5)

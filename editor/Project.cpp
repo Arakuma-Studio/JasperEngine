@@ -5072,6 +5072,7 @@ editor::SceneProject* editor::Project::startRuntimeClone(const SceneProject* sou
         runtime->id = source->id;
         runtime->defaultCamera = createDefaultCamera(runtime->sceneType, runtime->scene);
     } catch (...) {
+        // the SceneProject does not own its Scene: what the decode made goes with it
         runtime->id = source->id;
         deleteSceneProject(runtime.get());
         throw;

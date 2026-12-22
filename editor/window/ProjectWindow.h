@@ -8,6 +8,7 @@
 #include "util/EntityPayload.h"
 #include "render/preview/ModelRender.h"
 #include "render/preview/PrefabRender.h"
+#include "render/preview/RetiredPreviews.h"
 #include "pose/PoseThumbnails.h"
 #include "render/preview/TitleArtPreviewRender.h"
 #include "organisation/SavedSearchRows.h"
@@ -396,7 +397,19 @@ namespace jasperengine::editor {
         fs::path pendingModelPath;
         bool hasPendingModelRender = false; // guarded by thumbnailMutex
         uint64_t pendingModelGeneration = 0; // guarded by thumbnailMutex
+        // the render queue's token once the preview's GPU objects were queued: its queued uploads read
+        // the preview's pixels, so its scene is freed only after the queue ran them
+        uint64_t pendingModelUploadToken = 0; // guarded by thumbnailMutex
         std::mutex modelRenderMutex;
+        // previews the worker leaves unpublished (a failed or thrown load), with the token after its
+        // scope committed what they queued: the main thread retires them
+        struct DroppedModelPreview {
+            std::unique_ptr<TakenModelScene> objects;
+            uint64_t uploadToken = 0;
+        };
+        std::vector<DroppedModelPreview> droppedModelPreviews; // guarded by thumbnailMutex
+        // previews dropped while their uploads may still wait; main thread
+        RetiredPreviews retiredModelPreviews;
 
         // Prefab thumbnails: rendered on the main thread (the instance is built from the
         // project's prefab data), one at a time, over a few frames
@@ -549,6 +562,10 @@ namespace jasperengine::editor {
 
         void queueThumbnailGeneration(const fs::path& filePath, FileType type, bool forceRegenerate = false);
         void thumbnailStep();
+        // worker: hands an unpublished preview to the main thread
+        void dropModelPreview();
+        // main thread: frees the dropped previews once the queue ran their uploads
+        void retireDroppedModelPreviews();
         void scheduleThumbnailStep();
         // state a thumbnail step waits on changed: wakes cancelThumbnailWork's wait, schedules a step
         void notifyThumbnailWork();

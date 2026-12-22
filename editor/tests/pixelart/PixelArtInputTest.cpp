@@ -36,6 +36,7 @@
 
 #include "support/PosixCompat.h"
 #include "support/EditorTestSupport.h"
+#include "support/QueuedEditorHost.h"
 
 #include <algorithm>
 #include <chrono>
@@ -43,6 +44,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -276,6 +278,39 @@ TEST_F(PixelArtInput, CollectorsAddALaterSpecsDrawables) {
     EXPECT_TRUE(added.hasTransform);
     EXPECT_TRUE(input.textures.count("sprites/batch.png")) << "its texture is a pixel-art texture of the scene";
     EXPECT_EQ(px::inputFromProject(*pixelArtInputProject(), scope, errors).scenes.front().drawables.size(), before);
+}
+
+// A closed scene's probe is released when a collector throws (#1433): it and its prefab records
+// were left behind
+TEST_F(PixelArtInput, ACollectorThatThrowsLeavesNoProbe) {
+    ASSERT_TRUE(pixelArtInputHeadless().ready);
+    const uint32_t id = pixelArtInputNewScene("Throws");
+    pixelArtInputSprite(id, "Hero", Vector3(1, 1, 0));
+    saveAndClose(id, "Throws.scene");
+
+    // the scenes released meanwhile
+    struct DeletedScenes : jasperengine::editor::test::QueuedEditorHost {
+        std::vector<uint32_t> deleted;
+        void sceneDeleting(uint32_t sceneId) override { deleted.push_back(sceneId); }
+    } host;
+    jasperengine::editor::test::HostScope hostScope(host);
+    px::Scope scope;
+    scope.scenes = {"scenes/Throws.scene"};
+    std::vector<px::PixelProblem> errors;
+    // a read that ends releases its probe: the scenes it deletes
+    px::forgetInputCache();
+    px::inputFromProject(*pixelArtInputProject(), scope, errors);
+    const std::vector<uint32_t> released = host.deleted;
+    ASSERT_FALSE(released.empty()) << "the closed scene was read through a probe";
+    host.deleted.clear();
+
+    px::forgetInputCache();
+    px::registerDrawableCollector("throws", [](const SceneProject&, const px::DrawableBase&, std::vector<px::PixelArtDrawable>&) {
+        throw std::runtime_error("a collector failed");
+    });
+    EXPECT_THROW(px::inputFromProject(*pixelArtInputProject(), scope, errors), std::runtime_error);
+    px::unregisterDrawableCollector("throws");
+    EXPECT_EQ(host.deleted, released) << "the probe of the closed scene was released";
 }
 
 TEST_F(PixelArtInput, ProjectScopeReadsUnlistedSceneFiles) {
