@@ -820,3 +820,58 @@ GameObject:
   of the prefabs are longer then, and `findInstanceAt` and `getInstanceByRoot` walk them (not
   profiled).
 - A snapshot copy costs less than a top-level node (at most 4.6 ms), so one a step fits the budget.
+
+## 14. Deviations
+
+Slicing (WPS, #1397) as built, against 12.1 and WPS's conditions:
+
+- **Staleness checks between steps.** Three checks, run before each step of a scene:
+  - the scene's file and state (still closed, still at that path, not cooked meanwhile);
+  - its cooked file not cleared meanwhile (`clearCookedScene` marks the slice);
+  - stamps of the prefabs the probe holds instances of: the entry's address, its registry,
+    `isModified`'s set count and a new `contentVersion`.
+
+  `AssetDatabase::getVersion()` is not checked. Every scene save bumps it, so any save would start
+  the decode again, and the private-id test (condition 1) could not tell a shared id from its
+  own. A rename, move, delete or reload of a held prefab changes its stamp. A prefab file that
+  appears clears the cooked files of the closed scenes listing it (`invalidateClosedSceneSources`).
+- **Stamps only for the prefabs the probe already holds.** A prefab the decode has not reached yet
+  is read as it is when it is reached, the same as a decode that started at that moment. A
+  changed prefab that the probe holds is what makes a mixed scene.
+- **No `markPrefabChanged` sites.** `Prefab::isModified` is a `ModifiedFlag` now: the class
+  moved from `Project.h` to `util/ModifiedFlag.h`. Its set count covers every
+  `isModified = true` site without listing them.
+  - `contentVersion` is bumped in `Prefab::loadRegistry` and `takeAssetData`. That covers undo,
+    reload, Prefab Mode save and `withUnsavedPrefabStages`.
+  - It is also bumped at the in-place changes that leave a prefab unmodified: a linked
+    `.material`'s values, script fields, `bindLoadedAssetRefs` and `refreshAssetHints`.
+- **One budget for the whole pass:** 10 ms, the prefab bakes included (20 ms before).
+- **Step times are reported two ways:** `CookProgress` and a test report on stderr
+  (`JASPER_TEST_REPORT_COOK_STEPS`), which the MCP tests read. `CookProgress` gives running values:
+  the step count, the longest step, the longest per kind of work, the most top-level GameObjects in
+  one step, and the steps sharing an editor frame. Each step's time is kept only for the report,
+  which computes its p99. No MCP result field changes: a new result field would be agent-facing
+  text, which needs an eval case.
+- **The tests' budget comes from `JASPER_TEST_COOK_STEP_BUDGET_MS`**, read when a pass starts (0:
+  one top-level GameObject a step). A friend test accessor is not used, so the main red run
+  compiles against main's `Project.h`.
+- **A dropped scene is held, not decoded again at once.** When a prefab it held changes, the
+  slice is dropped and the scene goes to the back of the queue. The others cook meanwhile. The
+  scene is decoded again only once those prefabs have stayed unchanged for `COOK_QUIET_STEPS` (30)
+  steps.
+  - A drag on a prefab therefore leaves the pass behind until it stops. The scene is not decoded
+    again and again.
+  - A prefab that never stops changing leaves its scene uncooked; nothing else depends on the
+    pass for it. The script build cooks it at once from the prefab as it is (tested). An export
+    cooks its own scenes. Play drops the slice.
+  - There is no whole-scene fallback.
+- **A loaded scene is sliced too.** It is decoded from the text a save would write, made in one
+  step, as `withAuthoredScene` makes it. It is then decoded across steps and cooked as
+  `writeCookedScene` cooks it. The spec only covered closed scenes, but the measure showed that
+  the loaded scene's cook was the pass's longest frame (117 ms on the prefab-heavy project).
+  Making the text, which is one lump, stays one step (about 225 ms for the bench's 900 KB scene).
+- **The build's prefabs and files are cooked in a step of their own** after the bakes
+  (`writeCookedPrefabs`, `configureGenerator`: about 25 ms).
+- **Slicing's limit, measured:** one top-level instance of a 337-GameObject prefab takes a single
+  step of about 182 ms, and the prefab's own bake another of about 184 ms (Namespace 8x16). Both
+  stay single steps by design (12.1); #1443 holds the case.
