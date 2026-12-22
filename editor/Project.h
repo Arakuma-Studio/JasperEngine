@@ -1855,14 +1855,16 @@ namespace jasperengine::editor{
         struct CookSlice {
             uint32_t sceneId = 0;                 // the scene cooked
             std::filesystem::path file;
+            // a closed scene: its file as the pass's job read it; a loaded one: the scene as a save
+            // would write it, its text made when the slice began (withAuthoredScene's copy)
             jobs::Task<DocumentFile> read;
+            bool authored = false;
+            YAML::Node authoredRoot;
             std::unique_ptr<SceneProject> probe;
             size_t nextNode = 0;
             size_t nodes = 0;
             // set by clearCookedScene: what the decode reads changed (a prefab saved, its scene removed)
             bool invalidated = false;
-            // a scene dropped twice in a pass decodes the rest of it in one step, as before #1397
-            bool whole = false;
             // the prefabs its instances hold, as the last step left them: one changed by anything
             // else before the next step (an edit, an undo, a reload) makes a scene that is half
             // before it and half after, so the decode starts again
@@ -1901,12 +1903,27 @@ namespace jasperengine::editor{
             uint64_t bakedSince = 0;
             // the closed scene being decoded, a few top-level GameObjects a step (#1397)
             std::unique_ptr<CookSlice> slice;
-            // the time of each step so far (getCookProgress)
+            // each step so far (getCookProgress): its time, the top-level GameObjects it decoded,
+            // the engine frame it ran in
             std::vector<double> stepMs;
+            std::vector<size_t> stepNodes;
+            std::vector<int> stepFrames;
+            std::vector<uint8_t> stepWork;
+            size_t nodesThisStep = 0;
+            uint8_t workThisStep = 0;
             unsigned restarts = 0;
-            // of the scene at `next`: the third start decodes it whole
-            unsigned sceneRestarts = 0;
+            // A slice dropped because what it read changed starts again only once the prefabs it
+            // held have stayed as they are for COOK_QUIET_STEPS steps: a change made every frame (an
+            // Inspector drag on a prefab, a script) leaves the pass behind until it stops, instead of
+            // decoding the scene again and again. `waitScene` 0: no wait
+            uint32_t waitScene = 0;
+            std::vector<std::filesystem::path> waitPrefabs;
+            std::vector<CookSlice::PrefabStamp> waitStamps;
+            unsigned quietSteps = 0;
         };
+        static constexpr unsigned COOK_QUIET_STEPS = 30;
+        // what a step did (CookPass::stepWork)
+        enum CookWork : uint8_t { CookLoaded = 1, CookClosed = 2, CookBake = 4, CookFinal = 8 };
         // the scene id of the cook pass's probe: no project scene has it, nor withAuthoredScene's,
         // instantiatePrefabPreview's or a Play copy's
         static constexpr uint32_t COOK_SLICE_SCENE_ID = 0xFFFFFF04u;
@@ -1927,9 +1944,14 @@ namespace jasperengine::editor{
         // project closing, the script build's own cook)
         void dropCookSlice();
         std::vector<CookSlice::PrefabStamp> stampCookSlicePrefabs() const;
+        // the stamps of these prefabs as they are now (one gone: a stamp with no prefab)
+        std::vector<CookSlice::PrefabStamp> stampPrefabs(const std::vector<std::filesystem::path>& paths) const;
         // A decoded closed scene cooked into the cache as `source`: what cookMissingScene and the
         // pass's slices do with their probe
         void cookDecodedScene(const SceneProject& source, SceneProject& probe);
+        // A loaded scene's copy made as withAuthoredScene makes it (its text, decoded), cooked as
+        // writeCookedScene cooks it: the pass's slices of a loaded scene
+        void cookAuthoredScene(const SceneProject& source, SceneProject& authored);
         void startCookPass();
         void stepCookPass(double budgetMs);
         // main.cpp, CMakeLists.txt, scene_scripts.cpp and the cache's game.json
@@ -3091,7 +3113,8 @@ namespace jasperengine::editor{
         // stages and the playing copies of child scenes
         std::vector<SceneProject*> getHtmlUIScenes();
 
-        void updateGeneratedSources();
+        // editorFrame: the editor's frame number (its steps' frames, CookProgress); -1: not known (tests)
+        void updateGeneratedSources(int editorFrame = -1);
         void markGeneratedSourcesDirty();
         // The cook pass of the scenes without their cooked file (the editor_status job "cook_scenes")
         struct CookProgress {
@@ -3105,6 +3128,16 @@ namespace jasperengine::editor{
             double stepP99Ms = 0;
             // closed scenes whose decode started again (a prefab changed between two steps)
             unsigned restarts = 0;
+            // the most top-level GameObjects a step decoded, and the steps that ran in the same
+            // engine frame as the step before them (0: the frames go on between steps)
+            size_t mostNodesInAStep = 0;
+            size_t stepsSharingAFrame = 0;
+            // the longest step of each kind of work (0: none): a loaded scene's cook, a closed
+            // scene's decode and cook, a prefab's bake, the build's prefabs and files at the end
+            double longestLoadedMs = 0;
+            double longestClosedMs = 0;
+            double longestBakeMs = 0;
+            double lastStepMs = 0;
         };
         CookProgress getCookProgress() const;
         // cancel_job: the pass stops; what it left is cooked by the next one, or when a script build needs it

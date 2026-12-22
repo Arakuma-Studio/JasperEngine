@@ -5046,8 +5046,15 @@ editor::SceneProject* editor::Project::createRuntimeCloneFromNode(const ScenePro
         return nullptr;
     }
     std::unique_ptr<SceneProject> runtime(startRuntimeClone(source, sceneNode));
-    Stream::decodeSceneProjectEntities(playSnapshot ? nullptr : this, runtime.get(), sceneNode);
-    finishRuntimeClone(runtime.get());
+    try {
+        Stream::decodeSceneProjectEntities(playSnapshot ? nullptr : this, runtime.get(), sceneNode);
+        finishRuntimeClone(runtime.get());
+    } catch (...) {
+        // the SceneProject does not own its Scene: what the decode made goes with it (its prefab
+        // instance records stay the caller's, as on a release)
+        deleteSceneProject(runtime.get());
+        throw;
+    }
     return runtime.release();
 }
 
@@ -5059,10 +5066,16 @@ editor::SceneProject* editor::Project::startRuntimeClone(const SceneProject* sou
     runtime->needUpdateRender = false;
     runtime->filepath = source->filepath;
 
-    Stream::decodeSceneProject(runtime.get(), sceneNode, true);
-    // the file's id differs if loading replaced a duplicate
-    runtime->id = source->id;
-    runtime->defaultCamera = createDefaultCamera(runtime->sceneType, runtime->scene);
+    try {
+        Stream::decodeSceneProject(runtime.get(), sceneNode, true);
+        // the file's id differs if loading replaced a duplicate
+        runtime->id = source->id;
+        runtime->defaultCamera = createDefaultCamera(runtime->sceneType, runtime->scene);
+    } catch (...) {
+        runtime->id = source->id;
+        deleteSceneProject(runtime.get());
+        throw;
+    }
     return runtime.release();
 }
 
@@ -9831,6 +9844,16 @@ void editor::Project::cookDecodedScene(const SceneProject& source, SceneProject&
     FileUtils::writeIfChanged(file, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
 }
 
+void editor::Project::cookAuthoredScene(const SceneProject& source, SceneProject& authored) {
+    // what writeCookedScene does with withAuthoredScene's copy
+    safewrite::EditorInternal ownInternal(getProjectInternalPath());
+    resolveSceneAssetRefs(authored, false);
+    const std::vector<uint8_t> bytes = cook::SceneCooker::cookScene(authored.scene, source.id, authored.entities, getSceneCamera(&authored),
+                                                                     collectResourcesInRegistry(authored.scene));
+    const fs::path file = getCookedCacheDir() / "scenes" / (std::to_string(source.id) + ".jscn");
+    FileUtils::writeIfChanged(file, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+}
+
 // Scenes the editor never saved or played, like one created outside it; the build's prefabs once
 // after them (each scene cooked them all again before #515: the same files, as many times)
 void editor::Project::writeMissingCookedScenes() {
@@ -9925,14 +9948,14 @@ void editor::Project::stepCookPass(double budgetMs) {
         SceneProject* sceneProject = getScene(id);
         // (gone since, or cooked by a save meanwhile)
         if (sceneProject && !hasCookedScene(id)) {
-            if (!sceneProject->scene && !sceneProject->filepath.empty()) {
+            if (sceneProject->scene || !sceneProject->filepath.empty()) {
                 bool cooked = false;
                 if (!stepCookSlice(*sceneProject, spent, cooked)) {
                     return;
                 }
                 cookPass.cookedAny = cooked || cookPass.cookedAny;
             } else {
-                // (opened since its slice began)
+                // (a closed scene with no file: not cooked, said why)
                 dropCookSlice();
                 cookPass.cookedAny = cookMissingScene(*sceneProject) || cookPass.cookedAny;
             }
@@ -9940,7 +9963,7 @@ void editor::Project::stepCookPass(double budgetMs) {
             dropCookSlice();
         }
         cookPass.next++;
-        cookPass.sceneRestarts = 0;
+        cookPass.waitScene = 0;
         // the next one is read while this frame ends
         readNextCookScene();
         if (spent()) {
@@ -9966,6 +9989,7 @@ void editor::Project::stepCookPass(double budgetMs) {
         while (cookPass.nextPrefab < cookPass.prefabs.size()) {
             const fs::path path = cookPass.prefabs[cookPass.nextPrefab++];
             const Prefab* loaded = loadPrefabAsset(path);
+            cookPass.workThisStep |= CookBake;
             if (loaded && loaded->registry && loaded->root != NULL_ENTITY) {
                 cookPass.baked[path] = bakePrefabForExport(path);
             }
@@ -9974,7 +9998,12 @@ void editor::Project::stepCookPass(double budgetMs) {
             }
         }
     }
+    // the build's prefabs and files (about 25 ms) in a step of their own
+    if (cookPass.workThisStep & (CookLoaded | CookClosed | CookBake)) {
+        return;
+    }
     cookPass.active = false;
+    cookPass.workThisStep |= CookFinal;
     if (cookPass.cookedAny) {
         writeCookedPrefabs(&cookPass.baked);
     }
@@ -9984,36 +10013,65 @@ void editor::Project::stepCookPass(double budgetMs) {
 
 bool editor::Project::stepCookSlice(SceneProject& sceneProject, const std::function<bool()>& spent, bool& cooked) {
     cooked = false;
+    // a loaded scene is cooked as a save writes it (writeCookedScene's withAuthoredScene), a closed
+    // one from its file
+    const bool loaded = sceneProject.scene != nullptr;
+    cookPass.workThisStep |= loaded ? CookLoaded : CookClosed;
     fs::path file = sceneProject.filepath;
     if (file.is_relative()) {
         file = getProjectPath() / file;
     }
-    if (cookPass.slice && cookPass.slice->sceneId != sceneProject.id) {
+    // (another scene's, or this one's since it opened or closed)
+    if (cookPass.slice && (cookPass.slice->sceneId != sceneProject.id || cookPass.slice->authored != loaded)) {
         dropCookSlice();
     }
     // what its decode read changed since its last step: a decode now would give a scene half before
     // the change and half after
     if (cookPass.slice && (cookPass.slice->file != file || cookPass.slice->invalidated || stampCookSlicePrefabs() != cookPass.slice->prefabs)) {
+        // it starts again once those prefabs are quiet
+        cookPass.waitScene = sceneProject.id;
+        cookPass.waitPrefabs.clear();
+        for (const CookSlice::PrefabStamp& stamp : cookPass.slice->prefabs) cookPass.waitPrefabs.push_back(stamp.path);
+        cookPass.waitStamps = stampPrefabs(cookPass.waitPrefabs);
+        cookPass.quietSteps = 0;
         dropCookSlice();
         cookPass.restarts++;
-        cookPass.sceneRestarts++;
+        return false;
     }
-    if (!cookPass.slice) {
-        readNextCookScene();
-        if (!cookPass.read || cookPass.readScene != sceneProject.id || !cookPass.read.isReady()) {
+    if (!cookPass.slice && cookPass.waitScene == sceneProject.id) {
+        std::vector<CookSlice::PrefabStamp> now = stampPrefabs(cookPass.waitPrefabs);
+        if (now != cookPass.waitStamps) {
+            cookPass.waitStamps = std::move(now);
+            cookPass.quietSteps = 0;
             return false;
         }
+        if (++cookPass.quietSteps < COOK_QUIET_STEPS) {
+            return false;
+        }
+        cookPass.waitScene = 0;
+    }
+    if (!cookPass.slice) {
         auto slice = std::make_unique<CookSlice>();
         slice->sceneId = sceneProject.id;
         slice->file = file;
-        slice->read = std::move(cookPass.read);
-        cookPass.read.reset();
-        // edited again and again: decoded in one step, as before #1397, so the pass ends
-        slice->whole = cookPass.sceneRestarts >= 2;
+        slice->authored = loaded;
+        if (!loaded) {
+            readNextCookScene();
+            if (!cookPass.read || cookPass.readScene != sceneProject.id || !cookPass.read.isReady()) {
+                return false;
+            }
+            slice->read = std::move(cookPass.read);
+            cookPass.read.reset();
+        }
         cookPass.slice = std::move(slice);
         try {
+            if (loaded) {
+                // as withAuthoredScene makes its copy: its unsaved edits included, through text
+                applyFirstDrawSettings(&sceneProject);
+                cookPass.slice->authoredRoot = YAML::Load(YAML::Dump(Stream::encodeSceneProject(this, &sceneProject)));
+            }
             // (a read that failed throws its error here)
-            const YAML::Node& root = cookPass.slice->read.get().root;
+            const YAML::Node& root = loaded ? cookPass.slice->authoredRoot : cookPass.slice->read.get().root;
             SceneProject identity;
             identity.id = COOK_SLICE_SCENE_ID;
             identity.filepath = sceneProject.filepath;
@@ -10025,7 +10083,13 @@ bool editor::Project::stepCookSlice(SceneProject& sceneProject, const std::funct
         } catch (const std::exception& e) {
             Out::warning("Scene '%s' not cooked for the project's CMake build: %s", sceneProject.name.c_str(), e.what());
             dropCookSlice();
+            cooked = loaded;
             return true;
+        }
+        // a loaded scene's text is a step's work of its own
+        if (spent()) {
+            cookPass.slice->prefabs = stampCookSlicePrefabs();
+            return false;
         }
     }
     CookSlice& slice = *cookPass.slice;
@@ -10034,11 +10098,12 @@ bool editor::Project::stepCookSlice(SceneProject& sceneProject, const std::funct
         // the world values once a step (WorldTransformScope is the thread's: one open across frames
         // would hold back those of whatever else the main thread decodes meanwhile)
         WorldTransformScope worldTransforms(slice.probe->scene);
-        const YAML::Node entities = slice.read.get().root["entities"];
+        const YAML::Node entities = (slice.authored ? slice.authoredRoot : slice.read.get().root)["entities"];
         while (slice.nextNode < slice.nodes) {
             Stream::decodeSceneProjectEntity(this, slice.probe.get(), entities[slice.nextNode++]);
             decoded = true;
-            if (!slice.whole && spent()) {
+            cookPass.nodesThisStep++;
+            if (spent()) {
                 break;
             }
         }
@@ -10046,10 +10111,11 @@ bool editor::Project::stepCookSlice(SceneProject& sceneProject, const std::funct
         slice.probe->reservedEntityIds.clear();
         Out::warning("Scene '%s' not cooked for the project's CMake build: %s", sceneProject.name.c_str(), e.what());
         dropCookSlice();
+        cooked = loaded;
         return true;
     }
     // the end and the cook in a step of their own once the last nodes spent this one's budget
-    if (slice.nextNode < slice.nodes || (decoded && !slice.whole && spent())) {
+    if (slice.nextNode < slice.nodes || (decoded && spent())) {
         slice.prefabs = stampCookSlicePrefabs();
         return false;
     }
@@ -10059,11 +10125,17 @@ bool editor::Project::stepCookSlice(SceneProject& sceneProject, const std::funct
             Stream::endSceneProjectEntities(slice.probe.get());
         }
         finishRuntimeClone(slice.probe.get());
-        cookDecodedScene(sceneProject, *slice.probe);
+        if (slice.authored) {
+            cookAuthoredScene(sceneProject, *slice.probe);
+        } else {
+            cookDecodedScene(sceneProject, *slice.probe);
+        }
         cooked = true;
     } catch (const std::exception& e) {
         Out::warning("Scene '%s' not cooked for the project's CMake build: %s", sceneProject.name.c_str(), e.what());
     }
+    // (a loaded scene counts as cooked, as writeCookedScene's did: the build's prefabs follow)
+    cooked = cooked || loaded;
     dropCookSlice();
     return true;
 }
@@ -10074,6 +10146,22 @@ std::vector<editor::Project::CookSlice::PrefabStamp> editor::Project::stampCookS
         if (prefab.instances.count(COOK_SLICE_SCENE_ID)) {
             stamps.push_back({path, &prefab, prefab.registry.get(), prefab.isModified.setCount(), prefab.contentVersion});
         }
+    }
+    return stamps;
+}
+
+std::vector<editor::Project::CookSlice::PrefabStamp> editor::Project::stampPrefabs(const std::vector<fs::path>& paths) const {
+    std::vector<CookSlice::PrefabStamp> stamps;
+    for (const fs::path& path : paths) {
+        CookSlice::PrefabStamp stamp;
+        stamp.path = path;
+        if (const Prefab* prefab = getPrefab(path)) {
+            stamp.prefab = prefab;
+            stamp.registry = prefab->registry.get();
+            stamp.modifiedSets = prefab->isModified.setCount();
+            stamp.contentVersion = prefab->contentVersion;
+        }
+        stamps.push_back(stamp);
     }
     return stamps;
 }
@@ -10098,6 +10186,20 @@ editor::Project::CookProgress editor::Project::getCookProgress() const {
     progress.done = std::min(cookPass.next, cookPass.queue.size());
     progress.steps = cookPass.stepMs.size();
     progress.restarts = cookPass.restarts;
+    for (size_t nodes : cookPass.stepNodes) progress.mostNodesInAStep = std::max(progress.mostNodesInAStep, nodes);
+    for (size_t i = 1; i < cookPass.stepFrames.size(); i++) {
+        if (cookPass.stepFrames[i] >= 0 && cookPass.stepFrames[i] == cookPass.stepFrames[i - 1]) progress.stepsSharingAFrame++;
+    }
+    for (size_t i = 0; i < cookPass.stepMs.size() && i < cookPass.stepWork.size(); i++) {
+        const uint8_t work = cookPass.stepWork[i];
+        const double ms = cookPass.stepMs[i];
+        if (work & CookLoaded) progress.longestLoadedMs = std::max(progress.longestLoadedMs, ms);
+        else if (work & CookBake) progress.longestBakeMs = std::max(progress.longestBakeMs, ms);
+        else if ((work & CookClosed) && !(work & CookFinal)) progress.longestClosedMs = std::max(progress.longestClosedMs, ms);
+    }
+    if (!cookPass.stepMs.empty() && !cookPass.stepWork.empty() && (cookPass.stepWork.back() & CookFinal)) {
+        progress.lastStepMs = cookPass.stepMs.back();
+    }
     if (!cookPass.stepMs.empty()) {
         std::vector<double> sorted = cookPass.stepMs;
         std::sort(sorted.begin(), sorted.end());
@@ -10170,7 +10272,7 @@ std::vector<editor::SceneScriptSource> editor::Project::prepareScriptBuild() {
     return collectAllSceneCppScripts();
 }
 
-void editor::Project::updateGeneratedSources() {
+void editor::Project::updateGeneratedSources(int editorFrame) {
     if ((!generatedSourcesDirty.load() && !cookPass.active) || isAnyScenePlaying()) {
         return;
     }
@@ -10196,6 +10298,8 @@ void editor::Project::updateGeneratedSources() {
     // reports, get_editor_health), not "unknown"
     const diag::PhaseScope phase("Cooking scenes for the project's build");
     const auto stepStart = std::chrono::steady_clock::now();
+    cookPass.nodesThisStep = 0;
+    cookPass.workThisStep = 0;
     try {
         stepCookPass(cookStepBudgetMs);
     } catch (const std::exception& e) {
@@ -10204,13 +10308,19 @@ void editor::Project::updateGeneratedSources() {
         Out::error("Failed to update generated sources: %s", e.what());
     }
     cookPass.stepMs.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stepStart).count());
+    cookPass.stepNodes.push_back(cookPass.nodesThisStep);
+    cookPass.stepFrames.push_back(editorFrame);
+    cookPass.stepWork.push_back(cookPass.workThisStep);
     // the pass's frames, for the MCP tests' budgets (a stall sampled from outside cannot tell them)
     static const bool reportSteps = std::getenv("JASPER_TEST_REPORT_COOK_STEPS") != nullptr;
     if (reportSteps && !cookPass.active) {
         const CookProgress progress = getCookProgress();
-        std::fprintf(stderr, "JASPER_TEST_EDITOR: cook pass %llu: %zu of %zu scenes, %zu steps, longest %.1f ms, p99 %.1f ms, %u restarts\n",
+        std::fprintf(stderr, "JASPER_TEST_EDITOR: cook pass %llu: %zu of %zu scenes, %zu steps, longest %.1f ms, p99 %.1f ms, %u restarts, "
+                     "at most %zu top-level GameObjects a step, %zu steps sharing a frame; longest step of a loaded scene %.1f ms, "
+                     "of a closed scene %.1f ms, of a bake %.1f ms, the last %.1f ms\n",
                      static_cast<unsigned long long>(progress.pass), progress.done, progress.total, progress.steps, progress.longestStepMs,
-                     progress.stepP99Ms, progress.restarts);
+                     progress.stepP99Ms, progress.restarts, progress.mostNodesInAStep, progress.stepsSharingAFrame, progress.longestLoadedMs,
+                     progress.longestClosedMs, progress.longestBakeMs, progress.lastStepMs);
         std::fflush(stderr);
     }
 }

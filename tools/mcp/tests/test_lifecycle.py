@@ -231,14 +231,19 @@ def bench_with_copies(copies: int) -> Path:
 # Play/Stop cycles a cook's step times are judged over: the median of the cycles, one alone is noise
 COOK_CYCLES = 5
 
-# what the editor reports at the end of each cook pass (JASPER_TEST_REPORT_COOK_STEPS): its frames
+# what the editor reports at the end of each cook pass (JASPER_TEST_REPORT_COOK_STEPS): its steps
 COOK_STEPS = re.compile(r"JASPER_TEST_EDITOR: cook pass (\d+): (\d+) of (\d+) scenes, (\d+) steps, "
-                        r"longest ([0-9.]+) ms, p99 ([0-9.]+) ms, (\d+) restarts")
+                        r"longest ([0-9.]+) ms, p99 ([0-9.]+) ms, (\d+) restarts, "
+                        r"at most (\d+) top-level GameObjects a step, (\d+) steps sharing a frame; "
+                        r"longest step of a loaded scene ([0-9.]+) ms, of a closed scene ([0-9.]+) ms, of a bake ([0-9.]+) ms, "
+                        r"the last ([0-9.]+) ms")
 
 
-async def cook_steps_after_stop(ed: Editor, scene: str, cooked_dir: Path, scenes: int) -> tuple[float, float]:
-    """Play, Stop, then the editor's report of the cook pass that cooks all `scenes`: its longest
-    step and its p99, in ms. No call meanwhile: the pass asks for its own frames (#1393)."""
+async def cook_steps_after_stop(ed: Editor, scene: str, cooked_dir: Path, scenes: int) -> dict:
+    """Play, Stop, then the editor's report of the cook pass after it, once all `scenes` are cooked:
+    its steps, longest step and p99 (ms), the most top-level GameObjects a step decoded, and the
+    steps that ran in the same frame as the one before. No call meanwhile: the pass asks for its
+    own frames (#1393)."""
     since = len(ed.stderr_text())
     await ed.call("play", action="start", scene=scene)
     await ed.call("wait", frames=2)
@@ -257,43 +262,82 @@ async def cook_steps_after_stop(ed: Editor, scene: str, cooked_dir: Path, scenes
     except asyncio.TimeoutError:
         ed.fail(f"no cook pass ended with every scene cooked: {cooked()} of {scenes}")
     found = report(ed.stderr_text())
-    return float(found.group(5)), float(found.group(6))
+    return {"steps": int(found.group(4)), "longest": float(found.group(5)), "p99": float(found.group(6)),
+            "nodes": int(found.group(8)), "shared": int(found.group(9)), "loaded": float(found.group(10)),
+            "closed": float(found.group(11)), "bake": float(found.group(12)), "last": float(found.group(13))}
 
 
-async def cook_cycles(ed: Editor, scene: str, scenes: int) -> tuple[list[float], list[float]]:
-    """COOK_CYCLES cooks after Stop, each of every scene (the cooked files removed before the next
-    Play): each pass's longest step and p99."""
+async def cook_cycles(ed: Editor, scene: str, scenes: int, cycles: int = 5) -> list[dict]:
+    """`cycles` cooks after Stop, each of every scene (the cooked files removed before the next Play)"""
     cooked_dir = Path(ed.project) / ".jasperengine" / "cooked" / "scenes"
-    longest, p99 = [], []
-    for cycle in range(COOK_CYCLES):
+    passes = []
+    for cycle in range(cycles):
         if cycle:
             for cooked in cooked_dir.glob("*.jscn"):
                 cooked.unlink()
-        step_longest, step_p99 = await cook_steps_after_stop(ed, scene, cooked_dir, scenes)
-        longest.append(step_longest)
-        p99.append(step_p99)
-    return longest, p99
+        passes.append(await cook_steps_after_stop(ed, scene, cooked_dir, scenes))
+    return passes
+
+
+def check_frames_between_steps(ed: Editor, passes: list[dict]) -> None:
+    """A step a frame: the editor draws between two steps of the pass (a step sharing its frame with
+    the one before would be a frame doing the work of two)."""
+    ed.check_eq([p["shared"] for p in passes], [0] * len(passes), "steps sharing a frame, per cook")
 
 
 async def test_cook_after_stop_keeps_frames_short():
     """After Play the editor cooks, a few steps a scene, every scene without a cooked file for the
     project's build. A closed scene's frame read, parsed and migrated its file too, two thirds of it
     for a large scene (#1371); a job reads it now, and its decode is cut into steps (#1397). The
-    pass's steps are timed by the editor itself: the longest of 40 such scenes' pass and its p99,
-    the medians of a few cooks, are budgets (a stall sampled from outside could not tell #1371's fix
-    from its absence, #1429)."""
+    editor times the pass's steps itself (a stall sampled from outside could not tell #1371's fix
+    from its absence, #1429): the longest step of 40 such scenes' pass and its p99, the medians of a
+    few cooks, are reported against budgets. The test itself checks the steps' state: a frame each."""
     src = bench_with_copies(40)
     try:
         async with Editor(src, env={"JASPER_TEST_REPORT_COOK_STEPS": "1"}, stderr_events=True) as ed:
-            longest, p99 = await cook_cycles(ed, "BakedLightingBench", 41)
-            print(f"     cook steps per cycle: longest {longest} ms, p99 {p99} ms", flush=True)
+            passes = await cook_cycles(ed, "BakedLightingBench", 41)
+            print(f"     cook passes: {passes}", flush=True)
+            check_frames_between_steps(ed, passes)
             # BUDGETS
-            what = f"cook pass step while 40 closed scenes cook after Stop (median of {COOK_CYCLES})"
-            slow = harness.over_budget(what, {"longest": statistics.median(longest)}, 80, unit="ms")
-            slow |= harness.over_budget(what, {"p99": statistics.median(p99)}, 60, unit="ms")
+            what = f"cook pass step while 40 closed scenes cook after Stop (median of {len(passes)})"
+            slow = harness.over_budget(what, {"longest": statistics.median(p["longest"] for p in passes)}, 80, unit="ms")
+            slow |= harness.over_budget(what, {"p99": statistics.median(p["p99"] for p in passes)}, 60, unit="ms")
             ed.check(not slow, f"steps while the scenes cook: {slow}")
     finally:
         shutil.rmtree(src.parent, ignore_errors=True)
+
+
+async def cook_during_prefab_changes(ed: Editor, seconds: float) -> dict:
+    """Play, Stop, then Leaf0's Part0 moved and the move applied to the prefab, a call after another,
+    for `seconds` while the pass cooks; then the pass's report once every scene is cooked."""
+    cooked_dir = Path(ed.project) / ".jasperengine" / "cooked" / "scenes"
+    for cooked in cooked_dir.glob("*.jscn"):
+        cooked.unlink()
+    since = len(ed.stderr_text())
+    await ed.call("play", action="start", scene="Base")
+    await ed.call("wait", frames=2)
+    await ed.call("play", action="stop")
+    sid = (await ed.call("list_scenes"))["selected_scene_id"]
+    end = time.monotonic() + seconds
+    moves = 0
+    while time.monotonic() < end:
+        moves += 1
+        await ed.call("set_properties", scene=sid, entity="Comp0/Leaf0/Part0", values={"transform": {"position": [moves % 7, 1, 0]}})
+        await ed.call("prefab_overrides", scene=sid, entity="Comp0/Leaf0/Part0", action="apply", component="transform",
+                      properties=["position"])
+
+    def report(text: str):
+        found = [m for m in COOK_STEPS.finditer(text[since:]) if int(m.group(2)) == int(m.group(3)) > 0]
+        return found[-1] if found else None
+
+    try:
+        await asyncio.wait_for(ed.wait_for_stderr(lambda text: report(text) is not None and
+                                                  len(list(cooked_dir.glob("*.jscn"))) == PREFAB_LEVELS + 1), 900)
+    except asyncio.TimeoutError:
+        ed.fail(f"no cook pass ended once the changes stopped: {len(list(cooked_dir.glob('*.jscn')))} of {PREFAB_LEVELS + 1}")
+    found = report(ed.stderr_text())
+    return {"moves": moves, "steps": int(found.group(4)), "longest": float(found.group(5)), "restarts": int(found.group(7)),
+            "nodes": int(found.group(8)), "closed": float(found.group(11))}
 
 
 PREFAB_LEAVES = 20
@@ -345,17 +389,73 @@ async def prefab_heavy_project() -> Path:
 
 async def test_cook_after_stop_slices_prefab_heavy_scenes():
     """The project of #1395's measure: its prefab import was 343 of 407 ms a closed scene, one frame.
-    A closed scene is decoded a few top-level GameObjects a step now (#1397): every step of the pass,
-    the bakes and the last one's prefab cook included, stays under 50 ms (the spec's R7), on the
-    median of a few cooks."""
+    A closed scene is decoded a few top-level GameObjects a step now (#1397). The test checks that
+    state: no closed scene's 32 top-level GameObjects decoded in one step, and a frame between steps.
+    The longest step, the bakes and the last step's prefab cook included, is reported against the
+    spec's R7 (50 ms) on the median of a few cooks."""
     src = await prefab_heavy_project()
     try:
         async with Editor(src, env={"JASPER_TEST_REPORT_COOK_STEPS": "1"}, stderr_events=True) as ed:
-            longest, p99 = await cook_cycles(ed, "Base", PREFAB_LEVELS + 1)
-            print(f"     prefab-heavy cook steps per cycle: longest {longest} ms, p99 {p99} ms", flush=True)
-            what = f"cook pass step while 12 prefab-heavy closed scenes cook after Stop (median of {COOK_CYCLES})"
-            slow = harness.over_budget(what, {"longest": statistics.median(longest)}, 50, unit="ms")
+            passes = await cook_cycles(ed, "Base", PREFAB_LEVELS + 1)
+            print(f"     prefab-heavy cook passes: {passes}", flush=True)
+            check_frames_between_steps(ed, passes)
+            ed.check(all(p["nodes"] < PREFAB_PER_LEVEL for p in passes),
+                     f"a closed scene's {PREFAB_PER_LEVEL} instances decoded over several steps: {[p['nodes'] for p in passes]}")
+            ed.check(all(p["steps"] > 2 * PREFAB_LEVELS for p in passes), f"steps per cook: {[p['steps'] for p in passes]}")
+            what = f"cook pass step while 12 prefab-heavy closed scenes cook after Stop (median of {len(passes)})"
+            slow = harness.over_budget(what, {"longest": statistics.median(p["longest"] for p in passes)}, 50, unit="ms")
             ed.check(not slow, f"steps while the scenes cook: {slow}")
+
+            # A prefab every scene uses changed again and again while the pass runs (a drag on a value,
+            # applied to Leaf0, a call at a time): a scene whose decode held it is dropped and waits
+            # until the changes stop, then the pass ends with them
+            drag = await cook_during_prefab_changes(ed, seconds=10)
+            print(f"     prefab-heavy cook with Leaf0 changing for 10 s: {drag}", flush=True)
+            ed.check(drag["nodes"] < PREFAB_PER_LEVEL, f"no scene decoded in one step during the changes: {drag}")
+            ed.check(drag["restarts"] <= PREFAB_LEVELS + 1, f"a scene dropped once at most while the changes go on: {drag}")
+            harness.over_budget("cook pass step while Leaf0 changes for 10 s", {"longest": drag["longest"]}, 50, unit="ms")
+    finally:
+        shutil.rmtree(src.parent, ignore_errors=True)
+
+
+async def test_cook_after_stop_one_huge_prefab_instance():
+    """Slicing's limit (#1397): a step decodes at least one whole top-level GameObject, so a closed
+    scene holding one instance of a large prefab (337 GameObjects: 16 prefabs nesting 4 of 5 each)
+    is that instance's import in one step. The scene cooks, and that step's time is printed (the
+    prefab-heavy test holds the budget)."""
+    async with Editor(create=True, name="Cook Huge", keep=True, call_timeout=600) as gen:
+        base = (await gen.call("create_scene", name="Base", type="3D", path="Base.scene", in_build=True))["scene"]["id"]
+        root = (await gen.call("create_entity", scene=base, type="cube", name="Leaf", select=False))["entity_id"]
+        for c in range(4):
+            await gen.call("create_entity", scene=base, type="cube", name=f"Part{c}", parent=root, position=[c, 1, 0], select=False)
+        await gen.call("create_prefab", scene=base, entity=root, path="prefabs/Leaf.prefab")
+        await gen.call("delete_entities", scene=base, entities=[root])
+        comp = (await gen.call("create_entity", scene=base, type="empty", name="Comp", select=False))["entity_id"]
+        for j in range(4):
+            await gen.call("instantiate_prefab", prefab="prefabs/Leaf.prefab", scene=base, parent=comp, position=[j * 2, 0, 0])
+        await gen.call("create_prefab", scene=base, entity=comp, path="prefabs/Comp.prefab")
+        await gen.call("delete_entities", scene=base, entities=[comp])
+        mega = (await gen.call("create_entity", scene=base, type="empty", name="Mega", select=False))["entity_id"]
+        for j in range(16):
+            await gen.call("instantiate_prefab", prefab="prefabs/Comp.prefab", scene=base, parent=mega, position=[j % 4 * 9, 0, j // 4 * 9])
+        await gen.call("create_prefab", scene=base, entity=mega, path="prefabs/Mega.prefab")
+        await gen.call("delete_entities", scene=base, entities=[mega])
+        await gen.call("save_scene", scene=base)
+        huge = (await gen.call("create_scene", name="Huge", type="3D", path="Huge.scene", in_build=True, close_previous=True))["scene"]["id"]
+        await gen.call("instantiate_prefab", prefab="prefabs/Mega.prefab", scene=huge)
+        await gen.call("save_scene", scene=huge)
+        await gen.call("open_scene", scene="Base", close_previous=True)
+        made = Path(gen.project)
+    src = Path(tempfile.mkdtemp(prefix="lifecycle-huge-")) / "project"
+    shutil.copytree(made, src)
+    shutil.rmtree(made.parent, ignore_errors=True)
+    shutil.rmtree(src / ".jasperengine" / "cooked", ignore_errors=True)
+    try:
+        async with Editor(src, env={"JASPER_TEST_REPORT_COOK_STEPS": "1"}, stderr_events=True) as ed:
+            passes = await cook_cycles(ed, "Base", 2, cycles=3)
+            check_frames_between_steps(ed, passes)
+            print(f"     one top-level instance of 337 GameObjects: longest step "
+                  f"{statistics.median(p['longest'] for p in passes):.1f} ms (median of {len(passes)}): {passes}", flush=True)
     finally:
         shutil.rmtree(src.parent, ignore_errors=True)
 
