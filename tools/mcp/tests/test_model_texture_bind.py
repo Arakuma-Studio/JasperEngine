@@ -168,8 +168,14 @@ async def test_a_thumbnail_frees_its_preview_after_the_uploads_it_queued(ed: Edi
                 break
             await ed.call("wait", frames=1)
         ed.check(not armed.exists(), "the thumbnail strand reached the end of the preview's load scope")
-        await ed.call("wait", frames=30)
-        early = asked.result() if asked.done() else None
+        # held until view_asset answers: with the thumbnail if the main thread freed the preview
+        # meanwhile, else "not ready" once its 15 s wait ends (the frame cap only guards a hang)
+        for _ in range(3000):
+            if asked.done():
+                break
+            await ed.call("wait", frames=1)
+        ed.check(asked.done(), "view_asset answered while the strand was held")
+        early = asked.result()
     finally:
         COMMIT_HOLD.unlink(missing_ok=True)
         armed.unlink(missing_ok=True)
@@ -179,8 +185,8 @@ async def test_a_thumbnail_frees_its_preview_after_the_uploads_it_queued(ed: Edi
     # freed pixels shows as itself, under AddressSanitizer or a heap check)
     await make_thumbnail(ed, rel)
     await ed.call("wait", frames=10)
-    ed.check(early is None or (early.is_error and "was not ready" in early.text),
+    ed.check(early.is_error and "was not ready" in early.text,
              f"no thumbnail of {rel} while its preview's uploads waited uncommitted (its scene would have been freed): "
-             f"{early.text[:300] if early else ''}")
+             f"{early.text[:300]}")
     errors = [line for line in await ed.console_since("last", limit=1000) if line.get("level") == "error"]
     ed.check(not errors, f"errors: {errors[:3]}")
