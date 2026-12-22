@@ -526,6 +526,13 @@ Each runs `tools/check-changed` and the targeted suites `ProjectCook*:CookedPref
   - The main red is by state: a scene's nodes decoded over more than one frame, with AC1's bytes
     identical. The stall is reported as the median of cycles.
   - The slow-machine case is stated as it is: b7 was about 2x slower than WP0's machine.
+  - The editor reports the cook pass's step times: the longest step and the p99 of the pass, as
+    WP0's patch logged them (`step` around `stepCookPass` in `updateGeneratedSources`). The PR's
+    MCP test asserts on those, not on stall sampling, and is red with #1371's read put back on the
+    main thread (`readNextCookScene`'s job replaced by a read on the calling thread). The stall
+    sampling in `test_cook_after_stop_keeps_frames_short` is then deleted, not kept beside it:
+    #1429 keeps it as a gross-regression alarm only, because it cannot tell #1371's fix from its
+    absence.
 - **WP1. The prefab context, no threading.** 6.1, with the editor's context for every caller but
   the cook pass, which decodes a closed scene in a private context on the main thread (a copy of
   each loaded asset, the file read for the rest; no reuse yet). Byte-identical.
