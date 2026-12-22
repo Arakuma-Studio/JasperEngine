@@ -304,8 +304,10 @@ void responsive::keepWindowsOnScreen() {
     if (screen->WorkSize.x < 1.0f || screen->WorkSize.y < 1.0f) return;
     for (ImGuiWindow* window : context->Windows) {
         if (!window->WasActive || window->Hidden || window->Viewport != screen || window->DockIsActive || window->DockNodeAsHost) continue;
-        // tooltips, menus and popups place themselves; a window without a title bar is placed by its owner
-        if (window->Flags & (ImGuiWindowFlags_ChildWindow | ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_Popup | ImGuiWindowFlags_NoTitleBar)) continue;
+        // tooltips, menus and popups place themselves (a dialog does not: centred before it knew its
+        // height, a tall one hangs off the bottom); a window without a title bar is placed by its owner
+        if (window->Flags & (ImGuiWindowFlags_ChildWindow | ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_NoTitleBar)) continue;
+        if ((window->Flags & ImGuiWindowFlags_Popup) && !(window->Flags & ImGuiWindowFlags_Modal)) continue;
         if (context->MovingWindow && context->MovingWindow->RootWindow == window) continue;
         // being resized by its border or corner
         if (context->ActiveIdWindow == window && context->ActiveId == ImGui::GetWindowResizeCornerID(window, 0)) continue;
@@ -319,7 +321,7 @@ void responsive::keepWindowsOnScreen() {
 int responsive::emptyState(const char* icon, const char* title, const char* hint, std::initializer_list<const char*> actions) {
     const ImVec2 room = ImGui::GetContentRegionAvail();
     const float left = ImGui::GetCursorPosX();
-    const float width = std::min(room.x, em(28.0f));
+    const float width = std::min(room.x, em(30.0f));
     const float x = left + std::floor((room.x - width) * 0.5f);
     const float spacing = ImGui::GetStyle().ItemSpacing.y;
     float height = ImGui::CalcTextSize(title, nullptr, false, width).y + spacing;

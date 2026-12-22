@@ -129,6 +129,26 @@ TEST(Responsive, AFloatingWindowFromALargerScreenComesBack) {
     EXPECT_LE(pos.y + size.y, 800.0f);
 }
 
+TEST(Responsive, ATallDialogDoesNotHangOffTheBottom) {
+    PanelContext ui;
+    ImVec2 pos, size;
+    for (int i = 0; i < 6; i++) {
+        ImGui::NewFrame();
+        if (i == 0) ImGui::OpenPopup("Tall");
+        ImGui::SetNextWindowPos(ImVec2(600, 700), ImGuiCond_Appearing);
+        if (ImGui::BeginPopupModal("Tall", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+            for (int row = 0; row < 20; row++) ImGui::Text("Row %d", row);
+            pos = ImGui::GetWindowPos();
+            size = ImGui::GetWindowSize();
+            ImGui::EndPopup();
+        }
+        responsive::keepWindowsOnScreen();
+        ImGui::Render();
+    }
+    ASSERT_GT(size.y, 100.0f);
+    EXPECT_LE(pos.y + size.y, 800.0f);
+}
+
 TEST(Responsive, NothingIsCutInANarrowPanel) {
     PanelContext ui;
     float share = 0.4f;
