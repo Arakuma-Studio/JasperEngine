@@ -190,3 +190,38 @@ async def test_a_thumbnail_frees_its_preview_after_the_uploads_it_queued(ed: Edi
              f"{early.text[:300]}")
     errors = [line for line in await ed.console_since("last", limit=1000) if line.get("level") == "error"]
     ed.check(not errors, f"errors: {errors[:3]}")
+
+
+async def test_a_project_switch_runs_the_queue_a_thumbnail_commit_waits_for(ed: Editor):
+    """#1437: a model thumbnail's strand held in its load scope until a project switch cancels the
+    thumbnail work, then committing twice (as a step whose warmup committed a batch first): the second
+    commit waits for the main thread to run the first, while the switch waited for the strand without
+    running the render queue, and neither moved. The switch runs the queue while it waits, and ends.
+    (Last in the file: the editor is in another project after it.)"""
+    ed.require_tools("view_asset", "create_project", "wait")
+    rel = "models/switch/textured.gltf"
+    write_checker_png(ed.project / "models" / "switch" / "checker.png")
+    write_checker_quad(ed.project / rel, albedo="checker.png")
+    armed = Path(f"{COMMIT_HOLD}.armed")
+    until_cancel = Path(f"{COMMIT_HOLD}.cancel")
+    COMMIT_HOLD.write_text("held")
+    armed.write_text("armed")
+    until_cancel.write_text("cancel")
+    try:
+        asked = asyncio.create_task(ed.call_raw("view_asset", {"path": rel}, timeout=300))
+        for _ in range(600):
+            if not armed.exists():
+                break
+            await ed.call("wait", frames=1)
+        ed.check(not armed.exists(), "the thumbnail strand reached the end of the preview's load scope")
+        other = ed.scratch.root / "switched-project"
+        # (bounded: without the fix the editor never answers, and the call times out)
+        switched = await ed.call_raw("create_project", {"path": str(other), "unsaved": "discard", "timeout_seconds": 60},
+                                     timeout=120)
+    finally:
+        COMMIT_HOLD.unlink(missing_ok=True)
+        armed.unlink(missing_ok=True)
+        until_cancel.unlink(missing_ok=True)
+    ed.check(not switched.is_error, f"the project switch ended: {switched.text[:300]}")
+    await asked
+    await ed.call("wait", frames=5)
