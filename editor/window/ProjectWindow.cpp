@@ -745,9 +745,9 @@ void editor::ProjectWindow::stopThumbnailWork(){
     cancelThumbnailWork();
     // no later frame: what the upload budget left of a dropped preview's uploads runs now, before
     // the preview goes with this window (SokolSystem::shutdown would run them after)
-    for (int i = 0; i < 10000 && retiredModelPreviews.size() > 0 && Engine::isViewLoaded(); i++) {
+    for (int i = 0; i < 10000 && retiredPreviews.size() > 0 && Engine::isViewLoaded(); i++) {
         SystemRender::executeQueue();
-        retiredModelPreviews.release();
+        retiredPreviews.release();
     }
 }
 
@@ -824,7 +824,9 @@ void editor::ProjectWindow::cancelThumbnailWork(){
     // can now release old-project resources without leaving dangling Scene*s.
     Engine::removeScene(materialRender.getScene());
     {
+        // what the worker queued for its material may not have run yet: kept until it has
         std::lock_guard<std::mutex> lock(materialRenderMutex);
+        retiredPreviews.retire(std::make_shared<Material>(materialRender.getMaterial()), SystemRender::getUploadToken());
         materialRender.applyMaterial(Material());
     }
 
@@ -836,7 +838,7 @@ void editor::ProjectWindow::cancelThumbnailWork(){
     {
         // what the worker queued for it may not have run yet: it goes once it has (now, when it has)
         std::lock_guard<std::mutex> lock(modelRenderMutex);
-        retiredModelPreviews.retire(modelRender.takeScene(), SystemRender::getUploadToken());
+        retiredPreviews.retire(modelRender.takeScene(), SystemRender::getUploadToken());
     }
     retireDroppedModelPreviews();
 
@@ -983,12 +985,14 @@ void editor::ProjectWindow::processMaterialThumbnails() {
     if (thumbnailWorkPaused.load())
         return;
     ThumbnailRequest pending;
+    uint64_t uploadToken = 0;
     {
         std::lock_guard<std::mutex> lock(thumbnailMutex);
         if (!hasPendingMaterialRender) {
             return;
         }
         pending = {pendingMaterialPath, FileType::MATERIAL, pendingMaterialGeneration};
+        uploadToken = pendingMaterialUploadToken;
     }
 
     if (!Engine::isSceneRunning(materialRender.getScene())) {
@@ -1001,7 +1005,9 @@ void editor::ProjectWindow::processMaterialThumbnails() {
             materialRenderWaitPath = pending.path;
             materialRenderWaits = 0;
         }
-        const bool stillLoading = materialRender.isPending() || materialThumbnailStuckForTest(project->getProjectPath());
+        // (an upload the frame budget left for later frames: the sphere drew a stand-in for it)
+        const bool stillLoading = materialRender.isPending() || !SystemRender::isUploadTokenComplete(uploadToken) ||
+                                  materialThumbnailStuckForTest(project->getProjectPath());
         if (stillLoading && materialRenderWaits < maxMaterialRenderWaits) {
             materialRenderWaits++;
             Engine::executeSceneOnce(materialRender.getScene());
@@ -1118,13 +1124,13 @@ void editor::ProjectWindow::retireDroppedModelPreviews() {
     }
     for (DroppedModelPreview& preview : dropped) {
         Engine::removeScene(preview.objects->scene);
-        retiredModelPreviews.retire(std::move(preview.objects), preview.uploadToken);
+        retiredPreviews.retire(std::move(preview.objects), preview.uploadToken);
     }
 }
 
 void editor::ProjectWindow::processModelThumbnails() {
     retireDroppedModelPreviews();
-    retiredModelPreviews.release();
+    retiredPreviews.release();
     if (thumbnailWorkPaused.load())
         return;
     ThumbnailRequest pending;
@@ -4302,12 +4308,15 @@ void editor::ProjectWindow::thumbnailStep() {
                         Engine::executeSceneOnce(materialRender.getScene());
                     }
 
-                    // Set the pending flag before executing the scene
+                    // published after the scope's end committed the preview's uploads, with the token
+                    // the main thread waits for before it saves (or replaces) what they read
                     {
+                        const uint64_t uploadToken = SystemRender::getUploadToken();
                         std::lock_guard<std::mutex> lock(thumbnailMutex);
                         if (!thumbnailWorkSuspended && thumbFile.generation == thumbnailGeneration) {
                             pendingMaterialPath = thumbFile.path;
                             pendingMaterialGeneration = thumbFile.generation;
+                            pendingMaterialUploadToken = uploadToken;
                             hasPendingMaterialRender = true;
                         }
                     }

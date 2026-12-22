@@ -386,6 +386,8 @@ namespace jasperengine::editor {
         fs::path pendingMaterialPath;
         bool hasPendingMaterialRender = false; // guarded by thumbnailMutex
         uint64_t pendingMaterialGeneration = 0; // guarded by thumbnailMutex
+        // the render queue's token once the material preview's uploads were committed (as the model's)
+        uint64_t pendingMaterialUploadToken = 0; // guarded by thumbnailMutex
         std::mutex materialRenderMutex;
         // frames a material thumbnail waited for its shader variant or textures (main thread)
         int materialRenderWaits = 0;
@@ -408,8 +410,8 @@ namespace jasperengine::editor {
             uint64_t uploadToken = 0;
         };
         std::vector<DroppedModelPreview> droppedModelPreviews; // guarded by thumbnailMutex
-        // previews dropped while their uploads may still wait; main thread
-        RetiredPreviews retiredModelPreviews;
+        // previews (and preview materials) dropped while their uploads may still wait; main thread
+        RetiredPreviews retiredPreviews;
 
         // Prefab thumbnails: rendered on the main thread (the instance is built from the
         // project's prefab data), one at a time, over a few frames
