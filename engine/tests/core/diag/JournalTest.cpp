@@ -153,7 +153,7 @@ TEST(Journal, ZeroSizeAllocatesNothing) {
     EXPECT_FALSE(journal::enabled());
     const journal::Field fields[] = {{"name", std::string_view("forest-2")}, {"seed", int64_t(42)}};
     {
-        testsupport::AllocationCountScope allocations;
+        testsupport::ThreadAllocationCount allocations;
         for (int i = 0; i < 1000; i++) journal::log("level.start", fields);
         if (testsupport::countsAllocations()) {
             EXPECT_EQ(allocations.count(), 0u);

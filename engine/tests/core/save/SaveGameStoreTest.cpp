@@ -627,7 +627,7 @@ TEST(SaveGameSync, EachSyncConfirmsOnlyTheWritesBeforeIt){
 TEST(SaveGameStore, DISABLED_NothingExistsUntilFirstUseChild){
     ASSERT_EQ(savegame::SaveGameStore::existing(), nullptr);
     {
-        testsupport::AllocationCountScope allocations;
+        testsupport::ThreadAllocationCount allocations;
         for (int i = 0; i < 100; i++) savegame::flushForLifecycle("the app paused");
         EXPECT_EQ(allocations.count(), 0u) << "the hooks test one pointer";
     }
