@@ -148,20 +148,20 @@ async def test_a_many_node_models_thumbnail_is_drawn_with_no_error(ed: Editor):
 
 async def test_a_thumbnail_frees_its_preview_after_the_uploads_it_queued(ed: Editor):
     """A model with a texture, its thumbnail's strand held with the preview's GPU objects queued and not
-    committed, over frames that may draw the preview: no thumbnail is written (the preview is not
-    freed). Released: the thumbnail comes, and the frames after it make the uploads, on pixels that
-    are still there."""
+    committed, over frames that may draw the preview: the model's thumbnail is not written (its preview,
+    which the uploads read, is not freed). Released: the thumbnail comes, and the frames after it make
+    the uploads, on pixels that are still there."""
     ed.require_tools("view_asset", "wait")
     rel = "models/held/textured.gltf"
     write_checker_png(ed.project / "models" / "held" / "checker.png")
     write_checker_quad(ed.project / rel, albedo="checker.png")
     await ed.console_since("last", limit=1000)  # (moves the cursor past what came before)
     armed = Path(f"{COMMIT_HOLD}.armed")
-    before = set(thumbnails(ed))
     COMMIT_HOLD.write_text("held")
     armed.write_text("armed")
     asked = None
     try:
+        # answers with the model's own thumbnail once it is written, else "not ready" after 15 s
         asked = asyncio.create_task(ed.call_raw("view_asset", {"path": rel}, timeout=300))
         for _ in range(600):
             if not armed.exists():
@@ -169,13 +169,18 @@ async def test_a_thumbnail_frees_its_preview_after_the_uploads_it_queued(ed: Edi
             await ed.call("wait", frames=1)
         ed.check(not armed.exists(), "the thumbnail strand reached the end of the preview's load scope")
         await ed.call("wait", frames=30)
-        made = sorted(set(thumbnails(ed)) - before)
-        ed.check(not made, f"no thumbnail while the preview's uploads wait uncommitted (its scene would be freed): {made}")
+        early = asked.result() if asked.done() else None
     finally:
         COMMIT_HOLD.unlink(missing_ok=True)
         armed.unlink(missing_ok=True)
-        r = await asked if asked else None
-    ed.check(r is not None and not r.is_error and r.images, f"the thumbnail of {rel} once released: {r.text[:300] if r else r}")
+        if asked:
+            await asked
+    # (released: the frames that make the uploads come before the verdict on the hold, so a read of
+    # freed pixels shows as itself, under AddressSanitizer or a heap check)
+    await make_thumbnail(ed, rel)
     await ed.call("wait", frames=10)
+    ed.check(early is None or (early.is_error and "was not ready" in early.text),
+             f"no thumbnail of {rel} while its preview's uploads waited uncommitted (its scene would have been freed): "
+             f"{early.text[:300] if early else ''}")
     errors = [line for line in await ed.console_since("last", limit=1000) if line.get("level") == "error"]
     ed.check(not errors, f"errors: {errors[:3]}")
