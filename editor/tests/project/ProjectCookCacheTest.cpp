@@ -418,6 +418,10 @@ TEST_F(ProjectCookSliceTest, AClosedSceneDecodesOverSeveralStepsAndCooksTheSameF
     ASSERT_EQ(decodes.count(100), 1u);
     ASSERT_EQ(decodes.count(200), 1u);
     EXPECT_LT(decodes.seen[0].second, decodes.seen[1].second) << "Level2's GameObjects decoded over several steps, not one";
+    // a pass's step times are kept only for the test report (JASPER_TEST_REPORT_COOK_STEPS, unset
+    // here): one that goes on, a scene held, costs nothing more each frame
+    EXPECT_GT(project->getCookProgress().steps, 3u);
+    EXPECT_EQ(project->getCookProgress().stepTimesKept, 0u);
     const std::map<std::string, std::string> passed = cooked();
     ASSERT_TRUE(passed.count("scenes/2.jscn"));
     EXPECT_EQ(scriptBuildFiles(), passed) << "the same files as the script build's cook";

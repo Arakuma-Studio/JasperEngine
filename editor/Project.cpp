@@ -9810,7 +9810,7 @@ bool editor::Project::hasMissingCookedScenes() const {
     });
 }
 
-bool editor::Project::cookMissingScene(SceneProject& sceneProject, const jobs::Task<DocumentFile>* read) {
+bool editor::Project::cookMissingScene(SceneProject& sceneProject) {
     if (sceneProject.scene) {
         writeCookedScene(&sceneProject, 0, false);
         return true;
@@ -9818,8 +9818,7 @@ bool editor::Project::cookMissingScene(SceneProject& sceneProject, const jobs::T
     std::unique_ptr<SceneProject> probe;
     bool cooked = false;
     try {
-        // (a read that failed throws its error here)
-        probe.reset(read ? createRuntimeCloneFromNode(&sceneProject, read->get().root) : createRuntimeCloneFromSource(&sceneProject));
+        probe.reset(createRuntimeCloneFromSource(&sceneProject));
         cookDecodedScene(sceneProject, *probe);
         cooked = true;
     } catch (const std::exception& e) {
@@ -9898,6 +9897,7 @@ void editor::Project::startCookPass() {
     dropCookSlice();
     cookPass = CookPass();
     cookPass.id = ++cookPassCounter;
+    cookPass.keepStepTimes = std::getenv("JASPER_TEST_REPORT_COOK_STEPS") != nullptr;
     const char* budget = std::getenv("JASPER_TEST_COOK_STEP_BUDGET_MS");
     cookStepBudgetMs = budget ? std::max(0.0, std::atof(budget)) : 10.0;
     cookPass.queue = std::move(queue);
@@ -10196,28 +10196,16 @@ editor::Project::CookProgress editor::Project::getCookProgress() const {
     progress.active = cookPass.active;
     progress.total = cookPass.queue.size();
     progress.done = std::min(cookPass.next, cookPass.queue.size());
-    progress.steps = cookPass.stepMs.size();
+    progress.steps = cookPass.steps;
     progress.restarts = cookPass.restarts;
-    for (size_t nodes : cookPass.stepNodes) progress.mostNodesInAStep = std::max(progress.mostNodesInAStep, nodes);
-    for (size_t i = 1; i < cookPass.stepFrames.size(); i++) {
-        if (cookPass.stepFrames[i] >= 0 && cookPass.stepFrames[i] == cookPass.stepFrames[i - 1]) progress.stepsSharingAFrame++;
-    }
-    for (size_t i = 0; i < cookPass.stepMs.size() && i < cookPass.stepWork.size(); i++) {
-        const uint8_t work = cookPass.stepWork[i];
-        const double ms = cookPass.stepMs[i];
-        if (work & CookLoaded) progress.longestLoadedMs = std::max(progress.longestLoadedMs, ms);
-        else if (work & CookBake) progress.longestBakeMs = std::max(progress.longestBakeMs, ms);
-        else if ((work & CookClosed) && !(work & CookFinal)) progress.longestClosedMs = std::max(progress.longestClosedMs, ms);
-    }
-    if (!cookPass.stepMs.empty() && !cookPass.stepWork.empty() && (cookPass.stepWork.back() & CookFinal)) {
-        progress.lastStepMs = cookPass.stepMs.back();
-    }
-    if (!cookPass.stepMs.empty()) {
-        std::vector<double> sorted = cookPass.stepMs;
-        std::sort(sorted.begin(), sorted.end());
-        progress.longestStepMs = sorted.back();
-        progress.stepP99Ms = sorted[std::min(sorted.size() - 1, static_cast<size_t>(0.99 * static_cast<double>(sorted.size())))];
-    }
+    progress.longestStepMs = cookPass.longestStepMs;
+    progress.stepTimesKept = cookPass.stepMs.size();
+    progress.mostNodesInAStep = cookPass.mostNodesInAStep;
+    progress.stepsSharingAFrame = cookPass.stepsSharingAFrame;
+    progress.longestLoadedMs = cookPass.longestLoadedMs;
+    progress.longestClosedMs = cookPass.longestClosedMs;
+    progress.longestBakeMs = cookPass.longestBakeMs;
+    progress.lastStepMs = cookPass.lastStepMs;
     return progress;
 }
 
@@ -10306,9 +10294,10 @@ void editor::Project::updateGeneratedSources(int editorFrame) {
         startCookPass();
     }
 
-    // a scene a frame (the editor stays responsive while a big project's scenes cook), its file read
-    // ahead on a job; a big scene's decode is still a long frame: a stall in it is named (hang
-    // reports, get_editor_health), not "unknown"
+    // a few top-level GameObjects of a scene a step (the editor stays responsive while a big
+    // project's scenes cook), a closed one's file read ahead on a job; one top-level instance of a
+    // large prefab is still one long step (#1443): a stall in it is named (hang reports,
+    // get_editor_health), not "unknown"
     const diag::PhaseScope phase("Cooking scenes for the project's build");
     const auto stepStart = std::chrono::steady_clock::now();
     cookPass.nodesThisStep = 0;
@@ -10320,19 +10309,29 @@ void editor::Project::updateGeneratedSources(int editorFrame) {
         dropCookSlice();
         Out::error("Failed to update generated sources: %s", e.what());
     }
-    cookPass.stepMs.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stepStart).count());
-    cookPass.stepNodes.push_back(cookPass.nodesThisStep);
-    cookPass.stepFrames.push_back(editorFrame);
-    cookPass.stepWork.push_back(cookPass.workThisStep);
+    const double stepMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stepStart).count();
+    const uint8_t work = cookPass.workThisStep;
+    cookPass.steps++;
+    cookPass.longestStepMs = std::max(cookPass.longestStepMs, stepMs);
+    cookPass.mostNodesInAStep = std::max(cookPass.mostNodesInAStep, cookPass.nodesThisStep);
+    if (editorFrame >= 0 && editorFrame == cookPass.lastFrame) cookPass.stepsSharingAFrame++;
+    cookPass.lastFrame = editorFrame;
+    if (work & CookLoaded) cookPass.longestLoadedMs = std::max(cookPass.longestLoadedMs, stepMs);
+    else if (work & CookBake) cookPass.longestBakeMs = std::max(cookPass.longestBakeMs, stepMs);
+    else if ((work & CookClosed) && !(work & CookFinal)) cookPass.longestClosedMs = std::max(cookPass.longestClosedMs, stepMs);
+    if (work & CookFinal) cookPass.lastStepMs = stepMs;
+    if (cookPass.keepStepTimes) cookPass.stepMs.push_back(stepMs);
     // the pass's frames, for the MCP tests' budgets (a stall sampled from outside cannot tell them)
-    static const bool reportSteps = std::getenv("JASPER_TEST_REPORT_COOK_STEPS") != nullptr;
-    if (reportSteps && !cookPass.active) {
+    if (cookPass.keepStepTimes && !cookPass.active) {
         const CookProgress progress = getCookProgress();
+        std::vector<double> sorted = cookPass.stepMs;
+        std::sort(sorted.begin(), sorted.end());
+        const double p99 = sorted[std::min(sorted.size() - 1, static_cast<size_t>(0.99 * static_cast<double>(sorted.size())))];
         std::fprintf(stderr, "JASPER_TEST_EDITOR: cook pass %llu: %zu of %zu scenes, %zu steps, longest %.1f ms, p99 %.1f ms, %u restarts, "
                      "at most %zu top-level GameObjects a step, %zu steps sharing a frame; longest step of a loaded scene %.1f ms, "
                      "of a closed scene %.1f ms, of a bake %.1f ms, the last %.1f ms\n",
                      static_cast<unsigned long long>(progress.pass), progress.done, progress.total, progress.steps, progress.longestStepMs,
-                     progress.stepP99Ms, progress.restarts, progress.mostNodesInAStep, progress.stepsSharingAFrame, progress.longestLoadedMs,
+                     p99, progress.restarts, progress.mostNodesInAStep, progress.stepsSharingAFrame, progress.longestLoadedMs,
                      progress.longestClosedMs, progress.longestBakeMs, progress.lastStepMs);
         std::fflush(stderr);
     }

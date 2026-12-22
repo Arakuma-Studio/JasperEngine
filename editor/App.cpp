@@ -4817,7 +4817,7 @@ void editor::App::engineRender(){
     pixelart::PixelArtMode::get().tick(&project);
     project.updateGeneratedSources(ImGui::GetFrameCount());
     // the cook pass steps a scene a frame: it asks for the next one, so an idle editor finishes it
-    if (project.getCookProgress().active) requestFrame();
+    if (project.isCookPassActive()) requestFrame();
     // screen transitions (S48): the Engine draws them over the game's frame while a game runs; in
     // edit mode the Game view's preview draws them itself (never the Scene view) on the editor's clock
     {

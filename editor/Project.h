@@ -1846,9 +1846,9 @@ namespace jasperengine::editor{
         // Every scene without its cooked file, now (the script build's need); the pass a frame runs
         // (updateGeneratedSources) ends here first
         void writeMissingCookedScenes();
-        // One scene without its cooked file (it could not be cooked: false); a closed one from its
-        // file as `read` read it (the cook pass's job), else as read now
-        bool cookMissingScene(SceneProject& sceneProject, const jobs::Task<DocumentFile>* read = nullptr);
+        // One scene without its cooked file, now (it could not be cooked: false); a closed one read
+        // from its file
+        bool cookMissingScene(SceneProject& sceneProject);
         // A closed scene's decode across steps: its probe kept between frames under a scene id of
         // its own, so no lookup by a scene's id finds its prefab instances, and the read's document
         // it decodes (the decode writes the document's styles: it is the probe's alone)
@@ -1903,12 +1903,20 @@ namespace jasperengine::editor{
             uint64_t bakedSince = 0;
             // the closed scene being decoded, a few top-level GameObjects a step (#1397)
             std::unique_ptr<CookSlice> slice;
-            // each step so far (getCookProgress): its time, the top-level GameObjects it decoded,
-            // the engine frame it ran in
+            // its steps so far (getCookProgress): running values, so a pass that goes on (a scene
+            // held) costs nothing more each frame. Each step's time is kept only for the test report
+            // (JASPER_TEST_REPORT_COOK_STEPS when the pass started: its p99)
+            size_t steps = 0;
+            double longestStepMs = 0;
+            double longestLoadedMs = 0;
+            double longestClosedMs = 0;
+            double longestBakeMs = 0;
+            double lastStepMs = 0;
+            size_t mostNodesInAStep = 0;
+            size_t stepsSharingAFrame = 0;
+            int lastFrame = -1;
+            bool keepStepTimes = false;
             std::vector<double> stepMs;
-            std::vector<size_t> stepNodes;
-            std::vector<int> stepFrames;
-            std::vector<uint8_t> stepWork;
             size_t nodesThisStep = 0;
             uint8_t workThisStep = 0;
             unsigned restarts = 0;
@@ -1924,7 +1932,7 @@ namespace jasperengine::editor{
             std::map<uint32_t, Held> held;
         };
         static constexpr unsigned COOK_QUIET_STEPS = 30;
-        // what a step did (CookPass::stepWork)
+        // what a step did (CookPass::workThisStep)
         enum CookWork : uint8_t { CookLoaded = 1, CookClosed = 2, CookBake = 4, CookFinal = 8 };
         // the scene id of the cook pass's probe: no project scene has it, nor withAuthoredScene's,
         // instantiatePrefabPreview's or a Play copy's
@@ -3124,10 +3132,11 @@ namespace jasperengine::editor{
             size_t done = 0;
             size_t total = 0;
             bool active = false;
-            // the pass's steps (its frames) so far, or the last pass's: how many, the longest, the p99
+            // the pass's steps (its frames) so far, or the last pass's: how many, the longest; the step
+            // times kept for the test report (0 without it)
             size_t steps = 0;
             double longestStepMs = 0;
-            double stepP99Ms = 0;
+            size_t stepTimesKept = 0;
             // closed scenes whose decode started again (a prefab changed between two steps)
             unsigned restarts = 0;
             // the most top-level GameObjects a step decoded, and the steps that ran in the same
@@ -3142,6 +3151,7 @@ namespace jasperengine::editor{
             double lastStepMs = 0;
         };
         CookProgress getCookProgress() const;
+        bool isCookPassActive() const { return cookPass.active; }
         // cancel_job: the pass stops; what it left is cooked by the next one, or when a script build needs it
         void cancelCookPass();
         // Exporter::runExport, around its whole run (any thread): updateGeneratedSources waits until
