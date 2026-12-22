@@ -1,6 +1,8 @@
 # Prefab import off the main thread
 
-Status: proposal (#1397). Follow-up of #1371 (#1393, #1395). Nothing here is implemented. Line
+Status: proposal (#1397). WP0 (measurement) approved and done: section 13. Its recommendation
+(12.5) is main-thread slicing first, the job only on evidence. WP1 onwards not approved yet; #1426
+goes first. Follow-up of #1371 (#1393, #1395). Nothing here is implemented. Line
 numbers are of `dbf87e6639` (main when this was written); "inferred" marks what was read in the
 code and not run.
 
@@ -13,7 +15,8 @@ and writes the project's prefab registry. On a prefab-heavy project that import 
 per scene (#1395's measure: 28 nested prefabs, 30 instances per scene). This spec moves the decode,
 prefab instances included, to a job that works on a snapshot of the prefabs and a registry of
 its own. The main thread keeps the snapshot, the staleness check, the cook and the publish: about
-12 ms a scene, 6 if the cook follows it (section 11).
+3.6 ms a scene on WP0's machine (section 11). Section 12 weighs it against slicing the decode on
+the main thread, which WP0 recommends first (12.5).
 
 ## 2. Scope
 
@@ -150,11 +153,12 @@ installed on the cook path, so the load issues recorded there are dropped as tod
 
 ### 3.5 Three findings beside the move
 
-- **A closed scene's prefabs are loaded again for every scene** (inferred). `cleanupPrefabsForScene`
-  erases each asset no open scene uses, so the next closed scene reads, migrates and resolves them
-  again: the parse is cached (`prefabFileCache`), but `loadRegistry`, the reference resolution,
-  the script fields and the `.material` reads are not. How much of the 343 ms this is is not
-  measured: WP0 measures it.
+- **A closed scene's prefabs may be loaded again for every scene** (read in the code, not seen).
+  `cleanupPrefabsForScene` erases each asset that no scene instances and that is not standalone.
+  WP0 found no load at all during the pass after Play/Stop, whether or not an open scene held the
+  prefabs (section 13). Something keeps the assets in `prefabAssets` in that flow; what is not
+  pinned. A pass with no Play before it (an editor opened on a project with no cooked files) is
+  not measured.
 - **A scene save already imports prefabs off the main thread** (inferred). `saveSceneToPathAsync`
   (`Project.cpp:10053`) runs `writeSceneToPath` on the io-write worker; it calls `writeCookedScene`
   (`:9564`) → `withAuthoredScene` (`:9620`) → `createRuntimeCloneFromNode` → `importPrefab` on the
@@ -198,7 +202,8 @@ Functional:
 Performance:
 - R7. After Stop, every main-thread frame of the cook pass of a prefab-heavy project stays under
   50 ms. The baseline is about 400 ms a scene on the project of section 1.
-- R8. The job decodes each prefab asset once per pass, not once per scene.
+- R8. The job decodes each prefab asset once per pass, not once per scene. (Kept for the job
+  only: in WP0's flow the main thread loads none during the pass, section 13.)
 
 Data and compatibility:
 - R9. No format change. Old projects (legacy instance data, legacy prefab files) cook as today.
@@ -323,9 +328,18 @@ changes in memory, behind one `Project::markPrefabChanged`: the `isModified = tr
 `ProjectPrefabOverrideModel.cpp:1497`), every `loadRegistry` or `takeAssetData` on a held asset, a
 save (`savePrefabToDisk`, `ProjectPrefabPaths.cpp:777`), the path and hint rewrites
 (`remapPrefabPathsInMemory`, `bindLoadedAssetRefs`, `refreshAssetHints`, `applyClipAssetChanges`),
-`updatePrefabAssetScriptProperties`, and `withUnsavedPrefabStages`. A prefab the job read from its
-file is reused while its file's stamp is the same. A site missed costs a copy a few frames older
-than memory, which a save then catches through the first question.
+`updatePrefabAssetScriptProperties` (from the script reload, `reload/handlers/Scripts.cpp:158`),
+`applyLinkedMaterialFile`'s walk of the assets (`Project.cpp:1426`, a `.material` saved or
+reloaded), and `withUnsavedPrefabStages`. A site missed costs a copy a few frames older than
+memory, which a save then catches through the first question.
+
+A prefab the job read from its file took in more than that file: `readPrefabFile` also reads each
+linked `.material` (`applyLinkedMaterialFiles`, `ProjectPrefabImport.cpp:786`) and each script
+whose fields it refreshes (`updateRegistryScriptProperties`, `:781`). Its reuse key is the stamps
+(time, size) of all of them, which the job's resolver records as it reads, plus
+`AssetDatabase::getVersion()`. Tests: a linked `.material` changed between two scenes of a pass,
+and a script's field default changed the same way, each reach the second scene's bytes; each red
+with that stamp left out of the key.
 
 Progress: a scene dropped twice in a pass is decoded on the main thread as today, so a user who
 saves prefabs without pause cannot hold the pass back.
@@ -378,7 +392,7 @@ Nothing changes in how they are built: the same `importPrefab` body runs with th
 - `writeCookedPrefabs`, `game.json`, `configureGenerator`.
 - The decodes that need the database written (6.7), as today.
 - `applyFirstDrawSettings`, `resolveSceneAssetRefs` and `cookScene` until WP6: the first may free a
-  GPU texture, the second writes three Project members (3.3). About 7 ms a scene.
+  GPU texture, the second writes three Project members (3.3). About 2.5 ms a scene (WP0).
 - The probe's deletion: `Scene::~Scene` and `EditorHost::sceneDeleting` touch unlocked engine and
   UI state (3.3).
 
@@ -391,6 +405,21 @@ faithful (6.2) shows there as different bytes, and the case falls back to the ma
 fixed. One value to check in WP1: `makeEmbeddedTextureId` numbers embedded textures from a
 process-wide counter (3.4); if that number reaches the cooked bytes, the pass and the reference
 differ whatever thread decodes.
+
+### 6.11 Lifecycle: what happens to a running job
+
+The probe is a `Scene`, deleted on the main thread only (3.3), so whoever ends the pass waits for
+the job and deletes its probe there:
+
+| Event | Who waits | What is dropped | Where the probe goes |
+|---|---|---|---|
+| Project close, quit (`Project::~Project`, `Project.cpp:589`-`594`) | the destructor, beside `playStartupTask.wait()` and the other task waits, before `cookPass = CookPass()` | the result, the pass's copies and job-side assets | `deleteSceneProject` there, while the engine still runs |
+| Project switch (`resetConfigs`, `Project.cpp:7590`) | the same, before the pass is reset | the same | the same |
+| The script build's synchronous cook (`writeMissingCookedScenes`) | it, as it drops #1395's read today | the result | deleted, then the scene is cooked on the calling thread |
+| Play starts | nobody: the pass does not step while playing (`isAnyScenePlaying`) | nothing; the result waits | published after Stop, through 6.5's checks (Play's start writes cooked files, so a result made before it is usually dropped) |
+| The scene opens, is removed or is renamed meanwhile | the publish | the result (6.4 step 1) | deleted at the publish |
+
+A job cancelled before it ran leaves nothing. The wait is bounded by one scene's decode.
 
 ## 7. Acceptance criteria
 
@@ -408,12 +437,18 @@ differ whatever thread decodes.
 - AC4. Same suite: a scene whose prefab file is gone while the database lists it cooks on the
   main thread, with the same bytes (R5).
 - AC5. `test_lifecycle.py`: a generated project (28 nested prefabs, variants, 30 instances a
-  scene, 40 closed scenes); the main thread's longest stall while it cooks after Stop, reported
-  through `harness.over_budget` against R7. Not a gate (outside the CI suite, as its siblings).
+  scene, 40 closed scenes); the main thread's longest stall while it cooks after Stop. Bench form:
+  several cycles alternating the change and main's code on one machine (or, for the gate alone,
+  several cycles of the change), reported as the median of the cycles' longest stalls with their
+  range, through `harness.over_budget` against R7. A single run is not evidence. Not a gate
+  (outside the CI suite, as its siblings).
 
 ## 8. Dependencies and conflicts
 
 - Builds on #1395 (`cook-read-scene`, the step bakes, `cookedPrefabWrites`) and #1393.
+- #1426 (a scene save runs `importPrefab` on the project's registry from the io-write worker) lands
+  first: whatever it decides for the save's cook bounds what this spec may assume about the
+  registry's threads.
 - Touches `ProjectPrefabImport.cpp`, `ProjectPrefabVariant.cpp`, `ProjectPrefabPaths.cpp`,
   `ProjectPrefabMissing.cpp`, `StreamPrefab.cpp`, `Stream.cpp`, `Project.h`. Prefab work changes
   these often: WP1 is mechanical and should land quickly.
@@ -444,9 +479,9 @@ differ whatever thread decodes.
 - **A copy a few frames old.** A `markPrefabChanged` site missed lets the pass reuse a copy older
   than memory: the same bytes as a main-thread decode a few frames earlier. Default: accepted; the
   save that follows an edit invalidates the scene (6.5).
-- **The probe's deletion stays on the main thread** and is not measured (about 5 ms assumed). If
-  WP0 finds it large on big scenes, the deletion is spread (the probe's entities a step) before the
-  bar can be met.
+- **The probe's deletion stays on the main thread.** WP0: 0.7 ms for 280 GameObjects. A much
+  larger scene scales it; if it nears the bar, the deletion is spread (the probe's entities a
+  step).
 - **The reference must not drift.** If `writeMissingCookedScenes` ever moved to the job's path,
   AC1 would compare the path with itself. Default: it keeps the editor's context, said in its
   comment.
@@ -456,11 +491,21 @@ differ whatever thread decodes.
 Each is one PR from its own branch, with its red control: the run that fails without the change.
 Each runs `tools/check-changed` and the targeted suites `ProjectCook*:CookedPrefab*:*Prefab*`.
 
-- **WP0. Measure and read (no PR).** A timing patch, not committed, on #1395's generated project:
+- **WP0. Measure and read (no PR). Done: section 13.** A timing patch, not committed, on #1395's generated project:
   the 343 ms split into prefab loads (`readPrefabFile` and its steps), the instances' build and
   `updateScenePrefabs`; the probe's deletion; one snapshot copy per prefab. And 3.4 checked once
   more for the components the test projects hold. The numbers go into this spec; a decoder found
   main-thread only revises 6.3 before WP1.
+- **WPS. Main-thread slicing (12.1; the recommended first step, 12.5).** One PR: the probe across
+  frames, `decodeSceneProjectEntities` in start, node and end, a scope per slice, a private probe
+  scene id, `cookInvalidations`, the drops of 6.11. Red:
+  `ProjectCookPassTest.AClosedSceneDecodesAcrossFrames`, a closed scene of many instances whose
+  decode spans several `updateGeneratedSources` calls, none decoding more nodes after the budget is
+  spent. On main's code the scene decodes in one call. Also: a Play started mid-scene leaves no
+  probe instance in the registry (on main's code no probe outlives a call, so this one is a guard,
+  red with its drop taken out). Green: those, AC1's byte comparison, AC5 in the bench form against
+  main.
+  If it lands, WP1 to WP5 wait for evidence of nodes over the bar (12.5).
 - **WP1. The prefab context, no threading.** 6.1, with the editor's context for every caller but
   the cook pass, which decodes a closed scene in a private context on the main thread (a copy of
   each loaded asset, the file read for the rest; no reuse yet). Byte-identical.
@@ -496,7 +541,7 @@ Each runs `tools/check-changed` and the targeted suites `ProjectCook*:CookedPref
   `prepareScriptBuild`'s (#1395's test).
 - **WP6 (optional). The resolve and the cook on the job.** A resolver for
   `doubledAssetPathsCorrected`, `assetRefConflictsLogged` and `materialFileLinks`, folded in at the
-  publish. Worth about 7 ms a scene (section 11).
+  publish. Worth about 2.5 ms a scene (section 11).
 - **WP7 (optional). The shader-key read through the core.** `readClosedSceneShaderKeys`
   (`ProjectShaderLists.cpp:220`) decodes a closed scene the same way, on the main thread, for
   Play's first start, the MCP shader-list job and the Export window. Since #1423 it reads only
@@ -505,21 +550,174 @@ Each runs `tools/check-changed` and the targeted suites `ProjectCook*:CookedPref
 
 ## 11. Expected main-thread time
 
-Inferred from #1395's split (mean ms per scene on the generated project, b7, main's code before
-#1395): read+parse+migrate 25.8, decode 25.9, prefab import 342.9, resolve 1.7, cook 4.8, write
-0.7; total 406.9. The 5.1 ms the steps do not account for is taken here as the probe's deletion
-and the prefab cleanup (assumed; WP0 measures it). #1395 moved the read to a job: about 381 ms a
-scene are left.
+From WP0 (section 13; Namespace 8x16, medians of five runs of the "held" variant, ms per closed
+scene). This machine ran #1395's project 2.2 times faster than b7 did (185 against 407 ms a
+scene); slower machines scale every figure below.
 
 | After | Main thread per scene | What is left there |
 |---|---|---|
-| #1395 (today) | ~381 ms | decode, import, resolve, cook, write, deletion |
-| WP2 | 381 minus WP0's prefab-load share | as today, each prefab read once per pass |
-| WP4 | ~12 ms | resolve 1.7, cook 4.8, write 0.7, deletion ~5 (assumed) |
-| WP6 | ~6 ms | write, deletion |
+| Today (#1395) | 185 (one frame) | decode 185, of which the prefab import 172; resolve 0.7, cook 1.8, write 0.4, deletion 0.7 |
+| WP2 alone | ~185 | nothing to save: no prefab is loaded during the pass (section 13) |
+| Slicing (12.1), 10 ms budget | worst frame 23 [21, 28] | a few top-level nodes a frame; the last frame: 5.4 after the nodes, then resolve, cook, write, deletion |
+| Slicing, 20 ms budget | worst frame 34 [32, 42] | the same |
+| WP4 (the job) | ~3.6 | resolve, cook, write, deletion |
+| WP6 | ~1.1 | write, deletion |
 
-Spread over the pass: one snapshot copy per prefab an open scene holds, made one a step within the
-20 ms budget (WP0 measures a copy). The prefab stage after WP5: the cook of the bakes in one frame
-(serialize 4.7, write 3.2), then `configureGenerator` (39.5). Every frame stays under R7's 50 ms.
-The job's own time a scene stays about 370 ms, less what WP2 saves; the pass ends no sooner unless
-WP2 saves much.
+Spread over a job's pass: one snapshot copy per prefab an open scene holds, at most 4.6 ms each to
+encode (28 prefabs: 84 ms in all), made one a step. The prefab stage after WP5: the cook of the
+bakes in one frame, then `configureGenerator`. The job's own time a scene stays about the decode's.
+
+## 12. Alternatives
+
+### 12.1 Main-thread slicing
+
+Decode a closed scene a few top-level nodes a frame, on the main thread, within the pass's 20 ms
+budget (or a lower one), instead of on a job.
+
+What it needs:
+- **The probe kept across frames.** The pass holds the probe, its parsed document and the index
+  of the next top-level node. `decodeSceneProjectEntities` splits into a start (the reserved ids,
+  `setLastEntity`), a node, and an end (world transforms, layouts, Camera Texture links, the
+  sorting-layer report, the audio slots). The pass's cook and write run after the end, as today.
+- **`WorldTransformScope` not held across frames.** It is `thread_local` with a depth: held open, it
+  would defer the world transforms of whatever else the main thread decodes in between. Each slice
+  opens and closes its own; the end computes the probe's once more. That assumes
+  `updateWorldTransforms` depends only on the hierarchy and local values, so the bytes are the same;
+  AC1 checks it.
+- **The probe's instances invisible between slices.** They sit in the project's registry
+  (`prefab.instances[id]`) across frames. The probe takes a scene id that no project scene has, as
+  `withAuthoredScene` (`0xFFFFFF02`) and `instantiatePrefabPreview` do, so every `getScene(id)`
+  misses it. About 29 places walk every scene id of a prefab's instances: each must skip an id with
+  no scene. Most look the scene up first (`ProjectPrefabOverrideModel.cpp:1434`,
+  `ProjectPrefabMissing.cpp:157`), but some write every instance (`:1428`, a reload sets their root
+  registry entity). Each is checked in the PR. A private id also keeps `resolveSceneAssetRefs` off
+  the real scene's `materialFileLinks`.
+- **Staleness.** `cookInvalidations` and `AssetDatabase::getVersion()` (6.5) are checked before each
+  slice and at the publish. A change drops the probe (deleted, its instances cleaned up) and starts
+  the scene again. An in-memory prefab edit between slices can still give a scene half before and
+  half after the edit; the save that follows the edit invalidates it.
+- **Lifecycle.** The probe is dropped, deleted and cleaned up at Play's start, at project close, quit
+  and switch, by the script build's synchronous cook, and when the scene is opened or removed: the
+  same table as 6.11, without the wait.
+
+What it does not need: no job, no snapshot, no prefab context, no engine-global changes (WP3), no
+`NeedsMainThread`, and no lifecycle wait.
+
+Its limit: a frame holds at least one whole top-level node. On WP0's machine a node costs 0.53 to
+0.75 ms per GameObject it holds (medians of the runs). One instance of more than about 65 to 90
+GameObjects is over 50 ms by itself there, and on a machine twice as slow, one of more than about
+35. The worst node WP0 saw was 25.2 ms (21 GameObjects); none was over 50 ms.
+
+### 12.2 WP2 alone
+
+Rejected on WP0's numbers: no prefab was loaded during the pass (0 loads in all ten runs), and
+`updateScenePrefabs` is 1.1 ms of a 185 ms scene. Nothing is left for it to save in this flow.
+
+### 12.3 The job (WP1 to WP5)
+
+It takes the main thread to about 3.6 ms a scene whatever the prefabs' size. It costs five PRs, a
+seam through about 20 functions, a snapshot, engine-global fixes (WP3), fallbacks and a lifecycle
+wait.
+
+### 12.4 Not measured: a cheaper import
+
+0.6 ms per GameObject is a lot for a copy. The import copies each branch of the asset through
+`Stream::encodeEntity` → YAML → `decodeEntity` (`ProjectPrefabImport.cpp:1136`, `:1255`, `:1290`,
+`:1377`). A profile of one instance would say whether a direct registry copy could cut it severalfold.
+That would help every path that imports (scene open, Play, export), not just the cook pass. It
+combines with either option above.
+
+### 12.5 Recommendation
+
+Slicing (12.1) first, as one PR, with a 10 ms budget.
+- On WP0's project and machine it meets R7 with margin: the worst frame was 23 ms [21, 28] against
+  185 ms today.
+- It needs none of the job's engine-global fixes, snapshot or seam.
+- Its pieces (the private probe id, `cookInvalidations`, the drop on Play, close and the script
+  build) are the ones the job needs too, so nothing is thrown away if the job follows.
+- The PR logs a top-level node over the bar (its scene, its GameObject count, its ms) through the
+  cook pass's phase.
+
+The job (12.3) stays specified and waits for evidence of nodes over the bar: a project whose single
+instances hold more than about 65 GameObjects, or a machine about twice as slow as WP0's.
+
+Reason for not taking the job now: on the measured project it buys 20 ms of frame time over
+slicing at five times the change and the only engine-global edits of the plan. Its advantage is
+real only above slicing's node limit, which WP0 did not reach.
+
+## 13. WP0 results
+
+**Method.** A timing patch, not committed (kept outside the repository), on `dbf87e6639`, WERROR=1.
+One Namespace 8x16 instance (CI's linux cache) ran #1395's generated project: 20 leaf prefabs of 5
+GameObjects, 8 prefabs nesting 4 leaves each (21 GameObjects), and 12 closed scenes of 30
+instances (280 GameObjects, 32 top-level nodes).
+
+Each run: a fresh copy of the project, the cooked scenes deleted, Play and Stop, then the pass
+measured. There are two variants:
+- **held:** `Base`, which instances all 28 prefabs, is open;
+- **unheld:** only an empty scene is open.
+
+Five cycles alternated the variants and the order within each cycle, ten runs in all. Figures are
+medians of the runs' per-scene means, with [min, max] over the runs; 12 scenes a run. MCP test: 1
+passed, 0 failed, 0 skipped (268 s).
+
+| ms per closed scene | held | unheld |
+|---|---|---|
+| Decode (`createRuntimeCloneFromNode`) | 184.7 [180.7, 221.7] | 158.9 [157.7, 168.5] |
+| … prefab import (outermost `importPrefab`) | 171.6 [167.8, 206.9] | 148.0 [146.8, 156.9] |
+| … … prefab loads (`readPrefabFile`) | 0 (0 loads) | 0 (0 loads) |
+| … … `updateScenePrefabs` | 1.2 [1.2, 1.6] | 1.0 [1.0, 1.1] |
+| … … instances' build (the rest) | 170.4 [166.6, 205.2] | 146.9 [145.8, 155.8] |
+| … decode outside the import | 13.1 [12.9, 14.8] | 11.0 [10.9, 11.6] |
+| … after the nodes (world transforms, layouts, links, reports) | 5.4 [5.2, 5.8] | 5.3 [5.1, 5.4] |
+| `applyFirstDrawSettings` + `resolveSceneAssetRefs` | 0.67 [0.64, 0.76] | 0.67 [0.63, 0.69] |
+| `cookScene` | 1.84 [1.70, 2.21] | 1.90 [1.74, 1.96] |
+| Write | 0.38 [0.35, 0.43] | 0.38 [0.36, 0.39] |
+| The probe's deletion (`deleteSceneProject`) | 0.68 [0.63, 0.90] | 0.77 [0.69, 0.82] |
+| `cleanupPrefabsForScene` | 0.03 [0.03, 0.04] | 0.11 [0.10, 0.11] |
+| Total | 188.4 [184.1, 226.1] | 162.8 [161.3, 172.4] |
+| Slowest scene of the run | 212.7 [198.1, 269.2] | 184.3 [177.9, 193.7] |
+
+Top-level nodes of `decodeSceneProjectEntities` (384 a run):
+
+| ms per node | held | unheld |
+|---|---|---|
+| p50 | 2.71 [2.68, 3.47] | 2.33 [2.31, 2.45] |
+| p99 | 17.3 [16.3, 23.5] | 14.4 [12.7, 15.7] |
+| max | 20.3 [17.1, 25.2] | 15.5 [14.6, 18.3] |
+| nodes over 20 ms / over 50 ms | 1 [0, 11] / 0 | 0 / 0 |
+| ms per GameObject | 0.61 [0.59, 0.75] | 0.53 [0.53, 0.56] |
+
+Frames and stalls:
+- The pass's longest step, before the prefab stage, is one scene: held 213.7 [199.1, 270.6], unheld
+  185.3 [178.9, 194.7].
+- The longest stall `get_editor_health` saw, sampled every 25 ms: held 205 [157, 253], unheld 151
+  [126, 170].
+- The pass's last step (prefab cook, `configureGenerator`, and this patch's copy timing) is
+  left out of both.
+
+Snapshot copy, per loaded prefab (28, of up to 28.5 KB as text):
+
+| ms | median of the runs' max per prefab | median of the runs' sum over 28 |
+|---|---|---|
+| `encodePrefabNode` + `YAML::Dump` (main thread) | 4.0 held, 2.8 unheld | 84 held, 72 unheld |
+| `encodeEntity` per top-level GameObject + `Dump` (main thread) | 4.1, 3.1 | 87, 76 |
+| `YAML::Load` + `Prefab::loadRegistry` (the job's side) | 2.8, 2.8 | 62, 56 |
+
+Slicing, simulated from the same logs: each scene's nodes in file order, a frame cut once it
+reaches the budget; the decode before the nodes starts the first frame; the after-node work plus
+resolve, cook, write and deletion is the last frame.
+
+| Budget | Worst frame, held | Worst frame, unheld |
+|---|---|---|
+| 10 ms | 22.7 [21.0, 27.6] | 21.1 [20.8, 24.7] |
+| 20 ms | 34.3 [32.5, 42.1] | 31.6 [30.8, 35.3] |
+
+**Read from them** (inferred):
+- The prefab import is all instance building here. Loads are 0 and `updateScenePrefabs` is under 1%.
+  WP2's saving and 3.5's reload finding do not show in this flow.
+- The deletion is 0.7 ms, not the 5 ms section 11 assumed before WP0.
+- With `Base` open, each import is about 15% slower (171.6 against 148.0 ms). The instance lists
+  of the prefabs are longer then, and `findInstanceAt` and `getInstanceByRoot` walk them (not
+  profiled).
+- A snapshot copy costs less than a top-level node (at most 4.6 ms), so one a step fits the budget.
