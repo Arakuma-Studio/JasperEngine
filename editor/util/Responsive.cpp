@@ -328,7 +328,6 @@ int responsive::emptyState(const char* icon, const char* title, const char* hint
     const ImVec2 room = ImGui::GetContentRegionAvail();
     const float left = ImGui::GetCursorPosX();
     const float width = std::min(room.x, em(30.0f));
-    const float x = left + std::floor((room.x - width) * 0.5f);
     const float spacing = ImGui::GetStyle().ItemSpacing.y;
     float height = ImGui::CalcTextSize(title, nullptr, false, width).y + spacing;
     if (icon) height += ImGui::GetFontSize() * 2.0f + spacing;
@@ -339,11 +338,18 @@ int responsive::emptyState(const char* icon, const char* title, const char* hint
 
     auto centred = [&](const char* text, bool dim) {
         if (dim) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        const float textWidth = ImGui::CalcTextSize(text).x;
-        ImGui::SetCursorPosX(textWidth < width ? left + std::floor((room.x - textWidth) * 0.5f) : x);
-        ImGui::PushTextWrapPos(x + width);
-        ImGui::TextUnformatted(text);
-        ImGui::PopTextWrapPos();
+        // each wrapped line centred, not the block
+        const std::string lines = textfit::wrapped(text, width, 0);
+        for (size_t begin = 0; begin <= lines.size();) {
+            const size_t end = std::min(lines.find('\n', begin), lines.size());
+            size_t last = end;
+            while (last > begin && lines[last - 1] == ' ') last--;
+            const float lineWidth = ImGui::CalcTextSize(lines.data() + begin, lines.data() + last).x;
+            ImGui::SetCursorPosX(left + std::max(0.0f, std::floor((room.x - lineWidth) * 0.5f)));
+            if (begin) ImGui::SetCursorPosY(ImGui::GetCursorPosY() - spacing);
+            ImGui::TextUnformatted(lines.data() + begin, lines.data() + last);
+            begin = end + 1;
+        }
         if (dim) ImGui::PopStyleColor();
     };
     if (icon) {
