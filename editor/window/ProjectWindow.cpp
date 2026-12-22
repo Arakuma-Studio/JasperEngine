@@ -742,6 +742,12 @@ void editor::ProjectWindow::stopThumbnailWork(){
     if (Engine::isViewLoaded())
         SystemRender::executeQueue();
     cancelThumbnailWork();
+    // no later frame: what the upload budget left of a dropped preview's uploads runs now, before
+    // the preview goes with this window (SokolSystem::shutdown would run them after)
+    for (int i = 0; i < 10000 && retiredModelPreviews.size() > 0 && Engine::isViewLoaded(); i++) {
+        SystemRender::executeQueue();
+        retiredModelPreviews.release();
+    }
 }
 
 bool editor::ProjectWindow::isFocused() const{
@@ -819,9 +825,11 @@ void editor::ProjectWindow::cancelThumbnailWork(){
     }
     cancelPrefabThumbnails();
     {
+        // what the worker queued for it may not have run yet: it goes once it has (now, when it has)
         std::lock_guard<std::mutex> lock(modelRenderMutex);
-        modelRender.clearScene();
+        retiredModelPreviews.retire(modelRender.takeScene(), SystemRender::getUploadToken());
     }
+    retireDroppedModelPreviews();
 
     std::lock_guard<std::mutex> completedLock(completedThumbnailMutex);
     std::queue<ThumbnailRequest> empty;
@@ -1073,19 +1081,50 @@ void editor::ProjectWindow::processMaterialThumbnails() {
     }
 }
 
+void editor::ProjectWindow::dropModelPreview() {
+    std::unique_ptr<TakenModelScene> taken;
+    {
+        std::lock_guard<std::mutex> lock(modelRenderMutex);
+        taken = modelRender.takeScene();
+    }
+    if (!taken->scene)
+        return;
+    // (its load scope ended: what it queued is committed)
+    const uint64_t uploadToken = SystemRender::getUploadToken();
+    std::lock_guard<std::mutex> lock(thumbnailMutex);
+    droppedModelPreviews.push_back({std::move(taken), uploadToken});
+}
+
+void editor::ProjectWindow::retireDroppedModelPreviews() {
+    std::vector<DroppedModelPreview> dropped;
+    {
+        std::lock_guard<std::mutex> lock(thumbnailMutex);
+        dropped.swap(droppedModelPreviews);
+    }
+    for (DroppedModelPreview& preview : dropped) {
+        Engine::removeScene(preview.objects->scene);
+        retiredModelPreviews.retire(std::move(preview.objects), preview.uploadToken);
+    }
+}
+
 void editor::ProjectWindow::processModelThumbnails() {
+    retireDroppedModelPreviews();
+    retiredModelPreviews.release();
     if (thumbnailWorkPaused.load())
         return;
     ThumbnailRequest pending;
+    uint64_t uploadToken = 0;
     {
         std::lock_guard<std::mutex> lock(thumbnailMutex);
         if (!hasPendingModelRender) {
             return;
         }
         pending = {pendingModelPath, FileType::MODEL, pendingModelGeneration};
+        uploadToken = pendingModelUploadToken;
     }
 
-    if (!Engine::isSceneRunning(modelRender.getScene())) {
+    // drawn, and every upload queued for it made: the scene is freed below
+    if (!Engine::isSceneRunning(modelRender.getScene()) && SystemRender::isUploadTokenComplete(uploadToken)) {
         std::lock_guard<std::mutex> lock(modelRenderMutex);
 
         fs::path thumbnailPath = project->getThumbnailPath(pending.path);
@@ -4195,6 +4234,8 @@ void editor::ProjectWindow::thumbnailStep() {
             thumbnailWorkerBusy = true;
         }
 
+        // a model's preview published for the main thread to draw and free (else it is dropped below)
+        bool modelPreviewPublished = false;
         try {
         // Generate thumbnail
         if (thumbFile.type == FileType::IMAGE || thumbFile.type == FileType::AUDIO) {
@@ -4303,28 +4344,33 @@ void editor::ProjectWindow::thumbnailStep() {
                 }
                 const bool loadable = import == Project::ModelImport::Ready;
 
-                Engine::AsyncThreadScope loadAsyncScope;
-                MeshSystem::setImageDecodeMaxDimension(256);
-                const bool modelLoaded = loadable && modelRender.loadModel(thumbFile.path.string());
-                MeshSystem::setImageDecodeMaxDimension(0);
-                if (modelLoaded) {
-                    modelRender.fixDarkMaterials();
-                    modelRender.positionCameraForModel();
-
-                    {
-                        Engine::AsyncThreadScope asyncThreadScope;
+                bool modelLoaded = false;
+                {
+                    Engine::AsyncThreadScope loadAsyncScope;
+                    MeshSystem::setImageDecodeMaxDimension(256);
+                    modelLoaded = loadable && modelRender.loadModel(thumbFile.path.string());
+                    MeshSystem::setImageDecodeMaxDimension(0);
+                    if (modelLoaded) {
+                        modelRender.fixDarkMaterials();
+                        modelRender.positionCameraForModel();
+                        // the scene's load queues its GPU objects, which read the preview's pixels
                         Engine::executeSceneOnce(modelRender.getScene());
                     }
-
-                    {
-                        std::lock_guard<std::mutex> lock(thumbnailMutex);
-                        if (!thumbnailWorkSuspended && thumbFile.generation == thumbnailGeneration) {
-                            pendingModelPath = thumbFile.path;
-                            pendingModelGeneration = thumbFile.generation;
-                            hasPendingModelRender = true;
-                        }
-                    }
                     holdModelThumbnailCommitForTest();
+                }
+                if (modelLoaded) {
+                    // published once the scope's end committed the queue: a frame may have drawn the
+                    // scene before, and the main thread frees it only after the queue ran that batch
+                    // (its uploads would read freed pixels)
+                    const uint64_t uploadToken = SystemRender::getUploadToken();
+                    std::lock_guard<std::mutex> lock(thumbnailMutex);
+                    if (!thumbnailWorkSuspended && thumbFile.generation == thumbnailGeneration) {
+                        pendingModelPath = thumbFile.path;
+                        pendingModelGeneration = thumbFile.generation;
+                        pendingModelUploadToken = uploadToken;
+                        hasPendingModelRender = true;
+                        modelPreviewPublished = true;
+                    }
                 } else {
                     Log::error("Failed to load model for thumbnail: %s", thumbFile.path.string().c_str());
                     std::lock_guard<std::mutex> lock(thumbnailMutex);
@@ -4361,6 +4407,11 @@ void editor::ProjectWindow::thumbnailStep() {
                 pendingThumbnailRequests.erase(thumbnailRequestKey(thumbFile.path));
             }
         }
+
+        // a failed or thrown load, or a cancelled one, left its scene here: the next load must not
+        // free it on this thread while what it queued may still wait
+        if (thumbFile.type == FileType::MODEL && !modelPreviewPublished)
+            dropModelPreview();
 
         {
             std::lock_guard<std::mutex> lock(thumbnailMutex);

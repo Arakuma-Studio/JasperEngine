@@ -1712,6 +1712,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/render/preview/MeshPreviewRender.cpp
     ${EDITOR_DIR}/render/preview/DirectionRender.cpp
     ${EDITOR_DIR}/render/preview/ModelRender.cpp
+    ${EDITOR_DIR}/render/preview/RetiredPreviews.cpp
     ${EDITOR_DIR}/render/preview/PrefabRender.cpp
     ${EDITOR_DIR}/render/preview/PoseRender.cpp
     ${EDITOR_DIR}/render/preview/VatPreviewRender.cpp

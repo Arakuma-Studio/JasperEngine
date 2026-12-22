@@ -26,6 +26,22 @@ void editor::ModelRender::clearScene(){
     scene = nullptr;
 }
 
+editor::TakenModelScene::~TakenModelScene(){
+    delete camera;
+    delete light;
+    delete model;
+    delete scene;
+}
+
+std::unique_ptr<editor::TakenModelScene> editor::ModelRender::takeScene(){
+    auto taken = std::make_unique<TakenModelScene>();
+    std::swap(taken->scene, scene);
+    std::swap(taken->camera, camera);
+    std::swap(taken->light, light);
+    std::swap(taken->model, model);
+    return taken;
+}
+
 void editor::ModelRender::clearAndInitScene(){
     clearScene();
 
