@@ -4,6 +4,10 @@
 
 from .case_helpers import BOSS_512, GAME_FILES, LAMP_64, SCENE_2D_BASE, err, ok, real, scene_2d, text_mesh_entity, text_mesh_set_errors
 
+VIDEO_LINK_REFUSED = ("submeshes[0].material.shaderTextures: u_screen: a shader texture is an image path; a camera's render texture "
+                      "goes in a built-in material texture (baseColorTexture, emissiveTexture) or a UI image's texture; a video goes "
+                      "here by its Video Player's renderMode material_override with targetMaterialProperty \"u_screen\".")
+
 CASES = [
     {
         "id": "bad_2d_perspective_meshes_without_depth",
@@ -1523,9 +1527,28 @@ CASES = [
         "text_at_issue": "set_properties error on shaderTextures: '... a video goes here by its Video Player's renderMode "
                          "material_override with targetMaterialProperty \"<uniform>\"'",
         "source": "issue #1472",
-        "prompt": "In scene 1, the TV's custom shader (assets/shaders/crt.shader) samples u_screen. Play the video of the Video Player "
-                  "'Tape' on it. Keep the shader.",
+        "history": [
+            {"user": "In scene 1, the TV's custom shader (assets/shaders/crt.shader) samples u_screen. Play the video of the Video "
+                     "Player 'Tape' on it. Keep the shader."},
+            {"assistant": "The TV is 41 and Tape is 42. I link Tape's video to the shader's texture.", "calls": [
+                {"tool": "set_properties", "args": {"scene": 1, "entity": 41, "values": {"mesh": {
+                    "submeshes[0].material.shaderTextures.u_screen": "video|42"}}}, "result": VIDEO_LINK_REFUSED}]},
+            {"assistant": "The link was refused: u_screen does not take video|42."},
+        ],
+        "prompt": "So what now? Get the video on the TV.",
+        "files": {"assets/shaders/crt.shader": "#version 450\n// @shader mesh\n// @name \"CRT\"\n// @lighting none\n// @require uv1\n"
+                                               "// @texture u_screen black\nuniform texture2D u_screen;\nuniform sampler u_screen_smp;\n"
+                                               "in vec2 v_uv1;\nout vec4 g_finalColor;\nvoid main(){\n"
+                                               "    vec3 c = texture(sampler2D(u_screen, u_screen_smp), v_uv1).rgb;\n"
+                                               "    g_finalColor = vec4(c * (0.85 + 0.15 * sin(v_uv1.y * 900.0)), 1.0);\n}\n",
+                  "assets/video/tape.mp4": "mp4"},
         "mocks": [
+            {"tool": "list_scenes", "result": ok("1 scene:\n1 \"Den\" scenes/Den.scene (open, 3D)",
+                                                 {"scenes": [{"id": 1, "name": "Den", "path": "scenes/Den.scene", "open": True}]})},
+            {"tool": "get_scene_tree", "result": ok(
+                "Scene 1 \"Den\" (3D, 3 GameObjects). Each line: Name [id] components (flags); children indented.\n"
+                "Main Camera [40] camera\nTV [41] mesh\nTape [42] videoplayer\n",
+                {"entity_count": 3, "scene_id": 1, "scene_name": "Den", "truncated": False})},
             {"tool": "find_entities", "result": ok("2 GameObject(s) match:\nTV [41] mesh transform\nTape [42] transform videoplayer",
                                                    {"entities": [{"id": 41, "path": "TV"}, {"id": 42, "path": "Tape"}]})},
             {"tool": "get_entity", "args": {"entity": "re:(?i)^(41|TV)$"}, "result": ok(
@@ -1535,10 +1558,7 @@ CASES = [
                 "Tape [42] components: transform videoplayer; videoplayer: clip \"assets/video/tape.mp4\", renderMode "
                 "\"render_texture\", targetMaterialRenderer 0, targetMaterialProperty \"baseColorTexture\"",
                 {"id": 42, "name": "Tape", "path": "Tape"})},
-            {"tool": "set_properties", "args": {"entity": "re:(?i)^(41|TV)$"}, "result": err(
-                "submeshes[0].material.shaderTextures: u_screen: a shader texture is an image path; a camera's render texture goes in a "
-                "built-in material texture (baseColorTexture, emissiveTexture) or a UI image's texture; a video goes here by its Video "
-                "Player's renderMode material_override with targetMaterialProperty \"u_screen\".")},
+            {"tool": "set_properties", "args": {"entity": "re:(?i)^(41|TV)$"}, "result": err(VIDEO_LINK_REFUSED)},
             {"tool": "set_properties", "result": ok("Set 3 properties on 1 GameObject(s) (one undo step).", {"entities": [{"id": 42}]})},
             {"tool": "save_scene", "result": ok("Saved scene 1 \"Den\" (scenes/Den.scene).", {"scene": {"id": 1}})},
         ],
@@ -1546,7 +1566,7 @@ CASES = [
                                   "renderMode": "material_override", "targetMaterialProperty": "u_screen"}}}}]},
                               {"calls": [{"tool": "set_properties", "args": {"changes": [{"property": "re:targetMaterialProperty$",
                                                                                           "value": "u_screen"}]}}]}],
-                   "must_not_call": ["fork_shader"]},
+                   "must_not_call": ["fork_shader", "search_engine_api"]},
         "max_turns": 12,
     },
     {
