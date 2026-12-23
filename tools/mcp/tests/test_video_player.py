@@ -318,6 +318,10 @@ async def test_material_override_every_frame(ed: Editor):
         "targetMaterialProperty": "", "isLooping": True, "audioOutputMode": "none"}})
     got = (await ed.call("get_entity", scene=scene, entity=player, components=["videoplayer"]))["components"]["videoplayer"]
     ed.check_eq((got["renderMode"], got["targetMaterialProperty"]), ("material_override", ""), f"an empty property: {got}")
+    # a custom shader's texture takes no video link: the refusal names this route (#1472)
+    refused = await ed.call_raw("set_properties", {"scene": scene, "entity": cube, "values": {
+        "mesh": {"submeshes[0].material.shaderTextures.u_tex": f"video|{player}"}}})
+    ed.check(refused.is_error and 'material_override with targetMaterialProperty "u_tex"' in refused.text, f"the refusal: {refused.text}")
     await probe_script(ed, scene, player)
     await ed.call("save_scene", scene=scene)
     cursor = (await ed.call("read_console", limit=1))["next_cursor"]

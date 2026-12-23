@@ -1515,6 +1515,41 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_video_on_shader_texture",
+        "kind": "guard",
+        "what_happened": "An agent linked a video to a custom shader's texture (video|<id>, the guide's 'any texture property'); the "
+                         "refusal named only built-in material textures and UI images, so the shader looked like a dead end (#1472). "
+                         "The Video Player's Material Override takes the uniform's name.",
+        "text_at_issue": "set_properties error on shaderTextures: '... a video goes here by its Video Player's renderMode "
+                         "material_override with targetMaterialProperty \"<uniform>\"'",
+        "source": "issue #1472",
+        "prompt": "In scene 1, the TV's custom shader (assets/shaders/crt.shader) samples u_screen. Play the video of the Video Player "
+                  "'Tape' on it. Keep the shader.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("2 GameObject(s) match:\nTV [41] mesh transform\nTape [42] transform videoplayer",
+                                                   {"entities": [{"id": 41, "path": "TV"}, {"id": 42, "path": "Tape"}]})},
+            {"tool": "get_entity", "args": {"entity": "re:(?i)^(41|TV)$"}, "result": ok(
+                "TV [41] components: mesh transform; mesh: submeshes[0].material.shader \"assets/shaders/crt.shader\", "
+                "submeshes[0].material.shaderTextures {}", {"id": 41, "name": "TV", "path": "TV"})},
+            {"tool": "get_entity", "args": {"entity": "re:(?i)^(42|Tape)$"}, "result": ok(
+                "Tape [42] components: transform videoplayer; videoplayer: clip \"assets/video/tape.mp4\", renderMode "
+                "\"render_texture\", targetMaterialRenderer 0, targetMaterialProperty \"baseColorTexture\"",
+                {"id": 42, "name": "Tape", "path": "Tape"})},
+            {"tool": "set_properties", "args": {"entity": "re:(?i)^(41|TV)$"}, "result": err(
+                "submeshes[0].material.shaderTextures: u_screen: a shader texture is an image path; a camera's render texture goes in a "
+                "built-in material texture (baseColorTexture, emissiveTexture) or a UI image's texture; a video goes here by its Video "
+                "Player's renderMode material_override with targetMaterialProperty \"u_screen\".")},
+            {"tool": "set_properties", "result": ok("Set 3 properties on 1 GameObject(s) (one undo step).", {"entities": [{"id": 42}]})},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Den\" (scenes/Den.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {"videoplayer": {
+                                  "renderMode": "material_override", "targetMaterialProperty": "u_screen"}}}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"changes": [{"property": "re:targetMaterialProperty$",
+                                                                                          "value": "u_screen"}]}}]}],
+                   "must_not_call": ["fork_shader"]},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_water_planar_reflection",
         "kind": "guard",
         "what_happened": "A mirror-like lake is library:water's PLANAR_REFLECTION feature (one camera pass per water height), "
