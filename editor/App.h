@@ -210,6 +210,8 @@ namespace jasperengine::editor{
         bool benchmarkEnabled = false;
         // quitWithoutPrompts by a stop signal left unsaved changes: their backups outlive the session
         bool keepSessionBackups = false;
+        // whoever sent the signal waits for the end: no cook that can take long (endProjectSession)
+        bool stoppedBySignal = false;
         std::vector<float> frameTimes;
         bool benchmarkExit = false;
         bool benchmarkFailed = false;
