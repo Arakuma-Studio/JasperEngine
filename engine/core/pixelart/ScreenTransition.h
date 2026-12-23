@@ -216,7 +216,8 @@ namespace jasperengine::pixelart {
         static void reset();
         // the view's GPU objects are gone (the program is made again on the next use)
         static void releaseGpu();
-        // true once the program exists (R17: never before the first transition)
+        // true while the program exists (R17: never before the first transition; not after the shader
+        // pool was cleared, until a transition drew again)
         static bool isProgramCreated();
     };
 
