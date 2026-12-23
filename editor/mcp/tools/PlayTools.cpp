@@ -43,6 +43,7 @@
 #include "Catalog.h"
 #include "Engine.h"
 #include "net/Http.h"
+#include "net/Network.h"
 #include "Input.h"
 #include "input/InputActions.h"
 #include "input/InputControlPath.h"
@@ -821,7 +822,8 @@ static Json httpJson() {
                             {"error_code", failure.errorCode}, {"error", failure.error}});
     }
     return {{"active", stats.active}, {"queued", stats.queued}, {"finished", stats.finished}, {"failed", stats.failed},
-            {"cancelled", stats.cancelled}, {"offline", Http::isOfflineSimulated()}, {"last_failures", failures}};
+            {"cancelled", stats.cancelled}, {"offline", Http::isOfflineSimulated()}, {"last_failures", failures},
+            {"retries", stats.retries}, {"bytes_received", stats.bytesReceived}};
 }
 
 // The accelerometer (send_input accelerometer, the Game view's Tilt), 4 decimals
@@ -938,6 +940,11 @@ Json playStateJson(McpContext& ctx) {
         // a shown, interactive Is Menu document (Back goes there; Pause On Focus Loss stays quiet)
         out["menu_showing"] = Engine::isMenuShowing();
     }
+    const auto sockets = Network::getStats();
+    out["network"] = {{"active", sockets.active}, {"opened", sockets.opened}, {"closed", sockets.closed},
+                      {"failed", sockets.failed}, {"reconnects", sockets.reconnects},
+                      {"bytes_sent", sockets.bytesSent}, {"bytes_received", sockets.bytesReceived},
+                      {"offline", Http::isOfflineSimulated()}};
     out["safe_area"] = safeAreaJson();
     if (s.last.serial != 0) out["last_session"] = sessionJson(s.last);
     // Play Mode Changes waiting after a Stop (get_play_changes)

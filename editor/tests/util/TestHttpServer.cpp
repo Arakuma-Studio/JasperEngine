@@ -384,8 +384,10 @@ void TestHttpServer::serve(int socket){
             if (from >= n){
                 sendAll(socket, response(416, "", "text/plain", {"Content-Range: bytes */" + std::to_string(n)}));
             } else {
-                sendAll(socket, response(206, pattern(n - from, from), "application/octet-stream",
-                                         {"Content-Range: bytes " + std::to_string(from) + "-" + std::to_string(n - 1) + "/" + std::to_string(n),
+                const size_t segment = (size_t)std::strtoull(queryValue(request.query, "segment").c_str(), nullptr, 10);
+                const size_t count = segment ? std::min(n - from, segment) : n - from;
+                sendAll(socket, response(206, pattern(count, from), "application/octet-stream",
+                                         {"Content-Range: bytes " + std::to_string(from) + "-" + std::to_string(from + count - 1) + "/" + std::to_string(n),
                                           "ETag: " + etag}));
             }
         } else {
@@ -437,6 +439,20 @@ void TestHttpServer::serve(int socket){
         sendAll(socket, response(200, gzip(text), "text/plain", {"Content-Encoding: gzip"}));
     } else if (path == "/png"){
         sendAll(socket, response(200, pngBytes(), "image/png"));
+    } else if (path == "/held-body"){
+        sendAll(socket, "HTTP/1.1 103 Early Hints\r\nX-Test: hint\r\n\r\n"
+                        "HTTP/1.1 200 OK\r\nX-Test: final\r\nContent-Length: 4\r\n\r\n");
+        released.wait();
+        if (!stopping.isSet()) sendAll(socket, "body");
+    } else if (path == "/event-source"){
+        if (request.header("last-event-id") == "9") {
+            sendAll(socket, response(204, "", "text/event-stream"));
+        } else {
+            sendAll(socket, response(200, "\xef\xbb\xbf: comment\r\nretry: 0\rid: 9\revent: score\ndata: 1\r\ndata: 2\r\n\r\n"
+                                          "data:\n\ndata: unfinished", "text/event-stream; charset=utf-8"));
+        }
+    } else if (path == "/set-and-redirect"){
+        sendAll(socket, response(302, "", "text/plain", {"Location: /echo", "Set-Cookie: token=abc; Path=/echo"}));
     } else if (path == "/cookies"){
         sendAll(socket, response(200, "cookies", "text/plain", {"Set-Cookie: a=1; Path=/", "Set-Cookie: b=2, x; Path=/"}));
     } else if (path == "/held" || startsWith(path, "/count/")){

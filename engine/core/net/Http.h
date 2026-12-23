@@ -19,10 +19,51 @@ namespace jasperengine {
 
     class TextureData;
     struct HttpJson;
+    struct HttpResponse;
+    using HttpHeaders = std::vector<std::pair<std::string, std::string>>;
+
+    // In-memory, opt-in and origin-scoped. No sharing between games or implicit disk
+    // persistence. On the web use the browser's cookie store via credentials instead.
+    class JASPERENGINE_API HttpCookieJar : public std::enable_shared_from_this<HttpCookieJar> {
+    public:
+        HttpCookieJar();
+        bool set(const std::string& url, const std::string& setCookie);
+        std::string get(const std::string& url) const;
+        void clear();
+        size_t size() const;
+
+    private:
+        struct Store;
+        std::shared_ptr<Store> store;
+    };
+
+    struct HttpServerEvent {
+        std::string event;       // "message" by default
+        std::string data;        // all data fields, joined with LF
+        std::string id;
+        int64_t retry = -1;      // milliseconds, -1 if unspecified
+    };
+
+    struct HttpListeners {
+        std::function<void(int status, const HttpHeaders&, const std::string& url)> onHeaders;
+        std::function<void(const std::string& bytes)> onChunk;
+        std::function<void(const HttpServerEvent&)> onEvent;
+        std::function<void(const HttpResponse& response, double delay)> onRetry;
+    };
+
+    struct HttpRetryPolicy {
+        int count = 0;           // additional attempts, including SSE reconnects
+        double delay = 0.5;      // seconds
+        double factor = 2;
+        double maxDelay = 30;
+        bool respectRetryAfter = true;
+        std::optional<std::vector<int>> statuses;            // default 408, 425, 429, 5xx
+        std::optional<std::vector<std::string>> errors;      // default timeout, connect, network, dns, offline
+    };
 
     // The HTTP(S) client of the engine (Lua: the `Http` class). Every platform uses its own
     // stack (Linux: the system libcurl, Windows: WinHTTP, Apple: NSURLSession, Android:
-    // HttpURLConnection, Web: fetch), so TLS, certificates, proxies and IPv6 come from the OS.
+    // OkHttp, Web: fetch), so TLS, certificates, proxies and IPv6 come from the OS.
     // Requests run in the background; every callback runs on the main thread, in
     // Engine::runFrame right before Engine::onUpdate (MainThreadQueue). Errors are values:
     // the completion callback runs exactly once per request with a response whose `ok` says
@@ -67,6 +108,18 @@ namespace jasperengine {
         bool keepPartial = false;
         // File: require this SHA-256 (64 hex digits) of the entire file before replacing the destination.
         std::optional<std::string> expectedSha256;
+        HttpListeners listeners;
+        HttpRetryPolicy retry;
+        std::shared_ptr<HttpCookieJar> cookieJar;
+        std::string credentials = "same-origin"; // browser fetch
+        std::string cache = "no-store";          // browser fetch
+        std::vector<std::string> sensitiveHeaders; // strip on cross-origin redirects
+        bool strictHeaders = false;
+        bool http1 = false;                       // native, direct HTTP/1.1 with ordered fields and explicit framing
+        bool preserveMethodCase = false;
+        bool retainBody = true;                   // false for unbounded streams
+        size_t maxPendingBytes = 4u << 20;        // undelivered chunks / SSE events
+        size_t maxEventBytes = 1u << 20;
     };
 
     struct JASPERENGINE_API HttpResponse {
@@ -86,6 +139,7 @@ namespace jasperengine {
         std::shared_ptr<const HttpJson> json;   // Json: the parsed body (net/HttpJson.h)
         double elapsed = 0.0;           // s, start to completion
         uint64_t bytesReceived = 0;     // body bytes (with the resumed part of a File)
+        int attempts = 1;
 
         // The first header of that name (any case), or nullptr
         const std::string* header(const std::string& name) const;
@@ -113,6 +167,7 @@ namespace jasperengine {
         std::shared_ptr<HttpResponse> sharedResponse() const { return m_response; }
         const std::string& url() const { return m_url; }   // as requested, the query appended
         const std::string& method() const { return m_method; }
+        int attempts() const { return m_attempts; }
 
         HttpRequestHandle(uint64_t id, std::string method, std::string url);
 
@@ -126,6 +181,7 @@ namespace jasperengine {
         HttpState m_state = HttpState::Queued;
         uint64_t m_received = 0;
         int64_t m_total = -1;
+        int m_attempts = 0;
         std::shared_ptr<HttpResponse> m_response;
     };
 
@@ -158,8 +214,8 @@ namespace jasperengine {
         // requests running at once (1..64, default 8); more wait in order (HttpState.Queued)
         static int getMaxConcurrentRequests();
         static void setMaxConcurrentRequests(int n);
-        // the User-Agent header: "JasperEngine/<version> (<platform>)" until set; "" restores it;
-        // the browser's own on the web
+        // The default User-Agent is "JasperEngine/<version> (<platform>)". An empty string restores it.
+        // On the web Fetch supplies the default and decides whether to accept a custom value.
         static std::string getUserAgent();
         static void setUserAgent(const std::string& userAgent);
         // the total timeout in seconds of the Lua requests that set none (30)
@@ -184,6 +240,8 @@ namespace jasperengine {
             uint32_t finished = 0;      // delivered ok
             uint32_t failed = 0;        // delivered not ok (cancelled ones not counted)
             uint32_t cancelled = 0;
+            uint32_t retries = 0;
+            uint64_t bytesReceived = 0;
             std::vector<HttpResponse> lastFailures;   // last 5, newest last, bodies dropped
         };
         static Stats getStats();

@@ -57,6 +57,12 @@ function Bad:init()
     Http.maxConcurrentRequests = "many"
     local door = { onOpening = CancellableEvent() }
     door.onOpening:invoke(1)
+    local socket = Udp.connect("game.example", "port")
+    socket:sendBinary(true)
+    local peer = Network.peer(socket)
+    peer:send("channel", "join")
+    peer:send(1, "state", "unreliable")
+    print(peer:getStats().unknown)
 end
 
 return Bad
@@ -85,6 +91,11 @@ BAD_LUA_EXPECTED = {
     27: "assign-type-mismatch",  # number <- boolean, indexed with a string
     28: "assign-type-mismatch",  # integer <- string (Http)
     30: "discard-returns",       # a CancellableEvent's veto ignored
+    31: "param-type-mismatch",   # port
+    32: "param-type-mismatch",   # raw bytes
+    34: "param-type-mismatch",   # channel
+    35: "param-type-mismatch",   # reliable flag
+    36: "undefined-field",       # peer statistics
 }
 
 # A script without engine fields assigned: the plugin leaves the checks driven by the doc
@@ -301,6 +312,15 @@ function Good:onUpdate()
     print(req.state == HttpState.Done, req:isDone(), req.bytesTotal, req.response, Http.maxConcurrentRequests, Http.encodeUrl("a b"))
     Http.timeout = 20
     Http.logFailures = true
+    local jar = Http.newCookieJar()
+    Http.get("https://game.example/events", {owner = self, cookieJar = jar, retryCount = 2,
+        headers = {{"X-Tag", "a"}, {"X-Tag", "b"}}, onEvent = function(event) print(event.id, event.data) end})
+    local ws = WebSocket.connect("wss://game.example/play", {owner = self, cookieJar = jar})
+    ws.onOpen = function(s) s:sendBinary("join") end
+    local socket = Udp.connect("game.example", 9000, {owner = self, webTransportUrl = "https://game.example/play"})
+    local peer = Network.peer(socket, {onMessage = function(channel, bytes) print(channel, bytes) end})
+    peer:send(1, "state", false)
+    print(Network.capabilities().tcp, ws.handshakeStatus, socket:getStats().bytesSent, peer:getStats().jitter)
     req:cancel()
     -- native-bridge: the hand-written signatures and option classes
     local code, err, errCode = Native.call("Device", "getCode", 1, "two", {three = 3})

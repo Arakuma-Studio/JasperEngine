@@ -248,6 +248,10 @@ dependencies {
     // the native bridge's Java side (MainActivity forwards its lifecycle to it)
     implementation project(':jasperbridge')
     implementation "androidx.appcompat:appcompat:1.6.1"
+    // Exported projects compile against their target SDK. OkHttp 5.4 needs
+    // Android API 36 at compile time, and 5.5 needs API 37.
+    def httpVersion = android.compileSdk >= 37 ? "5.5.1" : android.compileSdk >= 36 ? "5.4.0" : "5.3.2"
+    implementation "com.squareup.okhttp3:okhttp:${httpVersion}"
     // MainActivity overrides every native entry of this version's GameActivity (MainActivity.nativeFree checks it at
     // run time): an upgrade keeps them in step, or a second activity instance loses its native-free path
     implementation "androidx.games:games-activity:3.0.5"

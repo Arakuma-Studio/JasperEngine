@@ -492,6 +492,15 @@ async def test_http_export(ed: Editor):
     def plists(out: Path) -> list[str]:
         return [(out / "workspaces" / "xcode" / d / n).read_text() for d, n in plist_names]
 
+    def sandbox(out: Path, client: bool, udp: bool) -> None:
+        import plistlib
+        path = out / "platform" / "apple" / "macos" / "JasperEngine_macOS.entitlements"
+        entitlements = plistlib.loads(path.read_bytes())
+        ed.check(entitlements.get("com.apple.security.app-sandbox"), "the macOS sandbox stays on")
+        for key, enabled in (("client", client), ("server", udp)):
+            name = "com.apple.security.network." + key
+            ed.check_eq(entitlements.get(name), True if enabled else None, name)
+
     # Lua, through an alias
     script = ed.project / "lua" / "net" / "analytics.lua"
     script.parent.mkdir(parents=True, exist_ok=True)
@@ -503,6 +512,7 @@ async def test_http_export(ed: Editor):
         ed.check_eq(m.count(network_state), 1, f"ACCESS_NETWORK_STATE once: {m}")
         ed.check_in('android:networkSecurityConfig="@xml/network_security_config"', m)
         ed.check_in("Android: added INTERNET (Http used in ", log)
+        sandbox(out, True, False)
         ed.check_in("analytics.lua", log)
         x = security(out)
         ed.check_in('<base-config cleartextTrafficPermitted="false"/>', x)
@@ -523,9 +533,31 @@ async def test_http_export(ed: Editor):
     finally:
         script.unlink(missing_ok=True)
 
+    # Sockets alone need the same permission even without a single HTTP call.
+    script.write_text('local connect = WebSocket.connect\nreturn connect\n')
+    try:
+        out, log = await export()
+        ed.check_eq(manifest(out).count(internet), 1, "INTERNET for a socket-only Lua game")
+        ed.check_in("Android: added INTERNET (Network used in ", log)
+        sandbox(out, True, False)
+        ed.check((out / "platform/android/java/com/jaspergameengine/jasperengine/JasperTls.java").is_file(),
+                 "the Android project contains the socket TLS provider")
+        script.write_text('local receive = Udp.open\nreturn receive\n')
+        await ed.call("set_project_settings", values={"android.permissions": ["access_local_network", "change_wifi_multicast_state"]})
+        out, _ = await export()
+        sandbox(out, True, True)
+        for name in ("ACCESS_LOCAL_NETWORK", "CHANGE_WIFI_MULTICAST_STATE"):
+            ed.check_eq(manifest(out).count("android.permission." + name), 1, name)
+    finally:
+        script.unlink(missing_ok=True)
+        await ed.call("set_project_settings", values={"android.permissions": []})
+
     # nothing uses Http: auto adds nothing
     out, _ = await export()
     ed.check(internet not in manifest(out), "no INTERNET without Http (auto)")
+    sandbox(out, False, False)
+    for name in ("ACCESS_LOCAL_NETWORK", "CHANGE_WIFI_MULTICAST_STATE"):
+        ed.check("android.permission." + name not in manifest(out), f"no {name} without opt-in")
 
     # an HTML UI document's Lua only
     document = ed.project / "assets" / "ui" / "news.html"
@@ -576,6 +608,9 @@ async def test_http_export(ed: Editor):
         compiled = pbxproj.target_sources(root, name)
         ed.check_eq(compiled.count("HttpBackendApple.mm"), 1, f"{name} compiles the NSURLSession backend")
         ed.check_eq(compiled.count("Http.cpp"), 1, f"{name} compiles the HTTP client")
+        for unit in ("Network.cpp", "SocketNative.cpp", "SocketTlsApple.mm", "WebSocketCodec.cpp", "SocketClassesLua.cpp"):
+            ed.check_eq(compiled.count(unit), 1, f"{name} compiles {unit}")
+        ed.check_eq(compiled.count("SocketTlsCurl.cpp"), 0, f"{name} uses the Apple TLS provider")
         ed.check_eq(compiled.count("HttpBackendCurl.cpp"), 0, f"{name} leaves the libcurl backend out")
 
 

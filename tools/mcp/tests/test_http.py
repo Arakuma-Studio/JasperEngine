@@ -9,6 +9,8 @@ android.internet_access. No internet is needed."""
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import struct
 import threading
@@ -48,7 +50,28 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == "/json":
+        if self.path == "/events":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(b"\xef\xbb\xbf: hello\r\nid: 9\revent: score\ndata: 1\r\ndata: 2\r\n\r\n")
+            self.wfile.flush()
+            # The Lua reader must see the first event before the response is closed.
+            self.server.release.wait()
+            self.wfile.write(b"data: done\n\ndata: unfinished")
+        elif self.path == "/retry":
+            self.server.tries += 1
+            self.send(503 if self.server.tries == 1 else 200, b"again")
+        elif self.path == "/cookies":
+            self.send_response(200)
+            self.send_header("Set-Cookie", "theme=dark; Path=/")
+            self.send_header("Set-Cookie", "other=x; Path=/other")
+            self.end_headers()
+            self.wfile.write(self.headers.get("Cookie", "").encode())
+        elif (self.path in ("/play?a=1&a=2", "/resume", "/oversize", "/bad-text", "/session")
+              and self.headers.get("Upgrade", "").lower() == "websocket"):
+            self.websocket()
+        elif self.path == "/json":
             self.send(200, b'{"name":"jasper","coins":7,"list":[1,2,3]}', "application/json")
         elif self.path == "/icon.png":
             self.send(200, PNG, "image/png")
@@ -72,6 +95,63 @@ class Handler(BaseHTTPRequestHandler):
         echo = {"method": "POST", "content_type": self.headers.get("Content-Type", ""), "body": body.decode("utf-8", "replace")}
         self.send(200, json.dumps(echo).encode(), "application/json")
 
+    def do_CUSTOM(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        self.send(200, json.dumps([self.path, self.headers["X-Game"], self.headers["Content-Type"],
+                                  body.decode("latin-1")]).encode(), "application/json")
+
+    def websocket(self):
+        if self.path == "/session" and (self.headers.get_all("Host") != ["match.example:8443"] or
+                                        self.headers.get_all("Cookie") != ["theme=dark"] or
+                                        self.headers.get_all("X-Tag") != ["a", "b"]):
+            self.send_response(403)
+            self.send_header("X-Reason", "join")
+            self.end_headers()
+            return
+        if self.headers.get("X-Game") != "test" or self.headers.get("Sec-WebSocket-Protocol") != "game":
+            self.send(400, b"missing WebSocket options")
+            return
+        key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+        accept = base64.b64encode(hashlib.sha1(key.encode()).digest())
+        greeting = b"\x01\x02he\x89\x01?\x80\x03llo"
+        if self.path == "/resume":
+            self.server.upgrades += 1
+            greeting = b""
+        elif self.path == "/oversize":
+            greeting = b"\x02\x03abc\x80\x03def"
+        elif self.path == "/bad-text":
+            greeting = b"\x81\x01\xff"
+        cookie = b"Set-Cookie: theme=light; Path=/\r\n" if self.path == "/session" else b""
+        self.wfile.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" + cookie +
+                         b"X-Game-Mode: duel\r\nSec-WebSocket-Protocol: game\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n" + greeting)
+        if self.path == "/resume" and self.server.upgrades == 1:
+            return  # abrupt EOF after a successful handshake
+        self.connection.settimeout(10)
+        while True:
+            header = self.rfile.read(2)
+            if len(header) != 2 or not (header[1] & 128):
+                return
+            length = header[1] & 127
+            if length >= 126:
+                length = int.from_bytes(self.rfile.read(2 if length == 126 else 8), "big")
+            if length > 1 << 20:
+                return
+            mask = self.rfile.read(4)
+            if len(mask) != 4:
+                return
+            data = bytes(b ^ mask[i % 4] for i, b in enumerate(self.rfile.read(length)))
+            opcode = header[0] & 15
+            if opcode == 10:
+                self.server.pong = data
+                continue
+            if opcode == 9:
+                opcode = 10
+            size = bytes([length]) if length < 126 else (b"\x7e" + struct.pack(">H", length)
+                                                         if length <= 65535 else b"\x7f" + struct.pack(">Q", length))
+            self.wfile.write(bytes([128 | opcode]) + size + data)
+            if opcode == 8:
+                return
+
 
 def start_server() -> tuple[ThreadingHTTPServer, str]:
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -80,6 +160,9 @@ def start_server() -> tuple[ThreadingHTTPServer, str]:
     server.slow_started = asyncio.Event()
     server.release = threading.Event()
     server.slow_done = asyncio.Event()
+    server.tries = 0
+    server.upgrades = 0
+    server.pong = None
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}"
 
@@ -192,11 +275,14 @@ async def test_play_requests_offline_and_stop(ed: Editor):
             off = await ed.call("configure_game_view", network="offline")
             ed.check_eq(off["network"], "offline")
             ed.check_in("network", off["changed"])
-            await lua(ed, "offlineCode = nil; localOk = nil\n"
-                          "Http.get('https://example.invalid/x', function(r) offlineCode = r.errorCode end)\n"
+            await lua(ed, "offlineCode = nil; localOk = nil; tried = {}\n"
+                          "Http.get('https://example.invalid/x', {retryCount=2, retryDelay=0, "
+                          "onRetry=function(r) tried[#tried+1]=r.attempts end}, "
+                          "function(r) offlineCode = r.errorCode; totalAttempts=r.attempts end)\n"
                           f"Http.get('{base}/json', function(r) localOk = r.ok end)")
             await ed.call("wait", **{"until": "offlineCode ~= nil and localOk ~= nil", "timeout_seconds": 15})
             ed.check_eq(await lua(ed, "return offlineCode, localOk"), ["offline", True])
+            ed.check_eq(await lua(ed, "return table.concat(tried,','), totalAttempts"), ["1,2", 3])
             http = (await ed.call("get_play_state"))["http"]
             ed.check_eq(http["offline"], True)
             ed.check_eq(http["last_failures"][-1]["error_code"], "offline")
@@ -276,3 +362,427 @@ async def test_policy_applies_before_init(ed: Editor):
         ed.check(code not in ("insecure_http", ""), f"allowed again: {code}")
     finally:
         await ed.call("set_project_settings", values={"player.allow_insecure_http": False})
+
+
+async def test_custom_http_and_live_stream(ed: Editor):
+    ed.require_tools("play", "wait", "eval_lua")
+    server, base = start_server()
+    try:
+        made = await ed.call("create_scene", name="Streaming", type="2D", path="scenes/Streaming")
+        await ed.call("play", action="start", scene=made["scene"]["id"])
+        try:
+            await lua(ed, r'''
+                local base = "%s"
+                stream = { events={}, bytes="", attempts={} }
+                Http.request{
+                    url=base .. "/upload", method="CUSTOM", query={{"tag","a b"},{"tag",2}},
+                    headers={{"X-Game","client"}}, boundary="TestBoundary",
+                    multipart={{name="key",value="abc"}, {name="file",filename="save.dat",
+                        contentType="application/octet-stream", data="a\0b", headers={["X-Part"]="123"}}},
+                    responseType="json", onComplete=function(r) stream.upload = r.data or r.error end
+                }
+                Http.get(base .. "/retry", { retryCount=1, retryDelay=0, retryStatuses={503},
+                    onRetry=function(r,delay,req) table.insert(stream.attempts,r.status) end
+                }, function(r) stream.retry = {r.status, r.attempts} end)
+                local jar = Http.newCookieJar()
+                Http.get(base .. "/cookies", {cookieJar=jar}, function(r)
+                    stream.cookies = r:headerValues("Set-Cookie")
+                    Http.get(base .. "/cookies", {cookieJar=jar}, function(c) stream.sent = c.body end)
+                end)
+                Http.get(base .. "/events", {
+                    onHeaders=function(status,headers,url,req) stream.type = headers["content-type"] end,
+                    onChunk=function(bytes,req) stream.bytes = stream.bytes .. bytes end,
+                    onEvent=function(e,req) table.insert(stream.events, {e.event,e.id,e.data}) end
+                },function(r) stream.complete = {r.ok, #r.body, r.bytesReceived} end)
+            ''' % base)
+            await ed.call("wait", **{"until": "#stream.events > 0 or stream.complete ~= nil", "timeout_seconds": 10})
+            ed.check_eq(await lua(ed, "return #stream.events, stream.complete == nil"), [1, True])
+            server.release.set()
+            await ed.call("wait", **{"until": "stream.complete and stream.sent and stream.retry and stream.upload ~= nil",
+                                     "timeout_seconds": 10})
+            values = json.loads((await lua(ed, "return Json.encode(stream)"))[0])
+            ed.check_eq(values["upload"][:3], ["/upload?tag=a%20b&tag=2", "client", "multipart/form-data; boundary=TestBoundary"])
+            ed.check_in('name="file"; filename="save.dat"', values["upload"][3])
+            ed.check_in("X-Part: 123\r\n", values["upload"][3])
+            ed.check_in("\r\n\r\na\x00b\r\n--TestBoundary--\r\n", values["upload"][3])
+            ed.check_eq(values["type"], "text/event-stream")
+            ed.check_eq(values["events"], [["score", "9", "1\n2"], ["message", "9", "done"]])
+            ed.check_eq(values["complete"], [True, 0, len(values["bytes"].encode())])
+            ed.check_eq(values["retry"], [200, 2])
+            ed.check_eq(values["attempts"], [503])
+            ed.check_eq(values["cookies"], ["theme=dark; Path=/", "other=x; Path=/other"])
+            ed.check_eq(values["sent"], "theme=dark")
+            ed.check_eq(await lua(ed, "local s=Http.getStats(); return s.finished,s.retries,s.active"), [5, 1, 0])
+        finally:
+            await ed.call("play", action="stop")
+    finally:
+        server.release.set()
+        server.shutdown()
+        server.server_close()
+
+
+async def test_exact_http1(ed: Editor):
+    """Inspect the actual HTTP/1.1 bytes, before a request parser can normalize the fields."""
+    ed.require_tools("play", "wait", "eval_lua")
+    received = {}
+
+    async def serve(reader, writer):
+        try:
+            head = await reader.readuntil(b"\r\n\r\n")
+            path = head.split(b" ")[1]
+            received[path] = head
+            if path == b"/upload" and b"Transfer-Encoding: chunked" in head:
+                received[path] += await reader.readuntil(b"\r\n0\r\n\r\n")
+            if path == b"/short":
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabc")
+            else:
+                writer.write(b"HTTP/1.1 103 Early Hints\r\nX-Stage: early\r\n\r\n"
+                             b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-Stage: 1\r\nX-Stage: 2\r\n\r\n"
+                             b"2;part=one\r\na\x00\r\n1\r\nb\r\n0\r\nX-End: yes\r\n\r\n")
+            await writer.drain()
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    try:
+        made = await ed.call("create_scene", name="ExactHttp", type="2D", path="scenes/ExactHttp")
+        await ed.call("play", action="start", scene=made["scene"]["id"])
+        try:
+            await lua(ed, r'''
+                local base="http://127.0.0.1:%d"
+                exact={}
+                Http.request{
+                    url=base.."/upload", http1=true, method="myVerb", preserveMethodCase=true,
+                    headers={{"Host","match.local"},{"X-Key","one"},{"x-Key","two"},{"Accept-Encoding","identity"},
+                             {"Connection","close"},{"Transfer-Encoding","chunked"}},
+                    body="a\0b", onComplete=function(r)
+                        exact.data = r.ok and r.body=="a\0b" and table.concat(r:headerValues("x-stage"))=="12" or false
+                    end
+                }
+                Http.get(base.."/short", {http1=true}, function(r) exact.short=r.errorCode end)
+                Http.post(base.."/bad","abc",{http1=true,headers={["Content-Length"]="4"}},
+                    function(r) exact.length=r.errorCode end)
+            ''' % server.sockets[0].getsockname()[1])
+            await ed.call("wait", **{"until": "exact.data~=nil and exact.short~=nil and exact.length~=nil", "timeout_seconds": 10})
+            ed.check_eq(await lua(ed, "return exact.data,exact.short,exact.length"), [True, "network", "unsupported"])
+            ed.check_eq(received[b"/upload"], b"myVerb /upload HTTP/1.1\r\nHost: match.local\r\nX-Key: one\r\n"
+                        b"x-Key: two\r\nAccept-Encoding: identity\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
+                        b"3\r\na\x00b\r\n0\r\n\r\n")
+            ed.check(b"/bad" not in received, "a mismatched Content-Length must fail before sending")
+        finally:
+            await ed.call("play", action="stop")
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+class EchoPackets(asyncio.DatagramProtocol):
+    def connection_made(self, transport):
+        self.transport = transport
+
+    def datagram_received(self, data, addr):
+        self.transport.sendto(data, addr)
+
+
+async def echo_bytes(reader, writer):
+    try:
+        while data := await reader.read(8192):
+            writer.write(data)
+            await writer.drain()
+    finally:
+        writer.close()
+
+
+async def test_client_sockets(ed: Editor):
+    ed.require_tools("play", "wait", "eval_lua", "configure_game_view", "get_play_state")
+    server, base = start_server()
+    tcp = await asyncio.start_server(echo_bytes, "127.0.0.1", 0)
+    udp, _ = await asyncio.get_running_loop().create_datagram_endpoint(EchoPackets, local_addr=("127.0.0.1", 0))
+    try:
+        made = await ed.call("create_scene", name="Sockets", type="2D", path="scenes/Sockets")
+        await ed.call("play", action="start", scene=made["scene"]["id"])
+        try:
+            await lua(ed, r'''
+                local caps = Network.capabilities()
+                assert(caps.webSocket and caps.tcp and caps.udp and caps.http1)
+                local permission = Network.localNetworkPermission()
+                assert(permission=="not_required" or permission=="system")
+                assert(Network.requestLocalNetworkPermission()==permission)
+                sockets = {tcp=""}
+                local function failed(code,reason) sockets.error = code .. " " .. reason end
+                local ws=WebSocket.connect("%s/play", {
+                    query={{"a",1},{"a",2}}, headers={["X-Game"]="test"}, protocols={"game"}, onError=failed
+                })
+                ws.onOpen=function(s)
+                    sockets.protocol=s.protocol
+                    assert(s:ping("test"))
+                    assert(s:send("text"))
+                    assert(s:sendBinary(string.rep("x",70000).."\0"))
+                end
+                ws.onPong=function(data) sockets.pong=data end
+                ws.onMessage=function(data,binary,s)
+                    if binary then
+                        sockets.binary = (data == string.rep("x",70000).."\0")
+                        s:close(1000,"ok")
+                    else sockets.text = (sockets.text or "")..data end
+                end
+                ws.onClose=function(code,reason,clean) sockets.closed={code,reason,clean} end
+                Tcp.connect("127.0.0.1", %d, {onError=failed,
+                    onOpen=function(s) assert(s:send("a\0b")) end,
+                    onMessage=function(bytes,binary,s)
+                        sockets.tcp = sockets.tcp .. bytes
+                        if #sockets.tcp == 3 then s:close() end
+                    end})
+                Udp.connect("127.0.0.1", %d, {onError=failed,
+                    webTransportUrl="https://example.invalid/", serverCertificateHashes={string.rep("ab",32)},
+                    onOpen=function(s) assert(s:send("z\0y")) end,
+                    onMessage=function(bytes,binary,s) sockets.udp = bytes; s:close() end})
+            ''' % (base.replace("http://", "ws://"), tcp.sockets[0].getsockname()[1], udp.get_extra_info("sockname")[1]))
+            await ed.call("wait", **{"until": "sockets.error ~= nil or Network.getStats().active == 0",
+                                     "timeout_seconds": 15})
+            results = json.loads((await lua(ed, "return Json.encode(sockets)"))[0])
+            ed.check_eq(results, {"closed": [1000, "ok", True], "pong": "test", "text": "hellotext",
+                                  "binary": True, "protocol": "game", "tcp": "a\0b", "udp": "z\0y"})
+            ed.check_eq(server.pong, b"?")
+            state = (await ed.call("get_play_state"))["network"]
+            ed.check_eq((state["active"], state["opened"], state["failed"]), (0, 3, 0))
+            await lua(ed, r'''
+                local origin = "%s"
+                local url = origin:gsub("^http", "ws").."/session"
+                local jar = Http.newCookieJar()
+                session = {}
+                WebSocket.connect(url, {onError=function(code, reason, s)
+                    session.denied = {code, s.handshakeStatus, s.headers["x-reason"]}
+                end})
+                Http.get(origin.."/cookies", {cookieJar=jar}, function(r)
+                    assert(r.ok)
+                    WebSocket.connect(url, {
+                        cookieJar=jar, protocols={"game"},
+                        headers={{"Host","match.example:8443"},{"X-Game","test"},{"X-Tag","a"},{"X-Tag","b"}},
+                        onOpen=function(s)
+                            session.joined = {s.handshakeStatus, jar:get(origin)}
+                            s:close()
+                        end,
+                        onError=function(code) session.joined = code end
+                    })
+                end)
+            ''' % base)
+            await ed.call("wait", **{"until": "session.denied and session.joined and Network.getStats().active == 0",
+                                     "timeout_seconds": 10})
+            ed.check_eq(json.loads((await lua(ed, "return Json.encode(session)"))[0]),
+                        {"denied": ["handshake", 403, "join"], "joined": [101, "theme=light"]})
+            await lua(ed, r'''
+                local base = "%s"
+                recovery = {opens=0, retries=0, errors=0}
+                local function connect(path, size)
+                    local s = WebSocket.connect(base .. path, {
+                        headers={["X-Game"]="test"}, protocols={"game"}, reconnectAttempts=1,
+                        reconnectDelay=0, maxMessageSize=size, maxPendingBytes=8
+                    })
+                    s.onError=function(code) recovery[path]=code; recovery.errors=recovery.errors+1 end
+                    return s
+                end
+                local link = connect("/resume", 32)
+                link.onOpen=function(s)
+                    assert(s.protocol=="game" and s.headers["x-game-mode"]=="duel")
+                    recovery.opens=recovery.opens+1
+                    if recovery.opens==2 then
+                        assert(not s:sendBinary("123456789") and s.lastError=="backpressure")
+                        assert(not s:send("\255") and s.lastError=="invalid_utf8")
+                        assert(s:send("joined"))
+                    end
+                end
+                link.onReconnect=function(attempt,delay,s)
+                    assert(attempt==1 and delay==0 and s.state=="reconnecting")
+                    recovery.retries=recovery.retries+1
+                end
+                link.onMessage=function(data,binary,s)
+                    assert(not binary and data=="joined")
+                    s:close(3001,"left")
+                end
+                link.onClose=function(code,reason,clean,s) recovery.close={code,reason,clean,s:getStats().reconnects} end
+                for _,path in ipairs({"/oversize","/bad-text"}) do
+                    local s = connect(path,5)
+                    s.onClose=function(code,reason,clean) recovery[path.."-closed"]={code,clean} end
+                end
+                local port = %d
+                Udp.open({localAddress="127.0.0.1",
+                    onOpen=function(s)
+                        assert(s.localPort>0 and s.localAddress=="127.0.0.1" and s.maxDatagramSize>=512)
+                        assert(not s:send("missing address") and s.lastError=="invalid_address")
+                        assert(s:sendTo("127.0.0.1",port,"a\0b"))
+                    end,
+                    onMessage=function(bytes,binary,s,host,sender)
+                        recovery.packet=binary and host=="127.0.0.1" and sender==port and bytes=="a\0b"
+                        s:close()
+                    end})
+            ''' % (base.replace("http://", "ws://"), udp.get_extra_info("sockname")[1]))
+            await ed.call("wait", **{"until": "Network.getStats().active == 0", "timeout_seconds": 10})
+            ed.check_eq(server.upgrades, 2)
+            ed.check_eq(json.loads((await lua(ed, "return Json.encode(recovery)"))[0]), {
+                "opens": 2, "retries": 1, "errors": 3, "packet": True, "/resume": "network",
+                "close": [3001, "left", True, 1], "/oversize": "too_large", "/oversize-closed": [1009, False],
+                "/bad-text": "protocol", "/bad-text-closed": [1007, False],
+            })
+            await ed.call("configure_game_view", network="offline")
+            await lua(ed, 'WebSocket.connect("wss://example.invalid/", {onError=function(c) offlineSocket=c end})')
+            await lua(ed, r'''
+                Udp.open({localAddress="127.0.0.1",
+                    onOpen=function(s)
+                        local ok, err=s:sendTo("example.invalid", 9000, "offline")
+                        if not ok then offlineSend=err end
+                        assert(s:sendTo("127.0.0.1", %d, "local"))
+                    end,
+                    onMessage=function(bytes, binary, s) offlineEcho=bytes; s:close() end,
+                    onError=function(code) offlineEcho=code end})
+            ''' % udp.get_extra_info("sockname")[1])
+            await ed.call("wait", **{"until": "offlineSocket ~= nil and offlineEcho ~= nil", "timeout_seconds": 5})
+            ed.check_eq(await lua(ed, "return offlineSocket, offlineEcho, offlineSend"), ["offline", "local", "offline"])
+            await ed.call("configure_game_view", network="online")
+            await lua(ed, 'Tcp.connect("127.0.0.1", %d, {onOpen=function() live=true end, '
+                      'onClose=function() error("late socket callback") end})' % tcp.sockets[0].getsockname()[1])
+            await ed.call("wait", **{"until": "live == true", "timeout_seconds": 5})
+            ed.check_eq(await lua(ed, "return Network.getStats().active"), [1])
+        finally:
+            await ed.call("configure_game_view", network="online")
+            await ed.call("play", action="stop")
+        ed.check_eq((await ed.call("get_play_state"))["network"]["active"], 0)
+    finally:
+        udp.close()
+        tcp.close()
+        await tcp.wait_closed()
+        server.shutdown()
+        server.server_close()
+
+
+class LossyPackets(EchoPackets):
+    """The first ordered packet goes missing, the second arrives twice. Drop one snapshot too."""
+    dropped = False
+
+    def datagram_received(self, data, addr):
+        magic, version, kind, channel, sequence, size = struct.unpack_from(">2sBBHII", data)
+        if magic != b"JP" or version != 1 or size != len(data) - 14:
+            return
+        if channel == 10:
+            return  # the peer must eventually stop waiting for acknowledgement
+        if kind == 1 and channel == 7:
+            if sequence == 1 and not self.dropped:
+                self.dropped = True
+                return
+            if sequence == 2:
+                self.transport.sendto(data, addr)
+        if kind == 0 and sequence == 2:
+            return
+        self.transport.sendto(data, addr)
+
+
+async def test_multiplayer_peer(ed: Editor):
+    ed.require_tools("play", "wait", "eval_lua")
+    tcp = await asyncio.start_server(echo_bytes, "127.0.0.1", 0)
+    udp, fixture = await asyncio.get_running_loop().create_datagram_endpoint(LossyPackets, local_addr=("127.0.0.1", 0))
+    try:
+        made = await ed.call("create_scene", name="Channels", type="2D", path="scenes/Channels")
+        await ed.call("play", action="start", scene=made["scene"]["id"])
+        try:
+            await lua(ed, r'''
+                local function failed(code,reason) peerError = code .. " " .. reason end
+                packets = {[7]="", [8]="", [9]=""}
+                local raw = Udp.connect("127.0.0.1", %d, {onError=failed})
+                peer = Network.peer(raw, {
+                    resendDelay=0.04, pingInterval=0, onError=failed,
+                    onOpen=function(p)
+                        assert(p:send(7, "a\0", true))
+                        assert(p:send(7, "b", true))
+                        assert(p:send(8, "c", true))
+                        assert(p:send(9, "1", false))
+                        assert(p:send(9, "2", false))
+                        assert(p:send(9, "3", false))
+                        assert(p:ping())
+                    end,
+                    onMessage=function(ch, bytes, reliable, p, sequence)
+                        assert(reliable == (ch ~= 9) and p == peer and sequence > 0)
+                        packets[ch] = packets[ch] .. bytes
+                    end,
+                    onPong=function(rtt) measured = rtt >= 0 end
+                })
+                assert(not pcall(Network.peer,raw))
+                assert(not pcall(function() peer:send(-1, "bad", true) end))
+                local text = string.rep("a\0", 35000)
+                streamPeer = Network.peer(Tcp.connect("127.0.0.1", %d, {onError=failed}), {
+                    pingInterval=0, onError=failed,
+                    onOpen=function(p)
+                        assert(p:send(2, text, true))
+                        assert(p:send(2, "last", true))
+                    end,
+                    onMessage=function(ch, bytes, reliable, p)
+                        assert(ch == 2 and reliable)
+                        if not first then first = bytes == text
+                        else last = bytes == "last"; p:close() end
+                    end
+                })
+            ''' % (udp.get_extra_info("sockname")[1], tcp.sockets[0].getsockname()[1]))
+            await ed.call("wait", **{"until": "peerError or (last and measured and peer:getStats().pending == 0 "
+                                     "and packets[9] == '13' and #packets[7] == 3)", "timeout_seconds": 10})
+            ed.check(fixture.dropped, "the loopback server exercised a retransmission")
+            ed.check_eq(await lua(ed, '''
+                assert(not peerError,peerError)
+                local s=peer:getStats()
+                peer:close()
+                return packets[7], packets[8], packets[9], s.retransmissions > 0, s.duplicates > 0,
+                       s.unreliableLost, s.roundTripTime >= 0, s.jitter >= 0, first and last
+            '''), ["a\0b", "c", "13", True, True, 1, True, True, True])
+            await ed.call("wait", **{"until": "Network.getStats().active == 0", "timeout_seconds": 5})
+            await lua(ed, r'''
+                limits = {}
+                local link = Udp.connect("127.0.0.1", %d)
+                Network.peer(link, {pingInterval=0, resendDelay=0.01, maxRetries=0, windowSize=1, maxMessageSize=4,
+                    encode=function(data,ch) assert(ch==10); return data[1] end,
+                    onOpen=function(p)
+                        local ok,reason=p:send(10, {"oversize"})
+                        assert(not ok and reason=="too_large")
+                        assert(p:send(10, {"send"}))
+                        limits.full={p:send(10, {"more"})}
+                    end,
+                    onError=function(code) limits.code=code end,
+                    onClose=function(code,reason,clean,p) limits.closed=not clean and p:getStats().pending==0 end
+                })
+            ''' % udp.get_extra_info("sockname")[1])
+            await ed.call("wait", **{"until": "Network.getStats().active == 0", "timeout_seconds": 5})
+            ed.check_eq(json.loads((await lua(ed, "return Json.encode(limits)"))[0]),
+                        {"full": [False, "backpressure"], "code": "delivery_timeout", "closed": True})
+
+            async def finish_frame(reader, writer):
+                try:
+                    frame = await reader.readexactly(15)
+                    writer.write(frame[:{b"h": 4, b"b": 14, b"c": 15}[frame[-1:]]])
+                    await writer.drain()
+                finally:
+                    writer.close()
+
+            # A TCP FIN is orderly for the socket, but a peer must report an incomplete packet.
+            async with await asyncio.start_server(finish_frame, "127.0.0.1", 0) as ending:
+                await lua(ed, r'''
+                    endings = {}
+                    for _,key in ipairs({"h","b","c"}) do
+                        local errorCode, delivered = "", ""
+                        Network.peer(Tcp.connect("127.0.0.1", %d), {
+                            pingInterval=0,
+                            onOpen=function(p) assert(p:send(1,key)) end,
+                            onError=function(code) errorCode=code end,
+                            onMessage=function(ch, bytes) delivered=bytes end,
+                            onClose=function(code, reason, clean)
+                                endings[key]={code,clean,errorCode,delivered}
+                            end
+                        })
+                    end
+                ''' % ending.sockets[0].getsockname()[1])
+                await ed.call("wait", **{"until": "Network.getStats().active == 0", "timeout_seconds": 5})
+                ed.check_eq(json.loads((await lua(ed, "return Json.encode(endings)"))[0]),
+                            {"h": [1002, False, "protocol", ""], "b": [1002, False, "protocol", ""],
+                             "c": [1000, True, "", "c"]})
+        finally:
+            await ed.call("play", action="stop")
+    finally:
+        udp.close()
+        tcp.close()
+        await tcp.wait_closed()

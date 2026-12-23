@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // The HTTP backend of Android: java/com/jaspergameengine/jasperengine/JasperHttp.java runs each
-// request (HttpURLConnection on a thread pool) and hands the response back through the native
+// request (OkHttp on a thread pool) and hands the response back through the native
 // methods below, which feed the HttpTransfer (the same body, file, redirect and error rules as
 // every platform).
 
@@ -12,6 +12,7 @@
 
 #include "Log.h"
 #include "net/HttpBackend.h"
+#include "net/SocketBackend.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -159,9 +160,7 @@ namespace {
 
     // ---- JasperHttp's native methods (its pool threads)
 
-    jboolean JNICALL nativeResponse(JNIEnv* env, jclass, jlong id, jint status, jstring finalUrl, jobjectArray headers){
-        std::shared_ptr<HttpTransfer> transfer = findTransfer(id);
-        if (!transfer) return JNI_FALSE;
+    HttpHeaders responseHeaders(JNIEnv* env, jobjectArray headers){
         HttpHeaders list;
         const jsize count = headers ? env->GetArrayLength(headers) : 0;
         for (jsize i = 0; i + 1 < count; i += 2){
@@ -171,7 +170,13 @@ namespace {
             env->DeleteLocalRef(name);
             env->DeleteLocalRef(value);
         }
-        return transfer->begin((int)status, std::move(list), toUtf8(env, finalUrl)) ? JNI_TRUE : JNI_FALSE;
+        return list;
+    }
+
+    jboolean JNICALL nativeResponse(JNIEnv* env, jclass, jlong id, jint status, jstring finalUrl, jobjectArray headers){
+        std::shared_ptr<HttpTransfer> transfer = findTransfer(id);
+        if (!transfer) return JNI_FALSE;
+        return transfer->begin((int)status, responseHeaders(env, headers), toUtf8(env, finalUrl)) ? JNI_TRUE : JNI_FALSE;
     }
 
     jboolean JNICALL nativeData(JNIEnv* env, jclass, jlong id, jbyteArray data, jint length){
@@ -188,10 +193,10 @@ namespace {
         if (transfer) transfer->finish(toUtf8(env, errorCode), toUtf8(env, message));
     }
 
-    jobjectArray JNICALL nativeRedirect(JNIEnv* env, jclass, jlong id, jint status, jstring location){
+    jobjectArray JNICALL nativeRedirect(JNIEnv* env, jclass, jlong id, jint status, jstring location, jobjectArray headers){
         std::shared_ptr<HttpTransfer> transfer = findTransfer(id);
         if (!transfer) return newStringArray(env, {"fail"});
-        switch (transfer->redirect((int)status, toUtf8(env, location))){
+        switch (transfer->redirect((int)status, toUtf8(env, location), responseHeaders(env, headers))){
             case HttpRedirect::Action::Stop:
                 return nullptr;
             case HttpRedirect::Action::Fail:
@@ -268,6 +273,35 @@ namespace {
 
 }
 
+JNIEnv* jasperengine::sockets::androidEnv(){
+    return currentEnv();
+}
+
+jstring jasperengine::sockets::androidString(JNIEnv* env, const std::string& value){
+    return newString(env, value);
+}
+
+std::string jasperengine::sockets::androidLocalNetworkPermission(bool request){
+    JNIEnv* env = androidEnv();
+    if (!env || !httpClass) return "unavailable";
+    jmethodID method = env->GetStaticMethodID(httpClass, "localNetworkPermission", "(Z)Ljava/lang/String;");
+    if (clearException(env) || !method) return "unavailable";
+    auto answer = (jstring)env->CallStaticObjectMethod(httpClass, method, request ? JNI_TRUE : JNI_FALSE);
+    if (clearException(env) || !answer) return "unavailable";
+    std::string status = toUtf8(env, answer);
+    env->DeleteLocalRef(answer);
+    return status;
+}
+
+bool jasperengine::sockets::androidMulticastLock(bool acquire){
+    JNIEnv* env = androidEnv();
+    if (!env || !httpClass) return false;
+    jmethodID method = env->GetStaticMethodID(httpClass, "multicastLock", "(Z)Z");
+    if (clearException(env) || !method) return false;
+    const jboolean ok = env->CallStaticBooleanMethod(httpClass, method, acquire ? JNI_TRUE : JNI_FALSE);
+    return !clearException(env) && ok;
+}
+
 void jasperengine::httpAndroidSetup(JNIEnv* env, jobject activity){
     if (!env || !activity) return;
     env->GetJavaVM(&javaVm);
@@ -275,12 +309,14 @@ void jasperengine::httpAndroidSetup(JNIEnv* env, jobject activity){
     jclass activityClass = env->GetObjectClass(activity);
     jmethodID getClassLoader = env->GetMethodID(activityClass, "getClassLoader", "()Ljava/lang/ClassLoader;");
     jobject loader = getClassLoader ? env->CallObjectMethod(activity, getClassLoader) : nullptr;
+    if (clearException(env)) loader = nullptr;
     jclass loaderClass = env->FindClass("java/lang/ClassLoader");
     jmethodID loadClass = loaderClass ? env->GetMethodID(loaderClass, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;") : nullptr;
     jstring name = env->NewStringUTF("com.jaspergameengine.jasperengine.JasperHttp");
     jclass found = (loader && loadClass) ? (jclass)env->CallObjectMethod(loader, loadClass, name) : nullptr;
     if (clearException(env)) found = nullptr;
     env->DeleteLocalRef(name);
+    if (loader && loadClass) sockets::setupAndroidTls(env, loader, loadClass);
     if (loaderClass) env->DeleteLocalRef(loaderClass);
     if (loader) env->DeleteLocalRef(loader);
     env->DeleteLocalRef(activityClass);
@@ -298,7 +334,7 @@ void jasperengine::httpAndroidSetup(JNIEnv* env, jobject activity){
         {"nativeResponse", "(JILjava/lang/String;[Ljava/lang/String;)Z", reinterpret_cast<void*>(&nativeResponse)},
         {"nativeData", "(J[BI)Z", reinterpret_cast<void*>(&nativeData)},
         {"nativeComplete", "(JLjava/lang/String;Ljava/lang/String;)V", reinterpret_cast<void*>(&nativeComplete)},
-        {"nativeRedirect", "(JILjava/lang/String;)[Ljava/lang/String;", reinterpret_cast<void*>(&nativeRedirect)},
+        {"nativeRedirect", "(JILjava/lang/String;[Ljava/lang/String;)[Ljava/lang/String;", reinterpret_cast<void*>(&nativeRedirect)},
     };
     if (env->RegisterNatives(httpClass, natives, sizeof(natives) / sizeof(natives[0])) != JNI_OK){
         clearException(env);

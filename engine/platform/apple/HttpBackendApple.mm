@@ -44,6 +44,22 @@ namespace {
         return s ? s : @"";
     }
 
+    HttpHeaders responseHeaders(NSHTTPURLResponse* http){
+        __block HttpHeaders headers;
+        [http.allHeaderFields enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL* stop) {
+            (void)stop;
+            if ([key isKindOfClass:[NSString class]] && [value isKindOfClass:[NSString class]]){
+                const auto name = utf8((NSString*)key);
+                if (HttpUtil::lower(name) == "set-cookie"){
+                    HttpUtil::appendSetCookieFields(headers, utf8((NSString*)value));
+                } else {
+                    headers.emplace_back(name, utf8((NSString*)value));
+                }
+            }
+        }];
+        return headers;
+    }
+
     std::string mapError(NSError* error){
         if ([error.domain isEqualToString:NSURLErrorDomain]){
             switch (error.code){
@@ -168,7 +184,7 @@ namespace {
     HttpTransfer& t = *job->transfer;
     std::string location = utf8([response valueForHTTPHeaderField:@"Location"]);
     if (location.empty()) location = utf8(request.URL.absoluteString);
-    switch (t.redirect((int)response.statusCode, location)){
+    switch (t.redirect((int)response.statusCode, location, responseHeaders(response))){
         case HttpRedirect::Action::Follow: {
             NSMutableURLRequest* next = AppleBackend::makeRequest(t);
             if (!next){
@@ -202,16 +218,11 @@ namespace {
         return;
     }
     int status = 200;
-    __block HttpHeaders headers;
+    HttpHeaders headers;
     if ([response isKindOfClass:[NSHTTPURLResponse class]]){
         NSHTTPURLResponse* http = (NSHTTPURLResponse*)response;
         status = (int)http.statusCode;
-        [http.allHeaderFields enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL* stop) {
-            (void)stop;
-            if ([key isKindOfClass:[NSString class]] && [value isKindOfClass:[NSString class]]){
-                headers.emplace_back(utf8((NSString*)key), utf8((NSString*)value));
-            }
-        }];
+        headers = responseHeaders(http);
     }
     const bool keep = job->transfer->begin(status, std::move(headers), utf8(response.URL.absoluteString));
     completionHandler(keep ? NSURLSessionResponseAllow : NSURLSessionResponseCancel);

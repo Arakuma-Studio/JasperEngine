@@ -1,0 +1,137 @@
+---@meta _
+-- Client networking. See docs/mcp/guide/networking.md for the platform limits and packet layout.
+
+---@alias SocketState "connecting"|"open"|"reconnecting"|"closing"|"closed"
+---@alias SocketTransport "websocket"|"tcp"|"udp"|"webtransport"
+---@alias LocalNetworkPermission "system"|"not_required"|"not_declared"|"not_requested"|"pending"|"granted"|"denied"|"unavailable"
+---@alias SocketOpenHandler fun(socket: NetworkSocket)
+---@alias SocketMessageHandler fun(data: string, binary: boolean, socket: NetworkSocket, address?: string, port?: integer)
+---@alias SocketErrorHandler fun(code: string, message: string, socket: NetworkSocket)
+---@alias SocketCloseHandler fun(code: integer, reason: string, clean: boolean, socket: NetworkSocket)
+---@alias SocketReconnectHandler fun(attempt: integer, delay: number, socket: NetworkSocket)
+---@alias SocketControlHandler fun(bytes: string, socket: NetworkSocket)
+---@alias SocketUpdateHandler fun(now: number, socket: NetworkSocket)
+
+---@class SocketOptions
+---@field owner? ScriptInstance|EntityHandle|Scene # End silently with the owner
+---@field onOpen? SocketOpenHandler
+---@field onMessage? SocketMessageHandler
+---@field onClose? SocketCloseHandler
+---@field onError? SocketErrorHandler
+---@field onReconnect? SocketReconnectHandler
+---@field onPing? SocketControlHandler
+---@field onPong? SocketControlHandler
+---@field onUpdate? SocketUpdateHandler # Once per frame while open, monotonic seconds
+---@field headers? HttpFields # Native WebSockets and supporting WebTransport browsers
+---@field cookieJar? HttpCookieJar # Native WebSockets, share with Http to carry cookies across upgrades
+---@field query? HttpFields
+---@field protocols? string[] # In preference order
+---@field connectTimeout? number # Seconds, default 15
+---@field writeTimeout? number # Seconds, default 30
+---@field closeTimeout? number # Seconds, default 5
+---@field idleTimeout? number # Seconds, default 0 disables it
+---@field pingInterval? number # Native WebSocket control frames, default 0 disables them
+---@field pongTimeout? number # Seconds, default 10
+---@field reconnectAttempts? integer # 0 disables, -1 unlimited
+---@field reconnectDelay? number # Initial delay in seconds, default 0.5
+---@field reconnectFactor? number # Default 2
+---@field reconnectMaxDelay? number # Seconds, default 30
+---@field maxMessageSize? integer # Bytes, default 8 MiB
+---@field maxPendingBytes? integer # Per queue, default 16 MiB
+---@field maxPendingMessages? integer # Per queue, default 1024
+---@field tls? boolean # Native TCP with system certificate and hostname verification
+---@field family? 0|4|6 # Automatic, IPv4 or IPv6
+---@field localAddress? string # Native socket bind address
+---@field localPort? integer # 0 picks a port
+---@field sendBufferSize? integer # Native, 0 uses system default
+---@field receiveBufferSize? integer # Native, 0 uses system default
+---@field noDelay? boolean # Native TCP, default true
+---@field keepAlive? boolean # Native TCP, default false
+---@field broadcast? boolean # Native UDP
+---@field multicastGroup? string # Udp.open
+---@field multicastInterface? string # IPv4 interface address for joining and sending
+---@field multicastInterfaceIndex? integer # IPv6 interface, 0 for automatic selection
+---@field multicastLoop? boolean # Local multicast loopback, default true
+---@field multicastTtl? integer # 0..255
+---@field webSocketUrl? string # Explicit browser endpoint for Tcp.connect or Udp.connect
+---@field webTransportUrl? string # Preferred browser alternative if available
+---@field datagrams? boolean # WebTransport, default true. False opens a bidirectional stream
+---@field requireUnreliable? boolean # WebTransport datagrams, default true
+---@field allowPooling? boolean # WebTransport, default false
+---@field congestionControl? "default"|"low-latency"|"throughput"
+---@field serverCertificateHashes? string[] # WebTransport SHA-256 certificate hashes in hex
+
+---@class SocketStats
+---@field bytesSent integer
+---@field bytesReceived integer
+---@field messagesSent integer
+---@field messagesReceived integer
+---@field reconnects integer
+---@field roundTripTime number # WebSocket ping in seconds, -1 until measured
+
+---@class NetworkCapabilities
+---@field browser boolean
+---@field http boolean
+---@field http1 boolean # Native HTTP/1.1 with direct control of headers
+---@field webSocket boolean
+---@field webSocketHeaders boolean
+---@field webSocketPing boolean
+---@field tcp boolean
+---@field udp boolean
+---@field tls boolean # Native TLS streams
+---@field webTransport boolean
+---@field webTransportHeaders boolean
+---@field webTransportProtocols boolean
+
+---@class NetworkStats
+---@field active integer
+---@field opened integer
+---@field closed integer
+---@field failed integer
+---@field reconnects integer
+---@field bytesSent integer
+---@field bytesReceived integer
+---@field offline boolean
+
+---@class NetworkPeerHandlers
+---@field onOpen? fun(peer: NetworkPeer)
+---@field onMessage? fun(channel: integer, data: any, reliable: boolean, peer: NetworkPeer, sequence: integer)
+---@field onPong? fun(roundTripTime: number, peer: NetworkPeer)
+---@field onUpdate? fun(now: number, peer: NetworkPeer)
+---@field onClose? fun(code: integer, reason: string, clean: boolean, peer: NetworkPeer)
+---@field onError? fun(code: string, message: string, peer: NetworkPeer)
+---@field onReconnect? fun(attempt: integer, delay: number, peer: NetworkPeer)
+---@field encode? fun(value: any, channel: integer, reliable: boolean): string
+---@field decode? fun(bytes: string, channel: integer, reliable: boolean): any
+
+---@class NetworkPeerOptions : NetworkPeerHandlers
+---@field pingInterval? number # Seconds, default 1, 0 disables probes
+---@field pingTimeout? number # Seconds, default 5
+---@field resendDelay? number # Minimum retransmission interval in seconds, default 0.15
+---@field resendMaxDelay? number # Default 2 seconds or resendDelay if larger
+---@field maxRetries? integer # Default 10 retries per reliable packet
+---@field windowSize? integer # Maximum outstanding packets, default 256
+---@field maxChannels? integer # Maximum channels in use, default 256
+---@field maxPendingBytes? integer # Default 4 MiB
+---@field maxMessageSize? integer # Default 1 MiB. Datagram size also applies
+
+---@class NetworkPeerStats
+---@field sent integer
+---@field received integer
+---@field retransmissions integer
+---@field duplicates integer
+---@field unreliableLost integer # Gaps in accepted sequences
+---@field roundTripTime number # Seconds, -1 until measured
+---@field jitter number # Smoothed absolute difference between round trips in seconds
+---@field pongs integer
+---@field lostPings integer
+---@field packetLoss number # Fraction of completed probes that timed out
+---@field pending integer
+---@field pendingBytes integer
+
+---@class NetworkPeer : NetworkPeerHandlers
+---@field socket NetworkSocket
+---@field send fun(self: NetworkPeer, channel: integer, data: any, reliable?: boolean): boolean, integer|string
+---@field ping fun(self: NetworkPeer): boolean, integer|string
+---@field close fun(self: NetworkPeer, code?: integer, reason?: string): boolean, string?
+---@field getStats fun(self: NetworkPeer): NetworkPeerStats

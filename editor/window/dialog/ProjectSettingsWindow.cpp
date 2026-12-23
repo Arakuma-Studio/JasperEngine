@@ -171,7 +171,9 @@ struct AndroidPermissionInfo {
 static const AndroidPermissionInfo androidPermissionInfos[] = {
     { "internet", "INTERNET" },
     { "access_network_state", "ACCESS_NETWORK_STATE" },
+    { "access_local_network", "ACCESS_LOCAL_NETWORK" },
     { "access_wifi_state", "ACCESS_WIFI_STATE" },
+    { "change_wifi_multicast_state", "CHANGE_WIFI_MULTICAST_STATE" },
     { "change_network_state", "CHANGE_NETWORK_STATE" },
     { "change_wifi_state", "CHANGE_WIFI_STATE" },
     { "vibrate", "VIBRATE" },
@@ -5784,7 +5786,7 @@ void ProjectSettingsWindow::drawAndroidSettings() {
     if (settingsui::beginRow("android.internet_access")) {
         drawComboSetting("Internet Access", "##AndroidInternetAccess", androidInternetAccessNames, androidInternetAccessCount,
             m_androidInternetAccessIndex, defaults.internetAccess == AndroidInternetAccess::Require ? 1 : 0,
-            "Auto adds INTERNET when Lua or C++ code uses Http (checked at export). Require always adds it.");
+            "Auto adds INTERNET for HTTP or sockets in Lua or C++ at export. Require always adds it.");
     }
 
     if (settingsui::beginRow("android.abis")) {
@@ -5825,7 +5827,9 @@ void ProjectSettingsWindow::drawAndroidSettings() {
             }
         }
         ImGui::EndChild();
-        endSettingsRow("Android permissions written to AndroidManifest.xml. Some permissions still require runtime approval in your Android code.");
+        endSettingsRow("Android permissions written to AndroidManifest.xml. For LAN games targeting API 37 or later, select "
+            "ACCESS_LOCAL_NETWORK and call Network.requestLocalNetworkPermission() in Lua. Select CHANGE_WIFI_MULTICAST_STATE "
+            "to receive UDP multicast over Wi-Fi. Other permissions may also require runtime approval.");
     }
 
     if (settingsui::beginRow("android.allow_backup")) {

@@ -2054,8 +2054,8 @@ std::vector<Setting> mcpSettingsTable() {
             s.key = "android.internet_access";
             s.type = "enum";
             s.values = enumNames(androidInternetAccesses);
-            s.description = "INTERNET permission: auto adds it when exported Lua/C++ uses Http (or android.permissions has internet); "
-                            "require always adds it (e.g. a native plugin uses the network).";
+            s.description = "Auto adds INTERNET for HTTP or sockets in Lua or C++, or when selected in android.permissions. "
+                            "Require always adds it, including for native plugins.";
             s.get = [](SettingsContext& ctx) { return Json(enumName(androidInternetAccesses, ctx.project()->getAndroidProjectSettings().internetAccess)); };
             s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
                 AndroidInternetAccess access;
@@ -5415,9 +5415,9 @@ const Placement placements[] = {
     {"android.adaptive_icon_background", "Player", "Android", "Adaptive Background", "android launcher icons adaptive icon"},
     {"android.min_sdk", "Player", "Android", "Min SDK", "android api level"},
     {"android.target_sdk", "Player", "Android", "Target SDK", "android api level"},
-    {"android.internet_access", "Player", "Android", "Internet Access", "android internet permission network http"},
+    {"android.internet_access", "Player", "Android", "Internet Access", "android internet permission network http websocket tcp udp"},
     {"android.abis", "Player", "Android", "Architectures", "android abi arm64 x86_64"},
-    {"android.permissions", "Player", "Android", "Permissions", "android"},
+    {"android.permissions", "Player", "Android", "Permissions", "android local network lan wifi multicast udp"},
     {"android.allow_backup", "Player", "Android", "Application Options", "android allow backup"},
     {"android.fullscreen", "Player", "Android", "Screen Options", "android fullscreen"},
     {"android.end_process_on_quit", "Player", "Android", "End Process On Quit", "android quit exit kill process cached relaunch"},

@@ -2970,6 +2970,72 @@ OVERRIDES.update({
     ('HttpResponse', 'header'): {
         'doc': ['The header `name` (any case), or nil.'],
         'overloads': [([('name', 'string')], 'string?')]},
+    ('HttpResponse', 'headerValues'): {
+        'doc': ['All visible values of a header, in response order. An absent header gives an empty array.'],
+        'overloads': [([('name', 'string')], 'string[]')]},
+    ('Http', 'getStats'): {
+        'doc': ['Request counts, retries, traffic and recent failures in this player.'],
+        'overloads': [([], 'HttpStats')]},
+    ('Http', 'newCookieJar'): {
+        'doc': ['Create an in-memory cookie jar shared only by requests that use this jar. Browser requests use credentials.'],
+        'overloads': [([], 'HttpCookieJar')]},
+    ('Http', 'encodeMultipart'): {
+        'doc': ['Encode ordered form parts. Returns the binary body and its Content-Type, including the boundary.'],
+        'overloads': [([('parts', 'HttpPart[]'), ('boundary?', 'string')], 'string, string')]},
+})
+
+# SocketClassesLua.cpp uses lua_CFunctions for optional arguments and binary strings.
+_SOCKET_RESULT = 'boolean, string?'
+OVERRIDES.update({
+    ('Network', 'getStats'): {
+        'doc': ['Connection counts and socket traffic for this player.'],
+        'overloads': [([], 'NetworkStats')]},
+    ('Network', 'localNetworkPermission'): {
+        'doc': ['Check LAN permission on Android. Apple and browsers handle their own prompts and return system.'],
+        'overloads': [([], 'LocalNetworkPermission')]},
+    ('Network', 'requestLocalNetworkPermission'): {
+        'doc': ['Request Android LAN permission if required. While pending, poll Network.localNetworkPermission().'],
+        'overloads': [([], 'LocalNetworkPermission')]},
+    ('Network', 'capabilities'): {
+        'doc': ['Query transport and handshake support on this device before choosing a server endpoint.'],
+        'overloads': [([], 'NetworkCapabilities')]},
+    ('Network', 'peer'): {
+        'doc': ['Attach the optional Jasper channel protocol to a dedicated connected or connecting socket.',
+                'Both endpoints must speak the protocol in the networking guide.'],
+        'overloads': [([('socket', 'NetworkSocket'), ('options?', 'NetworkPeerOptions')], 'NetworkPeer')]},
+    ('WebSocket', 'connect'): {
+        'doc': ['Open a ws:// or wss:// connection. Send after onOpen. Browser WebSockets own their handshake headers.'],
+        'overloads': [([('url', 'string'), ('options?', 'SocketOptions')], 'NetworkSocket')]},
+    ('WebTransport', 'connect'): {
+        'doc': ['Open an HTTPS WebTransport session in supporting browsers. Choose datagrams or a bidirectional stream.'],
+        'overloads': [([('url', 'string'), ('options?', 'SocketOptions')], 'NetworkSocket')]},
+    ('Tcp', 'connect'): {
+        'doc': ['Open a byte stream. Use tls=true for verified TLS. A read can contain part of a send or multiple sends.'],
+        'overloads': [([('host', 'string'), ('port', 'integer'), ('options?', 'SocketOptions')], 'NetworkSocket')]},
+    ('Udp', 'connect'): {
+        'doc': ['Exchange datagrams with one peer. On HTML5 supply a compatible webTransportUrl or webSocketUrl.'],
+        'overloads': [([('host', 'string'), ('port', 'integer'), ('options?', 'SocketOptions')], 'NetworkSocket')]},
+    ('Udp', 'open'): {
+        'doc': ['Bind a native datagram socket for sendTo. onMessage receives the source address and port.'],
+        'overloads': [([('options?', 'SocketOptions')], 'NetworkSocket')]},
+    ('NetworkSocket', 'send'): {
+        'doc': ['Queue bytes. WebSocket defaults to UTF-8 text. Returns false and a reason if the message was not queued.'],
+        'overloads': [([('data', 'string'), ('binary?', 'boolean')], _SOCKET_RESULT)]},
+    ('NetworkSocket', 'sendBinary'): {
+        'doc': ['Queue a binary message. A Lua string can contain any bytes, including zero.'],
+        'overloads': [([('bytes', 'string')], _SOCKET_RESULT)]},
+    ('NetworkSocket', 'sendTo'): {
+        'doc': ['Queue one datagram on a socket from Udp.open.'],
+        'overloads': [([('host', 'string'), ('port', 'integer'), ('bytes', 'string')], _SOCKET_RESULT)]},
+    ('NetworkSocket', 'ping'): {
+        'doc': ['Send a native WebSocket ping with up to 125 bytes. The browser manages control frames.'],
+        'overloads': [([('bytes?', 'string')], _SOCKET_RESULT)]},
+    ('NetworkSocket', 'close'): {
+        'doc': ['Flush queued messages and close without reconnecting. Default code 1000.'],
+        'overloads': [([('code?', 'integer'), ('reason?', 'string')], _SOCKET_RESULT)]},
+    ('NetworkSocket', 'getStats'): {
+        'doc': ['Payload totals, reconnects and last measured round trip in seconds.'],
+        'overloads': [([], 'SocketStats')]},
 })
 
 # native-bridge (NativeClassesLua.cpp): the Native functions are lua_CFunctions (positional
@@ -3136,6 +3202,19 @@ PROPERTY_OVERRIDES = {
     ('RayReturn', 'physicsMaterial'): ('PhysicsMaterial|nil', False),
     ('NativeCall', 'errorMessage'): ('string|nil', False),
     ('HttpResponse', 'headers'): ('table<string, string>', True),
+    ('HttpResponse', 'headerList'): ('string[][]', True),
+    ('NetworkSocket', 'headers'): ('table<string, string>', True),
+    ('NetworkSocket', 'headerList'): ('string[][]', True),
+    ('NetworkSocket', 'state'): ('SocketState', False),
+    ('NetworkSocket', 'transport'): ('SocketTransport', False),
+    ('NetworkSocket', 'onOpen'): ('SocketOpenHandler|nil', False),
+    ('NetworkSocket', 'onMessage'): ('SocketMessageHandler|nil', False),
+    ('NetworkSocket', 'onError'): ('SocketErrorHandler|nil', False),
+    ('NetworkSocket', 'onClose'): ('SocketCloseHandler|nil', False),
+    ('NetworkSocket', 'onReconnect'): ('SocketReconnectHandler|nil', False),
+    ('NetworkSocket', 'onPing'): ('SocketControlHandler|nil', False),
+    ('NetworkSocket', 'onPong'): ('SocketControlHandler|nil', False),
+    ('NetworkSocket', 'onUpdate'): ('SocketUpdateHandler|nil', False),
     ('HttpResponse', 'body'): ('string', False),
     ('HttpResponse', 'data'): ('JsonValue', False),
     ('HttpResponse', 'textureData'): ('TextureData|nil', True),

@@ -52,6 +52,7 @@
 #include "Widgets.h"
 #include "external/IconsFontAwesome6.h"
 #include "net/Http.h"
+#include "net/Network.h"
 #include "input/InputScheme.h"
 #include "input/TextEntry.h"
 #include "shortcuts/CommandCatalog.h"
@@ -873,6 +874,30 @@ void editor::GameWindow::drawToolbar() {
     }
     ImGui::SetItemTooltip("Target display");
 
+    // Keep connection diagnostics accessible when the Game view is docked.
+    const char* networkLabel = ICON_FA_WIFI "##GameNetwork";
+    ImGui::SameLine();
+    const bool offline = Http::isOfflineSimulated();
+    if (toggleButton(networkLabel, offline, offline
+            ? "Network: Offline (simulated). HTTP requests and sockets outside localhost fail with errorCode \"offline\"."
+            : "Network: Online. Simulate a device without a connection (HTTP requests and sockets fail with \"offline\")")) {
+        ImGui::OpenPopup("##GameNetworkMenu");
+    }
+    if (ImGui::BeginPopup("##GameNetworkMenu")) {
+        if (ImGui::MenuItem("Online", nullptr, !offline)) Http::setOfflineSimulated(false);
+        if (ImGui::MenuItem("Offline (simulated)", nullptr, offline)) Http::setOfflineSimulated(true);
+        ImGui::Separator();
+        const auto http = Http::getStats();
+        const auto sockets = Network::getStats();
+        ImGui::Text("HTTP   %u active   %u queued   %u failed", http.active, http.queued, http.failed);
+        ImGui::Text("Sockets   %u active   %u reconnects   %u failed", sockets.active, sockets.reconnects, sockets.failed);
+        ImGui::Text("Socket data   %llu B sent   %llu B received",
+                    (unsigned long long)sockets.bytesSent, (unsigned long long)sockets.bytesReceived);
+        ImGui::Separator();
+        editor::textfit::wrappedDisabled("Localhost stays online. Simulation only applies in Play.");
+        ImGui::EndPopup();
+    }
+
     // Build Profiles R9: the active profile, whose identity, defines and Scene List Play uses
     if (const auto& profiles = buildprofiles::view(project->getProjectPath()); profiles.active) {
         ImGui::SameLine();
@@ -911,7 +936,10 @@ void editor::GameWindow::drawToolbar() {
     }
 
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(170.0f));
+    // Let short presets leave room for the rest of the docked toolbar.
+    const float aspectWidth = ImGui::CalcTextSize(sizeLabel.c_str()).x + ImGui::GetFrameHeight() +
+                              ImGui::GetStyle().FramePadding.x * 2.0f;
+    ImGui::SetNextItemWidth(std::clamp(aspectWidth, Theme::dpi(100.0f), Theme::dpi(170.0f)));
     ImGui::BeginDisabled(device != nullptr);
     if (ImGui::BeginCombo("##GameAspect", sizeLabel.c_str(), ImGuiComboFlags_HeightLarge)) {
         ImGui::SeparatorText("Aspect");
@@ -962,7 +990,7 @@ void editor::GameWindow::drawToolbar() {
         drawPixelScale(pixelRequest);
     }
 
-    ImGui::SameLine(0, Theme::dpi(12.0f));
+    ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Scale");
     ImGui::SameLine();
@@ -982,7 +1010,7 @@ void editor::GameWindow::drawToolbar() {
 
     // Preview Atmosphere Quality: the tier of volumetric fog and clouds this view shows
     static const char* const atmosphereLabels[] = {"Project", "Off", "Low", "Medium", "High"};
-    ImGui::SameLine(0, Theme::dpi(12.0f));
+    ImGui::SameLine();
     ImGui::SetNextItemWidth(Theme::dpi(90.0f));
     const int atmosphereIndex = std::clamp(settings.atmosphereQuality + 1, 0, 4);
     if (ImGui::BeginCombo("##GameAtmosphere", atmosphereLabels[atmosphereIndex])) {
@@ -1056,7 +1084,6 @@ void editor::GameWindow::drawToolbar() {
     const char* inputSchemeLabel = shownScheme == InputScheme::Gamepad ? ICON_FA_GAMEPAD "##GameInputScheme"
                                  : shownScheme == InputScheme::Touch ? ICON_FA_HAND "##GameInputScheme"
                                                                       : ICON_FA_KEYBOARD "##GameInputScheme";
-    const char* networkLabel = ICON_FA_WIFI "##GameNetwork";
     const char* maximizeLabel = "Maximize On Play##GameMaximize";
     const char* statsLabel = "Stats##GameStats";
     // Simulate platform textures (S14 R26): the family the views render cooked textures with
@@ -1078,10 +1105,10 @@ void editor::GameWindow::drawToolbar() {
         return ImGui::CalcTextSize(label, nullptr, true).x + style.FramePadding.x * 2.0f;
     };
     auto groupWidth = [&]() {
-        return buttonWidth(texturesLabel.c_str()) + buttonWidth(debuggerLabel) + buttonWidth(networkLabel) + buttonWidth(playDataLabel.c_str()) +
+        return buttonWidth(texturesLabel.c_str()) + buttonWidth(debuggerLabel) + buttonWidth(playDataLabel.c_str()) +
                buttonWidth(touchLabel) + buttonWidth(inputSchemeLabel) + buttonWidth(maximizeLabel) + buttonWidth(statsLabel) +
                buttonWidth(physicsLabel) + buttonWidth(queriesLabel) + buttonWidth(cullingLabel) + buttonWidth(gizmosLabel) +
-               buttonWidth(gizmosMenuLabel) + style.ItemSpacing.x * 12.0f;
+               buttonWidth(gizmosMenuLabel) + style.ItemSpacing.x * 11.0f;
     };
     ImGui::SameLine();
     const float contentRight = ImGui::GetWindowContentRegionMax().x;
@@ -1125,23 +1152,6 @@ void editor::GameWindow::drawToolbar() {
         }
     }
     ImGui::EndDisabled();
-
-    // Network: simulate no connection (HTTP requests to hosts other than localhost fail with
-    // "offline"); works while playing, editor-only, back to Online when the editor restarts
-    ImGui::SameLine();
-    const bool offline = Http::isOfflineSimulated();
-    if (toggleButton(networkLabel, offline, offline
-            ? "Network: Offline (simulated). Http requests to hosts other than localhost fail with errorCode \"offline\"."
-            : "Network: Online. Simulate a device without a connection (Http requests fail with \"offline\")")) {
-        ImGui::OpenPopup("##GameNetworkMenu");
-    }
-    if (ImGui::BeginPopup("##GameNetworkMenu")) {
-        if (ImGui::MenuItem("Online", nullptr, !offline)) Http::setOfflineSimulated(false);
-        if (ImGui::MenuItem("Offline (simulated)", nullptr, offline)) Http::setOfflineSimulated(true);
-        ImGui::Separator();
-        editor::textfit::wrappedDisabled("localhost is never affected; not saved into builds");
-        ImGui::EndPopup();
-    }
 
     ImGui::SameLine();
     // Play Data (project-test-runner R21, R41): picked before Play, as Simulate Touch
