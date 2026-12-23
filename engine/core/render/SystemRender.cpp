@@ -295,6 +295,10 @@ uint64_t SystemRender::getFrameCount(){
     return committedFrames;
 }
 
+void SystemRender::setFrameCountForTesting(uint64_t count){
+    committedFrames = count;
+}
+
 const RenderFeatures& SystemRender::getFeatures(){
     return SokolSystem::getFeatures();
 }

@@ -9,6 +9,7 @@
 
 #include "TestRenderCommon.h"
 
+#include "Engine.h"
 #include "HtmlUITexture.h"
 #include "RmlFontEngine.h"
 #include "util/FontFace.h"
@@ -18,8 +19,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace jasperengine;
@@ -302,6 +306,75 @@ TEST(TestFontEngine, AtlasDistancePagesMakeRoomBesideTextDrawnEveryFrame){
     EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR, "does not fit in the font atlas"), 0u);
     EXPECT_LE(fonts.getAtlasBytes(), RmlFontEngine::getBaseBudgetBytes() + RmlFontEngine::getDistanceBudgetBytes());
 
+    fonts.ReleaseFontResources();
+}
+
+TEST(TestFontEngine, StaticTextOfTheFirstFrameIsDrawnAsLater){
+    // The frame count is 0 until the first commit. A static text of that frame must end up as one a later frame drew
+    // first: in normal play (distance glyphs from the background lane, the text drawn again once they are there) and at a
+    // fixed step (glyphs waited for, nothing drawn again). (Red before at a fixed step: a new job's "no room in frame"
+    // marker was 0, so frame 0 put every glyph off: the outline and the blur stayed on the CPU path and a blurred
+    // text-shadow was missing, for good.)
+    JASPER_REQUIRE_GPU();
+    S16On s16;
+    struct Clock {
+        const uint64_t committed = SystemRender::getFrameCount();
+        const double step = Engine::getFixedDeltatime();
+        // the engine's own rule, without the harness's switch
+        Clock(){ RmlFontEngine::setSynchronousDistanceGlyphsForTesting(false); }
+        ~Clock(){
+            Engine::setFixedDeltatime(step);
+            RmlFontEngine::setSynchronousDistanceGlyphsForTesting(true);
+            SystemRender::setFrameCountForTesting(committed);
+        }
+    } clock;
+    struct Case {
+        const char* name;
+        const char* style;
+    };
+    const Case cases[] = {
+        {"outline", "font-size: 32px; font-effect: outline(2px #ff8000);"},
+        {"blur", "font-size: 32px; font-effect: blur(4px #4080ff);"},
+        {"blurred text-shadow", "font-size: 32px; text-shadow: 6px 6px 4px #ff4040;"},
+        {"distance text", "font-size: 150px;"},
+    };
+    RmlFontEngine& fonts = HtmlUI::getFontEngine();
+    // the text's screen once it has settled, its first frame being frame `first`
+    auto settled = [&](const Case& text, uint64_t first, std::vector<uint8_t>& screen){
+        RenderTestContext test(width, height);
+        ASSERT_TRUE(test.isValid());
+        ASSERT_NE(test.loadFromMemory("<rml><head></head><body></body></rml>", "render/first-frame-empty.rml"), nullptr);
+        ASSERT_TRUE(test.renderUntilDrawn());   // the shaders are there: the text draws in its first frame
+        fonts.ReleaseFontResources();
+        ASSERT_NE(test.loadFromMemory(std::string("<rml><head><style>body { margin: 0; font-family: sans-serif; color: #ffffff; } "
+                                                  "p { position: absolute; left: 20px; top: 40px; ") + text.style +
+                                      " }</style></head><body><p>Outline</p></body></rml>", "render/first-frame.rml"), nullptr);
+        SystemRender::setFrameCountForTesting(first);
+        ASSERT_TRUE(test.renderFrame());
+        for (int i = 0; i < 1000 && fonts.getPendingDistanceGlyphCount() > 0; i++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        for (int i = 0; i < 20; i++)
+            test.renderFrame();
+        ASSERT_TRUE(test.readScreen(screen));
+    };
+    for (const double step : {0.0, 1.0 / 60.0}){
+        Engine::setFixedDeltatime(step);
+        for (const Case& text : cases){
+            SCOPED_TRACE(std::string(text.name) + (step > 0.0 ? ", fixed step" : ", normal play"));
+            std::vector<uint8_t> later, first;
+            ASSERT_NO_FATAL_FAILURE(settled(text, 100, later));
+            ASSERT_NO_FATAL_FAILURE(settled(text, 0, first));
+            ASSERT_EQ(later.size(), first.size());
+            size_t inked = 0, different = 0;
+            for (size_t i = 0; i < later.size(); i += 4){
+                inked += std::abs((int)later[i] - RenderTestContext::background) > 24;
+                different += std::max({std::abs((int)later[i] - (int)first[i]), std::abs((int)later[i + 1] - (int)first[i + 1]),
+                                       std::abs((int)later[i + 2] - (int)first[i + 2])}) > 2;
+            }
+            EXPECT_GT(inked, 500u) << "the text is on the screen";
+            EXPECT_EQ(different, 0u) << "pixels of a text first drawn in frame 0 that a later first frame draws otherwise";
+        }
+    }
     fonts.ReleaseFontResources();
 }
 
