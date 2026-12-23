@@ -1850,13 +1850,12 @@ namespace jasperengine::editor{
         // Every scene without its cooked file, now (the script build's need); the pass a frame runs
         // (updateGeneratedSources) ends here first
         void writeMissingCookedScenes();
-        // One scene without its cooked file, now (it could not be cooked: false); a closed one read
-        // from its file
+        // One scene cooked now (it could not be cooked: false), from its file when it has one
         bool cookMissingScene(SceneProject& sceneProject);
         // The scene as its file holds it, now, open or not (it could not be read or cooked: false)
         bool cookSceneFromItsFile(const SceneProject& sceneProject);
-        // A scene's decode across steps, from its file (cooksFromItsFile) or from its text (another
-        // loaded one, its unsaved changes included): its probe kept between frames under
+        // A scene's decode across steps, from its file (cooksFromItsFile) or from its text (one never
+        // saved): its probe kept between frames under
         // a scene id of its own, so no lookup by a scene's id finds its prefab instances, and the
         // document it decodes (the decode writes the document's styles: it is the probe's alone)
         struct CookSlice {
@@ -1954,8 +1953,7 @@ namespace jasperengine::editor{
         uint64_t cookedPrefabWrites = 0;
         // the read of the queue's next scene cooked from its file, started when none is in flight for it
         void readNextCookScene();
-        // A closed scene with a file, a loaded one without unsaved changes, or one a background save
-        // left to the pass, changed since or not
+        // A scene with a file: its unsaved edits are never in the cooked copy
         bool cooksFromItsFile(const SceneProject& sceneProject) const;
         // The scenes background saves left to the pass (#1431), until one is cooked: each cooks from
         // its file, what the save wrote, and never edits the person may still discard. A quit or a
