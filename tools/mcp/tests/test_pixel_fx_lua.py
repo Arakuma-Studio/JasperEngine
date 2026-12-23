@@ -99,7 +99,8 @@ async def test_batched_sprite_uses_its_fx_slots(ed: Editor):
                              values={"mesh": {M + "baseColorTexture": value}, "sprite": {"pivotPreset": "center", "width": 16, "height": 16}})
         await ed.call("set_properties", scene=scene, entity=made["entity_id"], values={"mesh": {M + "shader": "library:sprite", M + "shaderFeatures": ["FLASH"]}})
     await ed.call("save_scene", scene=scene, path="scenes/PixelFxBatch")
-    await ed.call("play", action="start", scene=scene)
+    # game time: on a slow machine the flash's 0.6 s of real time are over before its amount is read
+    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True)
     try:
         await ed.call("wait", frames=30)
         before = (await ed.call("get_render_stats", view="game")).get("batching", {})
@@ -121,7 +122,7 @@ async def test_batched_sprite_uses_its_fx_slots(ed: Editor):
         after = (await ed.call("get_render_stats", view="game")).get("batching", {})
         ed.check_eq(after.get("batches"), 1, f"one run after it ends: {after}")
     finally:
-        await ed.call("play", action="stop")
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
         await ed.call("select_scene", scene=S["scene"])
 
 

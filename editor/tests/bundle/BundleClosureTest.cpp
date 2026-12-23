@@ -293,6 +293,28 @@ namespace {
         }
     };
 
+    // minigame A's script names a Dialogue and a model, which name a voice and a texture
+    class BundleNamedInsideTest : public BundleClosureTest {
+    protected:
+        void prepare() override {
+            dir.write("scripts/games/a/spawn.lua", "return { 'talk/a.dialogue', 'models/crate.obj' }\n");
+            dir.write("assets/talk/a.dialogue",
+                      "{\"formatVersion\": 1, \"kind\": \"dialogue\", \"kindVersion\": 1, \"nextId\": 2, \"nodes\": [{\"id\": \"n1\", \"type\": \"line\", "
+                      "\"params\": {\"text\": \"Halt!\", \"voice\": {\"guid\": \"\", \"path\": \"voices/line.wav\"}}}], \"edges\": []}\n");
+            dir.write("assets/voices/line.wav", "wav");
+            // no text names these: they ship in base, with what they name
+            dir.write("assets/talk/built.dialogue",
+                      "{\"formatVersion\": 1, \"kind\": \"dialogue\", \"kindVersion\": 1, \"nextId\": 2, \"nodes\": [{\"id\": \"n1\", \"type\": \"line\", "
+                      "\"params\": {\"text\": \"Pass.\", \"voice\": {\"guid\": \"\", \"path\": \"voices/built.wav\"}}}], \"edges\": []}\n");
+            dir.write("assets/voices/built.wav", "wav");
+            dir.write("assets/items/sword.dataasset", "{\"version\": 1, \"class\": \"ItemData\", \"values\": {\"icon\": {\"guid\": \"\", \"path\": \"items/sword.png\"}}}\n");
+            dir.write("assets/items/sword.png", "png");
+            dir.write("assets/models/crate.obj", "mtllib crate.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Wood\nf 1 2 3\n");
+            dir.write("assets/models/crate.mtl", "newmtl Wood\nmap_Kd tex/wood.png\n");
+            dir.write("assets/models/tex/wood.png", "png");
+        }
+    };
+
     // a scene whose prefab list names a prefab the project does not have
     class BundleClosureBrokenTest : public BundleClosureTest {
     protected:
@@ -617,6 +639,19 @@ TEST_F(BundleVideoTest, AVideoPlayersClipShipsWithItsSceneAndAMissingOneOnlyWarn
     ASSERT_NE(warned, b.warnings.end());
     EXPECT_EQ(warned->file, "GameB.scene");
     EXPECT_NE(warned->message.find("video/gone.webm"), std::string::npos) << warned->message;
+}
+
+TEST_F(BundleNamedInsideTest, ADialoguesVoiceAndAnObjsTextureShipWithTheSceneThatReachesThem) {
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    project->setAssetStripping(settings);
+    const BundleClosure closure = computeBundleClosure(*project, input());
+    const BundleContents& a = *closure.find("minigame-a");
+    for (const char* file : {"assets/talk/a.dialogue", "assets/voices/line.wav", "assets/models/crate.obj", "assets/models/tex/wood.png"}) EXPECT_EQ(fileOf(a, file).path, file);
+    for (const char* file : {"assets/talk/built.dialogue", "assets/voices/built.wav", "assets/items/sword.dataasset", "assets/items/sword.png"}) {
+        EXPECT_EQ(fileOf(closure.bundles.front(), file).path, file);
+        EXPECT_EQ(a.findFile(file), nullptr) << file;
+    }
 }
 
 TEST_F(BundleClosureTest, DeterministicUnderShuffledInputs) {

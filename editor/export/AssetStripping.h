@@ -38,6 +38,9 @@ namespace jasperengine::editor {
     // A bitmap font's sheets and TrueType file (the dependency index does not hold them),
     // project-relative; empty for any other file
     std::vector<std::string> bitmapFontFiles(const std::string& projectRelative, const std::string& assetsDir);
+    // The textures an .obj model's .mtl libraries name, as a game finds them (beside the .obj; the index holds
+    // the libraries, which are no assets), project-relative; empty for any other file
+    std::vector<std::string> objTextureFiles(const std::string& projectRelative, const std::filesystem::path& projectPath);
 
     // What a path a shipped script builds at runtime made Referenced Only keep: every strippable
     // asset its pattern ("assets/ui/icons/*.png") matches. A broad one (a prefix that names no

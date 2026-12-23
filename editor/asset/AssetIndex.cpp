@@ -74,7 +74,8 @@ namespace {
     // 10: the elements of a script's List property, and the overrides and added GameObjects of a Prefab instance
     // written before its prefabInstance block
     // 11: a Title Art Renderer's image and font overrides
-    constexpr int indexCacheVersion = 11;
+    // 12: a Dialogue line's voice
+    constexpr int indexCacheVersion = 12;
 
     std::string indexExtension(const std::string& path) {
         std::string ext = fs::path(path).extension().string();
@@ -215,6 +216,8 @@ bool AssetIndex::isReferrerType(AssetType type, const std::string& relativePath)
         case AssetType::SoundEvent:
         // its values' references (S95 REQ-22): textures, prefabs, other Data Assets
         case AssetType::DataAsset:
+        // its lines' voices
+        case AssetType::Dialogue:
         // its audio cues' sounds (S40 R3)
         case AssetType::AnimationClip:
         // its source textures, sheets and Aseprite files (S50), so exports keep them
@@ -703,6 +706,31 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
                         std::vector<particles::Diagnostic> diagnostics;
                         if (particles::ParticleEffectCodec::applyMergePatch(patched, layer.overrides, diagnostics)) addEmitterRefs(patched, "overrides.");
                     }
+                }
+                break;
+            }
+            case AssetType::Dialogue: {
+                // one edge per line's voice: {guid, path}, or the path alone
+                std::string text;
+                if (!assetio::readFile(full, text) || text.find("\"voice\"") == std::string::npos) break;
+                const Json root = Json::parse(text, nullptr, false);
+                if (!root.is_object() || !root.contains("nodes") || !root["nodes"].is_array()) break;
+                for (const Json& node : root["nodes"]) {
+                    if (!node.is_object() || !node.contains("params") || !node["params"].is_object() || !node["params"].contains("voice")) continue;
+                    const Json& voice = node["params"]["voice"];
+                    const auto textOf = [](const Json& value) { return value.is_string() ? value.get<std::string>() : std::string(); };
+                    const std::string path = textOf(voice.is_object() && voice.contains("path") ? voice["path"] : voice);
+                    const std::string guid = voice.is_object() && voice.contains("guid") ? textOf(voice["guid"]) : std::string();
+                    DepEdge edge;
+                    edge.referrer = referrer;
+                    edge.kind = DepEdgeKind::ComponentFile;   // a missing voice is a silent line, no failed build
+                    edge.field = "nodes." + (node.contains("id") ? textOf(node["id"]) : std::string()) + ".voice";
+                    edge.expected = Util::isSoundEventFile(path) ? AssetType::SoundEvent : AssetType::Audio;
+                    if (Guid::isValidText(guid)) edge.target = Guid::parse(guid);
+                    if (!path.empty()) edge.targetPath = toProjectRelative(roots, AssetPathBase::Assets, path);
+                    if (edge.target.isNull()) edge.target = database.lookupPath(edge.targetPath).guid;
+                    followDoubledAssetsDir(database, edge);
+                    if (isValidDepEdge(edge)) edges.push_back(std::move(edge));
                 }
                 break;
             }
