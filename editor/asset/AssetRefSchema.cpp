@@ -1076,12 +1076,22 @@ namespace {
                     case AssetRefShape::ScriptProperty: {
                         const std::string type = scalar(value["type"]);
                         const YAML::Node propertyValue = value["value"];
-                        if ((type != "Prefab" && type != "Asset") || !propertyValue || !propertyValue.IsMap()) {
+                        const bool list = type == "List";
+                        const std::string held = list ? scalar(value["elementType"]) : type;
+                        if ((held != "Prefab" && held != "Asset") || !propertyValue) {
                             break;
                         }
-                        const AssetType expected = type == "Prefab" ? AssetType::Prefab : assetTypeFromName(scalar(value["assetType"]));
-                        found(row, AssetRef(scalar(propertyValue["path"]), Guid::parse(scalar(propertyValue["guid"]))), field,
-                              0, AssetPathBase::Project, false, expected);
+                        const AssetType expected = held == "Prefab" ? AssetType::Prefab : assetTypeFromName(scalar(value["assetType"]));
+                        const auto reference = [&](const YAML::Node& ref, const std::string& at) {
+                            if (!ref.IsMap()) return;
+                            found(row, AssetRef(scalar(ref["path"]), Guid::parse(scalar(ref["guid"]))), at, 0, AssetPathBase::Project, false, expected);
+                        };
+                        if (!list) {
+                            reference(propertyValue, field);
+                        } else if (propertyValue.IsSequence()) {
+                            // a list's references, as the loaded scene's walk names them
+                            for (size_t i = 0; i < propertyValue.size(); i++) reference(propertyValue[i], field + "[" + std::to_string(i) + "]");
+                        }
                         break;
                     }
                 }
@@ -1114,19 +1124,23 @@ namespace {
             component.clear();
         }
 
+        void overrides(const YAML::Node& list, uint64_t root, const std::string& rootPath) {
+            if (!list || !list.IsSequence()) {
+                return;
+            }
+            for (const YAML::Node& entry : list) {
+                fileEntity = root;
+                entityPath = rootPath;
+                scope = "entity:" + std::to_string(root) + "/prefabInstance[" + scalar(entry["registryEntity"]) + "]";
+                components(entry["components"]);
+            }
+        }
+
         void prefabInstance(const YAML::Node& block, uint64_t root, const std::string& rootPath) {
             if (!block || !block.IsMap()) {
                 return;
             }
-            const YAML::Node overrides = block["overrides"];
-            if (overrides && overrides.IsSequence()) {
-                for (const YAML::Node& entry : overrides) {
-                    fileEntity = root;
-                    entityPath = rootPath;
-                    scope = "entity:" + std::to_string(root) + "/prefabInstance[" + scalar(entry["registryEntity"]) + "]";
-                    components(entry["components"]);
-                }
-            }
+            overrides(block["overrides"], root, rootPath);
             const YAML::Node added = block["addedGameObjects"];
             if (added && added.IsSequence()) {
                 for (const YAML::Node& entity : added) {
@@ -1152,7 +1166,17 @@ namespace {
             entityPath = path;
             scope = "entity:" + std::to_string(id);
             components(node["components"]);
-            prefabInstance(node["prefabInstance"], id, path);
+            if (const YAML::Node instance = node["prefabInstance"]; instance && instance.IsMap()) {
+                prefabInstance(instance, id, path);
+            } else {
+                // a file not saved since the block replaced these (Stream::decodePrefabInstanceData reads them)
+                overrides(node["prefabOverrides"], id, path);
+                if (const YAML::Node added = node["prefabLocalEntities"]; added && added.IsSequence()) {
+                    for (const YAML::Node& local : added) {
+                        entity(local, path);
+                    }
+                }
+            }
             const YAML::Node children = node["children"];
             if (children && children.IsSequence()) {
                 for (const YAML::Node& child : children) {

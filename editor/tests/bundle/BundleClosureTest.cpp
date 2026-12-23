@@ -263,6 +263,17 @@ namespace {
         }
     };
 
+    // minigame A's HUD holds Lua that names a texture and a module
+    class BundleDocumentLuaTest : public BundleClosureTest {
+    protected:
+        void prepare() override {
+            dir.write("scripts/games/a/spawn.lua", "return { 'ui/a_lua.html' }\n");
+            dir.write("assets/ui/a_lua.html", "<html><body><script type=\"text/lua\">\nlocal t = 'textures/a_lua.png'\nlocal m = require('games.a.hud')\n</script></body></html>\n");
+            dir.write("assets/textures/a_lua.png", "png");
+            dir.write("scripts/games/a/hud.lua", "return {}\n");
+        }
+    };
+
     // each minigame's scene has a Video Player: A's clip is in the project, B's is not
     class BundleVideoTest : public BundleClosureTest {
     protected:
@@ -580,6 +591,15 @@ TEST_F(BundleClosureBrokenTest, MissingReferenceOfABundleSceneIsAnError) {
     EXPECT_EQ(broken.errors[0].file, "Broken.scene");
     EXPECT_NE(broken.errors[0].message.find("prefabs/Gone.prefab"), std::string::npos) << broken.errors[0].message;
     EXPECT_TRUE(closure.find("minigame-a")->errors.empty());
+}
+
+TEST_F(BundleDocumentLuaTest, WhatADocumentsLuaNamesShipsWithIt) {
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    project->setAssetStripping(settings);
+    const BundleClosure closure = computeBundleClosure(*project, input());
+    const BundleContents& a = *closure.find("minigame-a");
+    for (const char* file : {"assets/ui/a_lua.html", "assets/textures/a_lua.png", "scripts/games/a/hud.lua"}) EXPECT_EQ(fileOf(a, file).path, file);
 }
 
 TEST_F(BundleVideoTest, AVideoPlayersClipShipsWithItsSceneAndAMissingOneOnlyWarns) {

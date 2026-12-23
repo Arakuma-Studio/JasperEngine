@@ -43,6 +43,8 @@ namespace jasperengine{
         void load() override;
         void draw() override;
         void destroy() override;
+        // the players keep their place through a view loss (destroy forgets them)
+        void releaseGpu() override;
         void update(double dt) override;
         void setPaused(bool value) override;
 

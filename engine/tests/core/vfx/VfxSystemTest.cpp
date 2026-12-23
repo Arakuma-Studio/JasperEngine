@@ -173,6 +173,7 @@ public:
     uint32_t particleCount() const override { return 0; }
     uint64_t stateHash() const override { return 0; }
     void setSoloLayer(int32_t) override {}
+    void releaseGpu() override {}
     void setLayerHidden(uint32_t, bool) override {}
     void drawVfx(vfx::VfxDrawContext&) override {}
 };

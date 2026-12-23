@@ -201,6 +201,7 @@ void VideoTextureConverter::submitSource(IVideoSource* source, int width, int he
     if (!source || width <= 0 || height <= 0)
         return;
     impl->source = source;
+    impl->frame = VideoFrame();
     impl->framePending = false;
     impl->targetWidth = width;
     impl->targetHeight = height;
@@ -415,7 +416,16 @@ void VideoTextureConverter::setPictureForTesting(int width, int height){
 }
 
 void VideoTextureConverter::release(){
+    releaseGpu();
+    impl->frame = VideoFrame();
+    impl->framePending = false;
+    impl->source = nullptr;
+}
+
+void VideoTextureConverter::releaseGpu(){
     Impl& m = *impl;
+    // convert() leaves the frame it drew in `frame`: it waits again
+    m.framePending = m.framePending || (m.picture && !m.frame.y.empty());
     m.yuv.destroy();
     m.blit.destroy();
     for (auto& plane : m.planes){
@@ -430,7 +440,5 @@ void VideoTextureConverter::release(){
     if (m.target->isCreated())
         m.target->destroy();
     m.picture = false;
-    m.framePending = false;
-    m.source = nullptr;
     m.width = m.height = 0;
 }

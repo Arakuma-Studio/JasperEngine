@@ -17,6 +17,7 @@
 #include "component/Transform.h"
 #include "math/Quaternion.h"
 #include "texture/TextureData.h"
+#include "texture/TextureCookQueue.h"
 #include "texture/TextureImportSettings.h"
 #include "util/Color.h"
 #include "util/FileUtils.h"
@@ -186,9 +187,7 @@ bool ExtractSun::apply(Project* project, uint32_t sceneId, bool removeSunDisc, E
         metaEdit = projectHistory->beginInteractive("Remove Sun Disc");
         for (const std::string& path : paths){
             const std::filesystem::path absolute = project->getAssetsPath() / FileUtils::pathFromUtf8(path);
-            const YAML::Node stored = SetAssetMetaCmd::read(absolute, TextureImportSettings::metaKey);
-            YAML::Node node = stored && stored.IsMap() ? YAML::Clone(stored) : YAML::Node(YAML::NodeType::Map);
-            if (!node["version"]) node["version"] = TextureImportSettings::currentVersion;
+            YAML::Node node = importSettingsToEdit(*project, path);
             node["removeSunDisc"] = true;
             TextureImportSettings parsed;
             if (!TextureImportSettings::parse(node, parsed, &error)){

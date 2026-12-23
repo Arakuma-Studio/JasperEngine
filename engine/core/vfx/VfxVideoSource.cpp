@@ -165,6 +165,12 @@ bool vfx::VfxVideoSource::update(double videoTime, bool loop, double rate){
     return true;
 }
 
+void vfx::VfxVideoSource::releaseGpu(){
+    impl->converter.release();
+    // the source gives the frame of a held time again
+    impl->shownSequence = -1;
+}
+
 Texture* vfx::VfxVideoSource::texture(){
     return impl->converter.hasPicture() ? &impl->texture : nullptr;
 }
@@ -211,6 +217,9 @@ bool vfx::VfxVideoSource::update(double videoTime, bool loop, double rate){
     (void)loop;
     (void)rate;
     return false;
+}
+
+void vfx::VfxVideoSource::releaseGpu(){
 }
 
 Texture* vfx::VfxVideoSource::texture(){

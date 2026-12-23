@@ -561,6 +561,27 @@ TEST_F(VideoMp4Test, FactoryKeepsWebmAv1InSoftware){
     EXPECT_STREQ(again->backendName(), "webm");
 }
 
+// A clip named as the Project window and the MCP tools show it, "assets/video/a.webm", plays the file the
+// game reads as "video/a.webm". Red before (#1462): "could not be read"
+TEST_F(VideoMp4Test, FactoryReadsAProjectRelativePath){
+    const fs::path assets = root / "assets";
+    fs::create_directories(assets / "video");
+    fs::copy_file(webmFixture("testcard.webm"), assets / "video/clip.webm");
+    for (const char* path : {"video/clip.webm", "assets/video/clip.webm"}){
+        std::unique_ptr<IVideoSource> source = VideoSourceFactory::create(path);
+        EXPECT_EQ(source->waitOpen(), IVideoSource::State::READY) << path << ": " << source->getError().message;
+    }
+    // a folder of the assets really named "assets" is read first
+    fs::create_directories(assets / "assets/video");
+    std::ofstream(assets / "assets/video/clip.webm") << "not a video";
+    std::unique_ptr<IVideoSource> own = VideoSourceFactory::create("assets/video/clip.webm");
+    EXPECT_EQ(own->waitOpen(), IVideoSource::State::FAILED);
+    // no such file: the error names the path as it was written
+    std::unique_ptr<IVideoSource> gone = VideoSourceFactory::create("assets/video/gone.webm");
+    EXPECT_EQ(gone->waitOpen(), IVideoSource::State::FAILED);
+    EXPECT_NE(gone->getError().message.find("'assets/video/gone.webm'"), std::string::npos) << gone->getError().message;
+}
+
 TEST_F(VideoMp4Test, FactoryPicksThePlatformForMp4){
     if (ffmpeg()){
         std::unique_ptr<IVideoSource> source = VideoSourceFactory::create(clip("h264_aac_160x90.mp4"));
