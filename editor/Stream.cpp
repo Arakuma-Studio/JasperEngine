@@ -108,8 +108,8 @@ namespace {
 
     // #610: what is written of a scene, a GameObject or a component is its layout at the stored
     // reference (the project canvas), not at the Game view's canvas the editor shows it at. The
-    // outermost encode on the main thread lays the scene out there for its length (an encode on
-    // a worker is covered by its caller: Project::saveSceneToPathAsync)
+    // outermost encode on the main thread lays the scene out there for its length (a save encodes
+    // there too: Project::prepareSceneSave)
     class StoredLayoutScope {
     public:
         explicit StoredLayoutScope(const EntityRegistry* registry): stored(systemOf(registry)) {}
@@ -5567,6 +5567,21 @@ void collectSerializedEntities(const YAML::Node& entityNode, std::unordered_set<
 }
 
 void editor::Stream::decodeSceneProjectEntities(Project* project, SceneProject* sceneProject, const YAML::Node& node, Entity reservedBelow){
+    beginSceneProjectEntities(sceneProject, node, reservedBelow);
+    // the file holds no world values: computed once every GameObject (and Prefab instance) is in
+    WorldTransformScope worldTransforms(sceneProject->scene);
+    try {
+        for (const auto& entityNode : node["entities"]){
+            decodeSceneProjectEntity(project, sceneProject, entityNode);
+        }
+    } catch (...) {
+        sceneProject->reservedEntityIds.clear();
+        throw;
+    }
+    endSceneProjectEntities(sceneProject);
+}
+
+void editor::Stream::beginSceneProjectEntities(SceneProject* sceneProject, const YAML::Node& node, Entity reservedBelow){
     sceneProject->entities.clear();
     sceneProject->selectedEntities.clear();
     sceneProject->missingPrefabs.clear();
@@ -5596,17 +5611,13 @@ void editor::Stream::decodeSceneProjectEntities(Project* project, SceneProject* 
     }
     sceneProject->scene->setLastEntity(lastEntity);
     sceneProject->reservedEntityIds = std::move(serialized);
+}
 
-    // the file holds no world values: computed once every GameObject (and Prefab instance) is in
-    WorldTransformScope worldTransforms(sceneProject->scene);
-    try {
-        for (const auto& entityNode : entitiesNode){
-            decodeEntity(entityNode, sceneProject->scene, &sceneProject->entities, project, sceneProject);
-        }
-    } catch (...) {
-        sceneProject->reservedEntityIds.clear();
-        throw;
-    }
+void editor::Stream::decodeSceneProjectEntity(Project* project, SceneProject* sceneProject, const YAML::Node& entityNode){
+    decodeEntity(entityNode, sceneProject->scene, &sceneProject->entities, project, sceneProject);
+}
+
+void editor::Stream::endSceneProjectEntities(SceneProject* sceneProject){
     sceneProject->reservedEntityIds.clear();
 
     // Building a prefab instance over its prefab changes sizes and positions as an edit would, which

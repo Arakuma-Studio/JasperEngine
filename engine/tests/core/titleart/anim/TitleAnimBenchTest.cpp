@@ -122,7 +122,7 @@ TEST(TitleAnimBench, Sample64){
     samples.reserve(600);
     uint64_t allocations = 0;
     {
-        testsupport::AllocationCountScope scope;
+        testsupport::ThreadAllocationCount scope;
         for (int i = 0; i < 600; i++){
             const auto start = std::chrono::steady_clock::now();
             markers.clear();

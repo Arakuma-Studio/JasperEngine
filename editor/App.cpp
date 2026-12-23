@@ -4815,9 +4815,9 @@ void editor::App::engineRender(){
     spriteNormalsWatcher->tick();
     // Pixel Art Mode's checks on import and at Play (S42 R1, R25): nothing while the mode is off
     pixelart::PixelArtMode::get().tick(&project);
-    project.updateGeneratedSources();
+    project.updateGeneratedSources(ImGui::GetFrameCount());
     // the cook pass steps a scene a frame: it asks for the next one, so an idle editor finishes it
-    if (project.getCookProgress().active) requestFrame();
+    if (project.isCookPassActive()) requestFrame();
     // screen transitions (S48): the Engine draws them over the game's frame while a game runs; in
     // edit mode the Game view's preview draws them itself (never the Scene view) on the editor's clock
     {
@@ -7398,7 +7398,7 @@ void editor::App::processNextSaveDialog() {
             initialDirectory,
             defaultName,
             [this, sceneId, finish](const fs::path& fullPath) {
-                // the scene takes the path only once the file is written (saveSceneFile)
+                // the scene takes the path only once the file is written (finishSceneSave)
                 if (!project.getScene(sceneId)) {
                     finish(false);
                     return;

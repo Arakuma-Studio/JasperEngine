@@ -29,6 +29,7 @@
 #include "Out.h"
 #include "io/AtomicFile.h"
 #include "PlayViewCommon.h"
+#include "CaptureDeadline.h"
 
 #include "mcp/McpCall.h"
 #include "mcp/McpContext.h"
@@ -288,7 +289,7 @@ SceneProject* resolveViewScene(Project* project, const Json& ref, std::string& e
 
 // Brings sceneId's Scene view to the front if needed and runs then() once it is laid out
 void whenSceneViewReady(const CallPtr& call, uint32_t sceneId, bool focus, int timeoutMs,
-                        std::function<void(bool ready, const std::string& error)> then) {
+                        std::function<void(bool ready, const std::string& error)> then, std::function<bool()> giveUp = nullptr) {
     McpContext& ctx = call->ctx();
     Project* project = ctx.project();
     SceneProject* sp = project->getScene(sceneId);
@@ -303,13 +304,16 @@ void whenSceneViewReady(const CallPtr& call, uint32_t sceneId, bool focus, int t
     }
     focusSceneTab(project, sceneId);
     auto frames = std::make_shared<int>(0);
-    call->waitUntil([call, sceneId, frames]() {
+    auto gaveUp = std::make_shared<bool>(false);
+    call->waitUntil([call, sceneId, frames, giveUp, gaveUp]() {
         McpContext& c = call->ctx();
         // ImGui docks a newly focused tab a frame later; ask again while it isn't shown
         if (++*frames % 10 == 5) focusSceneTab(c.project(), sceneId);
-        return sceneViewShown(c, c.project()->getScene(sceneId));
-    }, timeoutMs, [then](bool timedOut) {
-        if (timedOut) then(false, "The Scene view did not become visible (is the editor window minimized or the tab closed?).");
+        if (sceneViewShown(c, c.project()->getScene(sceneId))) return true;
+        *gaveUp = giveUp && giveUp();
+        return *gaveUp;
+    }, timeoutMs, [then, gaveUp](bool timedOut) {
+        if (timedOut || *gaveUp) then(false, "The Scene view did not become visible (is the editor window minimized or the tab closed?).");
         else then(true, {});
     });
 }
@@ -324,7 +328,6 @@ struct CaptureJob {
     CallPtr call;
     w3::CaptureRequest req;
     std::function<void(w3::CaptureResult)> done;
-    Clock::time_point deadline;
     bool finished = false;
     // the frame checks' input (req.findings): the scene shot, through which view, and the image's
     // luminance (the game canvas only, without its letterbox bars)
@@ -353,9 +356,29 @@ struct CaptureJob {
         return waited >= SETTLE_WAIT_MS;
     }
 
+    // the waits' give-up rule (CaptureDeadline): checked each editor frame (the deferred calls are
+    // polled once a frame), a wait armed no longer than it
+    mcp::CaptureDeadline waits;
+    // what moves while a view's content comes in: the shader work (SceneManager's load stamp), the
+    // texture loads and replacements, the uploads the frame budget left for later, and for a stopped
+    // Game view whether its preview is current. Not "anything pending": a creation that never ends
+    // must not hold the wait
+    uint64_t progressStamp() const {
+        McpContext& c = call->ctx();
+        const bool previewCurrent = req.view == "game" && c.gameWindow() && !c.gameWindow()->isEditPassDirty();
+        const uint64_t values[] = {SceneManager::getShaderWorkStamp(), (uint64_t)TextureDataPool::getLoadingCount(),
+                                   (uint64_t)TextureDataPool::getPendingReplacementCount(),
+                                   (uint64_t)SystemRender::getDeferredUploadCount(), (uint64_t)previewCurrent};
+        uint64_t stamp = 1469598103934665603ull;
+        for (uint64_t value : values) stamp = (stamp ^ value) * 1099511628211ull;
+        return stamp;
+    }
+    bool givesUp() { return waits.expired(nowMs(), progressStamp()); }
+    static long long nowMs() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+    }
     int remainingMs() const {
-        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
-        return static_cast<int>(std::max<long long>(left, 50));
+        return static_cast<int>(waits.armMs(nowMs()));
     }
     void finish(w3::CaptureResult result) {
         if (finished) return;
@@ -370,6 +393,16 @@ struct CaptureJob {
     }
 };
 using CaptureJobPtr = std::shared_ptr<CaptureJob>;
+
+// A wait of the capture path: ready, or given up by the job's rule (then(true), as a timeout)
+void waitForCapture(const CaptureJobPtr& job, std::function<bool()> ready, std::function<void(bool timedOut)> then) {
+    auto gaveUp = std::make_shared<bool>(false);
+    job->call->waitUntil([job, ready = std::move(ready), gaveUp]() {
+        if (ready()) return true;
+        *gaveUp = job->givesUp();
+        return *gaveUp;
+    }, job->remainingMs(), [then = std::move(then), gaveUp](bool timedOut) { then(timedOut || *gaveUp); });
+}
 
 void captureGame(const CaptureJobPtr& job);
 void captureScene(const CaptureJobPtr& job);
@@ -671,7 +704,7 @@ void captureMatte(const CaptureJobPtr& job, uint32_t sceneId, bool paused) {
     scene->setBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
     sp->needUpdateRender = true;
     // drawn again over each background, then read: three frames, as the preview's own settle
-    job->call->waitUntil([job, matte, sceneId]() {
+    waitForCapture(job, [job, matte, sceneId]() {
         McpContext& c = job->call->ctx();
         if (!matte->alive()) return true;
         c.project()->getScene(sceneId)->needUpdateRender = true;
@@ -685,7 +718,7 @@ void captureMatte(const CaptureJobPtr& job, uint32_t sceneId, bool paused) {
             return false;
         }
         return true;
-    }, job->remainingMs(), [job, matte, sceneId](bool timedOut) mutable {
+    }, [job, matte, sceneId](bool timedOut) mutable {
         McpContext& c = job->call->ctx();
         if (!matte->alive()) {
             job->fail("The scene closed (or Play stopped) during the transparent screenshot.");
@@ -738,11 +771,11 @@ void captureGame(const CaptureJobPtr& job) {
         }
         if (isTransitional(sp->playState)) {
             // Starting (maybe compiling C++) or stopping: shoot once it settles
-            call->waitUntil([call, playId]() {
+            waitForCapture(job, [call, playId]() {
                 Project* p = call->ctx().project();
                 SceneProject* s = p->getScene(playId);
                 return p->getPlaySessionSceneId() != playId || !s || !isTransitional(s->playState);
-            }, job->remainingMs(), [job](bool timedOut) {
+            }, [job](bool timedOut) {
                 if (timedOut) job->fail("Play mode is still starting or stopping; call play with wait (or get_play_state) first.");
                 else captureGame(job);
             });
@@ -756,7 +789,7 @@ void captureGame(const CaptureJobPtr& job) {
         // PLAYING redraws every frame; PAUSED only on demand
         if (sp->playState == ScenePlayState::PAUSED) sp->needUpdateRender = true;
         auto frames = std::make_shared<int>(0);
-        call->waitUntil([call, frames, playId]() {
+        waitForCapture(job, [call, frames, playId]() {
             McpContext& c = call->ctx();
             SceneProject* s = c.project()->getScene(playId);
             if (!s || c.project()->getPlaySessionSceneId() != playId) return true;
@@ -765,7 +798,7 @@ void captureGame(const CaptureJobPtr& job) {
             const bool loading = !Engine::isSettledForCapture();
             *frames = loading ? 0 : *frames + 1;
             return *frames >= 2 && c.gameWindow()->getFramebuffer()->isCreated();
-        }, job->remainingMs(), [job, playId](bool timedOut) {
+        }, [job, playId](bool timedOut) {
             McpContext& c = job->call->ctx();
             if (c.project()->getPlaySessionSceneId() != playId) {
                 // play ended meanwhile (a crash?): shoot the stopped view
@@ -822,7 +855,7 @@ void captureGame(const CaptureJobPtr& job) {
     sp->needUpdateRender = true;
     auto frames = std::make_shared<int>(0);
     auto stable = std::make_shared<int>(0);
-    call->waitUntil([call, job, sceneId, frames, stable]() {
+    waitForCapture(job, [call, job, sceneId, frames, stable]() {
         McpContext& c = call->ctx();
         GameWindow* g = c.gameWindow();
         SceneProject* s = c.project()->getScene(sceneId);
@@ -838,7 +871,7 @@ void captureGame(const CaptureJobPtr& job) {
                            Engine::isSettledForCapture() && job->contentReady(s);
         *stable = ready ? *stable + 1 : 0;
         return *stable >= 3;
-    }, job->remainingMs(), [job, sceneId](bool timedOut) {
+    }, [job, sceneId](bool timedOut) {
         McpContext& c = job->call->ctx();
         if (c.project()->getPlaySessionSceneId() != NULL_PROJECT_SCENE) {
             captureGame(job);  // play started meanwhile
@@ -877,10 +910,10 @@ void captureScene(const CaptureJobPtr& job) {
     }
     const uint32_t sceneId = sp->id;
     if (isTransitional(sp->playState)) {
-        call->waitUntil([call, sceneId]() {
+        waitForCapture(job, [call, sceneId]() {
             SceneProject* s = call->ctx().project()->getScene(sceneId);
             return !s || !isTransitional(s->playState);
-        }, job->remainingMs(), [job](bool timedOut) {
+        }, [job](bool timedOut) {
             if (timedOut) job->fail("The scene is still starting or stopping Play mode.");
             else captureScene(job);
         });
@@ -901,7 +934,7 @@ void captureScene(const CaptureJobPtr& job) {
         s->needUpdateRender = true;
         auto frames = std::make_shared<int>(0);
         auto stable = std::make_shared<int>(0);
-        c->waitUntil([c, job, sceneId, frames, stable]() {
+        waitForCapture(job, [c, job, sceneId, frames, stable]() {
             McpContext& cx = c->ctx();
             SceneProject* sc = cx.project()->getScene(sceneId);
             if (!sc) return true;
@@ -918,7 +951,7 @@ void captureScene(const CaptureJobPtr& job) {
             const bool ready = sceneViewShown(cx, sc) && Engine::isSettledForCapture() && job->contentReady(sc);
             *stable = ready ? *stable + 1 : 0;
             return *stable >= 3;
-        }, job->remainingMs(), [job, sceneId](bool timedOut) {
+        }, [job, sceneId](bool timedOut) {
             McpContext& cx = job->call->ctx();
             Project* p = cx.project();
             SceneProject* sc = p->getScene(sceneId);
@@ -957,7 +990,7 @@ void captureScene(const CaptureJobPtr& job) {
             job->checkSceneView = true;
             readFramebuffer(job, sc->sceneRender->getFramebuffer(), std::move(info));
         });
-    });
+    }, [job]() { return job->givesUp(); });
 }
 
 #if defined(SOKOL_GLCORE) || defined(SOKOL_GLES3)
@@ -1005,13 +1038,13 @@ void captureEditor(const CaptureJobPtr& job) {
         ImGui::GetForegroundDrawList()->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
     };
     request();
-    job->call->waitUntil([readback, attempts, request]() {
+    waitForCapture(job, [readback, attempts, request]() {
         if (readback->done) return true;
         // a frame that was not rendered (idle, minimized) drops the callback: ask again
         if (++*attempts % 2 == 0) request();
         return false;
     // up to the call's own timeout (timeout_seconds): a loaded host can take seconds per frame
-    }, job->remainingMs(), [job, readback](bool timedOut) {
+    }, [job, readback](bool timedOut) {
         if (timedOut || !readback->done) {
             job->fail("The editor window did not render a frame to read within the call's timeout_seconds (minimized?).");
             return;
@@ -1063,7 +1096,9 @@ void captureView(const CallPtr& call, const CaptureRequest& request, std::functi
     job->call = call;
     job->req = request;
     job->done = std::move(done);
-    job->deadline = Clock::now() + std::chrono::milliseconds(std::max(1000, request.timeoutMs));
+    job->waits.limitMs = std::max(1000, request.timeoutMs);
+    job->waits.explicitLimit = request.timeoutExplicit;
+    job->waits.start(CaptureJob::nowMs(), job->progressStamp());
     if (!call->ctx().project()) {
         job->fail("No project is open.");
         return;
@@ -1155,7 +1190,7 @@ void captureView(const CallPtr& call, const CaptureRequest& request, std::functi
         capture();
         return;
     }
-    call->waitUntil(idle, job->remainingMs(), [job, capture](bool timedOut) {
+    waitForCapture(job, idle, [job, capture](bool timedOut) {
         if (timedOut) {
             job->fail("The " + job->req.view + " view was not shot: still loading after the call's timeout_seconds (a "
                       "screenshot never shows a stand-in for it): " + describeLoading(nullptr) + ". Retry, or raise timeout_seconds.");
@@ -1198,6 +1233,7 @@ void screenshotTool(const CallPtr& call) {
     request.savePath = args.value("save_path", "");
     request.focus = args.value("focus", true);
     request.timeoutMs = static_cast<int>(std::clamp(args.value("timeout_seconds", 30.0), 1.0, 600.0) * 1000.0);
+    request.timeoutExplicit = args.contains("timeout_seconds") && !args["timeout_seconds"].is_null();
     request.deviceOverlay = args.value("device_overlay", true);
     request.findings = true;
     request.transparent = args.value("transparent", false);

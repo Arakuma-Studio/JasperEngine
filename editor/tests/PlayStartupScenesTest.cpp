@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include "Project.h"
+#include "bundle/BundlePlaySession.h"
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
 #include "command/type/CreatePrefabCmd.h"
@@ -20,6 +21,7 @@
 #include "Stream.h"
 #include "TempDir.h"
 #include "support/EditorTestSupport.h"
+#include "support/QueuedEditorHost.h"
 #include "window/HierarchyWindow.h"
 #include "window/GameWindow.h"
 #include "Workspace.h"
@@ -44,6 +46,7 @@
 #include "spline/SplineTypes.h"
 #include "subsystem/SplineSystem.h"
 #include "subsystem/UISystem.h"
+#include "util/Prefab.h"
 #include "util/TextEffects.h"
 #ifdef JASPERENGINE_PHYSICS_2D
 #include "component/Rigidbody2DComponent.h"
@@ -66,7 +69,9 @@
 #include <iterator>
 #include <memory>
 #include <set>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace PlayStartupScenesTest_cpp {
@@ -163,6 +168,27 @@ namespace jasperengine::editor {
         static void cleanup(Project& project) {
             project.cleanupPlaySession(project.activePlaySession);
             project.activePlaySession.reset();
+        }
+
+        // What Play's start does with the scenes on the main thread (preparePlayStartup: saves, the
+        // closed scenes' scripts, the runtime copies), then the session goes as a failed start's
+        // does (failPlayStartup): no game runs. onPrepared sees the session's copies still alive.
+        static bool preparePlay(Project& project, uint32_t sceneId, std::string& message,
+                                const std::function<void()>& onPrepared = {}) {
+            auto session = std::make_shared<Project::PlaySession>();
+            session->mainSceneId = sceneId;
+            project.activePlaySession = session;
+            const Project::PlayStartupPrepared prepared = project.preparePlayStartup(session, sceneId);
+            message = prepared.message;
+            if (onPrepared) onPrepared();
+            project.cleanupPlaySession(session);
+            bundleplay::end(project);
+            SceneManager::clearAll();
+            PrefabManager::clearAll();
+            ObjectManager::clearAll();
+            project.clearPlayPrefabTemplates();
+            project.activePlaySession.reset();
+            return prepared.status == Project::PlayStartupPrepared::Status::Ready;
         }
     };
 
@@ -274,6 +300,55 @@ TEST(ClosedSceneScripts, ReadOncePerVersionOfTheFile) {
     fs::remove_all(dir);
 }
 
+// ---- closed scenes' probes (#1433) ----------------------------------------------------------
+
+namespace {
+
+    // the decode's progress report throws (a decode that fails midway); the scenes it deletes
+    struct ThrowingDecodeHost : jasperengine::editor::test::QueuedEditorHost {
+        int throwsLeft = 0;
+        std::vector<uint32_t> deleted;
+        void reportLoadingProgress(const std::string& status) override {
+            if (throwsLeft > 0) {
+                throwsLeft--;
+                throw std::runtime_error("the decode failed midway");
+            }
+            QueuedEditorHost::reportLoadingProgress(status);
+        }
+        void sceneDeleting(uint32_t sceneId) override { deleted.push_back(sceneId); }
+    };
+
+}
+
+// A probe of a closed scene whose decode throws at a GameObject: the Scene the decode made is freed
+// (a SceneProject does not own its Scene; it was left behind)
+TEST(ClosedSceneProbe, ADecodeThatThrowsFreesTheSceneItMade) {
+    jasperengine::editor::test::ensureEngine();
+    const fs::path dir = tempDir("probe-throw");
+    const fs::path file = dir / "Closed.scene";
+    writeLuaOnlyScene(file, "Probed");
+
+    Project project;
+    SceneProject& closed = addScene(project, 601, "Closed");
+    closed.opened = false;
+    closed.filepath = file;
+    ThrowingDecodeHost host;
+    jasperengine::editor::test::HostScope scope(host);
+
+    // a decode that ends: its probe's Scene goes with the release
+    SceneProject* probe = project.loadSceneProbe(601);
+    ASSERT_NE(probe, nullptr);
+    project.releaseSceneProbe(probe);
+    EXPECT_EQ(host.deleted, std::vector<uint32_t>{601});
+
+    host.deleted.clear();
+    host.throwsLeft = 1;
+    EXPECT_EQ(project.loadSceneProbe(601), nullptr) << "the decode threw";
+    EXPECT_EQ(host.throwsLeft, 0) << "at its GameObject";
+    EXPECT_EQ(host.deleted, std::vector<uint32_t>{601}) << "the Scene the decode made is freed";
+    fs::remove_all(dir);
+}
+
 TEST(ClosedSceneScripts, TheFileListAgainWhenTheSceneCloses) {
     const fs::path dir = tempDir("reopened");
     fs::create_directories(dir / "scripts");
@@ -339,7 +414,278 @@ TEST(ClosedSceneScripts, TheFileListAgainWhenTheSceneCloses) {
     fs::remove_all(dir);
 }
 
+// ---- Play's reads of the other scenes and their prefab instances (#1427) ---------------------
+
+namespace {
+
+    // A project of two saved scenes: Level, with two instances of a prefab (Crate, with a Lid),
+    // and Start, the played one. Each test plays a copy of it and edits Level as a user would, and
+    // the same steps without Play give the files to compare with.
+    class PlayPrefabRecords : public ::testing::Test {
+    protected:
+        enum class Mode { Closed, ClosedChild, InlineChild };
+
+        struct Outcome {
+            bool ok = false;
+            size_t sceneReads = 0;        // the closed scenes' script reads of the Play
+            size_t recordsInPlay = 0;     // Level's instance records while the session's copies live
+            size_t recordsAfterPlay = 0;  // and once the session went
+            size_t recordsAtEdit = 0;     // as the edit below starts (Level open or inline)
+            std::string scene;            // Level.scene and Crate.prefab after the edit, saved
+            std::string prefab;
+        };
+
+        static constexpr const char* CRATE = "prefabs/Crate.prefab";
+
+        jasperengine::test::TempDir dir;
+        fs::path base;
+        bool asyncWas = false;
+
+        void SetUp() override {
+            jasperengine::editor::test::ensureEngine();
+            asyncWas = Engine::isAsyncLoading();
+            Engine::setAsyncLoading(false);
+            base = dir.path() / "base";
+            fs::create_directories(base / ".jasperengine");
+            std::ofstream(base / "project.yaml") << "name: playprefabrecords\n";
+            Project project;
+            project.setSkipProjectLock(true);
+            ASSERT_TRUE(project.loadProject(base, false));
+            std::string error;
+            const uint32_t levelId = project.createSceneNow("Level", SceneType::SCENE_3D, "scenes/Level.scene", false, UnsavedChoice::Discard, &error);
+            SceneProject* level = project.getScene(levelId);
+            ASSERT_NE(level, nullptr) << error;
+            Scene* scene = level->scene;
+            auto add = [&](const std::string& name, Entity parent) {
+                const Entity entity = scene->createEntity();
+                scene->setEntityName(entity, name);
+                Transform transform;
+                transform.parent = parent;
+                scene->addComponent<Transform>(entity, transform);
+                level->entities.push_back(entity);
+                return entity;
+            };
+            const Entity crate = add("Crate", NULL_ENTITY);
+            add("Lid", crate);
+            CommandHistory* history = CommandHandle::get(levelId);
+            history->addCommandNoMerge(new CreatePrefabCmd(&project, levelId, CRATE, Stream::encodeEntity(crate, scene, &project, level)));
+            ASSERT_TRUE(project.isPrefabInstanceRoot(levelId, crate));
+            ImportPrefabCmd* second = new ImportPrefabCmd(&project, levelId, CRATE);
+            ASSERT_TRUE(history->addCommandNoMerge(second));
+            ASSERT_NE(second->getRootEntity(), NULL_ENTITY);
+            ASSERT_EQ(recordsUnder(project, levelId), 2u);
+            ASSERT_TRUE(project.saveSceneNow(levelId, {}, &error)) << error;
+            ASSERT_NE(project.createSceneNow("Start", SceneType::SCENE_3D, "scenes/Start.scene", true, UnsavedChoice::Discard, &error),
+                      NULL_PROJECT_SCENE) << error;
+            ASSERT_EQ(project.getScene(levelId)->scene, nullptr) << "Level is closed";
+            jasperengine::editor::test::closeProject(project);
+        }
+
+        void TearDown() override {
+            Engine::setAsyncLoading(asyncWas);
+        }
+
+        static size_t recordsUnder(const Project& project, uint32_t sceneId) {
+            const Prefab* crate = project.getPrefab(CRATE);
+            if (!crate) return 0;
+            auto it = crate->instances.find(sceneId);
+            return it == crate->instances.end() ? 0 : it->second.size();
+        }
+
+        // a copy of the base project, Level as `mode` has it, played or not; then the Lid of
+        // Level's first Crate moved, the move applied to the prefab, and Level saved
+        Outcome run(const std::string& name, Mode mode, bool play) {
+            Outcome outcome;
+            const fs::path root = dir.path() / name;
+            fs::copy(base, root, fs::copy_options::recursive);
+            Project project;
+            project.setSkipProjectLock(true);
+            if (!project.loadProject(root, false)) {
+                ADD_FAILURE() << name << ": the project did not load";
+                return outcome;
+            }
+            run(project, root, mode, play, outcome);
+            jasperengine::editor::test::closeProject(project);
+            return outcome;
+        }
+
+        void run(Project& project, const fs::path& root, Mode mode, bool play, Outcome& outcome) {
+            std::string error;
+            const uint32_t startId = project.findSceneByPath(root / "scenes" / "Start.scene");
+            const uint32_t levelId = project.findSceneByPath(root / "scenes" / "Level.scene");
+            ASSERT_NE(startId, NULL_PROJECT_SCENE);
+            ASSERT_NE(levelId, NULL_PROJECT_SCENE);
+            if (!project.getScene(startId)->scene) {
+                ASSERT_EQ(project.openSceneNow(root / "scenes" / "Start.scene", false, UnsavedChoice::Discard, &error), startId) << error;
+            }
+            if (project.getScene(levelId)->scene) {
+                ASSERT_TRUE(project.closeSceneNow(levelId, UnsavedChoice::Discard, &error)) << error;
+            }
+            ASSERT_EQ(project.getScene(levelId)->scene, nullptr);
+            ASSERT_EQ(recordsUnder(project, levelId), 0u) << "a closed scene has no instance records";
+            if (mode != Mode::Closed) {
+                ASSERT_TRUE(project.addChildScene(startId, levelId));
+            }
+            if (mode == Mode::InlineChild) {
+                ASSERT_TRUE(project.loadChildSceneInline(levelId));
+                ASSERT_EQ(recordsUnder(project, levelId), 2u);
+            }
+
+            if (play) {
+                const size_t readsBefore = project.getClosedSceneScriptReads();
+                std::string message;
+                EXPECT_TRUE(PlaySessionTestAccess::preparePlay(project, startId, message, [&]() {
+                    outcome.recordsInPlay = recordsUnder(project, levelId);
+                })) << message;
+                outcome.sceneReads = project.getClosedSceneScriptReads() - readsBefore;
+            } else {
+                outcome.recordsInPlay = recordsUnder(project, levelId);
+            }
+            outcome.recordsAfterPlay = recordsUnder(project, levelId);
+
+            if (mode != Mode::InlineChild) {
+                ASSERT_EQ(project.openSceneNow(root / "scenes" / "Level.scene", false, UnsavedChoice::Discard, &error), levelId) << error;
+            }
+            SceneProject* level = project.getScene(levelId);
+            ASSERT_NE(level, nullptr);
+            ASSERT_NE(level->scene, nullptr);
+            outcome.recordsAtEdit = recordsUnder(project, levelId);
+
+            Scene* scene = level->scene;
+            Entity lid = NULL_ENTITY;
+            for (Entity entity : level->entities) {
+                const Transform* transform = scene->findComponent<Transform>(entity);
+                if (scene->getEntityName(entity) == "Lid" && transform && project.isPrefabInstanceRoot(levelId, transform->parent)) {
+                    lid = entity;
+                    break;
+                }
+            }
+            ASSERT_NE(lid, NULL_ENTITY);
+            ASSERT_TRUE(CommandHandle::get(levelId)->addCommandNoMerge(
+                new PropertyCmd<Vector3>(&project, levelId, lid, ComponentType::Transform, "position", Vector3(1, 2, 3))));
+            ASSERT_TRUE(project.applyPropertyOverride(levelId, lid, ComponentType::Transform, {"position"}));
+            ASSERT_TRUE(project.saveSceneNow(levelId, {}, &error)) << error;
+            if (project.getPrefab(CRATE) && project.getPrefab(CRATE)->isModified) {
+                ASSERT_EQ(project.savePrefabToDisk(CRATE), SaveResult::Saved);
+            }
+            outcome.scene = jasperengine::editor::test::readText(root / "scenes" / "Level.scene");
+            outcome.prefab = jasperengine::editor::test::readText(root / CRATE);
+            outcome.ok = !outcome.scene.empty() && !outcome.prefab.empty();
+        }
+    };
+
+}
+
+// The closed scenes' scripts are read from their files at Play (collectClosedSceneCppScripts): the
+// decode builds Level's prefab instances, which go with it
+TEST_F(PlayPrefabRecords, AClosedSceneHasNoneAfterPlay) {
+    const Outcome played = run("played", Mode::Closed, true);
+    ASSERT_TRUE(played.ok);
+    EXPECT_EQ(played.sceneReads, 1u) << "Play read Level's file";
+    EXPECT_EQ(played.recordsAfterPlay, 0u);
+}
+
+// Opened after that Play, Level has one record per instance, and the edit saves the files the same
+// steps without Play save
+TEST_F(PlayPrefabRecords, AClosedSceneOpenedAfterPlaySavesAsWithoutPlay) {
+    const Outcome unplayed = run("unplayed", Mode::Closed, false);
+    const Outcome played = run("played", Mode::Closed, true);
+    ASSERT_TRUE(unplayed.ok);
+    ASSERT_TRUE(played.ok);
+    EXPECT_EQ(unplayed.recordsAtEdit, 2u);
+    EXPECT_EQ(played.recordsAtEdit, 2u) << "one record per instance";
+    EXPECT_EQ(played.scene, unplayed.scene);
+    EXPECT_EQ(played.prefab, unplayed.prefab);
+}
+
+// A closed child scene of the played one: Play reads its scripts and makes its runtime copy, which
+// goes at Stop with every instance record of it; opened then, it saves as without Play
+TEST_F(PlayPrefabRecords, AClosedChildSceneHasNoneAfterPlay) {
+    const Outcome unplayed = run("unplayed", Mode::ClosedChild, false);
+    const Outcome played = run("played", Mode::ClosedChild, true);
+    ASSERT_TRUE(unplayed.ok);
+    ASSERT_TRUE(played.ok);
+    EXPECT_EQ(played.recordsInPlay, 0u) << "the copy's instances are not Level's";
+    EXPECT_EQ(played.recordsAfterPlay, 0u);
+    EXPECT_EQ(played.recordsAtEdit, 2u) << "one record per instance";
+    EXPECT_EQ(played.scene, unplayed.scene);
+    EXPECT_EQ(played.prefab, unplayed.prefab);
+}
+
+// A child scene shown inline stays loaded through Play: its runtime copy adds no records to it,
+// and its edit after Stop saves as without Play
+TEST_F(PlayPrefabRecords, AnInlineChildSceneKeepsOneRecordPerInstance) {
+    const Outcome unplayed = run("unplayed", Mode::InlineChild, false);
+    const Outcome played = run("played", Mode::InlineChild, true);
+    ASSERT_TRUE(unplayed.ok);
+    ASSERT_TRUE(played.ok);
+    EXPECT_EQ(played.recordsInPlay, 2u) << "the copy's instances are not Level's";
+    EXPECT_EQ(played.recordsAfterPlay, 2u);
+    EXPECT_EQ(played.recordsAtEdit, 2u);
+    EXPECT_EQ(played.scene, unplayed.scene);
+    EXPECT_EQ(played.prefab, unplayed.prefab);
+}
+
 // ---- the played scene and the scenes vector --------------------------------------------------
+
+// #1397: Play started while the cook pass is half way through a closed scene's decode (it decodes a
+// few top-level GameObjects a step): the probe goes with its instances, and the scene is cooked again
+// once Play has gone
+TEST_F(PlayPrefabRecords, APlayHalfWayThroughACookDropsItsProbe) {
+    const fs::path root = dir.path() / "cooking";
+    fs::copy(base, root, fs::copy_options::recursive);
+    std::ofstream(root / "CMakeLists.txt") << "# the project's build\n";
+    // (Level's save cooked it: the pass has it to cook again)
+    std::error_code ec;
+    fs::remove_all(root / ".jasperengine" / "cooked", ec);
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(root, false));
+    std::string error;
+    const uint32_t startId = project.findSceneByPath(root / "scenes" / "Start.scene");
+    const uint32_t levelId = project.findSceneByPath(root / "scenes" / "Level.scene");
+    ASSERT_NE(startId, NULL_PROJECT_SCENE);
+    ASSERT_NE(levelId, NULL_PROJECT_SCENE);
+    if (!project.getScene(startId)->scene) {
+        ASSERT_EQ(project.openSceneNow(root / "scenes" / "Start.scene", false, UnsavedChoice::Discard, &error), startId) << error;
+    }
+    if (project.getScene(levelId)->scene) {
+        ASSERT_TRUE(project.closeSceneNow(levelId, UnsavedChoice::Discard, &error)) << error;
+    }
+    // Crate's instance records under no project scene's id: the cook pass's probe's
+    const auto probeRecords = [&project]() {
+        const Prefab* crate = project.getPrefab(CRATE);
+        size_t records = 0;
+        if (!crate) return records;
+        for (const auto& [sceneId, instances] : crate->instances) {
+            if (!project.getScene(sceneId)) records += instances.size();
+        }
+        return records;
+    };
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    setenv("JASPER_TEST_COOK_STEP_BUDGET_MS", "0", 1);
+    project.markGeneratedSourcesDirty();
+    do {
+        project.updateGeneratedSources();
+        std::this_thread::yield();
+    } while (probeRecords() == 0 && project.getCookProgress().active && std::chrono::steady_clock::now() < deadline);
+    unsetenv("JASPER_TEST_COOK_STEP_BUDGET_MS");
+    ASSERT_GT(probeRecords(), 0u) << "Level's decode holds a Crate, a node a step";
+    ASSERT_TRUE(project.getCookProgress().active);
+
+    std::string message;
+    EXPECT_TRUE(PlaySessionTestAccess::preparePlay(project, startId, message)) << message;
+    EXPECT_EQ(probeRecords(), 0u) << "Play drops the probe";
+
+    while (project.getCookProgress().active && std::chrono::steady_clock::now() < deadline) {
+        project.updateGeneratedSources();
+        std::this_thread::yield();
+    }
+    EXPECT_FALSE(project.getCookProgress().active);
+    EXPECT_TRUE(fs::exists(root / ".jasperengine" / "cooked" / "scenes" / (std::to_string(levelId) + ".jscn"))) << "Level cooked after Play";
+    EXPECT_EQ(probeRecords(), 0u);
+    jasperengine::editor::test::closeProject(project);
+}
 
 TEST(PlayedScene, FoundByIdWhenTheScenesVectorMoves) {
     Project project;

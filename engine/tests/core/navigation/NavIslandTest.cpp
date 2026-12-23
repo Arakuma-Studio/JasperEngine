@@ -159,7 +159,7 @@ TEST_F(NavIslandTest, QueriesNeverRelabel){
     // one warm query sizes the query's scratch
     ASSERT_EQ(mesh->findPath(from, to, filter, extents).status, nav::PathStatus::Complete);
     if (testsupport::countsAllocations()) {
-        testsupport::AllocationCountScope scope;
+        testsupport::ThreadAllocationCount scope;
         for (int i = 0; i < 1000; i++) {
             const nav::NavPath path = mesh->findPath(from, to, filter, extents);
             ASSERT_EQ(path.failure, nav::PathFailure::None);

@@ -11,6 +11,10 @@
 
 #include <gtest/gtest.h>
 
+#include "command/CommandHandle.h"
+#include "command/type/ImportPrefabCmd.h"
+#include "command/type/PropertyCmd.h"
+#include "component/Transform.h"
 #include "cook/GameConfig.h"
 #include "cook/SceneCooker.h"
 #include "diag/HangWatchdog.h"
@@ -18,19 +22,27 @@
 #include "log/LogSinks.h"
 #include "log/Logger.h"
 #include "player/PlayerConfig.h"
+#include "SceneBackup.h"
 #include "serialization/CookedScene.h"
+#include "support/PosixCompat.h"
+#include "support/QueuedEditorHost.h"
 #include "util/ParticleMigrationReport.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace ProjectCookCacheTest_cpp {
@@ -156,8 +168,19 @@ TEST_F(ProjectCookPassTest, AScenePerFrameWritesWhatOneFrameDid) {
     project->updateGeneratedSources();
     Project::CookProgress progress = project->getCookProgress();
     EXPECT_EQ(progress.total, project->getScenes().size()) << "every scene was without its cooked file";
-    EXPECT_GE(progress.done, 1u);
-    EXPECT_TRUE(exists(".jasperengine/cooked/scenes/" + std::to_string(selected) + ".jscn")) << "the selected scene first";
+    // a scene may take a few steps (#1397): the steps until the first one is cooked
+    const auto firstCooked = [&]() {
+        std::vector<std::string> names;
+        std::error_code listError;
+        for (const auto& entry : fs::directory_iterator(abs(".jasperengine/cooked/scenes"), listError)) names.push_back(entry.path().filename().string());
+        return names;
+    };
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    while (firstCooked().empty() && project->getCookProgress().active && std::chrono::steady_clock::now() < deadline) {
+        project->updateGeneratedSources();
+    }
+    EXPECT_GE(project->getCookProgress().done, 1u);
+    EXPECT_EQ(firstCooked(), std::vector<std::string>{std::to_string(selected) + ".jscn"}) << "the selected scene first";
     finishPass();
     progress = project->getCookProgress();
     EXPECT_FALSE(progress.active);
@@ -276,6 +299,400 @@ TEST_F(ProjectCookPassTest, AClosedSceneIsReadOffTheMainThreadAndCooksTheSameFil
 
 namespace {
 
+    // #1397: a closed scene's decode a few of its top-level GameObjects a step. The tests make it
+    // one a step, and follow it through a decode-time warning GameObjects of Level2 give, each with
+    // its own value: 300 first (a start of its decode), 100 and 200 last (after its Enemy instance)
+    constexpr const char* FAR_WARNING = "Rigidbody shape position after transform scale is too large";
+
+    std::string farCollider(int entity, int x) {
+        return "  - type: Entity\n    entity: " + std::to_string(entity) + "\n    name: Far" + std::to_string(x) +
+               "\n    components:\n      transform:\n        position: [0, 0, 0]\n        rotation: [1, 0, 0, 0]\n"
+               "        scale: [1, 1, 1]\n      rigidbody:\n        enabled: false\n        colliders:\n          - position: [" +
+               std::to_string(x) + ", 0, 0]\n";
+    }
+
+    // a node a step for the passes started in its scope
+    struct OneNodeAStep {
+        OneNodeAStep() { setenv("JASPER_TEST_COOK_STEP_BUDGET_MS", "0", 1); }
+        ~OneNodeAStep() { unsetenv("JASPER_TEST_COOK_STEP_BUDGET_MS"); }
+    };
+
+    // the step (an updateGeneratedSources call) each far collider of Level2 was decoded in
+    struct FarDecodes {
+        int step = 0;
+        std::vector<std::pair<int, int>> seen;   // (collider: 100 or 200, step)
+        Logger::SinkId sink;
+        FarDecodes() {
+            sink = Logger::addSink(std::make_unique<CallbackSink>("far-decodes", [this](const LogRecord& record) {
+                const std::string_view text(record.text);
+                if (text.find(FAR_WARNING) == std::string_view::npos) return;
+                seen.push_back({text.find("(200.") != std::string_view::npos ? 200 : text.find("(300.") != std::string_view::npos ? 300 : 100, step});
+            }, LogSink::Delivery::Inline));
+        }
+        ~FarDecodes() { Logger::removeSink(sink); }
+        size_t count(int collider) const {
+            return static_cast<size_t>(std::count_if(seen.begin(), seen.end(), [&](const auto& entry) { return entry.first == collider; }));
+        }
+    };
+
+    class ProjectCookSliceTest : public ProjectCookPassTest {
+    protected:
+        void prepare() override {
+            ProjectCookPassTest::prepare();
+            // Spare: the fixture's Wheel under a GUID of its own, instanced in Level2 alone
+            std::string spare = dir.read("prefabs/Wheel.prefab");
+            const std::string guid = "guid: f0f0f0f0f0f0f0f0f0f0f0f0f0f00002";
+            ASSERT_NE(spare.find(guid), std::string::npos);
+            spare.replace(spare.find(guid), guid.size(), "guid: a0a0a0a0a0a0a0a0a0a0a0a0a0a00005");
+            dir.write("prefabs/Spare.prefab", spare);
+            const auto spareInstance = [](int entity) {
+                return "  - type: Entity\n    entity: " + std::to_string(entity) + "\n    name: Spare\n    components:\n      transform:\n"
+                       "        position: [0, 0, 0]\n        rotation: [1, 0, 0, 0]\n        scale: [1, 1, 1]\n      prefab:\n"
+                       "        name: Spare\n        path: prefabs/Spare.prefab\n        guid: a0a0a0a0a0a0a0a0a0a0a0a0a0a00005\n"
+                       "    prefabInstance:\n      version: 3\n";
+            };
+            std::string level = dir.read("Level2.scene");
+            const std::string list = "\nentities:\n";
+            ASSERT_NE(level.find(list), std::string::npos);
+            level.insert(level.find(list) + list.size(), farCollider(1903, 300) + spareInstance(1904));
+            dir.write("Level2.scene", level + farCollider(1901, 100) + farCollider(1902, 200));
+        }
+
+        // a pass's steps until it ends; `between` after each one (bounded, as finishPass)
+        void runPass(FarDecodes& decodes, const std::function<void()>& between = {}) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+            project->markGeneratedSourcesDirty();
+            do {
+                decodes.step++;
+                project->updateGeneratedSources();
+                if (between) between();
+                std::this_thread::yield();
+            } while (project->getCookProgress().active && std::chrono::steady_clock::now() < deadline);
+        }
+
+        // the files the script build's cook writes, from the same editor state
+        std::map<std::string, std::string> scriptBuildFiles() {
+            std::error_code ec;
+            fs::remove_all(abs(".jasperengine/cooked"), ec);
+            project->prepareScriptBuild();
+            return cooked();
+        }
+
+        // instance records of `prefab` under no project scene's id (a probe's, a scratch import's)
+        size_t probeRecords(const char* prefab) const {
+            const Prefab* asset = project->getPrefab(prefab);
+            size_t records = 0;
+            if (!asset) return records;
+            for (const auto& [sceneId, instances] : asset->instances) {
+                if (!project->getScene(sceneId)) records += instances.size();
+            }
+            return records;
+        }
+
+        // once Level2's first far collider is in and its second is not: its decode is half way, its
+        // Enemy instance built
+        static bool halfWay(const FarDecodes& decodes) {
+            return decodes.count(100) == 1 && decodes.count(200) == 0;
+        }
+
+        // Spare kept loaded when a probe drops its instances, as a prefab something keeps changing is
+        // (a standalone prefab: loaded with the project, built without a scene instance)
+        void keepSpareLoaded() {
+            project->setStandalonePrefabs({"prefabs/Spare.prefab"});
+            ASSERT_NE(project->getPrefab("prefabs/Spare.prefab"), nullptr);
+        }
+
+        // Spare's Hub moved in the asset itself, as a script or an animated preview would (the
+        // prefab marked modified, not saved)
+        void changeSpare(int value) {
+            Prefab* spare = project->getPrefab("prefabs/Spare.prefab");
+            ASSERT_NE(spare, nullptr);
+            ASSERT_TRUE(spare->registry && spare->registry->isEntityCreated(1002));
+            spare->registry->getComponent<Transform>(1002).position = Vector3(static_cast<float>(value), 0, 0.5f);
+            spare->isModified = true;
+        }
+    };
+
+}
+
+// #1397: a scene of many prefab instances was one frame (400 ms) of the pass after Play. A closed
+// scene is decoded a few top-level GameObjects a step now, the files those of the script build's cook
+TEST_F(ProjectCookSliceTest, AClosedSceneDecodesOverSeveralStepsAndCooksTheSameFiles) {
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    const OneNodeAStep budget;
+    FarDecodes decodes;
+    runPass(decodes);
+    EXPECT_FALSE(project->getCookProgress().active);
+    ASSERT_EQ(decodes.count(100), 1u);
+    ASSERT_EQ(decodes.count(200), 1u);
+    EXPECT_LT(decodes.seen[0].second, decodes.seen[1].second) << "Level2's GameObjects decoded over several steps, not one";
+    // a pass's step times are kept only for the test report (JASPER_TEST_REPORT_COOK_STEPS, unset
+    // here): one that goes on, a scene held, costs nothing more each frame
+    EXPECT_GT(project->getCookProgress().steps, 3u);
+    EXPECT_EQ(project->getCookProgress().stepTimesKept, 0u);
+    const std::map<std::string, std::string> passed = cooked();
+    ASSERT_TRUE(passed.count("scenes/2.jscn"));
+    EXPECT_EQ(scriptBuildFiles(), passed) << "the same files as the script build's cook";
+}
+
+// A prefab Level2's decode holds changed between two of its steps (an override applied, then
+// undone, never saved) would leave a scene half before the change and half after: the decode starts
+// again from the prefab as it is
+TEST_F(ProjectCookSliceTest, APrefabChangedBetweenStepsStartsTheDecodeAgain) {
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    SceneProject* main = project->getScene(1);
+    ASSERT_NE(main, nullptr);
+    ASSERT_NE(main->scene, nullptr) << "Main Scene is open, its Enemy's Body is 1004";
+    const Entity body = 1004;
+    ASSERT_TRUE(main->scene->isEntityCreated(body));
+    const OneNodeAStep budget;
+    FarDecodes decodes;
+    bool edited = false;
+    runPass(decodes, [&]() {
+        if (edited || !halfWay(decodes)) return;
+        edited = true;
+        const PrefabUndoState undo = project->capturePrefabUndoState(1, body, {"prefabs/Enemy.prefab"});
+        ASSERT_TRUE(CommandHandle::get(1)->addCommandNoMerge(
+            new PropertyCmd<Vector3>(project.get(), 1, body, ComponentType::Transform, "position", Vector3(4, 5, 6))));
+        ASSERT_TRUE(project->applyPropertyOverride(1, body, ComponentType::Transform, {"position"}));
+        project->restorePrefabUndoState(undo);
+        CommandHandle::get(1)->undo();
+    });
+    ASSERT_TRUE(edited) << "the pass ran Level2 a node a step";
+    EXPECT_FALSE(project->getCookProgress().active);
+    EXPECT_EQ(decodes.count(100), 2u) << "Level2's decode started again after Enemy changed";
+    EXPECT_EQ(decodes.count(200), 1u);
+    EXPECT_EQ(probeRecords("prefabs/Enemy.prefab"), 0u) << "the probe's instances went with it";
+    const std::map<std::string, std::string> passed = cooked();
+    EXPECT_EQ(scriptBuildFiles(), passed) << "the same files as the script build's cook";
+}
+
+// A prefab reloaded from its file between two steps (refreshPrefabInstances: every instance list of
+// it written, the probe's too): the decode starts again
+TEST_F(ProjectCookSliceTest, APrefabReloadedBetweenStepsStartsTheDecodeAgain) {
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    const OneNodeAStep budget;
+    FarDecodes decodes;
+    bool reloaded = false;
+    runPass(decodes, [&]() {
+        if (reloaded || !halfWay(decodes)) return;
+        reloaded = true;
+        project->refreshPrefabInstances("prefabs/Enemy.prefab", true);
+    });
+    ASSERT_TRUE(reloaded);
+    EXPECT_EQ(decodes.count(100), 2u) << "Level2's decode started again after Enemy was reloaded";
+    const std::map<std::string, std::string> passed = cooked();
+    EXPECT_EQ(scriptBuildFiles(), passed);
+}
+
+// Another scene saved between two steps cooks itself through withAuthoredScene, whose scratch scene
+// id's instances go right after: the probe has an id of its own, so its decode goes on
+TEST_F(ProjectCookSliceTest, AnotherSceneSavedBetweenStepsLeavesTheDecode) {
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    const OneNodeAStep budget;
+    FarDecodes decodes;
+    bool saved = false;
+    runPass(decodes, [&]() {
+        if (saved || !halfWay(decodes)) return;
+        saved = true;
+        ASSERT_TRUE(project->saveSceneToPath(1, project->getScene(1)->filepath));
+    });
+    ASSERT_TRUE(saved);
+    EXPECT_EQ(decodes.count(100), 1u) << "Level2's decode went on";
+    EXPECT_EQ(decodes.count(200), 1u);
+    const std::map<std::string, std::string> passed = cooked();
+    EXPECT_EQ(scriptBuildFiles(), passed) << "unchanged cooked bytes";
+}
+
+// A prefab Level2's decode holds changed between every two steps for a while (a long Inspector drag
+// applied to it, a script, a preview): Level2 is dropped once and held at the back of the queue,
+// no decode of it starting while the changes go on, and Level3, which does not use it, cooks
+// meanwhile; once the changes stop Level2 is decoded once more, with the prefab as they left it
+TEST_F(ProjectCookSliceTest, APrefabChangingEveryStepHoldsItsSceneWhileTheOthersCook) {
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    keepSpareLoaded();
+    const OneNodeAStep budget;
+    FarDecodes decodes;
+    // at least this many steps, and until Level3 is cooked (its file read on a job: a step count
+    // alone may pass before the read ends)
+    constexpr int changingSteps = 100;
+    int changes = 0;
+    bool changing = true;
+    size_t startsWhileChanging = 0;
+    runPass(decodes, [&]() {
+        // from once Level2's decode holds Spare, after every step
+        if (!changing || (changes == 0 && probeRecords("prefabs/Spare.prefab") == 0)) return;
+        changeSpare(++changes);
+        if (changes >= changingSteps && exists(".jasperengine/cooked/scenes/3.jscn")) {
+            changing = false;
+            startsWhileChanging = decodes.count(300);
+        }
+    });
+    ASSERT_FALSE(changing) << "Level3 cooked while Spare kept changing, Level2 held: " << changes << " changes";
+    EXPECT_EQ(startsWhileChanging, 1u) << "no decode of Level2 started while Spare kept changing";
+    EXPECT_FALSE(project->getCookProgress().active) << "the pass ends once the changes stop";
+    EXPECT_EQ(decodes.count(300), 2u) << "Level2 decoded again once, after the changes";
+    EXPECT_EQ(decodes.count(100), 1u);
+    EXPECT_EQ(decodes.count(200), 1u);
+    EXPECT_EQ(probeRecords("prefabs/Spare.prefab"), 0u);
+    const std::string passed = text(".jasperengine/cooked/scenes/2.jscn");
+    ASSERT_FALSE(passed.empty());
+    scriptBuildFiles();
+    EXPECT_EQ(text(".jasperengine/cooked/scenes/2.jscn"), passed) << "Level2 with Spare as the last change left it";
+}
+
+// While a scene is held (a prefab it uses keeps changing), nothing reads the pass's result: the
+// script build (Play of a C++ project, prepareScriptBuild) cooks it at once from the prefab as it is
+// then, not from an older decode
+TEST_F(ProjectCookSliceTest, WhileASceneIsHeldTheScriptBuildCooksItWithThePrefabAsItIs) {
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    keepSpareLoaded();
+    const std::string unchanged = scriptBuildFiles().at("scenes/2.jscn");
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    const OneNodeAStep budget;
+    FarDecodes decodes;
+    int changes = 0;
+    std::string built;
+    runPass(decodes, [&]() {
+        if (changes == 0 && probeRecords("prefabs/Spare.prefab") == 0) return;
+        if (!built.empty()) return;
+        changeSpare(++changes);
+        if (changes == 40) {
+            // held now: the script build, the last change just made
+            project->prepareScriptBuild();
+            built = text(".jasperengine/cooked/scenes/2.jscn");
+        }
+    });
+    ASSERT_FALSE(built.empty());
+    EXPECT_FALSE(project->getCookProgress().active) << "the script build ends the pass";
+    EXPECT_NE(built, unchanged) << "Spare's change is in it";
+    EXPECT_EQ(scriptBuildFiles().at("scenes/2.jscn"), built) << "Spare as it is now, nothing older";
+}
+
+// The status bar's Cancel (cancelCookPass) while a scene is held ends the pass at once
+TEST_F(ProjectCookSliceTest, ACancelWhileASceneIsHeldEndsThePass) {
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    keepSpareLoaded();
+    const OneNodeAStep budget;
+    FarDecodes decodes;
+    int changes = 0;
+    bool cancelled = false;
+    runPass(decodes, [&]() {
+        if (changes == 0 && probeRecords("prefabs/Spare.prefab") == 0) return;
+        if (cancelled) return;
+        changeSpare(++changes);
+        if (changes == 40) {
+            project->cancelCookPass();
+            cancelled = true;
+        }
+    });
+    ASSERT_TRUE(cancelled);
+    EXPECT_FALSE(project->getCookProgress().active);
+    EXPECT_EQ(probeRecords("prefabs/Spare.prefab"), 0u);
+    EXPECT_FALSE(exists(".jasperengine/cooked/scenes/2.jscn")) << "Level2 waits for the next pass";
+}
+
+namespace {
+
+    // the decode's progress report throws once armed (a decode that fails midway), as in
+    // PlayStartupScenesTest's ClosedSceneProbe; the scenes deleted
+    struct ThrowingDecodeHost : QueuedEditorHost {
+        int throwsLeft = 0;
+        std::vector<uint32_t> deleted;
+        void reportLoadingProgress(const std::string& status) override {
+            if (throwsLeft > 0) {
+                throwsLeft--;
+                throw std::runtime_error("the decode failed midway");
+            }
+            QueuedEditorHost::reportLoadingProgress(status);
+        }
+        void sceneDeleting(uint32_t sceneId) override { deleted.push_back(sceneId); }
+    };
+
+}
+
+// A decode that throws half way through a closed scene: its probe's Scene is freed, its instance
+// records go, the scene is left uncooked (said), and the pass goes on
+TEST_F(ProjectCookSliceTest, ADecodeThatThrowsHalfWayFreesTheProbe) {
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    ThrowingDecodeHost host;
+    HostScope scope(host);
+    const OneNodeAStep budget;
+    FarDecodes decodes;
+    bool armed = false;
+    bool checked = false;
+    size_t deletedBefore = 0;
+    size_t recordsAfterThrow = 0;
+    std::vector<uint32_t> probesFreed;
+    runPass(decodes, [&]() {
+        if (armed && !checked && host.throwsLeft == 0) {
+            // right after the step that threw, before another scene's probe comes and goes
+            checked = true;
+            recordsAfterThrow = probeRecords("prefabs/Enemy.prefab");
+            for (size_t i = deletedBefore; i < host.deleted.size(); i++) {
+                if (!project->getScene(host.deleted[i])) probesFreed.push_back(host.deleted[i]);
+            }
+        }
+        if (armed || !halfWay(decodes)) return;
+        armed = true;
+        EXPECT_GT(probeRecords("prefabs/Enemy.prefab"), 0u);
+        deletedBefore = host.deleted.size();
+        host.throwsLeft = 1;
+    });
+    ASSERT_TRUE(checked) << "the next node's decode threw";
+    EXPECT_EQ(probesFreed.size(), 1u) << "the probe's Scene is freed at the throw";
+    EXPECT_EQ(recordsAfterThrow, 0u) << "its instance records go at the throw";
+    EXPECT_FALSE(project->getCookProgress().active) << "the pass goes on to its end";
+    EXPECT_EQ(decodes.count(200), 0u) << "Level2's decode stopped at the throw";
+    EXPECT_FALSE(exists(".jasperengine/cooked/scenes/2.jscn")) << "Level2 left uncooked";
+    EXPECT_TRUE(exists(".jasperengine/cooked/scenes/3.jscn")) << "the pass went on to Level3";
+}
+
+// The script build's own cook while a scene's decode is half way, and a pass cancelled then: the
+// probe goes with its instances
+TEST_F(ProjectCookSliceTest, AScriptBuildOrACancelHalfWayDropsTheProbe) {
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    const OneNodeAStep budget;
+    {
+        FarDecodes decodes;
+        bool built = false;
+        runPass(decodes, [&]() {
+            if (built || !halfWay(decodes)) return;
+            built = true;
+            EXPECT_GT(probeRecords("prefabs/Enemy.prefab"), 0u) << "the probe holds Level2's Enemy";
+            project->prepareScriptBuild();
+            EXPECT_EQ(probeRecords("prefabs/Enemy.prefab"), 0u) << "the script build's cook drops the probe";
+        });
+        ASSERT_TRUE(built);
+        EXPECT_TRUE(exists(".jasperengine/cooked/scenes/2.jscn"));
+    }
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    {
+        FarDecodes decodes;
+        bool cancelled = false;
+        runPass(decodes, [&]() {
+            if (cancelled || !halfWay(decodes)) return;
+            cancelled = true;
+            project->cancelCookPass();
+        });
+        ASSERT_TRUE(cancelled);
+        EXPECT_FALSE(project->getCookProgress().active);
+        EXPECT_EQ(probeRecords("prefabs/Enemy.prefab"), 0u) << "a cancel drops the probe";
+        EXPECT_FALSE(exists(".jasperengine/cooked/scenes/2.jscn")) << "Level2 waits for the next pass";
+    }
+}
+
+namespace {
+
     // the fixture (Bullet, Enemy and Wheel in its build) with one more prefab, Apple, in none of its
     // scenes: it sorts before the others
     class CookedPrefabNamesTest : public FileOpsProjectTest {
@@ -354,6 +771,255 @@ TEST_F(CookedPrefabNamesTest, ACookedPrefabIsNamedAfterItsGuidWhateverElseTheBui
     project->setStandalonePrefabs({});
     std::vector<editor::cook::CookedPrefabInfo> removed;
     EXPECT_EQ(cooked(removed), first);
+}
+
+namespace {
+
+    // Ctrl+S on one open scene, while the frames go on with another: the save runs on the io-write
+    // worker, and the main thread (the test's) instantiates a prefab into the other scene and
+    // undoes it, as a drop from the Project window and Ctrl+Z do, until the save has ended
+    class SceneSaveWhileEditingTest : public FileOpsProjectTest {
+    protected:
+        // the alerts a person would see; throwsLeft: the next checks of the thread throw, as
+        // any step of a save may
+        struct AlertingHost : QueuedEditorHost {
+            std::vector<std::string> alerts;
+            mutable int throwsLeft = 0;
+            void registerAlert(std::string, std::string message) override { alerts.push_back(std::move(message)); }
+            bool isMainThread() const override {
+                if (throwsLeft > 0) {
+                    throwsLeft--;
+                    throw std::runtime_error("a step of the save failed");
+                }
+                return QueuedEditorHost::isMainThread();
+            }
+        };
+        AlertingHost host;
+
+        SceneProject* mainScene() {
+            for (SceneProject& candidate : project->getScenes()) {
+                if (candidate.filepath == "Main Scene.scene") {
+                    if (!candidate.scene) project->loadScene(candidate.filepath, false, false, true);
+                    return &candidate;
+                }
+            }
+            return nullptr;
+        }
+
+        // the save of `saved` while `edited` gets prefab instances; the rounds the edits made
+        int saveWhileInstantiating(uint32_t saved, uint32_t edited) {
+            HostScope scope(host);
+            // (shared: a save that outlives the wait reports to its own copy)
+            auto result = std::make_shared<std::pair<bool, bool>>(false, false);
+            const SceneProject* sceneProject = project->getScene(saved);
+            project->saveSceneToPathAsync(saved, sceneProject->filepath, [result](bool success) {
+                *result = {true, success};
+            });
+            int rounds = 0;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+            while (!result->first && std::chrono::steady_clock::now() < deadline) {
+                ImportPrefabCmd instantiate(project.get(), edited, "prefabs/Enemy.prefab", NULL_ENTITY, false);
+                instantiate.setQuiet(true);
+                EXPECT_TRUE(instantiate.execute());
+                instantiate.undo();
+                rounds++;
+                host.processMainThreadTasks();
+            }
+            EXPECT_TRUE(result->first) << "the save ended";
+            EXPECT_TRUE(result->second) << "the save succeeded";
+            return rounds;
+        }
+    };
+
+}
+
+// #1426: the save made the file's shader keys on its worker, instancing the build's nested prefabs
+// in the project's prefab registry (gatherShaderKeyPrefabs, importPrefab), then cooked the scene
+// for the project's build there, decoding a copy of it whose prefab instances it made and dropped
+// there too (cleanupPrefabsForScene), unlocked, while the main thread made instances of its own:
+// ThreadSanitizer reports, and crashes in the registry's maps
+TEST_F(SceneSaveWhileEditingTest, ASceneWithPrefabInstancesSavesWhileAnotherSceneGetsOne) {
+    SceneProject* withPrefabs = mainScene();
+    ASSERT_NE(withPrefabs, nullptr);
+    ASSERT_NE(withPrefabs->scene, nullptr);
+    const uint32_t mainId = withPrefabs->id;
+    const uint32_t other = project->createSceneNow("Other", SceneType::SCENE_3D, "Other.scene");
+    ASSERT_NE(other, NULL_PROJECT_SCENE);
+    ASSERT_NE(project->getPrefab("prefabs/Enemy.prefab"), nullptr) << "the saved scene holds an Enemy";
+    EXPECT_GT(saveWhileInstantiating(mainId, other), 0);
+    EXPECT_TRUE(exists(".jasperengine/cooked/scenes/" + std::to_string(mainId) + ".jscn"));
+}
+
+// ...and every save did, a scene without prefabs too: the shader keys and the cook read every
+// prefab of the build
+TEST_F(SceneSaveWhileEditingTest, ASceneWithoutPrefabsSavesWhileAnotherSceneGetsAnInstance) {
+    SceneProject* withPrefabs = mainScene();
+    ASSERT_NE(withPrefabs, nullptr);
+    ASSERT_NE(withPrefabs->scene, nullptr);
+    const uint32_t mainId = withPrefabs->id;
+    const uint32_t other = project->createSceneNow("Other", SceneType::SCENE_3D, "Other.scene");
+    ASSERT_NE(other, NULL_PROJECT_SCENE);
+    EXPECT_GT(saveWhileInstantiating(other, mainId), 0);
+    EXPECT_TRUE(exists(".jasperengine/cooked/scenes/" + std::to_string(other) + ".jscn"));
+}
+
+// The file is the scene as it was when the save started, whole: the worker only writes the text
+// the main thread made. Red before #1426's fix: the worker encoded the scene when its turn on the
+// io-write channel came, with what the main thread had changed meanwhile, half-way or not
+TEST_F(SceneSaveWhileEditingTest, AnEditWhileTheSaveWaitsForTheDiskIsNotInTheFile) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
+    const std::string before = text("Main Scene.scene");
+
+    HostScope scope(host);
+    // the channel busy with an earlier write until the edit is made
+    std::promise<void> release;
+    std::shared_future<void> released = release.get_future().share();
+    auto earlier = jobs::system().ioWriteChannel().submit([released]() { released.wait(); });
+    auto result = std::make_shared<std::pair<bool, bool>>(false, false);
+    project->saveSceneToPathAsync(id, saved->filepath, [result](bool success) { *result = {true, success}; });
+    ImportPrefabCmd instantiate(project.get(), id, "prefabs/Enemy.prefab", NULL_ENTITY, false);
+    instantiate.setQuiet(true);
+    ASSERT_TRUE(instantiate.execute());
+    release.set_value();
+    earlier.wait();
+    ASSERT_TRUE(host.runUntil(result->first)) << "the save ended";
+    EXPECT_TRUE(result->second);
+    EXPECT_EQ(text("Main Scene.scene"), before) << "the file holds the scene as the save found it, without the later Enemy";
+    EXPECT_EQ(project->getScene(id)->playState, ScenePlayState::STOPPED);
+}
+
+// A save that cannot make the file (an encode that would lose a GameObject) writes nothing, tells
+// the person why, and leaves the scene to save again
+TEST_F(SceneSaveWhileEditingTest, ASaveThatCannotMakeTheFileSaysSoAndWritesNothing) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    const std::string before = text("Main Scene.scene");
+    // a GameObject below a parent the scene does not hold: no branch of the file has it
+    const Entity orphan = saved->scene->createUserEntity();
+    Transform transform;
+    transform.parent = saved->scene->createUserEntity();
+    saved->scene->addComponent<Transform>(orphan, transform);
+    saved->entities.push_back(orphan);
+
+    HostScope scope(host);
+    auto result = std::make_shared<std::pair<bool, bool>>(false, true);
+    project->saveSceneToPathAsync(id, saved->filepath, [result](bool success) { *result = {true, success}; });
+    ASSERT_TRUE(host.runUntil(result->first)) << "the save ended";
+    EXPECT_FALSE(result->second);
+    EXPECT_EQ(text("Main Scene.scene"), before);
+    ASSERT_EQ(host.alerts.size(), 1u);
+    EXPECT_NE(host.alerts[0].find("Couldn't save"), std::string::npos) << host.alerts[0];
+    EXPECT_EQ(project->getScene(id)->playState, ScenePlayState::STOPPED) << "it can be saved again";
+}
+
+// A save step that throws before the file is made (here the save of the scene's changed prefab)
+// is told, and the scene is left to save again. Red before: the exception left the scene saving
+// for good, so every edit, Play and the exit waited for a save that had ended
+TEST_F(SceneSaveWhileEditingTest, AThrowWhileTheSaveMakesTheFileLeavesTheSceneToSaveAgain) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    const std::string before = text("Main Scene.scene");
+    Prefab* enemy = project->getPrefab("prefabs/Enemy.prefab");
+    ASSERT_NE(enemy, nullptr);
+    enemy->isModified = true;
+    saved->isModified = true;
+
+    HostScope scope(host);
+    host.throwsLeft = 1;
+    auto failed = std::make_shared<std::pair<bool, bool>>(false, true);
+    EXPECT_NO_THROW(project->saveSceneToPathAsync(id, saved->filepath, [failed](bool success) { *failed = {true, success}; }));
+    host.throwsLeft = 0;
+    ASSERT_TRUE(host.runUntil(failed->first)) << "the save ended";
+    EXPECT_FALSE(failed->second);
+    EXPECT_EQ(project->getScene(id)->playState, ScenePlayState::STOPPED);
+    EXPECT_TRUE(project->getScene(id)->isModified);
+    EXPECT_EQ(text("Main Scene.scene"), before);
+    ASSERT_EQ(host.alerts.size(), 1u);
+    EXPECT_NE(host.alerts[0].find("a step of the save failed"), std::string::npos) << host.alerts[0];
+
+    auto again = std::make_shared<std::pair<bool, bool>>(false, false);
+    project->saveSceneToPathAsync(id, saved->filepath, [again](bool success) { *again = {true, success}; });
+    ASSERT_TRUE(host.runUntil(again->first)) << "the next save ended";
+    EXPECT_TRUE(again->second);
+    EXPECT_FALSE(project->getScene(id)->isModified);
+}
+
+// A change made while the file is written without the history (a light bake ending, a sculpt
+// stroke) is not in the file: the scene stays modified and keeps its backup. Red before: the end of
+// the save marked it saved and deleted the backup
+TEST_F(SceneSaveWhileEditingTest, AChangeWhileTheFileIsWrittenStaysUnsavedWithItsBackup) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    ASSERT_FALSE(saved->entities.empty());
+    const uint32_t id = saved->id;
+    const fs::path backup = SceneBackups::backupPath(project->getProjectPath(), BackupKind::Scene, saved->filepath);
+    ASSERT_TRUE(SceneBackups::write(project->getProjectPath(), BackupKind::Scene, saved->filepath, id, "an earlier backup\n", "", 1));
+    ASSERT_TRUE(fs::exists(backup));
+    saved->isModified = true;
+
+    HostScope scope(host);
+    std::promise<void> release;
+    std::shared_future<void> released = release.get_future().share();
+    auto earlier = jobs::system().ioWriteChannel().submit([released]() { released.wait(); });
+    auto result = std::make_shared<std::pair<bool, bool>>(false, false);
+    project->saveSceneToPathAsync(id, saved->filepath, [result](bool success) { *result = {true, success}; });
+    // what a bake's end does to the scene it baked
+    saved->scene->setEntityName(saved->entities.front(), "Renamed while saving");
+    saved->isModified = true;
+    release.set_value();
+    earlier.wait();
+    ASSERT_TRUE(host.runUntil(result->first)) << "the save ended";
+    EXPECT_TRUE(result->second);
+    EXPECT_EQ(text("Main Scene.scene").find("Renamed while saving"), std::string::npos);
+    EXPECT_TRUE(project->getScene(id)->isModified) << "the change is not in the file";
+    EXPECT_TRUE(fs::exists(backup)) << "the backup still protects it";
+}
+
+// A scene stays unsaved until its file is written: closing its tab or switching project while the
+// write runs still asks, and a write that fails leaves it unsaved. Red before: the save marked it
+// saved as it made the text, so a failed write lost the changes without a prompt
+TEST_F(SceneSaveWhileEditingTest, ASceneStaysUnsavedUntilItsFileIsWritten) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    saved->isModified = true;
+
+    HostScope scope(host);
+    std::promise<void> release;
+    std::shared_future<void> released = release.get_future().share();
+    auto earlier = jobs::system().ioWriteChannel().submit([released]() { released.wait(); });
+    auto written = std::make_shared<std::pair<bool, bool>>(false, false);
+    project->saveSceneToPathAsync(id, saved->filepath, [written](bool success) { *written = {true, success}; });
+    EXPECT_TRUE(project->hasSceneUnsavedChanges(id)) << "while its write waits";
+    release.set_value();
+    earlier.wait();
+    ASSERT_TRUE(host.runUntil(written->first)) << "the save ended";
+    EXPECT_TRUE(written->second);
+    EXPECT_FALSE(project->hasSceneUnsavedChanges(id)) << "after its file is written";
+
+    // a write that fails: the file is read only
+    saved->isModified = true;
+    const fs::path file = abs("Main Scene.scene");
+    const fs::perms permissions = fs::status(file).permissions();
+    fs::permissions(file, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
+    auto failed = std::make_shared<std::pair<bool, bool>>(false, true);
+    project->saveSceneToPathAsync(id, saved->filepath, [failed](bool success) { *failed = {true, success}; });
+    const bool ended = host.runUntil(failed->first);
+    fs::permissions(file, permissions, fs::perm_options::replace);
+    ASSERT_TRUE(ended) << "the failed save ended";
+    EXPECT_FALSE(failed->second);
+    EXPECT_TRUE(project->hasSceneUnsavedChanges(id)) << "after its write failed";
+    EXPECT_EQ(project->getScene(id)->playState, ScenePlayState::STOPPED);
 }
 
 }  // namespace ProjectCookCacheTest_cpp

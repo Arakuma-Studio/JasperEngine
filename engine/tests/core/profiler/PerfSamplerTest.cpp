@@ -309,7 +309,7 @@ TEST_F(PerfSamplerTest, OffAllocatesNothingAndReadsNoClock){
     PerfSampler::resetSession();
     ASSERT_FALSE(PerfSampler::isActive());
     const uint64_t reads = ThreadCpuClock::readCount();
-    testsupport::AllocationCountScope allocations;
+    testsupport::ThreadAllocationCount allocations;
     for (int i = 0; i < 10000; i++)
         FrameTimes::beginFrame();
     EXPECT_EQ(allocations.count(), 0u);

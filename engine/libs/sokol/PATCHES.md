@@ -20,7 +20,12 @@ Cooked textures (`docs/textures.md`) need ASTC block sizes beyond 4x4 on mobile 
   pitch helpers take one block dimension.
 - GL / GLES3 / WebGL2: the `GL_COMPRESSED_{RGBA,SRGB8_ALPHA8}_ASTC_NxN_KHR` enums (with
   `#ifndef` fallbacks), enabled with ASTC 4x4 by `KHR_texture_compression_astc_ldr` /
-  `WEBGL_compressed_texture_astc` (`_sg_gl_init_pixelformats_astc`). RGB565 uploads as
+  `WEBGL_compressed_texture_astc` (`_sg_gl_init_pixelformats_astc`). The GLES3 / WebGL2 scan
+  tests each name with `_sg_gl_gles3_extension_enables_astc`: upstream's GLES3 scan matched only
+  `_compressed_texture_astc` (the WebGL name), so a native GLES driver (`KHR_texture_compression_astc_ldr`,
+  `OES_texture_compression_astc`) never had ASTC and the engine decoded it on the CPU (#1274).
+  `jasperengine_sg_gles3_extension_enables_astc` (`sokol.cpp`) lets the GL core tests check the
+  names (`TextureFallback.NativeGlesAndWebGlExtensionNamesEnableAstc`). RGB565 uploads as
   `GL_RGB` / `GL_UNSIGNED_SHORT_5_6_5` into `GL_RGB565` (`GL_RGB5` on GL 3.3 core, which has no
   `GL_RGB565` before 4.1), RGBA4 as `GL_RGBA` / `GL_UNSIGNED_SHORT_4_4_4_4` into `GL_RGBA4`;
   both are core formats, sampled and filtered. GL 3.3 core does not report RGB565 as supported:

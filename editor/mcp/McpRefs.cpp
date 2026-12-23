@@ -395,7 +395,7 @@ Json McpRefs::sceneJson(Project* project, const SceneProject& scene) {
         {"name", scene.name},
         {"type", sceneTypeName(scene.sceneType)},
         {"opened", scene.opened},
-        {"modified", scene.isModified},
+        {"modified", static_cast<bool>(scene.isModified)},
         {"play_state", playStateName(scene.playState)}
     };
     out["path"] = scene.filepath.empty() || !project

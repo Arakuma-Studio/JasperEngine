@@ -41,6 +41,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
@@ -426,6 +427,76 @@ TEST(TextureDataPoolThreadsGpu, TheRenderQueuesCleanupsComeFromAnotherThreadDuri
     for (int frame = 0; frame < 8; frame++)
         SystemRender::executeQueue();
     EXPECT_GT(ran.load(), 0);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// An upload a thread queued under Engine::AsyncThreadScope reads the pool's pixels when the main thread
+// runs it: a Texture of the same image the main thread makes meanwhile (another sampler, so a GPU
+// texture of its own, made at once) keeps them until then, though it lets them go after its upload
+// (releaseDataAfterLoad). It freed them at once: the queued upload read freed pixels (a Project window
+// thumbnail's preview of a model whose image the scene's model drew too, nightly 50961662537).
+TEST(TextureDataPoolThreadsGpu, AMainThreadUploadKeepsThePixelsAQueuedUploadOfTheImageReads){
+    JASPER_REQUIRE_GPU();
+    const std::string id = "fx-meshcolors-shared-image";
+    {
+        unsigned char* pixels = static_cast<unsigned char*>(std::malloc(16 * 16 * 4));
+        for (int i = 0; i < 16 * 16 * 4; i++)
+            pixels[i] = (unsigned char)i;
+        Texture loaded;
+        loaded.setData(id, TextureData(16, 16, 16 * 16 * 4, ColorFormat::RGBA, 4, pixels));
+        TextureData& pooled = loaded.getData();
+        if (pooled.getData() == pixels)
+            pooled.setDataOwned(true);
+        else
+            std::free(pixels);
+    }
+    const auto pixelsKept = [&id]() {
+        std::shared_ptr<std::array<TextureData, 6>> pooled = TextureDataPool::get(id);
+        return pooled && pooled->at(0).hasPixels();
+    };
+    ASSERT_TRUE(pixelsKept());
+
+    std::atomic<bool> queued{false};
+    std::atomic<bool> commit{false};
+    std::atomic<bool> done{false};
+    Texture onStrand;
+    std::thread strand([&]() {
+        {
+            Engine::AsyncThreadScope scope;
+            onStrand.setId(id);
+            onStrand.setMinFilter(TextureFilter::NEAREST);
+            onStrand.setMagFilter(TextureFilter::NEAREST);
+            EXPECT_NE(onStrand.getRender(nullptr), nullptr);
+            queued.store(true);
+            // the scope open: its upload waits uncommitted
+            while (!commit.load())
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        done.store(true);
+    });
+    while (!queued.load())
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+    Texture onMain;
+    onMain.setId(id);
+    TextureRender* made = onMain.getRender(nullptr);
+    ASSERT_NE(made, nullptr);
+    EXPECT_TRUE(made->isCreated()) << "the main thread makes its GPU texture at once";
+    EXPECT_TRUE(pixelsKept()) << "the strand's queued upload has not run: the pixels it reads stay";
+
+    commit.store(true);
+    while (!done.load())
+        SystemRender::executeQueue();
+    strand.join();
+    for (int frame = 0; frame < 4; frame++)
+        SystemRender::executeQueue();
+    TextureRender* strandMade = onStrand.getRender(nullptr);
+    EXPECT_TRUE(strandMade && strandMade->isCreated()) << "the queued upload ran";
+    EXPECT_FALSE(pixelsKept()) << "and the pixels went once it had";
+
+    onStrand.destroy();
+    onMain.destroy();
+    TextureDataPool::remove(id);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

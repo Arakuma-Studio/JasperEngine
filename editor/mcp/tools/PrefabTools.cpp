@@ -555,7 +555,7 @@ Json assetJson(Project* project, const fs::path& relative, bool withUsage, bool 
             out["root_name"] = registry->getEntityName(prefab->root);
         }
         out["gameobject_count"] = prefab->registryEntities.size();
-        out["unsaved_changes"] = prefab->isModified;
+        out["unsaved_changes"] = static_cast<bool>(prefab->isModified);
         Json nested = Json::array();
         for (Entity entity : prefab->registryEntities) {
             if (entity != prefab->root && prefab->isNestedRoot(entity)) {
