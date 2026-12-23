@@ -5,7 +5,8 @@
 // scene and the build's prefabs into <internal>/cooked, beside the game.json naming them, and no
 // generated C++ per scene or prefab is written; the generated scene_*/prefab_* an older editor
 // left in <internal>/generated go when the project opens. A cooked prefab is named after its GUID
-// (content-bundles R12), whatever else the build holds.
+// (content-bundles R12), whatever else the build holds. A background save leaves its scene's cook
+// to the cook pass (#1431).
 
 #include "asset/FileOpsTestProject.h"
 
@@ -30,6 +31,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -831,6 +833,66 @@ namespace {
             EXPECT_TRUE(result->second) << "the save succeeded";
             return rounds;
         }
+
+        // the background save of `id`, until it ends (true when it ended and succeeded)
+        bool saveInTheBackground(uint32_t id) {
+            auto result = std::make_shared<std::pair<bool, bool>>(false, false);
+            project->saveSceneToPathAsync(id, project->getScene(id)->filepath, [result](bool success) { *result = {true, success}; });
+            return host.runUntil(result->first) && result->second;
+        }
+
+        // the cook pass's steps until it ends (bounded), as the frames run it
+        void runCookPass() {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+            do {
+                project->updateGeneratedSources();
+                std::this_thread::yield();
+            } while (project->getCookProgress().active && std::chrono::steady_clock::now() < deadline);
+        }
+
+        // Main Scene saved in the background with its first GameObject named `savedName`, its cook left
+        // to the pass; `expected`: the cooked bytes of what the save wrote (a synchronous save's)
+        void saveNamed(const char* savedName, uint32_t& id, std::string& expected) {
+            SceneProject* saved = mainScene();
+            ASSERT_NE(saved, nullptr);
+            ASSERT_NE(saved->scene, nullptr);
+            ASSERT_FALSE(saved->entities.empty());
+            id = saved->id;
+            saved->scene->setEntityName(saved->entities.front(), savedName);
+            ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
+            expected = text(cookedScene(id));
+            ASSERT_NE(expected.find(savedName), std::string::npos);
+            saved->isModified = true;
+            ASSERT_TRUE(saveInTheBackground(id));
+            ASSERT_FALSE(exists(cookedScene(id)));
+        }
+
+        // an edit of the same GameObject, not saved
+        void rename(uint32_t id, const char* name) {
+            SceneProject* edited = project->getScene(id);
+            edited->scene->setEntityName(edited->entities.front(), name);
+            edited->isModified = true;
+        }
+
+        size_t enemyRecords(uint32_t sceneId) const {
+            const Prefab* enemy = project->getPrefab("prefabs/Enemy.prefab");
+            if (!enemy) return 0;
+            const auto records = enemy->instances.find(sceneId);
+            return records != enemy->instances.end() ? records->second.size() : 0;
+        }
+
+        static std::string cookedScene(uint32_t id) { return ".jasperengine/cooked/scenes/" + std::to_string(id) + ".jscn"; }
+
+        // <internal>/cooked, file -> bytes
+        std::map<std::string, std::string> cooked() const {
+            std::map<std::string, std::string> files;
+            std::error_code ec;
+            const fs::path root = abs(".jasperengine/cooked");
+            for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+                if (it->is_regular_file()) files[it->path().lexically_relative(root).generic_string()] = dir.read(".jasperengine/cooked/" + it->path().lexically_relative(root).generic_string());
+            }
+            return files;
+        }
     };
 
 }
@@ -849,7 +911,9 @@ TEST_F(SceneSaveWhileEditingTest, ASceneWithPrefabInstancesSavesWhileAnotherScen
     ASSERT_NE(other, NULL_PROJECT_SCENE);
     ASSERT_NE(project->getPrefab("prefabs/Enemy.prefab"), nullptr) << "the saved scene holds an Enemy";
     EXPECT_GT(saveWhileInstantiating(mainId, other), 0);
-    EXPECT_TRUE(exists(".jasperengine/cooked/scenes/" + std::to_string(mainId) + ".jscn"));
+    // (its cook is the pass's, #1431)
+    runCookPass();
+    EXPECT_TRUE(exists(cookedScene(mainId)));
 }
 
 // ...and every save did, a scene without prefabs too: the shader keys and the cook read every
@@ -862,7 +926,8 @@ TEST_F(SceneSaveWhileEditingTest, ASceneWithoutPrefabsSavesWhileAnotherSceneGets
     const uint32_t other = project->createSceneNow("Other", SceneType::SCENE_3D, "Other.scene");
     ASSERT_NE(other, NULL_PROJECT_SCENE);
     EXPECT_GT(saveWhileInstantiating(other, mainId), 0);
-    EXPECT_TRUE(exists(".jasperengine/cooked/scenes/" + std::to_string(other) + ".jscn"));
+    runCookPass();
+    EXPECT_TRUE(exists(cookedScene(other)));
 }
 
 // The file is the scene as it was when the save started, whole: the worker only writes the text
@@ -1022,6 +1087,272 @@ TEST_F(SceneSaveWhileEditingTest, ASceneStaysUnsavedUntilItsFileIsWritten) {
     EXPECT_FALSE(failed->second);
     EXPECT_TRUE(project->hasSceneUnsavedChanges(id)) << "after its write failed";
     EXPECT_EQ(project->getScene(id)->playState, ScenePlayState::STOPPED);
+}
+
+// #1431: a background save's end cooked the scene and the build's prefabs for the project's build
+// in that one frame (1.3 s for 5000 GameObjects and 200 nested prefab instances). It removes the
+// scene's cooked file now, and the cook pass makes it again over the next steps, with the bytes a
+// save_scene (the synchronous save) writes. A script build right after the save (Play's C++ build,
+// compile_scripts) cooks the saved scene itself. The file's hash and its references for the asset
+// index are worked out by the worker too, after its write
+TEST_F(SceneSaveWhileEditingTest, ABackgroundSaveLeavesItsCookToThePassWhichWritesWhatASaveNowWrites) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    ASSERT_FALSE(saved->entities.empty());
+    const uint32_t id = saved->id;
+    const Entity renamed = saved->entities.front();
+    // every scene cooked, the build's files there
+    ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
+    runCookPass();
+    ASSERT_TRUE(exists(cookedScene(id)));
+
+    project->getAssetIndex().waitUntilReady();
+
+    HostScope scope(host);
+    saved->scene->setEntityName(renamed, "Named before the save");
+    saved->isModified = true;
+    ASSERT_TRUE(saveInTheBackground(id));
+    ASSERT_NE(text("Main Scene.scene").find("Named before the save"), std::string::npos);
+    // its worker read the file's references for the asset index: those a read now gives
+    AssetDatabase::AssetInfo info;
+    ASSERT_TRUE(project->getAssetDatabase().getInfo(fs::path("Main Scene.scene"), info));
+    const std::vector<DepEdge> indexed = project->getAssetIndex().fileEdgesOf(info.guid);
+    EXPECT_FALSE(indexed.empty()) << "the scene's prefabs and scripts";
+    project->getAssetIndex().updateReferrer("Main Scene.scene");
+    EXPECT_EQ(project->getAssetIndex().fileEdgesOf(info.guid), indexed);
+    EXPECT_FALSE(exists(cookedScene(id))) << "the save's end leaves the cook to the pass, and no stale cooked scene";
+    runCookPass();
+    EXPECT_FALSE(project->getCookProgress().active);
+    const std::map<std::string, std::string> passed = cooked();
+    ASSERT_TRUE(passed.count("scenes/" + std::to_string(id) + ".jscn")) << "the pass cooked it";
+    EXPECT_NE(passed.at("scenes/" + std::to_string(id) + ".jscn").find("Named before the save"), std::string::npos);
+    ASSERT_TRUE(passed.count("game.json"));
+
+    ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
+    EXPECT_EQ(cooked(), passed) << "the files save_scene writes";
+
+    saved->scene->setEntityName(renamed, "Named before the next save");
+    saved->isModified = true;
+    ASSERT_TRUE(saveInTheBackground(id));
+    EXPECT_FALSE(exists(cookedScene(id)));
+    project->prepareScriptBuild();
+    ASSERT_TRUE(exists(cookedScene(id))) << "the script build cooks what it needs";
+    EXPECT_NE(text(cookedScene(id)).find("Named before the next save"), std::string::npos) << "the saved scene";
+    EXPECT_FALSE(project->getCookProgress().active);
+}
+
+// A quit or a project switch before the pass reached the scene a background save left it: the end of
+// the session cooks it, as the project's own build reads it
+TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksWhatABackgroundSaveLeftToThePass) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    ASSERT_FALSE(saved->entities.empty());
+    const uint32_t id = saved->id;
+    HostScope scope(host);
+    saved->scene->setEntityName(saved->entities.front(), "Named before the quit");
+    saved->isModified = true;
+    ASSERT_TRUE(saveInTheBackground(id));
+    ASSERT_FALSE(exists(cookedScene(id)));
+    project->endProjectSession();
+    ASSERT_TRUE(exists(cookedScene(id))) << "cooked as the session ended";
+    EXPECT_NE(text(cookedScene(id)).find("Named before the quit"), std::string::npos);
+}
+
+// Ctrl+S, then another edit before the pass reached the scene: the pass cooks what the save wrote.
+// The edit is not saved yet, and a quit may discard it
+TEST_F(SceneSaveWhileEditingTest, AnEditAfterABackgroundSaveIsNotInThePassesCook) {
+    HostScope scope(host);
+    uint32_t id = 0;
+    std::string expected;
+    ASSERT_NO_FATAL_FAILURE(saveNamed("Saved name", id, expected));
+    rename(id, "Discarded name");
+    const OneNodeAStep budget;
+    runCookPass();
+    ASSERT_TRUE(exists(cookedScene(id)));
+    EXPECT_EQ(text(cookedScene(id)).find("Discarded name"), std::string::npos) << "the unsaved edit";
+    EXPECT_EQ(text(cookedScene(id)), expected) << "the saved file's cook";
+    EXPECT_EQ(project->getCookProgress().longestLoadedMs, 0.0) << "no step made the scene's text";
+    EXPECT_EQ(project->getCookProgress().mostNodesInAStep, 1u) << "an open scene is cut into steps too";
+    EXPECT_TRUE(project->getScene(id)->isModified) << "the edit is still there to save";
+
+    // cooked, so nothing of the save is left for the session's end
+    fs::remove(abs(cookedScene(id)));
+    project->endProjectSession();
+    EXPECT_FALSE(exists(cookedScene(id)));
+}
+
+// ...and so does the session's end (a quit with Don't Save), whose decode leaves the open scene the
+// records of its prefab instances
+TEST_F(SceneSaveWhileEditingTest, AnEditAfterABackgroundSaveIsNotInTheSessionEndsCook) {
+    HostScope scope(host);
+    uint32_t id = 0;
+    std::string expected;
+    ASSERT_NO_FATAL_FAILURE(saveNamed("Saved name", id, expected));
+    rename(id, "Discarded name");
+    const size_t records = enemyRecords(id);
+    ASSERT_GT(records, 0u) << "Main Scene holds an Enemy";
+    project->endProjectSession();
+    ASSERT_TRUE(exists(cookedScene(id)));
+    EXPECT_EQ(text(cookedScene(id)).find("Discarded name"), std::string::npos) << "the unsaved edit";
+    EXPECT_EQ(text(cookedScene(id)), expected) << "the saved file's cook";
+    EXPECT_EQ(enemyRecords(id), records) << "the open scene's";
+}
+
+// A scene saved in the background and closed before the pass reached it is cooked at the session's end
+TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksASceneClosedAfterItsBackgroundSave) {
+    HostScope scope(host);
+    uint32_t id = 0;
+    std::string expected;
+    ASSERT_NO_FATAL_FAILURE(saveNamed("Saved name", id, expected));
+    project->closeScene(id, true);
+    ASSERT_NE(project->getScene(id), nullptr) << "a scene of the build stays, closed";
+    ASSERT_EQ(project->getScene(id)->scene, nullptr);
+    project->endProjectSession();
+    ASSERT_TRUE(exists(cookedScene(id)));
+    EXPECT_EQ(text(cookedScene(id)), expected);
+}
+
+// The pass's read of an unchanged open scene's file, made before a background save wrote the file
+// again, is not what the pass cooks after the save
+TEST_F(SceneSaveWhileEditingTest, AReadFromBeforeABackgroundSaveIsNotCooked) {
+    HostScope scope(host);
+    uint32_t id = 0;
+    std::string before;
+    ASSERT_NO_FATAL_FAILURE(saveNamed("Name before", id, before));
+    // the job's slots held: the pass's first step leaves its read waiting, whatever its budget
+    const OneNodeAStep budget;
+    jobs::BackgroundGate& gate = jobs::system().getGate();
+    int held = 0;
+    while (gate.tryAcquire(jobs::GateClass::Default)) held++;
+    project->updateGeneratedSources();
+    const auto background = [] { return jobs::system().stats().lanes[static_cast<size_t>(jobs::Lane::Background)]; };
+    const bool waiting = background().queued > 0;
+    for (; held > 0; held--) gate.release(jobs::GateClass::Default);
+    ASSERT_TRUE(waiting) << "the read of the scene's file is queued";
+    ASSERT_EQ(project->getCookProgress().mostNodesInAStep, 0u);
+    // the old file is read, whole, before the save
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (background().queued + background().running > 0 && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+    ASSERT_EQ(background().queued + background().running, 0u);
+
+    rename(id, "Name after");
+    ASSERT_TRUE(saveInTheBackground(id));
+    runCookPass();
+    ASSERT_TRUE(exists(cookedScene(id)));
+    EXPECT_NE(text(cookedScene(id)).find("Name after"), std::string::npos) << "what the save wrote";
+    EXPECT_EQ(text(cookedScene(id)).find("Name before"), std::string::npos) << "the file as read before the save";
+}
+
+// The first background save of a project without its build files writes them, which the pass needs
+TEST_F(SceneSaveWhileEditingTest, TheFirstBackgroundSaveMakesTheBuildFilesThePassNeeds) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    ASSERT_FALSE(exists("CMakeLists.txt"));
+    HostScope scope(host);
+    ASSERT_TRUE(saveInTheBackground(saved->id));
+    EXPECT_TRUE(exists("CMakeLists.txt"));
+    EXPECT_TRUE(exists(".jasperengine/cooked/game.json"));
+    runCookPass();
+    EXPECT_TRUE(exists(cookedScene(saved->id)));
+}
+
+namespace {
+
+    // #1431's measure: the fixture's Main Scene with 5000 GameObjects more and 200 instances of 50
+    // prefabs (copies of Enemy under GUIDs of their own, each nesting a Wheel)
+    constexpr int BENCH_GAMEOBJECTS = 5000;
+    constexpr int BENCH_PREFABS = 50;
+    constexpr int BENCH_INSTANCES = 200;
+    constexpr int BENCH_SAVES = 3;
+
+    class SceneSaveFrameBenchSlow : public SceneSaveWhileEditingTest {
+    protected:
+        void prepare() override {
+            const std::string enemy = dir.read("prefabs/Enemy.prefab");
+            const std::string guid = "guid: e0e0e0e0e0e0e0e0e0e0e0e0e0e00001";
+            ASSERT_EQ(enemy.find(guid), enemy.find("guid: "));
+            for (int k = 0; k < BENCH_PREFABS; k++) {
+                char own[33];
+                std::snprintf(own, sizeof(own), "c0c0c0c0c0c0c0c0c0c0c0c0c0c0%04x", k);
+                std::string copy = enemy;
+                copy.replace(copy.find(guid), guid.size(), std::string("guid: ") + own);
+                dir.write("prefabs/Enemy" + std::to_string(k) + ".prefab", copy);
+            }
+        }
+    };
+
+    double median(std::vector<double> values) {
+        std::sort(values.begin(), values.end());
+        return values[values.size() / 2];
+    }
+
+}
+
+// The background save's main-thread time on that scene: the call (its text and shader keys, made
+// before the worker writes it) and its end, which cooked the scene for the project's build and
+// parsed the file for the asset index (1266 ms on Namespace 8x16 before #1431). The worker reads
+// the file now, and the pass cooks the scene from it: that is checked, the times reported against a
+// frame budget (how much a step does depends on the machine: the pass runs with its real budget here)
+TEST_F(SceneSaveFrameBenchSlow, ABackgroundSaveOfALargeSceneEndsWithoutItsCook) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    HostScope scope(host);
+    for (int i = 0; i < BENCH_GAMEOBJECTS; i++) {
+        const Entity entity = saved->scene->createUserEntity();
+        saved->scene->setEntityName(entity, "Bench" + std::to_string(i));
+        saved->scene->addComponent<Transform>(entity, Transform());
+        saved->entities.push_back(entity);
+    }
+    for (int n = 0; n < BENCH_INSTANCES; n++) {
+        ImportPrefabCmd instantiate(project.get(), id, "prefabs/Enemy" + std::to_string(n % BENCH_PREFABS) + ".prefab", NULL_ENTITY, false);
+        instantiate.setQuiet(true);
+        ASSERT_TRUE(instantiate.execute()) << n;
+    }
+    ASSERT_GE(saved->entities.size(), static_cast<size_t>(BENCH_GAMEOBJECTS + 4 * BENCH_INSTANCES));
+    // the build's files there, as after a first save
+    ASSERT_TRUE(saveInTheBackground(id));
+    runCookPass();
+    ASSERT_TRUE(exists(cookedScene(id)));
+
+    std::vector<double> calls;
+    std::vector<double> ends;
+    for (int save = 0; save < BENCH_SAVES; save++) {
+        saved->isModified = true;
+        auto result = std::make_shared<std::pair<bool, bool>>(false, false);
+        const auto callStart = std::chrono::steady_clock::now();
+        project->saveSceneToPathAsync(id, saved->filepath, [result](bool success) { *result = {true, success}; });
+        calls.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - callStart).count());
+        // the longest main-thread task until the save ends: its end
+        double longest = 0;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+        while (!result->first && host.waitForTask(deadline)) {
+            const auto taskStart = std::chrono::steady_clock::now();
+            host.processMainThreadTasks();
+            longest = std::max(longest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - taskStart).count());
+        }
+        ASSERT_TRUE(result->first) << "save " << save << " ended";
+        ASSERT_TRUE(result->second) << "save " << save << " succeeded";
+        ends.push_back(longest);
+        EXPECT_FALSE(exists(cookedScene(id))) << "save " << save << ": its end left the cook to the pass";
+    }
+    runCookPass();
+    const Project::CookProgress pass = project->getCookProgress();
+    EXPECT_FALSE(pass.active);
+    EXPECT_TRUE(exists(cookedScene(id))) << "the pass cooked it";
+    EXPECT_EQ(pass.longestLoadedMs, 0.0) << "from the file the save wrote (read on a job), not from the scene's text made again here";
+
+    const double end = median(ends);
+    std::printf("[ bench ] background save of %zu GameObjects (%d prefab instances), median of %d: call %.1f ms, its end %.1f ms "
+                "(budget 50); the pass after it: %zu steps, longest %.1f ms\n",
+                saved->entities.size(), BENCH_INSTANCES, BENCH_SAVES, median(calls), end, pass.steps, pass.longestStepMs);
+    if (const double slack = perfSlack(); slack > 0.0) {
+        EXPECT_LE(end, 50.0 * slack);
+    }
 }
 
 }  // namespace ProjectCookCacheTest_cpp
