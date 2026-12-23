@@ -111,4 +111,38 @@ TEST(ConsoleWindow, SelectionHandlesGapsBetweenMonotonicIds) {
     Out::clearConsole();
 }
 
+// what hides messages is said, and counted whatever severities are shown
+TEST(ConsoleWindow, FiltersSayWhatTheyHide) {
+    if (!Out::memorySinkId()) Out::startLogging();
+    Out::clearConsole();
+    ConsoleWindow window;
+    Out::info("net: connected");
+    Out::warning("net: slow");
+    Out::warning("audio: no clip");
+    Out::error("net: lost");
+    EXPECT_EQ(window.viewState(10).rowCount, 4u);
+    EXPECT_EQ(window.hiddenMessageCount(), 0u);
+    EXPECT_EQ(window.filterSummary(), "");
+
+    window.setSeverityShown(ConsoleWindow::SEVERITY_WARNING, false);
+    EXPECT_EQ(window.viewState(10).rowCount, 2u);
+    EXPECT_EQ(window.hiddenMessageCount(), 2u);
+    EXPECT_EQ(window.filterSummary(), "warnings off");
+
+    window.setSearchText("net");
+    EXPECT_EQ(window.viewState(10).rowCount, 2u);
+    window.setSeverityShown(ConsoleWindow::SEVERITY_WARNING, true);
+    EXPECT_EQ(window.viewState(10).rowCount, 3u);
+    EXPECT_EQ(window.hiddenMessageCount(), 1u);
+    EXPECT_EQ(window.filterSummary(), "search \"net\"");
+
+    // rows merged by Collapse are shown, not hidden
+    window.setSearchText("");
+    Out::warning("audio: no clip");
+    window.setCollapse(true);
+    EXPECT_EQ(window.viewState(10).rowCount, 4u);
+    EXPECT_EQ(window.hiddenMessageCount(), 0u);
+    Out::clearConsole();
+}
+
 }  // namespace ConsoleWindowTest_cpp

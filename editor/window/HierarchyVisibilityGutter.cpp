@@ -25,7 +25,9 @@
 using namespace jasperengine;
 
 float editor::HierarchyWindow::visibilityGutterWidth() const {
-    return ImGui::GetFrameHeight() * VISIBILITY_GUTTER_ICONS;
+    // two squares of a row's height (a row is lower than a frame)
+    const float rowHeight = entityRowStep > 0.0f ? entityRowStep - ImGui::GetStyle().ItemSpacing.y : ImGui::GetFrameHeight();
+    return rowHeight * VISIBILITY_GUTTER_ICONS;
 }
 
 void editor::HierarchyWindow::drawVisibilityGutter(const TreeNode& node, float rowMinY, float rowMaxY) {

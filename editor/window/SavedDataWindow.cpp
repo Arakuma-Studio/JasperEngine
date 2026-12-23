@@ -8,12 +8,15 @@
 #include "Out.h"
 #include "Project.h"
 #include "command/CommandHistory.h"
+#include "external/IconsFontAwesome6.h"
 #include "io/UserSettings.h"
 #include "io/UserSettingsStore.h"
 #include "window/StatusBar.h"
 #include "window/dialog/EditorSettingsWindow.h"
 
 #include "imgui.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 
 #include <chrono>
 #include <cstdio>
@@ -125,9 +128,10 @@ namespace {
             type = "bytes";
             text = value.dump();
         }
-        ImGui::TextUnformatted(type.c_str());
+        // (a column hidden in a narrow panel draws nothing)
+        if (ImGui::TableGetColumnFlags() & ImGuiTableColumnFlags_IsVisible) textfit::text(type.c_str());
         ImGui::TableSetColumnIndex(2);
-        ImGui::TextUnformatted(text.c_str());
+        textfit::text(text.c_str());
         if (open) {
             if (value.is_array()) {
                 for (size_t i = 0; i < value.size(); i++) drawValue("[" + std::to_string(i + 1) + "]", value[i]);
@@ -136,6 +140,21 @@ namespace {
             }
             ImGui::TreePop();
         }
+    }
+
+    // A column as wide as its widest text (its header's or a sample's), or hidden in a narrow panel
+    void fixedColumn(const char* header, const char* sample, bool shown = true) {
+        const float width = std::max(ImGui::CalcTextSize(header).x, ImGui::CalcTextSize(sample).x);
+        ImGui::TableSetupColumn(header, ImGuiTableColumnFlags_WidthFixed | (shown ? 0 : ImGuiTableColumnFlags_Disabled), width);
+    }
+
+    // key, type and value rows of a save's data
+    bool beginValueTable(const char* id) {
+        if (!ImGui::BeginTable(id, 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable)) return false;
+        ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        fixedColumn("Type", "Quaternion", ImGui::GetContentRegionAvail().x >= responsive::em(24.0f));
+        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+        return true;
     }
 
 }
@@ -250,14 +269,16 @@ void SavedDataWindow::show() {
 void SavedDataWindow::drawSlots() {
     savegame::SaveGameStore& store = savegame::SaveGameStore::instance();
     bool force = false;
+    responsive::Flow tools;
+    tools.nextButton("Refresh");
     if (ImGui::Button("Refresh")) force = true;
-    ImGui::SameLine();
+    tools.nextButton("Open Folder");
     if (ImGui::Button("Open Folder")) {
         std::error_code ec;
         std::filesystem::create_directories(store.folder(), ec);
         EditorSettingsWindow::openInFileManager(store.folder());
     }
-    ImGui::SameLine();
+    tools.nextButton("Clear All Saves...");
     ImGui::BeginDisabled(slots.empty());
     if (ImGui::Button("Clear All Saves...")) {
         Backend::getApp().registerConfirmAlert("Clear All Saves",
@@ -268,58 +289,79 @@ void SavedDataWindow::drawSlots() {
     ImGui::EndDisabled();
     refresh(force);
 
+    if (slots.empty()) {
+        responsive::emptyState(ICON_FA_FLOPPY_DISK, "No save slots", "A game saves with SaveGame.write(\"slot1\", data).");
+        drawSelected();
+        return;
+    }
+    // a narrow panel keeps the slot, when it was saved and its state; the rest is in the row's tooltip
+    const float width = ImGui::GetContentRegionAvail().x;
+    const bool wide = width >= responsive::em(42.0f);
+    const bool showTime = width >= responsive::em(17.0f);
     const float listHeight = selected.empty() ? 0.0f : ImGui::GetContentRegionAvail().y * 0.4f;
-    if (ImGui::BeginTable("##SaveSlots", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY |
+    // (a table keeps the widths it first had: each form has its own)
+    if (ImGui::BeginTable(wide ? "##SaveSlots" : "##SaveSlotsNarrow", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY |
                           ImGuiTableFlags_Resizable, ImVec2(0.0f, listHeight))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Slot");
-        ImGui::TableSetupColumn("Version");
-        ImGui::TableSetupColumn("Saved");
-        ImGui::TableSetupColumn("Size");
-        ImGui::TableSetupColumn("Backups");
-        ImGui::TableSetupColumn("Status");
-        ImGui::TableSetupColumn("Title");
+        ImGui::TableSetupColumn("Slot", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        fixedColumn("Version", "000", wide);
+        fixedColumn("Saved", wide ? "0000-00-00 00:00:00" : "00-00 00:00", showTime);
+        fixedColumn("Size", "000.0 KiB", wide);
+        fixedColumn("Backups", "00", wide);
+        fixedColumn("Status", "Newer Version", width >= responsive::em(24.0f));
+        ImGui::TableSetupColumn("Title", ImGuiTableColumnFlags_WidthStretch | (wide ? 0 : ImGuiTableColumnFlags_Disabled), 1.0f);
         ImGui::TableHeadersRow();
         for (const savegame::SlotInfo& info : slots) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
             // a dot: written in this Play session
-            const std::string label = (info.writtenThisSession ? "\xE2\x97\x8F " : "") + info.slot;
+            const std::string name = (info.writtenThisSession ? "\xE2\x97\x8F " : "") + info.slot;
+            const std::string label = textfit::line(name, ImGui::GetContentRegionAvail().x) + "###" + info.slot;
             if (ImGui::Selectable(label.c_str(), selected == info.slot, ImGuiSelectableFlags_SpanAllColumns)) {
                 select(info.slot);
             }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+                const std::string title = titleOf(info);
+                ImGui::SetTooltip("%s%s%s\nSaved %s\nVersion %u, %s, %d backups\n%s%s", info.slot.c_str(), title.empty() ? "" : ": ", title.c_str(),
+                                  timeText(info.savedAt).c_str(), info.version, sizeText(info.size).c_str(), info.generations > 0 ? info.generations - 1 : 0,
+                                  statusLabel(info.status), info.writtenThisSession ? "\nWritten in this Play session" : "");
+            }
             ImGui::TableSetColumnIndex(1);
             ImGui::Text("%u", info.version);
-            ImGui::TableSetColumnIndex(2);
-            ImGui::TextUnformatted(timeText(info.savedAt).c_str());
+            if (ImGui::TableSetColumnIndex(2)) {
+                const std::string saved = timeText(info.savedAt);
+                // month to minute where the date and time do not fit whole
+                textfit::text(wide || saved.size() < 16 ? saved.c_str() : saved.substr(5, 11).c_str());
+            }
             ImGui::TableSetColumnIndex(3);
             ImGui::TextUnformatted(sizeText(info.size).c_str());
             ImGui::TableSetColumnIndex(4);
             ImGui::Text("%d", info.generations > 0 ? info.generations - 1 : 0);
-            ImGui::TableSetColumnIndex(5);
-            ImGui::TextUnformatted(statusLabel(info.status));
-            ImGui::TableSetColumnIndex(6);
-            ImGui::TextUnformatted(titleOf(info).c_str());
+            if (ImGui::TableSetColumnIndex(5)) textfit::text(statusLabel(info.status));
+            if (ImGui::TableSetColumnIndex(6)) textfit::text(titleOf(info).c_str());
         }
         ImGui::EndTable();
     }
-    if (slots.empty()) ImGui::TextDisabled("No save slots. A game saves with SaveGame.write(\"slot1\", data).");
     drawSelected();
 }
 
 void SavedDataWindow::drawSelected() {
     if (selected.empty()) return;
     ImGui::Separator();
-    ImGui::Text("Slot \"%s\"", selected.c_str());
-    ImGui::SameLine();
+    responsive::Flow tools;
+    const std::string title = textfit::line("Slot \"" + selected + "\"", ImGui::GetContentRegionAvail().x);
+    tools.nextText(title.c_str());
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(title.c_str());
+    tools.nextButton("Copy as JSON");
     if (ImGui::Button("Copy as JSON")) ImGui::SetClipboardText(selectedJson.dump(2).c_str());
-    ImGui::SameLine();
+    tools.nextButton("Delete Slot");
     if (ImGui::Button("Delete Slot")) {
         const std::string slot = selected;
         if (run(SaveSlotCmd::Action::Delete, slot)) selected.clear();
         return;
     }
-    ImGui::SameLine();
+    tools.nextButton("Testing");
     if (ImGui::Button("Testing")) ImGui::OpenPopup("##SaveTesting");
     if (ImGui::BeginPopup("##SaveTesting")) {
         ImGui::TextDisabled("Corrupt Newest Generation");
@@ -331,33 +373,34 @@ void SavedDataWindow::drawSelected() {
     if (!selectedProblem.empty()) ImGui::TextWrapped("%s", selectedProblem.c_str());
 
     if (ImGui::BeginChild("##SaveSlotDetail", ImVec2(0, 0))) {
-        if (selectedJson.contains("namespaces") &&
-            ImGui::BeginTable("##SaveTree", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable)) {
-            ImGui::TableSetupColumn("Key");
-            ImGui::TableSetupColumn("Type");
-            ImGui::TableSetupColumn("Value");
+        if (selectedJson.contains("namespaces") && beginValueTable("##SaveTree")) {
             ImGui::TableHeadersRow();
             for (auto it = selectedJson["namespaces"].begin(); it != selectedJson["namespaces"].end(); ++it) drawValue(it.key(), it.value());
             ImGui::EndTable();
         }
-        if (selectedJson.contains("meta")) ImGui::TextWrapped("Metadata: %s", selectedJson["meta"].dump().c_str());
-        if (selectedJson.contains("requires")) ImGui::TextWrapped("Requires: %s", selectedJson["requires"].dump().c_str());
+        if ((selectedJson.contains("meta") || selectedJson.contains("requires")) && beginValueTable("##SaveInfo")) {
+            if (selectedJson.contains("meta")) drawValue("Metadata", selectedJson["meta"]);
+            if (selectedJson.contains("requires")) drawValue("Requires", selectedJson["requires"]);
+            ImGui::EndTable();
+        }
 
         ImGui::SeparatorText("Backups");
         if (ImGui::BeginTable("##SaveBackups", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
-            ImGui::TableSetupColumn("Generation");
-            ImGui::TableSetupColumn("Saved");
-            ImGui::TableSetupColumn("Version");
-            ImGui::TableSetupColumn("Size");
-            ImGui::TableSetupColumn("State");
-            ImGui::TableSetupColumn("");
+            const float room = ImGui::GetContentRegionAvail().x;
+            const bool showAll = room >= responsive::em(42.0f);
+            fixedColumn("Generation", "0000", showAll);
+            ImGui::TableSetupColumn("Saved", ImGuiTableColumnFlags_WidthStretch);
+            fixedColumn("Version", "000", showAll);
+            fixedColumn("Size", "000.0 KiB", showAll);
+            fixedColumn("State", "Corrupt", room >= responsive::em(24.0f));
+            ImGui::TableSetupColumn("##restore", ImGuiTableColumnFlags_WidthFixed, textfit::buttonWidth("Restore Backup"));
             ImGui::TableHeadersRow();
             for (const savegame::BackupInfo& backup : backups) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
                 ImGui::Text("%llu", static_cast<unsigned long long>(backup.generation));
                 ImGui::TableSetColumnIndex(1);
-                ImGui::TextUnformatted(timeText(backup.savedAt).c_str());
+                textfit::text(timeText(backup.savedAt).c_str());
                 ImGui::TableSetColumnIndex(2);
                 ImGui::Text("%u", backup.version);
                 ImGui::TableSetColumnIndex(3);
@@ -388,29 +431,34 @@ void SavedDataWindow::drawPrefs() {
             []() { UserSettings::deleteAll(); UserSettings::save(); Out::info("Cleared the project's User Settings (PlayerPrefs)"); });
     }
     const std::map<std::string, std::string> entries = UserSettingsStore::instance().entries();
+    if (entries.empty()) {
+        responsive::emptyState(nullptr, "No PlayerPrefs keys", "What a game saves with PlayerPrefs or UserSettings is listed here.");
+        return;
+    }
+    const char* deleteLabel = ImGui::GetContentRegionAvail().x >= responsive::em(26.0f) ? "Delete Key" : ICON_FA_TRASH "##DeleteKey";
     if (ImGui::BeginTable("##PlayerPrefs", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY |
                           ImGuiTableFlags_Resizable)) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Key");
-        ImGui::TableSetupColumn("Value");
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("##delete", ImGuiTableColumnFlags_WidthFixed, textfit::buttonWidth(deleteLabel));
         ImGui::TableHeadersRow();
         for (const auto& entry : entries) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            ImGui::TextUnformatted(entry.first.c_str());
+            responsive::pathText(entry.first.c_str());
             ImGui::TableSetColumnIndex(1);
             const std::string shown = entry.second.size() > 200 ? entry.second.substr(0, 200) + "..." : entry.second;
-            ImGui::TextUnformatted(shown.c_str());
+            textfit::text(shown.c_str());
             ImGui::TableSetColumnIndex(2);
             ImGui::PushID(entry.first.c_str());
-            if (ImGui::SmallButton("Delete Key")) {
+            if (ImGui::SmallButton(deleteLabel)) {
                 UserSettings::deleteKey(entry.first.c_str());
                 UserSettings::save();
             }
+            ImGui::SetItemTooltip("Delete Key");
             ImGui::PopID();
         }
         ImGui::EndTable();
     }
-    if (entries.empty()) ImGui::TextDisabled("No PlayerPrefs keys.");
 }

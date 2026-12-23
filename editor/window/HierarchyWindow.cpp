@@ -3,6 +3,7 @@
 
 #include "HierarchyWindow.h"
 #include "lighting/LightingWindow.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 #include "titleart/runtime/TitleArtCreate.h"
 #include "command/type/LightPresetCmd.h"
@@ -1834,10 +1835,12 @@ void editor::HierarchyWindow::updateSearchAndSelectionOrder(TreeNode& root, bool
     if (!treeRebuilt && cachedSearch == searchBuffer && cachedMatchCase == matchCase) {
         return;
     }
+    if (cachedSearch != searchBuffer || cachedMatchCase != matchCase) searchRevealPending = true;
     cachedSearch = searchBuffer;
     cachedMatchCase = matchCase;
 
     const bool hasSearch = !cachedSearch.empty();
+    searchMatches = 0;
     if (hasSearch) {
         // the editor's one scorer in Filter mode, t:<Component> by display name (S25 R14)
         const HierarchyFilter filter(cachedSearch, matchCase);
@@ -1851,6 +1854,13 @@ void editor::HierarchyWindow::updateSearchAndSelectionOrder(TreeNode& root, bool
             }
             return names;
         }, [](const TreeNode& node) { return nodeText(node); });
+        const std::function<void(const TreeNode&)> count = [&](const TreeNode& node) {
+            if (node.matchesSearch && !node.isScene && !node.isChildScene) searchMatches++;
+            for (const TreeNode& child : node.children) {
+                if (child.matchesSearch || child.hasMatchingDescendant) count(child);
+            }
+        };
+        count(root);
     }
 
     visibleEntitySelectionOrder.clear();
@@ -2073,10 +2083,32 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
         const float room = ImGui::GetContentRegionAvail().x - arrowWidth - ImGui::CalcTextSize((node.icon + "  ").c_str()).x - menuWidth - style.ItemSpacing.x;
         nodeLabel = textfit::line(nodeLabel, std::max(room, ImGui::GetFontSize()), &headerCut);
     }
+    // a row's name ends before the panel's edge, the row's icons and its button: it loses its middle,
+    // as the ends tell numbered siblings apart (Wall_Corner_01, Wall_Corner_02)
+    const float labelX = ImGui::GetCursorScreenPos().x + ImGui::GetTreeNodeToLabelSpacing();
+    const float iconWidth = ImGui::CalcTextSize((node.icon + "  ").c_str()).x;
+    float fullLabelWidth = 0.0f;
+    float trailingWidth = 0.0f;
+    std::string shownLabel = nodeLabel;
+    if (!node.isScene && !renamingNode) {
+        trailingWidth = rowTrailingWidth(node, node.hasScript || node.hasChildScript, instanceCount > 0);
+        fullLabelWidth = iconWidth + ImGui::CalcTextSize(nodeLabel.c_str()).x;
+        const float room = ImGui::GetCurrentWindow()->WorkRect.Max.x - labelX - iconWidth - trailingWidth;
+        if (fullLabelWidth - iconWidth > room) shownLabel = responsive::middle(nodeLabel, std::max(room, ImGui::GetFontSize() * 2.0f));
+    }
+    // Unity's grey header; the selection's blue is for a selected scene
+    const bool greyHeader = node.isScene && !(flags & ImGuiTreeNodeFlags_Selected);
+    if (greyHeader) Theme::pushFoldoutHeaderColors();
     bool nodeOpen = renamingNode
         ? ImGui::TreeNodeEx("##node", flags, "%s", node.icon.c_str())
-        : ImGui::TreeNodeEx("##node", flags, "%s  %s", node.icon.c_str(), nodeLabel.c_str());
+        : ImGui::TreeNodeEx("##node", flags, "%s  %s", node.icon.c_str(), shownLabel.c_str());
+    if (greyHeader) Theme::popFoldoutHeaderColors();
     if (headerCut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", headerName.c_str());
+    if (fullLabelWidth > 0.0f) {
+        // the panel scrolls sideways as far as a deep row's name can be read, not for a long name
+        ImVec2& contentMax = ImGui::GetCurrentWindow()->DC.CursorMaxPos;
+        contentMax.x = std::max(contentMax.x, labelX + std::min(fullLabelWidth, ImGui::GetFontSize() * READABLE_NAME_EMS) + trailingWidth);
+    }
     if (!node.isScene && !node.isChildScene) {
         entityRowStep = ImGui::GetItemRectSize().y + ImGui::GetStyle().ItemSpacing.y;
     }
@@ -2094,8 +2126,10 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
     }
 
     // Only scroll an off-screen row, so selecting in the viewport does not jerk the tree
-    if (revealTargetNode == &node && !ImGui::IsItemVisible()) {
-        ImGui::SetScrollHereY(0.5f);
+    if (revealTargetNode == &node) {
+        const ImRect& view = ImGui::GetCurrentWindow()->InnerClipRect;
+        if (ImGui::GetItemRectMin().y < view.Min.y || ImGui::GetItemRectMax().y > view.Max.y) ImGui::SetScrollHereY(0.5f);
+        scrollRowIntoViewX(labelX, fullLabelWidth, trailingWidth);
     }
 
     const float rowMinY = ImGui::GetItemRectMin().y;
@@ -2105,7 +2139,7 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
     const ImGuiID nodeItemId = ImGui::GetItemID();
     if (!renamingNode) {
         drawPrefabRowOverlay(node, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
-        drawVcsRowOverlay(node, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+        drawVcsRowOverlay(node, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), labelX + iconWidth + ImGui::CalcTextSize(shownLabel.c_str()).x);
         // S105 R70: a Mixed light's bake state on its icon
         if (nodeSceneProject && !node.isScene && !node.isChildScene)
             LightingWindow::drawHierarchyBadge(project, *nodeSceneProject, node.id, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
@@ -2148,12 +2182,12 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
         } else if (node.isNotRunning) {
             ImGui::SetItemTooltip("Child Scene\nPath: %s\nNot running in the game", pathText.c_str());
         } else {
-            ImGui::SetItemTooltip("Child Scene\nPath: %s", pathText.c_str());
+            ImGui::SetItemTooltip("%s\nChild Scene\nPath: %s", nodeLabel.c_str(), pathText.c_str());
         }
     }else{
         if (node.isMissingPrefab) {
             const MissingPrefabInstance* missing = project->getMissingPrefab(getNodeSceneId(node), node.id);
-            ImGui::SetItemTooltip("GameObject: %u\nMissing Prefab: %s\nGUID: %s", node.id,
+            ImGui::SetItemTooltip("%s\nGameObject: %u\nMissing Prefab: %s\nGUID: %s", nodeLabel.c_str(), node.id,
                 missing ? missing->path.c_str() : node.nestedPrefabFilepath.string().c_str(),
                 missing && !missing->guid.empty() ? missing->guid.c_str() : "none");
         } else if (node.isPrefab) {
@@ -2164,6 +2198,7 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
                 Entity registryEntity = prefab ? prefab->getRegistryEntity(project->getSelectedSceneId(), node.id) : NULL_ENTITY;
 
                 ImGui::BeginTooltip();
+                ImGui::TextUnformatted(nodeLabel.c_str());
                 ImGui::Text("GameObject: %u", node.id);
                 ImGui::Separator();
                 ImGui::Text("Prefab: %s", tooltipPath.string().c_str());
@@ -2177,11 +2212,11 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
             }
         } else {
             if (node.canEditModelHierarchy) {
-                ImGui::SetItemTooltip("GameObject: %u\nDrag to organize the parts of this model", node.id);
+                ImGui::SetItemTooltip("%s\nGameObject: %u\nDrag to organize the parts of this model", nodeLabel.c_str(), node.id);
             } else if (!node.hierarchyReason.empty()) {
-                ImGui::SetItemTooltip("GameObject: %u\n%s", node.id, node.hierarchyReason.c_str());
+                ImGui::SetItemTooltip("%s\nGameObject: %u\n%s", nodeLabel.c_str(), node.id, node.hierarchyReason.c_str());
             } else {
-                ImGui::SetItemTooltip("GameObject: %u", node.id);
+                ImGui::SetItemTooltip("%s\nGameObject: %u", nodeLabel.c_str(), node.id);
             }
         }
     }
@@ -2927,7 +2962,7 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
     if (node.isScene && !renamingNode) {
         const char* icon = ICON_FA_ELLIPSIS_VERTICAL;
         float buttonWidth = ImGui::CalcTextSize(icon).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-        float buttonPosX = ImGui::GetWindowContentRegionMax().x - buttonWidth;
+        float buttonPosX = ImGui::GetWindowContentRegionMax().x + ImGui::GetScrollX() - buttonWidth;
         ImGui::SameLine(buttonPosX > ImGui::GetCursorPosX() ? buttonPosX : 0.0f);
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 1, 1, 0.1f));
@@ -2999,7 +3034,7 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
 
         const char* icon = isLoaded ? ICON_FA_EYE : ICON_FA_EYE_SLASH;
         float buttonWidth = ImGui::CalcTextSize(icon).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-        float buttonPosX = ImGui::GetWindowContentRegionMax().x - buttonWidth;
+        float buttonPosX = ImGui::GetWindowContentRegionMax().x + ImGui::GetScrollX() - buttonWidth;
 
         // Ensure it doesn't overlap the text too much if the window is very narrow
         if (buttonPosX > ImGui::GetCursorPosX() + 10.0f) {
@@ -3059,10 +3094,59 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
     popNodeImGuiId(node);
 }
 
+float editor::HierarchyWindow::rowTrailingWidth(const TreeNode& node, bool showsScript, bool showsInstances) const {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float smallIcon = ImGui::GetFontSize() * 0.85f + style.ItemInnerSpacing.x;
+    float width = 0.0f;
+    if (node.isMainCamera) width += smallIcon;
+    if (showsScript) width += smallIcon;
+    if (showsInstances) width += smallIcon;
+    if (node.isChildScene && !node.isRuntimeLayer) width += smallIcon;
+    if (!node.isChildScene && showsVcsChanges()) width += smallIcon;
+    if ((node.canOpenPrefab && !node.isPlayCreated) || (node.isChildScene && node.runtimeSceneId == 0 && !node.isNotRunning)) {
+        width += ImGui::GetFontSize() + style.FramePadding.x * 2.0f;
+    }
+    return width;
+}
+
+void editor::HierarchyWindow::scrollRowIntoViewX(float labelX, float labelWidth, float trailing) const {
+    const ImGuiWindow* window = ImGui::GetCurrentWindow();
+    // in the content's coordinates, so a shallow row brings the panel back to its left edge
+    const float label = labelX - window->Pos.x + window->Scroll.x;
+    const float need = std::min(labelWidth, ImGui::GetFontSize() * READABLE_NAME_EMS) + trailing;
+    const float viewWidth = window->InnerRect.GetWidth() - ImGui::GetStyle().WindowPadding.x;
+    // never past the row's arrow
+    const float most = label - ImGui::GetTreeNodeToLabelSpacing();
+    ImGui::SetScrollX(std::max(0.0f, std::min(label + need - viewWidth, most)));
+}
+
+const editor::TreeNode* editor::HierarchyWindow::findSearchMatch(const TreeNode& node, bool selectedOnly) const {
+    if (node.matchesSearch && !node.isScene && !node.isChildScene &&
+        (!selectedOnly || project->isSelectedEntity(getNodeSceneId(node), node.id))) {
+        return &node;
+    }
+    for (const TreeNode& child : node.children) {
+        if (!child.matchesSearch && !child.hasMatchingDescendant) continue;
+        if (const TreeNode* match = findSearchMatch(child, selectedOnly)) return match;
+    }
+    return nullptr;
+}
+
+void editor::HierarchyWindow::revealSelection() {
+    const std::vector<Entity> selected = project->getSelectedEntities(project->getSelectedSceneId());
+    if (!selected.empty()) revealEntity(project->getSelectedSceneId(), selected.back());
+}
+
 void editor::HierarchyWindow::setNextOpenState(const TreeNode& node, bool hasSearch, bool isModelWithChildren) {
     // Auto-expand nodes when searching to show matches
+    const ImGuiID rowId = ImGui::GetID("##node");
     if (hasSearch && node.hasMatchingDescendant) {
+        // closed until now: closed again when the search ends (a row never drawn has its first state)
+        const bool opensAtFirst = !node.isBone && !node.isPrefabRoot && !isModelWithChildren;
+        if (ImGui::GetStateStorage()->GetInt(rowId, opensAtFirst ? 1 : 0) == 0) searchOpenedRows.insert(rowId);
         ImGui::SetNextItemOpen(true);
+    } else if (!hasSearch && searchOpenedRows.erase(rowId) > 0) {
+        ImGui::SetNextItemOpen(false);
     } else if (!hasSearch && !node.children.empty()) {
         // Model entities can exist for a few frames as leaves while their children load
         // asynchronously. Initialize tree state only once children exist so imported
@@ -3834,7 +3918,6 @@ void editor::HierarchyWindow::showPartialLoadBanner(const SceneProject& scenePro
     ImGui::TextWrapped("This scene did not load completely: %zu value%s dropped, %zu kept. Auto Save is off for this scene.",
                        dropped, dropped == 1 ? "" : "s", kept);
     ImGui::PopStyleColor();
-    ImGui::SameLine();
     if (ImGui::SmallButton("Details##PartialLoad")) {
         for (const LoadIssue& issue : sceneProject.loadReport.issues) {
             if (issue.fate == LoadIssueFate::Dropped) {
@@ -3951,12 +4034,34 @@ void editor::HierarchyWindow::show(bool covered){
     }
 
     showToolbar();
+    {
+        JE_PROFILE_SCOPE("Hierarchy Search Order");
+        updateSearchAndSelectionOrder(root, rebuildTree);
+    }
+    const bool hasSearch = searchBuffer[0] != '\0';
+    if (hasSearch) {
+        ImGui::TextDisabled(searchMatches == 1 ? "%zu result" : "%zu results", searchMatches);
+        if (searchRevealPending) {
+            // the selected object when it is one of them, else the first
+            const TreeNode* match = findSearchMatch(root, true);
+            if (!match) match = findSearchMatch(root, false);
+            if (match) revealEntity(getNodeSceneId(*match), match->id);
+        }
+    } else if (searchActive) {
+        // cleared: the rows it opened close again, but the selection stays in view
+        revealSelection();
+    }
+    searchRevealPending = false;
+    searchActive = hasSearch;
     // the arrow keys move the selection (hierarchy.select*), not ImGui's keyboard focus
     ImGui::BeginChild("StructureScrollRegion", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoNavInputs);
 
     {
-        JE_PROFILE_SCOPE("Hierarchy Search Order");
-        updateSearchAndSelectionOrder(root, rebuildTree);
+        // the rows, their icons and buttons end at the edge the panel shows, however wide its content
+        // is and wherever it is scrolled sideways
+        ImGuiWindow* region = ImGui::GetCurrentWindow();
+        region->WorkRect.Max.x = region->InnerRect.Max.x;
+        region->ContentRegionRect.Max.x = region->InnerRect.Max.x;
     }
 
     revealOpenNodes.clear();
@@ -3976,6 +4081,13 @@ void editor::HierarchyWindow::show(bool covered){
         keyRows = std::move(drawingKeyRows);
     }
     ImGui::Unindent(gutterWidth);
+    if (hasSearch && searchMatches == 0) {
+        ImGui::SetScrollX(0.0f);
+        const std::string title = std::string("No GameObject matches \"") + searchBuffer + "\"";
+        if (responsive::emptyState(nullptr, title.c_str(), "Search a name, or a component with t: (t:Camera).", {"Clear Search"}) == 0) {
+            searchBuffer[0] = '\0';
+        }
+    }
     {
         JE_PROFILE_SCOPE("Hierarchy Scene Sync");
         syncSceneWindowSelectionHierarchy(root);

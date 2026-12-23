@@ -142,7 +142,7 @@ void editor::HierarchyWindow::drawPrefabRowButtons(const TreeNode& node, bool re
         }
         const size_t depth = project->getPrefabStageDepth(node.id);
         const float menuWidth = ImGui::CalcTextSize(ICON_FA_ELLIPSIS_VERTICAL).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-        if (rowIconButton("PrefabStageBack", ICON_FA_ARROW_LEFT, ImGui::GetWindowContentRegionMax().x - menuWidth - ImGui::GetStyle().ItemSpacing.x,
+        if (rowIconButton("PrefabStageBack", ICON_FA_ARROW_LEFT, ImGui::GetWindowContentRegionMax().x + ImGui::GetScrollX() - menuWidth - ImGui::GetStyle().ItemSpacing.x,
                 ImGui::GetStyle().Colors[ImGuiCol_Text])) {
             Project* proj = project;
             editor::getEditorHost().enqueueMainThreadTask([proj, depth]() { proj->closePrefabStages(depth > 0 ? depth - 1 : 0); });
