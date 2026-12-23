@@ -179,6 +179,10 @@ namespace jasperengine::editor {
         // a texture nobody shows is left out: a project's cook never holds a capture. A failed,
         // cancelled or vanished cook leaves it; detach() clears it. `describe`: what (8 at most)
         size_t pendingShownReplacements(std::string* describe = nullptr) const;
+        // a worker is cooking while a shown texture waits for its cook (that one, or one ahead of it):
+        // a wait with a limit counts it as progress (the Recorder), as nothing finishes while a big
+        // texture cooks. False when cooks only wait for a worker
+        bool isCookingForShown() const;
 
         // Blocks (pumping update()) until every cook of these paths × families is terminal, or
         // the timeout passes. Main thread. False on timeout.
@@ -249,6 +253,7 @@ namespace jasperengine::editor {
         TextureProjectSettings projectSettings;
         uint64_t memoryBudget = 2ull << 30;
         uint64_t memoryInUse = 0;
+        std::atomic<int> cooksOnWorkers{0};   // cook stages a worker is in now
         std::atomic<int> viewFamily{(int)TextureFamily::Desktop};
         std::atomic<bool> uncompressedDesktopPreviews{false};
 
