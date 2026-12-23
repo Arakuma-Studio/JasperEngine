@@ -11,8 +11,8 @@
 #include "VideoFormats.h"
 #if JASPERENGINE_VIDEO
 #include "VideoStream.h"
-#include "io/FileData.h"
 #endif
+#include "io/FileData.h"
 
 #include <algorithm>
 #include <cctype>
