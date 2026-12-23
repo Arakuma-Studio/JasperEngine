@@ -1410,6 +1410,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/shortcuts/ShortcutOverrides.cpp
     ${EDITOR_DIR}/shortcuts/ShortcutsWindow.cpp
     ${EDITOR_DIR}/layout/LayoutPresets.cpp
+    ${EDITOR_DIR}/layout/DockArrangement.cpp
     ${EDITOR_DIR}/layout/LayoutManager.cpp
     ${EDITOR_DIR}/organisation/AssetLabels.cpp
     ${EDITOR_DIR}/organisation/Organisation.cpp
@@ -1550,6 +1551,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/InspectorPixelFx.cpp
     ${EDITOR_DIR}/window/InspectorVideo.cpp
     ${EDITOR_DIR}/window/InspectorPrefabBar.cpp
+    ${EDITOR_DIR}/window/InspectorRows.cpp
+    ${EDITOR_DIR}/window/InspectorWindowView.cpp
     ${EDITOR_DIR}/window/InspectorVcs.cpp
     ${EDITOR_DIR}/window/HierarchyPrefabRows.cpp
     ${EDITOR_DIR}/window/ConsoleWindow.cpp
@@ -1571,7 +1574,9 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/DeviceProfiles.cpp
     ${EDITOR_DIR}/window/CanvasScalerFields.cpp
     ${EDITOR_DIR}/window/GameResolutions.cpp
+    ${EDITOR_DIR}/window/GameStats.cpp
     ${EDITOR_DIR}/window/GameWindow.cpp
+    ${EDITOR_DIR}/window/ViewOverlays.cpp
     ${EDITOR_DIR}/window/MainToolbar.cpp
     ${EDITOR_DIR}/window/PlayInput.cpp
     ${EDITOR_DIR}/window/HierarchyWindow.cpp
@@ -1691,6 +1696,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/widget/InputTextContextMenu.cpp
     ${EDITOR_DIR}/window/widget/SemanticSuggestions.cpp
     ${EDITOR_DIR}/window/widget/SelectableTextView.cpp
+    ${EDITOR_DIR}/window/widget/FitTable.cpp
     ${EDITOR_DIR}/window/widget/ParticleChecksPanel.cpp
 
     ${EDITOR_DIR}/render/ToolsLayer.cpp

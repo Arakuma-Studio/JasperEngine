@@ -69,6 +69,11 @@ namespace {
 }
 
 std::string LayoutPresets::filterDocumentWindows(const std::string& ini) {
+    // [Window][###Scene3]
+    return filterWindows(ini, [](const std::string& name) { return name.rfind("###", 0) == 0; });
+}
+
+std::string LayoutPresets::filterWindows(const std::string& ini, const std::function<bool(const std::string& name)>& drop) {
     std::string out;
     out.reserve(ini.size());
     bool skipping = false;
@@ -80,8 +85,9 @@ std::string LayoutPresets::filterDocumentWindows(const std::string& ini) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         begin = end + 1;
         if (!line.empty() && line.front() == '[') {
-            // a section header: [Window][###Scene3]
-            skipping = line.rfind("[Window][###", 0) == 0;
+            constexpr const char* WINDOW = "[Window][";
+            const size_t start = std::char_traits<char>::length(WINDOW);
+            skipping = line.rfind(WINDOW, 0) == 0 && line.size() > start && line.back() == ']' && drop(line.substr(start, line.size() - start - 1));
         }
         if (skipping) continue;
         out += line;

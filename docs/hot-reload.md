@@ -63,8 +63,9 @@ once.
   reported one interval later, so a save that deletes and writes the file again is one change.
 - **Log Reloads** (on): the Console lines above (failures are always shown).
 
-The status bar at the bottom shows the watcher: *Watching (inotify)*, *Polling 1 s* or
-*Auto Refresh off: N changes*; its tooltip has the counts, a click opens the preferences.
+The status bar at the bottom shows the watcher at its right end: an eye while it watches as usual
+(*Watching (inotify)* in its tooltip), *Polling 1 s* or *Auto Refresh off: N changes*; its tooltip has
+the counts, a click opens the preferences.
 
 On Linux each project folder takes an inotify watch. When the system limit is reached the
 editor polls that project and says so once; raise `fs.inotify.max_user_watches` to watch big

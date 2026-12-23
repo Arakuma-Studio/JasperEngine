@@ -21,6 +21,9 @@ using namespace jasperengine::editor;
 
 namespace {
 
+    // the least a floating window is of use at
+    constexpr ImVec2 MIN_WINDOW_EMS(12.0f, 6.0f);
+
     // the dragged shares, by "<window>/<split id>"
     struct SavedShare {
         float share = 0.5f;
@@ -360,6 +363,13 @@ void responsive::keepWindowsOnScreen() {
     const ImVec2 max(min.x + screen->WorkSize.x, min.y + screen->WorkSize.y);
     if (screen->WorkSize.x < 1.0f || screen->WorkSize.y < 1.0f) return;
     for (ImGuiWindow* window : context->Windows) {
+        // opened for the first time without a size of its own, it would take its content's: a sliver, where
+        // the content wraps to the window (ImGui hides it for the frame it measures in)
+        constexpr ImGuiWindowFlags OWN_SIZE = ImGuiWindowFlags_ChildWindow | ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_Popup | ImGuiWindowFlags_NoTitleBar |
+                                              ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize;
+        if (window->Active && !(window->Flags & OWN_SIZE) && !window->DockIsActive && !window->DockNodeAsHost && window->AutoFitFramesX > 0 && window->AutoFitFramesY > 0) {
+            ImGui::SetWindowSize(window, ImMin(ImVec2(em(44.0f), em(30.0f)), screen->WorkSize));
+        }
         if (!window->WasActive || window->Hidden || window->Viewport != screen || window->DockIsActive || window->DockNodeAsHost) continue;
         // tooltips, menus and popups place themselves (a dialog does not: centred before it knew its
         // height, a tall one hangs off the bottom); a window without a title bar is placed by its owner
@@ -368,8 +378,12 @@ void responsive::keepWindowsOnScreen() {
         if (context->MovingWindow && context->MovingWindow->RootWindow == window) continue;
         // being resized by its border or corner
         if (context->ActiveIdWindow == window && context->ActiveId == ImGui::GetWindowResizeCornerID(window, 0)) continue;
-        const ImVec2 size(std::min(window->SizeFull.x, screen->WorkSize.x), std::min(window->SizeFull.y, screen->WorkSize.y));
-        if (!(window->Flags & ImGuiWindowFlags_AlwaysAutoResize) && (size.x < window->SizeFull.x || size.y < window->SizeFull.y)) ImGui::SetWindowSize(window, size);
+        ImVec2 size = window->SizeFull;
+        if (!(window->Flags & (ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_Popup))) {
+            size = ImMax(size, ImVec2(em(MIN_WINDOW_EMS.x), em(MIN_WINDOW_EMS.y)));
+        }
+        size = ImMin(size, screen->WorkSize);
+        if (!(window->Flags & ImGuiWindowFlags_AlwaysAutoResize) && (size.x != window->SizeFull.x || size.y != window->SizeFull.y)) ImGui::SetWindowSize(window, size);
         const ImVec2 pos = keepInside(window->Pos, size, min, max);
         if (pos.x != window->Pos.x || pos.y != window->Pos.y) ImGui::SetWindowPos(window, pos);
     }

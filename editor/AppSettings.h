@@ -27,6 +27,20 @@ struct LoggingSettings {
     }
 };
 
+// The Console's toolbar toggles and the size of its details pane (settings.yaml "console")
+struct ConsoleSettings {
+    bool collapse = false;
+    bool clearOnPlay = false;
+    bool errorPause = false;
+    bool showLogs = true;
+    bool showWarnings = true;
+    bool showErrors = true;
+    float detailsHeight = 90.0f;   // logical px, the pane under the list
+    float detailsShare = 0.45f;    // of the width, beside the list in a short wide panel
+
+    bool operator==(const ConsoleSettings& other) const = default;
+};
+
 // Preferences > Version Control (settings.yaml "version_control", docs/editor/version-control.md,
 // docs/specs/S29-version-control.md D2): this user's tools and cadences. The project's own choice
 // (provider, LFS, lockable scenes) is in project.yaml.
@@ -411,6 +425,7 @@ private:
     static bool undoRecordSelection;
     static bool undoReviewPlayChanges;
     static LoggingSettings loggingSettings;
+    static ConsoleSettings consoleSettings;
     static DiagnosticsSettings diagnosticsSettings;
     static PixelArtPreferences pixelArtPreferences;
 
@@ -641,6 +656,8 @@ public:
     static LoggingSettings getLoggingSettings();
     static void setLoggingSettings(const LoggingSettings& settings);
     static void applyLoggingSettings();
+    static ConsoleSettings getConsoleSettings();
+    static void setConsoleSettings(const ConsoleSettings& settings);
     // Preferences > Diagnostics (clamped); set applies them to the running watchdog at once
     static PixelArtPreferences getPixelArtPreferences();
     static void setPixelArtPreferences(const PixelArtPreferences& settings);

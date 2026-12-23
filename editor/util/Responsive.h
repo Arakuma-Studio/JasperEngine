@@ -173,7 +173,8 @@ namespace jasperengine::editor::responsive {
     int dialogButtons(std::initializer_list<const char*> labels, int disabledIndex = -1, const char* disabledReason = nullptr);
 
     // Keeps every floating window of the main screen reachable: one larger than it shrinks, one past
-    // its edge moves in (a layout from another monitor, a smaller editor window). Once a frame
+    // its edge moves in (a layout from another monitor, a smaller editor window). One that opens for the
+    // first time with no size of its own gets a comfortable one, and none stays a sliver. Once a frame
     void keepWindowsOnScreen();
 
     // The middle of an empty panel: an icon (or null), what is missing, how to get it, and up to three

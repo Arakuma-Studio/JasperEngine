@@ -74,6 +74,12 @@ int jasperengine::editor::searchKindPriority(SearchKind kind) {
     return 0;
 }
 
+std::string jasperengine::editor::commandEntryLabel(const std::string& label, const std::string& menuPath) {
+    if (label.size() > 3 || menuPath.empty()) return label;
+    const size_t parent = menuPath.rfind(" > ");
+    return menuPath.substr(parent == std::string::npos ? 0 : parent + 3) + ": " + label;
+}
+
 void SearchSnapshot::prepare() {
     // entries that came normalized (assets: the index did it) keep theirs
     for (SearchEntry& entry : entries) {
@@ -182,6 +188,7 @@ std::vector<SearchResult> SearchEngine::query(const SearchSnapshot& snapshot, st
             matches.push_back({i, searchKindPriority(entry.kind) + entry.priority, recent});
         }
     } else {
+        const bool windows = !parsed.kind && (normalized == "window" || normalized == "windows");
         for (size_t i = 0; i < count; i++) {
             if ((i & 1023) == 0 && stale()) {
                 if (cancelled) *cancelled = true;
@@ -192,6 +199,8 @@ std::vector<SearchResult> SearchEngine::query(const SearchSnapshot& snapshot, st
             int score = search::fuzzyScore(normalized, entry.normalizedLabel);
             const int broad = search::fuzzyScore(normalized, entry.normalizedSearchText);
             score = std::max(score, broad < 0 ? -1 : broad - 80);
+            // "window" asks for the windows, before the settings that have the word in their name
+            if (windows && entry.kind == SearchKind::Panel) score = std::max(score, 1000) + 200;
             if (score < 0) continue;
             matches.push_back({i, score + searchKindPriority(entry.kind) + entry.priority + recentBoost(entry), recentRank.count(entry.key) > 0});
         }

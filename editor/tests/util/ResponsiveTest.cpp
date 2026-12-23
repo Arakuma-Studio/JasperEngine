@@ -131,6 +131,28 @@ TEST(Responsive, AFloatingWindowFromALargerScreenComesBack) {
     EXPECT_LE(pos.y + size.y, 800.0f);
 }
 
+TEST(Responsive, AWindowWithoutASizeOfItsOwnIsNoSliver) {
+    // References, Localization Tables: their first content is a hint that wraps to the window
+    PanelContext ui;
+    ImVec2 fresh, tiny;
+    for (int i = 0; i < 5; i++) {
+        ImGui::NewFrame();
+        if (ImGui::Begin("Fresh", nullptr, ImGuiWindowFlags_NoSavedSettings)) responsive::emptyState(nullptr, "No asset chosen", "Right-click an asset in the Project window and choose Find References.");
+        fresh = ImGui::GetWindowSize();
+        ImGui::End();
+        ImGui::SetNextWindowSize(ImVec2(40, 30), ImGuiCond_Once);   // as an old layout saved it
+        ImGui::Begin("Tiny", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        tiny = ImGui::GetWindowSize();
+        ImGui::End();
+        responsive::keepWindowsOnScreen();
+        ImGui::Render();
+    }
+    EXPECT_GE(fresh.x, responsive::em(40.0f));
+    EXPECT_GE(fresh.y, responsive::em(28.0f));
+    EXPECT_GE(tiny.x, responsive::em(12.0f));
+    EXPECT_GE(tiny.y, responsive::em(6.0f));
+}
+
 TEST(Responsive, ATallDialogDoesNotHangOffTheBottom) {
     PanelContext ui;
     ImVec2 pos, size;
