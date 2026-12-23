@@ -3166,6 +3166,8 @@ namespace jasperengine::editor{
             double longestClosedMs = 0;
             double longestBakeMs = 0;
             double lastStepMs = 0;
+            // a job reads the file of the queue's next scene, queued or running (false without a pass)
+            bool reading = false;
         };
         CookProgress getCookProgress() const;
         bool isCookPassActive() const { return cookPass.active; }

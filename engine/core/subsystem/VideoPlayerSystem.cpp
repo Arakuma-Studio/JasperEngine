@@ -193,6 +193,22 @@ void VideoPlayerSystem::destroy(){
     state->pendingEvents.clear();
 }
 
+void VideoPlayerSystem::releaseGpu(){
+    if (!scene->isComponentRegistered<VideoPlayerComponent>())
+        return;
+    auto players = scene->getComponentArray<VideoPlayerComponent>();
+    for (size_t i = 0; i < players->size(); i++){
+        VideoPlayerComponent& player = players->getComponentFromIndex(i);
+        if (player.output)
+            player.output->releaseGpu();
+    }
+    for (auto& [entity, entry] : state->entries){
+        // the browser's element: its frame is asked for, and uploaded, again
+        if (entry.source && entry.source->rendersToTexture())
+            entry.shownSequence = -1;
+    }
+}
+
 void VideoPlayerSystem::setPaused(bool value){
     SubSystem::setPaused(value);
     for (auto& [entity, entry] : state->entries){

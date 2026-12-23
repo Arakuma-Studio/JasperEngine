@@ -116,7 +116,7 @@ struct RmlFontEngine::DistanceJob {
     std::shared_ptr<FontFace> face;
     jobs::Task<RmlDistanceGlyph> task;
     std::set<FaceHandle*> waiting;      // handles that asked for it: bumped once it is placed
-    uint64_t retryFrame = 0;            // the frame it last found no room (#543): tried again in a later one
+    uint64_t retryFrame = UINT64_MAX;   // the frame it last found no room (#543): tried again in a later one
 };
 
 RmlFontEngine::Page::Page(RmlFontEngine& owner, PageKind pageKind):
@@ -1316,7 +1316,7 @@ void RmlFontEngine::collectDistanceGlyphs(bool wait){
                 it->second.ready = true;
             }
             // the text that asked draws again, now from the distance glyph (made at once, it already does, unless it waited for room)
-            if (!deterministicText() || job.retryFrame != 0){
+            if (!deterministicText() || job.retryFrame != UINT64_MAX){
                 for (FaceHandle* handle : job.waiting)
                     bump(handle);
             }

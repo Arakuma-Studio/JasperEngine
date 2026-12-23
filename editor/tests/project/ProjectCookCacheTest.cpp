@@ -1268,15 +1268,14 @@ TEST_F(SceneSaveWhileEditingTest, AReadFromBeforeABackgroundSaveIsNotCooked) {
     int held = 0;
     while (gate.tryAcquire(jobs::GateClass::Default)) held++;
     project->updateGeneratedSources();
-    const auto background = [] { return jobs::system().stats().lanes[static_cast<size_t>(jobs::Lane::Background)]; };
-    const bool waiting = background().queued > 0;
+    const bool waiting = project->getCookProgress().reading;
     for (; held > 0; held--) gate.release(jobs::GateClass::Default);
     ASSERT_TRUE(waiting) << "the read of the scene's file is queued";
     ASSERT_EQ(project->getCookProgress().mostNodesInAStep, 0u);
     // the old file is read, whole, before the save
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    while (background().queued + background().running > 0 && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
-    ASSERT_EQ(background().queued + background().running, 0u);
+    while (project->getCookProgress().reading && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+    ASSERT_FALSE(project->getCookProgress().reading) << "the read ended";
 
     rename(id, "Name after");
     ASSERT_TRUE(saveInTheBackground(id));

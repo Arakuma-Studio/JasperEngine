@@ -119,6 +119,7 @@ namespace jasperengine{
         static void commit();
         // frames committed so far: work that may run once per frame keys on it
         static uint64_t getFrameCount();
+        static void setFrameCountForTesting(uint64_t count);
         // cached on the first call after setup (defaults before it)
         static const RenderFeatures& getFeatures();
         // whether the swapchain's depth buffer has a stencil plane: every platform asks for one,
