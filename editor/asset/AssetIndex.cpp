@@ -69,7 +69,8 @@ namespace {
     // 5: inline styles, RCSS decorators, Lua paths joined from literals and runtime-built ones (#261)
     // 6: Lua paths joined inside a call's arguments (#261)
     // 7: runtime-built paths say whether they are broad, for Referenced Only builds (#261)
-    constexpr int indexCacheVersion = 7;
+    // 8: srcset, image-set(), data-attr-src and unquoted attributes of a UI document, and its inline Lua
+    constexpr int indexCacheVersion = 8;
 
     std::string indexExtension(const std::string& path) {
         std::string ext = fs::path(path).extension().string();
@@ -320,19 +321,20 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
                 break;
             }
             case AssetType::UIDocument:
-            case AssetType::Stylesheet: {
-                std::string text;
-                if (!assetio::readFile(full, text)) break;
-                const std::vector<TextReference> references = type == AssetType::UIDocument && indexExtension(relativePath) != ".css"
-                    ? TextReferences::scanHtml(text) : TextReferences::scanCss(text);
-                for (const TextReference& reference : references) {
-                    addText(reference, uiTarget(reference.target));
-                }
-                break;
-            }
+            case AssetType::Stylesheet:
             case AssetType::Script: {
                 std::string text;
                 if (!assetio::readFile(full, text)) break;
+                const bool script = type == AssetType::Script;
+                if (!script) {
+                    const bool document = type == AssetType::UIDocument && indexExtension(relativePath) != ".css";
+                    for (const TextReference& reference : document ? TextReferences::scanHtml(text) : TextReferences::scanCss(text)) {
+                        addText(reference, uiTarget(reference.target));
+                    }
+                    // the Lua a document holds names files as a script does
+                    text = document ? TextReferences::inlineLua(text) : std::string();
+                    if (text.empty()) break;
+                }
                 // the HTML UI images a script names from the assets root ("/ui/a.png", or a
                 // url() of a style it writes): a computed path or a document-relative one can't be
                 // told from any other string, so a literal counts only when it names a texture

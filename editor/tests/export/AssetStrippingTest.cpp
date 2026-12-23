@@ -166,6 +166,83 @@ TEST_F(AssetStrippingDoubledEffectTest, AnEffectWithTheAssetsFolderTwiceShipsIts
     }
 }
 
+namespace {
+
+    // a document that names its files in the ways a src="..." does not cover, its own Lua among them
+    class AssetStrippingDocumentTest : public AssetStrippingProjectTest {
+    protected:
+        void prepare() override {
+            AssetStrippingProjectTest::prepare();
+            dir.write("assets/ui/hud.html",
+                      "<html><head><style>.a { background: image-set(\"set.png\" 1x) }</style></head><body>\n"
+                      "<img src=bare.png>\n<img alt=\"a > b\" src=\"after.png\">\n<img srcset=\"one.png 1x, two.png 2x\">\n"
+                      "<img data-attr-src=\"on ? 'on.png' : 'gone.png'\">\n"
+                      "<script type=\"text/lua\">\nlocal t = 'textures/lua_named.png'\nlocal u = 'textures/hud/' .. name .. '.png'\nlocal v = require('hud_parts')\n</script>\n</body></html>\n");
+            dir.write("scripts/Hud.lua", "local d = 'ui/hud.html'\n");
+            dir.write("assets/ui/unused.png", "png");
+            if (imagesFirst()) writeImages();
+        }
+        virtual bool imagesFirst() const { return true; }
+        static std::vector<std::string> images() {
+            return {"assets/ui/set.png", "assets/ui/bare.png", "assets/ui/after.png", "assets/ui/one.png", "assets/ui/two.png", "assets/ui/on.png",
+                    "assets/textures/lua_named.png", "assets/textures/hud/built.png"};
+        }
+        void writeImages() {
+            for (const std::string& image : images()) dir.write(image, "png");
+        }
+        void expectImagesShip(const char* when) {
+            const AssetStrippingPlan plan = referencedOnly();
+            ASSERT_EQ(plan.leftOutReason("assets/ui/hud.html"), "") << when;
+            for (const std::string& image : images()) EXPECT_EQ(plan.leftOutReason(image), "") << image << ", " << when;
+            EXPECT_EQ(plan.leftOutReason("assets/ui/unused.png"), "unreferenced") << when;
+        }
+        AssetStrippingPlan referencedOnly() {
+            project->getAssetIndex().waitUntilReady();
+            AssetStrippingSettings settings;
+            settings.mode = AssetStrippingMode::ReferencedOnly;
+            project->setAssetStripping(settings);
+            return AssetStrippingPlan::make(*project);
+        }
+    };
+
+    // the document is saved before its images exist
+    class AssetStrippingLateImagesTest : public AssetStrippingDocumentTest {
+    protected:
+        bool imagesFirst() const override { return false; }
+    };
+
+}
+
+TEST_F(AssetStrippingDocumentTest, ReferencedOnlyKeepsWhatADocumentNamesInAnyForm) {
+    expectImagesShip("as the project opens");
+    for (const std::string& image : images()) {
+        fs::remove(abs(image));
+        fs::remove(abs(image + ".meta"));
+    }
+    project->refreshAssetDatabase(true);
+    writeImages();
+    project->refreshAssetDatabase(true);
+    expectImagesShip("deleted and put back");
+}
+
+// No change to the document says that its images came
+TEST_F(AssetStrippingLateImagesTest, ImagesAddedAfterTheirDocumentShip) {
+    project->getAssetIndex().waitUntilReady();
+    writeImages();
+    project->refreshAssetDatabase(true);
+    expectImagesShip("added with the project open");
+}
+
+TEST_F(AssetStrippingLateImagesTest, ImagesAddedWhileTheProjectIsClosedShip) {
+    project->getAssetIndex().waitUntilReady();
+    editor::test::closeProject(*project);
+    writeImages();
+    project = std::make_unique<Project>();
+    project->setSkipProjectLock(true);
+    ASSERT_TRUE(project->loadProject(dir.path(), false));
+    expectImagesShip("added with the project closed");
+}
+
 // scene-check-presets-build-content R33: a preset is editor-only, so what it references is no root
 // of Referenced Only, even when project.yaml names it as a default preset
 TEST_F(AssetStrippingPresetTest, PresetReferencesAreNoRoots) {
