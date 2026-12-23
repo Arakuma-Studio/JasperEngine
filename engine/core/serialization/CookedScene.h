@@ -101,7 +101,7 @@ namespace jasperengine {
             FileHeader header;
             std::vector<std::string> strings;
             std::span<const uint8_t> body;
-            bool parse(std::span<const uint8_t> bytes, const char expectedMagic[4], std::string& error);
+            JASPERENGINE_API bool parse(std::span<const uint8_t> bytes, const char expectedMagic[4], std::string& error);
         };
 
         // the bytes of a cooked file: header, body, string table
