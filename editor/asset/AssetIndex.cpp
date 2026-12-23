@@ -1155,6 +1155,54 @@ void AssetIndex::updateReferrer(const std::string& relativePath) {
     version++;
 }
 
+AssetIndex::ReadFile AssetIndex::readFile(const std::string& relativePath, AssetType type, const Guid& guid) const {
+    ReadFile file;
+    file.path = relativePath;
+    file.guid = guid;
+    file.type = type;
+    AssetDatabase* db;
+    fs::path project;
+    Roots fileRoots;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        db = database;
+        project = projectPath;
+        fileRoots = roots;
+    }
+    if (!db || !isReferrerType(type, relativePath)) return file;
+    statFile(project / relativePath, file.size, file.writeTime);
+    file.edges = extractFile(*db, project, fileRoots, relativePath, type, guid, &file.runtimePaths);
+    file.read = true;
+    return file;
+}
+
+void AssetIndex::putReferrer(ReadFile&& file) {
+    AssetDatabase* db;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        db = database;
+    }
+    if (!db) return;
+    AssetDatabase::AssetInfo info;
+    uint64_t size = 0;
+    int64_t time = 0;
+    statFile(projectPath / file.path, size, time);
+    if (!file.read || !db->getInfo(fs::path(file.path), info) || info.guid != file.guid || info.type != file.type || size != file.size ||
+        time != file.writeTime) {
+        updateReferrer(file.path);
+        return;
+    }
+    Referrer referrer;
+    referrer.path = info.path;
+    referrer.size = size;
+    referrer.writeTime = time;
+    referrer.edges = std::move(file.edges);
+    referrer.runtimePaths = std::move(file.runtimePaths);
+    std::lock_guard<std::mutex> lock(mutex);
+    replaceReferrer(info.guid, std::move(referrer));
+    version++;
+}
+
 // ==================================================================== queries
 
 std::unordered_map<Guid, std::vector<DepEdge>> AssetIndex::overlayEdges() const {

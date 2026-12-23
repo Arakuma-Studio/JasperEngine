@@ -7615,6 +7615,7 @@ void editor::Project::resetConfigs() {
     shaderKeyPrefabFiles.clear();
     dropCookSlice();
     cookPass = CookPass();
+    cooksLeftBySaves.clear();
     // the next project's Excluded Folders come with it (none until then)
     excludedFolders.clear();
     if (!settingsSnapshot) {
@@ -9366,6 +9367,11 @@ struct editor::Project::PreparedSceneSave {
     uint64_t savedAt = 0;
     uint64_t modifiedSets = 0;
     io::WriteResult written;
+    // what a background save's worker read of the file after its write: its hash and its
+    // references for the asset index (a large scene's parse was most of the save's end, #1431);
+    // the main thread works them out when they were not
+    std::string sha1;
+    AssetIndex::ReadFile references;
 };
 
 bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::filesystem::path& path, bool stopTransientPreviews,
@@ -9513,8 +9519,13 @@ bool editor::Project::finishSceneSave(SceneProject* sceneProject, const Prepared
     }
     try {
         assetDatabase.registerAsset(relPath, prepared.guid.str());
-        assetIndex.updateReferrer(relPath.generic_string());
-        sceneProject->diskSha1 = DocumentFiles::sha1(prepared.text);
+        if (prepared.references.read) {
+            AssetIndex::ReadFile references = prepared.references;
+            assetIndex.putReferrer(std::move(references));
+        } else {
+            assetIndex.updateReferrer(relPath.generic_string());
+        }
+        sceneProject->diskSha1 = prepared.sha1.empty() ? DocumentFiles::sha1(prepared.text) : prepared.sha1;
         const size_t lost = sceneProject->loadReport.dropped();
         if (lost > 0) {
             if (prepared.ownFile) {
@@ -9652,11 +9663,13 @@ bool editor::Project::writeSceneToPath(uint32_t sceneId, const std::filesystem::
     if (!saveSceneFile(sceneProject, path, stopTransientPreviews, policy, outcome)) {
         return false;
     }
-    afterSceneFileWritten(sceneProject, oldFilepath, fullPath);
+    // its callers (save_scene, the CLI) read the cooked files right after
+    afterSceneFileWritten(sceneProject, oldFilepath, fullPath, true);
     return true;
 }
 
-void editor::Project::afterSceneFileWritten(SceneProject* sceneProject, const std::string& oldFilepath, const fs::path& fullPath) {
+void editor::Project::afterSceneFileWritten(SceneProject* sceneProject, const std::string& oldFilepath, const fs::path& fullPath,
+                                            bool cookNow) {
     // Update tabs: if filepath changed, update existing tab entry
     if (sceneProject->opened) {
         if (!oldFilepath.empty() && oldFilepath != sceneProject->filepath.string()) {
@@ -9666,6 +9679,25 @@ void editor::Project::afterSceneFileWritten(SceneProject* sceneProject, const st
     }
 
     Out::info("Scene saved to: \"%s\"", fullPath.string().c_str());
+
+    if (!cookNow) {
+        // The cook (the scene decoded again, the build's prefabs) was the background save's end
+        // in one frame, 1.3 s for 5000 GameObjects and 200 nested prefab instances (#1431): the
+        // pass cooks it a few top-level GameObjects a step. The pass needs the build's files
+        clearCookedScene(sceneProject->id);
+        cooksLeftBySaves.insert(sceneProject->id);
+        generatedSourcesDirty.store(true);
+        std::error_code ec;
+        if (!fs::exists(getProjectPath() / "CMakeLists.txt", ec)) {
+            try {
+                configureGenerator();
+            } catch (const std::exception& e) {
+                reportSceneSaveFailure("Scene \"" + sceneProject->name + "\" was saved, but making the project's build files failed: " +
+                                       e.what() + ".");
+            }
+        }
+        return;
+    }
 
     try {
         writeCookedScene(sceneProject);
@@ -9720,10 +9752,15 @@ void editor::Project::writeCookedScene(SceneProject* sceneProject, uint32_t scen
         Out::warning("Scene '%s' not cooked for the project's CMake build: %s", sceneProject->name.c_str(), error.c_str());
         return;
     }
-    const fs::path file = getCookedCacheDir() / "scenes" / (std::to_string(id) + ".jscn");
-    FileUtils::writeIfChanged(file, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    writeCookedSceneFile(id, bytes);
     // prefabs only scripts reference or other prefabs nest are cooked too
     if (withPrefabs) writeCookedPrefabs();
+}
+
+void editor::Project::writeCookedSceneFile(uint32_t sceneId, const std::vector<uint8_t>& bytes) {
+    const fs::path file = getCookedCacheDir() / "scenes" / (std::to_string(sceneId) + ".jscn");
+    FileUtils::writeIfChanged(file, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    cooksLeftBySaves.erase(sceneId);
 }
 
 bool editor::Project::withAuthoredScene(SceneProject* source, const std::function<void(SceneProject& authored)>& body, std::string& error) {
@@ -9782,8 +9819,13 @@ void editor::Project::writeCookedPrefabs(const std::map<fs::path, std::shared_pt
 }
 
 void editor::Project::clearCookedScene(uint32_t sceneId) {
-    // a slice of it is decoding what made the file stale: it starts again
+    // a slice of it is decoding what made the file stale: it starts again, and a read of its file
+    // made before a save wrote it is made again
     if (cookPass.slice && cookPass.slice->sceneId == sceneId) cookPass.slice->invalidated = true;
+    if (cookPass.read && cookPass.readScene == sceneId) {
+        cookPass.read.cancel();
+        cookPass.read.reset();
+    }
     safewrite::EditorInternal ownInternal(getProjectInternalPath());
     const fs::path file = getCookedCacheDir() / "scenes" / (std::to_string(sceneId) + ".jscn");
     std::error_code ec;
@@ -9815,10 +9857,21 @@ bool editor::Project::cookMissingScene(SceneProject& sceneProject) {
         writeCookedScene(&sceneProject, 0, false);
         return true;
     }
+    return cookSceneFromItsFile(sceneProject);
+}
+
+bool editor::Project::cookSceneFromItsFile(const SceneProject& sceneProject) {
+    // under the pass's private scene id (no slice holds it now): a loaded scene keeps the records of
+    // its own prefab instances
+    dropCookSlice();
+    SceneProject identity;
+    identity.id = COOK_SLICE_SCENE_ID;
+    identity.filepath = sceneProject.filepath;
+    identity.name = sceneProject.name;
     std::unique_ptr<SceneProject> probe;
     bool cooked = false;
     try {
-        probe.reset(createRuntimeCloneFromSource(&sceneProject));
+        probe.reset(createRuntimeCloneFromSource(&identity));
         cookDecodedScene(sceneProject, *probe);
         cooked = true;
     } catch (const std::exception& e) {
@@ -9828,7 +9881,7 @@ bool editor::Project::cookMissingScene(SceneProject& sceneProject) {
         deleteSceneProject(probe.get());
     }
     // forget the prefab instances the probe registered
-    cleanupPrefabsForScene(sceneProject.id);
+    cleanupPrefabsForScene(COOK_SLICE_SCENE_ID);
     return cooked;
 }
 
@@ -9840,8 +9893,7 @@ void editor::Project::cookDecodedScene(const SceneProject& source, SceneProject&
     resolveSceneAssetRefs(probe, false);
     const std::vector<uint8_t> bytes = cook::SceneCooker::cookScene(probe.scene, source.id, probe.entities, getSceneCamera(&probe),
                                                                      collectResourcesInRegistry(probe.scene));
-    const fs::path file = getCookedCacheDir() / "scenes" / (std::to_string(source.id) + ".jscn");
-    FileUtils::writeIfChanged(file, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    writeCookedSceneFile(source.id, bytes);
 }
 
 void editor::Project::cookAuthoredScene(const SceneProject& source, SceneProject& authored) {
@@ -9850,8 +9902,7 @@ void editor::Project::cookAuthoredScene(const SceneProject& source, SceneProject
     resolveSceneAssetRefs(authored, false);
     const std::vector<uint8_t> bytes = cook::SceneCooker::cookScene(authored.scene, source.id, authored.entities, getSceneCamera(&authored),
                                                                      collectResourcesInRegistry(authored.scene));
-    const fs::path file = getCookedCacheDir() / "scenes" / (std::to_string(source.id) + ".jscn");
-    FileUtils::writeIfChanged(file, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    writeCookedSceneFile(source.id, bytes);
 }
 
 // Scenes the editor never saved or played, like one created outside it; the build's prefabs once
@@ -9904,11 +9955,37 @@ void editor::Project::startCookPass() {
     cookPass.active = true;
 }
 
+void editor::Project::cookWhatSavesLeft() {
+    // what each save wrote, whether its scene is open, changed since or closed: the session's end may
+    // discard those changes. (a cook takes its id out of the set)
+    const std::set<uint32_t> left = std::move(cooksLeftBySaves);
+    cooksLeftBySaves.clear();
+    bool cooked = false;
+    for (uint32_t id : left) {
+        const SceneProject* sceneProject = getScene(id);
+        if (sceneProject && !sceneProject->filepath.empty()) {
+            cooked = cookSceneFromItsFile(*sceneProject) || cooked;
+        }
+    }
+    if (cooked) {
+        writeCookedPrefabs();
+        configureGenerator();
+    }
+}
+
+bool editor::Project::cooksFromItsFile(const SceneProject& sceneProject) const {
+    // a loaded scene its file holds: just saved, or not changed since it opened (#1431: the text a
+    // large one's cook made of it was one step of half a second, right after its save). One a
+    // background save left to the pass cooks what that save wrote, not the edits made since
+    return !sceneProject.filepath.empty() &&
+           (!sceneProject.scene || !sceneProject.isModified || cooksLeftBySaves.count(sceneProject.id) != 0);
+}
+
 void editor::Project::readNextCookScene() {
-    // the queue's first closed scene still to cook (a loaded one cooks from memory)
+    // the queue's first scene still to cook from its file (cooksFromItsFile; the others cook from memory)
     for (size_t i = cookPass.next; i < cookPass.queue.size(); i++) {
         const SceneProject* sceneProject = getScene(cookPass.queue[i]);
-        if (!sceneProject || sceneProject->scene || sceneProject->filepath.empty() || hasCookedScene(sceneProject->id)) {
+        if (!sceneProject || !cooksFromItsFile(*sceneProject) || hasCookedScene(sceneProject->id)) {
             continue;
         }
         // (the scene a slice decodes has its read already; a held one waits)
@@ -10037,16 +10114,18 @@ void editor::Project::stepCookPass(double budgetMs) {
 
 bool editor::Project::stepCookSlice(SceneProject& sceneProject, const std::function<bool()>& spent, bool& cooked) {
     cooked = false;
-    // a loaded scene is cooked as a save writes it (writeCookedScene's withAuthoredScene), a closed
-    // one from its file
+    // a loaded scene with unsaved changes is cooked as a save would write it (writeCookedScene's
+    // withAuthoredScene), from its text; a closed one, one its file holds and one a background save
+    // left to the pass, from that file
     const bool loaded = sceneProject.scene != nullptr;
-    cookPass.workThisStep |= loaded ? CookLoaded : CookClosed;
+    const bool authored = !cooksFromItsFile(sceneProject);
+    cookPass.workThisStep |= authored ? CookLoaded : CookClosed;
     fs::path file = sceneProject.filepath;
     if (file.is_relative()) {
         file = getProjectPath() / file;
     }
     // (another scene's, or this one's since it opened or closed)
-    if (cookPass.slice && (cookPass.slice->sceneId != sceneProject.id || cookPass.slice->authored != loaded)) {
+    if (cookPass.slice && (cookPass.slice->sceneId != sceneProject.id || cookPass.slice->authored != authored)) {
         dropCookSlice();
     }
     // what its decode read changed since its last step: a decode now would give a scene half before
@@ -10066,8 +10145,8 @@ bool editor::Project::stepCookSlice(SceneProject& sceneProject, const std::funct
         auto slice = std::make_unique<CookSlice>();
         slice->sceneId = sceneProject.id;
         slice->file = file;
-        slice->authored = loaded;
-        if (!loaded) {
+        slice->authored = authored;
+        if (!authored) {
             readNextCookScene();
             if (!cookPass.read || cookPass.readScene != sceneProject.id || !cookPass.read.isReady()) {
                 return false;
@@ -10077,13 +10156,13 @@ bool editor::Project::stepCookSlice(SceneProject& sceneProject, const std::funct
         }
         cookPass.slice = std::move(slice);
         try {
-            if (loaded) {
+            if (authored) {
                 // as withAuthoredScene makes its copy: its unsaved edits included, through text
                 applyFirstDrawSettings(&sceneProject);
                 cookPass.slice->authoredRoot = YAML::Load(YAML::Dump(Stream::encodeSceneProject(this, &sceneProject)));
             }
             // (a read that failed throws its error here)
-            const YAML::Node& root = loaded ? cookPass.slice->authoredRoot : cookPass.slice->read.get().root;
+            const YAML::Node& root = authored ? cookPass.slice->authoredRoot : cookPass.slice->read.get().root;
             SceneProject identity;
             identity.id = COOK_SLICE_SCENE_ID;
             identity.filepath = sceneProject.filepath;
@@ -10440,6 +10519,15 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
                 prepared->written.error = io::WriteError::WriteTemp;
                 prepared->written.message = e.what();
             }
+            if (prepared->written.ok()) {
+                prepared->sha1 = DocumentFiles::sha1(prepared->text);
+                try {
+                    prepared->references = assetIndex.readFile(prepared->relPath.generic_string(), AssetType::Scene, prepared->guid);
+                } catch (const std::exception&) {
+                    // (read again on the main thread)
+                    prepared->references = AssetIndex::ReadFile();
+                }
+            }
         }
 
         editor::getEditorHost().enqueueMainThreadTask([this, sceneId, prepared, oldFilepath, callback = std::move(callback)]() mutable {
@@ -10448,7 +10536,7 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
                 if (SceneProject* sceneProject = getScene(sceneId)) {
                     success = finishSceneSave(sceneProject, *prepared, nullptr);
                     if (success) {
-                        afterSceneFileWritten(sceneProject, oldFilepath, prepared->fullPath);
+                        afterSceneFileWritten(sceneProject, oldFilepath, prepared->fullPath, false);
                     }
                 } else {
                     reportSceneSaveFailure("The scene saving to \"" + FileUtils::pathToUtf8(prepared->relPath) + "\" was closed before its save ended" +
