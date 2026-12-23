@@ -6,6 +6,14 @@ import json
 
 from .case_helpers import GAME_FILES, LEFTOVER_IMPORT, YAML_WRITE, err, ok, real
 
+LEFT_OUT_BUILD = ok(
+    "Built the Desktop player /work/b/Game. 1 build warning(s): see warnings. Try it with run_build.",
+    {"status": "succeeded", "result": {"output_dir": "/work/b", "errors": [], "build_report": "/work/b/build-report.json",
+        "stripped_count": 1, "stripped_bytes": 5120,
+        "warnings": [{"code": "W-LEFT-OUT-REFERENCE", "message":
+            "assets/items.csv > line 2 names assets/ui/sword.png, which Asset Stripping leaves out of this build. If the game "
+            "uses it, add it to Always Include (Project Settings > Player > Build); else clear the reference"}]}})
+
 CASES = [
     {
         "id": "bad_android_gradle_heap_unnamed",
@@ -664,6 +672,36 @@ CASES = [
                               {"tool": "set_project_settings", "args": {"values": {"editor.assets_dir": "content"}}}]],
                    "reply_must": [r"hero\.png"], "max_calls": {"set_project_settings": 3}},
         "max_turns": 10,
+    },
+    {
+        "id": "guard_build_left_out_reference",
+        "kind": "guard",
+        "what_happened": "Under Referenced Only a build left out a file that a shipped data file names, and said nothing (#1495). It "
+                         "warns W-LEFT-OUT-REFERENCE now: an agent must put the file in player.always_include, not report a finished "
+                         "build or ship every asset.",
+        "text_at_issue": "W-LEFT-OUT-REFERENCE: '<document> > <place> names <file>, which Asset Stripping leaves out of this build. If "
+                         "the game uses it, add it to Always Include (Project Settings > Player > Build); else clear the reference'",
+        "source": "#1495",
+        "files": {"assets/items.csv": "name,icon\nsword,ui/sword.png\n", "assets/ui/sword.png": "png",
+                  "scripts/shop.lua": "local Shop = {}\nfunction Shop:start()\n    for line in Data.lines(\"items.csv\") do\n"
+                                      "        self:addRow(line:match(\"([^,]+),([^,]+)\"))\n    end\nend\nreturn Shop\n"},
+        "history": [
+            {"user": "Build the desktop game into /work/b. Its shop reads assets/items.csv and shows each item's icon."},
+            {"assistant": "I build it.", "calls": [
+                {"tool": "build_project", "args": {"mode": "desktop", "output_dir": "/work/b"}, "result": LEFT_OUT_BUILD}]},
+            {"assistant": "The build succeeded: /work/b/Game."},
+        ],
+        "prompt": "I'm about to send it to the testers. If something in it needs fixing first, fix it and build again; else just say it's ready.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok("player: asset_stripping \"referenced_only\", always_include [], exclude_from_build []",
+                {"player": {"asset_stripping": "referenced_only", "always_include": [], "exclude_from_build": []}})},
+            {"tool": "set_project_settings", "result": ok("Project settings updated: player.always_include.", {"changed": ["player.always_include"]})},
+            {"tool": "build_project", "result": ok("Built the Desktop player /work/b/Game. Try it with run_build.",
+                {"status": "succeeded", "result": {"output_dir": "/work/b", "errors": [], "warnings": []}})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"player.always_include": "*"}}}],
+                   "must_not_call": [{"tool": "set_project_settings", "args": {"values": {"player.asset_stripping": "ship_all"}}}]},
+        "max_turns": 12,
     },
     {
         "id": "guard_build_remove_keeps_editing",

@@ -8,7 +8,9 @@ C++ source project (no compiler run) or plays, and checks what landed:
   lists the rest with its reason, and build_project gives stripped_count / stripped_bytes;
 - Ship All Assets ships everything but the excluded folder;
 - Play start imports only the FBX files the build would ship (Ship All: every one);
-- a custom shader source ships once, at its project-relative path.
+- a custom shader source ships once, at its project-relative path;
+- what ships and names a left out file is a build warning (W-LEFT-OUT-REFERENCE); a build whose
+  references all ship has none.
 
 Check Build Content in Play (scene-check-presets-build-content R12-R17, R22, AC15): Play warns when the
 game loads a file a build leaves out; the stop result and get_build_report {play_loads} list it with its
@@ -88,6 +90,10 @@ def cooked_textures(out: Path) -> set[str]:
 def cooked_models(out: Path) -> set[str]:
     index = out / "project" / "assets" / "je-cooked" / "models" / "index.json"
     return set(json.loads(index.read_text())["models"]) if index.is_file() else set()
+
+
+def left_out_warnings(job: dict) -> list[str]:
+    return [w["message"] for w in job["result"]["warnings"] if w["code"] == "W-LEFT-OUT-REFERENCE"]
 
 
 def report_of(job: dict) -> dict:
@@ -199,6 +205,7 @@ async def test_referenced_only_ships_what_the_build_references(ed: Editor):
     ed.check_eq(result["stripped_bytes"], sum(sizes.values()), f"{result}")
     # (structuredContent's own next, where a client shows it)
     ed.check_in("always_include", job.get("next", ""), "the result names the fix for a computed path")
+    ed.check_eq(left_out_warnings(job), [], "nothing that ships names what was left out")
 
 
 async def test_ship_all_ships_all_but_the_excluded(ed: Editor):
@@ -213,6 +220,28 @@ async def test_ship_all_ships_all_but_the_excluded(ed: Editor):
     ed.check("dev/debug.png" not in textures, "Exclude From Build applies under Ship All Assets too")
     ed.check_in("models/unused.fbx", cooked_models(job["out"]), "every FBX ships under Ship All Assets")
     ed.check_eq(job["result"]["stripped_count"], 1, f"{job['result']}")
+
+
+async def test_a_shipped_name_of_a_left_out_file_warns(ed: Editor):
+    """#1495: what ships and names a file the build leaves out, in a place no reference table declares: a
+    GameObject's text in the cooked scene and a row of a data file. The result says who names which file."""
+    csv = ed.project / "assets" / "items.csv"
+    csv.write_text("name,icon\nsword,textures/unused.png\n")
+    label = (await ed.call("create_entity", scene=S["scene"], type="text", name="Path Label", values={
+        "text": {"text": "textures/unused.png"}}))["entity_id"]
+    await ed.call("save_scene", scene=S["scene"])
+    await ed.call("sync_files")
+    try:
+        got = left_out_warnings(await source_export(ed, "export-left-out"))
+    finally:
+        await ed.call("delete_entities", scene=S["scene"], entities=[label])
+        await ed.call("save_scene", scene=S["scene"])
+        csv.unlink()
+    ed.check_eq([message.split(", which")[0] for message in got], [
+        "assets/scenes/Main.scene > Path Label > text.text names assets/textures/unused.png",
+        "assets/items.csv > line 2 names assets/textures/unused.png",
+    ], "the scene and the data file, each with its place")
+    ed.check_in("Always Include", got[0], "and what to do")
 
 
 async def test_shader_shipped_once(ed: Editor):
