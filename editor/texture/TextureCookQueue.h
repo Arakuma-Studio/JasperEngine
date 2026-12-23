@@ -85,6 +85,10 @@ namespace jasperengine::editor {
     // What a cook of one texture reads: its sidecar settings (inferred when it has none) and its
     // references. Main thread (the index's overlay of unsaved documents).
     bool gatherTextureInputs(Project& project, const std::string& assetPath, TextureCookInputs& out);
+    // What an edit of one texture's stored settings starts from: its section or, with none, the inferred
+    // settings, which an edit of another key must not lose: a section without a type reads as `default`
+    // (#1465). infer = false: the edit brings the type. Main thread
+    YAML::Node importSettingsToEdit(Project& project, const std::string& assetPath, bool infer = true);
     TextureCookRequest makeTextureCookRequest(const TextureCookInputs& inputs, const TextureProjectSettings& project, TextureFamily family);
     // The project's settings with its TextureStrategy (a cook input, R31)
     TextureProjectSettings textureProjectSettingsOf(const Project& project);
