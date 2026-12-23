@@ -16,6 +16,8 @@
 #include "util/EntityPath.h"
 #include "util/EntityPayload.h"
 #include "util/FileUtils.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "vat/VatAppHooks.h"
 #include "window/ProjectWindow.h"
@@ -36,6 +38,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -123,6 +126,21 @@ namespace {
 
     void tooltip(const char* text) {
         ImGui::SetItemTooltip("%s", text);
+    }
+
+    std::string bakerText(const char* format, ...) IM_FMTARGS(1);
+    std::string bakerText(const char* format, ...) {
+        char buffer[512];
+        va_list args;
+        va_start(args, format);
+        std::vsnprintf(buffer, sizeof(buffer), format, args);
+        va_end(args);
+        return buffer;
+    }
+
+    // a value beside its label: 12 ems, or what the panel has left
+    float vatFieldWidth() {
+        return std::min(ImGui::GetFontSize() * 12.0f, ImGui::GetContentRegionAvail().x);
     }
 
     void subtle(const std::string& text) {
@@ -1716,12 +1734,17 @@ void VertexAnimationBakerWindow::drawClips() {
     if (ImGui::SmallButton("None")) setCheckedClips({});
     UIProbe::item("vatbaker.clipsNone");
     const ImGuiTableFlags flags = ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp;
+    // the clip and its checkbox first: a narrow window leaves the figures to the row's tooltip
+    const float room = ImGui::GetContentRegionAvail().x / ImGui::GetFontSize();
+    const bool showFigures = room >= 27.0f;
+    const bool showFps = room >= 18.0f;
+    const auto when = [](bool on) { return on ? 0 : ImGuiTableColumnFlags_Disabled; };
     if (!ImGui::BeginTable("##vat_clips", 5, flags)) return;
     ImGui::TableSetupColumn("Clip", ImGuiTableColumnFlags_WidthStretch, 3.0f);
-    ImGui::TableSetupColumn("Frames", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 3.5f);
-    ImGui::TableSetupColumn("Length", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 4.0f);
-    ImGui::TableSetupColumn("Wrap", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 7.0f);
-    ImGui::TableSetupColumn("FPS", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 4.5f);
+    ImGui::TableSetupColumn("Frames", ImGuiTableColumnFlags_WidthFixed | when(showFigures), ImGui::GetFontSize() * 3.5f);
+    ImGui::TableSetupColumn("Length", ImGuiTableColumnFlags_WidthFixed | when(showFigures), ImGui::GetFontSize() * 4.0f);
+    ImGui::TableSetupColumn("Wrap", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * (showFigures ? 7.5f : 5.5f));
+    ImGui::TableSetupColumn("FPS", ImGuiTableColumnFlags_WidthFixed | when(showFps), ImGui::GetFontSize() * 4.0f);
     ImGui::TableHeadersRow();
     for (size_t i = 0; i < clips.size(); i++) {
         const ClipRow& row = clips[i];
@@ -1729,7 +1752,9 @@ void VertexAnimationBakerWindow::drawClips() {
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
         bool checked = !noneChecked && (spec.clips.empty() || std::find(spec.clips.begin(), spec.clips.end(), row.name) != spec.clips.end());
-        if (ImGui::Checkbox(row.name.c_str(), &checked)) {
+        const float nameRoom = ImGui::GetColumnWidth() - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemInnerSpacing.x;
+        const bool toggled = ImGui::Checkbox((textfit::line(row.name, nameRoom) + "###clip").c_str(), &checked);
+        if (toggled) {
             std::vector<std::string> names;
             for (const ClipRow& other : clips) {
                 const bool on = &other == &row ? checked
@@ -1739,21 +1764,20 @@ void VertexAnimationBakerWindow::drawClips() {
             setCheckedClips(names);
         }
         UIProbe::item("vatbaker.clip." + std::to_string(i));
-        ImGui::SetItemTooltip("%s", row.origin.c_str());
+        const bool nameHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip);
         jasperengine::editor::vat::VatClipOverride* override = findOverride(spec, row.name);
         const ClipWrapMode wrap = override && override->wrap != ClipWrapMode::Default ? override->wrap : row.wrap;
         const float fps = override && override->fps > 0.0f ? override->fps : spec.fps;
         int frames = 1;
         float sampleFps = 0.0f;
         jasperengine::editor::vat::clipFrames(row.length, wrap, fps, frames, sampleFps);
-        ImGui::TableSetColumnIndex(1);
-        ImGui::Text("%d", frames);
-        ImGui::TableSetColumnIndex(2);
-        ImGui::Text("%.2f s", row.length);
+        if (nameHovered) ImGui::SetTooltip("%s\n%d frames, %.2f s\n%s", row.name.c_str(), frames, row.length, row.origin.c_str());
+        if (ImGui::TableSetColumnIndex(1)) ImGui::Text("%d", frames);
+        if (ImGui::TableSetColumnIndex(2)) ImGui::Text("%.2f s", row.length);
         ImGui::TableSetColumnIndex(3);
         ImGui::SetNextItemWidth(-FLT_MIN);
         const std::string wrapPreview = override && override->wrap != ClipWrapMode::Default ? wrapLabel(override->wrap)
-                                                                                            : std::string("Source: ") + wrapLabel(row.wrap);
+                                                                                            : (showFigures ? std::string("Source: ") : std::string()) + wrapLabel(row.wrap);
         if (ImGui::BeginCombo("##wrap", wrapPreview.c_str())) {
             for (ClipWrapMode option : {ClipWrapMode::Default, ClipWrapMode::Loop, ClipWrapMode::Once, ClipWrapMode::PingPong, ClipWrapMode::ClampForever}) {
                 const std::string label = option == ClipWrapMode::Default ? std::string("Source: ") + wrapLabel(row.wrap) : wrapLabel(option);
@@ -1766,20 +1790,20 @@ void VertexAnimationBakerWindow::drawClips() {
             }
             ImGui::EndCombo();
         }
-        ImGui::TableSetColumnIndex(4);
+        ImGui::SetItemTooltip("How the clip ends (Source: as the file says)");
+        const bool fpsShown = ImGui::TableSetColumnIndex(4);
         float clipFps = override ? override->fps : 0.0f;
         ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::InputFloat("##fps", &clipFps, 0.0f, 0.0f, clipFps > 0.0f ? "%.4g" : "bake's")) {
+        if (fpsShown && ImGui::InputFloat("##fps", &clipFps, 0.0f, 0.0f, clipFps > 0.0f ? "%.4g" : "bake's")) {
             overrideRow(spec, row.name).fps = std::clamp(clipFps, 0.0f, 240.0f);
             pruneOverrides(spec);
             markChanged();
         }
-        tooltip("This clip's sample rate (0: the bake's Sample rate)");
+        if (fpsShown) tooltip("This clip's sample rate (0: the bake's Sample rate)");
         if (override && !override->interpolate) {
             ImGui::TableSetColumnIndex(0);
-            ImGui::SameLine();
             ImGui::TextDisabled("(no interpolation)");
-            ImGui::SameLine();
+            textfit::flowNext(textfit::buttonWidth("Interpolate"), ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x);
             if (ImGui::SmallButton("Interpolate")) {
                 override->interpolate = true;
                 pruneOverrides(spec);
@@ -1798,7 +1822,7 @@ void VertexAnimationBakerWindow::drawSettings() {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(text);
         ImGui::SameLine(labelWidth);
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+        ImGui::SetNextItemWidth(vatFieldWidth());
     };
 
     label("Mode");
@@ -1822,7 +1846,9 @@ void VertexAnimationBakerWindow::drawSettings() {
 
     label("Sample rate");
     float fps = spec.fps;
-    if (ImGui::InputFloat("##fps", &fps, 5.0f, 10.0f, "%.4g fps")) {
+    // (no step buttons where they would crush the number)
+    const float fpsStep = vatFieldWidth() >= ImGui::GetFontSize() * 9.0f ? 5.0f : 0.0f;
+    if (ImGui::InputFloat("##fps", &fps, fpsStep, fpsStep * 2.0f, "%.4g fps")) {
         spec.fps = std::clamp(fps, 1.0f, 240.0f);
         markChanged();
     }
@@ -1879,12 +1905,12 @@ void VertexAnimationBakerWindow::drawSockets() {
             break;
         }
         ImGui::SameLine();
-        ImGui::TextUnformatted(spec.sockets[i].c_str());
+        responsive::pathText(spec.sockets[i].c_str());
         ImGui::Unindent(ImGui::GetFontSize() * 7.0f);
         ImGui::PopID();
     }
     ImGui::Indent(ImGui::GetFontSize() * 7.0f);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+    ImGui::SetNextItemWidth(vatFieldWidth());
     if (ImGui::InputTextWithHint("##socket", "node path (Armature/Hips/...)", socketInput, sizeof(socketInput), ImGuiInputTextFlags_EnterReturnsTrue)) {
         const std::string path = trim(socketInput);
         if (!path.empty() && std::find(spec.sockets.begin(), spec.sockets.end(), path) == spec.sockets.end()) {
@@ -1905,10 +1931,11 @@ void VertexAnimationBakerWindow::drawIssues(const std::vector<jasperengine::edit
         if (issue.error) errorText(text);
         else warningText(text);
         ImGui::SetItemTooltip("%s", issue.kind.c_str());
+        responsive::Flow fixes;
         for (size_t f = 0; f < issue.fixes.size(); f++) {
             const jasperengine::editor::vat::VatFix& fix = issue.fixes[f];
-            if (f > 0) ImGui::SameLine();
-            else ImGui::Indent(ImGui::GetFontSize());
+            if (f == 0) ImGui::Indent(ImGui::GetFontSize());
+            fixes.nextSmallButton(fix.label.c_str());
             ImGui::PushID((int)f);
             if (ImGui::SmallButton(fix.label.c_str())) {
                 std::string error;
@@ -1929,22 +1956,23 @@ void VertexAnimationBakerWindow::drawEstimate() {
         char line[256];
         std::snprintf(line, sizeof(line), "%s, %d x %d %s, %s", modeLabel(estimate.mode), estimate.width, estimate.height,
                       jasperengine::editor::vat::textureFormatName(estimate.precision), bytesText(estimate.bytes).c_str());
-        ImGui::TextUnformatted(line);
+        ImGui::TextWrapped("%s", line);
         UIProbe::item("vatbaker.estimate.texture");
-        ImGui::TextDisabled("%s vertices, %s bones, %d samples, %d texel fetches per vertex", thousands((uint64_t)estimate.vertices).c_str(),
-                            thousands((uint64_t)estimate.bones).c_str(), estimate.samples, estimate.fetchesPerVertex);
+        subtle(bakerText("%s vertices, %s bones, %d samples, %d texel fetches per vertex", thousands((uint64_t)estimate.vertices).c_str(),
+                            thousands((uint64_t)estimate.bones).c_str(), estimate.samples, estimate.fetchesPerVertex));
         // the payload against the preset's texels
         const float share = estimate.maxTexels ? (float)((double)estimate.texels / (double)estimate.maxTexels) : 0.0f;
         char overlay[96];
         std::snprintf(overlay, sizeof(overlay), "%s of %s texels (%.0f%%)", thousands(estimate.texels).c_str(),
                       thousands(estimate.maxTexels).c_str(), share * 100.0f);
         if (share > 1.0f) ImGui::PushStyleColor(ImGuiCol_PlotHistogram, Theme::Colors::ErrorText);
+        if (ImGui::CalcTextSize(overlay).x > ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) std::snprintf(overlay, sizeof(overlay), "%.0f%%", share * 100.0f);
         ImGui::ProgressBar(std::min(1.0f, share), ImVec2(-FLT_MIN, 0), overlay);
         if (share > 1.0f) ImGui::PopStyleColor();
-        tooltip("The payload texture against the limit of the preset");
+        tooltip(bakerText("The payload texture against the limit of the preset: %s of %s texels", thousands(estimate.texels).c_str(), thousands(estimate.maxTexels).c_str()).c_str());
         if (estimate.clips.size() > 1 && ImGui::TreeNode("Memory per clip")) {
             for (const jasperengine::editor::vat::VatClipEstimate& clip : estimate.clips) {
-                ImGui::TextDisabled("%s: %d frames at %.4g fps, %s", clip.name.c_str(), clip.frames, clip.fps, bytesText(clip.bytes).c_str());
+                subtle(bakerText("%s: %d frames at %.4g fps, %s", clip.name.c_str(), clip.frames, clip.fps, bytesText(clip.bytes).c_str()));
             }
             ImGui::TreePop();
         }
@@ -1955,9 +1983,9 @@ void VertexAnimationBakerWindow::drawEstimate() {
         const jasperengine::editor::vat::VatReport& report = result->report;
         ImGui::Spacing();
         ImGui::TextUnformatted(isStale() ? "Last bake (other settings):" : "Measured by the bake:");
-        ImGui::TextDisabled("%s, %d x %d %s, %s; error max %.3g mm, mean %.3g mm (tolerance %.3g mm)", modeLabel(report.mode), report.width,
+        subtle(bakerText("%s, %d x %d %s, %s; error max %.3g mm, mean %.3g mm (tolerance %.3g mm)", modeLabel(report.mode), report.width,
                             report.height, jasperengine::editor::vat::textureFormatName(report.precision), bytesText(report.bytes).c_str(), report.maxErrorMm,
-                            report.meanErrorMm, report.toleranceMm);
+                            report.meanErrorMm, report.toleranceMm));
         std::vector<jasperengine::editor::vat::VatIssue> warnings;
         for (const jasperengine::editor::vat::VatIssue& warning : report.warnings) {
             // the check's own rows are listed above
@@ -1980,7 +2008,7 @@ void VertexAnimationBakerWindow::drawPreview() {
     const VatData& data = mode == Mode::Import ? importResult->data : run->result()->data;
     if (data.clips.empty()) return;
     // clip, play / pause, scrub
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
+    ImGui::SetNextItemWidth(std::min(ImGui::GetFontSize() * 9.0f, ImGui::GetContentRegionAvail().x * 0.4f));
     if (ImGui::BeginCombo("##preview_clip", data.clips[(size_t)previewClip].name.c_str())) {
         for (size_t i = 0; i < data.clips.size(); i++) {
             if (ImGui::Selectable(data.clips[i].name.c_str(), (int)i == previewClip)) {
@@ -2017,14 +2045,16 @@ void VertexAnimationBakerWindow::drawPreview() {
 
     // the two views
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    const float width = std::max(32.0f, (ImGui::GetContentRegionAvail().x - spacing) * 0.5f);
-    const float height = std::min(width, ImGui::GetFontSize() * 18.0f);
+    // side by side to compare, one over the other where each would be a stamp
+    const bool stacked = ImGui::GetContentRegionAvail().x < ImGui::GetFontSize() * 24.0f;
+    const float width = std::max(32.0f, stacked ? ImGui::GetContentRegionAvail().x : (ImGui::GetContentRegionAvail().x - spacing) * 0.5f);
+    const float height = std::min(width, ImGui::GetFontSize() * (stacked ? 14.0f : 18.0f));
     const ImVec2 scale = ImGui::GetIO().DisplayFramebufferScale;
     const ImVec2 size(width, height);
     VatPreviewView* views[2] = {sourceView.get(), vatView.get()};
     const char* titles[2] = {"Source", "Vertex Animation (GPU)"};
     for (int v = 0; v < 2; v++) {
-        if (v == 1) ImGui::SameLine();
+        if (v == 1 && !stacked) ImGui::SameLine();
         ImGui::BeginGroup();
         ImGui::TextDisabled("%s", titles[v]);
         VatPreviewView* view = views[v];
@@ -2068,7 +2098,7 @@ void VertexAnimationBakerWindow::drawOutput() {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Place");
     ImGui::SameLine(ImGui::GetFontSize() * 7.0f);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+    ImGui::SetNextItemWidth(vatFieldWidth());
     if (ImGui::BeginCombo("##place", labels[(int)place])) {
         for (int i = 0; i < 4; i++) {
             const bool replaceInvalid = i == (int)jasperengine::editor::vat::VatPlace::Replace && (importing || !isGameObjectSource(spec.source));
@@ -2112,11 +2142,11 @@ void VertexAnimationBakerWindow::drawImportSettings() {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(text);
         ImGui::SameLine(labelWidth);
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+        ImGui::SetNextItemWidth(vatFieldWidth());
     };
     label("Clip name");
     std::string clipName = importSpec.clipName;
-    if (inputString("##clip", detection.assetName.c_str(), clipName, ImGui::GetFontSize() * 12.0f)) importSpec.clipName = clipName;
+    if (inputString("##clip", detection.assetName.c_str(), clipName, vatFieldWidth())) importSpec.clipName = clipName;
     label("FPS");
     float fps = importSpec.fps;
     const std::string fpsHint = detection.fps > 0.0f ? "export's (" + number(detection.fps) + ")" : std::string("required");
@@ -2169,9 +2199,9 @@ void VertexAnimationBakerWindow::drawImportReport() {
         return;
     }
     const jasperengine::editor::vat::VatImportReport& report = importResult->report;
-    ImGui::TextDisabled("%s, %d x %d %s, %s; %d frames (%d exported x %d), %d vertices, %d bones", modeLabel(report.mode), report.width,
+    subtle(bakerText("%s, %d x %d %s, %s; %d frames (%d exported x %d), %d vertices, %d bones", modeLabel(report.mode), report.width,
                         report.height, jasperengine::editor::vat::textureFormatName(report.precision), bytesText(report.bytes).c_str(), report.frames,
-                        report.sourceFrames, report.upsample, report.vertices, report.bones);
+                        report.sourceFrames, report.upsample, report.vertices, report.bones));
     if (!report.modeReason.empty()) subtle(report.modeReason);
     drawIssues(report.warnings, "import");
 }

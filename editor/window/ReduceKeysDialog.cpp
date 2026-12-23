@@ -14,6 +14,8 @@
 #include "animation/ModelSubClips.h"
 #include "command/type/ClipSceneActions.h"
 #include "util/FileUtils.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "window/EditorModal.h"
 
@@ -193,8 +195,11 @@ void ReduceKeysDialog::draw(Project* project){
         ImGui::OpenPopup("Reduce Keys###ReduceKeys");
     }
     if (!EditorModal::begin("Reduce Keys###ReduceKeys", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    ImGui::TextUnformatted(s.reference.c_str());
-    ImGui::TextColored(Theme::Colors::SubtleText, "Removes keys a skeleton does not need, and measures what that does. The gain\n"
+    // 27 ems of content (with the fields' labels), or the screen's room
+    const float content = std::min(responsive::em(29.0f), ImGui::GetMainViewport()->WorkSize.x - responsive::em(3.0f));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + content);
+    responsive::pathText(s.reference.c_str(), content);
+    ImGui::TextColored(Theme::Colors::SubtleText, "Removes keys a skeleton does not need, and measures what that does. The gain "
                        "is often small, and it can be none: read the numbers before you write.");
 
     const bool written = !s.writtenTo.empty();
@@ -203,13 +208,13 @@ void ReduceKeysDialog::draw(Project* project){
         s.changedAt = std::chrono::steady_clock::now();
     };
     ImGui::BeginDisabled(written);
-    ImGui::SetNextItemWidth(Theme::dpi(160.0f));
+    ImGui::SetNextItemWidth(std::min(Theme::dpi(160.0f), content * 0.45f));
     if (EditorModal::field("tolerance_mm", s.toleranceMm)) changed();
     if (ImGui::DragFloat("Error Tolerance##reduce_tolerance", &s.toleranceMm, 0.02f, 0.01f, 100.0f, "%.2f mm", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic)){
         changed();
     }
     ImGui::SetItemTooltip("The most any joint, or a point at Skin Distance from it, may end up from where it was, measured through the runtime sampler");
-    ImGui::SetNextItemWidth(Theme::dpi(160.0f));
+    ImGui::SetNextItemWidth(std::min(Theme::dpi(160.0f), content * 0.45f));
     if (EditorModal::field("skin_distance_mm", s.skinDistanceMm)) changed();
     if (ImGui::DragFloat("Skin Distance##reduce_skin", &s.skinDistanceMm, 1.0f, (float)anim::kClipReductionSkinFloorMm, 1000.0f, "%.0f mm", ImGuiSliderFlags_AlwaysClamp)){
         changed();
@@ -233,8 +238,9 @@ void ReduceKeysDialog::draw(Project* project){
     if (!problem.empty()) ImGui::TextColored(Theme::Colors::ErrorText, "%s", problem.c_str());
 
     if (ImGui::BeginTable("reduce_numbers", 2, ImGuiTableFlags_BordersInnerV)){
-        ImGui::TableSetupColumn("##label", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(120.0f));
-        ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(280.0f));
+        const float labels = std::min(Theme::dpi(120.0f), content * 0.36f);
+        ImGui::TableSetupColumn("##label", ImGuiTableColumnFlags_WidthFixed, labels);
+        ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthFixed, content - labels - 4.0f * ImGui::GetStyle().CellPadding.x);
         if (ready){
             const anim::ClipOptimizeResult& r = run->result;
             row("bytes_before", anim::formatClipField("bytes_before", (double)r.before.runtimeBytes) + " -> " + anim::formatClipField("bytes_after", (double)r.after.runtimeBytes), "reduce_memory");
@@ -269,7 +275,7 @@ void ReduceKeysDialog::draw(Project* project){
     ImGui::Separator();
     ImGui::BeginDisabled(written);
     ImGui::BeginDisabled(s.replace);
-    ImGui::SetNextItemWidth(Theme::dpi(360.0f));
+    ImGui::SetNextItemWidth(content - ImGui::GetStyle().ItemInnerSpacing.x - ImGui::CalcTextSize("Output").x);
     EditorModal::pathField("output", s.output, sizeof(s.output));
     ImGui::InputText("Output##reduce_output", s.output, sizeof(s.output));
     ImGui::SetItemTooltip("The new .anim (project-relative). A model file is never changed");
@@ -282,7 +288,7 @@ void ReduceKeysDialog::draw(Project* project){
     ImGui::EndDisabled();
     std::error_code ec;
     if (!s.replace && fs::exists(project->getProjectPath() / FileUtils::pathFromUtf8(s.output), ec)){
-        ImGui::SameLine();
+        textfit::flowNext(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Overwrite").x, ImGui::GetCursorScreenPos().x + content);
         EditorModal::checkbox("Overwrite##reduce_overwrite", "overwrite", &s.overwrite);
     }
     ImGui::EndDisabled();
@@ -323,6 +329,7 @@ void ReduceKeysDialog::draw(Project* project){
         ImGui::EndDisabled();
         ImGui::SameLine();
     }
+    ImGui::PopTextWrapPos();
     if (EditorModal::button(written ? "Close##reduce_close" : "Cancel##reduce_close", "cancel")){
         if (s.run) s.run->cancel = true;
         ImGui::CloseCurrentPopup();

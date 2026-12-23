@@ -15,6 +15,7 @@
 #include "imgui.h"
 #include "pose/PoseDofs.h"
 #include "pose/PoseRig.h"
+#include "util/Responsive.h"
 
 #include <algorithm>
 #include <cmath>
@@ -52,10 +53,21 @@ namespace jasperengine::editor::clipui{
         m.indent = 14.0f * s;
         m.keyRadius = 6.0f * s;
         m.timePad = 12.0f * s;
-        m.keyHit = 7.5f * s;
+        m.keyHit = 10.0f * s;
         m.playheadHalf = 5.0f * s;
         m.eventWidth = 8.0f * s;
         return m;
+    }
+
+    // a popup's list, `width` x `height` unscaled, inside the screen with the popup's other rows
+    inline ImVec2 popupList(float width, float height){
+        const ImVec2 screen = ImGui::GetMainViewport()->WorkSize;
+        return ImVec2(std::min(Theme::dpi(width), screen.x - responsive::em(3.0f)), std::min(Theme::dpi(height), screen.y - responsive::em(12.0f)));
+    }
+
+    // a Selectable that ends at the edge of a list without padding (it draws half a spacing past its size)
+    inline ImVec2 rowSize(){
+        return ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 0.5f), 0.0f);
     }
 
     inline ImU32 color(const ImVec4& c, float alpha = -1.0f){

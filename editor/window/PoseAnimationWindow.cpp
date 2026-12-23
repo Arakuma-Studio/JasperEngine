@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "PoseAnimationWindow.h"
+#include "animation/ClipEditorUtil.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "App.h"
 #include "widget/CanvasNavigation.h"
 
@@ -88,10 +91,15 @@ namespace {
         return std::min(ImGui::GetContentRegionAvail().x, editor::Theme::dpi(MAX_FIELD_WIDTH));
     }
 
+    // the label column: 110 px, or less of a narrow panel so the fields keep the larger part
+    float poseLabelColumn(){
+        return std::min(editor::Theme::dpi(110.0f), std::floor(ImGui::GetContentRegionAvail().x * 0.42f));
+    }
+
     // a label column then the widget, the Inspector way
     void fieldLabel(const char* label, float labelWidth){
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
+        editor::textfit::text(label, labelWidth - ImGui::GetStyle().ItemInnerSpacing.x);
         ImGui::SameLine(labelWidth);
         ImGui::SetNextItemWidth(fieldWidth());
     }
@@ -932,7 +940,7 @@ void editor::PoseAnimationWindow::show(){
         ImGui::SetNextWindowFocus();
         focusRequested = false;
     }
-    ImGui::SetNextWindowSizeConstraints(ImVec2(Theme::dpi(320.0f), Theme::dpi(200.0f)), ImVec2(FLT_MAX, FLT_MAX));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(Theme::dpi(240.0f), Theme::dpi(200.0f)), ImVec2(FLT_MAX, FLT_MAX));
     // a floating (undocked) window starts big enough for the strip, the timing bar and a tab
     ImGui::SetNextWindowSize(ImVec2(Theme::dpi(940.0f), Theme::dpi(640.0f)), ImGuiCond_FirstUseEver);
     bool open = windowOpen;
@@ -994,9 +1002,10 @@ void editor::PoseAnimationWindow::drawBody(){
     const float timing = line + Theme::dpi(TIMING_HEIGHT) + style.ItemSpacing.y;
     const float globalBar = session.globalEditActive() ? line + Theme::dpi(8.0f) : 0.0f;
     const float stackNeeds = line * 3 + globalBar + cardChrome + Theme::dpi(THUMB_HEIGHT) + stripChrome + timing + Theme::dpi(220.0f);
-    compactLayout = avail.x >= Theme::dpi(1050.0f) && avail.y < stackNeeds;
+    compactLayout = avail.x >= Theme::dpi(760.0f) && avail.y < stackNeeds;
     if (!compactLayout){
-        thumbHeight = THUMB_HEIGHT;
+        // a short panel: smaller thumbnails before the window scrolls
+        thumbHeight = std::clamp(THUMB_HEIGHT - (stackNeeds - avail.y) / Theme::dpi(1.0f), 64.0f, THUMB_HEIGHT);
         drawTransport();
         drawGlobalEditBar();
         drawStrip();
@@ -1005,9 +1014,10 @@ void editor::PoseAnimationWindow::drawBody(){
         return;
     }
     float left = std::max(Theme::dpi(560.0f), avail.x * 0.6f);
-    if (avail.x - left - style.ItemSpacing.x < Theme::dpi(340.0f)) left = avail.x - Theme::dpi(340.0f) - style.ItemSpacing.x;
-    // two transport rows (the second has Bake, the status line and Global Edit)
-    const float forThumb = avail.y - line * 2 - globalBar - cardChrome - stripChrome - timing - Theme::dpi(6.0f);
+    if (avail.x - left - style.ItemSpacing.x < Theme::dpi(320.0f)) left = avail.x - Theme::dpi(320.0f) - style.ItemSpacing.x;
+    // two transport rows (the second has Bake, the status line and Global Edit); a narrow column has
+    // the scrub on a row of its own
+    const float forThumb = avail.y - line * (left < Theme::dpi(560.0f) ? 3.0f : 2.0f) - globalBar - cardChrome - stripChrome - timing - Theme::dpi(6.0f);
     thumbHeight = std::clamp(forThumb / Theme::dpi(1.0f), 64.0f, THUMB_HEIGHT);
     ImGui::BeginChild("##PoseLeft", ImVec2(left, avail.y));
     drawTransport();
@@ -1030,7 +1040,9 @@ void editor::PoseAnimationWindow::drawSetupRow(){
     ImGui::SameLine();
     // the chip wraps to its own line in a narrow window
     if (ImGui::GetContentRegionAvail().x < Theme::dpi(230.0f)) ImGui::NewLine();
+    ImGui::BeginGroup();
     drawRigChip();
+    ImGui::EndGroup();
     if (wide) ImGui::SameLine(0.0f, Theme::dpi(24.0f));
     drawAnimationField(wide);
 }
@@ -1040,10 +1052,12 @@ void editor::PoseAnimationWindow::drawCharacterField(){
     ImGui::TextUnformatted("Character");
     ImGui::SameLine(Theme::dpi(78.0f));
     const std::string name = characterName();
-    const float buttonWidth = ImGui::CalcTextSize(ICON_FA_CROSSHAIRS " Use Selection").x + ImGui::GetStyle().FramePadding.x * 2 +
-                              ImGui::GetStyle().ItemSpacing.x;
+    const bool narrow = ImGui::GetContentRegionAvail().x < Theme::dpi(230.0f);
+    const char* useLabel = narrow ? ICON_FA_CROSSHAIRS "##PoseUseSelection" : ICON_FA_CROSSHAIRS " Use Selection";
+    const float buttonWidth = textfit::buttonWidth(useLabel) + ImGui::GetStyle().ItemSpacing.x;
     const float width = std::clamp(ImGui::GetContentRegionAvail().x - buttonWidth, Theme::dpi(60.0f), Theme::dpi(220.0f));
-    const std::string label = (name.empty() ? std::string("None (Model)") : std::string(ICON_FA_PERSON " ") + name) + "###PoseCharacter";
+    const std::string label = textfit::line(name.empty() ? std::string("None (Model)") : std::string(ICON_FA_PERSON " ") + name,
+                                            width - ImGui::GetStyle().FramePadding.x * 2) + "###PoseCharacter";
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
     if (ImGui::Button(label.c_str(), ImVec2(width, 0)) && session.bound()){
         // select the character in the Hierarchy, as an object field pings its target
@@ -1063,9 +1077,9 @@ void editor::PoseAnimationWindow::drawCharacterField(){
         }
         ImGui::EndDragDropTarget();
     }
-    ImGui::SetItemTooltip("The scene Model GameObject to pose (drag one from the Hierarchy).\nClick to select it.");
+    ImGui::SetItemTooltip("%s%sThe scene Model GameObject to pose (drag one from the Hierarchy).\nClick to select it.", name.c_str(), name.empty() ? "" : "\n");
     ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_CROSSHAIRS " Use Selection")){
+    if (ImGui::Button(useLabel)){
         useSelection();
     }
     ImGui::SetItemTooltip("Pose the GameObject selected in the Hierarchy or the Scene view");
@@ -1089,6 +1103,8 @@ void editor::PoseAnimationWindow::drawRigChip(){
         status.warning = true;
         status.tooltip = candidateError;
     }
+    responsive::Flow row;
+    row.nextText((ICON_FA_TRIANGLE_EXCLAMATION " " + status.text).c_str());
     ImGui::AlignTextToFramePadding();
     if (status.warning){
         ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " %s", status.text.c_str());
@@ -1097,12 +1113,12 @@ void editor::PoseAnimationWindow::drawRigChip(){
     }
     ImGui::SetItemTooltip("%s", status.tooltip.c_str());
     if (info){
-        ImGui::SameLine();
+        row.nextSmallButton("Map Bones...");
         if (ImGui::SmallButton("Map Bones...")){
             openMappingPopup(session.bound() ? session.sceneId() : candidateScene, session.bound() ? session.model() : candidateEntity);
         }
         ImGui::SetItemTooltip("Choose which skeleton bone drives each humanoid slot (writes the model's .humanoid file)");
-        ImGui::SameLine();
+        row.nextSmallButton("Avatar...");
         if (ImGui::SmallButton("Avatar...")){
             Backend::getApp().openAvatarWindow(session.bound() ? session.sceneId() : candidateScene, session.bound() ? session.model() : candidateEntity);
         }
@@ -1118,10 +1134,12 @@ void editor::PoseAnimationWindow::drawAnimationField(bool inlineRow){
     const auto& doc = session.document();
     std::string label = doc ? std::string(ICON_FA_PERSON " ") + editor::FileUtils::pathToUtf8(editor::FileUtils::pathFromUtf8(doc->path()).filename()) : std::string("None (Pose Animation)");
     if (doc && !doc->exists()) label += " (deleted)";
-    label += "###PoseAnimationAsset";
-    const float buttons = ImGui::CalcTextSize(ICON_FA_FILE_CIRCLE_PLUS " New" ICON_FA_FOLDER_OPEN " Open").x +
-                          ImGui::GetStyle().FramePadding.x * 4 + ImGui::GetStyle().ItemSpacing.x * 2;
+    const bool narrow = ImGui::GetContentRegionAvail().x < Theme::dpi(230.0f);
+    const char* newLabel = narrow ? ICON_FA_FILE_CIRCLE_PLUS "##PoseNew" : ICON_FA_FILE_CIRCLE_PLUS " New";
+    const char* openLabel = narrow ? ICON_FA_FOLDER_OPEN "##PoseOpen" : ICON_FA_FOLDER_OPEN " Open";
+    const float buttons = textfit::buttonWidth(newLabel) + textfit::buttonWidth(openLabel) + ImGui::GetStyle().ItemSpacing.x * 2;
     const float width = std::clamp(ImGui::GetContentRegionAvail().x - buttons, Theme::dpi(60.0f), Theme::dpi(220.0f));
+    label = responsive::middle(label, width - ImGui::GetStyle().FramePadding.x * 2) + "###PoseAnimationAsset";
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
     ImGui::Button(label.c_str(), ImVec2(width, 0));
     ImGui::PopStyleVar();
@@ -1142,14 +1160,14 @@ void editor::PoseAnimationWindow::drawAnimationField(bool inlineRow){
     else ImGui::SetItemTooltip("The .poseanim asset to edit (drag one from the Project window)");
     ImGui::SameLine();
     ImGui::BeginDisabled(!session.bound());
-    if (ImGui::Button(ICON_FA_FILE_CIRCLE_PLUS " New")){
+    if (ImGui::Button(newLabel)){
         std::string error;
         if (!createAnimation(&error)) setStatus(error, true);
     }
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("A new pose animation next to the character's model file: one neutral pose, Snappy feel");
     ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_FOLDER_OPEN " Open")){
+    if (ImGui::Button(openLabel)){
         openPopupRequested = true;
     }
     ImGui::SetItemTooltip("Open a .poseanim of the project");
@@ -1204,6 +1222,7 @@ bool editor::PoseAnimationWindow::drawEmptyState(){
     }else if (emptyState == "not_humanoid"){
         if (candidateInfo && centredButton("Map Bones...", width)) openMappingPopup(candidateScene, candidateEntity);
     }else if (emptyState == "no_animation"){
+        const float width = std::min(Theme::dpi(150.0f), (avail.x - ImGui::GetStyle().ItemSpacing.x) * 0.5f);
         const float pair = width * 2 + ImGui::GetStyle().ItemSpacing.x;
         ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), (avail.x - pair) * 0.5f + ImGui::GetStyle().WindowPadding.x));
         if (ImGui::Button(ICON_FA_FILE_CIRCLE_PLUS " New", ImVec2(width, 0))){
@@ -1271,9 +1290,11 @@ void editor::PoseAnimationWindow::drawTransport(){
     }
     ImGui::SetItemTooltip("Scrub the preview (, and . step one frame)");
     if (!narrow) ImGui::SameLine();
+    responsive::Flow row;
+    row.next(narrow ? ImGui::CalcTextSize(label.c_str()).x : labelWidth);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(label.c_str());
-    ImGui::SameLine();
+    row.nextCheckbox("Loop");
 
     bool loop = animation->settings.loop;
     if (ImGui::Checkbox("Loop", &loop)){
@@ -1282,7 +1303,7 @@ void editor::PoseAnimationWindow::drawTransport(){
         commit(edited, "Loop");
     }
     ImGui::SetItemTooltip("Loop back to the first pose (off: one-shot, the preview replays after a pause)");
-    ImGui::SameLine();
+    row.next(Theme::dpi(66.0f));
     static const int rates[] = {24, 30, 60};
     std::string rateLabel = std::to_string(animation->settings.frameRate) + " fps";
     ImGui::SetNextItemWidth(Theme::dpi(66.0f));
@@ -1348,7 +1369,7 @@ void editor::PoseAnimationWindow::drawTransport(){
     ImGui::SameLine();
     char nameBuffer[128];
     std::snprintf(nameBuffer, sizeof(nameBuffer), "%s", bakeName.c_str());
-    ImGui::SetNextItemWidth(Theme::dpi(140.0f));
+    ImGui::SetNextItemWidth(std::min(Theme::dpi(140.0f), ImGui::GetContentRegionAvail().x));
     if (ImGui::InputTextWithHint("##PoseBakeName", "animation name", nameBuffer, sizeof(nameBuffer))){
         bakeName = nameBuffer;
     }
@@ -1405,26 +1426,29 @@ void editor::PoseAnimationWindow::drawGlobalEditBar(){
 
     const ImVec2 start = ImGui::GetCursorScreenPos();
     const float width = ImGui::GetContentRegionAvail().x;
-    const float height = ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.y * 2;
+    const float buttons = textfit::buttonWidth("Apply to All") + textfit::buttonWidth("Apply to Selected") + textfit::buttonWidth("Cancel") +
+                          ImGui::GetStyle().ItemSpacing.x * 2 + Theme::dpi(8.0f);
+    // the message beside the buttons, or over them in a narrow column
+    const bool twoRows = width - buttons < Theme::dpi(150.0f);
+    const float height = ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.y * 2 + (twoRows ? ImGui::GetFrameHeightWithSpacing() : 0.0f);
     ImDrawList* draw = ImGui::GetWindowDrawList();
     draw->AddRectFilled(start, ImVec2(start.x + width, start.y + height), color(GLOBAL_EDIT_ORANGE, 0.16f), 3.0f);
     draw->AddRect(start, ImVec2(start.x + width, start.y + height), color(GLOBAL_EDIT_ORANGE), 3.0f);
     ImGui::SetCursorScreenPos(ImVec2(start.x + ImGui::GetStyle().FramePadding.x, start.y + ImGui::GetStyle().FramePadding.y));
     const int changed = session.globalEditChangedSlots();
-    const float buttons = ImGui::CalcTextSize("Apply to AllApply to SelectedCancel").x + ImGui::GetStyle().FramePadding.x * 6 +
-                          ImGui::GetStyle().ItemSpacing.x * 2 + Theme::dpi(8.0f);
     ImGui::AlignTextToFramePadding();
-    {
-        // the message gives way to the buttons in a narrow column
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        const float room = std::max(0.0f, width - buttons - ImGui::GetStyle().FramePadding.x * 2);
-        ImGui::PushClipRect(at, ImVec2(at.x + room, at.y + ImGui::GetFrameHeight()), true);
-        ImGui::TextColored(GLOBAL_EDIT_ORANGE, "%s", changed == 0 ? "Global Edit: nothing changed yet. Change this pose, then apply the change to other poses."
-                                                                 : "Global Edit: change this pose, then apply the same change to other poses");
-        ImGui::PopClipRect();
+    const float inset = ImGui::GetStyle().FramePadding.x;
+    const char* message = changed == 0 ? "Global Edit: nothing changed yet. Change this pose, then apply the change to other poses."
+                                       : "Global Edit: change this pose, then apply the same change to other poses";
+    ImGui::PushStyleColor(ImGuiCol_Text, GLOBAL_EDIT_ORANGE);
+    textfit::text(message, std::max(1.0f, width - (twoRows ? 0.0f : buttons) - inset * 2));
+    ImGui::PopStyleColor();
+    if (twoRows){
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + inset);
+    }else{
+        ImGui::SameLine();
+        rightAlign(buttons);
     }
-    ImGui::SameLine();
-    rightAlign(buttons);
     ImGui::BeginDisabled(changed == 0);
     if (ImGui::Button("Apply to All")){
         if (!session.applyGlobalEdit({})) setStatus("Global Edit: nothing to apply", true);
@@ -1650,14 +1674,7 @@ void editor::PoseAnimationWindow::drawCard(int index, const ImVec2& pos, float c
     const float textX = pos.x + Theme::dpi(7.0f);
     const float maxText = cardWidth - Theme::dpi(14.0f);
     std::string name = key.name.empty() ? std::string("(unnamed)") : key.name;
-    while (name.size() > 1 && ImGui::CalcTextSize(name.c_str()).x > maxText){
-        name.pop_back();
-        while (!name.empty() && (static_cast<unsigned char>(name.back()) & 0xC0) == 0x80) name.pop_back();   // whole UTF-8 characters
-        if (ImGui::CalcTextSize((name + "..").c_str()).x <= maxText){
-            name += "..";
-            break;
-        }
-    }
+    name = textfit::line(name, maxText);
     const float nameY = thumbMax.y + Theme::dpi(3.0f);
     draw->AddText(ImVec2(textX, nameY), color(ImGui::GetStyle().Colors[ImGuiCol_Text]), name.c_str());
     const std::string hold = poseui::holdLabel(key.hold);
@@ -1903,8 +1920,10 @@ void editor::PoseAnimationWindow::drawTimingBar(){
     ImGui::TextColored(Theme::Colors::SubtleText, "TIMING");
     ImGui::SameLine();
     ImGui::TextColored(Theme::Colors::SubtleText, "%s", fixed(layout.length, 2).append(" s").c_str());
-    ImGui::SameLine();
-    const float buttons = ImGui::CalcTextSize("Auto TimingReset Custom").x + ImGui::GetStyle().FramePadding.x * 4 + ImGui::GetStyle().ItemSpacing.x;
+    // the two buttons at the right end of the line, or on one of their own
+    const float buttons = textfit::buttonWidth("Auto Timing") + textfit::buttonWidth("Reset Custom") + ImGui::GetStyle().ItemSpacing.x;
+    const float after = ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x;
+    if (ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x - after >= buttons) ImGui::SameLine();
     rightAlign(buttons);
     if (ImGui::Button("Auto Timing")) actionAutoTiming();
     ImGui::SetItemTooltip("Holds and snaps from how much each pose moves, keeping the length");
@@ -2060,7 +2079,13 @@ void editor::PoseAnimationWindow::drawTimingBar(){
 // ---- tabs ----
 
 void editor::PoseAnimationWindow::drawTabs(){
-    if (!ImGui::BeginTabBar("##PoseTabs")) return;
+    if (!ImGui::BeginTabBar("##PoseTabs", ImGuiTabBarFlags_FittingPolicyScroll)) return;
+    // stacked in a short panel the window scrolls down to a body tall enough to use
+    const float least = compactLayout ? 0.0f : Theme::dpi(180.0f);
+    auto body = [least](const char* id){
+        const ImVec2 room = ImGui::GetContentRegionAvail();
+        ImGui::BeginChild(id, ImVec2(0.0f, room.y < least ? least : 0.0f));
+    };
     auto tabFlags = [this](const char* name){
         if (requestedTab == name){
             requestedTab.clear();
@@ -2070,21 +2095,21 @@ void editor::PoseAnimationWindow::drawTabs(){
     };
     if (ImGui::BeginTabItem("Pose", nullptr, tabFlags("Pose"))){
         activeTab = "Pose";
-        ImGui::BeginChild("##PoseTabBody");
+        body("##PoseTabBody");
         drawPoseTab();
         ImGui::EndChild();
         ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("Feel", nullptr, tabFlags("Feel"))){
         activeTab = "Feel";
-        ImGui::BeginChild("##FeelTabBody");
+        body("##FeelTabBody");
         drawFeelTab();
         ImGui::EndChild();
         ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("Humanize", nullptr, tabFlags("Humanize"))){
         activeTab = "Humanize";
-        ImGui::BeginChild("##HumanizeTabBody");
+        body("##HumanizeTabBody");
         drawHumanizeTab();
         ImGui::EndChild();
         ImGui::EndTabItem();
@@ -2092,7 +2117,7 @@ void editor::PoseAnimationWindow::drawTabs(){
     for (const Tab& tab : extraTabs()){
         if (ImGui::BeginTabItem(tab.name.c_str(), nullptr, tabFlags(tab.name.c_str()))){
             activeTab = tab.name;
-            ImGui::BeginChild((std::string("##TabBody") + tab.name).c_str());
+            body((std::string("##TabBody") + tab.name).c_str());
             if (tab.draw) tab.draw(*this);
             ImGui::EndChild();
             ImGui::EndTabItem();
@@ -2136,7 +2161,7 @@ void editor::PoseAnimationWindow::drawPoseTab(){
     }
     const std::vector<int> sel = selection();
     const pose::PoseKey& key = animation->poses[primary];
-    const float labelWidth = Theme::dpi(110.0f);
+    const float labelWidth = poseLabelColumn();
     const bool multi = sel.size() > 1;
     if (multi){
         ImGui::TextColored(Theme::Colors::SubtleText, "%d poses selected: edits apply to all", static_cast<int>(sel.size()));
@@ -2198,7 +2223,10 @@ void editor::PoseAnimationWindow::drawPoseTab(){
     fieldLabel("Offset", labelWidth);
     poseui::MixedValue offsetLeft = poseui::mixedValue(*animation, sel, [](const pose::PoseKey& k){ return k.body.offset.x; });
     poseui::MixedValue offsetForward = poseui::mixedValue(*animation, sel, [](const pose::PoseKey& k){ return k.body.offset.z; });
-    const float half = (fieldWidth() - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+    // two fields on the line, or one under the other where their words would be cut
+    const float pair = (fieldWidth() - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+    const bool stacked = pair < ImGui::CalcTextSize("forward -0.000").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    const float half = stacked ? fieldWidth() : pair;
     float leftValue = offsetLeft.value;
     ImGui::SetNextItemWidth(half);
     if (mixedSlider("##PoseOffsetLeft", leftValue, offsetLeft.mixed, pose::ranges::OFFSET_MIN, pose::ranges::OFFSET_MAX, "left %.3f", true, 0.002f)){
@@ -2208,7 +2236,8 @@ void editor::PoseAnimationWindow::drawPoseTab(){
     }
     finishWidgetEdit();
     ImGui::SetItemTooltip("Hips offset towards the character's left (humanScale units)");
-    ImGui::SameLine();
+    if (stacked) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + labelWidth);
+    else ImGui::SameLine();
     float forwardValue = offsetForward.value;
     ImGui::SetNextItemWidth(half);
     if (mixedSlider("##PoseOffsetForward", forwardValue, offsetForward.mixed, pose::ranges::OFFSET_MIN, pose::ranges::OFFSET_MAX, "forward %.3f", true, 0.002f)){
@@ -2287,21 +2316,23 @@ void editor::PoseAnimationWindow::drawPoseTab(){
 
     // tools
     ImGui::Spacing();
+    responsive::Flow tools;
+    tools.nextButton("Mirror");
     if (ImGui::Button("Mirror")) actionMirror();
     ImGui::SetItemTooltip("Swap left and right (M)");
-    ImGui::SameLine();
+    tools.nextButton("Reset to Neutral");
     if (ImGui::Button("Reset to Neutral")) actionResetNeutral();
     ImGui::SetItemTooltip("Every joint angle to 0: the neutral standing pose");
-    ImGui::SameLine();
+    tools.nextButton("Ground");
     if (ImGui::Button("Ground")) actionGround();
     ImGui::SetItemTooltip("Put the pose on the floor (G)");
-    ImGui::SameLine();
+    tools.nextButton("Center");
     if (ImGui::Button("Center")) actionCenter();
     ImGui::SetItemTooltip("Hips offset back to 0");
-    ImGui::SameLine();
+    tools.nextButton(ICON_FA_COPY);
     if (ImGui::Button(ICON_FA_COPY "###PoseCopy")) actionCopy();
     ImGui::SetItemTooltip("Copy Pose (Ctrl/Cmd+C)");
-    ImGui::SameLine();
+    tools.nextButton(ICON_FA_PASTE);
     ImGui::BeginDisabled(!clipboard.has_value());
     if (ImGui::Button(ICON_FA_PASTE "###PosePaste")) actionPaste();
     ImGui::EndDisabled();
@@ -2322,18 +2353,22 @@ void editor::PoseAnimationWindow::drawPoseTab(){
                           "- Ctrl/Cmd: rings turn in 5 degree steps\n"
                           "- E: Global Edit, Escape: cancel it\n"
                           "- click empty space or another object: stop posing");
+    responsive::Flow ghosts;
+    ghosts.nextCheckbox("Previous pose");
     ImGui::Checkbox("Previous pose", &onion.previous);
     ImGui::SetItemTooltip("Onion skin: the previous pose as a blue ghost");
-    ImGui::SameLine();
+    ghosts.nextCheckbox("Next pose");
     ImGui::Checkbox("Next pose", &onion.next);
     ImGui::SetItemTooltip("Onion skin: the next pose as a green ghost");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(90.0f));
+    ghosts.next(Theme::dpi(110.0f));
+    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
     ImGui::SliderFloat("##PoseOnionOpacity", &onion.opacity, 0.05f, 1.0f, "opacity %.2f");
     ImGui::SetItemTooltip("How visible the ghosts are (default 0.5)");
+    ghosts.breakRow();
+    ghosts.nextCheckbox("Show balance");
     ImGui::Checkbox("Show balance", &view.showBalance);
     ImGui::SetItemTooltip("The centre of mass on the floor: green when balanced over the feet");
-    ImGui::SameLine();
+    ghosts.nextCheckbox("Ghost during preview");
     ImGui::Checkbox("Ghost during preview", &view.ghostDuringPreview);
     ImGui::SetItemTooltip("While previewing, ghost the key pose the playhead is leaving");
 
@@ -2350,16 +2385,14 @@ void editor::PoseAnimationWindow::drawHands(){
     if (!Theme::foldoutHeader("Hands")) return;
     const std::vector<int> sel = selection();
     const std::shared_ptr<pose::PoseRig>& rig = session.rig();
-    const float labelWidth = Theme::dpi(110.0f);
+    const float labelWidth = poseLabelColumn();
     for (int side = 0; side < 2; side++){
         const pose::BodySide bodySide = side == 0 ? pose::BodySide::Left : pose::BodySide::Right;
         ImGui::PushID(side);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(side == 0 ? "Left hand" : "Right hand");
-        if (rig && !rig->hasHandShape(bodySide)){
-            ImGui::SameLine();
-            ImGui::TextColored(Theme::Colors::SubtleText, "(no fingers mapped: Avatar...)");
-        }
+        if (rig && !rig->hasHandShape(bodySide)) caption("No fingers mapped on this rig (Avatar... maps them):");
+        ImGui::AlignTextToFramePadding();
+        textfit::text(side == 0 ? "Left hand" : "Right hand", labelWidth - ImGui::GetStyle().ItemInnerSpacing.x);
         // the preset the primary pose matches
         const int primary = session.primary();
         std::string current = "Custom";
@@ -2379,7 +2412,7 @@ void editor::PoseAnimationWindow::drawHands(){
             }
         }
         ImGui::SameLine(labelWidth);
-        ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+        ImGui::SetNextItemWidth(std::min(Theme::dpi(110.0f), ImGui::GetContentRegionAvail().x));
         if (ImGui::BeginCombo("##HandPreset", current.c_str())){
             for (const std::string& name : pose::handPresetNames()){
                 std::string label = name;
@@ -2428,7 +2461,7 @@ void editor::PoseAnimationWindow::drawJointAngles(){
     if (!Theme::foldoutHeader("Joint angles")) return;
     const std::vector<int> sel = selection();
     const std::shared_ptr<pose::PoseRig>& rig = session.rig();
-    const float labelWidth = Theme::dpi(110.0f);
+    const float labelWidth = poseLabelColumn();
     for (const poseui::DofGroup& group : poseui::dofGroups()){
         if (!ImGui::TreeNodeEx(group.name, ImGuiTreeNodeFlags_SpanAvailWidth)) continue;
         for (pose::HumanBone bone : group.bones){
@@ -2436,8 +2469,8 @@ void editor::PoseAnimationWindow::drawJointAngles(){
             const std::string boneName = pose::humanBoneName(bone);
             ImGui::PushID(boneName.c_str());
             ImGui::AlignTextToFramePadding();
-            if (mapped) ImGui::TextUnformatted(boneName.c_str());
-            else ImGui::TextColored(Theme::Colors::SubtleText, "%s (not mapped)", boneName.c_str());
+            if (mapped) ImGui::TextUnformatted(clipui::titleCase(boneName).c_str());
+            else ImGui::TextColored(Theme::Colors::SubtleText, "%s (not mapped)", clipui::titleCase(boneName).c_str());
             for (int k = 0; k < pose::DOFS_PER_BONE; k++){
                 const int dof = pose::dofIndex(bone, k);
                 const pose::DofInfo& info = pose::dofInfo(dof);
@@ -2445,12 +2478,14 @@ void editor::PoseAnimationWindow::drawJointAngles(){
                 float degrees = value.value;
                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + Theme::dpi(12.0f));
                 ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted(info.name);
+                textfit::text(info.name, labelWidth - Theme::dpi(12.0f) - ImGui::GetStyle().ItemInnerSpacing.x);
                 ImGui::SameLine(labelWidth);
                 const bool hipsBone = bone == pose::HumanBone::Hips;
                 const std::string range = hipsBone ? std::string("free") : fixed(info.minDegrees, 0) + ".." + fixed(info.maxDegrees, 0);
                 const float rangeWidth = ImGui::CalcTextSize("-180..180").x + Theme::dpi(8.0f);
-                ImGui::SetNextItemWidth(std::max(Theme::dpi(60.0f), ImGui::GetContentRegionAvail().x - rangeWidth));
+                // (the limits are in the tooltip where they do not fit)
+                const bool showRange = ImGui::GetContentRegionAvail().x - rangeWidth >= Theme::dpi(60.0f);
+                ImGui::SetNextItemWidth(showRange ? ImGui::GetContentRegionAvail().x - rangeWidth : -FLT_MIN);
                 const bool outside = poseui::outsideLimits(dof, degrees);
                 if (outside) ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::ErrorText);
                 const std::string id = "##" + std::to_string(k);
@@ -2468,8 +2503,10 @@ void editor::PoseAnimationWindow::drawJointAngles(){
                 if (outside) ImGui::PopStyleColor();
                 ImGui::SetItemTooltip("%s.%s: degrees from the neutral standing pose (limits %s)%s", boneName.c_str(), info.name, range.c_str(),
                                       outside ? "\nOutside the joint limits" : "");
-                ImGui::SameLine();
-                ImGui::TextColored(Theme::Colors::SubtleText, "%s", range.c_str());
+                if (showRange){
+                    ImGui::SameLine();
+                    ImGui::TextColored(Theme::Colors::SubtleText, "%s", range.c_str());
+                }
             }
             ImGui::PopID();
         }
@@ -2483,7 +2520,7 @@ void editor::PoseAnimationWindow::drawFeelTab(){
     const pose::PoseAnimationData* animation = held.get();
     if (!animation) return;
     const pose::PoseAnimationSettings& settings = animation->settings;
-    const float labelWidth = Theme::dpi(110.0f);
+    const float labelWidth = poseLabelColumn();
 
     // preset chips
     const int lit = poseui::matchingPresetIndex(settings);
@@ -2578,7 +2615,7 @@ void editor::PoseAnimationWindow::drawHumanizeTab(){
     const pose::PoseAnimationData* animation = held.get();
     if (!animation) return;
     const pose::HumanizeSettings& humanize = animation->settings.humanize;
-    const float labelWidth = Theme::dpi(110.0f);
+    const float labelWidth = poseLabelColumn();
     auto toggle = [&](const char* label, const char* id, bool value, const std::function<void(pose::HumanizeSettings&, bool)>& set, const char* help){
         fieldLabel(label, labelWidth);
         if (ImGui::Checkbox(id, &value)){
@@ -2749,7 +2786,7 @@ void editor::PoseAnimationWindow::drawMappingPopup(){
                          editor::FileUtils::pathToUtf8(editor::FileUtils::pathFromUtf8(mappingInfo->model).filename()) + ".humanoid (one undo step).");
     ImGui::TextWrapped("Pick the skeleton bone of each humanoid slot. Slots marked * are required; \"Auto\" uses the name-based detection. "
                        "Apply writes %s.humanoid (one undo step).", editor::FileUtils::pathToUtf8(editor::FileUtils::pathFromUtf8(mappingInfo->model).filename()).c_str());
-    ImGui::SetNextItemWidth(Theme::dpi(220.0f));
+    ImGui::SetNextItemWidth(std::min(Theme::dpi(220.0f), ImGui::GetContentRegionAvail().x));
     ImGui::InputTextWithHint("##MapFilter", ICON_FA_MAGNIFYING_GLASS " filter bones", mappingFilter, sizeof(mappingFilter));
     const std::string filter = [&]{
         std::string f = mappingFilter;
@@ -2759,9 +2796,9 @@ void editor::PoseAnimationWindow::drawMappingPopup(){
     const float footer = ImGui::GetFrameHeightWithSpacing() * 2 + Theme::dpi(8.0f);
     if (ImGui::BeginTable("##MapTable", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerH,
                           ImVec2(0, ImGui::GetContentRegionAvail().y - footer))){
-        ImGui::TableSetupColumn("Slot", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(150.0f));
+        ImGui::TableSetupColumn("Slot", ImGuiTableColumnFlags_WidthFixed, std::min(Theme::dpi(150.0f), ImGui::GetContentRegionAvail().x * 0.35f));
         ImGui::TableSetupColumn("Bone", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(120.0f));
+        ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("not found").x);
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableHeadersRow();
         static const char* groupNames[] = {"Spine", "Head", "Arms", "Legs"};
@@ -2777,7 +2814,7 @@ void editor::PoseAnimationWindow::drawMappingPopup(){
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
                 ImGui::AlignTextToFramePadding();
-                ImGui::Text("%s%s", info.name, info.required ? " *" : "");
+                textfit::text((clipui::titleCase(info.name) + (info.required ? " *" : "")).c_str());
                 ImGui::TableSetColumnIndex(1);
                 const std::optional<std::string>& override = mappingOverrides[b];
                 std::string agentBone = override ? *override : mappingInfo->humanoid.bones[b];
@@ -2818,11 +2855,11 @@ void editor::PoseAnimationWindow::drawMappingPopup(){
     const bool unreadable = !mappingInfo->sidecarError.empty();
     EditorModal::error(!mappingError.empty() ? mappingError : unreadable ? PoseRigProvider::unreadableSidecarRefusal(mappingInfo->sidecarError) : std::string());
     if (!mappingError.empty()){
-        ImGui::TextColored(Theme::Colors::ErrorText, "%s", mappingError.c_str());
+        textfit::wrappedColored(Theme::Colors::ErrorText, mappingError.c_str());
     }else if (unreadable){
-        ImGui::TextColored(Theme::Colors::ErrorText, "%s", PoseRigProvider::unreadableSidecarRefusal(mappingInfo->sidecarError).c_str());
+        textfit::wrappedColored(Theme::Colors::ErrorText, PoseRigProvider::unreadableSidecarRefusal(mappingInfo->sidecarError).c_str());
     }else if (!mappingInfo->error.empty()){
-        ImGui::TextColored(Theme::Colors::WarningText, "%s", mappingInfo->error.c_str());
+        textfit::wrappedColored(Theme::Colors::WarningText, mappingInfo->error.c_str());
     }else{
         ImGui::NewLine();
     }
@@ -2865,23 +2902,27 @@ void editor::PoseAnimationWindow::drawOpenPopup(){
         ImGui::OpenPopup("##PoseOpenPopup");
     }
     if (!ImGui::BeginPopup("##PoseOpenPopup")) return;
-    ImGui::SetNextItemWidth(Theme::dpi(280.0f));
+    const ImVec2 screen = ImGui::GetMainViewport()->WorkSize;
+    const ImVec2 list(std::min(Theme::dpi(340.0f), screen.x - responsive::em(3.0f)), std::min(Theme::dpi(220.0f), screen.y * 0.6f));
+    ImGui::SetNextItemWidth(list.x);
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
     ImGui::InputTextWithHint("##PoseOpenFilter", ICON_FA_MAGNIFYING_GLASS " search", openFilter, sizeof(openFilter));
     std::string filter = openFilter;
     for (char& c : filter) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    ImGui::BeginChild("##PoseOpenList", ImVec2(Theme::dpi(280.0f), Theme::dpi(220.0f)));
+    ImGui::BeginChild("##PoseOpenList", list);
     int shown = 0;
     for (const std::string& path : openCandidates){
         std::string lower = path;
         for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (!filter.empty() && lower.find(filter) == std::string::npos) continue;
         shown++;
-        if (ImGui::Selectable(path.c_str())){
+        // (the file name says which one: a long path loses its middle)
+        if (ImGui::Selectable((responsive::middle(path, ImGui::GetContentRegionAvail().x) + "###" + path).c_str())){
             std::string error;
             if (!openAnimation(path, &error)) setStatus(error, true);
             ImGui::CloseCurrentPopup();
         }
+        ImGui::SetItemTooltip("%s", path.c_str());
     }
     if (shown == 0){
         ImGui::TextColored(Theme::Colors::SubtleText, openCandidates.empty() ? "No .poseanim files in the project" : "No match");

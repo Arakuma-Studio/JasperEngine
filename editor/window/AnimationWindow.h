@@ -75,6 +75,7 @@ namespace jasperengine::editor{
         // Manual scrollbar input during playback temporarily takes precedence
         // over automatic playhead following until playback is started again.
         bool playbackFollowSuspended;
+        float timelineWidth = 1.0f;     // the time area at the last draw (F and A frame over it)
 
         // Selection
         int selectedFrameIndex;
@@ -226,6 +227,8 @@ namespace jasperengine::editor{
                             uint32_t track, std::string* error);
         // the commands the entity mode shares with clip mode (Align, Add ... action): run, or
         // whether they can run
+        // F / A: the selected block (all without one) or the whole clip over the time area
+        void frameTimeline(bool selectedOnly);
         bool runAudioActionCommand(std::string_view id, bool run);
         // where the selected audio action's frame starts after `align` ("" when it can; else why)
         std::string alignActionProblem(int align, float* time) const;
