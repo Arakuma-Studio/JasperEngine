@@ -73,6 +73,10 @@ namespace {
         },
     };
 
+    // the file's values, [Low, Normal, High], the same numbers on every family: a block format gives a table
+    // of data other values (a relative error of 0.39 on unrelated texels, 0.001 for RGB9E5)
+    const Cell fileValuesCells[3] = {raw(F::RGB9E5), raw(F::RGB9E5), raw(F::RGBA16F)};
+
     Kind kindOf(const TextureFormatInputs& in){
         const TextureImportType type = in.settings.type;
         if (type == TextureImportType::HDR || (type == TextureImportType::Lightmap && in.floatSource))
@@ -252,7 +256,7 @@ TextureFormatChoice TextureFormatSelector::select(const TextureFormatInputs& in)
         choice.zstdLevel = zstd;
     }else{
         const int q = s.quality == TextureCookQuality::Low ? 0 : s.quality == TextureCookQuality::Normal ? 1 : 2;
-        const Cell& cell = table[(size_t)in.family][(size_t)kind][q];
+        const Cell& cell = s.fileValues && kind == Kind::Hdr ? fileValuesCells[q] : table[(size_t)in.family][(size_t)kind][q];
         choice.codec = cell.codec;
         choice.format = cell.format;
         choice.opaqueBc7 = cell.opaqueBc7;
@@ -264,6 +268,20 @@ TextureFormatChoice TextureFormatSelector::select(const TextureFormatInputs& in)
         }
         choice.viaUastc = cell.codec == TextureCodec::Raw &&
                           ((cell.format >= F::ETC2_RGB8 && cell.format <= F::EAC_RG11) || cell.format == F::BC6H);
+    }
+
+    // the file's values: the smaller HDR formats have neither a sign nor an alpha
+    if (s.fileValues && kind == Kind::Hdr && (in.negative || in.hasAlpha) && !(choice.codec == TextureCodec::Raw && choice.format == F::RGBA16F)){
+        const std::string lost = in.negative && in.hasAlpha ? "negative values and alpha" : in.negative ? "negative values" : "alpha";
+        if (s.format.empty()){
+            choice = TextureFormatChoice();
+            choice.format = F::RGBA16F;
+            choice.uncompressed = true;
+            choice.zstdLevel = zstd;
+        }else{
+            choice.warnings.push_back(s.format + " drops the " + lost + " a shader's linear slot reads from this image; RGBA16F keeps them");
+            choice.problems.push_back(choice.warnings.back());
+        }
     }
 
     // R6: block formats that need multiples of 4 at mip 0 (BC, ETC2; the web transcodes to them)

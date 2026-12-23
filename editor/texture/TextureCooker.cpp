@@ -293,6 +293,8 @@ void TextureCooker::analyze(const std::array<TextureData, 6>& faces, int count, 
             const float* p = (const float*)face.getData();
             for (size_t i = 0; i < n && !out.inputAlpha; i++)
                 out.inputAlpha = p[i * 4 + 3] < 1.0f;
+            for (size_t i = 0; i < n && !out.negative; i++)
+                out.negative = p[i * 4] < 0.0f || p[i * 4 + 1] < 0.0f || p[i * 4 + 2] < 0.0f;
             out.grayAlpha = true;
         }else if (face.getColorFormat() == ColorFormat::RED){
             const uint8_t* p = (const uint8_t*)face.getData();
@@ -347,7 +349,8 @@ bool TextureCooker::plan(TextureCookCache& cache, const TextureCookRequest& requ
             for (TextureData& face : faces)
                 face.releaseImageData();
             return true;
-        }, step ? stepVariant(request.step) : std::string(), &out.sourceStamp)){
+        // (an analysis stored before `negative` existed doesn't have it: the file's values have their own)
+        }, step ? stepVariant(request.step) : request.fileValues ? "values" : std::string(), &out.sourceStamp)){
         if (error.empty())
             error = "cannot read " + request.assetPath;
         return false;
@@ -365,6 +368,8 @@ bool TextureCooker::plan(TextureCookCache& cache, const TextureCookRequest& requ
         for (TextureData& face : faces)
             face.releaseImageData();
     }
+    out.resolved.fileValues = request.fileValues && out.analysis.floatSource &&
+                              (out.resolved.cpuReadable || out.resolved.type == TextureImportType::HDR || out.resolved.type == TextureImportType::Lightmap);
     TextureProcessing processing = out.resolved.processing();
     int width = 0, height = 0;
     TexturePrepare::targetSize(out.analysis.width, out.analysis.height, processing, width, height);
@@ -375,6 +380,7 @@ bool TextureCooker::plan(TextureCookCache& cache, const TextureCookRequest& requ
     inputs.floatSource = out.analysis.floatSource;
     inputs.sixteenBitSource = out.analysis.sixteenBit;
     inputs.singleChannelSource = out.analysis.singleChannel;
+    inputs.negative = out.analysis.negative;
     inputs.width = width;
     inputs.height = height;
     out.choice = TextureFormatSelector::select(inputs);
@@ -454,7 +460,7 @@ TextureCookResult TextureCooker::cook(TextureCookCache& cache, const TextureCook
     if (prepared.hasAlpha) flags |= TEXTURE_FLAG_ALPHA;
     if (prepared.layout == PreparedTexture::Layout::RG8) flags |= TEXTURE_FLAG_NORMAL_RG;
     if (plan.resolved.preserveCoverage) flags |= TEXTURE_FLAG_COVERAGE;
-    if (prepared.layout == PreparedTexture::Layout::RGBAF) flags |= TEXTURE_FLAG_DISPLAY_ENCODED;
+    if (prepared.layout == PreparedTexture::Layout::RGBAF && !prepared.fileValues) flags |= TEXTURE_FLAG_DISPLAY_ENCODED;
     if (plan.resolved.cpuReadable) flags |= TEXTURE_FLAG_CPU_READABLE;
     // (a GGX chain keeps every level: dropping the sharp ones would bind rough levels as sharp)
     if (plan.resolved.streamable && !plan.resolved.cpuReadable && !ggx && prepared.levelCount() > 1) flags |= TEXTURE_FLAG_STREAMABLE;
@@ -507,6 +513,9 @@ TextureCookResult TextureCooker::cook(TextureCookCache& cache, const TextureCook
     record.cpuBytes = cpuCopy.size();
     record.flags = flags;
     record.warnings = plan.choice.warnings;
+    if (prepared.alteredTexels > 0)
+        record.warnings.push_back(std::to_string(prepared.alteredTexels) + " texel(s) have a value a texture cannot hold: past 65504 or infinite " +
+                                  "(cooked as 65504, or -65504), or not a number (cooked as 0)");
     if (!sunDiscNote.empty())
         record.warnings.push_back(sunDiscNote);
     record.encoders.push_back(encoder.version() + (encoder.isaInvariant() ? std::string() : std::string(" (") + textureEncoderIsa() + ")"));
@@ -615,6 +624,12 @@ void TextureCooker::measure(const std::vector<uint8_t>& ktx2, const PreparedText
                     for (int c = 0; c < 3; c++){
                         uint16_t half;
                         std::memcpy(&half, &decoded[(at * 4 + c) * 2], 2);
+                        if (prepared.fileValues){
+                            const double d = (double)halfToFloat(half) - r[c];
+                            hdrError += d * d;
+                            hdrReference += (double)r[c] * r[c];
+                            continue;
+                        }
                         // compared in linear light, where HDR error matters, on [0, 16] (AC4)
                         const double value = std::min(16.0, std::pow((double)std::max(0.0f, halfToFloat(half)), 2.2));
                         const double expected = std::min(16.0, std::pow((double)std::max(0.0f, r[c]), 2.2));

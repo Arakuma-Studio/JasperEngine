@@ -19,6 +19,7 @@ namespace {
     // the engine's display encoding: shaders decode colour with pow(c, 2.2) (srgb.glsl), and
     // stb_image turns .hdr into 8 bits with the same gamma
     constexpr float kPrepDisplayGamma = 2.2f;
+    constexpr float kPrepHalfMax = 65504.0f;    // the largest finite half float
 
     const char* importTypeNames[] = {"default", "normal", "sprite", "ui", "lightmap", "single_channel", "hdr"};
 
@@ -285,6 +286,7 @@ bool TexturePrepare::prepare(const std::vector<const TextureData*>& faces, const
         }
     }
     out.layout = layout;
+    out.fileValues = layout == Layout::RGBAF && processing.fileValues;
     out.srgb = (layout == Layout::RGBA8 || layout == Layout::R8) ? processing.srgb && processing.type != TextureImportType::SingleChannel
                                                                  : layout == Layout::RGBAF;
     if (processing.keepSourceChannels && layout == Layout::R8)
@@ -305,6 +307,7 @@ bool TexturePrepare::prepare(const std::vector<const TextureData*>& faces, const
     const size_t texels = (size_t)first.getWidth() * (size_t)first.getHeight();
     for (const TextureData* face : faces){
         TextureData& data = const_cast<TextureData&>(*face);
+        bool negative = false;      // a float colour below 0
         MipLevel base;
         base.width = data.getWidth();
         base.height = data.getHeight();
@@ -371,10 +374,22 @@ bool TexturePrepare::prepare(const std::vector<const TextureData*>& faces, const
                 base.pixels.resize(texels * 4 * sizeof(float));
                 std::memcpy(base.pixels.data(), linear.data(), base.pixels.size());
                 float* v = reinterpret_cast<float*>(base.pixels.data());
+                // before any filter: an infinity or a NaN would spread to the texels and levels made with it
+                for (size_t i = 0; i < texels && processing.fileValues; i++){
+                    bool altered = false;
+                    for (int c = 0; c < 4; c++){
+                        float& value = v[i * 4 + c];
+                        if (std::abs(value) <= kPrepHalfMax) continue;
+                        value = std::isnan(value) ? 0.0f : std::copysign(kPrepHalfMax, value);
+                        altered = true;
+                    }
+                    out.alteredTexels += altered;
+                }
                 for (size_t i = 0; i < texels; i++){
                     if (processing.alphaSource == TextureAlphaSource::None)
                         v[i * 4 + 3] = 1.0f;
                     out.hasAlpha = out.hasAlpha || v[i * 4 + 3] < 1.0f;
+                    negative = negative || v[i * 4] < 0.0f || v[i * 4 + 1] < 0.0f || v[i * 4 + 2] < 0.0f;
                 }
                 break;
             }
@@ -398,6 +413,14 @@ bool TexturePrepare::prepare(const std::vector<const TextureData*>& faces, const
                     rg[i * 2 + 1] = prepToByte(v[i * 3 + 1] * 0.5f + 0.5f);
                 }
                 level.pixels = std::move(rg);
+            }
+        }else if (layout == Layout::RGBAF && processing.fileValues){
+            // a filter overshoots: not past what a half float holds, nor below 0 in an image that never is
+            for (MipLevel& level : levels){
+                float* v = reinterpret_cast<float*>(level.pixels.data());
+                const size_t count = (size_t)level.width * (size_t)level.height * 4;
+                for (size_t i = 0; i < count; i++)
+                    v[i] = std::clamp(v[i], negative ? -kPrepHalfMax : 0.0f, kPrepHalfMax);
             }
         }else if (layout == Layout::RGBAF){
             // stored display-encoded, like every colour the shaders decode with pow 2.2

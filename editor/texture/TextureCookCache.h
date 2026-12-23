@@ -46,6 +46,7 @@ namespace jasperengine::editor {
         bool floatSource = false;
         bool sixteenBit = false;
         bool singleChannel = false;
+        bool negative = false;              // some float colour < 0 (asked only of a cook that keeps the file's values)
         uint64_t bytes = 0;                 // the source file
         // SHA-256 of the source as decoded, before any cube split or step (TextureCooker::decodeSource)
         std::string pixelsSha256;

@@ -201,6 +201,7 @@ const char* TextureTypeInference::slotName(TextureSlot slot){
         case TextureSlot::SourceFile: return "source file";
         case TextureSlot::Lookup: return "lookup";
         case TextureSlot::CubeFace: return "cube face";
+        case TextureSlot::FileValues: return "file values";
         case TextureSlot::Color: default: return "colour";
     }
 }
@@ -309,6 +310,8 @@ std::vector<TextureSlot> TextureTypeInference::manifestTextureSlots(const Shader
         slots.push_back(TextureSlot::LinearData);
     else
         slots.push_back(TextureSlot::Color);
+    if (texture.linear && texture.defaultTexture != ShaderTextureDefault::NORMAL)
+        slots.push_back(TextureSlot::FileValues);
     if (texture.cube)
         slots.push_back(TextureSlot::Cube);
     if (texture.lookup)
@@ -326,7 +329,7 @@ TextureInference TextureTypeInference::fromUses(const std::vector<TextureReferen
     const TextureReferenceUse* occlusion = nullptr;
     const TextureReferenceUse* linear = nullptr;
     const TextureReferenceUse* lookup = nullptr;
-    std::set<std::string> sourceReaders;
+    std::set<std::string> sourceReaders, valueReaders;
     for (const TextureReferenceUse& use : uses){
         switch (use.slot){
             case TextureSlot::Normal: if (!normal) normal = &use; break;
@@ -337,6 +340,7 @@ TextureInference TextureTypeInference::fromUses(const std::vector<TextureReferen
             case TextureSlot::Cube: out.shape = TextureShape::Cube; break;
             case TextureSlot::Lookup: if (!lookup) lookup = &use; break;
             case TextureSlot::SourceFile: sourceReaders.insert(use.where); break;
+            case TextureSlot::FileValues: valueReaders.insert(use.where); break;
             case TextureSlot::CpuReadable:
                 if (!out.cpuReadable){
                     out.cpuReadable = true;
@@ -359,6 +363,10 @@ TextureInference TextureTypeInference::fromUses(const std::vector<TextureReferen
     });
 
     if (extension == ".hdr" || extension == ".exr"){
+        out.needsFileValues = !valueReaders.empty();
+        out.needsEncoded = uses.empty() || std::any_of(uses.begin(), uses.end(), [&](const TextureReferenceUse& use){
+            return valueReaders.count(use.where) == 0;
+        });
         out.type = TextureImportType::HDR;
         out.reason = extension + " source";
         out.linear = true;

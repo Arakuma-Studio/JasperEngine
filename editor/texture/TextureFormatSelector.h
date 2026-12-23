@@ -53,6 +53,7 @@ namespace jasperengine::editor {
         bool floatSource = false;       // .hdr / .exr pixels
         bool sixteenBitSource = false;  // a 16-bit single-channel source (heightmaps)
         bool singleChannelSource = false;
+        bool negative = false;          // a float colour < 0 (settings.fileValues)
         // mip 0 after maxSize and the project strategy, before R6
         int width = 0, height = 0;
     };

@@ -79,6 +79,8 @@ Json TextureSourceAnalysis::toJson() const{
     Json json = {{"width", width}, {"height", height}, {"faces", faces}, {"inputAlpha", inputAlpha}, {"grayAlpha", grayAlpha},
                  {"float", floatSource}, {"sixteenBit", sixteenBit}, {"singleChannel", singleChannel}, {"bytes", bytes},
                  {"pixels", pixelsSha256}};
+    if (negative)
+        json["negative"] = true;
     addStepFields(*this, json);
     return json;
 }
@@ -94,6 +96,7 @@ bool TextureSourceAnalysis::fromJson(const Json& json, TextureSourceAnalysis& ou
     out.floatSource = json.value("float", false);
     out.sixteenBit = json.value("sixteenBit", false);
     out.singleChannel = json.value("singleChannel", false);
+    out.negative = json.value("negative", false);
     out.stepState = json.value("stepState", std::string());
     out.stepGuard = json.value("stepGuard", std::string());
     out.stepVerdict = json.value("stepVerdict", std::string());

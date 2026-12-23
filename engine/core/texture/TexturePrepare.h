@@ -57,6 +57,9 @@ namespace jasperengine {
         // mip-0 dimensions rescaled to multiples of this (block formats need 4, R6); 1 = none
         int sizeMultiple = 1;
         bool cube = false;                  // faces squared to the larger side
+        // float levels keep the file's values, for a shader that reads the image as data (@texture ... linear);
+        // otherwise they are display-encoded, like every colour the shaders decode
+        bool fileValues = false;
 
         bool operator==(const TextureProcessing& other) const = default;
 
@@ -72,11 +75,13 @@ namespace jasperengine {
             RG8,        // normal XY, 0.5 = 0
             R8,
             R16,
-            RGBAF       // float RGBA (HDR), display-encoded (pow 1/2.2) like every colour texture
+            RGBAF       // float RGBA (HDR), display-encoded (pow 1/2.2) like every colour texture unless fileValues
         };
         Layout layout = Layout::RGBA8;
         bool srgb = true;
         bool hasAlpha = false;      // any alpha < 255 after the alpha source
+        bool fileValues = false;    // RGBAF: the file's values, within a half float's range
+        size_t alteredTexels = 0;   // fileValues: source texels with a value past that range (now its end) or a NaN (now 0)
         int width = 0, height = 0;  // level 0 after the size rules
         int logicalWidth = 0, logicalHeight = 0;   // the source's size (Texture::getWidth)
         std::vector<std::vector<MipLevel>> faces;  // faces[f][level]
