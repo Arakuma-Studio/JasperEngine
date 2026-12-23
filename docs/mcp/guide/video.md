@@ -65,8 +65,9 @@ Add Component > Video > Video Player, or GameObject > Video > **Video Player** (
 | `directVolume`, `directMute`, `targetAudioSource` | 1, false, this | |
 
 The render texture is the player's own RGBA target: show it with a texture link **`video|<entity
-id>`** (any texture property: UI Image `texture`, a material slot; Inspector texture pickers list
-"Video Player: <name>"), `image:setTexture(player:getFramebuffer())`, or `player.texture`.
+id>`** (UI Image `texture`, a built-in material texture; Inspector texture pickers list
+"Video Player: <name>"; a custom shader's `@texture` refuses the link: use Material Override with
+`targetMaterialProperty` set to the uniform's name), `image:setTexture(player:getFramebuffer())`, or `player.texture`.
 Camera Far Plane replaces the background (after the sky, under the scene); Near Plane goes over
 the scene, under the UI. Material Override puts the texture into the renderer's slot while the
 player has a picture and gives the slot its own texture back when it stops.
