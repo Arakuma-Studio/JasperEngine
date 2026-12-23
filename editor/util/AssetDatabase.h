@@ -249,6 +249,9 @@ namespace jasperengine::editor {
         // an assets-relative reference written project-relative) and names no asset: the asset
         // at the path with the second one taken out, of the expected type (Unknown: any)
         Resolution resolveDoubledAssetsDir(const std::string& projectRelativePath, AssetType expected) const;
+        // The same for a file with no identity (a video): the path without the second assets
+        // folder, or the path as it is when it names the folder once or a file is there
+        std::string withoutDoubledAssetsDir(const std::string& projectRelativePath) const;
         Resolution lookupPath(const std::string& projectRelativePath) const;
 
         std::vector<OrphanMeta> getOrphanMetas() const;

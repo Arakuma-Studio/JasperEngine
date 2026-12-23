@@ -3297,7 +3297,9 @@ bool editor::Exporter::loadAndCookAllScenes() {
                         if (!referrer.component.empty()) line += " > " + referrer.component;
                         line += "." + referrer.field + ": missing " + std::string(assetTypeName(group.expected)) + " " +
                                 group.lastPath + (group.guid.isNull() ? std::string() : " (GUID " + group.guid.str() + ")");
-                        missingBuildReferences.push_back(line);
+                        // (a path a source it does not use may have left behind: said, not a reason to stop)
+                        if (referrer.kind == DepEdgeKind::ComponentFile) Out::warning("%s", line.c_str());
+                        else missingBuildReferences.push_back(line);
                     }
                 }
             }

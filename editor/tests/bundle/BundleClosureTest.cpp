@@ -263,6 +263,36 @@ namespace {
         }
     };
 
+    // minigame A's HUD holds Lua that names a texture and a module
+    class BundleDocumentLuaTest : public BundleClosureTest {
+    protected:
+        void prepare() override {
+            dir.write("scripts/games/a/spawn.lua", "return { 'ui/a_lua.html' }\n");
+            dir.write("assets/ui/a_lua.html", "<html><body><script type=\"text/lua\">\nlocal t = 'textures/a_lua.png'\nlocal m = require('games.a.hud')\n</script></body></html>\n");
+            dir.write("assets/textures/a_lua.png", "png");
+            dir.write("scripts/games/a/hud.lua", "return {}\n");
+        }
+    };
+
+    // each minigame's scene has a Video Player: A's clip is in the project, B's is not
+    class BundleVideoTest : public BundleClosureTest {
+    protected:
+        void prepare() override {
+            dir.write("assets/video/intro.webm", "webm");
+            dir.write("assets/video/unused.webm", "webm");
+            addPlayer("GameA.scene", "assets/video/intro.webm");
+            addPlayer("GameB.scene", "video/gone.webm");
+        }
+        void addPlayer(const std::string& file, const std::string& clip) {
+            std::string scene = dir.read(file);
+            const std::string components = "    components:\n";
+            const size_t at = scene.find(components);
+            ASSERT_NE(at, std::string::npos) << file;
+            scene.insert(at + components.size(), "      videoplayer:\n        clip: " + clip + "\n");
+            dir.write(file, scene);
+        }
+    };
+
     // a scene whose prefab list names a prefab the project does not have
     class BundleClosureBrokenTest : public BundleClosureTest {
     protected:
@@ -561,6 +591,32 @@ TEST_F(BundleClosureBrokenTest, MissingReferenceOfABundleSceneIsAnError) {
     EXPECT_EQ(broken.errors[0].file, "Broken.scene");
     EXPECT_NE(broken.errors[0].message.find("prefabs/Gone.prefab"), std::string::npos) << broken.errors[0].message;
     EXPECT_TRUE(closure.find("minigame-a")->errors.empty());
+}
+
+TEST_F(BundleDocumentLuaTest, WhatADocumentsLuaNamesShipsWithIt) {
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    project->setAssetStripping(settings);
+    const BundleClosure closure = computeBundleClosure(*project, input());
+    const BundleContents& a = *closure.find("minigame-a");
+    for (const char* file : {"assets/ui/a_lua.html", "assets/textures/a_lua.png", "scripts/games/a/hud.lua"}) EXPECT_EQ(fileOf(a, file).path, file);
+}
+
+TEST_F(BundleVideoTest, AVideoPlayersClipShipsWithItsSceneAndAMissingOneOnlyWarns) {
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    project->setAssetStripping(settings);
+    const BundleClosure closure = computeBundleClosure(*project, input());
+    const BundleContents& a = *closure.find("minigame-a");
+    EXPECT_EQ(fileOf(a, "assets/video/intro.webm").path, "assets/video/intro.webm");
+    for (const BundleContents& bundle : closure.bundles) EXPECT_EQ(bundle.findFile("assets/video/unused.webm"), nullptr) << bundle.name;
+    for (const BundleDiagnostic& warning : a.warnings) EXPECT_NE(warning.code, "W-BUNDLE-MISSING-FILE") << "the clip is there: " << warning.message;
+    const BundleContents& b = *closure.find("minigame-b");
+    EXPECT_TRUE(b.errors.empty());
+    const auto warned = std::find_if(b.warnings.begin(), b.warnings.end(), [](const BundleDiagnostic& d) { return d.code == "W-BUNDLE-MISSING-FILE"; });
+    ASSERT_NE(warned, b.warnings.end());
+    EXPECT_EQ(warned->file, "GameB.scene");
+    EXPECT_NE(warned->message.find("video/gone.webm"), std::string::npos) << warned->message;
 }
 
 TEST_F(BundleClosureTest, DeterministicUnderShuffledInputs) {

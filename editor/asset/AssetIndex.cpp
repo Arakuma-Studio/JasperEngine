@@ -69,7 +69,11 @@ namespace {
     // 5: inline styles, RCSS decorators, Lua paths joined from literals and runtime-built ones (#261)
     // 6: Lua paths joined inside a call's arguments (#261)
     // 7: runtime-built paths say whether they are broad, for Referenced Only builds (#261)
-    constexpr int indexCacheVersion = 7;
+    // 8: component fields that name a file by path alone, and "assets/x" in an assets-relative field
+    // 9: srcset, image-set(), data-attr-src and unquoted attributes of a UI document, and its inline Lua
+    // 10: the elements of a script's List property, and the overrides and added GameObjects of a Prefab instance
+    // written before its prefabInstance block
+    constexpr int indexCacheVersion = 10;
 
     std::string indexExtension(const std::string& path) {
         std::string ext = fs::path(path).extension().string();
@@ -179,6 +183,12 @@ std::string AssetIndex::toProjectRelative(const Roots& roots, AssetPathBase base
     return sub ? relative + "#" + key : relative;
 }
 
+void AssetIndex::followDoubledAssetsDir(const AssetDatabase& database, DepEdge& edge) {
+    if (!edge.target.isNull() || edge.expected == AssetType::Prefab) return;
+    edge.target = database.resolveDoubledAssetsDir(edge.targetPath, edge.expected).guid;
+    if (edge.target.isNull() && edge.kind == DepEdgeKind::ComponentFile) edge.targetPath = database.withoutDoubledAssetsDir(edge.targetPath);
+}
+
 std::string AssetIndex::fromProjectRelative(const Roots& roots, AssetPathBase base, const std::string& projectRelative) {
     const std::string& root = base == AssetPathBase::Assets ? roots.assetsDir : base == AssetPathBase::Lua ? roots.luaDir : std::string();
     if (root.empty() || root == "." || base == AssetPathBase::Project) {
@@ -242,6 +252,7 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
             const AssetDatabase::Resolution resolution = database.resolve(Guid(), edge.targetPath, edge.expected, false);
             if (resolution.found()) edge.target = resolution.guid;
         }
+        followDoubledAssetsDir(database, edge);
         if (isValidDepEdge(edge)) edges.push_back(std::move(edge));
     };
     // a reference in source text: a path, with the asset's GUID when it is one
@@ -320,19 +331,20 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
                 break;
             }
             case AssetType::UIDocument:
-            case AssetType::Stylesheet: {
-                std::string text;
-                if (!assetio::readFile(full, text)) break;
-                const std::vector<TextReference> references = type == AssetType::UIDocument && indexExtension(relativePath) != ".css"
-                    ? TextReferences::scanHtml(text) : TextReferences::scanCss(text);
-                for (const TextReference& reference : references) {
-                    addText(reference, uiTarget(reference.target));
-                }
-                break;
-            }
+            case AssetType::Stylesheet:
             case AssetType::Script: {
                 std::string text;
                 if (!assetio::readFile(full, text)) break;
+                const bool script = type == AssetType::Script;
+                if (!script) {
+                    const bool document = type == AssetType::UIDocument && indexExtension(relativePath) != ".css";
+                    for (const TextReference& reference : document ? TextReferences::scanHtml(text) : TextReferences::scanCss(text)) {
+                        addText(reference, uiTarget(reference.target));
+                    }
+                    // the Lua a document holds names files as a script does
+                    text = document ? TextReferences::inlineLua(text) : std::string();
+                    if (text.empty()) break;
+                }
                 // the HTML UI images a script names from the assets root ("/ui/a.png", or a
                 // url() of a style it writes): a computed path or a document-relative one can't be
                 // told from any other string, so a literal counts only when it names a texture
