@@ -10,6 +10,7 @@
 // "direction", "po2Slider"...). Components the table cannot draw keep their own drawers
 // (componentDrawer).
 
+#include "InspectorRows.h"
 #include "InspectorWindow.h"
 #include "component/MeshComponent.h"
 #include "component/OutlineComponent.h"
@@ -342,9 +343,7 @@ void editor::InspectorWindow::drawDefaultArray(ComponentType cpType, SceneProjec
             if (scalarElements) {
                 propertyRow(elementType, cpType, elementPath, elementLabel, sceneProject, entities, fieldSettings(field, elementType, base));
             } else if (field.structDesc) {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::TextUnformatted(elementLabel.c_str());
+                inspectorrow::row(elementLabel.c_str());
                 for (const reflect::FieldDesc& member : field.structDesc->fields) {
                     RowPropertyType type;
                     if ((member.flags & (reflect::Hidden | reflect::Derived)) || complexField(member) || !rowType(member, type)) continue;
@@ -354,8 +353,7 @@ void editor::InspectorWindow::drawDefaultArray(ComponentType cpType, SceneProjec
                 }
             }
             if (!editable) continue;
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(1);
+            inspectorrow::row("");
             ImGui::PushID(elementPath.c_str());
             ImGui::BeginDisabled(i == 0);
             if (ImGui::SmallButton(ICON_FA_ARROW_UP)) command = ReflectedValueCmd::move(project, sceneId, entities, cpType, path, i, i - 1);
@@ -476,10 +474,10 @@ void editor::InspectorWindow::drawDefaultComponentNotes(ComponentType cpType, Sc
             ImGui::TextWrapped("A 3D scene's UI is in its world: put the World Marker in a UI scene (a HUD scene attached to this one), "
                                "where it follows the gameplay scene's main camera.");
         } else if (marker && sceneProject->playState != ScenePlayState::STOPPED) {
-            ImGui::TextDisabled("%s at (%.0f, %.0f), %.1f m%s", marker->onScreen ? "On screen" : marker->clamped ? "Clamped" : "Hidden",
+            inspectorrow::noteDisabled("%s at (%.0f, %.0f), %.1f m%s", marker->onScreen ? "On screen" : marker->clamped ? "Clamped" : "Hidden",
                                 marker->screenPosition.x, marker->screenPosition.y, marker->distance, marker->resolved ? "" : " (no target or camera)");
         } else if (marker && marker->target == NULL_ENTITY) {
-            ImGui::TextDisabled("No Target: the marker follows Target Point (a script may set a GameObject of the gameplay scene).");
+            inspectorrow::noteDisabled("No Target: the marker follows Target Point (a script may set a GameObject of the gameplay scene).");
         }
     }
     drawPhysicsVolumeNotes(cpType, sceneProject, entities);
@@ -521,7 +519,7 @@ void editor::InspectorWindow::drawDefaultComponentNotes(ComponentType cpType, Sc
             ImGui::TextWrapped("No surface in the box faces the projector: move it against a wall or floor, its +Z facing out, "
                                "or make Size larger.");
         } else if (projector && projector->enabled) {
-            ImGui::TextDisabled("%u triangles of the surfaces in its box. The material is its Mesh's (texture: the Mesh's Base Color).",
+            inspectorrow::noteDisabled("%u triangles of the surfaces in its box. The material is its Mesh's (texture: the Mesh's Base Color).",
                                 projector->builtTriangles);
         }
     }

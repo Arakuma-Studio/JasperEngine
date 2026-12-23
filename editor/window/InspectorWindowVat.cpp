@@ -13,6 +13,7 @@
 // - the Create Crowd dialog (VatCrowd: one scene step).
 // Every component edit is a PropertyCmd / MultiPropertyCmd (scene undo). Owner: W5.
 
+#include "InspectorRows.h"
 #include "InspectorWindow.h"
 #include "InspectorWindowVat.h"
 
@@ -643,7 +644,6 @@ void editor::InspectorWindow::drawVertexAnimatorComponent(ComponentType cpType, 
     const bool stopped = sceneProject->playState == ScenePlayState::STOPPED;
 
     RowSettings speedSettings;
-    speedSettings.secondColSize = 6 * ImGui::GetFontSize();
     speedSettings.help = "Multiplies the speed of every clip; negative plays backwards.";
     RowSettings randomSettings;
     randomSettings.help = "Each instance (and the GameObject) starts at a random time of its first clip, seeded by the "
@@ -651,7 +651,6 @@ void editor::InspectorWindow::drawVertexAnimatorComponent(ComponentType cpType, 
     RowSettings autoSettings;
     autoSettings.help = "Plays the clip when the game starts. Off: a script calls play(name).";
     RowSettings fadeSettings;
-    fadeSettings.secondColSize = 6 * ImGui::GetFontSize();
     fadeSettings.help = "Seconds of the crossfade when play(name, fade) or crossFade(name) give none.";
     RowSettings eventsSettings;
     eventsSettings.help = "Fire clip events and finishes for every instance (onInstanceEvent / onInstanceFinish). "
@@ -674,7 +673,7 @@ void editor::InspectorWindow::drawVertexAnimatorComponent(ComponentType cpType, 
                 else if (value != first) mixed = true;
             }
             prefabRowProperty = "animation";
-            if (propertyHeader("Animation", -1, any)){
+            if (propertyHeader("Animation", -1, any, false, false, inspectorrow::need(inspectorrow::Field::Object))){
                 setVertexAnimatorFile(sceneProject, entities, "");
             }
             drawVertexAnimatorFileField(sceneProject, entities, first, mixed, stopped);
@@ -709,14 +708,14 @@ void editor::InspectorWindow::drawVertexAnimatorComponent(ComponentType cpType, 
 
     // Animation: the .vat (drop one, pick one, clear)
     prefabRowProperty = "animation";
-    if (propertyHeader("Animation", -1, !animator.animation.empty())){
+    if (propertyHeader("Animation", -1, !animator.animation.empty(), false, false, inspectorrow::need(inspectorrow::Field::Object))){
         setVertexAnimatorFile(sceneProject, {entity}, "");
     }
     drawVertexAnimatorFileField(sceneProject, {entity}, animator.animation, false, stopped);
 
     // Clip: the default clip, with Preview
     prefabRowProperty = "defaultClip";
-    if (propertyHeader("Clip", -1, !animator.defaultClip.empty())){
+    if (propertyHeader("Clip", -1, !animator.defaultClip.empty(), false, false, inspectorrow::need(inspectorrow::Field::Object))){
         CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(
             new PropertyCmd<std::string>(project, sceneProject->id, entity, cpType, "defaultClip", std::string()));
     }
@@ -727,7 +726,7 @@ void editor::InspectorWindow::drawVertexAnimatorComponent(ComponentType cpType, 
         ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x - previewWidth - ImGui::GetStyle().ItemSpacing.x, 1.0f));
         const std::string current = animator.defaultClip.empty()
             ? (clipNames.empty() ? std::string("(first clip)") : clipNames[0] + " (first clip)") : animator.defaultClip;
-        if (ImGui::BeginCombo("##vertexanimator_clip", current.c_str())){
+        if (inspectorrow::beginCombo("##vertexanimator_clip", current)){
             auto choose = [&](const std::string& clip){
                 CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(
                     new PropertyCmd<std::string>(project, sceneProject->id, entity, cpType, "defaultClip", clip));
@@ -834,17 +833,17 @@ void editor::InspectorWindow::drawVertexAnimatorComponent(ComponentType cpType, 
     }
     ImGui::SeparatorText(("Attachments (" + std::to_string(animator.attachments.size()) + ")").c_str());
     if (animator.attachments.empty()){
-        ImGui::TextDisabled(sockets.empty() ? "No sockets in this animation (bake sockets in the baker)." : "No attachments: + Add follows a socket.");
+        inspectorrow::noteDisabled(sockets.empty() ? "No sockets in this animation (bake sockets in the baker)." : "No attachments: + Add follows a socket.");
     }
     beginTable(cpType, getLabelSize("Socket 00"), "vertexanimator_attachments");
     for (size_t i = 0; i < animator.attachments.size() && i < MAX_ROWS; i++){
         const std::string prefix = "attachments[" + std::to_string(i) + "]";
         ImGui::PushID((int)i);
-        propertyHeader("Socket " + std::to_string(i + 1));
+        propertyHeader("Socket " + std::to_string(i + 1), -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
         const float removeWidth = iconButtonWidth(ICON_FA_XMARK);
         ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x - removeWidth - ImGui::GetStyle().ItemSpacing.x, 1.0f));
         const std::string socket = animator.attachments[i].socket;
-        if (ImGui::BeginCombo("##attachment_socket", socket.empty() ? "(none)" : socket.c_str())){
+        if (inspectorrow::beginCombo("##attachment_socket", socket.empty() ? "(none)" : socket)){
             for (const std::string& name : sockets){
                 if (ImGui::Selectable(name.c_str(), name == socket) && name != socket){
                     CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(
@@ -1053,7 +1052,7 @@ void editor::InspectorWindow::drawVatAsset(const fs::path& asset){
             UIProbe::item(id + ".name");
             ImGui::TableNextColumn();
             ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::BeginCombo("##wrap", inspectorvat::wrapLabel(clip.wrap))){
+            if (inspectorrow::beginCombo("##wrap", inspectorvat::wrapLabel(clip.wrap))){
                 for (ClipWrapMode wrap : {ClipWrapMode::Loop, ClipWrapMode::Once, ClipWrapMode::PingPong, ClipWrapMode::ClampForever}){
                     if (ImGui::Selectable(inspectorvat::wrapLabel(wrap), wrap == clip.wrap) && wrap != clip.wrap){
                         jv::VatData edited = data;
@@ -1120,7 +1119,7 @@ void editor::InspectorWindow::drawVatAsset(const fs::path& asset){
         const size_t clipIndex = (size_t)(openClip - data.clips.begin());
         const jv::VatClip& clip = *openClip;
         ImGui::SeparatorText(("Events of " + clip.name).c_str());
-        if (clip.events.empty()) ImGui::TextDisabled("No events: + Add Event calls a script function at a time of the clip.");
+        if (clip.events.empty()) inspectorrow::noteDisabled("No events: + Add Event calls a script function at a time of the clip.");
         if (!clip.events.empty() && ImGui::BeginTable("vat_asset_events", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)){
             ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, textWidth("000.000 s") + 8.0f);
             ImGui::TableSetupColumn("Function", ImGuiTableColumnFlags_WidthStretch, 1.0f);

@@ -7,6 +7,7 @@
 #include "audio/AudioProvenance.h"
 #include "component/AudioSourceComponent.h"
 #include "pool/SoundPool.h"
+#include "window/AudioClipText.h"
 
 #include "ScriptDataTestSupport.h"
 
@@ -400,6 +401,25 @@ TEST(AudioProvenance, RoundTripAndApply) {
     EXPECT_NE(error.find("licence"), std::string::npos);
     EXPECT_FALSE(provenance.apply({{"builtin", "x"}}, error));
     EXPECT_NE(error.find("object"), std::string::npos);
+}
+
+// The Inspector says the notes and errors with its rows' names; the tools keep the keys
+TEST(AudioClipText, SettingsAreNamedAsTheInspectorsRows) {
+    using audiocliptext::settingNames;
+    EXPECT_EQ(settingNames("clicks every time it plays; fade_in_ms 0.5 in its import settings fixes it"),
+              "clicks every time it plays; Fade In 0.5 ms in its import settings fixes it");
+    EXPECT_EQ(settingNames("add fade_in_ms 0.5; add fade_out_ms 20"), "add Fade In 0.5 ms; add Fade Out 20 ms");
+    EXPECT_EQ(settingNames("set fade_out_ms 20."), "set Fade Out 20 ms.");
+    EXPECT_EQ(settingNames("trim_head_ms cuts into the sound at -3.1 dB re its peak"), "Trim Head cuts into the sound at -3.1 dB re its peak");
+    EXPECT_EQ(settingNames("fade_out_ms"), "Fade Out");
+    EXPECT_EQ(settingNames("2 clicks inside the sound at 0.120, 0.340 s"), "2 clicks inside the sound at 0.120, 0.340 s");
+
+    AudioImportSettings settings;
+    settings.loopStartMs = 200.0;
+    settings.loopEndMs = 100.0;
+    std::string error;
+    ASSERT_FALSE(settings.validate(error));
+    EXPECT_EQ(settingNames(error), "Loop End must be after Loop Start");
 }
 
 }  // namespace audio_import_settings_test

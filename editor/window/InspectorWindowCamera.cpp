@@ -16,6 +16,8 @@
 //   steps (ProjectFileWrites); an Envelope gesture in the Curve window is one.
 // Every component edit is a PropertyCmd / MultiPropertyCmd (scene undo).
 
+#include "InspectorRows.h"
+#include "util/Responsive.h"
 #include "InspectorWindow.h"
 #include "util/TextFit.h"
 #include "InspectorWindowCamera.h"
@@ -172,7 +174,7 @@ namespace {
     bool presetCombo(Project* project, const char* id, std::string& value, bool allowNone){
         bool changed = false;
         const std::string shown = value.empty() ? std::string("(none)") : value;
-        if (ImGui::BeginCombo(id, shown.c_str(), ImGuiComboFlags_HeightLarge)){
+        if (inspectorrow::beginCombo(id, shown.c_str(), ImGuiComboFlags_HeightLarge)){
             if (allowNone && ImGui::Selectable("(none)", value.empty())){
                 value.clear();
                 changed = true;
@@ -322,7 +324,6 @@ void editor::InspectorWindow::drawCameraShakerComponent(ComponentType cpType, Sc
     modeSettings.enumEntries = &entriesShakeMode;
     modeSettings.help = "Auto: 2D for orthographic and UI cameras (and UI GameObjects). 2D shakes x/y in tenths of the view height and roll only.";
     RowSettings scaleSettings;
-    scaleSettings.secondColSize = 6 * ImGui::GetFontSize();
     RowSettings positionScaleSettings = scaleSettings;
     positionScaleSettings.help = "Multiplies every position offset (0: no movement).";
     RowSettings rotationScaleSettings = scaleSettings;
@@ -337,7 +338,7 @@ void editor::InspectorWindow::drawCameraShakerComponent(ComponentType cpType, Sc
 
     // Start Preset: a built-in name or a .shake (played on start and each enable)
     prefabRowProperty = "startPreset";
-    if (propertyHeader("Start Preset", -1, !shaker.startPreset.empty())){
+    if (propertyHeader("Start Preset", -1, !shaker.startPreset.empty(), false, false, inspectorrow::need(inspectorrow::Field::Object))){
         CommandHandle::get(sceneId)->addCommandNoMerge(
             new PropertyCmd<std::string>(project, sceneId, entity, cpType, "startPreset", std::string()));
     }
@@ -401,15 +402,23 @@ void editor::InspectorWindow::drawCameraShakerComponent(ComponentType cpType, Sc
     std::shared_ptr<CameraControlSystem> system = scene->findSystem<CameraControlSystem>();
     const bool canTest = system && (!stopped || hasCamera);
     {
-        const float buttons = ImGui::CalcTextSize(ICON_FA_BURST " Shake").x + ImGui::CalcTextSize("+ Trauma 0.5").x +
-                              ImGui::CalcTextSize(ICON_FA_STOP).x + ImGui::GetStyle().FramePadding.x * 6.0f + ImGui::GetStyle().ItemSpacing.x * 3.0f;
-        ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x - buttons, ImGui::GetFontSize() * 6.0f));
+        const char* shakeLabel = ICON_FA_BURST " Shake##camerashaker_test";
+        const char* traumaLabel = "+ Trauma 0.5##camerashaker_trauma";
+        const char* stopLabel = ICON_FA_STOP "##camerashaker_stop";
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        const float buttons = textfit::buttonWidth(shakeLabel) + textfit::buttonWidth(traumaLabel) + textfit::buttonWidth(stopLabel) + spacing * 3.0f;
+        // the preset beside its buttons, or on a line of its own with them under it
+        const float room = ImGui::GetContentRegionAvail().x;
+        responsive::Flow test;
+        const float comboWidth = room - buttons >= responsive::em(6.0f) ? room - buttons : room;
+        test.next(comboWidth);
+        ImGui::SetNextItemWidth(comboWidth);
         presetCombo(project, "##camerashaker_testpreset", state.testPreset, false);
         UIProbe::item("camerashaker.testPreset");
         ImGui::SetItemTooltip("The preset Shake plays");
-        ImGui::SameLine();
         ImGui::BeginDisabled(!canTest);
-        if (ImGui::Button(ICON_FA_BURST " Shake##camerashaker_test")){
+        test.nextButton(shakeLabel);
+        if (ImGui::Button(shakeLabel)){
             camera::ShakePreset preset;
             std::string error;
             if (!resolvePreset(project, state.testPreset, preset, error)){
@@ -433,8 +442,8 @@ void editor::InspectorWindow::drawCameraShakerComponent(ComponentType cpType, Sc
                                                          : "Transform mode shakes in Play mode only")
                                             : "Shake the running shaker");
         }
-        ImGui::SameLine();
-        if (ImGui::Button("+ Trauma 0.5##camerashaker_trauma")){
+        test.nextButton(traumaLabel);
+        if (ImGui::Button(traumaLabel)){
             if (stopped){
                 if (system->previewAddTrauma(entity, 0.5f)){
                     state.previewScene = sceneId;
@@ -448,8 +457,8 @@ void editor::InspectorWindow::drawCameraShakerComponent(ComponentType cpType, Sc
         }
         UIProbe::item("camerashaker.addTrauma");
         ImGui::SetItemTooltip("Add 0.5 trauma (shake = trauma ^ power, decaying)");
-        ImGui::SameLine();
-        if (ImGui::Button(ICON_FA_STOP "##camerashaker_stop")){
+        test.nextButton(stopLabel);
+        if (ImGui::Button(stopLabel)){
             if (stopped){
                 system->previewStop();
             }else{
@@ -501,7 +510,6 @@ void editor::InspectorWindow::drawCameraFollowComponent(ComponentType cpType, Sc
     RowSettings dampingSettings;
     dampingSettings.help = "SmoothDamp smooth time per world axis, in seconds (Unity's Mathf.SmoothDamp); 0 = rigid.";
     RowSettings speedSettings;
-    speedSettings.secondColSize = 6 * ImGui::GetFontSize();
     speedSettings.help = "SmoothDamp max speed, units per second; 0 = unlimited.";
     RowSettings lookSettings;
     lookSettings.help = camera && camera->useTarget ? "Aim at the target: sets the camera's Target (it looks at its target)."
@@ -700,17 +708,10 @@ void editor::InspectorWindow::drawShakePresetAsset(const fs::path& asset){
     camera::ShakePreset& preset = state.working.preset;
     const float labelWidth = ImGui::CalcTextSize("Position Influence (units)").x + ImGui::GetStyle().ItemSpacing.x * 2.0f;
     bool changed = false;
-    if (ImGui::BeginTable("##shakepreset", 2, ImGuiTableFlags_SizingFixedFit)){
-        ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthFixed, labelWidth);
-        ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
-        auto row = [](const char* label, const char* help){
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(label);
-            ImGui::SetItemTooltip("%s", help);
-            ImGui::TableNextColumn();
-            ImGui::SetNextItemWidth(-FLT_MIN);
+    if (inspectorrow::beginTable("##shakepreset", labelWidth)){
+        auto row = [](const char* label, const char* help, inspectorrow::Field kind = inspectorrow::Field::Slider){
+            inspectorrow::row(label, inspectorrow::need(kind));
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", help);
         };
         row("Type", "One Shot fades in, then out right away; Sustained holds until stopped; Kick is a pixel-art hit: a decaying "
                     "whole-pixel jolt over Fade Out seconds (no noise, no roll).");
@@ -737,7 +738,7 @@ void editor::InspectorWindow::drawShakePresetAsset(const fs::path& asset){
             if (ImGui::IsItemDeactivatedAfterEdit()) commit();
         };
         auto vectorRow = [&](const char* label, const char* id, Vector3& value, const char* help){
-            row(label, help);
+            row(label, help, inspectorrow::Field::Vector3);
             float v[3] = {value.x, value.y, value.z};
             if (ImGui::DragFloat3(id, v, 0.05f, -10000.0f, 10000.0f, "%.2f")){
                 value = Vector3(v[0], v[1], v[2]);

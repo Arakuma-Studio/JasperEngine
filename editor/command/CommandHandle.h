@@ -17,6 +17,9 @@ namespace jasperengine::editor{
         static size_t redirectTo;
 
     public:
+        // Which scene's history a command pushed on `sceneId` goes to now (a Redirect's, else its
+        // own): for a command made now and pushed later, outside the Redirect
+        static size_t resolve(size_t sceneId);
         // The scene's history, made on first use
         static CommandHistory* get(size_t sceneId);
         // The scene's history, null when it has none yet
@@ -27,8 +30,14 @@ namespace jasperengine::editor{
 
         // While one lives, a command pushed on `from` goes to the history of `to`. The Inspector's
         // rows push on the selected scene's history whichever scene they edit: the rows of a
-        // .material, on a mesh of a scene of its own, must stay out of the open scene's undo.
+        // .material, on a mesh of a scene of its own, must stay out of the open scene's undo, and
+        // those of a locked Inspector go to the scene of what it is locked on. One made while
+        // another lives takes its place until it ends.
         class Redirect{
+        private:
+            bool outer;
+            size_t outerFrom;
+            size_t outerTo;
         public:
             Redirect(size_t from, size_t to);
             ~Redirect();

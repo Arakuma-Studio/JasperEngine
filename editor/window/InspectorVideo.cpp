@@ -9,6 +9,10 @@
 // streaming" rewrites the moov box to the front) and a preview player.
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "Catalog.h"
@@ -127,17 +131,18 @@ namespace {
     // the per-platform row: Linux*, Windows, macOS, iOS, Android, Web
     bool drawPlatformMatrix(const VideoProbe& probe){
         bool missing = false;
+        editor::responsive::Flow platforms;
         for (int p = 0; p < VideoSourceFactory::PLATFORM_COUNT; p++){
             const auto platform = (VideoSourceFactory::Platform)p;
             const char* cell = VideoSourceFactory::playableOn(platform, probe);
             const std::string value = cell;
             if (value == "no")
                 missing = true;
-            if (p > 0)
-                ImGui::SameLine();
+            const std::string shown = std::string(platformGlyph(cell)) + " " + VideoSourceFactory::platformLabel(platform) + (value == "needs_ffmpeg" ? "*" : "");
+            platforms.nextText(shown.c_str());
             const ImVec4 colour = value == "yes" ? ImVec4(0.45f, 0.8f, 0.45f, 1.0f) : value == "no" ? ImVec4(0.9f, 0.4f, 0.4f, 1.0f) : ImVec4(0.9f, 0.75f, 0.35f, 1.0f);
             ImGui::PushStyleColor(ImGuiCol_Text, colour);
-            ImGui::Text("%s %s%s", platformGlyph(cell), VideoSourceFactory::platformLabel(platform), value == "needs_ffmpeg" ? "*" : "");
+            ImGui::TextUnformatted(shown.c_str());
             ImGui::PopStyleColor();
             ImGui::SetItemTooltip("%s: %s", VideoSourceFactory::platformLabel(platform), platformCellHelp(cell).c_str());
         }
@@ -289,7 +294,6 @@ void editor::InspectorWindow::drawVideoPlayerComponent(ComponentType cpType, Sce
     };
 
     RowSettings settings;
-    settings.secondColSize = 9 * ImGui::GetFontSize();
     RowSettings enumSettings = settings;
 
     ImGui::BeginDisabled(readOnly);
@@ -306,8 +310,7 @@ void editor::InspectorWindow::drawVideoPlayerComponent(ComponentType cpType, Sce
         clipSettings.help = "A video asset: .mp4/.m4v/.mov (H.264, HEVC: the platforms' decoders) or .webm (AV1 + Opus everywhere)";
         propertyRow(RowPropertyType::String, cpType, "clip", "Video Clip", sceneProject, entities, clipSettings);
         if (entities.size() == 1 && !readOnly){
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(1);
+            editor::inspectorrow::noteRow();
             if (ImGui::Button(ICON_FA_FOLDER_OPEN " Choose...##videoclip")){
                 const std::string chosen = FileDialogs::openFileDialog(project->getAssetsPath().string(), FILE_DIALOG_VIDEO);
                 if (!chosen.empty()){
@@ -338,8 +341,7 @@ void editor::InspectorWindow::drawVideoPlayerComponent(ComponentType cpType, Sce
                            "data://ads/ad1.mp4 (a file the game downloaded: System.getUserDataPath()), an absolute or asset path";
         propertyRow(RowPropertyType::String, cpType, "url", "URL", sceneProject, entities, urlSettings);
         if (entities.size() == 1){
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(1);
+            editor::inspectorrow::noteRow();
             const std::string url = first.url;
             std::string hint;
             if (url.empty())
@@ -352,7 +354,7 @@ void editor::InspectorWindow::drawVideoPlayerComponent(ComponentType cpType, Sce
                 hint = fs::exists(url) ? "a file of this computer (not on players' devices)" : std::string(ICON_FA_TRIANGLE_EXCLAMATION) + " no such file";
             else
                 hint = fs::exists(project->getAssetsPath() / url) ? "an asset" : std::string(ICON_FA_TRIANGLE_EXCLAMATION) + " no such asset";
-            ImGui::TextDisabled("%s", hint.c_str());
+            editor::inspectornotes::dim("%s", hint.c_str());
             if (!readOnly && ImGui::Button(ICON_FA_FOLDER_OPEN " Browse user data...##videourl")){
                 std::error_code ec;
                 fs::create_directories(project->getUserDataPath(), ec);
@@ -423,18 +425,18 @@ void editor::InspectorWindow::drawVideoPlayerComponent(ComponentType cpType, Sce
                     slots.push_back(name);
             }
             prefabRowProperty = "targetMaterialProperty";
-            if (propertyHeader("Material Property", -1, first.targetMaterialProperty != "baseColorTexture", false, true)){
+            if (propertyHeader("Material Property", -1, first.targetMaterialProperty != "baseColorTexture", false, true, inspectorrow::need(inspectorrow::Field::Text))){
                 CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(
                     new PropertyCmd<std::string>(project, sceneProject->id, entities[0], cpType, "targetMaterialProperty", std::string("baseColorTexture")));
             }
-            if (ImGui::BeginCombo("##videoproperty", first.targetMaterialProperty.c_str())){
+            if (inspectorrow::beginCombo("##videoproperty", first.targetMaterialProperty)){
                 for (const std::string& slot : slots){
                     if (ImGui::Selectable(slot.c_str(), slot == first.targetMaterialProperty) && slot != first.targetMaterialProperty)
                         CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(
                             new PropertyCmd<std::string>(project, sceneProject->id, entities[0], cpType, "targetMaterialProperty", slot));
                 }
                 if (slots.empty())
-                    ImGui::TextDisabled("the renderer has no material texture slots");
+                    editor::inspectornotes::dim("the renderer has no material texture slots");
                 ImGui::EndCombo();
             }
         }else{
@@ -463,8 +465,7 @@ void editor::InspectorWindow::drawVideoPlayerComponent(ComponentType cpType, Sce
         propertyRow(RowPropertyType::UInt, cpType, "renderTextureWidth", "Texture Width", sceneProject, entities, sizeSettings);
         propertyRow(RowPropertyType::UInt, cpType, "renderTextureHeight", "Texture Height", sceneProject, entities, sizeSettings);
         if (!readOnly && entities.size() == 1 && (first.renderTextureWidth != 0 || first.renderTextureHeight != 0)){
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(1);
+            editor::inspectorrow::noteRow();
             if (ImGui::SmallButton("Native##videosize")){
                 // both sizes back to the video's: one undo step
                 MultiPropertyCmd* multiCmd = new MultiPropertyCmd();
@@ -520,9 +521,7 @@ void editor::InspectorWindow::drawVideoPlayerComponent(ComponentType cpType, Sce
     if (!file.empty() && fs::is_regular_file(file, ec)){
         if (const VideoProbe* probe = cachedProbe(file)){
             ImGui::Separator();
-            ImGui::TextDisabled("Codec support");
-            ImGui::SameLine();
-            ImGui::Text("%s %s, %s%s", probe->container.c_str(), VideoFormats::codecName(probe->videoCodec).c_str(),
+            ImGui::TextWrapped("Codec support: %s %s, %s%s", probe->container.c_str(), VideoFormats::codecName(probe->videoCodec).c_str(),
                         probe->audioCodec.empty() ? "no sound" : VideoFormats::codecName(probe->audioCodec).c_str(),
                         probe->width > 0 ? (", " + std::to_string(probe->width) + "x" + std::to_string(probe->height)).c_str() : "");
             const bool missing = drawPlatformMatrix(*probe);
@@ -530,15 +529,15 @@ void editor::InspectorWindow::drawVideoPlayerComponent(ComponentType cpType, Sce
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.9f, 0.75f, 0.35f, 1.0f));
                 ImGui::TextWrapped("%s Some platforms cannot play this video. WebM (AV1 + Opus) plays everywhere.", ICON_FA_TRIANGLE_EXCLAMATION);
                 ImGui::PopStyleColor();
-                if (ImGui::Button(ICON_FA_WAND_MAGIC_SPARKLES " Convert to WebM (AV1)##videoconvert"))
+                if (textfit::button(ICON_FA_WAND_MAGIC_SPARKLES " Convert to WebM (AV1)##videoconvert", ImVec2(std::min(ImGui::GetContentRegionAvail().x, textfit::buttonWidth(ICON_FA_WAND_MAGIC_SPARKLES " Convert to WebM (AV1)")), 0.0f)))
                     convertToWebm(file);
             }
             if (probe->width > 1920 || probe->height > 1920)
-                ImGui::TextDisabled("%s Larger than 1080p: heavy for mobile devices", ICON_FA_TRIANGLE_EXCLAMATION);
+                editor::inspectornotes::dim("%s Larger than 1080p: heavy for mobile devices", ICON_FA_TRIANGLE_EXCLAMATION);
         }
     }
     if (scene->getComponentArray<VideoPlayerComponent>()->size() > 2)
-        ImGui::TextDisabled("%s More than 2 Video Players in the scene: mobile decoders may run out", ICON_FA_TRIANGLE_EXCLAMATION);
+        editor::inspectornotes::dim("%s More than 2 Video Players in the scene: mobile decoders may run out", ICON_FA_TRIANGLE_EXCLAMATION);
 
     // ---- in Play: the playback
     const bool playing = sceneProject->playState == ScenePlayState::PLAYING || sceneProject->playState == ScenePlayState::PAUSED;
@@ -567,7 +566,7 @@ void editor::InspectorWindow::drawVideoPlayerComponent(ComponentType cpType, Sce
     std::string state = status.error.empty() ? (status.prepared ? (status.playing ? "playing" : status.paused ? "paused" : "prepared")
                                                                   : status.preparing ? "preparing" : "stopped")
                                              : "error";
-    ImGui::Text("%s  frame %lld / %lld  %s", state.c_str(), (long long)status.frame, (long long)status.frameCount, status.backend.c_str());
+    ImGui::TextWrapped("%s  frame %lld / %lld  %s", state.c_str(), (long long)status.frame, (long long)status.frameCount, status.backend.c_str());
     if (status.preparing)
         ImGui::ProgressBar((float)status.prepareProgress, ImVec2(-1.0f, 0.0f), "preparing");
     else if (status.prepared && status.bufferedSeconds < status.length - 1e-3)
@@ -604,32 +603,31 @@ void editor::InspectorWindow::drawVideoAsset(const fs::path& asset){
         ImGui::TextWrapped("%s %s", ICON_FA_TRIANGLE_EXCLAMATION, probe->error.message.empty() ? "not a video the engine reads" : probe->error.message.c_str());
         return;
     }
-    ImGui::Text("Container: %s", probe->container.c_str());
+    ImGui::TextWrapped("Container: %s", probe->container.c_str());
     if (!probe->videoCodec.empty())
-        ImGui::Text("Video: %s (%s), %d x %d%s", VideoFormats::codecName(probe->videoCodec).c_str(),
+        ImGui::TextWrapped("Video: %s (%s), %d x %d%s", VideoFormats::codecName(probe->videoCodec).c_str(),
                     (probe->videoCodecString.empty() ? probe->videoCodec : probe->videoCodecString).c_str(), probe->width, probe->height,
                     probe->frameRate > 0.0 ? (", " + std::to_string((int)std::lround(probe->frameRate)) + " fps").c_str() : "");
     if (!probe->audioCodec.empty())
-        ImGui::Text("Audio: %s, %d channel%s", VideoFormats::codecName(probe->audioCodec).c_str(), probe->audioChannels,
+        ImGui::TextWrapped("Audio: %s, %d channel%s", VideoFormats::codecName(probe->audioCodec).c_str(), probe->audioChannels,
                     probe->audioChannels == 1 ? "" : "s");
     if (probe->duration > 0.0)
         ImGui::Text("Length: %.2f s", probe->duration);
     if (probe->rotation != 0)
-        ImGui::Text("Rotation: %d degrees (shown turned)", probe->rotation);
+        ImGui::TextWrapped("Rotation: %d degrees (shown turned)", probe->rotation);
     if (probe->encrypted)
-        ImGui::TextColored(ImVec4(0.9f, 0.4f, 0.4f, 1.0f), "%s Encrypted (DRM): not playable", ICON_FA_LOCK);
+        editor::inspectornotes::colored(ImVec4(0.9f, 0.4f, 0.4f, 1.0f), "%s Encrypted (DRM): not playable", ICON_FA_LOCK);
 
     ImGui::Separator();
-    ImGui::TextDisabled("Plays on");
+    editor::inspectornotes::dim("Plays on");
     const bool missing = drawPlatformMatrix(*probe);
-    ImGui::TextDisabled("* Linux: with the system's FFmpeg libraries");
+    editor::inspectornotes::dim("* Linux: with the system's FFmpeg libraries");
     const bool mp4 = probe->container == "mp4" || probe->container == "mov" || probe->container == "3gp";
-    if (missing && ImGui::Button(ICON_FA_WAND_MAGIC_SPARKLES " Convert to WebM (AV1)##assetconvert"))
+    if (missing && textfit::button(ICON_FA_WAND_MAGIC_SPARKLES " Convert to WebM (AV1)##assetconvert", ImVec2(std::min(ImGui::GetContentRegionAvail().x, textfit::buttonWidth(ICON_FA_WAND_MAGIC_SPARKLES " Convert to WebM (AV1)")), 0.0f)))
         convertToWebm(asset);
     if (mp4){
-        ImGui::Text("Fast start: %s", probe->fastStart ? "yes (plays while it downloads from a URL)" : "no");
+        ImGui::TextWrapped("Fast start: %s", probe->fastStart ? "yes (plays while it downloads from a URL)" : "no");
         if (!probe->fastStart && !probe->fragmented){
-            ImGui::SameLine();
             ImGui::BeginDisabled(optimizing());
             if (ImGui::SmallButton("Optimize for streaming")){
                 // not over a file the preview has open
@@ -679,12 +677,16 @@ void editor::InspectorWindow::drawVideoAsset(const fs::path& asset){
     }
     if (state != IVideoSource::State::READY){
         ImGui::SameLine();
-        ImGui::TextDisabled("opening...");
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("Opening...");
         return;
     }
     const VideoInfo& info = p.source->getInfo();
     ImGui::SameLine();
-    ImGui::Text("%.2f / %.2f s  %s", p.position, info.duration, p.source->backendName());
+    ImGui::AlignTextToFramePadding();
+    char position[96];
+    std::snprintf(position, sizeof(position), "%.2f / %.2f s  %s", p.position, info.duration, p.source->backendName());
+    textfit::text(position);
     const auto now = std::chrono::steady_clock::now();
     if (p.playing && info.duration > 0.0){
         p.position += std::chrono::duration<double>(now - p.last).count();

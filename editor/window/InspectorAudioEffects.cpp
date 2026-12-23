@@ -7,6 +7,8 @@
 // Component > Audio Low Pass Filter and its siblings (REQ-5).
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
 #include "util/TextFit.h"
 
 #include "Out.h"
@@ -92,7 +94,6 @@ void editor::InspectorWindow::drawAudioEffectRows(ComponentType cpType, ScenePro
     const AudioSourceComponent& audio = sceneProject->scene->getComponent<AudioSourceComponent>(entity);
     const EffectList effects = audio.effects;
     const float width = ImGui::GetContentRegionAvail().x;
-    const float labelWidth = getLabelSize("Sample Rate");
 
     if (effects.empty()) {
         textfit::wrappedDisabled("None: the voices play the clip directly (no cost)");
@@ -113,40 +114,51 @@ void editor::InspectorWindow::drawAudioEffectRows(ComponentType cpType, ScenePro
         ImGui::EndDisabled();
         ImGui::SetItemTooltip("On / bypassed (a bypassed effect costs nothing on a voice started while every effect is off)");
         ImGui::SameLine();
+        // the name takes what the buttons leave
+        const float side = ImGui::GetFrameHeight();
+        const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+        const float buttons = side * 3.0f + gap * 2.0f;
+        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+        const float cost = info && info->costly ? ImGui::CalcTextSize(ICON_FA_GAUGE_HIGH).x + gap : 0.0f;
+        const float nameWidth = std::max(ImGui::GetFontSize(), ImGui::GetContentRegionAvail().x - buttons - gap - cost);
+        ImGui::AlignTextToFramePadding();
         if (info) {
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(info->label);
-            ImGui::SetItemTooltip("%s", info->description);
+            const bool cut = textfit::text(info->label, nameWidth);
+            if (!cut) ImGui::SetItemTooltip("%s", info->description);
             if (info->costly) {
-                ImGui::SameLine();
-                ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_GAUGE_HIGH " cost: high");
-                ImGui::SetItemTooltip("About 1-2%% of a mobile core per voice. Many sources sharing one: put it on a mixer group instead.");
+                ImGui::SameLine(0.0f, gap);
+                ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_GAUGE_HIGH);
+                ImGui::SetItemTooltip("High cost: about 1-2%% of a mobile core per voice. Many sources sharing one: put it on a mixer group instead.");
             }
         } else {
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(Theme::Colors::WarningText, "unknown: %s (kept, inactive)", effect.type.c_str());
+            ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::WarningText);
+            textfit::text(effect.type.c_str(), nameWidth);
+            ImGui::PopStyleColor();
         }
-        const float buttons = ImGui::GetFrameHeight() * 3.0f + ImGui::GetStyle().ItemSpacing.x * 2.0f;
-        ImGui::SameLine(std::max(ImGui::GetCursorPosX(), width - buttons));
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), right - buttons));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, ImGui::GetStyle().FramePadding.y));
         ImGui::BeginDisabled(index == 0);
-        if (ImGui::Button(ICON_FA_ARROW_UP)) {
+        if (ImGui::Button(ICON_FA_ARROW_UP, ImVec2(side, 0.0f))) {
             EffectList next = effects;
             std::swap(next[index], next[index - 1]);
             commitAudioEffects(project, sceneId, entity, cpType, next, false);
         }
         ImGui::SetItemTooltip("Move Up (the chain runs top to bottom)");
         ImGui::EndDisabled();
-        ImGui::SameLine();
+        ImGui::SameLine(0.0f, gap);
         ImGui::BeginDisabled(index + 1 >= effects.size());
-        if (ImGui::Button(ICON_FA_ARROW_DOWN)) {
+        if (ImGui::Button(ICON_FA_ARROW_DOWN, ImVec2(side, 0.0f))) {
             EffectList next = effects;
             std::swap(next[index], next[index + 1]);
             commitAudioEffects(project, sceneId, entity, cpType, next, false);
         }
         ImGui::SetItemTooltip("Move Down");
         ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (ImGui::Button(ICON_FA_XMARK)) {
+        ImGui::SameLine(0.0f, gap);
+        const bool removed = ImGui::Button(ICON_FA_XMARK, ImVec2(side, 0.0f));
+        ImGui::PopStyleVar();
+        if (removed) {
             EffectList next = effects;
             next.erase(next.begin() + (std::ptrdiff_t)index);
             commitAudioEffects(project, sceneId, entity, cpType, next, false);
@@ -154,19 +166,13 @@ void editor::InspectorWindow::drawAudioEffectRows(ComponentType cpType, ScenePro
             break;
         }
         ImGui::SetItemTooltip("Remove");
+        if (!info) inspectornotes::dim("This engine has no such effect: it is kept in the scene and does nothing.");
 
-        if (info && ImGui::BeginTable("##effect_params", 2, ImGuiTableFlags_SizingFixedFit)) {
-            ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, labelWidth);
-            ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+        if (info && inspectorrow::beginTable("##effect_params", ImGui::CalcTextSize("Sample Rate").x)) {
             std::vector<AudioEffectParamInfo> params = info->params;
             params.push_back(AudioEffects::wetParam());
             for (const AudioEffectParamInfo& param : params) {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted(param.label);
-                ImGui::TableNextColumn();
-                ImGui::SetNextItemWidth(-1.0f);
+                inspectorrow::row(param.label, param.curve == AudioParamCurve::Switch ? 0.0f : inspectorrow::need(inspectorrow::Field::Slider));
                 float value = SourceEffects::paramValue(effect, info->type, param);
                 auto store = [&](float v) {
                     EffectList next = effects;
@@ -192,7 +198,7 @@ void editor::InspectorWindow::drawAudioEffectRows(ComponentType cpType, ScenePro
                                                 info->type == AudioEffectType::HighPass ? "10 Hz is off: no cost on a voice started there" : "Hz");
                 }
             }
-            ImGui::EndTable();
+            inspectorrow::endTable();
         }
         ImGui::Spacing();
         ImGui::PopID();

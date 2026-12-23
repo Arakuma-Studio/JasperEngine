@@ -5,6 +5,8 @@
 // Transition and Navigation rows (shown by mode), Navigation's Visualize, and the state in Play.
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
 #include "component/ButtonComponent.h"
 #include "subsystem/UISystem.h"
 #include "AppSettings.h"
@@ -36,12 +38,7 @@ void editor::InspectorWindow::drawButtonComponent(ComponentType cpType, ScenePro
 
     // Unity's Interactable: the stored flag is `disabled`, so the box shows its inverse
     beginTable(cpType, getLabelSize("Interactable"));
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Interactable");
-    ImGui::SetItemTooltip("Off: the button shows its Disabled state and takes no press, click or Submit");
-    ImGui::TableSetColumnIndex(1);
+    inspectorrow::row("Interactable", 0.0f, "Off: the button shows its Disabled state and takes no press, click or Submit");
     // (get_inspector_layout: the row edits `disabled`, shown inverted)
     recordLayoutRow(RowPropertyType::Bool, cpType, "disabled", "Interactable", sceneProject, entities, true);
     bool all = true, any = false;
@@ -62,6 +59,7 @@ void editor::InspectorWindow::drawButtonComponent(ComponentType cpType, ScenePro
         if (cmd) cmd->setNoMerge();
     }
     if (any && !all) ImGui::PopStyleColor();
+    inspectorrow::help();
     endTable();
 
     drawDefaultComponent(cpType, sceneProject, entities);
@@ -81,7 +79,7 @@ void editor::InspectorWindow::drawButtonComponent(ComponentType cpType, ScenePro
         if (scene->findComponent<ButtonComponent>(entities[0])){
             const jasperengine::SelectionState state = scene->getSystem<UISystem>()->getButtonState(entities[0]);
             const bool selected = scene->getSystem<UISystem>()->getSelected() == entities[0];
-            ImGui::TextDisabled("State: %s%s", selectionStateName(state), selected ? " (the scene's selection)" : "");
+            editor::inspectornotes::dim("State: %s%s", selectionStateName(state), selected ? " (the scene's selection)" : "");
         }
     }
 }

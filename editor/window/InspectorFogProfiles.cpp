@@ -17,6 +17,8 @@
 //   undo steps.
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
 #include "util/TextFit.h"
 #include "widget/ColorField.h"
 #include "widget/ColorPickerWindow.h"
@@ -143,7 +145,7 @@ namespace {
         return kRows[0];
     }
 
-    const char* const kNotSet = "not set (each Fog's own value)";
+    const char* const kNotSet = "Not set";
 
     RowWidget widgetOf(RowPropertyType type, bool hdr) {
         switch (type) {
@@ -258,9 +260,7 @@ namespace {
     ValueEdit valueWidget(FogField field, RowWidget widget, FogComponent& values, float step, const char* format, const char* label,
                           const std::vector<EnumEntry>* enumEntries) {
         ValueEdit edit;
-        // room for the row's (?) after it
-        const float width = std::max(ImGui::GetFrameHeight(), std::min(ImGui::CalcItemWidth(), ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("(?)").x -
-                                                                                               ImGui::GetStyle().ItemSpacing.x * 2.0f));
+        const float width = ImGui::CalcItemWidth();
         const std::string id = std::string("##fog_profile_value_") + FogFields::name(field);
         float v[3] = {0.0f, 0.0f, 0.0f};
         FogFields::read(values, field, v);
@@ -281,7 +281,7 @@ namespace {
             }
             case RowWidget::Vector3:
                 ImGui::SetNextItemWidth(width);
-                edit.changed = ImGui::DragFloat3(id.c_str(), v, step > 0.0f ? step : 0.05f, 0.0f, 0.0f, format ? format : "%.2f");
+                edit.changed = inspectorrow::dragVector(id.c_str(), v, 3, step > 0.0f ? step : 0.05f, format ? format : "%.2f");
                 edit.commit = ImGui::IsItemDeactivatedAfterEdit();
                 break;
             case RowWidget::Color:
@@ -319,7 +319,7 @@ namespace {
                     }
                 }
                 ImGui::SetNextItemWidth(width);
-                if (ImGui::BeginCombo(id.c_str(), preview)) {
+                if (inspectorrow::beginCombo(id.c_str(), preview)) {
                     if (enumEntries) {
                         for (const EnumEntry& entry : *enumEntries) {
                             if (ImGui::Selectable(entry.name, entry.value == current) && entry.value != current) {
@@ -335,6 +335,19 @@ namespace {
         }
         if (edit.changed) FogFields::write(values, field, v);
         return edit;
+    }
+
+    // the room a row's value needs
+    float widgetNeed(RowWidget widget) {
+        using inspectorrow::Field;
+        switch (widget) {
+            case RowWidget::Vector3: return inspectorrow::need(Field::Vector3);
+            case RowWidget::Color:
+            case RowWidget::ColorHdr: return inspectorrow::need(Field::Color);
+            case RowWidget::Bool: return 0.0f;
+            case RowWidget::Enum: return inspectorrow::need(Field::Text);
+            default: return inspectorrow::need(Field::Number);
+        }
     }
 
     // the value a field gets when a zone or an asset ticks it: the scene Fog's own, else the default
@@ -399,7 +412,7 @@ void editor::InspectorWindow::drawFogProfileRow(ComponentType cpType, SceneProje
 
     beginTable(cpType, getLabelSize("Blend Distance"), "fog_profile");
     recordLayoutRow(RowPropertyType::Asset, cpType, "profile", "Profile", sceneProject, entities);
-    propertyHeader("Profile");
+    propertyHeader("Profile", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
     std::string shown;
     if (mixed) shown = "\xE2\x80\x94";
     else if (!ref.isSet()) shown = zone ? "None (no effect)" : "None (this Fog's values)";
@@ -451,7 +464,7 @@ void editor::InspectorWindow::drawFogProfileRow(ComponentType cpType, SceneProje
             if (!builtin.data.description.empty()) ImGui::SetItemTooltip("%s", builtin.data.description.c_str());
         }
         ImGui::SeparatorText("Project");
-        if (state.menuProfiles.empty()) ImGui::TextDisabled("No .fogprofile in the project yet");
+        if (state.menuProfiles.empty()) inspectornotes::dim("No .fogprofile in the project yet");
         for (const fogprofiles::ProjectFogProfile& entry : state.menuProfiles) {
             const std::string label = inspectorfog::displayName(entry.data, entry.assetPath) + "##project_" + entry.assetPath;
             if (ImGui::MenuItem(label.c_str(), nullptr, !mixed && key == entry.assetPath)) link(entry.assetPath);
@@ -631,17 +644,15 @@ void editor::InspectorWindow::fogLookRow(FogField field, RowPropertyType type, c
     } else {
         // the profile's value: its edits write the file (one step per edit, a drag merged)
         recordLayoutRow(type, cpType, name, label, sceneProject, entities);
-        propertyHeader(label, settings.secondColSize, false, settings.child, settings.indent);
+        propertyHeader(label, settings.secondColSize, false, settings.child, settings.indent,
+                       inspectorfog::widgetNeed(inspectorfog::widgetOf(type, settings.colorHdr)), settings.help.c_str());
         ImGui::BeginDisabled(!state.editable);
         FogComponent edited = state.profile.values;
         const inspectorfog::ValueEdit edit = inspectorfog::valueWidget(field, inspectorfog::widgetOf(type, settings.colorHdr), edited, settings.stepSize,
                                                                        settings.format, label.c_str(), settings.enumEntries);
         UIProbe::item(std::string("inspector.fogProfile.value.") + name);
         ImGui::EndDisabled();
-        if (!settings.help.empty()) {
-            ImGui::SameLine();
-            helpMarker(settings.help);
-        }
+        inspectorrow::help();
         CommandHistory* history = CommandHandle::get(sceneProject->id);
         if (edit.begin) ui::ColorPickerWindow::beginEdit(history, label.c_str());
         if (edit.changed) {
@@ -718,14 +729,11 @@ void editor::InspectorWindow::drawFogZoneComponent(ComponentType cpType, ScenePr
     settingsSize.help = help("size");
     settingsSize.unit = NumericUnit::Meters;
     RowSettings settingsBlend;
-    settingsBlend.secondColSize = 6 * ImGui::GetFontSize();
     settingsBlend.help = help("blendDistance");
     settingsBlend.unit = NumericUnit::Meters;
     RowSettings settingsPriority;
-    settingsPriority.secondColSize = 6 * ImGui::GetFontSize();
     settingsPriority.help = help("priority");
     RowSettings settingsWeight;
-    settingsWeight.secondColSize = 6 * ImGui::GetFontSize();
     settingsWeight.stepSize = 0.01f;
     settingsWeight.help = help("weight");
 
@@ -768,15 +776,14 @@ void editor::InspectorWindow::drawFogZoneComponent(ComponentType cpType, ScenePr
                 ImGui::EndDisabled();
                 ImGui::SetItemTooltip("Set by the profile. Untick to remove it: the zone stops changing it.");
             };
-            propertyHeader(FogFields::info(field).label);
+            propertyHeader(FogFields::info(field).label, -1, false, false, false, inspectorfog::widgetNeed(row.widget), row.help);
             propertyLabelPrefix = nullptr;
             ImGui::BeginDisabled(!editable);
             FogComponent edited = data.values;
             const inspectorfog::ValueEdit edit = inspectorfog::valueWidget(field, row.widget, edited, row.step, row.format, FogFields::info(field).label,
                                                                            &colorModes);
             ImGui::EndDisabled();
-            ImGui::SameLine();
-            helpMarker(row.help);
+            inspectorrow::help();
             if (edit.begin) ui::ColorPickerWindow::beginEdit(history, FogFields::info(field).label);
             FogProfileData after = data;
             if (edit.changed) after.setFrom(edited, field);
@@ -789,7 +796,7 @@ void editor::InspectorWindow::drawFogZoneComponent(ComponentType cpType, ScenePr
             }
         }
         endTable();
-        if (data.set.none()) ImGui::TextDisabled("The profile sets no field: this zone changes nothing yet.");
+        if (data.set.none()) inspectornotes::dim("The profile sets no field: this zone changes nothing yet.");
         ImGui::BeginDisabled(!editable || unset.empty());
         if (ImGui::Button(ICON_FA_PLUS " Add Field " ICON_FA_CARET_DOWN "##zone_add_field")) ImGui::OpenPopup("##zone_add_field_menu");
         ImGui::EndDisabled();
@@ -865,7 +872,7 @@ void editor::InspectorWindow::drawFogProfileAsset(const fs::path& asset) {
     ImGui::BeginDisabled(!editable);
     const float labelSize = getLabelSize("Attenuation Distance");
     beginTable(ComponentType::FogComponent, labelSize, "fog_profile_asset_text");
-    propertyHeader("Name");
+    propertyHeader("Name", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Text));
     if (refresh || !state.nameActive) std::snprintf(state.nameBuffer, sizeof(state.nameBuffer), "%s", data.name.c_str());
     ImGui::InputText("##fog_profile_name", state.nameBuffer, sizeof(state.nameBuffer));
     state.nameActive = ImGui::IsItemActive();
@@ -875,7 +882,7 @@ void editor::InspectorWindow::drawFogProfileAsset(const fs::path& asset) {
         after.name = state.nameBuffer;
         commitEdit(after, true);
     }
-    propertyHeader("Description");
+    propertyHeader("Description", -1, false, false, false, 12.0f * ImGui::GetFontSize());
     if (refresh || !state.descriptionActive)
         std::snprintf(state.descriptionBuffer, sizeof(state.descriptionBuffer), "%s", data.description.c_str());
     ImGui::InputTextMultiline("##fog_profile_description", state.descriptionBuffer, sizeof(state.descriptionBuffer),
@@ -910,14 +917,13 @@ void editor::InspectorWindow::drawFogProfileAsset(const fs::path& asset) {
             ImGui::SetItemTooltip("%s", ticked ? "Set by the profile: every Fog and Fog Zone using it takes this value. Untick to leave it to each Fog."
                                                : "Not set: each Fog keeps its own value. Tick to set it here.");
         };
-        propertyHeader(FogFields::info(field).label);
+        propertyHeader(FogFields::info(field).label, -1, false, false, false, ticked ? inspectorfog::widgetNeed(row.widget) : 0.0f, row.help);
         propertyLabelPrefix = nullptr;
         if (ticked) {
             FogComponent edited = data.values;
             const inspectorfog::ValueEdit edit = inspectorfog::valueWidget(field, row.widget, edited, row.step, row.format, FogFields::info(field).label,
                                                                            &colorModes);
-            ImGui::SameLine();
-            helpMarker(row.help);
+            inspectorrow::help();
             if (edit.begin) ui::ColorPickerWindow::beginEdit(history, FogFields::info(field).label);
             if (edit.changed) {
                 FogProfileData after = data;
@@ -928,7 +934,7 @@ void editor::InspectorWindow::drawFogProfileAsset(const fs::path& asset) {
             }
         } else {
             ImGui::AlignTextToFramePadding();
-            ImGui::TextDisabled("%s", inspectorfog::kNotSet);
+            inspectornotes::dim("%s", inspectorfog::kNotSet);
             ImGui::SetItemTooltip("%s", row.help);
         }
         if (toggled) {
@@ -940,7 +946,7 @@ void editor::InspectorWindow::drawFogProfileAsset(const fs::path& asset) {
     }
     if (tableOpen) endTable();
     ImGui::EndDisabled();
-    if (!editable) ImGui::TextDisabled("Stop Play to edit the profile.");
+    if (!editable) inspectornotes::dim("Stop Play to edit the profile.");
 
     // Used by: a click selects an open user, or opens a file that uses it
     if (state.usageKey != key || ImGui::GetFrameCount() - state.usageFrame > 30) {
@@ -950,7 +956,7 @@ void editor::InspectorWindow::drawFogProfileAsset(const fs::path& asset) {
     }
     ImGui::SeparatorText(inspectorfog::usageText(state.usage).c_str());
     UIProbe::item("asset.fogProfile.usedBy");
-    if (state.usage.count() == 0) ImGui::TextDisabled("No Fog or Fog Zone uses it.");
+    if (state.usage.count() == 0) inspectornotes::dim("No Fog or Fog Zone uses it.");
     for (const fogprofiles::FogProfileUser& user : state.usage.open) {
         SceneProject* sceneProject = project->getScene(user.sceneId);
         if (!sceneProject || !sceneProject->scene) continue;
@@ -971,5 +977,5 @@ void editor::InspectorWindow::drawFogProfileAsset(const fs::path& asset) {
         }
         ImGui::SetItemTooltip("Opens it");
     }
-    if (!state.usage.indexReady) ImGui::TextDisabled("Indexing the project: scenes that are not open are not listed yet.");
+    if (!state.usage.indexReady) inspectornotes::dim("Indexing the project: scenes that are not open are not listed yet.");
 }

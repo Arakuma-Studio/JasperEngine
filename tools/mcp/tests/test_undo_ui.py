@@ -30,8 +30,13 @@ TIMEOUT = 900
 # find_ui_item labels: the Inspector's Transform X fields (a box selected)
 POSITION_X = "##input_x_position"
 SCALE_X = "##input_x_scale"
+# an On-Screen Button's Action, a Rigidbody's Mass
+ACTION = "##input_string_action"
+MASS = "##input_float_mass"
 # the Terrain window's Raise or Lower Terrain brush
 TERRAIN_RAISE_BRUSH = "##terrain_raise"
+# the Inspector: its lock (ICON_FA_LOCK_OPEN, ICON_FA_LOCK)
+LOCK, LOCKED = "\uf3c1##inspector_lock", "\uf023##inspector_lock"
 # the Undo History toolbar
 UNDO_HISTORY = "Undo History"
 UNDO_BACK = "##UndoHistoryBack"
@@ -396,3 +401,112 @@ async def test_play_mode_changes_window(ed: Editor):
     ed.check_eq((await ed.call("get_play_state"))["pending_play_changes"], 0, "closing discarded the rows")
     ed.check_eq([e["id"] for e in await history(ed, sid)], steps, "no step")
     ed.check_eq(await position(ed, sid, cube), kept_position, "the edit value stays")
+
+
+# ----------------------------------------------------------------- the Inspector's rows and undo
+
+
+async def values_of(ed: Editor, sid: int, entity: int, component: str, *properties: str) -> list:
+    got = await ed.call("get_entity", scene=sid, entity=entity, components=[component], properties=list(properties))
+    return [got["components"][component][p] for p in properties]
+
+
+async def label_menu(ed: Editor, ui: Ui, field: str, entry: str) -> None:
+    """an entry of the right-click menu of the label left of a field"""
+    row = (await ui.reveal(field, "Inspector"))["rect"]
+    panel = await rect(ed, "inspector")
+    await ui.click(ui.at([panel["x"] + 25, row["y"] + row["height"] / 2]), button="3")
+    await ui.click_item(entry)
+    await ui.frames(4)
+
+
+async def test_a_locked_inspector_records_in_its_own_scene(ed: Editor):
+    s = await setup(ed)
+    ui = s["ui"]
+    first = await scene(ed, "LockFirst")
+    cube = (await ed.call("create_entity", scene=first, type="cube", name="Cube"))["entity_id"]
+    second = await scene(ed, "LockSecond")
+    other = (await ed.call("create_entity", scene=second, type="cube", name="Other"))["entity_id"]
+
+    await ed.call("select_scene", scene=first)
+    await ed.call("select_entities", scene=first, entities=[cube])
+    await ui.focus_window("inspector")
+    await ui.click_item(LOCK, window="Inspector")
+    await ed.call("select_scene", scene=second)
+    await ed.call("select_entities", scene=second, entities=[other])
+    await ui.focus_window("inspector")
+    steps = {sid: len(await history(ed, sid, scope="scene")) for sid in (first, second)}
+    try:
+        field = ui.centre((await ui.reveal(POSITION_X, "Inspector"))["rect"])
+        await ui.drag(field, (field[0] + 60, field[1]))
+        await frames(ed)
+        ed.check((await position(ed, first, cube))[0] != 0, "the locked GameObject moved")
+        ed.check_eq(await position(ed, second, other), [0, 0, 0], "the selected scene's did not")
+        ed.check_eq(len(await history(ed, second, scope="scene")), steps[second], "no step in the selected scene")
+        ed.check_eq(len(await history(ed, first, scope="scene")), steps[first] + 1, "one in the locked GameObject's")
+        await ed.call("undo", scene=first)
+        ed.check_eq(await position(ed, first, cube), [0, 0, 0], "its scene's undo takes it back")
+    finally:
+        await ui.click_item(LOCKED, window="Inspector")
+
+
+async def test_esc_in_a_mixed_text_field_changes_nothing(ed: Editor):
+    s = await setup(ed)
+    ui = s["ui"]
+    sid = await scene(ed, "EscMixed")
+    made = [(await ed.call("create_entity", scene=sid, type="onscreen_button", name=action,
+                           values={"onscreenbutton": {"action": action}}))["entity_id"] for action in ("Jump", "Fire")]
+    await ed.call("select_entities", scene=sid, entities=made)
+    await ui.focus_window("inspector")
+    steps = [e["id"] for e in await history(ed, sid)]
+    await ui.click(ui.centre((await ui.reveal(ACTION, "Inspector"))["rect"]))
+    await ui.type("x")
+    await frames(ed)
+    await ui.key("Escape")
+    await frames(ed)
+    ed.check_eq([(await values_of(ed, sid, e, "onscreenbutton", "action"))[0] for e in made], ["Jump", "Fire"],
+                "Esc put each one's own text back")
+    ed.check_eq([e["id"] for e in await history(ed, sid)], steps, "no new Undo History row")
+
+
+async def test_a_pasted_value_is_a_typed_one(ed: Editor):
+    """The label menu's Paste does what typing the value does (Mass turns Automatic Mass off and
+    keeps its range), in one step."""
+    s = await setup(ed)
+    ui = s["ui"]
+    sid = await scene(ed, "PasteValue")
+    heavy, light, negative = [(await ed.call("create_entity", scene=sid, type="cube", name=name, components=["rigidbody"],
+                                             values={"rigidbody": {"type": "dynamic", "mass": mass, "automaticMass": auto}}))["entity_id"]
+                              for name, mass, auto in (("Heavy", 7.5, False), ("Light", 1, True), ("Negative", -4, False))]
+    await ed.call("select_entities", scene=sid, entities=[heavy])
+    await ui.focus_window("inspector")
+    await label_menu(ed, ui, MASS, "Copy")
+    await ed.call("select_entities", scene=sid, entities=[light])
+    steps = len(await history(ed, sid, scope="scene"))
+    await label_menu(ed, ui, MASS, "Paste")
+    ed.check_eq(await values_of(ed, sid, light, "rigidbody", "mass", "automaticMass"), [7.5, False], "the mass holds")
+    ed.check_eq(len(await history(ed, sid, scope="scene")), steps + 1, "one step")
+    await ed.call("undo", scene=sid)
+    ed.check_eq((await values_of(ed, sid, light, "rigidbody", "automaticMass")), [True], "undone with it")
+
+    await ed.call("select_entities", scene=sid, entities=[negative])
+    await label_menu(ed, ui, MASS, "Copy")
+    await ed.call("select_entities", scene=sid, entities=[heavy])
+    await label_menu(ed, ui, MASS, "Paste")
+    ed.check((await values_of(ed, sid, heavy, "rigidbody", "mass"))[0] >= 0, "the row's range holds a pasted number")
+
+
+async def test_a_pasted_text_keeps_its_quotes(ed: Editor):
+    s = await setup(ed)
+    ui = s["ui"]
+    sid = await scene(ed, "PasteText")
+    quoted = '"Jump"'
+    source, target = [(await ed.call("create_entity", scene=sid, type="onscreen_button", name=name,
+                                     values={"onscreenbutton": {"action": action}}))["entity_id"]
+                      for name, action in (("Source", quoted), ("Target", "Fire"))]
+    await ed.call("select_entities", scene=sid, entities=[source])
+    await ui.focus_window("inspector")
+    await label_menu(ed, ui, ACTION, "Copy")
+    await ed.call("select_entities", scene=sid, entities=[target])
+    await label_menu(ed, ui, ACTION, "Paste")
+    ed.check_eq((await values_of(ed, sid, target, "onscreenbutton", "action"))[0], quoted, "the text as copied")

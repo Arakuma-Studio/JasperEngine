@@ -14,6 +14,8 @@
 #include "window/TerrainEditWindow.h"
 #include "terrainworld/TerrainWorldPanel.h"
 #include "component/TerrainWorldComponent.h"
+#include "InspectorRows.h"
+#include "util/Responsive.h"
 #include "InspectorWindow.h"
 #include "component/TerrainComponent.h"
 #include "reflect/Reflect.h"
@@ -274,7 +276,7 @@ void editor::InspectorWindow::drawTextureSettingsPopup(const char* popupId, Comp
         for (const auto& entry : entries)
             names.push_back(entry.name);
 
-        bool reset = propertyHeader(label, 12 * ImGui::GetFontSize(), currentValue != defaultValue, false);
+        bool reset = propertyHeader(label, 12 * ImGui::GetFontSize(), currentValue != defaultValue, false, false, inspectorrow::need(inspectorrow::Field::Object));
         if (ImGui::Combo(comboId, &item, names.data(), (int)names.size())){
             outValue = entries[item].value;
             return true;
@@ -352,7 +354,7 @@ void editor::InspectorWindow::drawTextureSettingsPopup(const char* popupId, Comp
 
         float svgDefaultScale = defaults.getSvgScale();
 
-        bool resetScale = propertyHeader("SVG Scale", 6 * ImGui::GetFontSize(), std::fabs(svgCurrentScale - svgDefaultScale) > 1e-4f, false);
+        bool resetScale = propertyHeader("SVG Scale", 6 * ImGui::GetFontSize(), std::fabs(svgCurrentScale - svgDefaultScale) > 1e-4f, false, false, inspectorrow::need(inspectorrow::Field::Slider));
         if (ImGui::DragFloat("##texset_svgscale", &editScale, 0.05f, 0.1f, 16.0f, "%.2fx")) {
             svgScaleEditing[editKey] = editScale;
         }
@@ -366,14 +368,14 @@ void editor::InspectorWindow::drawTextureSettingsPopup(const char* popupId, Comp
         }
 
         // "Presets" | quick-pick scale buttons (the active scale is highlighted)
-        propertyHeader("Presets", -1, false, false);
+        propertyHeader("Presets", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
+        responsive::Flow presetFlow;
         struct ScalePreset { const char* label; float value; };
         static const ScalePreset presets[] = {
             {"0.5x", 0.5f}, {"1x", 1.0f}, {"2x", 2.0f}, {"3x", 3.0f}, {"4x", 4.0f}
         };
         for (int i = 0; i < IM_ARRAYSIZE(presets); ++i){
-            if (i > 0)
-                ImGui::SameLine();
+            presetFlow.nextButton(presets[i].label);
             bool selected = std::fabs(svgCurrentScale - presets[i].value) < 1e-4f;
             if (selected)
                 ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyle().Colors[ImGuiCol_ButtonActive]);
@@ -547,7 +549,7 @@ void editor::InspectorWindow::drawModelComponent(ComponentType cpType, SceneProj
     beginTable(cpType, getLabelSize("Model File"));
 
     prefabRowProperty = "filename";
-    propertyHeader("Model File");
+    propertyHeader("Model File", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
 
     if (entities.size() == 1) {
         Entity entity = entities[0];
@@ -774,9 +776,9 @@ void editor::InspectorWindow::drawModelComponent(ComponentType cpType, SceneProj
             } else {
                 match = anim::matchWear(sceneProject->scene, entities[0], wearer.rootBoneSource);
             }
-            propertyHeader("Matched Bones");
+            propertyHeader("Matched Bones", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
             if (!match.error.empty()) {
-                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s", match.error.c_str());
+                inspectorrow::noteColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s", match.error.c_str());
             } else {
                 const bool warn = !match.unmatched.empty() || !match.warnings.empty();
                 if (warn) ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.2f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %d/%d", match.matched, match.total);
@@ -815,7 +817,7 @@ void editor::InspectorWindow::drawModelComponent(ComponentType cpType, SceneProj
     separatorText("Animations");
 
     beginTable(cpType, getLabelSize("Animation 00"), "model_animations_header");
-    propertyHeader("Animations", -1, false, false);
+    propertyHeader("Animations", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
     ImGui::Text("%zu", model.animations.size());
     // a model played by an Animation Player has no entity animations (R15)
     if (drawSummaryAddButton("Add Animation##model_animations_add", 0.0f, model.animationEntities,
@@ -849,9 +851,6 @@ void editor::InspectorWindow::drawModelComponent(ComponentType cpType, SceneProj
     const float clearButtonFramePadding = ImGui::GetStyle().FramePadding.x / 4.0f;
     const float deleteButtonWidth = ImGui::CalcTextSize(ICON_FA_TRASH_CAN).x + clearButtonFramePadding * 2.0f;
     const float rowSpacing = ImGui::GetStyle().ItemSpacing.x;
-    // the label column beginTable gives the table (Unity's ~40% label width), so the rows' buttons fit
-    const float labelColWidth = std::max(animationFirstColSize, std::min(ImGui::GetContentRegionAvail().x * 0.4f, Theme::dpi(180.0f)));
-    const float valueColWidth = std::max(0.0f, ImGui::GetContentRegionAvail().x - labelColWidth - ImGui::GetStyle().CellPadding.x * 4.0f);
 
     beginTable(cpType, animationFirstColSize, "model_animations");
 
@@ -878,7 +877,7 @@ void editor::InspectorWindow::drawModelComponent(ComponentType cpType, SceneProj
 
         RowSettings settingsAnimation;
         settingsAnimation.entityFilter.set(sceneProject->scene->getComponentId<AnimationComponent>());
-        settingsAnimation.secondColSize = std::max(0.0f, valueColWidth - deleteButtonWidth - rowSpacing - rowButtons);
+        settingsAnimation.secondColSize = -(deleteButtonWidth + rowSpacing + rowButtons);
 
         propertyRow(RowPropertyType::LocalEntity, cpType, propId, animationLabel, sceneProject, entities, settingsAnimation);
 
@@ -967,7 +966,6 @@ void editor::InspectorWindow::drawTerrainComponent(ComponentType cpType, ScenePr
 
     if (!terrain.surfaceLayers.empty()){
         RowSettings settingsLayerFloat;
-        settingsLayerFloat.secondColSize = 6 * ImGui::GetFontSize();
 
         separatorText("Layers");
         for (size_t i = 0; i < terrain.surfaceLayers.size(); i++){
@@ -1040,7 +1038,6 @@ void editor::InspectorWindow::drawTerrainComponent(ComponentType cpType, ScenePr
     }
 
     RowSettings settingsFloat;
-    settingsFloat.secondColSize = 6 * ImGui::GetFontSize();
 
     RowSettings settingsResolution = settingsFloat;
     settingsResolution.stepSize = 1.0f;
@@ -1053,7 +1050,6 @@ void editor::InspectorWindow::drawTerrainComponent(ComponentType cpType, ScenePr
 
     RowSettings settingsInt;
     settingsInt.stepSize = 1.0f;
-    settingsInt.secondColSize = 6 * ImGui::GetFontSize();
 
     // Bound the quadtree so it can never request an impossible node allocation
     // (see the MAX_TERRAIN_NODES guard in MeshSystem). rootGridSize^2 must fit in
@@ -1121,7 +1117,7 @@ void editor::InspectorWindow::drawLightIntensityRows(ComponentType cpType, Scene
     propertyRow(RowPropertyType::Float, cpType, "intensity", "Intensity", sceneProject, entities, settings);
 
     // the unit, among those of the type; a change keeps the light as bright (its value converted)
-    propertyHeader("Unit", -1, unit != LightUnit::ENGINE, false);
+    propertyHeader("Unit", -1, unit != LightUnit::ENGINE, false, false, inspectorrow::need(inspectorrow::Field::Object));
     std::vector<LightUnit> units = {LightUnit::ENGINE};
     if (light.type == LightType::DIRECTIONAL){
         units.push_back(LightUnit::LUX);
@@ -1132,7 +1128,7 @@ void editor::InspectorWindow::drawLightIntensityRows(ComponentType cpType, Scene
         units.push_back(LightUnit::LUMEN);
     }
     ImGui::SetNextItemWidth(settingsFloat.secondColSize > 0 ? settingsFloat.secondColSize : 6 * ImGui::GetFontSize());
-    if (ImGui::BeginCombo("##light_unit", sameUnit ? LightPhotometry::getUnitName(unit) : "---")){
+    if (inspectorrow::beginCombo("##light_unit", sameUnit ? LightPhotometry::getUnitName(unit) : "\xE2\x80\x94")){
         for (LightUnit option : units){
             if (ImGui::Selectable(LightPhotometry::getUnitName(option), sameUnit && option == unit)){
                 const float ev100 = scene->getPhysicalLightEV100();
@@ -1167,11 +1163,10 @@ void editor::InspectorWindow::drawLightTemperatureRows(ComponentType cpType, Sce
     RowSettings settingsKelvin;
     settingsKelvin.stepSize = 10.0f;
     settingsKelvin.format = "%.0f K";
-    settingsKelvin.secondColSize = 6 * ImGui::GetFontSize();
     propertyRow(RowPropertyType::FloatPositive, cpType, "colorTemperature", "Temperature", sceneProject, entities, settingsKelvin);
 
     // the black body gradient, 1000 to 20000 K, the light's own marked
-    propertyHeader("", -1, false, false);
+    propertyHeader("", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const float width = std::max(ImGui::GetContentRegionAvail().x, 1.0f);
     const float height = ImGui::GetFrameHeight() * 0.6f;
@@ -1204,9 +1199,9 @@ void editor::InspectorWindow::drawLightTemperatureRows(ComponentType cpType, Sce
         {"Candle", 1900.0f}, {"Tungsten", 2700.0f}, {"Halogen", 3200.0f},
         {"Daylight", 5600.0f}, {"Overcast", 6500.0f}, {"Blue Sky", 10000.0f}
     };
-    propertyHeader("Presets", -1, false, false);
+    propertyHeader("Presets", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::BeginCombo("##kelvin_presets", "Choose...")){
+    if (inspectorrow::beginCombo("##kelvin_presets", "Choose...")){
         for (const KelvinPreset& preset : presets){
             if (ImGui::Selectable((std::string(preset.name) + " (" + std::to_string((int)preset.kelvin) + " K)").c_str())){
                 auto* multi = new MultiPropertyCmd();
@@ -1220,14 +1215,13 @@ void editor::InspectorWindow::drawLightTemperatureRows(ComponentType cpType, Sce
 }
 
 void editor::InspectorWindow::drawPhysicalLightExposureRow(SceneProject* sceneProject){
-    drawScenePropertyRow<float>(sceneProject, "physical_light_ev100", "Physical Light Exposure", ScenePropertyInputType::DragFloat, 5 * ImGui::GetFontSize(), -6.0f, 24.0f,
+    drawScenePropertyRow<float>(sceneProject, "physical_light_ev100", "Physical Light Exposure", ScenePropertyInputType::DragFloat, -1.0f, -6.0f, 24.0f,
         "The camera exposure (EV100) lights in physical units (lux, candela, lumen) are drawn at: it affects only them. "
         "Lights in Engine units are drawn as they are. Sunny 15, Overcast 12, Interior 7, Night 2.");
     // Sunny 16 and its neighbours
     struct ExposurePreset { const char* name; float ev100; };
     static const ExposurePreset presets[] = {{"Sunny", 15.0f}, {"Overcast", 12.0f}, {"Interior", 7.0f}, {"Night", 2.0f}};
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(1);
+    inspectorrow::noteRow();
     // the presets flow onto a second line in a narrow Inspector instead of running past it
     const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
     for (const ExposurePreset& preset : presets){
@@ -1245,10 +1239,8 @@ void editor::InspectorWindow::drawLightComponent(ComponentType cpType, SceneProj
     LightComponent& light = sceneProject->scene->getComponent<LightComponent>(entities[0]);
 
     RowSettings settingsFloat;
-    settingsFloat.secondColSize = 6 * ImGui::GetFontSize();
 
     RowSettings settingsCone;
-    settingsCone.secondColSize = 6 * ImGui::GetFontSize();
     settingsCone.format = "%.1f";
 
     RowSettings settingsLightType;
@@ -1500,10 +1492,10 @@ void editor::InspectorWindow::drawShadowCaster2DComponent(ComponentType cpType, 
             ImGui::PushID(static_cast<int>(i));
             if (pointSelected){
                 ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::SubSelectionText);
-                propertyHeader(std::string(ICON_FA_CARET_RIGHT) + " Point " + std::to_string(i), -1, false, false);
+                propertyHeader(std::string(ICON_FA_CARET_RIGHT) + " Point " + std::to_string(i), -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
                 ImGui::PopStyleColor();
             }else{
-                propertyHeader("Point " + std::to_string(i), -1, false, false);
+                propertyHeader("Point " + std::to_string(i), -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
             }
 
             float deleteButtonWidth = ImGui::CalcTextSize(ICON_FA_TRASH_CAN).x + ImGui::GetStyle().FramePadding.x * 2.0f;
@@ -1587,7 +1579,6 @@ void editor::InspectorWindow::drawVolumetricCloudsComponent(ComponentType cpType
     VolumetricCloudsComponent& clouds = sceneProject->scene->getComponent<VolumetricCloudsComponent>(entities[0]);
 
     RowSettings settingsFloat;
-    settingsFloat.secondColSize = 6 * ImGui::GetFontSize();
     const float labelSize = getLabelSize("Ambient Light Dimmer");
 
     const std::vector<AtmospherePreset>& presets = AtmospherePresets::getCloudsPresets();
@@ -1809,10 +1800,8 @@ void editor::InspectorWindow::drawTrackValues(ComponentType cpType, SceneProject
     RowSettings settingsValue;
     settingsValue.secondColSize = -1;
 
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::TextUnformatted("Values");
-    ImGui::TableSetColumnIndex(1);
+    inspectorrow::row("Values", inspectorrow::need(inspectorrow::Field::Object));
+    ImGui::AlignTextToFramePadding();
 
     ImGui::Text("%zu", (comp.*memberPtr).size());
     float trackValuesArrowWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
@@ -1849,17 +1838,13 @@ void editor::InspectorWindow::drawTrackValues(ComponentType cpType, SceneProject
     if (trackValuesExpanded[idPrefix]){
     float clearButtonFramePadding = ImGui::GetStyle().FramePadding.x / 4.0f;
     float clearButtonWidth = ImGui::CalcTextSize(ICON_FA_TRASH_CAN).x;
-    ImVec2 inputSize = ImVec2(ImGui::GetContentRegionAvail().x - clearButtonWidth - ImGui::GetStyle().ItemSpacing.x - clearButtonFramePadding * 2, 0);
-    if (inputSize.x < 100.0f){
-        inputSize.x = 100.0f;
-    }
 
     for (size_t i = 0; i < (comp.*memberPtr).size(); i++){
         std::string valueId = std::string(propertyName) + "[" + std::to_string(i) + "]";
         std::string valueLabel = "Value " + std::to_string(i);
 
         RowSettings settingsEntry = settingsValue;
-        settingsEntry.secondColSize = inputSize.x;
+        settingsEntry.secondColSize = -(clearButtonWidth + ImGui::GetStyle().ItemSpacing.x + clearButtonFramePadding * 2);
         propertyRow(rowType, cpType, valueId, valueLabel, sceneProject, entities, settingsEntry);
 
         ImGui::SameLine();

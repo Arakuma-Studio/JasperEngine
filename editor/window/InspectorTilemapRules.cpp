@@ -8,6 +8,7 @@
 // layer's Runtime Rules. Then Edit Rules and Refresh. Every edit is one scene undo step.
 
 #include "InspectorWindow.h"
+#include "util/Responsive.h"
 
 #include "App.h"
 #include "Backend.h"
@@ -126,9 +127,11 @@ void editor::InspectorWindow::drawTilemapLayerRulesButtons(SceneProject* scenePr
     const TilemapLayerComponent& layer = scene->getComponent<TilemapLayerComponent>(layerEntity);
     if (layer.tileRules.empty()) return;
     const bool ruleLayer = tilemapvalues::isRuleLayer(layer);
+    responsive::Flow tools;
+    tools.nextButton("Edit Rules");
     if (ImGui::Button("Edit Rules")) inspectortilemaprules::editRules(project, layer.tileRules, layer.ruleLayer);
     ImGui::SetItemTooltip("Open the Tile Rules%s", ruleLayer ? " at this layer's rule layer" : "");
-    ImGui::SameLine();
+    tools.nextButton("Refresh");
     if (ImGui::Button("Refresh##tileRulesRefresh")) {
         // the asset read again from its file, then every Rule layer reading it solves again
         const std::string path = TileRulesPool::pathOf(layer.tileRules);

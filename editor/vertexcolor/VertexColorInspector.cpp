@@ -18,8 +18,12 @@
 #include "external/IconsFontAwesome6.h"
 #include "reflect/Enums.h"
 #include "subsystem/VertexColorScene.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "vertexcolor/VertexColorSplit.h"
 #include "window/EditorModal.h"
+#include "window/InspectorNotes.h"
+#include "window/InspectorRows.h"
 #include "window/InspectorWindow.h"
 
 #include "imgui.h"
@@ -174,23 +178,26 @@ void editor::InspectorWindow::drawVertexColorsComponent(ComponentType cpType, Sc
         for (const std::string& line : vertexColorProblemLines(project, sceneId, entity)) vcErrorText(line);
         // R73: the one-click fix of the materials that ignore painted channels
         const std::vector<jasperengine::editor::vertexcolor::vc::Warning> warnings = jasperengine::editor::vertexcolor::materialWarnings(project, sceneId, entity, vcPaintedMask(project, sceneId, entity));
+        responsive::Flow buttons;
         for (size_t w = 0; w < warnings.size(); w++) {
             ImGui::PushID((int)w);
+            buttons.nextButton(ICON_FA_WAND_MAGIC_SPARKLES " Fix Material");
             if (ImGui::Button(ICON_FA_WAND_MAGIC_SPARKLES " Fix Material")) {
                 actionError.clear();
                 jasperengine::editor::vertexcolor::fixMaterialWarning(project, sceneId, entity, warnings[w], &actionError);
             }
             ImGui::SetItemTooltip("%s", warnings[w].message.c_str());
             ImGui::PopID();
-            if (w + 1 < warnings.size()) ImGui::SameLine();
         }
+        buttons.breakRow();
         std::string why;
         const bool paintable = jasperengine::editor::vertexcolor::canPaint(project, sceneId, entity, &why);
         ImGui::BeginDisabled(!paintable);
+        buttons.nextButton(ICON_FA_PAINTBRUSH " Paint");
         if (ImGui::Button(ICON_FA_PAINTBRUSH " Paint")) vcOpenPaint(project, sceneId, entity, actionError);
         ImGui::EndDisabled();
         ImGui::SetItemTooltip("%s", paintable ? "Open the Vertex Paint window with the Paint tool" : why.c_str());
-        ImGui::SameLine();
+        buttons.nextButton(ICON_FA_ERASER " Clear");
         ImGui::BeginDisabled(component.data.path.empty());
         if (ImGui::Button(ICON_FA_ERASER " Clear")) {
             actionError.clear();
@@ -200,14 +207,13 @@ void editor::InspectorWindow::drawVertexColorsComponent(ComponentType cpType, Sc
         ImGui::SetItemTooltip("Remove the paint of every mesh: they draw their own colors again. One undo step");
         const int users = jasperengine::editor::vertexcolor::fileUserCount(project, component.data.path);
         if (users > 1) {
-            ImGui::SameLine();
+            buttons.nextButton(ICON_FA_CLONE " Make Unique");
             if (ImGui::Button(ICON_FA_CLONE " Make Unique")) {
                 actionError.clear();
                 jasperengine::editor::vertexcolor::makeUnique(project, sceneId, entity, &actionError);
             }
             ImGui::SetItemTooltip("Give this GameObject its own copy of the colors, with a new GUID (its first edit makes one anyway)");
-            ImGui::SameLine();
-            ImGui::TextDisabled("%d GameObjects share these colors", users);
+            inspectornotes::dim("%d GameObjects share these colors", users);
         }
     }
 
@@ -223,10 +229,10 @@ void editor::InspectorWindow::drawVertexColorsComponent(ComponentType cpType, Sc
                 break;
             case VertexColorInspectorRowKind::Format: {
                 // the file's values convert with it: setFormat, not the plain field
-                propertyHeader(row.label);
+                static const char* const formats[] = {"RGBA8", "High Precision (RGBA16F)"};
+                inspectorrow::row(row.label, inspectorrow::needCombo(formats, 2), row.help);
                 const bool high = component.format == jasperengine::vertexcolor::Format::RGBA16F;
-                ImGui::SetNextItemWidth(-1);
-                if (ImGui::BeginCombo("##vertexColorFormat", high ? "High Precision (RGBA16F)" : "RGBA8")) {
+                if (inspectorrow::beginCombo("##vertexColorFormat", high ? "High Precision (RGBA16F)" : "RGBA8")) {
                     for (const jasperengine::vertexcolor::Format format : {jasperengine::vertexcolor::Format::RGBA8, jasperengine::vertexcolor::Format::RGBA16F}) {
                         const bool selected = component.format == format;
                         if (ImGui::Selectable(format == jasperengine::vertexcolor::Format::RGBA16F ? "High Precision (RGBA16F)" : "RGBA8", selected) && !selected) {
@@ -237,6 +243,7 @@ void editor::InspectorWindow::drawVertexColorsComponent(ComponentType cpType, Sc
                     ImGui::EndCombo();
                 }
                 ImGui::SetItemTooltip("%s", row.help);
+                inspectorrow::help();
                 break;
             }
             case VertexColorInspectorRowKind::Enum:
@@ -264,11 +271,11 @@ void editor::InspectorWindow::drawVertexColorsComponent(ComponentType cpType, Sc
     if (!targets.empty()) {
         beginTable(cpType, getLabelSize("Body (node 00, primitive 0)"), "vertexcolor_targets");
         for (const VertexColorTargetRow& row : targets) {
-            propertyHeader(row.name);
+            inspectorrow::row(row.name.c_str(), std::min(ImGui::CalcTextSize(row.detail.c_str()).x, ImGui::GetFontSize() * 12.0f));
             ImGui::AlignTextToFramePadding();
-            if (row.stale) ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s", row.detail.c_str());
-            else if (!row.painted) ImGui::TextDisabled("%s", row.detail.c_str());
-            else ImGui::TextUnformatted(row.detail.c_str());
+            if (row.stale) inspectornotes::colored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s", row.detail.c_str());
+            else if (!row.painted) inspectornotes::dim("%s", row.detail.c_str());
+            else ImGui::TextWrapped("%s", row.detail.c_str());
         }
         endTable();
     }
@@ -279,6 +286,8 @@ void editor::InspectorWindow::drawVertexColorsComponent(ComponentType cpType, Sc
     static bool exportSplit = true;
     const bool painted = std::any_of(targets.begin(), targets.end(), [](const VertexColorTargetRow& row) { return row.painted; });
     ImGui::BeginDisabled(!painted);
+    responsive::Flow exports;
+    exports.nextButton(ICON_FA_FILE_EXPORT " Export as Model...");
     if (ImGui::Button(ICON_FA_FILE_EXPORT " Export as Model...")) {
         actionError.clear();
         const ModelComponent* model = sceneProject->scene->findComponent<ModelComponent>(entity);
@@ -291,7 +300,7 @@ void editor::InspectorWindow::drawVertexColorsComponent(ComponentType cpType, Sc
         ImGui::OpenPopup("Export as Model##vertexcolors");
     }
     ImGui::SetItemTooltip("Write a new .glb with these colors as COLOR_0 (a Mesh's geometry, or the Model's file; empty Path: beside it)");
-    ImGui::SameLine();
+    exports.nextButton(ICON_FA_IMAGE " Bake to Texture...");
     static char bakePath[512] = "";
     static int bakeTarget = 0;
     static int bakeSize = 1024;

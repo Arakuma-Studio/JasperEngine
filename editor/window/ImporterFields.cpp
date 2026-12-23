@@ -3,9 +3,15 @@
 
 #include "ImporterFields.h"
 #include "EditorModal.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
+#include "util/UIProbe.h"
 
 #include "imgui_internal.h"
 
+#include <algorithm>
 #include <map>
 
 using namespace jasperengine;
@@ -38,14 +44,8 @@ namespace {
         return state;
     }
 
-    void rowLabel(const char* label, const char* tooltip){
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        if (tooltip && ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", tooltip);
-        ImGui::TableSetColumnIndex(1);
+    void rowLabel(const char* label, const char* tooltip, inspectorrow::Field field){
+        inspectorrow::row(label, inspectorrow::need(field), tooltip);
     }
 
 }
@@ -94,6 +94,55 @@ std::string importer::dump(const YAML::Node& node){
     return node ? YAML::Dump(node) : std::string();
 }
 
+void importer::beginBody(const std::string& key, const char* note){
+    const float footerHeight = responsive::dialogFooterHeight() + (note ? ImGui::GetTextLineHeightWithSpacing() : 0.0f);
+    // (banners above it may leave little room: the body keeps a few rows then, and the window scrolls)
+    const float height = std::max(ImGui::GetContentRegionAvail().y - footerHeight, responsive::em(12.0f));
+    ImGui::BeginChild(("##importer_body_" + key).c_str(), ImVec2(0.0f, height), ImGuiChildFlags_NavFlattened);
+}
+
+void importer::endBody(){
+    // what scrolls in the Inspector now: UI tests turn the wheel until this ends
+    UIProbe::scroll("inspector");
+    ImGui::EndChild();
+}
+
+importer::Footer importer::footer(bool pending, bool enabled, const char* note, const char* probe){
+    ImGui::Separator();
+    if (note) textfit::text(note);
+    const float gap = ImGui::GetStyle().ItemSpacing.x;
+    const float buttons = textfit::buttonWidth("Revert") + gap + textfit::buttonWidth("Apply");
+    const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+    if (pending && ImGui::GetContentRegionAvail().x > buttons + gap + responsive::em(4.0f)){
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::WarningText);
+        textfit::text("Unapplied changes", ImGui::GetContentRegionAvail().x - buttons - gap);
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+    }
+    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), right - buttons));
+    Footer pressed = Footer::None;
+    ImGui::BeginDisabled(!pending);
+    if (ImGui::Button("Revert")) pressed = Footer::Revert;
+    if (probe) UIProbe::item(std::string(probe) + ".revert");
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!pending || !enabled);
+    if (ImGui::Button("Apply")) pressed = Footer::Apply;
+    if (probe) UIProbe::item(std::string(probe) + ".apply");
+    ImGui::EndDisabled();
+    return pressed;
+}
+
+void importer::title(const char* icon, const std::string& name, const char* kind){
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(icon);
+    ImGui::SameLine();
+    responsive::pathText(name.c_str());
+    ImGui::TextDisabled("%s", kind);
+    ImGui::Separator();
+}
+
 void ImporterForm::reset(const std::vector<YAML::Node>& sections){
     touched.clear();
     mixed.clear();
@@ -127,8 +176,7 @@ YAML::Node ImporterForm::merged(const YAML::Node& section) const{
 
 bool ImporterForm::comboField(const char* label, const std::string& key, const std::vector<std::string>& names,
                               const std::vector<std::string>& labels, const std::string& shown, const char* tooltip){
-    rowLabel(label, tooltip);
-    ImGui::SetNextItemWidth(-1);
+    rowLabel(label, tooltip, inspectorrow::Field::Text);
     const bool isMixed = mixed.count(key) > 0;
     size_t index = 0;
     for (size_t i = 0; i < names.size(); i++)
@@ -136,7 +184,7 @@ bool ImporterForm::comboField(const char* label, const std::string& key, const s
     bool changed = false;
     const std::string id = std::string("##") + key;
     if (isMixed) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
-    if (ImGui::BeginCombo(id.c_str(), isMixed ? "\xE2\x80\x94" : labels[index].c_str())){
+    if (inspectorrow::beginCombo(id.c_str(), isMixed ? "\xE2\x80\x94" : labels[index])){
         for (size_t i = 0; i < names.size(); i++){
             if (ImGui::Selectable(labels[i].c_str(), i == index && !isMixed)){
                 setValue(key, YAML::Node(names[i]));
@@ -146,56 +194,58 @@ bool ImporterForm::comboField(const char* label, const std::string& key, const s
         ImGui::EndCombo();
     }
     if (isMixed) ImGui::PopItemFlag();
+    inspectorrow::help();
     return changed;
 }
 
 bool ImporterForm::boolField(const char* label, const std::string& key, bool shown, const char* tooltip){
-    rowLabel(label, tooltip);
+    rowLabel(label, tooltip, inspectorrow::Field::Toggle);
     const bool isMixed = mixed.count(key) > 0;
     bool value = shown;
     const std::string id = std::string("##") + key;
     if (isMixed) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
     const bool changed = ImGui::Checkbox(id.c_str(), &value);
     if (isMixed) ImGui::PopItemFlag();
+    inspectorrow::help();
     if (changed)
         setValue(key, YAML::Node(value));
     return changed;
 }
 
 bool ImporterForm::intSlider(const char* label, const std::string& key, int shown, int low, int high, const char* tooltip){
-    rowLabel(label, tooltip);
-    ImGui::SetNextItemWidth(-1);
+    rowLabel(label, tooltip, inspectorrow::Field::Slider);
     int value = shown;
     const bool isMixed = mixed.count(key) > 0;
     if (isMixed) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
     const bool changed = ImGui::SliderInt((std::string("##") + key).c_str(), &value, low, high);
     if (isMixed) ImGui::PopItemFlag();
+    inspectorrow::help();
     if (changed)
         setValue(key, YAML::Node(value));
     return changed;
 }
 
 bool ImporterForm::floatSlider(const char* label, const std::string& key, float shown, float low, float high, const char* format, const char* tooltip){
-    rowLabel(label, tooltip);
-    ImGui::SetNextItemWidth(-1);
+    rowLabel(label, tooltip, inspectorrow::Field::Slider);
     float value = shown;
     const bool isMixed = mixed.count(key) > 0;
     if (isMixed) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
     const bool changed = ImGui::SliderFloat((std::string("##") + key).c_str(), &value, low, high, format);
     if (isMixed) ImGui::PopItemFlag();
+    inspectorrow::help();
     if (changed)
         setValue(key, YAML::Node(value));
     return changed;
 }
 
 bool ImporterForm::floatField(const char* label, const std::string& key, float shown, float low, float high, const char* format, const char* tooltip){
-    rowLabel(label, tooltip);
-    ImGui::SetNextItemWidth(-1);
+    rowLabel(label, tooltip, inspectorrow::Field::Number);
     float value = shown;
     const bool isMixed = mixed.count(key) > 0;
     if (isMixed) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
     const bool edited = ImGui::DragFloat((std::string("##") + key).c_str(), &value, 0.01f, low, high, format, ImGuiSliderFlags_AlwaysClamp);
     if (isMixed) ImGui::PopItemFlag();
+    inspectorrow::help();
     const bool changed = edited && value != shown;
     if (changed)
         setValue(key, YAML::Node(value));
@@ -269,7 +319,9 @@ void ImporterPrompt::draw(){
         if (then) then();
         return;
     }
-    ImGui::Text("Unapplied import settings for '%s'", pending->name ? pending->name().c_str() : "");
+    // (wrapped: a long file name makes the dialog no wider than the screen)
+    textfit::wrappedColored(ImGui::GetStyleColorVec4(ImGuiCol_Text),
+                            ("Unapplied import settings for '" + (pending->name ? pending->name() : std::string()) + "'").c_str());
     ImGui::Spacing();
     std::function<void()> next;
     bool close = false;
