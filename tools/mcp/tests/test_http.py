@@ -148,7 +148,9 @@ class Handler(BaseHTTPRequestHandler):
                 opcode = 10
             size = bytes([length]) if length < 126 else (b"\x7e" + struct.pack(">H", length)
                                                          if length <= 65535 else b"\x7f" + struct.pack(">Q", length))
-            self.wfile.write(bytes([128 | opcode]) + size + data)
+            # Browsers may split a single binary send across continuation frames.
+            fin = header[0] & 0x80
+            self.wfile.write(bytes([fin | opcode]) + size + data)
             if opcode == 8:
                 return
 
