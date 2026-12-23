@@ -469,8 +469,12 @@ async def test_play_right_after_a_background_save():
     1.3 s (#1431); the cook pass makes it now. Play started as the save ends plays what was saved,
     and the pass, which waits for Play, cooks the saved scene after Stop."""
     src = bench_with_copies(0)
+    # the editor's temporary folder elsewhere: a project under it is a temporary one, which Ctrl+S
+    # saves through the Save dialogs
+    other_temp = src.parent / "other-temp"
+    other_temp.mkdir()
     try:
-        async with Editor(src) as ed:
+        async with Editor(src, env={"TMPDIR": str(other_temp)}) as ed:
             sid = (await ed.call("list_scenes"))["selected_scene_id"]
             await ed.call("create_entity", scene=sid, name="SavedMarker", type="empty", select=False)
             await ed.call("run_command", id="file.save")
