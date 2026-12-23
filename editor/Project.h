@@ -1850,13 +1850,12 @@ namespace jasperengine::editor{
         // Every scene without its cooked file, now (the script build's need); the pass a frame runs
         // (updateGeneratedSources) ends here first
         void writeMissingCookedScenes();
-        // One scene without its cooked file, now (it could not be cooked: false); a closed one read
-        // from its file
+        // One scene cooked now (it could not be cooked: false), from its file when it has one
         bool cookMissingScene(SceneProject& sceneProject);
         // The scene as its file holds it, now, open or not (it could not be read or cooked: false)
         bool cookSceneFromItsFile(const SceneProject& sceneProject);
-        // A scene's decode across steps, from its file (cooksFromItsFile) or from its text (another
-        // loaded one, its unsaved changes included): its probe kept between frames under
+        // A scene's decode across steps, from its file (cooksFromItsFile) or from its text (one never
+        // saved): its probe kept between frames under
         // a scene id of its own, so no lookup by a scene's id finds its prefab instances, and the
         // document it decodes (the decode writes the document's styles: it is the probe's alone)
         struct CookSlice {
@@ -1954,15 +1953,21 @@ namespace jasperengine::editor{
         uint64_t cookedPrefabWrites = 0;
         // the read of the queue's next scene cooked from its file, started when none is in flight for it
         void readNextCookScene();
-        // A closed scene with a file, a loaded one without unsaved changes, or one a background save
-        // left to the pass, changed since or not
+        // A scene with a file: its unsaved edits are never in the cooked copy
         bool cooksFromItsFile(const SceneProject& sceneProject) const;
         // The scenes background saves left to the pass (#1431), until one is cooked: each cooks from
         // its file, what the save wrote, and never edits the person may still discard. A quit or a
         // project switch before that cooks them then (cookWhatSavesLeft): the project's own build
         // reads them
         std::set<uint32_t> cooksLeftBySaves;
-        void cookWhatSavesLeft();
+        void cookWhatSavesLeft(bool discardPrefabs);
+        // The prefabs a cook read with changes their files did not have (their own cooked files and those
+        // of the scenes that use them hold them): until the prefab is saved, whether the changes stay
+        // or are undone. The session's end reads what their files hold and adds the scenes to cook
+        // again: the project's own build keeps no discarded change. False when there are none
+        std::set<std::filesystem::path> prefabsCookedUnsaved;
+        void notePrefabsCookedUnsaved();
+        bool discardPrefabsCookedUnsaved(std::set<uint32_t>& users);
         // One step of the slice of cookPass.queue[cookPass.next] (a closed or a loaded scene): started
         // from the pass's read or the loaded scene's text, a few nodes decoded, or the last ones and
         // the cook. True when the scene is done (`cooked`: and written); false when it goes on next
@@ -3062,7 +3067,9 @@ namespace jasperengine::editor{
         // A clean end of the session (project switch, quit): this process's backups are
         // deleted (R16) unless keepBackups (a stop by signal with unsaved changes: the next open
         // offers them), the lock released
-        void endProjectSession(bool keepBackups = false);
+        // (quick, for a stop by signal: whoever sent it waits, so what was cooked with a prefab's unsaved
+        // changes stays until the next cook)
+        void endProjectSession(bool keepBackups = false, bool quick = false);
 
         // Once a frame: starts the queued FBX imports, reimports the scenes' changed FBX files and
         // reloads their models

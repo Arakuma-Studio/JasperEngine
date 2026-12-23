@@ -406,6 +406,24 @@ a shipped document no scene places reads it, when a path a script builds may nam
 or when Always Include names it: add it there if only C++, a data file or a path joined across
 functions names it. The export log says when a whole font is left out.
 
+**What ships and names a file left out** is a build warning, `W-LEFT-OUT-REFERENCE`, in the export's
+result and the Console: "`Main.scene > Screen > videoplayer.clip` names `assets/video/intro.webm`, which
+Asset Stripping leaves out of this build". The build reads the strings of the scenes and prefabs as it
+cooked them and the text documents it ships (every JSON file, whatever its extension, and HTML, RML, CSS,
+RCSS, CSV, TSV, XML, SVG and MTL), so in those it needs no list of the fields that hold a path. Add the file
+to Always Include, or clear the reference. It does not see:
+
+- a path a script puts together while the game runs (below), nor a string of a script itself: that one keeps
+  its file;
+- what a shipped `.material` names (YAML), nor a text file of another kind (`.obj`, `.fnt`, `.tmx`, `.txt`,
+  a shader);
+- what a binary file names (`.glb`, `.fbx`, `.mesh`, `.navmesh`, `.navgrid`, `.voxelvolume`, `.vcolors`,
+  `.lightbake`);
+- a path with a space in HTML, CSS, CSV, XML or MTL, which it reads as two words. In JSON, scenes and prefabs
+  it sees one.
+
+Under Exclude From Build nothing warns: leaving the file out was asked for.
+
 A path a Lua script builds at runtime names no file the build can follow, so Referenced Only
 keeps every asset it may name (more ships, never less):
 

@@ -132,7 +132,7 @@ void RecorderWindow::show() {
         if (ImGui::Button(ICON_FA_CIRCLE " Start Recording", ImVec2(-FLT_MIN, Theme::dpi(32.0f)))) toggleRecording();
         ImGui::EndDisabled();
         if (blocked && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("%s", !ffmpeg.probed ? "Looking for FFmpeg, which encodes movies" : "Movies need FFmpeg with an H.264 encoder: see Encoder below, or record an Image Sequence");
+            ImGui::SetTooltip("%s", !ffmpeg.probed ? "Looking for FFmpeg, which encodes movies" : "Movies need FFmpeg with an H.264 encoder: see FFmpeg below, or record an Image Sequence");
     }
     if (session.audioMuted()) {
         textfit::wrappedColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), ICON_FA_VOLUME_XMARK " The audio is being captured: you hear nothing until it stops.");
@@ -232,14 +232,39 @@ void RecorderWindow::show() {
                 if (format == recorder::Format::Mov && !ffmpeg.proRes) message = "MOV needs FFmpeg with prores_ks.";
                 else current.format = format;
             }
+            const bool h264 = current.format == recorder::Format::Mp4;
+            if (h264 && movieAvailable) {
+                row("Encoder", "Auto takes the first this FFmpeg has. One chosen here records or fails: another never replaces it");
+                const auto label = [&](const std::string& name) {
+                    if (name == "auto") return "Auto (" + ffmpeg.h264 + ")";
+                    const bool present = std::find(ffmpeg.h264Encoders.begin(), ffmpeg.h264Encoders.end(), name) != ffmpeg.h264Encoders.end();
+                    return present ? name : name + " (not in this FFmpeg)";
+                };
+                if (ImGui::BeginCombo("##encoder", label(current.encoder).c_str())) {
+                    if (ImGui::Selectable(label("auto").c_str(), current.encoder == "auto")) current.encoder = "auto";
+                    for (const std::string& name : ffmpeg.h264Encoders) {
+                        if (ImGui::Selectable(name.c_str(), current.encoder == name)) current.encoder = name;
+                    }
+                    ImGui::EndCombo();
+                }
+            }
             row("Quality");
+            ImGui::BeginDisabled(h264 && current.constantQuality > 0);
             combo("##quality", current.quality, {{recorder::Quality::Low, "Low"}, {recorder::Quality::Medium, "Medium"}, {recorder::Quality::High, "High"}});
+            ImGui::EndDisabled();
+            if (h264) {
+                row("Constant Quality", "The encoder's CRF / CQ in place of Quality: 1 (best, largest) to 51. 0: Quality");
+                ImGui::SliderInt("##constantQuality", &current.constantQuality, 0, recorder::kMaxConstantQuality,
+                                 current.constantQuality == 0 ? "From Quality" : "%d", ImGuiSliderFlags_AlwaysClamp);
+                row("Chroma", "4:4:4 keeps the colour of thin lines and text; many players and phones show only 4:2:0");
+                combo("##chroma", current.chroma, {{recorder::Chroma::Yuv420, "4:2:0"}, {recorder::Chroma::Yuv444, "4:4:4"}});
+            }
             checkRow("Capture Audio", "##captureAudio", &current.captureAudio, "Mixed offline in step with the frames: you hear nothing while it records; the recording must start with Play");
-            row("Encoder");
+            row("FFmpeg");
             if (!ffmpeg.probed) {
                 ImGui::TextDisabled("Looking for FFmpeg...");
             } else if (movieAvailable) {
-                textfit::wrappedDisabled((std::string(current.format == recorder::Format::Mov ? "prores_ks" : ffmpeg.h264) + " (" + ffmpeg.path + ")").c_str());
+                textfit::wrappedDisabled((h264 ? ffmpeg.path : "prores_ks (" + ffmpeg.path + ")").c_str());
             } else {
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.6f, 0.3f, 1.0f));
                 ImGui::TextWrapped("Movie is not available: %s", ffmpeg.why.c_str());

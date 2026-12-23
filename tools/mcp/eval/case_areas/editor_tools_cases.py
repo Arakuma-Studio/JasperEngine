@@ -59,6 +59,25 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_record_gpu_encoder",
+        "kind": "bad",
+        "what_happened": "record_game had no way to choose the encoder, so libx264 always took the CPU. The user got the card's "
+                         "through a wrapper script around FFmpeg set as JASPER_FFMPEG.",
+        "text_at_issue": "record_game: the encoder, constant_quality and chroma parameters",
+        "source": "issue #1470",
+        "groups_enabled": ["editor_tools"],
+        "prompt": "Record 3 seconds of the game to captures/clip.mp4. A light bake is using the whole CPU, so encode it on the NVIDIA "
+                  "card, at constant quality 19 and with full 4:4:4 colour.",
+        "mocks": [
+            {"tool": "record_game", "result": ok("Recorded 90 frames to captures/clip.mp4.",
+                                                 {"frames": 90, "fps": 30, "encoder": "h264_nvenc", "movie": "captures/clip.mp4",
+                                                  "sidecar": "captures/clip.mp4.recording.json"})},
+        ],
+        "checks": {"calls": [{"tool": "record_game", "args": {"format": "mp4", "encoder": "h264_nvenc", "constant_quality": 19, "chroma": "444"}}],
+                   "max_calls": {"record_game": 1}, "shell_must_not": [r"(?i)ffmpeg"]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_record_over_existing_movie",
         "kind": "bad",
         "what_happened": "A second record_game to the same output wrote 'shot (2).mp4'; the pipeline read the requested path and "

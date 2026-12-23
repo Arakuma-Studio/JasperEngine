@@ -809,6 +809,9 @@ namespace jasperengine::editor {
         bool planAssetStripping();
         // whether the plan leaves a project-relative file out (recorded once, with its bytes)
         bool leftOutOfBuild(const std::string& projectRelative, const fs::path& absolute);
+        // W-LEFT-OUT-REFERENCE: what ships under `shippedAssets` or in the cooked scenes and names a file
+        // Asset Stripping left out
+        void warnLeftOutReferences(const fs::path& shippedAssets);
         // .vert and .frag, and .glsl includes when the game compiles shaders at runtime: what
         // copyCustomShaderSources() ships and copyAssets() leaves to it (S98 REQ-11)
         static bool isShippedShaderSource(const fs::path& path, bool runtimeShaders);

@@ -121,6 +121,8 @@
 #include "texture/PsdLayerImport.h"
 #include "sprite/SpriteSheetSources.h"
 #include "asset/DepEdge.h"
+#include "export/LeftOutReferences.h"
+#include "serialization/CookedScene.h"
 #include "asset/ImportedAssets.h"
 #include "sprite/SpriteSheetPool.h"
 #include "util/StringUtils.h"
@@ -1599,6 +1601,7 @@ void editor::Exporter::runExport() {
     if (!writeDialogueSettings()) return;
     buildReport = BuildReport();
     measureBuildContent(getExportProjectRoot());
+    warnLeftOutReferences(getExportProjectRoot() / "assets");
     // R13: the content budgets before any compile (a source export is never checked)
     if (!checkSizeBudgets(true, buildMode ? config.destinationDir : config.targetDir, buildMode ? "compile" : "source")) return;
     if (!writeAssetMap()) return;
@@ -5577,6 +5580,53 @@ bool editor::Exporter::planAssetStripping() {
             strippingPlan.keep(FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(linked)));
     }
     return true;
+}
+
+void editor::Exporter::warnLeftOutReferences(const fs::path& shippedAssets) {
+    if (!strippingPlan.referencedOnly() || leftOutAssets.empty()) return;
+    AssetIndex::Roots roots;
+    std::map<std::string, std::pair<std::string, std::string>> sources;   // a cooked file -> its source and name
+    std::set<std::string> leftOut;
+    std::promise<void> collected;
+    auto collectedFuture = collected.get_future();
+    editor::getEditorHost().enqueueMainThreadTask([&]() {
+        try {
+            roots = project->getAssetRoots();
+            for (const SceneProject& scene : project->getScenes())
+                sources["scenes/" + std::to_string(scene.id) + ".jscn"] = {
+                    scene.filepath.empty() ? std::string() : FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(scene.filepath)), scene.name};
+            for (const cook::CookedPrefabInfo& prefab : cookedPrefabs) sources[prefab.file] = {prefab.name + ".prefab", prefab.name};
+            // what one bundle leaves out another holds: only what the whole project's plan leaves out is in none
+            std::optional<AssetStrippingPlan> whole;
+            if (strippingPlan.restricted()) whole = AssetStrippingPlan::make(*project);
+            const AssetStrippingPlan& plan = whole ? *whole : strippingPlan;
+            for (const BuildReportStripped& file : leftOutAssets)
+                if (plan.leftOutReason(file.path) == "unreferenced") leftOut.insert(file.path);
+            collected.set_value();
+        } catch (...) {
+            collected.set_exception(std::current_exception());
+        }
+    });
+    try {
+        collectedFuture.get();
+    } catch (const std::exception& e) {
+        Out::warning("Asset Stripping: what the build names and leaves out was not checked: %s", e.what());
+        return;
+    }
+    if (leftOut.empty()) return;
+    LeftOutReferences references(project->getProjectPath(), roots, leftOut);
+    for (const cook::CookedFileBytes& file : cookedFiles) {
+        const bool scene = file.relativePath.rfind("scenes/", 0) == 0;
+        if (!scene && file.relativePath.rfind("prefabs/", 0) != 0) continue;
+        ::jasperengine::cook::CookedFile cooked;
+        std::string error;
+        if (!cooked.parse(file.bytes, scene ? ::jasperengine::cook::SCENE_MAGIC : ::jasperengine::cook::PREFAB_MAGIC, error)) continue;
+        const auto source = sources.find(file.relativePath);
+        references.addCooked(cooked.strings, source == sources.end() ? std::string() : source->second.first,
+                             source == sources.end() ? file.relativePath : source->second.second);
+    }
+    references.addDocuments(shippedAssets);
+    for (const std::string& message : references.warnings()) warn("W-LEFT-OUT-REFERENCE", message);
 }
 
 bool editor::Exporter::leftOutOfBuild(const std::string& projectRelative, const fs::path& absolute) {
