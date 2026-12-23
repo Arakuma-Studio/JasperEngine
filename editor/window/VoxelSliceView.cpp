@@ -13,11 +13,15 @@
 #include "object/TerrainEdit.h"
 #include "render/SceneRender.h"
 #include "subsystem/VoxelSystem.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "voxel/VoxelSceneOverlay.h"
 
 #include "imgui.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -141,22 +145,26 @@ void VoxelSliceView::show() {
     voxel::Store* store = system && target != NULL_ENTITY && sceneProject->scene->isEntityCreated(target) ? system->getStore(target) : nullptr;
     if (!store) {
         clearVoxelSlicePlane();
-        ImGui::TextWrapped("Select a loaded Voxel Volume to see a slice of it.");
+        responsive::emptyState(nullptr, "No Voxel Volume selected", "Select one in the Hierarchy to see a slice through it.");
     } else {
         const voxel::Int3 samples = store->levelSamples(0);
         int axisValue = static_cast<int>(axis);
+        responsive::Flow flow;
+        flow.nextCheckbox("X");
         ImGui::RadioButton("X", &axisValue, 0);
-        ImGui::SameLine();
+        flow.nextCheckbox("Y");
         ImGui::RadioButton("Y", &axisValue, 1);
-        ImGui::SameLine();
+        flow.nextCheckbox("Z");
         ImGui::RadioButton("Z", &axisValue, 2);
         axis = static_cast<VoxelSliceAxis>(axisValue);
         const int count = axis == VoxelSliceAxis::X ? samples.x : (axis == VoxelSliceAxis::Y ? samples.y : samples.z);
         if (position < 0 || position >= count) position = count / 2;
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
-        ImGui::SliderInt("Position", &position, 0, count - 1, "%d");
-        ImGui::SameLine();
+        // beside the axes while a slider worth dragging fits there
+        const bool beside = flow.next(responsive::em(10.0f));
+        ImGui::SetNextItemWidth(beside ? std::min(ImGui::GetContentRegionAvail().x, responsive::em(14.0f)) : -1.0f);
+        ImGui::SliderInt("##Position", &position, 0, count - 1, "Slice %d");
+        ImGui::SetItemTooltip("Which slice along the axis; the wheel over the picture moves it too");
+        flow.nextCheckbox("Block Grid");
         ImGui::Checkbox("Block Grid", &blockGrid);
         setVoxelSlicePlane(sceneId, target, axis, position);
 
@@ -169,12 +177,15 @@ void VoxelSliceView::show() {
             drawnGrid = blockGrid;
         }
 
-        ImGui::TextDisabled("Solid %.1f%%  Air %.1f%%  Iso-line %.1f m", image.solidFraction * 100.0, image.airFraction * 100.0, image.isoLineLength);
+        char numbers[128];
+        std::snprintf(numbers, sizeof(numbers), "Solid %.1f%%, air %.1f%%, outline %.1f m", image.solidFraction * 100.0, image.airFraction * 100.0, image.isoLineLength);
+        textfit::wrappedDisabled(numbers);
 
         const ImVec2 available = ImGui::GetContentRegionAvail();
         if (image.width > 0 && image.height > 0 && available.x > 1.0f && available.y > 1.0f) {
             const float fit = std::min(available.x / static_cast<float>(image.width), available.y / static_cast<float>(image.height));
             const ImVec2 size(static_cast<float>(image.width) * fit, static_cast<float>(image.height) * fit);
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::floor((available.x - size.x) * 0.5f));
             const ImVec2 corner = ImGui::GetCursorScreenPos();
             ImGui::InvisibleButton("slice_image", size);
             ImTextureID id = texture.empty() ? ImTextureID{} : Backend::getImGuiTexture(texture.getRender());

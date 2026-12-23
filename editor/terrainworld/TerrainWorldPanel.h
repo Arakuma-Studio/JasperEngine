@@ -92,6 +92,7 @@ namespace jasperengine::editor {
 
         static TerrainWorldPanel& instance();
         void open(Project* project);
+        void close();
         void show();
         bool opened() const { return isOpen; }
 
@@ -102,6 +103,7 @@ namespace jasperengine::editor {
 
     private:
         bool isOpen = false;
+        bool focusRequested = false;
         Project* project = nullptr;
         Tool tool = Tool::Select;
         std::string message;

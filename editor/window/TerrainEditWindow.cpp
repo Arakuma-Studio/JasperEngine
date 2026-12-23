@@ -52,12 +52,15 @@
 #include "terrain/TerrainSurface.h"
 #include "util/NormalMapTilt.h"
 #include "noise/NoiseCompat.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "util/UIUtils.h"
 #include "util/Util.h"
 #include "window/ProjectWindow.h"
 #include "window/dialog/CreateTerrainDialog.h"
 #include "window/TerrainGenerateSection.h"
+#include "widget/PanelRows.h"
 #include "window/Widgets.h"
 #include "util/FileUtils.h"
 
@@ -1539,11 +1542,12 @@ void editor::TerrainEditWindow::updateFoliagePreview(){
     }
 }
 
-static bool beginTerrainProperties(const char* id){
+// labelShare: the most of the panel the labels take (rows with buttons beside their value need it more)
+static bool beginTerrainProperties(const char* id, float labelShare = 0.46f){
     if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)){
         return false;
     }
-    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, std::min(ImGui::GetFontSize() * 8.0f, ImGui::GetContentRegionAvail().x * 0.4f));
+    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, std::min(ImGui::CalcTextSize("Pressure Strength").x + ImGui::GetStyle().ItemInnerSpacing.x, ImGui::GetContentRegionAvail().x * labelShare));
     ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
     return true;
 }
@@ -1557,11 +1561,7 @@ static void terrainPropertyRow(const char* label, const char* tooltip = nullptr,
     if (indent){
         ImGui::Indent();
     }
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label);
-    if (tooltip){
-        ImGui::SetItemTooltip("%s", tooltip);
-    }
+    ui::panelLabel(label, tooltip);
     if (indent){
         ImGui::Unindent();
     }
@@ -1593,30 +1593,39 @@ void editor::TerrainEditWindow::drawMapSettings(const TerrainMapRef& ref, const 
 
     ImGui::PushID(label);
     terrainPropertyRow(label, mapPresent ? "Recreate or remove this map. Map changes can be undone." : "Choose a resolution, then create a map to enable painting.");
-    const float valueWidth = std::max(1.0f, ImGui::GetContentRegionAvail().x - (buttonSize.x + spacing) * actionCount);
+    // the buttons beside the size, or under it where the size would be cut
+    const float beside = ImGui::GetContentRegionAvail().x - (buttonSize.x + spacing) * actionCount;
+    const bool oneLine = beside >= ImGui::CalcTextSize("8192 x 8192").x;
+    const float valueWidth = oneLine ? beside : ImGui::GetContentRegionAvail().x;
     if (mapPresent){
-        ImGui::BeginChild("size", ImVec2(valueWidth, buttonSize.y), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        const float valueX = ImGui::GetCursorPosX();
         ImGui::AlignTextToFramePadding();
         if (sizeKnown){
-            ImGui::Text("%d x %d", mapWidth, mapHeight);
+            char size[32];
+            std::snprintf(size, sizeof(size), "%d x %d", mapWidth, mapHeight);
+            textfit::text(size, valueWidth);
         }else{
             ImGui::TextDisabled("Unknown size");
         }
-        ImGui::EndChild();
         showTooltip(texture->getPath(0).empty() ? "Editable map" : texture->getPath(0).c_str());
+        if (oneLine){
+            // the buttons at the row's end
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(valueX + valueWidth + spacing);
+        }
     }else{
         resolution = std::clamp(resolution, 2, 8192);
         ImGui::SetNextItemWidth(valueWidth);
         ImGui::DragInt("##resolution", &resolution, 1.0f, 2, 8192, "%d px", ImGuiSliderFlags_AlwaysClamp);
         showTooltip("New map resolution (width and height)");
+        if (oneLine) ImGui::SameLine();
     }
     if (heightMap){
-        ImGui::SameLine();
         if (iconButton(ICON_FA_CIRCLE_HALF_STROKE, "middle", "Start new heightmaps at middle height", heightMapStartAtMiddle, buttonSize)){
             heightMapStartAtMiddle = !heightMapStartAtMiddle;
         }
+        ImGui::SameLine();
     }
-    ImGui::SameLine();
     if (mapPresent){
         ImGui::BeginDisabled(!sizeKnown);
         if (iconButton(ICON_FA_ARROWS_ROTATE, "recreate", "Recreate map at its current resolution", false, buttonSize)){
@@ -2412,11 +2421,17 @@ void editor::TerrainEditWindow::show(){
     if (!hasValidTarget(sceneProject)){
         brushActive = false;
         endStroke();
-        ImGui::TextWrapped("%s", project->isAnyScenePlaying() ? "Stop the scene to edit terrain." : "Select a Terrain in the Hierarchy to sculpt, paint, or place details and trees.");
         // T1 R58: the empty state makes one
         SceneProject* selected = project->getSelectedScene();
-        if (!project->isAnyScenePlaying() && selected && selected->sceneType == SceneType::SCENE_3D && ImGui::Button(ICON_FA_MOUNTAIN " Create Terrain...")){
-            CreateTerrainDialog::instance().open(project, selected->id, NULL_ENTITY);
+        if (project->isAnyScenePlaying()){
+            responsive::emptyState(ICON_FA_MOUNTAIN, "Stop Play to edit terrain", nullptr);
+        }else if (selected && selected->sceneType == SceneType::SCENE_3D){
+            if (responsive::emptyState(ICON_FA_MOUNTAIN, "No Terrain selected", "Select one in the Hierarchy to sculpt it, paint it and place details and trees, or make one.",
+                                       {ICON_FA_MOUNTAIN " Create Terrain..."}) == 0){
+                CreateTerrainDialog::instance().open(project, selected->id, NULL_ENTITY);
+            }
+        }else{
+            responsive::emptyState(ICON_FA_MOUNTAIN, "No Terrain selected", "Terrains are for 3D scenes: open one first.");
         }
         ImGui::End();
         if (!windowOpen){
@@ -2472,12 +2487,11 @@ void editor::TerrainEditWindow::show(){
     {
         const float toolSize = std::round(ImGui::GetFrameHeight() * 1.6f);
         const float toolsWidth = toolSize * IM_ARRAYSIZE(terrainTools) + spacing * (IM_ARRAYSIZE(terrainTools) - 1);
+        responsive::Flow toolRow;
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (ImGui::GetContentRegionAvail().x - toolsWidth) * 0.5f));
         for (int i = 0; i < IM_ARRAYSIZE(terrainTools); ++i){
             const TerrainTool& tool = terrainTools[i];
-            if (i > 0){
-                ImGui::SameLine();
-            }
+            toolRow.next(toolSize);
             const bool selected = toolCategory == tool.category;
             ImGui::PushStyleColor(ImGuiCol_Button, selected ? Theme::Colors::ButtonActivated : ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
             ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
@@ -2535,16 +2549,19 @@ void editor::TerrainEditWindow::show(){
         drawMapSettings(TerrainMapTarget::HeightMap, "Heightmap", heightMapResolution);
         terrainPropertyRow("Tool");
         ImGui::BeginDisabled(terrain.heightMap.empty());
+        // three rows of a kind each; a narrow panel wraps them
+        responsive::Flow brushRow;
+        brushRow.next(commandSize.x);
         brushButton(TerrainBrushMode::Raise, ICON_FA_ARROW_UP, "terrain_raise", "Raise Terrain (Ctrl lowers, Shift smooths)");
-        ImGui::SameLine();
+        brushRow.next(commandSize.x);
         brushButton(TerrainBrushMode::Lower, ICON_FA_ARROW_DOWN, "terrain_lower", "Lower Terrain (Ctrl raises, Shift smooths)");
-        ImGui::SameLine();
+        brushRow.next(commandSize.x);
         brushButton(TerrainBrushMode::Smooth, ICON_FA_WATER, "terrain_smooth", "Smooth Height");
-        ImGui::SameLine();
+        brushRow.next(commandSize.x);
         brushButton(TerrainBrushMode::Flatten, ICON_FA_GRIP_LINES, "terrain_flatten", "Set Height (Shift smooths)");
-        ImGui::SameLine();
         ImGui::BeginDisabled(!hasAlternate());
         // R56: Lift Floors (Ctrl: Flatten Peaks) for Raise and Lower, Pick and Flatten for Set Height
+        brushRow.next(commandSize.x);
         if (iconButton(ICON_FA_ARROWS_UP_TO_LINE, "terrain_alternate",
                        brushMode == TerrainBrushMode::Flatten ? "Alternate (C): Pick and Flatten, from the height under the click"
                                                               : "Alternate (C): Lift Floors up to the height under the click (Ctrl: Flatten Peaks)",
@@ -2552,22 +2569,26 @@ void editor::TerrainEditWindow::show(){
             toggleAlternate();
         }
         ImGui::EndDisabled();
-
+        brushRow.breakRow();
+        brushRow.next(commandSize.x);
         brushButton(TerrainBrushMode::Sharpen, ICON_FA_CHART_LINE, "terrain_sharpen", "Sharpen terrain, pulling ridges back out of a smoothed surface");
-        ImGui::SameLine();
+        brushRow.next(commandSize.x);
         brushButton(TerrainBrushMode::Noise, ICON_FA_HILL_ROCKSLIDE, "terrain_noise", "Break up the surface with fractal noise");
-        ImGui::SameLine();
+        brushRow.next(commandSize.x);
         brushButton(TerrainBrushMode::Terrace, ICON_FA_STAIRS, "terrain_terrace", "Step the terrain into flat terraces");
-        ImGui::SameLine();
         ImGui::BeginDisabled(brushMaskPath.empty());
-        brushButton(TerrainBrushMode::Stamp, ICON_FA_STAMP, "terrain_stamp", "Stamp Terrain: press the brush mask into the terrain as relief");
+        brushRow.next(commandSize.x);
+        brushButton(TerrainBrushMode::Stamp, ICON_FA_STAMP, "terrain_stamp",
+                    brushMaskPath.empty() ? "Stamp Terrain: choose a brush Mask below first" : "Stamp Terrain: press the brush mask into the terrain as relief");
         ImGui::EndDisabled();
-        ImGui::SameLine();
+        brushRow.next(commandSize.x);
         brushButton(TerrainBrushMode::Erode, ICON_FA_DROPLET, "terrain_erode", "Erode with water and slope, cutting channels and settling scree");
-        ImGui::SameLine();
+        brushRow.next(commandSize.x);
         brushButton(TerrainBrushMode::Ramp, ICON_FA_ROAD, "terrain_ramp", "Drag a ramp between the height where the stroke starts and where it ends");
+        brushRow.breakRow();
+        brushRow.next(commandSize.x);
         brushButton(TerrainBrushMode::CutHole, ICON_FA_CIRCLE_NOTCH, "terrain_cut_hole", "Cut Hole: no falloff or strength (Ctrl fills)");
-        ImGui::SameLine();
+        brushRow.next(commandSize.x);
         brushButton(TerrainBrushMode::FillHole, ICON_FA_CIRCLE, "terrain_fill_hole", "Fill Hole (Ctrl cuts)");
         ImGui::EndDisabled();
         ImGui::EndTable();
@@ -2602,8 +2623,13 @@ void editor::TerrainEditWindow::show(){
             const std::string& path = terrain.foliageLayers[index].meshPath;
             return std::to_string(index + 1) + "  " + (path.empty() ? "Empty layer" : fs::path(path).stem().string());
         };
-        const std::string preview = layerCount ? layerLabel(selectedFoliageLayer) : "No layers";
-        ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - (buttonSize.x + spacing) * 2.0f));
+        // the layer's name keeps a line of its own where the two buttons would leave it a few letters
+        const float besideButtons = ImGui::GetContentRegionAvail().x - (buttonSize.x + spacing) * 2.0f;
+        const bool buttonsBeside = besideButtons >= responsive::em(7.0f);
+        const float comboWidth = buttonsBeside ? besideButtons : ImGui::GetContentRegionAvail().x;
+        const std::string preview = textfit::line(layerCount ? layerLabel(selectedFoliageLayer) : "No layers",
+                                                  comboWidth - ImGui::GetFrameHeight() - ImGui::GetStyle().FramePadding.x * 2.0f);
+        ImGui::SetNextItemWidth(comboWidth);
         ImGui::BeginDisabled(layerCount == 0);
         if (ImGui::BeginCombo("##foliage_layer", preview.c_str())){
             for (int i = 0; i < layerCount; ++i){
@@ -2620,7 +2646,7 @@ void editor::TerrainEditWindow::show(){
         }
         ImGui::EndDisabled();
         bool layersChanged = false;
-        ImGui::SameLine();
+        if (buttonsBeside) ImGui::SameLine();
         if (iconButton(ICON_FA_PLUS, "add_foliage_layer", "Add detail layer", false, buttonSize)){
             endStroke();
             std::vector<TerrainFoliageLayer> layers = terrain.foliageLayers;
@@ -2773,7 +2799,7 @@ void editor::TerrainEditWindow::show(){
     }
     if (toolCategory == TerrainToolCategory::Settings){
         drawSettingsTool(sceneProject, terrain);
-    }else if (Theme::foldoutHeader("Brushes", ImGuiTreeNodeFlags_DefaultOpen) && beginTerrainProperties("brush_properties")){
+    }else if (Theme::foldoutHeader("Brushes", ImGuiTreeNodeFlags_DefaultOpen) && beginTerrainProperties("brush_properties", 0.5f)){
         ImGui::BeginDisabled(!brushTargetAvailable);
         terrainPropertyRow("Shape");
         if (iconButton(ICON_FA_CIRCLE, "shape_circle", "Circle brush", brushShape == TerrainBrushShape::Circle, commandSize)){
@@ -2824,15 +2850,24 @@ void editor::TerrainEditWindow::show(){
                 if (iconButton(ICON_FA_EYE_DROPPER, id, tooltip, pickTarget == target, commandSize)){
                     pickTarget = pickTarget == target ? TerrainPick::None : target;
                 }
-                ImGui::SameLine();
+            };
+            // the two eyedroppers, then the range beside them or on a line of its own
+            auto pickRow = [&](const char* lowId, const char* lowTooltip, TerrainPick low, const char* highId, const char* highTooltip, TerrainPick high){
+                responsive::Flow flow;
+                flow.next(commandSize.x);
+                pickButton(lowId, lowTooltip, low);
+                flow.next(commandSize.x);
+                pickButton(highId, highTooltip, high);
+                flow.next(responsive::em(9.0f));
+                ImGui::SetNextItemWidth(-1.0f);
             };
             terrainPropertyRow("Slope range", "Allowed ground slope in degrees, from flat (0) to vertical (90).");
-            pickButton("pick_slope_min", "Pick the lowest slope from the terrain", TerrainPick::SlopeMin);
-            pickButton("pick_slope_max", "Pick the highest slope from the terrain", TerrainPick::SlopeMax);
+            pickRow("pick_slope_min", "Pick the lowest slope from the terrain", TerrainPick::SlopeMin,
+                    "pick_slope_max", "Pick the highest slope from the terrain", TerrainPick::SlopeMax);
             ImGui::DragFloatRange2("##paint_slope", &paintMinSlope, &paintMaxSlope, 0.5f, 0.0f, 90.0f, "%.0f deg", "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
             terrainPropertyRow("Height range", "Allowed ground height, from the terrain base (0) to its max height (1).");
-            pickButton("pick_height_min", "Pick the lowest height from the terrain", TerrainPick::HeightMin);
-            pickButton("pick_height_max", "Pick the highest height from the terrain", TerrainPick::HeightMax);
+            pickRow("pick_height_min", "Pick the lowest height from the terrain", TerrainPick::HeightMin,
+                    "pick_height_max", "Pick the highest height from the terrain", TerrainPick::HeightMax);
             ImGui::DragFloatRange2("##paint_height", &paintMinHeight, &paintMaxHeight, 0.01f, 0.0f, 1.0f, "%.2f", "%.2f", ImGuiSliderFlags_AlwaysClamp);
             ImGui::EndDisabled();
         }
@@ -2858,6 +2893,7 @@ void editor::TerrainEditWindow::show(){
                 noisePickStart.reset();
             }
             ImGui::SameLine();
+            ImGui::SetNextItemWidth(-1.0f);
             UIUtils::sliderFloatInput("##noise_size", &noiseSize, 0.1f, 50.0f, "%.2f");
         }
         if (brushMode == TerrainBrushMode::Terrace){
@@ -2873,6 +2909,7 @@ void editor::TerrainEditWindow::show(){
             }
             ImGui::SameLine();
             ImGui::BeginDisabled(flattenPickOnStroke);
+            ImGui::SetNextItemWidth(-1.0f);
             UIUtils::sliderFloatInput("##flatten_height", &flattenHeight, 0.0f, 1.0f, "%.3f");
             ImGui::EndDisabled();
         }
@@ -3256,7 +3293,7 @@ void editor::TerrainEditWindow::drawHoleBrushInfo(TerrainComponent& terrain){
     const int samples = terrain.heightMap.hasData() ? std::clamp(std::min(terrain.heightMap.getData().getWidth(), terrain.heightMap.getData().getHeight()), 4, 1025) : 4;
     const float cell = terrain.terrainSize / static_cast<float>(samples - 1);
     const float texel = view.width > 0 ? terrain.terrainSize / static_cast<float>(view.width) : cell;
-    ImGui::Text("Texel %.2f m, collision cell %.2f m", texel, cell);
+    ImGui::TextWrapped("Texel %.2f m, collision cell %.2f m", texel, cell);
     if (hoverValid){
         const terraincore::SurfaceSample sample = querySurface(terrain, hoverLocal.x, hoverLocal.z);
         ImGui::Text("Under the cursor: %s", sample.hole ? "hole" : "solid");
@@ -3266,7 +3303,7 @@ void editor::TerrainEditWindow::drawHoleBrushInfo(TerrainComponent& terrain){
         std::vector<uint8_t> gaps;
         terraincore::openSquares(view, samples, 1.0f, 1.0f, open);
         if (terraincore::noCollisionSamples(open, samples, gaps) == 0 && terraincore::countHoleTexels(view, 0, 0, view.width, view.height) > 0){
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.2f, 1.0f), "This hole opens no collision sample: a body stays on it. Cut at least 3 collision cells across.");
+            textfit::wrappedColored(Theme::Colors::WarningText, "This hole is too small to fall through: cut at least 3 collision cells across.");
         }
     }
 }

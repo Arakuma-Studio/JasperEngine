@@ -11,7 +11,10 @@
 #include "math/AABB.h"
 #include "mcp/McpRefs.h"
 #include "shortcuts/CommandCatalog.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
+#include "widget/FindingRow.h"
 #include "window/SceneWindow.h"
 
 #include "imgui.h"
@@ -41,6 +44,15 @@ namespace {
             case lc::Status::Warn: return ICON_FA_TRIANGLE_EXCLAMATION;
             case lc::Status::Pass: default: return ICON_FA_CIRCLE_CHECK;
         }
+    }
+
+    // "2 errors, 1 warning"
+    std::string sceneCheckCounts(size_t errors, size_t warnings) {
+        if (errors == 0 && warnings == 0) return "No problems";
+        std::string text;
+        if (errors > 0) text = std::to_string(errors) + (errors == 1 ? " error" : " errors");
+        if (warnings > 0) text += (text.empty() ? "" : ", ") + std::to_string(warnings) + (warnings == 1 ? " warning" : " warnings");
+        return text;
     }
 
     // "stacked_duplicates" -> "Stacked Duplicates"
@@ -235,19 +247,22 @@ void SceneCheckWindow::show() {
 }
 
 void SceneCheckWindow::drawToolbar() {
+    responsive::Flow flow;
+    flow.nextButton(ICON_FA_LIST_CHECK " Check");
     if (ImGui::Button(ICON_FA_LIST_CHECK " Check")) run();
     if (UIProbe::enabled()) UIProbe::item("sceneCheck.check");
     ImGui::SetItemTooltip("Check the scene again (%s)", CommandCatalog::editor().menuShortcutText("sceneCheck.run").c_str());
-    ImGui::SameLine();
     static const char* const scopes[] = {"Scene", "Visible Only", "Selection Only"};
     int index = (int)only;
-    ImGui::SetNextItemWidth(Theme::dpi(130.0f));
+    flow.next(Theme::dpi(130.0f));
+    ImGui::SetNextItemWidth(flow.fieldWidth(Theme::dpi(130.0f)));
     if (ImGui::Combo("##SceneCheckOnly", &index, scopes, 3)) setOnly((lc::Only)index);
     ImGui::SetItemTooltip("Scene: every GameObject. Visible Only: active ones the Scene view's camera sees. Selection Only: the "
                           "selected GameObjects and their children");
-    ImGui::SameLine();
-    const std::string rulesLabel = rules.empty() ? std::string("Default Rules") : std::to_string(rules.size()) + " Rules";
+    const std::string rulesLabel = rules.empty() ? std::string("Default Rules") : std::to_string(rules.size()) + (rules.size() == 1 ? " Rule" : " Rules");
+    flow.nextButton(rulesLabel.c_str());
     if (ImGui::Button((rulesLabel + "##SceneCheckRules").c_str())) ImGui::OpenPopup("##SceneCheckRulesPopup");
+    ImGui::SetItemTooltip("Choose what to look for");
     if (ImGui::BeginPopup("##SceneCheckRulesPopup")) {
         bool changed = false;
         std::set<std::string> next = rules;
@@ -274,30 +289,71 @@ void SceneCheckWindow::drawToolbar() {
         ImGui::EndPopup();
     }
     if (scope != NULL_ENTITY) {
-        ImGui::SameLine();
         SceneProject* sceneProject = project->getScene(resultSceneId);
         const std::string where = sceneProject ? mcp::McpRefs::entityPath(sceneProject, scope) : std::string("?");
-        if (ImGui::SmallButton((ICON_FA_XMARK " " + where + "##SceneCheckScope").c_str())) clearScope();
-        ImGui::SetItemTooltip("Checking this GameObject only; click to check the whole scene");
+        const std::string label = ICON_FA_XMARK " " + where;
+        const float width = flow.fieldWidth(textfit::buttonWidth(label.c_str()));
+        flow.next(width);
+        const std::string shown = ICON_FA_XMARK " " + responsive::middle(where, width - textfit::buttonWidth(ICON_FA_XMARK " "));
+        if (ImGui::Button((shown + "##SceneCheckScope").c_str(), ImVec2(width, 0.0f))) clearScope();
+        ImGui::SetItemTooltip("Checking %s only; click to check the whole scene", where.c_str());
     }
     if (!hasResult || !current.ok()) return;
-    ImGui::SameLine();
-    ImGui::TextColored(sceneCheckColor(current.verdict), "%s", lc::statusName(current.verdict));
-    ImGui::SameLine();
-    ImGui::TextDisabled("%zu FAIL, %zu WARN", current.count(lc::Status::Fail), current.count(lc::Status::Warn));
+    const std::string verdict = std::string(sceneCheckIcon(current.verdict)) + " " +
+                                sceneCheckCounts(current.count(lc::Status::Fail), current.count(lc::Status::Warn));
+    flow.nextText(verdict.c_str());
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(sceneCheckColor(current.verdict), "%s", verdict.c_str());
     const size_t fixable = lc::planFixes(current, {"all"}).fixes.size();
-    ImGui::SameLine();
+    const std::string fixLabel = "Fix All (" + std::to_string(fixable) + ")";
+    flow.nextButton(fixLabel.c_str());
     ImGui::BeginDisabled(fixable == 0);
-    if (ImGui::Button(("Fix All (" + std::to_string(fixable) + ")").c_str())) fixAll();
+    if (ImGui::Button(fixLabel.c_str())) fixAll();
     if (UIProbe::enabled()) UIProbe::item("sceneCheck.fixAll");
     ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Apply every fix the check can make, as one undo step");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", fixable == 0 ? "Nothing the check can fix by itself" : "Apply every fix the check can make, as one undo step");
+    }
+}
+
+// A rule's findings in a narrow panel: where and what under each other, the fix at the first line's end
+void SceneCheckWindow::drawFindingBlocks(const std::string& rule, std::string& fixId) {
+    SceneProject* sceneProject = project->getScene(resultSceneId);
+    const float buttons = textfit::buttonWidth("Can't Fix") + ImGui::GetStyle().ItemSpacing.x;
+    for (const lc::Finding& finding : current.findings) {
+        if (finding.rule != rule) continue;
+        const Entity target = finding.entity != NULL_ENTITY ? finding.entity : finding.layer;
+        const std::string where = sceneProject && target != NULL_ENTITY ? mcp::McpRefs::entityPath(sceneProject, target) : std::string("Scene");
+        if (ui::findingRow(sceneCheckIcon(finding.status), sceneCheckColor(finding.status), finding.message.rfind(where, 0) == 0 ? finding.message : where + "\n" + finding.message, "##" + finding.id, buttons,
+                           selectedId == finding.id)) {
+            selectedId = finding.id;
+            selectTarget(finding, ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left));
+        }
+        if (UIProbe::enabled()) UIProbe::item("sceneCheck.row." + finding.id);
+        ImGui::SetItemTooltip("%s\nDouble-click to select and frame it", finding.id.c_str());
+        ImGui::SameLine();
+        if (finding.fixable()) {
+            if (ImGui::SmallButton(("Fix##" + finding.id).c_str())) fixId = finding.id;
+            ImGui::SetItemTooltip("%s (one undo step)", finding.fixAction.c_str());
+        } else {
+            ImGui::TextColored(Theme::Colors::SubtleText, "Can't Fix");
+            ImGui::SetItemTooltip("%s", finding.fix.c_str());
+        }
+    }
+    for (const lc::Finding& finding : fixed) {
+        if (finding.rule != rule) continue;
+        ImGui::TextColored(Theme::Colors::DisabledGreenText, ICON_FA_CHECK " Fixed");
+        textfit::wrappedDisabled(finding.fixAction.c_str());
+    }
 }
 
 void SceneCheckWindow::drawFindings() {
     if (!hasResult || !current.ok()) return;
     if (current.findings.empty() && fixed.empty()) {
-        ImGui::TextColored(Theme::Colors::DisabledGreenText, ICON_FA_CIRCLE_CHECK " Clean: every rule passes.");
+        const std::string checked = (scope != NULL_ENTITY ? std::string("Checked one GameObject and its children") : only == lc::Only::Visible ? std::string("Checked what the Scene view shows")
+                                     : only == lc::Only::Selection ? std::string("Checked the selected GameObjects") : std::string("Checked the whole scene")) +
+                                    " with " + std::to_string(current.rules.size()) + (current.rules.size() == 1 ? " rule." : " rules.");
+        responsive::emptyState(ICON_FA_CIRCLE_CHECK, "No problems found", checked.c_str());
         return;
     }
     std::string fixId, fixRule;
@@ -309,7 +365,7 @@ void SceneCheckWindow::drawFindings() {
         ImGui::PushStyleColor(ImGuiCol_Text, sceneCheckColor(rule.status));
         const std::string header = std::string(sceneCheckIcon(rule.status)) + " " + sceneCheckRuleLabel(rule.rule) + "  (" +
                                    std::to_string(rule.findings) + ")###rule_" + rule.rule;
-        const bool openRule = ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+        const bool openRule = Theme::foldoutHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
         ImGui::PopStyleColor();
         if (!openRule) continue;
         size_t fixableHere = 0;
@@ -317,6 +373,10 @@ void SceneCheckWindow::drawFindings() {
         if (fixableHere > 1) {
             if (ImGui::SmallButton(("Fix All of Kind (" + std::to_string(fixableHere) + ")##kind_" + rule.rule).c_str())) fixRule = rule.rule;
             ImGui::SetItemTooltip("Fix every %s finding, as one undo step", sceneCheckRuleLabel(rule.rule).c_str());
+        }
+        if (ImGui::GetContentRegionAvail().x < responsive::em(34.0f)) {
+            drawFindingBlocks(rule.rule, fixId);
+            continue;
         }
         if (!ImGui::BeginTable(("##findings_" + rule.rule).c_str(), 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
             continue;
@@ -332,7 +392,8 @@ void SceneCheckWindow::drawFindings() {
             const Entity target = finding.entity != NULL_ENTITY ? finding.entity : finding.layer;
             const std::string where = sceneProject && target != NULL_ENTITY ? mcp::McpRefs::entityPath(sceneProject, target) : std::string("Scene");
             ImGui::PushStyleColor(ImGuiCol_Text, sceneCheckColor(finding.status));
-            const std::string label = std::string(sceneCheckIcon(finding.status)) + " " + where + "##" + finding.id;
+            const std::string label = std::string(sceneCheckIcon(finding.status)) + " " +
+                                      responsive::middle(where, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(ICON_FA_CIRCLE_XMARK " ").x) + "##" + finding.id;
             if (ImGui::Selectable(label.c_str(), selectedId == finding.id, ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_SpanAllColumns)) {
                 selectedId = finding.id;
                 selectTarget(finding, ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left));
@@ -345,7 +406,7 @@ void SceneCheckWindow::drawFindings() {
                               std::min(max.x, clipMax.x), std::min(max.y, clipMax.y));
             }
             ImGui::PopStyleColor();
-            ImGui::SetItemTooltip("%s\nDouble-click to select and frame it", finding.id.c_str());
+            ImGui::SetItemTooltip("%s\n%s\nDouble-click to select and frame it", where.c_str(), finding.id.c_str());
             ImGui::TableNextColumn();
             ImGui::TextWrapped("%s", finding.message.c_str());
             ImGui::TableNextColumn();
@@ -361,9 +422,9 @@ void SceneCheckWindow::drawFindings() {
             if (finding.rule != rule.rule) continue;
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::TextDisabled("%s", finding.id.c_str());
+            textfit::wrappedDisabled(finding.id.c_str());
             ImGui::TableNextColumn();
-            ImGui::TextDisabled("%s", finding.fixAction.c_str());
+            textfit::wrappedDisabled(finding.fixAction.c_str());
             ImGui::TableNextColumn();
             ImGui::TextColored(Theme::Colors::DisabledGreenText, ICON_FA_CHECK " Fixed");
         }

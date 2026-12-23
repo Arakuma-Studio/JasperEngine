@@ -49,8 +49,16 @@ namespace jasperengine::editor {
         };
         std::vector<Coverage> coverages;
 
+        struct SurfaceRow;   // a NavMesh Surface as the Surfaces tab lists it
+
         void refresh();
         void drawSurfaces();
+        void drawSurfaceTable(const std::vector<SurfaceRow>& rows);
+        void drawSurfaceBlock(const SurfaceRow& row);
+        void surfaceCell(const SurfaceRow& row, const std::string& text, const char* key, float width);
+        void drawSurfaceState(const SurfaceRow& row);
+        void drawSurfaceLastBake(const SurfaceRow& row);
+        void drawSurfaceActions(const SurfaceRow& row);
         void drawProblems();
         void drawGrids();
         // an edit finished: one undo step

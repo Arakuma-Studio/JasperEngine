@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "terrainworld/TerrainWorldPanel.h"
+#include "Theme.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 
 #include "Project.h"
@@ -105,8 +107,12 @@ void CreateTerrainWorldDialog::show() {
     settings.originX = -settings.gridWidth / 2;
     settings.originZ = -settings.gridLength / 2;
     const float side = static_cast<float>(settings.tileQuads) * settings.spacing;
-    ImGui::TextDisabled("%.0f m x %.0f m, %i tiles; about %s on the GPU at once", side * settings.gridWidth, side * settings.gridLength,
-                        settings.gridWidth * settings.gridLength, worldMegabytes(predictTerrainWorldBytes(settings)).c_str());
+    char summary[160];
+    std::snprintf(summary, sizeof(summary), "%.0f m x %.0f m, %i tiles; about %s on the GPU at once", side * settings.gridWidth, side * settings.gridLength,
+                  settings.gridWidth * settings.gridLength, worldMegabytes(predictTerrainWorldBytes(settings)).c_str());
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetFontSize() * 22.0f);
+    ImGui::TextDisabled("%s", summary);
+    ImGui::PopTextWrapPos();
     // the 16-bit range steps max_height / 65535: over 2,000 m that is past 3 cm (spec risks)
     if (settings.maxHeight > 2000.0f) ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Heights step %.1f cm at this Max Height", settings.maxHeight / 655.35f);
 
@@ -351,7 +357,11 @@ TerrainWorldPanel& TerrainWorldPanel::instance() {
 void TerrainWorldPanel::open(Project* project) {
     this->project = project;
     isOpen = true;
-    ImGui::SetWindowFocus(WINDOW_NAME);
+    focusRequested = true;
+}
+
+void TerrainWorldPanel::close() {
+    isOpen = false;
 }
 
 const char* TerrainWorldPanel::stateHelp(int state) {
@@ -371,6 +381,10 @@ const char* TerrainWorldPanel::stateHelp(int state) {
 void TerrainWorldPanel::show() {
     if (!isOpen || !project) return;
     ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 24.0f, ImGui::GetFontSize() * 36.0f), ImGuiCond_FirstUseEver);
+    if (focusRequested) {
+        ImGui::SetNextWindowFocus();
+        focusRequested = false;
+    }
     if (!ImGui::Begin(WINDOW_NAME, &isOpen)) {
         ImGui::End();
         return;
@@ -384,24 +398,30 @@ void TerrainWorldPanel::show() {
     std::string error;
     TerrainWorldRuntime* runtime = component && system ? system->ensureRuntime(entity, &error) : nullptr;
     if (!component) {
-        ImGui::TextWrapped("Select a Terrain World, or make one.");
-        if (sceneProject && ImGui::Button(ICON_FA_MAP " Create Terrain World...")) CreateTerrainWorldDialog::instance().open(project, sceneProject->id, NULL_ENTITY);
+        const char* hint = "It is one landscape of many tiles that load around the camera: for land past about 2 km. Select one in the Hierarchy, or make one.";
+        if (sceneProject && sceneProject->sceneType == SceneType::SCENE_3D && sceneProject->playState == ScenePlayState::STOPPED) {
+            if (responsive::emptyState(ICON_FA_MAP, "No Terrain World selected", hint, {"Create Terrain World..."}) == 0)
+                CreateTerrainWorldDialog::instance().open(project, sceneProject->id, NULL_ENTITY);
+        } else {
+            responsive::emptyState(ICON_FA_MAP, "No Terrain World selected", hint);
+        }
         ImGui::End();
         return;
     }
     if (!runtime) {
-        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", error.c_str());
+        textfit::wrappedColored(Theme::Colors::ErrorText, error.c_str());
         ImGui::End();
         return;
     }
 
     // the tool of a click on a cell
     int toolIndex = static_cast<int>(tool);
-    ImGui::RadioButton("Select", &toolIndex, 0);
-    ImGui::SameLine();
-    ImGui::RadioButton("Add Tile", &toolIndex, 1);
-    ImGui::SameLine();
-    ImGui::RadioButton("Remove Tile", &toolIndex, 2);
+    responsive::Flow tools;
+    const char* toolNames[] = {"Select", "Add Tile", "Remove Tile"};
+    for (int i = 0; i < 3; i++) {
+        tools.nextCheckbox(toolNames[i]);
+        ImGui::RadioButton(toolNames[i], &toolIndex, i);
+    }
     tool = static_cast<Tool>(toolIndex);
 
     // R41: the minimap, the box of present tiles and a ring of one around it
@@ -413,7 +433,7 @@ void TerrainWorldPanel::show() {
     }
     const int columns = high.x - low.x + 1, rows = high.z - low.z + 1;
     const float available = ImGui::GetContentRegionAvail().x;
-    const float cell = std::clamp(available / static_cast<float>(std::max(columns, rows)), 3.0f, 24.0f);
+    const float cell = std::clamp(std::floor(available / static_cast<float>(std::max(columns, rows))), Theme::dpi(3.0f), Theme::dpi(24.0f));
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     ImDrawList* draw = ImGui::GetWindowDrawList();
     ImGui::InvisibleButton("minimap", ImVec2(cell * columns, cell * rows));
@@ -448,43 +468,55 @@ void TerrainWorldPanel::show() {
             else message.clear();
         }
     }
-    if (!message.empty()) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s", message.c_str());
+    if (!message.empty()) textfit::wrappedColored(Theme::Colors::WarningText, message.c_str());
 
     if (!runtime->playing()) {
+        responsive::Flow buttons;
+        buttons.nextButton("Rebuild Overview");
         if (ImGui::Button("Rebuild Overview")) runtime->rebuildOverview(false);
-        ImGui::SameLine();
+        ImGui::SetItemTooltip("Make the low-detail picture of the whole world again: what far tiles draw from");
+        buttons.nextButton("Import Heightmap...");
         if (ImGui::Button("Import Heightmap...")) ImportHeightmapDialog::instance().open(project, sceneProject->id, entity);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("A heightmap file into the tiles it covers, as a job you can cancel; one undo step.");
-        ImGui::SameLine();
+        buttons.nextButton("Repair Seams");
         if (ImGui::Button("Repair Seams")) {
             int repaired = 0;
             for (const terraincore::TileCoord& tile : runtime->occupancy().presentTiles()) repaired += runtime->checkSeams(tile, true);
             message = std::to_string(repaired) + " border samples repaired";
         }
+        ImGui::SetItemTooltip("Make neighbouring tiles agree on the heights of the edge they share");
     }
 
     // R41's settings, through the component so they undo
     ImGui::SeparatorText("Streaming");
-    auto setInt = [&](const char* label, const char* property, int value, int low, int highest) {
+    responsive::Form form(10.0f, 7.0f);
+    auto setInt = [&](const char* label, const char* tooltip, const char* property, int value, int low, int highest) {
         int edited = value;
-        if (ImGui::InputInt(label, &edited) && edited != value) {
+        form.row(label, tooltip);
+        const int step = 1;
+        if (ImGui::InputScalar((std::string("##") + property).c_str(), ImGuiDataType_S32, &edited, &step, nullptr, value > 0 ? "%d" : "Automatic") && edited != value) {
             CommandHandle::get(sceneProject->id)->addCommand(new PropertyCmd<int>(project, sceneProject->id, entity, ComponentType::TerrainWorldComponent,
                                                                                   property, std::clamp(edited, low, highest)));
         }
     };
-    auto setFloat = [&](const char* label, const char* property, float value) {
+    auto setFloat = [&](const char* label, const char* tooltip, const char* property, float value, const char* format) {
         float edited = value;
-        if (ImGui::InputFloat(label, &edited) && edited != value) {
+        form.row(label, tooltip);
+        if (ImGui::InputFloat((std::string("##") + property).c_str(), &edited, 0.0f, 0.0f, value > 0.0f ? format : "Automatic") && edited != value) {
             CommandHandle::get(sceneProject->id)->addCommand(new PropertyCmd<float>(project, sceneProject->id, entity, ComponentType::TerrainWorldComponent,
                                                                                     property, std::max(edited, 0.0f)));
         }
     };
-    setInt("Pool Size", "poolSize", component->poolSize, 0, 512);
-    setFloat("LOD Distance", "lodDistance", component->lodDistance);
-    setFloat("Upload Budget (MiB)", "uploadBudget", component->uploadBudget);
-    setFloat("Collision Radius", "collisionRadius", component->collisionRadius);
+    // 0 takes the platform's budget (TerrainWorldRuntime::applySettings)
+    setInt("Pool Size", "How many tiles keep their own full-detail page on the GPU. 0: what suits the platform.", "poolSize", component->poolSize, 0, 512);
+    setFloat("LOD Distance", "Scales how far full detail reaches. 0: what suits the platform.", "lodDistance", component->lodDistance, "%.2f x");
+    setFloat("Upload Budget", "MiB sent to the GPU each frame at most: less is smoother, more loads faster. 0: what suits the platform.", "uploadBudget",
+             component->uploadBudget, "%.1f MiB");
+    setFloat("Collision Radius", "How far from the camera and the other focuses the ground has exact collision. 0: what suits the platform.", "collisionRadius",
+             component->collisionRadius, "%.0f m");
     bool autoAdd = component->autoAddTiles;
-    if (ImGui::Checkbox("Auto Add Tiles", &autoAdd)) {
+    form.row("Auto Add Tiles", "A brush or an edit past the edge makes the tiles it needs. Not in Play.");
+    if (ImGui::Checkbox("##autoAddTiles", &autoAdd)) {
         CommandHandle::get(sceneProject->id)->addCommand(new PropertyCmd<bool>(project, sceneProject->id, entity, ComponentType::TerrainWorldComponent,
                                                                                "autoAddTiles", autoAdd));
     }
@@ -492,16 +524,18 @@ void TerrainWorldPanel::show() {
     // R41's live info
     ImGui::SeparatorText("Info");
     const TerrainWorldStats stats = runtime->stats();
-    ImGui::Text("Tiles: %i, resident %i, in memory %i, errors %i", stats.tiles, stats.states[static_cast<int>(terraincore::TileState::Resident)],
+    ImGui::TextWrapped("Tiles: %i, resident %i, in memory %i, errors %i", stats.tiles, stats.states[static_cast<int>(terraincore::TileState::Resident)],
                 stats.states[static_cast<int>(terraincore::TileState::CpuReady)] + stats.states[static_cast<int>(terraincore::TileState::Resident)], stats.states[static_cast<int>(terraincore::TileState::Error)]);
-    ImGui::Text("GPU %s of %s, CPU %s of %s", worldMegabytes(stats.gpuBytes).c_str(), worldMegabytes(stats.gpuCap).c_str(), worldMegabytes(stats.cpuBytes).c_str(),
+    ImGui::TextWrapped("GPU %s of %s, CPU %s of %s", worldMegabytes(stats.gpuBytes).c_str(), worldMegabytes(stats.gpuCap).c_str(), worldMegabytes(stats.cpuBytes).c_str(),
                 worldMegabytes(stats.cpuCap).c_str());
-    ImGui::Text("Queue %i, loading %i, uploads %s this frame", stats.queue, stats.inFlight, worldMegabytes(stats.uploadBytesLastFrame).c_str());
-    ImGui::Text("Draws %i colour, %i depth; nodes %i visited, %i drawn", stats.draws[0][0], stats.draws[0][1], stats.nodesVisited, stats.nodesSelected);
-    ImGui::Text("Collision: %i fine, %i coarse, %i frozen", stats.collisionFine, stats.collisionCoarse, stats.frozenBodies);
-    ImGui::Text("Main thread %.2f ms (worst %.2f)", stats.mainThreadMs, stats.worstMainThreadMs);
-    if (stats.seamErrors > 0) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%i seam errors: Repair Seams resolves them", stats.seamErrors);
-    for (const std::string& line : stats.errors) ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", line.c_str());
+    ImGui::TextWrapped("Queue %i, loading %i, uploads %s this frame", stats.queue, stats.inFlight, worldMegabytes(stats.uploadBytesLastFrame).c_str());
+    ImGui::TextWrapped("Draws %i color, %i depth; nodes %i visited, %i drawn", stats.draws[0][0], stats.draws[0][1], stats.nodesVisited, stats.nodesSelected);
+    ImGui::TextWrapped("Collision: %i fine, %i coarse, %i frozen", stats.collisionFine, stats.collisionCoarse, stats.frozenBodies);
+    ImGui::TextWrapped("Main thread %.2f ms (worst %.2f)", stats.mainThreadMs, stats.worstMainThreadMs);
+    if (stats.seamErrors > 0) {
+        textfit::wrappedColored(Theme::Colors::WarningText, (std::to_string(stats.seamErrors) + " border samples do not match: press Repair Seams").c_str());
+    }
+    for (const std::string& line : stats.errors) textfit::wrappedColored(Theme::Colors::ErrorText, line.c_str());
     ImGui::End();
 }
 
@@ -511,7 +545,7 @@ void TerrainWorldPanel::drawInspectorNotes(Project* project, SceneProject* scene
     if (selected.size() == 1) {
         if (std::shared_ptr<TerrainWorldSystem> system = sceneProject->scene->getSystem<TerrainWorldSystem>()) {
             const std::string error = system->getError(selected[0]);
-            if (!error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", error.c_str());
+            if (!error.empty()) textfit::wrappedColored(Theme::Colors::ErrorText, error.c_str());
         }
     }
     // T3's Macro Normal and Base Map macro are one texture over one terrain (spec Scope)

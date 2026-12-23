@@ -18,7 +18,10 @@
 #include "lighting/LightingTransforms.h"
 #include "mcp/JobEstimate.h"
 #include "util/FileUtils.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "vertexcolor/VertexPaintWindow.h"
+#include "widget/FindingRow.h"
 #include "window/EditorModal.h"
 #include "window/SceneWindow.h"
 
@@ -63,7 +66,7 @@ namespace {
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(label);
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(value.c_str());
+        ImGui::TextWrapped("%s", value.c_str());
     }
 
     // the badge of a light's state (R70): nothing for a baked light
@@ -147,13 +150,13 @@ void LightingWindow::show() {
     focusBakedAO = false;
     SceneProject* sceneProject = project->getScene(project->getSelectedSceneId());
     if (!sceneProject || !sceneProject->scene || sceneProject->sceneType != SceneType::SCENE_3D) {
-        ImGui::TextDisabled("Baked lighting is for 3D scenes: select one in the Hierarchy.");
+        textfit::wrappedDisabled("Baked lighting is for 3D scenes: select one in the Hierarchy.");
         ImGui::End();
         return;
     }
     ImGui::PushID((int)sceneProject->id);
     refresh(*sceneProject, false);
-    ImGui::TextDisabled("Scene: %s", sceneProject->name.c_str());
+    textfit::wrappedDisabled(("Scene: " + sceneProject->name).c_str());
     drawBakeBar(*sceneProject);
     if (!fixError.empty()) {
         ImGui::PushTextWrapPos(0.0f);
@@ -164,17 +167,17 @@ void LightingWindow::show() {
         ImGui::SetScrollY(0.0f);
         ImGui::SetNextItemOpen(true);
     }
-    if (ImGui::CollapsingHeader("Baked Ambient Occlusion", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (Theme::foldoutHeader("Baked Ambient Occlusion", ImGuiTreeNodeFlags_DefaultOpen)) {
         auto& paint = jasperengine::editor::vertexcolor::VertexPaintWindow::get();
         paint.setProject(project);
         ImGui::PushID("baked_ao");  // the lightmap job above may also have a Cancel button
         paint.drawLightingAO(*sceneProject);
         ImGui::PopID();
     }
-    if (ImGui::CollapsingHeader("Settings", ImGuiTreeNodeFlags_DefaultOpen)) drawSettings(*sceneProject);
-    if (ImGui::CollapsingHeader("Status", ImGuiTreeNodeFlags_DefaultOpen)) drawStatus(*sceneProject);
+    if (Theme::foldoutHeader("Settings", ImGuiTreeNodeFlags_DefaultOpen)) drawSettings(*sceneProject);
+    if (Theme::foldoutHeader("Status", ImGuiTreeNodeFlags_DefaultOpen)) drawStatus(*sceneProject);
     const std::string findingsHeader = "Findings (" + std::to_string(findings.size()) + ")###LightingFindings";
-    if (ImGui::CollapsingHeader(findingsHeader.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) drawFindings(*sceneProject);
+    if (Theme::foldoutHeader(findingsHeader.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) drawFindings(*sceneProject);
     ImGui::PopID();
     ImGui::End();
 }
@@ -186,6 +189,8 @@ void LightingWindow::drawBakeBar(SceneProject& sceneProject) {
     const bool running = bakes.isRunning(sceneId);
     const char* refusal = playing ? "Stop Play to bake: a bake reads the edited scene." : "A bake of this scene is running.";
 
+    responsive::Flow flow;
+    flow.nextButton(ICON_FA_LIGHTBULB " Generate Lighting");
     ImGui::BeginDisabled(playing || running);
     if (ImGui::Button(ICON_FA_LIGHTBULB " Generate Lighting")) lightingui::startBake(project, sceneId, LightBakeRunMode::DIRTY);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
@@ -210,8 +215,8 @@ void LightingWindow::drawBakeBar(SceneProject& sceneProject) {
     }
     if (askClear) ImGui::OpenPopup("Clear Baked Data?##lighting");
     if (EditorModal::begin("Clear Baked Data?##lighting", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("Delete the scene's .lightbake and its reference?");
-        ImGui::TextDisabled("Its Mixed lights draw as Realtime lights until the next bake.");
+        ImGui::TextWrapped("Delete the scene's .lightbake and its reference?");
+        textfit::wrappedDisabled("Its Mixed lights draw as Realtime lights until the next bake.");
         EditorModal::message("Delete the scene's .lightbake and its reference? Its Mixed lights draw as Realtime lights until the next bake.");
         if (EditorModal::button("Clear", "yes")) {
             lightingui::startBake(project, sceneId, LightBakeRunMode::CLEAR);
@@ -224,7 +229,7 @@ void LightingWindow::drawBakeBar(SceneProject& sceneProject) {
     }
 
     // Preview Effects (R66): not saved, not an undo step
-    ImGui::SameLine();
+    flow.nextCheckbox("Preview Effects");
     bool preview = sceneProject.scene->isLightEffectsPreview();
     ImGui::BeginDisabled(playing);
     if (ImGui::Checkbox("Preview Effects", &preview)) sceneProject.scene->setLightEffectsPreview(preview);
@@ -240,8 +245,7 @@ void LightingWindow::drawBakeBar(SceneProject& sceneProject) {
         ImGui::ProgressBar(progress.fraction, ImVec2(-cancelWidth, 0.0f), overlay);
         ImGui::SameLine();
         if (ImGui::Button("Cancel")) bakes.cancel(sceneId);
-        ImGui::TextDisabled("%s elapsed, about %s left", mcp::formatJobDuration(progress.elapsed).c_str(),
-                            mcp::formatJobDuration(progress.remaining).c_str());
+        textfit::wrappedDisabled((mcp::formatJobDuration(progress.elapsed) + " elapsed, about " + mcp::formatJobDuration(progress.remaining) + " left").c_str());
     }
 }
 
@@ -433,16 +437,13 @@ void LightingWindow::drawFindings(SceneProject& sceneProject) {
                              : severity == LightBakeFindingSeverity::Warning ? ICON_FA_TRIANGLE_EXCLAMATION : ICON_FA_CIRCLE_INFO;
             const ImVec4 color = severity == LightBakeFindingSeverity::Error ? Theme::Colors::ErrorText
                                : severity == LightBakeFindingSeverity::Warning ? Theme::Colors::WarningText : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
-            ImGui::TextColored(color, "%s", icon);
-            ImGui::SameLine();
             const std::string fix = lightingui::fixLabel(project, sceneProject.id, finding);
-            const float fixWidth = fix.empty() ? 0.0f : ImGui::CalcTextSize("Fix").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x;
+            const float fixWidth = fix.empty() ? 0.0f : textfit::buttonWidth("Fix") + ImGui::GetStyle().ItemSpacing.x;
             // the id names the finding (find_ui_item "##lightingfinding.<code>.<entity>")
-            const std::string label = finding.message + "##lightingfinding." + finding.code + "." + std::to_string(finding.entity);
+            const std::string id = "##lightingfinding." + finding.code + "." + std::to_string(finding.entity);
             const bool selectable = finding.entity != NULL_ENTITY && sceneProject.scene->isEntityCreated(finding.entity);
             // a click selects its GameObject, a double-click frames it in the Scene view
-            if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick,
-                                  ImVec2(ImGui::GetContentRegionAvail().x - fixWidth, 0.0f)) && selectable) {
+            if (ui::findingRow(icon, color, finding.message, id, fixWidth) && selectable) {
                 project->setSelectedEntity(sceneProject.id, finding.entity);
                 if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     if (SceneWindow* sceneWindow = Backend::getApp().getSceneWindow())
@@ -452,7 +453,6 @@ void LightingWindow::drawFindings(SceneProject& sceneProject) {
             if (ImGui::BeginItemTooltip()) {
                 ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.0f);
                 ImGui::Text("%s (%s)", finding.code.c_str(), lightBakeFindingSeverityName(severity));
-                ImGui::TextUnformatted(finding.message.c_str());
                 ImGui::TextDisabled("Fix: %s", finding.fix.control.c_str());
                 if (selectable) ImGui::TextDisabled("Click: select; double-click: frame it");
                 ImGui::PopTextWrapPos();
