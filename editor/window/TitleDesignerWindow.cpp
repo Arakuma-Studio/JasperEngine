@@ -1195,7 +1195,8 @@ void TitleDesignerWindow::showContents() {
         // what the window has room for (R3)
         const ImVec2 window = ImGui::GetContentRegionAvail();
         compact = window.x < responsive::em(46.0f) || window.y < responsive::em(24.0f);
-        shortWindow = window.y < responsive::em(34.0f);
+        // (under the default layout's window, 33 ems at 1600x900: there the panels open as they always did)
+        shortWindow = window.y < responsive::em(30.0f);
     }
     // R76: Tab (Shift+Tab back) moves between the regions while no field takes the text; the key
     // is the window's, so ImGui's own tabbing between widgets does not run too
