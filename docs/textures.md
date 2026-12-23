@@ -67,6 +67,16 @@ Normal maps are stored with two channels on every platform. The built-in shaders
 `decodeNormalMap(vec4)` (`engine/shaderlib/includes/normal_map.glsl`); custom shaders sampling a
 normal map should call it too.
 
+HDR textures (`.hdr`, `.exr`) are stored display-encoded (`pow(c, 1/2.2)`, negative values as 0), as
+the built-in shaders expect every colour. A `@texture ... linear` line and `srgb: false` do not change
+that. A custom shader that reads one as data (a depth, position or motion map) gets the file's values
+back with `pow(c.rgb, vec3(2.2))`, values above 1 included. It does not get back:
+- negative values: store them moved and scaled into 0 or more;
+- values between two texels: the GPU filters the encoded values, so a blend across a hard edge comes
+  out lower than the file's own mean. `texelFetch` reads one texel. Mipmaps are averaged from the
+  file's values before the encoding;
+- what the compression rounds off: `quality: none` keeps half floats.
+
 Textures the CPU reads are never block-compressed: terrain height and density maps, colour
 grading LUTs, spot light masks and anything marked Read/Write cook to R16 (16-bit sources), R8
 or RGBA8 with Zstandard (a float source: RGBA16F, which the CPU reads as floats). In the editor,
