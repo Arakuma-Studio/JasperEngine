@@ -118,6 +118,13 @@ TEST_F(ProjectCookCacheTest, WritesCookedSceneOnSave) {
 
 namespace {
 
+    // a node a step for the passes started in its scope. A test that expects what one step does needs
+    // it: a step goes on while its 10 ms budget lasts, so how much it does depends on the machine
+    struct OneNodeAStep {
+        OneNodeAStep() { setenv("JASPER_TEST_COOK_STEP_BUDGET_MS", "0", 1); }
+        ~OneNodeAStep() { unsetenv("JASPER_TEST_COOK_STEP_BUDGET_MS"); }
+    };
+
     // the fixture with two more scenes (closed: only the first opens) and the build's CMakeLists
     class ProjectCookPassTest : public FileOpsProjectTest {
     protected:
@@ -162,6 +169,7 @@ namespace {
 // The pass cooks them a scene a frame (the selected one first, a job with done/total), the
 // prefabs once after them: the same files as the script build's cook of them all at once
 TEST_F(ProjectCookPassTest, AScenePerFrameWritesWhatOneFrameDid) {
+    const OneNodeAStep budget;
     std::error_code ec;
     fs::remove_all(abs(".jasperengine/cooked"), ec);
     ASSERT_GE(project->getScenes().size(), 3u);
@@ -312,12 +320,6 @@ namespace {
                "        scale: [1, 1, 1]\n      rigidbody:\n        enabled: false\n        colliders:\n          - position: [" +
                std::to_string(x) + ", 0, 0]\n";
     }
-
-    // a node a step for the passes started in its scope
-    struct OneNodeAStep {
-        OneNodeAStep() { setenv("JASPER_TEST_COOK_STEP_BUDGET_MS", "0", 1); }
-        ~OneNodeAStep() { unsetenv("JASPER_TEST_COOK_STEP_BUDGET_MS"); }
-    };
 
     // the step (an updateGeneratedSources call) each far collider of Level2 was decoded in
     struct FarDecodes {
