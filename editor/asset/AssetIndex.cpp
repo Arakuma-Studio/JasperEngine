@@ -70,7 +70,8 @@ namespace {
     // 6: Lua paths joined inside a call's arguments (#261)
     // 7: runtime-built paths say whether they are broad, for Referenced Only builds (#261)
     // 8: component fields that name a file by path alone, and "assets/x" in an assets-relative field
-    constexpr int indexCacheVersion = 8;
+    // 9: a Title Art Renderer's image and font overrides
+    constexpr int indexCacheVersion = 9;
 
     std::string indexExtension(const std::string& path) {
         std::string ext = fs::path(path).extension().string();

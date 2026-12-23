@@ -10,6 +10,7 @@
 #include "Scene.h"
 #include "component/AnimatorComponent.h"
 #include "component/MeshComponent.h"
+#include "component/TitleArtRendererComponent.h"
 #include "component/Transform.h"
 #include "component/VideoPlayerComponent.h"
 #include "asset/AssetIndex.h"
@@ -320,6 +321,52 @@ TEST_F(AssetStrippingVideoTest, PointingAFieldAtAnotherFileWritesItsPathAlone) {
     EXPECT_EQ(components["videoplayer"]["clip"].as<std::string>(), "video/clip.webm");
     EXPECT_EQ(components["animator"]["clipOverrides"][0]["replacement"].as<std::string>(), "models/unused.gltf#Run") << "the model's clip is kept";
     EXPECT_EQ(components["animator"]["clipOverrides"][0].size(), 2u) << "no GUID beside it";
+}
+
+namespace {
+
+    // A Title Art Renderer whose overrides name an image and a font, and a text that reads like a path
+    class AssetStrippingTitleTest : public AssetStrippingVideoTest {
+    protected:
+        void prepare() override {
+            AssetStrippingVideoTest::prepare();
+            for (const char* file : {"textures/icon_event.png", "textures/plain_text.png", "fonts/event.ttf", "fonts/unused.ttf"}) dir.write(std::string("assets/") + file, "data");
+            dir.write("assets/titles/logo.titleart", "{}");
+            addComponent("prefabs/Enemy.prefab", "titleart",
+                         "        title: assets/titles/logo.titleart\n        overrides:\n          - {name: Icon, type: image, text: textures/icon_event.png}\n"
+                         "          - {name: Face, type: font, text: assets/fonts/event.ttf}\n          - {name: Line, type: text, text: textures/plain_text.png}\n");
+        }
+    };
+
+}
+
+TEST_F(AssetStrippingTitleTest, ReferencedOnlyKeepsWhatATitlesOverridesName) {
+    const AssetStrippingPlan plan = referencedOnly();
+    EXPECT_EQ(plan.leftOutReason("assets/titles/logo.titleart"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/textures/icon_event.png"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/fonts/event.ttf"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/textures/plain_text.png"), "unreferenced") << "a text override is text, whatever it reads like";
+    EXPECT_EQ(plan.leftOutReason("assets/fonts/unused.ttf"), "unreferenced");
+}
+
+// The old path finds a file whose GUID was made from it (one added with none), by the build and by the next load
+TEST_F(AssetStrippingTitleTest, ARenamedFileIsFollowedByTheOverridesThatNameItsOldPath) {
+    for (const auto& [from, to] : {std::pair("assets/textures/icon_event.png", "assets/textures/icon_summer.png"), std::pair("assets/fonts/event.ttf", "assets/fonts/summer.ttf"),
+                                   std::pair("assets/textures/plain_text.png", "assets/textures/other.png")}) {
+        project->getAssetIndex().waitUntilReady();
+        ASSERT_TRUE(AssetOps::move(*project, abs(from), abs(to)).ok) << from;
+    }
+    const AssetStrippingPlan plan = referencedOnly();
+    EXPECT_EQ(plan.leftOutReason("assets/textures/icon_summer.png"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/fonts/summer.ttf"), "");
+    Prefab* enemy = project->loadPrefabAsset("prefabs/Enemy.prefab");
+    ASSERT_NE(enemy, nullptr);
+    const TitleArtRendererComponent* title = enemy->registry->findComponent<TitleArtRendererComponent>(enemy->root);
+    ASSERT_NE(title, nullptr);
+    ASSERT_EQ(title->overrides.size(), 3u);
+    EXPECT_EQ(title->overrides[0].text, "textures/icon_summer.png");
+    EXPECT_EQ(title->overrides[1].text, "fonts/summer.ttf");
+    EXPECT_EQ(title->overrides[2].text, "textures/plain_text.png") << "the author's text";
 }
 
 // scene-check-presets-build-content R33: a preset is editor-only, so what it references is no root
