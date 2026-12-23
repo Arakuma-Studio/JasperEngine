@@ -1952,6 +1952,10 @@ namespace jasperengine::editor{
         void readNextCookScene();
         // Its file holds it: a closed scene with a file, or a loaded one without unsaved changes
         static bool cooksFromItsFile(const SceneProject& sceneProject);
+        // The scenes background saves left to the pass (#1431): a quit or a project switch before the
+        // pass reached them cooks them then (cookWhatSavesLeft), since the project's own build reads them
+        std::set<uint32_t> cooksLeftBySaves;
+        void cookWhatSavesLeft();
         // One step of the slice of cookPass.queue[cookPass.next] (a closed or a loaded scene): started
         // from the pass's read or the loaded scene's text, a few nodes decoded, or the last ones and
         // the cook. True when the scene is done (`cooked`: and written); false when it goes on next

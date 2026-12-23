@@ -1109,6 +1109,24 @@ TEST_F(SceneSaveWhileEditingTest, ABackgroundSaveLeavesItsCookToThePassWhichWrit
     EXPECT_FALSE(project->getCookProgress().active);
 }
 
+// A quit or a project switch before the pass reached the scene a background save left it: the end of
+// the session cooks it, as the project's own build reads it
+TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksWhatABackgroundSaveLeftToThePass) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    ASSERT_FALSE(saved->entities.empty());
+    const uint32_t id = saved->id;
+    HostScope scope(host);
+    saved->scene->setEntityName(saved->entities.front(), "Named before the quit");
+    saved->isModified = true;
+    ASSERT_TRUE(saveInTheBackground(id));
+    ASSERT_FALSE(exists(cookedScene(id)));
+    project->endProjectSession();
+    ASSERT_TRUE(exists(cookedScene(id))) << "cooked as the session ended";
+    EXPECT_NE(text(cookedScene(id)).find("Named before the quit"), std::string::npos);
+}
+
 // The first background save of a project without its build files writes them, which the pass needs
 TEST_F(SceneSaveWhileEditingTest, TheFirstBackgroundSaveMakesTheBuildFilesThePassNeeds) {
     SceneProject* saved = mainScene();

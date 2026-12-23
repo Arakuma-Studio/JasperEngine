@@ -735,7 +735,8 @@ Avoiding conflicts:
   the scene's cooked file and the editor's cook pass makes it again over the next frames, a few
   top-level GameObjects a step, with the same bytes: a loaded scene without unsaved changes from its
   file, read on a job as a closed one's, so the scene's text is not made again on the main thread.
-  The save's worker also reads the file's references for the asset index after its write.
+  The save's worker also reads the file's references for the asset index after its write. A quit
+  or a project switch before the pass reached the scene cooks it then (`endProjectSession`).
   `save_scene` and the command line still cook at once. The first save of a project without its
   `CMakeLists.txt` writes the build's files at once, since the pass runs only once they exist.
 - **REQ-28, the build list and the editor's scenes (issues 575, 602).** `create_scene` takes

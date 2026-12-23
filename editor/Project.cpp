@@ -7615,6 +7615,7 @@ void editor::Project::resetConfigs() {
     shaderKeyPrefabFiles.clear();
     dropCookSlice();
     cookPass = CookPass();
+    cooksLeftBySaves.clear();
     // the next project's Excluded Folders come with it (none until then)
     excludedFolders.clear();
     if (!settingsSnapshot) {
@@ -9684,6 +9685,7 @@ void editor::Project::afterSceneFileWritten(SceneProject* sceneProject, const st
         // in one frame, 1.3 s for 5000 GameObjects and 200 nested prefab instances (#1431): the
         // pass cooks it a few top-level GameObjects a step. The pass needs the build's files
         clearCookedScene(sceneProject->id);
+        cooksLeftBySaves.insert(sceneProject->id);
         generatedSourcesDirty.store(true);
         std::error_code ec;
         if (!fs::exists(getProjectPath() / "CMakeLists.txt", ec)) {
@@ -9937,6 +9939,22 @@ void editor::Project::startCookPass() {
     cookStepBudgetMs = budget ? std::max(0.0, std::atof(budget)) : 10.0;
     cookPass.queue = std::move(queue);
     cookPass.active = true;
+}
+
+void editor::Project::cookWhatSavesLeft() {
+    bool cooked = false;
+    for (uint32_t id : cooksLeftBySaves) {
+        SceneProject* sceneProject = getScene(id);
+        if (sceneProject && sceneProject->scene && !hasCookedScene(id)) {
+            writeCookedScene(sceneProject, 0, false);
+            cooked = true;
+        }
+    }
+    cooksLeftBySaves.clear();
+    if (cooked) {
+        writeCookedPrefabs();
+        configureGenerator();
+    }
 }
 
 bool editor::Project::cooksFromItsFile(const SceneProject& sceneProject) {
