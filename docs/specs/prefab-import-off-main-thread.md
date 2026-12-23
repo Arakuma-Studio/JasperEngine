@@ -1,7 +1,8 @@
 # Prefab import off the main thread
 
-Status: proposal (#1397). WP0 (measurement) done: section 13. Slicing (12.1, WPS) approved as one PR
-with a 10 ms budget, to start after #1426 lands. The job (WP1 to WP5) not approved. Follow-up of #1371 (#1393, #1395). Nothing here is implemented. Line
+Status: slicing (12.1, WPS) implemented in #1445, with a 10 ms budget; how it differs from this
+design is in section 14. The job (WP1 to WP5) is not approved and not implemented. WP0 (measurement)
+is in section 13. Follow-up of #1371 (#1393, #1395); known limits: #1443, #1446. Line
 numbers are of `dbf87e6639` (main when this was written); "inferred" marks what was read in the
 code and not run.
 
